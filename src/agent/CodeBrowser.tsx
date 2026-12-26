@@ -55,7 +55,7 @@ interface Props {
   config: AcpHarnessConfig;
   session: AcpSessionInfo;
   node: FigNode | null;
-  /** Whether the chat attaches that layer: without a screen there is nothing to compare with. */
+  /** Whether the chat attaches that layer as a screen. Without one there is nothing to measure. */
   attached: boolean;
   docId: string | null;
   images?: Record<string, string>;
@@ -70,6 +70,9 @@ interface Props {
   onInspect: (element?: InspectedElement | null) => void;
   onIssue: (issue: VisualIssue) => void;
 }
+
+const takesText = (element: Element | null) =>
+  Boolean(element?.matches("textarea, input:not([type=checkbox], [type=radio], [type=button]), [contenteditable=true]"));
 
 export function CodeBrowser({
   active,
@@ -127,7 +130,7 @@ export function CodeBrowser({
   const lastAutoUrl = useRef<string | null>(null);
   const takenRequest = useRef<number | null>(null);
   const frame = browser?.frame;
-  const comparing = Boolean(browser && frame && node && comparisonCapture);
+  const comparing = Boolean(browser && frame && node && attached && comparisonCapture);
   const activeOverlayElement = selectedElement ?? hoveredElement;
   const overlayBox =
     inspectMode && activeOverlayElement && frame
@@ -154,6 +157,8 @@ export function CodeBrowser({
   const resizeBlocked = Boolean(browser?.devtools && busy);
   const selection = selectionSize(node);
   const matches = frame && selection && frame.width === selection[0] && frame.height === selection[1];
+  // The 1:1 size is only asked for when the screen is there to be measured.
+  const wrongSize = Boolean(node && attached && !matches);
   const sizes = [
     { id: "auto", name: "Desktop", pixels: [1440, 900] },
     { id: "tablet", name: "Tablet", pixels: [768, 1024] },
@@ -242,7 +247,8 @@ export function CodeBrowser({
     const entered = entry.current;
     if (!entered || !devServer.discovered) return;
     entry.current = null;
-    const untouched = document.activeElement === entered.from || document.activeElement === document.body;
+    const focused = document.activeElement;
+    const untouched = focused === document.body || (focused === entered.from && !takesText(focused));
     if (!hasApp && untouched) field.current?.focus();
   }, [active, browser?.id, devServer.discovered, hasApp]);
 
@@ -265,6 +271,11 @@ export function CodeBrowser({
   }, [frame?.url, frame?.width, frame?.height, docId, node?.id]);
 
   useEffect(() => { setGrid(false); }, [browser?.id]);
+
+  // Ticking it again must not bring the old comparison back.
+  useEffect(() => {
+    if (!attached) exitComparison();
+  }, [attached]);
 
   useEffect(() => {
     setComparisonCapture(null);
@@ -379,7 +390,7 @@ export function CodeBrowser({
 
   useEffect(() => {
     if (!inspectRequestNonce) return;
-    if (browser?.devtools && !busy && !pending && (!node || matches)) {
+    if (browser?.devtools && !busy && !pending && !wrongSize) {
       setGrid(false);
       exitComparison();
       setInspectMode(true);
@@ -991,7 +1002,7 @@ export function CodeBrowser({
                 </div>
               )}
             </div>
-            {node && !matches && (
+            {wrongSize && (
               <div className="agent-bar border-t border-line">
                 {selection ? (
                   <>
@@ -1050,7 +1061,7 @@ export function CodeBrowser({
                   // It keeps to the right also without the comparison beside it.
                   className={`${inspectMode ? "" : "primary "}${node && attached ? "" : "ml-auto "}shrink-0`}
                   aria-pressed={inspectMode}
-                  disabled={busy || pending || (!!node && !matches)}
+                  disabled={busy || pending || wrongSize}
                   onClick={() => {
                     if (inspectMode) exitInspectMode();
                     else {
