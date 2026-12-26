@@ -96,7 +96,7 @@ const PERMISSION_MODES: Record<AgentProvider, Record<AgentPermissionMode, Permis
     },
     bypass: {
       label: "Bypass",
-      description: "O Claude Code pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Code (bypassPermissions). Em Designer, a edição no repositório continua bloqueada.",
+      description: "O Claude Code pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Desenvolvedor (bypassPermissions). Em Designer, a edição no repositório continua bloqueada.",
     },
   },
   codex: {

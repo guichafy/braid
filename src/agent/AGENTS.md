@@ -1,4 +1,4 @@
-# src/agent — Chat, Sessões ACP, Navegador e Prévias de Desenvolvedor
+# src/agent — Chat, sessões ACP, App e prévias da visão Desenvolvedor
 
 Concentra a colaboração com o agente nas duas áreas (**Designer** e **Desenvolvedor**), incluindo permissões, sessão ACP, barra lateral redimensionável, navegador compartilhado, Fast Refresh e comparação visual.
 
