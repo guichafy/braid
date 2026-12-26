@@ -20,15 +20,19 @@ export function CodeSidebar({ visible, collapsed, onCollapsed, children }: Props
   const width = clamp(preferred ?? Math.round(viewport * 0.32));
   const collapseRef = useRef<HTMLButtonElement>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
-  // Focus follows only the person's click: a request that reopens the panel keeps its own.
+  // Focus follows the person's click. A request that reopens the panel moves it only when it was
+  // on the button that goes away with the rail.
   const clicked = useRef(false);
+  const onExpand = useRef(false);
   const toggle = (next: boolean) => {
     clicked.current = true;
     onCollapsed(next);
   };
 
   useEffect(() => {
-    if (!clicked.current) return;
+    const orphaned = !collapsed && onExpand.current;
+    if (!collapsed) onExpand.current = false;
+    if (!clicked.current && !orphaned) return;
     clicked.current = false;
     (collapsed ? expandRef : collapseRef).current?.focus();
   }, [collapsed]);
@@ -53,6 +57,8 @@ export function CodeSidebar({ visible, collapsed, onCollapsed, children }: Props
             className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"
             aria-label="Mostrar conversa"
             title="Mostrar conversa"
+            onFocus={() => { onExpand.current = true; }}
+            onBlur={() => { onExpand.current = false; }}
             onClick={() => toggle(false)}
           >
             <PanelLeftOpen size={16} aria-hidden="true" />

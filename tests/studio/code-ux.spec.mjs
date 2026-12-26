@@ -449,12 +449,66 @@ test("a permission request opens the collapsed conversation again", async ({ pag
   await collapse(page).click();
   await connection.release();
   await expect(button(page, "Permitir uma vez")).toBeVisible();
+  // The focused button went away with the rail.
+  await expect(collapse(page)).toBeFocused();
 
   // Collapsing with a request still open is possible; coming back to the view shows it.
   await collapse(page).click();
   await openDesigner(page);
   await openDeveloper(page);
   await expect(button(page, "Permitir uma vez")).toBeVisible();
+});
+
+test("a permission request that opens the conversation leaves the focus where the person is", async ({ page }) => {
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
+  await openDeveloper(page);
+  const connection = await holdAnswer(page, "acp_connect");
+  await prompt(page).fill("Ajuste o título");
+  await prompt(page).press("Enter");
+  await connection.held();
+  await collapse(page).click();
+  await address(page).focus();
+  await connection.release();
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+  await expect(address(page)).toBeFocused();
+});
+
+test("collapsing keeps the reading position and the unticked attachment", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await page.evaluate(() => {
+    window.mockAgentReply = Array.from({ length: 80 }, (_, line) => `Parágrafo ${line}.\n\n`).join("");
+  });
+  await openDeveloper(page);
+  const attach = chat(page).getByRole("checkbox", { name: "Anexar" });
+  await attach.uncheck();
+  await prompt(page).fill("Explique");
+  await prompt(page).press("Enter");
+  const log = chat(page).getByRole("log");
+  await expect(log).toContainText("Concluído");
+  await log.evaluate((element) => { element.scrollTop = 200; });
+  await twoFrames(page);
+
+  await collapse(page).click();
+  await expand(page).click();
+  await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(200);
+  await expect(attach).not.toBeChecked();
+});
+
+test("the inspection action stays at the right with and without the comparison", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await address(page).fill("http://localhost:5173");
+  await button(appPage(page), "Abrir").click();
+  const inspect = button(appPage(page), "Inspecionar e corrigir");
+  const fromRight = async () => {
+    const [bar, action] = await Promise.all([appPage(page).boundingBox(), inspect.boundingBox()]);
+    return Math.round(bar.x + bar.width - action.x - action.width);
+  };
+  await expect(button(appPage(page), "Comparar com Figma")).toBeVisible();
+  const before = await fromRight();
+  await chat(page).getByRole("checkbox", { name: "Anexar" }).uncheck();
+  await expect(button(appPage(page), "Comparar com Figma")).toHaveCount(0);
+  expect(await fromRight()).toBe(before);
 });
 
 test("a text prepared for the chat opens the collapsed conversation, with the caret in the message", async ({ page }) => {
