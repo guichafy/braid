@@ -1,6 +1,6 @@
 # Da prévia local ao Canvas
 
-Em **Code → Navegador**, abra o app local, escolha o tamanho e posicione a página. Clique na câmera **Capturar tela para o Canvas**. A ação também funciona sem compartilhar o Chrome com um agente. O Studio abre **Captura local.fig**, um documento novo em memória, e seleciona o frame importado. Salve quando quiser. **Desfazer** volta ao frame inicial vazio. **Refazer** recupera também as variáveis.
+Em **Desenvolvedor → App**, abra o app local, escolha o tamanho e posicione a página. Clique na câmera **Capturar tela para o Canvas**. A ação também funciona sem compartilhar o Chrome com um agente. O Studio abre **Captura local.fig**, um documento novo em memória, e seleciona o frame importado. Salve quando quiser. **Desfazer** volta ao frame inicial vazio. **Refazer** recupera também as variáveis.
 
 A captura mede a parte visível da rota atual no Chrome. Preserva caixas, texto editável, cores, contornos uniformes, raio e opacidade. Converte contêineres Flexbox inteiros em Auto Layout. Em contêineres cortados pela janela ou com rolagem interna, mantém as posições medidas para que os itens visíveis fiquem no mesmo lugar. Nos demais layouts, também usa as medidas atuais. Traçados de SVG inline são aproximados por segmentos editáveis. A coleção **CSS local** recebe até 128 variáveis de cor do elemento raiz nos modos Light e Dark. O Chrome alterna a classe `dark` apenas durante a medição e restaura a classe original. Cores com correspondência única ficam vinculadas. A captura importa até 128 camadas e sinaliza cortes.
 

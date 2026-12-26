@@ -2,7 +2,7 @@ import { test, expect, origin, serveApp, openDeveloper, viewButton } from "./app
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
-const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
+const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
 const prompt = (page) => page.getByRole("textbox", { name: "Pedido ao agente" });
 
 test.beforeEach(async ({ page }) => {
@@ -39,7 +39,7 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
   });
 
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Code" });
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
   const log = chat.getByRole("log");
 
   await prompt(page).fill("Revise o botão principal");
@@ -80,8 +80,8 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
   expect(violations).toEqual([]);
 });
 
-test("renders syntax highlighted code with aligned line numbers in Code → Arquivos", async ({ page }) => {
-  await openDeveloper(page);
+test("renders syntax highlighted code with aligned line numbers in Desenvolvedor → Arquivos", async ({ page }) => {
+  await openDeveloper(page, "files");
   await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
 
   await button(page, "src").click();
@@ -103,7 +103,7 @@ test("Inspecionar e corrigir enters visual element selection mode, supports pare
   page,
 }) => {
   await openDeveloper(page, "app");
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  const browser = page.getByRole("region", { name: "App local" });
 
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/checkout");
   await button(browser, "Abrir").click();
@@ -176,7 +176,7 @@ test("keeps the text after a code block that shares its line with a list item, a
   await prompt(page).fill("Como rodo?");
   await prompt(page).press("Enter");
 
-  const log = page.getByRole("region", { name: "Chat de Code" }).getByRole("log");
+  const log = page.getByRole("region", { name: "Chat de Desenvolvedor" }).getByRole("log");
   await expect(log).toContainText("Depois rode o projeto.");
   await expect(log).toContainText("Tudo pronto.");
   await button(log, "Copiar código js").click();
@@ -185,7 +185,7 @@ test("keeps the text after a code block that shares its line with a list item, a
 
 test("element selection never types in the page nor scrolls it away from the chosen element", async ({ page }) => {
   await openDeveloper(page, "app");
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/checkout");
   await button(browser, "Abrir").click();
   const preview = browser.getByRole("img", { name: /Chrome/ });
@@ -220,7 +220,7 @@ test("Inspecionar e corrigir from the chat leaves an open comparison and starts 
   await button(page, "Implementar").click();
   await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
   await openDeveloper(page, "app");
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("Tamanho da página").selectOption("frame");
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
   await button(browser, "Abrir").click();
@@ -228,14 +228,14 @@ test("Inspecionar e corrigir from the chat leaves an open comparison and starts 
   await expect(browser.getByText("Modo comparação", { exact: true })).toBeVisible();
 
   await openDeveloper(page, "files");
-  await button(page.getByRole("region", { name: "Chat de Code" }), "Inspecionar e corrigir").click();
+  await button(page.getByRole("region", { name: "Chat de Desenvolvedor" }), "Inspecionar e corrigir").click();
   await expect(browser.getByText("Modo comparação", { exact: true })).toHaveCount(0);
   await expect(browser.getByText(/Clique em um componente na página/)).toBeVisible();
 });
 
 test("freezing releases on escape and failure, and sending diagnostics preserves the draft", async ({ page }) => {
   await openDeveloper(page, "app");
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  const browser = page.getByRole("region", { name: "App local" });
   await page.evaluate(() => { window.previewDiagnostics = [{id: 1, kind: "TypeError", line: 12, column: 3}]; });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173");
   await button(browser, "Abrir").click();
@@ -263,7 +263,7 @@ test("freezing releases on escape and failure, and sending diagnostics preserves
 
 test("capturing the local page opens a dirty editable Canvas document", async ({page}) => {
   await openDeveloper(page, "app");
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173");
   await button(browser, "Abrir").click();
   await button(browser, "Capturar tela para o Canvas").click();
@@ -273,7 +273,7 @@ test("capturing the local page opens a dirty editable Canvas document", async ({
 
 test("live responsive previews keep the original browser viewport", async ({page}) => {
   await openDeveloper(page, "app");
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173");
   await button(browser, "Abrir").click();
   await button(browser, "Prévias lado a lado").click();

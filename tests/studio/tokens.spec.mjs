@@ -1,8 +1,8 @@
 import { test, expect, origin, serveApp, openDesigner, viewButton } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
-const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
-const codeTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
+const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Designer" });
+const codeTools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 
 test.beforeEach(async ({ page }) => {
@@ -95,11 +95,11 @@ test("scans repository tokens, requests agent ACP suggestion side-by-side in Tok
   await button(advanced, "Detectar no repositório").click();
   await expect(advanced.getByText(/Detecção local: 1 token\(s\) no repositório/)).toBeVisible();
 
-  // Trigger agent ACP guided flow side-by-side inside Canvas & IR -> Tokens
+  // Trigger agent ACP guided flow side-by-side inside Designer -> Tokens
   await button(page, "Configurar com agente").click();
-  const chat = page.getByRole("region", { name: "Chat do Canvas" });
+  const chat = page.getByRole("region", { name: "Chat de Designer" });
   await expect(chat).toBeVisible();
-  await expect(chat).toContainText("Canvas & IR · repositório somente para leitura");
+  await expect(chat).toContainText("Designer · repositório somente para leitura");
   await expect(chat).toContainText("Configure tokens com o agente");
   await expect(chat).toContainText("Modo Tokens · Sugestão somente leitura");
   await expect(button(canvasTools(page), "Tokens")).toHaveAttribute("aria-current", "page");
@@ -184,7 +184,7 @@ test("supports observed-layer fallback when .fig has no Variables or Styles", as
   await expect(page.getByText("#0F172A")).toBeVisible();
 
   await button(page, "Analisar e sugerir").click();
-  const chat = page.getByRole("region", { name: "Chat do Canvas" });
+  const chat = page.getByRole("region", { name: "Chat de Designer" });
   await expect(chat).toContainText("Configure tokens com o agente");
   await chat.getByRole("button", { name: "Enviar pedido" }).click();
 
@@ -453,7 +453,7 @@ test("a token request without an answer continues as the same task and its short
   await button(page, "Abrir projeto").click();
   await openDesigner(page, "tokens");
   await button(page, "Analisar e sugerir").click();
-  const chat = page.getByRole("region", { name: "Chat do Canvas" });
+  const chat = page.getByRole("region", { name: "Chat de Designer" });
   await chat.getByRole("button", { name: "Enviar pedido" }).click();
 
   // The wait says what is going on, for how long, and at which level of reasoning.

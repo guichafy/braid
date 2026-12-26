@@ -15,21 +15,21 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.unexpectedCommands)).toEqual([]);
 });
 
-test("separates Canvas & IR and Code chat histories, supports rename/delete, and injects summary on reopen", async ({ page }) => {
+test("separates Designer and Developer chat histories, supports rename/delete, and injects summary on reopen", async ({ page }) => {
   await button(page, "Abrir projeto").click();
   await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
 
-  const canvasChat = page.getByRole("region", { name: "Chat do Canvas" });
+  const canvasChat = page.getByRole("region", { name: "Chat de Designer" });
   const canvasLog = canvasChat.getByRole("log");
 
-  // 1. Create two separate chats in Canvas & IR.
+  // 1. Create two separate chats in Designer.
   await prompt(page).fill("Crie uma tela de login");
   await prompt(page).press("Enter");
   await expect(canvasLog).toContainText("Resposta de design");
 
   await button(canvasChat, "Novo chat").click();
   await expect(canvasLog).not.toContainText("Resposta de design");
-  await expect(canvasLog).toContainText("Conversas recentes (Canvas & IR)");
+  await expect(canvasLog).toContainText("Conversas recentes (Designer)");
 
   await prompt(page).fill("Crie uma tela de checkout");
   await prompt(page).press("Enter");
@@ -37,32 +37,32 @@ test("separates Canvas & IR and Code chat histories, supports rename/delete, and
 
   // 2. Switch to Code and create a Code chat.
   await openDeveloper(page);
-  const codeChat = page.getByRole("region", { name: "Chat de Code" });
+  const codeChat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
   const codeLog = codeChat.getByRole("log");
   await prompt(page).fill("Implemente o botão principal");
   await prompt(page).press("Enter");
   await expect(codeLog).toContainText("Resposta de code");
 
   // 3. Verify Code history contains ONLY Code chats.
-  await codeChat.getByTitle("Histórico de chats de Code").click();
-  await expect(codeChat.getByRole("heading", { name: /Histórico · Code/ })).toBeVisible();
-  const codeList = codeChat.getByRole("list", { name: "Conversas salvas em Code" });
+  await codeChat.getByTitle("Histórico de chats de Desenvolvedor").click();
+  await expect(codeChat.getByRole("heading", { name: /Histórico · Desenvolvedor/ })).toBeVisible();
+  const codeList = codeChat.getByRole("list", { name: "Conversas salvas em Desenvolvedor" });
   await expect(codeList).toContainText("Implemente o botão principal");
   await expect(codeList).not.toContainText("Crie uma tela de login");
   await expect(codeList).not.toContainText("Crie uma tela de checkout");
   await codeChat.getByRole("button", { name: "Voltar à conversa" }).click();
 
-  // 4. Switch back to Canvas & IR and verify ONLY Canvas chats appear in its history.
+  // 4. Switch back to Designer and verify ONLY Canvas chats appear in its history.
   await openDesigner(page);
-  await canvasChat.getByTitle("Histórico de chats de Canvas & IR").click();
-  await expect(canvasChat.getByRole("heading", { name: /Histórico · Canvas & IR/ })).toBeVisible();
-  const canvasList = canvasChat.getByRole("list", { name: "Conversas salvas em Canvas & IR" });
+  await canvasChat.getByTitle("Histórico de chats de Designer").click();
+  await expect(canvasChat.getByRole("heading", { name: /Histórico · Designer/ })).toBeVisible();
+  const canvasList = canvasChat.getByRole("list", { name: "Conversas salvas em Designer" });
   await expect(canvasList).toContainText("Crie uma tela de login");
   await expect(canvasList).toContainText("Crie uma tela de checkout");
   await expect(canvasList).not.toContainText("Implemente o botão principal");
 
   // 5. Search inside Canvas history.
-  const search = canvasChat.getByRole("searchbox", { name: "Buscar chats de Canvas & IR" });
+  const search = canvasChat.getByRole("searchbox", { name: "Buscar chats de Designer" });
   await search.fill("login");
   await expect(canvasList).toContainText("Crie uma tela de login");
   await expect(canvasList).not.toContainText("Crie uma tela de checkout");
@@ -80,7 +80,7 @@ test("separates Canvas & IR and Code chat histories, supports rename/delete, and
   await canvasList.getByRole("button", { name: /^Fluxo de Login v1/ }).click();
   await expect(canvasLog).toContainText("Crie uma tela de login");
   await expect(canvasChat.getByRole("status")).toContainText("Conversa recuperada do histórico");
-  await expect(canvasChat.getByTitle("Histórico de chats de Canvas & IR")).toContainText("Fluxo de Login v1");
+  await expect(canvasChat.getByTitle("Histórico de chats de Designer")).toContainText("Fluxo de Login v1");
 
   await prompt(page).fill("Adicione botão de recuperar senha");
   await prompt(page).press("Enter");
@@ -97,7 +97,7 @@ test("separates Canvas & IR and Code chat histories, supports rename/delete, and
   expect(await page.evaluate(() => window.prompts.at(-1).historyContext)).toBeNull();
 
   // 8. Delete with inline cancel and then confirm.
-  await canvasChat.getByTitle("Histórico de chats de Canvas & IR").click();
+  await canvasChat.getByTitle("Histórico de chats de Designer").click();
   await canvasChat.getByRole("button", { name: "Excluir Fluxo de Login v1" }).click();
   await expect(canvasChat.getByText("Excluir esta conversa?")).toBeVisible();
   await button(canvasChat, "Cancelar").click();
@@ -158,8 +158,8 @@ test("shows persisted recent chats on welcome screen per area and locks switchin
   });
 
   await button(page, "Abrir projeto").click();
-  const canvasChat = page.getByRole("region", { name: "Chat do Canvas" });
-  await expect(canvasChat).toContainText("Conversas recentes (Canvas & IR)");
+  const canvasChat = page.getByRole("region", { name: "Chat de Designer" });
+  await expect(canvasChat).toContainText("Conversas recentes (Designer)");
   await expect(canvasChat).toContainText("Landing de Natal");
   await expect(canvasChat).not.toContainText("Configurar tokens do DS");
 
@@ -169,12 +169,12 @@ test("shows persisted recent chats on welcome screen per area and locks switchin
 
   // Switch to Code and verify ONLY Code persisted chat is shown (with Tokens badge in history).
   await openDeveloper(page);
-  const codeChat = page.getByRole("region", { name: "Chat de Code" });
-  await expect(codeChat).toContainText("Conversas recentes (Code)");
+  const codeChat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  await expect(codeChat).toContainText("Conversas recentes (Desenvolvedor)");
   await expect(codeChat).toContainText("Configurar tokens do DS");
   await expect(codeChat).not.toContainText("Landing de Natal");
 
-  await codeChat.getByTitle("Histórico de chats de Code").click();
+  await codeChat.getByTitle("Histórico de chats de Desenvolvedor").click();
   await expect(codeChat.getByText("Tokens", { exact: true })).toBeVisible();
   await codeChat.getByRole("button", { name: /^Configurar tokens do DS/ }).click();
   await expect(codeChat.getByRole("log")).toContainText("Tokens configurados em src/index.css.");
@@ -194,9 +194,9 @@ test("shows persisted recent chats on welcome screen per area and locks switchin
 
 test("keeps agent tools in one row and restores the draft after inspecting a session", async ({ page }) => {
   await button(page, "Abrir projeto").click();
-  for (const area of ["Canvas & IR", "Code"]) {
-    await viewButton(page, area === "Code" ? "developer" : "designer").click();
-    const chat = page.getByRole("region", { name: area === "Code" ? "Chat de Code" : "Chat do Canvas" });
+  for (const area of ["Designer", "Desenvolvedor"]) {
+    await viewButton(page, area === "Desenvolvedor" ? "developer" : "designer").click();
+    const chat = page.getByRole("region", { name: area === "Desenvolvedor" ? "Chat de Desenvolvedor" : "Chat de Designer" });
     const history = chat.getByTitle(`Histórico de chats de ${area}`);
     const session = button(chat, "Sessão ACP");
     const header = await history.boundingBox();
@@ -222,7 +222,7 @@ test("places Code chat on the left and bounds resizing without moving the naviga
   await button(page, "Abrir projeto").click();
   await openDeveloper(page);
   const chat = page.getByRole("complementary", { name: "Assistente de implementação" });
-  const nav = page.getByRole("navigation", { name: "Ferramentas de Code" });
+  const nav = page.getByRole("navigation", { name: "Páginas do app" });
   const before = await chat.boundingBox();
   expect(before.x).toBe(0);
   const divider = page.getByRole("separator", { name: "Largura do agente" });
@@ -252,7 +252,7 @@ test("places Code chat on the left and bounds resizing without moving the naviga
 test("restores the reading position when returning from history", async ({ page }) => {
   await button(page, "Abrir projeto").click();
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Code" });
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
   const log = chat.getByRole("log");
   await prompt(page).fill("Revise estas linhas\n" + "Trecho do componente\n".repeat(70));
   await prompt(page).press("Enter");
@@ -261,7 +261,7 @@ test("restores the reading position when returning from history", async ({ page 
     el.addEventListener("scroll", () => resolve(), { once: true });
     el.scrollTop = 130;
   }));
-  await chat.getByTitle("Histórico de chats de Code").click();
+  await chat.getByTitle("Histórico de chats de Desenvolvedor").click();
   await expect(chat.getByRole("searchbox")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(log).toHaveJSProperty("scrollTop", 130);
@@ -285,14 +285,14 @@ test("unifies Canvas left sidebar with Chat, Layers, Assets and keeps one chat p
   await tablist.getByRole("tab", { name: "Chat" }).click();
   await expect(prompt(page)).toHaveValue("Rascunho preservado no Canvas");
 
-  // Tokens belongs to Canvas & IR, so it shows that area's chat, with the same draft.
+  // Tokens belongs to Designer, so it shows that area's chat, with the same draft.
   await openDeveloper(page);
-  await prompt(page).fill("Rascunho vivo de Code");
+  await prompt(page).fill("Rascunho vivo do Desenvolvedor");
   await openDesigner(page, "tokens");
   await button(page, "Configurar com agente").click();
-  const canvasChat = page.getByRole("region", { name: "Chat do Canvas" });
+  const canvasChat = page.getByRole("region", { name: "Chat de Designer" });
   await expect(canvasChat).toBeVisible();
-  await expect(page.getByRole("region", { name: "Chat de Code" })).toBeHidden();
+  await expect(page.getByRole("region", { name: "Chat de Desenvolvedor" })).toBeHidden();
   await expect(tablist).toBeHidden();
   await expect(prompt(page)).toHaveValue(/Analise os tokens/);
   await prompt(page).press("Enter");
@@ -303,14 +303,14 @@ test("unifies Canvas left sidebar with Chat, Layers, Assets and keeps one chat p
   await expect(canvasChat.getByRole("log")).toContainText("Analise os tokens");
 
   await openDeveloper(page);
-  const codeChat = page.getByRole("region", { name: "Chat de Code" });
-  await expect(prompt(page)).toHaveValue("Rascunho vivo de Code");
+  const codeChat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  await expect(prompt(page)).toHaveValue("Rascunho vivo do Desenvolvedor");
   await expect(codeChat.getByRole("log")).not.toContainText("Analise os tokens");
 
   // Writing to the repository stays in Code, which is handed the request.
   await openDesigner(page, "tokens");
   await canvasChat.getByTitle("Sugestões de pedido").click();
-  await canvasChat.getByRole("button", { name: "Configurar tokens no repositório (em Code)" }).click();
+  await canvasChat.getByRole("button", { name: "Configurar tokens no repositório (em Desenvolvedor)" }).click();
   await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
   await expect(prompt(page)).toHaveValue(/Configure os tokens do Figma/);
   await expect(codeChat).toContainText("Modo Tokens · Configurar no repositório");
@@ -318,7 +318,7 @@ test("unifies Canvas left sidebar with Chat, Layers, Assets and keeps one chat p
 
 test("answers a Canvas permission inside Tokens without leaving the sub-tab", async ({ page }) => {
   await button(page, "Abrir projeto").click();
-  const canvasTools = page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
+  const canvasTools = page.getByRole("navigation", { name: "Ferramentas de Designer" });
   await openDesigner(page, "tokens");
   await button(page, "Configurar com agente").click();
   await page.evaluate(() => {
@@ -340,5 +340,5 @@ test("answers a Canvas permission inside Tokens without leaving the sub-tab", as
   await openDeveloper(page);
   await openDesigner(page);
   await button(page, "Permitir uma vez").click();
-  await expect(page.getByRole("region", { name: "Chat do Canvas" }).getByRole("log")).toContainText("Resposta de design");
+  await expect(page.getByRole("region", { name: "Chat de Designer" }).getByRole("log")).toContainText("Resposta de design");
 });

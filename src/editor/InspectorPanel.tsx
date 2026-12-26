@@ -188,7 +188,7 @@ export function InspectorPanel({
             className="flex w-full min-h-9 items-center justify-center gap-2 rounded-xl bg-action px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-action-hover disabled:opacity-40"
           >
             <Code2 className="h-4 w-4" aria-hidden="true" />
-            <span>Implementar em Code</span>
+            <span>Implementar no código</span>
           </button>
         </div>
       )}

@@ -23,10 +23,10 @@ test("command palette switches workspaces, filters accents and respects modal fo
   await search.press("Enter");
   await expect(button(page, "Protótipo")).toHaveAttribute("aria-current", "page");
   await button(page, "Paleta de comandos").click();
-  await search.fill("navegador");
+  await search.fill("desenvolvedor app");
   await expect(page.getByRole("option").first()).toContainText("5");
   await search.press("Enter");
-  await expect(button(page, "Navegador")).toHaveAttribute("aria-current", "page");
+  await expect(button(page, "App")).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Control+3");
   await expect(button(page, "Tokens")).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Meta+k");

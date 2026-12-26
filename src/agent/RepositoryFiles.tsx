@@ -222,7 +222,7 @@ function Source({
       {error ? (
         <p className="repo-message" role="alert">
           {error}
-          {path.toLowerCase().endsWith(".fig") && " Abra o arquivo .fig em Canvas & IR para ver o design."}
+          {path.toLowerCase().endsWith(".fig") && " Abra o arquivo .fig no Designer para ver o design."}
         </p>
       ) : !text ? (
         <p className="repo-message" role="status">

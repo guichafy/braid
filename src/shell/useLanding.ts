@@ -17,7 +17,7 @@ const occupied = () => !!document.querySelector("dialog[open]")
 
 /**
  * Takes a project opened for the first time to its app when it has no screens, once for each opening.
- * The app is only known a moment after it opens, on Canvas until then: `moved` says that the person
+ * The app is only known a moment after it opens, on Designer until then: `moved` says that the person
  * already chose where to be.
  */
 export function useLanding(

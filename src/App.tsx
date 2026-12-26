@@ -3,7 +3,7 @@ import type { CommandHandlers } from "./lib/commands";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgentPanel, type AgentPrefillOptions } from "./agent/AgentPanel";
 import { CodeSidebar } from "./agent/CodeSidebar";
-import { CodeToolbar, CodeWorkspace, type CodePage } from "./agent/CodeWorkspace";
+import { CodeWorkspace, type CodePage } from "./agent/CodeWorkspace";
 import type { RequestedRepositoryFile } from "./agent/RepositoryFiles";
 import { agentDisplayName } from "./agent/providers";
 import { ScreenQueueBar } from "./agent/ScreenQueueBar";
@@ -42,6 +42,7 @@ import { ProjectHome } from "./projects/ProjectHome";
 import { PrototypePanel } from "./prototype/PrototypePanel";
 import { PrototypePlayer } from "./prototype/PrototypePlayer";
 import { ClipboardDialog } from "./shell/ClipboardDialog";
+import { DeveloperNav } from "./shell/DeveloperNav";
 import { RunProject } from "./shell/RunProject";
 import { SettingsDialog } from "./shell/SettingsDialog";
 import { useProfileSwitch } from "./shell/SwitchProfile";
@@ -140,7 +141,7 @@ export default function App() {
   const [canvasPage, setCanvasPage] = useState<CanvasPage>("canvas");
   const [canvasSidebarTab, setCanvasSidebarTab] = useState<CanvasSidebarTab>("chat");
   const [inspectorOpen, setInspectorOpen] = useState({ canvas: true, prototype: true });
-  const [codePage, setCodePage] = useState<CodePage>("files");
+  const [codePage, setCodePage] = useState<CodePage>("browser");
   // Once visited, Code Connect stays mounted for that repository and profile: its preview, instance
   // and undo wait, inactive, while the person is elsewhere.
   const [connectVisited, setConnectVisited] = useState("");
@@ -245,15 +246,17 @@ export default function App() {
   const screenQueue = useScreenQueue(
     code,
     projectScope,
-    installing ? "Aguardando a instalação" : canvas.busy ? "Aguardando o agente do Canvas" : "",
+    installing ? "Aguardando a instalação" : canvas.busy ? "Aguardando o agente de Designer" : "",
     code.session.connected ? code.session.isMock : workspace?.acpConfig.useMockAgent ?? false,
   );
-  const moved = showProjects || activeTab !== "canvas" || canvasPage !== "canvas" || codePage !== "files";
+  // Since the project was entered, whatever was on screen: choosing where it already is counts too.
+  const [chosen, setChosen] = useState(false);
+  const moved = showProjects || chosen;
   const screens = workspace?.documents.filter((doc) => doc.role === "screen").length ?? 0;
   useLanding(entry, devServer, screens, moved, () => showView("developer", { codePage: "browser" }));
 
   const showCodeChat = activeTab === "code" && (codePage === "files" || codePage === "browser");
-  // Tokens belongs to Canvas & IR: its side panel is the Canvas chat, never the Code one.
+  // Tokens belongs to Designer: its side panel is the Canvas chat, never the Code one.
   const showTokensChat = inTokens && tokensChatOpen;
   const [tokenFilter, setTokenFilter] = useState("");
   function openTokens(filter = "") {
@@ -280,6 +283,7 @@ export default function App() {
       setCodePage(code.permissions.length && page === "components" ? "browser" : page);
     }
     setActiveTab(viewTabs[view]);
+    setChosen(true);
     // Also a view that does not change: it may be the first choice made in it.
     if (shownProject.current) rememberView(shownProject.current, view);
   }
@@ -742,7 +746,8 @@ export default function App() {
     setProjectPath(path);
     setProjectRevision((revision) => revision + 1);
     setEntry(path ? { path, origin, created, decided: created || saved !== null } : null);
-    setCodePage("files");
+    setChosen(false);
+    setCodePage("browser");
     setCanvasPage("canvas");
     setCanvasSidebarTab("chat");
     setInspectorOpen({ canvas: true, prototype: true });
@@ -1195,7 +1200,7 @@ export default function App() {
       attach: options?.attach ?? true,
       taskKind: options?.taskKind ?? "general",
     });
-    showView("developer", { codePage: options?.page ?? (codeBrowserShared ? "browser" : "files") });
+    showView("developer", { codePage: options?.page ?? "browser" });
   };
 
   const requestImplementation = (text: string) => {
@@ -1430,6 +1435,9 @@ export default function App() {
           canvas={canvas}
           code={code}
           runProject={<RunProject controller={runner} devServer={devServer} notify={notify} />}
+          developerNav={activeTab === "code" && (
+            <DeveloperNav page={codePage} onPage={codeView} onTheme={commands.theme || null} />
+          )}
           onOpenScreenFig={() => handleOpenFig("screen")}
           onOpenDsFig={() => handleOpenFig("design_system")}
           onOpenClipboardModal={() => setClipboardOpen(true)}
@@ -1494,18 +1502,6 @@ export default function App() {
             onInspectNode={(id) => selectedDocId && revealLayer(selectedDocId, id)}
           />
         )}
-        <CodeToolbar
-          workspace={workspace}
-          devServer={devServer}
-          visible={activeTab === "code"}
-          page={codePage}
-          shared={codeBrowserShared}
-          onPage={codeView}
-          onLinks={() => {
-            setTokenFilter("");
-            openMappings();
-          }}
-        />
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <LayerTree
             visible={inCanvasEditor || showTokensChat}
@@ -1737,10 +1733,7 @@ export default function App() {
             connectView={connectView}
             shared={codeBrowserShared}
             onShared={setCodeBrowserShared}
-            onPage={(page) => {
-              setTokenFilter("");
-              setCodePage(page);
-            }}
+            onPage={codeView}
             onPrepare={(text) => {
               setAgentPrefillOptions({ attach: true, taskKind: "general" });
               setAgentPrefillPrompt(text);
@@ -1945,7 +1938,7 @@ export default function App() {
             if (colors) void refreshTokens();
             if (implement) {
               screenQueue.start(applied.screens);
-              showView("developer", { codePage: "files" });
+              showView("developer", { codePage: "browser" });
             }
             const pages = applied.screens.length;
             notify(pages === 0 ? "O app agora usa as cores do design."

@@ -3,10 +3,11 @@ import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const bar = (page) => page.getByRole("banner");
-const areas = (page) => page.getByRole("navigation", { name: "Áreas do projeto" });
-const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
-const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
-const browser = (page) => page.getByRole("region", { name: "Navegador local" });
+const areas = (page) => page.getByRole("navigation", { name: "Visões do projeto" });
+const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Designer" });
+const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
+const server = (page) => page.getByRole("group", { name: "Servidor local" });
+const browser = (page) => page.getByRole("region", { name: "App local" });
 const menu = (page) => bar(page).getByRole("group", { name: "Opções do projeto" });
 const failure = (page) => bar(page).getByRole("group", { name: "Falha ao rodar o projeto" });
 const run = (page, name = "Rodar projeto") => button(bar(page), name).first();
@@ -353,7 +354,7 @@ test("cancelling the background install in Code opens nothing and is not an erro
   await create(page);
   await expect(run(page, "Instalando dependências…")).toBeVisible();
   await openDeveloper(page);
-  await button(tools(page), "Cancelar instalação").click();
+  await button(server(page), "Cancelar instalação").click();
   await expect(run(page)).toBeEnabled();
   await twoFrames(page);
   await expect(failure(page)).toHaveCount(0);
@@ -606,15 +607,15 @@ async function expectNothingRan(page) {
   await expect(page.locator("dialog[open]")).toHaveCount(0);
 }
 
-test("a web repository without a design opens in Navegador and runs nothing", async ({ page }) => {
+test("a web repository without a design opens in App and runs nothing", async ({ page }) => {
   await openFrom(page, blog);
   await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
-  await expect(codeTool(page, "Navegador")).toHaveAttribute("aria-current", "page");
+  await expect(codeTool(page, "App")).toHaveAttribute("aria-current", "page");
   await expect(button(browser(page), "Rodar projeto")).toBeVisible();
   await expect(browser(page)).toContainText("Clique em Rodar projeto para instalar o que falta e abrir o app aqui.");
-  // Starting without installing stays in the tools of Code.
-  await expect(button(browser(page), "Iniciar Vite")).toHaveCount(0);
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  // Starting without installing stays in the server controls, outside the card.
+  await expect(button(browser(page).locator(".figmify-canvas-grid"), "Iniciar Vite")).toHaveCount(0);
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await expect(page.getByText(noApp)).toHaveCount(0);
   await expectNothingRan(page);
 
@@ -628,7 +629,7 @@ test("a web repository without a design opens in Navegador and runs nothing", as
   await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
 });
 
-test("a clone without its dependencies opens its app after one confirmation in Navegador", async ({ page }) => {
+test("a clone without its dependencies opens its app after one confirmation in App", async ({ page }) => {
   await openFrom(page, blog, { state: "missing" });
   await button(browser(page), "Rodar projeto").click();
   const dialog = page.getByRole("dialog", { name: "Rodar este projeto?" });
@@ -646,15 +647,15 @@ test("a clone without its dependencies opens its app after one confirmation in N
   expect(others).toEqual([]);
 });
 
-for (const [left, place] of [["Navegador", "app"], ["Componentes", "components"]]) {
-  test(`the next web repository also opens in Navegador after leaving from ${left}`, async ({ page }) => {
+for (const [left, place] of [["App", "app"], ["Componentes", "components"]]) {
+  test(`the next web repository also opens in App after leaving from ${left}`, async ({ page }) => {
     await openFrom(page, blog);
-    await expect(codeTool(page, "Navegador")).toHaveAttribute("aria-current", "page");
+    await expect(codeTool(page, "App")).toHaveAttribute("aria-current", "page");
     await openDeveloper(page, place);
     await button(page, "Projetos").click();
     await openFrom(page, "/projects/Site");
     await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
-    await expect(codeTool(page, "Navegador")).toHaveAttribute("aria-current", "page");
+    await expect(codeTool(page, "App")).toHaveAttribute("aria-current", "page");
     await expectNothingRan(page);
   });
 }
@@ -666,7 +667,7 @@ test("a repository with a design opens on Canvas", async ({ page }) => {
   await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
 });
 
-test("a folder without an app opens on Canvas and Navegador says what to do", async ({ page }) => {
+test("a folder without an app opens on Canvas and App says what to do", async ({ page }) => {
   const read = await holdReading(page);
   await openFrom(page, blog, { app: false });
   await openDeveloper(page, "app");
@@ -710,6 +711,21 @@ for (const back of [false, true]) {
   });
 }
 
+for (const [name, click] of [
+  ["Designer", (page) => viewButton(page, "designer").click()],
+  ["Canvas", (page) => canvasTools(page).getByRole("button", { name: "Canvas", exact: true }).click()],
+]) {
+  test(`choosing ${name}, already on screen, before the project is read prevents the jump`, async ({ page }) => {
+    const read = await holdReading(page);
+    await openFrom(page, blog);
+    await click(page);
+    await read();
+    await expect(run(page)).toBeVisible();
+    await twoFrames(page);
+    await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  });
+}
+
 test("going back to the projects before the project was read does not move either", async ({ page }) => {
   const read = await holdReading(page);
   await openFrom(page, blog);
@@ -740,7 +756,7 @@ for (const [name, start, stays] of [
     await expect(page.locator("header").getByText("Rodar projeto")).toBeVisible();
     await twoFrames(page);
     await stays(place);
-    await expect(areas(page).locator("[aria-current=page]")).toHaveText("Canvas & IR");
+    await expect(areas(page).locator("[aria-current=page]")).toHaveText("Designer");
   });
 }
 

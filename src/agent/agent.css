@@ -19,7 +19,7 @@
   container-type: inline-size;
   background: var(--color-panel);
 }
-.agent-root :where(button, select) {
+.agent-root :where(button, select):where(:not([data-plain] *)) {
   border-radius: 7px;
   cursor: pointer;
   min-height: 30px;
@@ -28,21 +28,21 @@
   font-weight: 500;
   color: var(--color-body);
 }
-.agent-root button {
+.agent-root button:where(:not([data-plain] *)) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
 }
-.agent-root :where(button):hover:not(:disabled) {
+.agent-root :where(button):where(:not([data-plain] *)):hover:not(:disabled) {
   background-color: var(--color-surface);
   color: var(--color-ink);
 }
-.agent-root button:disabled {
+.agent-root button:where(:not([data-plain] *)):disabled {
   opacity: 0.45;
   cursor: default;
 }
-.agent-root button[aria-pressed="true"] {
+.agent-root button:where(:not([data-plain] *))[aria-pressed="true"] {
   background: var(--color-selected);
   color: var(--color-accent);
 }
@@ -54,7 +54,7 @@
   background: var(--color-action-hover);
   color: white;
 }
-.agent-root :where(button, h3, small, .agent-context, .agent-facts, .agent-tool, .agent-permissions) svg {
+.agent-root :where(button, h3, small, .agent-context, .agent-facts, .agent-tool, .agent-permissions) svg:where(:not([data-plain] *)) {
   width: 15px;
   height: 15px;
   flex-shrink: 0;

@@ -1780,7 +1780,7 @@ export function TokensView({
               className="rounded-lg bg-selected px-2.5 py-1 text-[11px] font-medium text-accent disabled:opacity-50"
               onClick={onUseInAgent}
             >
-              Revisar frame em Code
+              Revisar frame no código
             </button>
           </div>
           {!frameIr ? (

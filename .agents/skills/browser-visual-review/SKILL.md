@@ -1,7 +1,7 @@
 ---
 name: browser-visual-review
 description: >-
-  Protocolo para alterações em Chrome isolado, CDP, aba compartilhada de Code,
+  Protocolo para alterações em Chrome isolado, CDP, aba compartilhada de Desenvolvedor,
   comparação visual 1x, captura de prévias ou configuração de Fast Refresh em
   src-tauri/src/browser/, src-tauri/src/fast_refresh/ e src/agent/. Use sempre
   que modificar CodeBrowser, visual_review, visual_diff, comparison.js ou
@@ -10,7 +10,7 @@ description: >-
 
 # Alterar navegador integrado, comparação visual ou Fast Refresh
 
-Guia de segurança e regressão para o pipeline de validação visual em Code ([src-tauri/src/browser/AGENTS.md](../../../src-tauri/src/browser/AGENTS.md), [src-tauri/src/fast_refresh/AGENTS.md](../../../src-tauri/src/fast_refresh/AGENTS.md) e [src/agent/AGENTS.md](../../../src/agent/AGENTS.md)).
+Guia de segurança e regressão para o pipeline de validação visual em Desenvolvedor ([src-tauri/src/browser/AGENTS.md](../../../src-tauri/src/browser/AGENTS.md), [src-tauri/src/fast_refresh/AGENTS.md](../../../src-tauri/src/fast_refresh/AGENTS.md) e [src/agent/AGENTS.md](../../../src/agent/AGENTS.md)).
 
 ## Checklist de invariantes antes de editar
 

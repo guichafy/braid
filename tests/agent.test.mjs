@@ -540,9 +540,9 @@ test("multi-provider permissions and launchOptions preserve custom args verbatim
   }
 
   assert.match(permissionModesFor("codex").manual.description, /workspace-write/);
-  assert.match(permissionModesFor("codex").manual.description, /Canvas & IR/);
-  assert.match(permissionModesFor("claude_code").manual.description, /Canvas & IR/);
-  assert.match(permissionModesFor("custom").manual.description, /Canvas & IR/);
+  assert.match(permissionModesFor("codex").manual.description, /Designer/);
+  assert.match(permissionModesFor("claude_code").manual.description, /Designer/);
+  assert.match(permissionModesFor("custom").manual.description, /Designer/);
 
   const customCfg = {
     provider: "custom",

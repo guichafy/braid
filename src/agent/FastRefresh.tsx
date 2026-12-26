@@ -109,7 +109,7 @@ export function FastRefresh({
       )}
       <button
         className="rounded-md p-1.5 text-muted hover:bg-hover"
-        title="Dispensar até voltar a Code"
+        title="Dispensar até voltar ao Desenvolvedor"
         aria-label="Dispensar aviso de Fast Refresh"
         onClick={() => setDismissed(true)}
       >

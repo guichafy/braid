@@ -45,7 +45,7 @@ O histórico de cada participante rastreia somente a própria origem. Desfazer p
 
 ## Segurança e limites operacionais
 
-A sessão permite operações de desenho em uma projeção. Nenhum par recebe acesso a diretórios, código, credenciais, processos, shell, configurações, navegador, ponte MCP, agentes ACP ou permissões de Canvas e Code. Não executar URLs, HTML, componentes de projeto, scripts ou instruções vindas do conteúdo. Toda referência a recurso deve apontar para um objeto aprovado da sessão, com tamanho e tipo verificados. Operações locais de repositório continuam sujeitas à validação de [acp/files.rs](../src-tauri/src/acp/files.rs).
+A sessão permite operações de desenho em uma projeção. Nenhum par recebe acesso a diretórios, código, credenciais, processos, shell, configurações, navegador, ponte MCP, agentes ACP ou permissões de Designer e Desenvolvedor. Não executar URLs, HTML, componentes de projeto, scripts ou instruções vindas do conteúdo. Toda referência a recurso deve apontar para um objeto aprovado da sessão, com tamanho e tipo verificados. Operações locais de repositório continuam sujeitas à validação de [acp/files.rs](../src-tauri/src/acp/files.rs).
 
 Manter o protocolo do transporte separado de solicitações de edição. O anfitrião verifica o papel e a época da sessão a cada lote. Autorizações concedidas por uma sessão anterior não se transferem. Limitar concorrência, aplicar contrapressão, descartar presença antes de edições e desconectar pares que excedam cotas. Registros de diagnóstico guardam apenas contagens, categorias de erro e duração. Dados temporários da sessão devem ter retenção explícita e remoção após encerramento seguro.
 

@@ -192,7 +192,7 @@ export function LayerTree({
 
   return (
     <aside
-      aria-label="Arquivos Figma, camadas, Assets e Chat do Canvas"
+      aria-label="Arquivos Figma, camadas, Assets e Chat de Designer"
       className={
         visible
           ? "relative flex shrink-0 flex-col border-r border-line bg-panel"
@@ -534,7 +534,7 @@ export function LayerTree({
       {isChatTab
         ? chatMax > chatMin && (
             <SidebarDivider
-              label="Largura do chat do Canvas"
+              label="Largura do chat de Designer"
               min={chatMin}
               max={chatMax}
               value={chatWidth}

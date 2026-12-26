@@ -483,7 +483,7 @@ async function openContextProject(page) {
 
 test("browses library categories from Canvas and cancels without disturbing an inner layer", async ({ page }) => {
   await openContextProject(page);
-  const chat = page.getByRole("region", { name: "Chat do Canvas" });
+  const chat = page.getByRole("region", { name: "Chat de Designer" });
   const trigger = chat.getByRole("button", { name: /Seleção enviada ao agente/ });
   const attach = chat.getByRole("checkbox", { name: "Anexar" });
   const draft = chat.getByRole("textbox", { name: "Pedido ao agente" });
@@ -523,7 +523,7 @@ test("browses library categories from Canvas and cancels without disturbing an i
 test("searches closed groups in Code, distinguishes icons and attaches only the chosen set", async ({ page }) => {
   await openContextProject(page);
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Code" });
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
   const trigger = chat.getByRole("button", { name: /Seleção enviada ao agente/ });
   const search = page.getByRole("combobox", { name: "Buscar em todos os arquivos" });
   await trigger.click();
@@ -587,7 +587,7 @@ test("keeps large context lists bounded and restores browsing after a search", a
 test("offers guidance when no design is open and leaves the draft available", async ({ page }) => {
   await page.evaluate(() => { window.projectDocuments = { documents: [] }; });
   await button(page, "Abrir projeto").click();
-  const chat = page.getByRole("region", { name: "Chat do Canvas" });
+  const chat = page.getByRole("region", { name: "Chat de Designer" });
   const trigger = chat.getByRole("button", { name: /Seleção enviada ao agente/ });
   await trigger.click();
   await expect(page.getByText("Abra um arquivo .fig ou selecione uma camada no Canvas.")).toBeVisible();

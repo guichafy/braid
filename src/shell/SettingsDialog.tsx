@@ -589,8 +589,8 @@ export function SettingsDialog({
                 </p>
                 <p>
                   {provider === "devin"
-                    ? "Vale em Canvas & IR e Code até fechar o Figmify. A configuração global do Devin permanece igual."
-                    : "Vale até fechar o Figmify. Em Canvas & IR, a escrita no repositório permanece bloqueada para isolar o design."}
+                    ? "Vale em Designer e Desenvolvedor até fechar o Figmify. A configuração global do Devin permanece igual."
+                    : "Vale até fechar o Figmify. No Designer, a escrita no repositório permanece bloqueada para isolar o design."}
                 </p>
                 {permissions.permissionMode === "bypass" && (
                   <p className="font-medium text-warning">Ao trocar de repositório, a permissão volta a Manual.</p>
@@ -616,8 +616,8 @@ export function SettingsDialog({
               />
               <span>
                 {provider === "devin"
-                  ? "Confirmo o uso de Bypass em Canvas & IR e Code, inclusive para comandos e alterações de arquivos sem aprovação prévia."
-                  : "Confirmo o uso de Bypass em Code, inclusive para comandos e alterações de arquivos sem aprovação prévia."}
+                  ? "Confirmo o uso de Bypass em Designer e Desenvolvedor, inclusive para comandos e alterações de arquivos sem aprovação prévia."
+                  : "Confirmo o uso de Bypass em Desenvolvedor, inclusive para comandos e alterações de arquivos sem aprovação prévia."}
               </span>
               <ShieldAlert size={16} className="shrink-0" aria-hidden="true" />
             </label>
@@ -656,7 +656,7 @@ export function SettingsDialog({
               Conectar o servidor MCP do Figmify
             </div>
             <p className="mt-0.5 text-[11px] text-muted">
-              Em Code, o agente consulta camadas, imagens, tokens, Code Connect e skills. Em Canvas & IR, o chat edita o documento pela ponte local. O executável externo mantém suas próprias permissões no computador.
+              Em Desenvolvedor, o agente consulta camadas, imagens, tokens, Code Connect e skills. Em Designer, o chat edita o documento pela ponte local. O executável externo mantém suas próprias permissões no computador.
             </p>
           </div>
         </label>

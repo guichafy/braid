@@ -97,7 +97,7 @@ async fn the_canvas_chat_analyzes_tokens_without_editing_and_refuses_to_configur
     };
 
     let error = request("tokens_configure").await.unwrap_err().to_string();
-    assert!(error.contains("chat de Code"), "{error}");
+    assert!(error.contains("chat de Desenvolvedor"), "{error}");
     assert!(idle(&state));
 
     let running = tokio::spawn(request("tokens_suggest"));

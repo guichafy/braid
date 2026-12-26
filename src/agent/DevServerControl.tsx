@@ -27,10 +27,9 @@ import type { DevServerController } from "./useDevServer";
 
 interface ToolbarProps {
   controller: DevServerController;
-  onOpenBrowser: () => void;
 }
 
-export function DevServerToolbar({ controller, onOpenBrowser }: ToolbarProps) {
+export function DevServerToolbar({ controller }: ToolbarProps) {
   const {
     snapshot,
     selectedTarget,
@@ -56,11 +55,21 @@ export function DevServerToolbar({ controller, onOpenBrowser }: ToolbarProps) {
   const isStopping = status === "stopping";
   const isError = status === "error";
   const waiting = status === "stopped" && controller.remembered?.enabled;
+  const running = (
+    <>
+      <span className={`size-2 shrink-0 rounded-full ${error ? "bg-warning" : "bg-success"}`} aria-hidden="true" />
+      <span className="whitespace-nowrap">{formatRunningLabel(snapshot, selectedTarget)}{snapshot.external && " · externo"}</span>
+    </>
+  );
   const showLogsToggle = hasLogs || status !== "stopped" || Boolean(error) || controller.remembered;
 
   return (
     <div
-      className="relative flex shrink-0 items-center gap-1"
+      role="group"
+      aria-label="Servidor local"
+      // The buttons here keep their own look inside the bar of the page (see agent.css).
+      data-plain
+      className="relative ml-auto flex shrink-0 items-center gap-1"
       onBlur={(event) => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
           setMenuOpen(false);
@@ -77,25 +86,21 @@ export function DevServerToolbar({ controller, onOpenBrowser }: ToolbarProps) {
       <div className="inline-flex shrink-0 items-center rounded-md border border-line bg-surface p-0.5 text-xs">
         {isRunning ? (
           <>
-            <button
-              type="button"
-              onClick={() => {
-                if (snapshot.url) onOpenBrowser();
-                else setLogsOpen(true);
-              }}
-              className="flex items-center gap-1.5 rounded px-2 py-1 font-medium text-ink hover:bg-hover"
-              title={
-                snapshot.url
-                  ? `Servidor em execução em ${snapshot.url} — clique para abrir a aba Navegador`
-                  : error ?? "Servidor local em execução"
-              }
-            >
-              <span
-                className={`size-2 shrink-0 rounded-full ${error ? "bg-warning" : "bg-success"}`}
-                aria-hidden="true"
-              />
-              <span className="whitespace-nowrap">{formatRunningLabel(snapshot, selectedTarget)}{snapshot.external && " · externo"}</span>
-            </button>
+            {/* The page of the app is the one around this: only a server with no address opens its output. */}
+            {snapshot.url ? (
+              <span className="flex items-center gap-1.5 px-2 py-1 font-medium text-ink" title={`Servidor em execução em ${snapshot.url}`}>
+                {running}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLogsOpen(true)}
+                className="flex items-center gap-1.5 rounded px-2 py-1 font-medium text-ink hover:bg-hover"
+                title={error ?? "Servidor local em execução"}
+              >
+                {running}
+              </button>
+            )}
             {snapshot.external ? (
               <button
                 type="button"
@@ -311,7 +316,7 @@ export function DevServerTrustDialog({ controller, repoPath }: DialogProps) {
       ? ["A pasta node_modules não foi encontrada. Se o comando falhar, instale as dependências do projeto antes."]
       : []),
     ...(confirmTarget.portBlocked
-      ? ["A porta 1420 é reservada ao Figmify. Configure outra porta para abrir o projeto no Navegador."]
+      ? ["A porta 1420 é reservada ao Figmify. Configure outra porta para abrir o projeto no App."]
       : []),
   ];
 
@@ -462,7 +467,7 @@ export function DevServerOutputPanel({ controller, onOpenBrowser, children }: Ou
               className="flex items-center gap-1.5 rounded-md bg-selected px-2.5 py-1 font-medium text-accent hover:underline"
             >
               <Globe size={13} aria-hidden="true" />
-              Abrir no Navegador
+              Abrir no App
             </button>
           )}
           {available ? (

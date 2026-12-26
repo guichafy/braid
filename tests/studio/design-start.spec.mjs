@@ -117,7 +117,7 @@ test("the agent writes the screens one by one, after the install", async ({ page
   await page.evaluate(() => { window.installSteps = ["wait"]; });
   await importDesign(page);
   await implement(page).check();
-  await expect(dialog(page)).toContainText("São 3 pedidos ao agente em Code.");
+  await expect(dialog(page)).toContainText("São 3 pedidos ao agente em Desenvolvedor.");
   await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.finishReply = resolve; }); });
   await button(dialog(page), "Aplicar ao app").click();
   await expect(queue(page).getByRole("status")).toHaveText("Aguardando a instalação · 1 de 3 · Dashboard");

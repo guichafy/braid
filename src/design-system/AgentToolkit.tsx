@@ -48,7 +48,7 @@ export function AgentToolkit({ profile, hasRepo, config, agent, busy }: Props) {
   const save = (choice: { skills: string[]; servers: string[] } | null) => run("save", async () => {
     setToolkit(await api.setDesignToolkit(choice));
     setDraft(undefined);
-    return "Conjunto salvo. Ele vale para os próximos pedidos em Code.";
+    return "Conjunto salvo. Ele vale para os próximos pedidos em Desenvolvedor.";
   });
 
   const toggle = (kind: "skills" | "servers", id: string, on: boolean) => setDraft((current) => current && ({
@@ -78,7 +78,7 @@ export function AgentToolkit({ profile, hasRepo, config, agent, busy }: Props) {
         {message}
         <div>
           <h2 className="text-base font-semibold text-ink">Skills e MCPs · {profile}</h2>
-          <p>O que os agentes de Code usam com este Design System. Cada perfil tem o seu conjunto.</p>
+          <p>O que os agentes de Desenvolvedor usam com este Design System. Cada perfil tem o seu conjunto.</p>
         </div>
 
         <section aria-label="Skills" className="space-y-3 border-t border-line pt-4">
@@ -129,7 +129,7 @@ export function AgentToolkit({ profile, hasRepo, config, agent, busy }: Props) {
             <button className={button} disabled={disabled} onClick={agent.toggleConnection}>Desconectar agente</button>
           ) : (
             <>
-              <p>Ao conectar, você autoriza o npx a baixar e executar os pacotes marcados nesta sessão de Code. A autorização termina com a sessão.
+              <p>Ao conectar, você autoriza o npx a baixar e executar os pacotes marcados nesta sessão de Desenvolvedor. A autorização termina com a sessão.
                 {session.connected && " Reconectar inicia uma nova sessão e mantém o chat visível."}</p>
               <button className={button} disabled={disabled || !wanted.length}
                 onClick={() => void agent.connectWith(wanted.map((server) => server.package))}>

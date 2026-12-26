@@ -150,7 +150,7 @@ export function DesignStart({ plan, agentName, onApply, onSkip }: Props) {
               <span>
                 Implementar as páginas marcadas com {agentName}, uma de cada vez
                 <span className="mt-0.5 block text-xs text-muted">
-                  São {picked.length === 1 ? "1 pedido" : `${picked.length} pedidos`} ao agente em Code. Você acompanha e pode parar quando quiser.
+                  São {picked.length === 1 ? "1 pedido" : `${picked.length} pedidos`} ao agente em Desenvolvedor. Você acompanha e pode parar quando quiser.
                 </span>
               </span>
             </label>
