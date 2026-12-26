@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -700,7 +700,7 @@ for (const back of [false, true]) {
   test(`whoever moved before the project was read stays where they are (${back ? "back on Canvas" : "in Code"})`, async ({ page }) => {
     const read = await holdReading(page);
     await openFrom(page, blog);
-    await openDeveloper(page, "links");
+    await openDesigner(page, "links");
     if (back) await viewButton(page, "designer").click();
     await read();
     await expect(run(page)).toBeVisible();
