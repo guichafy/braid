@@ -22,6 +22,8 @@ interface Props {
   agent: AgentController;
   devServer: DevServerController;
   runner: RunController;
+  /** Figmify created this project in the opening that is on screen. */
+  created: boolean;
   docId: string | null;
   selection: FigNode | null;
   attached: boolean;
@@ -68,6 +70,7 @@ function CodeContent({
   agent,
   devServer,
   runner,
+  created,
   docId,
   selection,
   attached,
@@ -153,6 +156,8 @@ function CodeContent({
           )}
           <CodeBrowser
             active={visible && page === "browser"}
+            repoPath={workspace.targetRepoPath}
+            created={created}
             config={workspace.acpConfig}
             session={session}
             busy={locked}

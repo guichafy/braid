@@ -27,16 +27,16 @@ export function useLanding(
   moved: boolean,
   land: () => void,
 ) {
-  const { discovered, snapshot } = devServer;
+  const { discovery, snapshot } = devServer;
   const settled = useRef<ProjectEntry | null>(null);
   useEffect(() => {
     if (!entry || settled.current === entry) return;
     // Another folder was chosen before this one was read.
     const stays = moved || entry.decided || (snapshot.repoPath !== null && snapshot.repoPath !== entry.path);
-    if (!stays && !discovered) return;
+    if (!stays && discovery === "pending") return;
     settled.current = entry;
     if (stays || occupied()) return;
     const targets = snapshot.plan?.targets.length ?? 0;
     if (initialView({ saved: null, origin: entry.origin, screens, targets }) === "developer") land();
-  }, [entry, discovered, snapshot, screens, moved]);
+  }, [entry, discovery, snapshot, screens, moved]);
 }

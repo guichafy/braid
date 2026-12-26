@@ -381,7 +381,7 @@ const expand = (page) => page.getByRole("button", { name: "Mostrar conversa", ex
 const width = async (locator) => (await locator.boundingBox()).width;
 const viteServer = {
   targets: [{ id: "root:dev", label: "dev · vite", framework: "vite", frameworkLabel: "Vite", packageDir: "",
-    command: "vite", scriptCommand: "vite", packageManager: "npm", scriptName: "dev", trusted: true }],
+    command: "vite", scriptCommand: "vite", packageManager: "npm", scriptName: "dev", trusted: false }],
   recommendedTargetId: "root:dev",
 };
 const newScreen = "Crie uma tela nova no app, com página e endereço próprios, usando os componentes do projeto. A tela é ";

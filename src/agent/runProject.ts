@@ -1,8 +1,9 @@
 // Pure states and texts of "Rodar projeto".
 // Tested directly with `node --experimental-strip-types` (no JSX, no enum).
 
+import { readProjectValue, saveProjectValue } from "../lib/projectMemory.ts";
 import type {
-  DevServerState, DevServerTarget, EnvironmentReport, InstallPlan, ToolStatus,
+  DevServerPlan, DevServerState, DevServerTarget, EnvironmentReport, InstallPlan, ToolStatus,
 } from "./devServer";
 
 // `MAX_LISTED_PACKAGES` in src-tauri/src/dev_server/dependencies.rs cuts the list here.
@@ -156,3 +157,67 @@ export function nodeNote(target: DevServerTarget | null, environment: Environmen
   if (!node?.required || !target || target.install.created) return "";
   return `O projeto pede Node.js ${node.required}. Versão em uso: ${node.version ?? "desconhecida"}.`;
 }
+
+const scriptsKey = "figmify.project-scripts";
+
+/** The script of this folder that the person ran last, or `null` before the first time. */
+export function lastScript(repoPath: string): string | null {
+  const id = readProjectValue(scriptsKey, repoPath);
+  return typeof id === "string" ? id : null;
+}
+
+export const rememberScript = (repoPath: string, targetId: string) => saveProjectValue(scriptsKey, repoPath, targetId);
+
+export type QuietStep =
+  | { action: "wait" | "check" | "start" | "open" }
+  | { action: "skip"; reason: string };
+
+/**
+ * What the app may start without a click, or `null` when only the person can tell. A script that is
+ * not approved is still returned, so that `quietStep` says why nothing ran: it never gives its place
+ * to another approved one.
+ */
+export function quietTarget(plan: DevServerPlan, last: string | null): DevServerTarget | null {
+  const known = plan.targets.find(({ id }) => id === last);
+  if (known) return known;
+  const [first, ...others] = plan.targets.filter(({ trusted }) => trusted);
+  if (first) return others.length ? null : first;
+  return plan.targets.find(({ id }) => id === plan.recommendedId) ?? plan.targets[0] ?? null;
+}
+
+/**
+ * The next step of a start that nobody asked for. Never ends in a question or in an install.
+ * Checking runs programs of the computer, so everything that forbids the start comes before it.
+ */
+export function quietStep({ snapshot, discovery, target, reconnecting, preparing, stopped, environment }: {
+  snapshot: DevServerState;
+  discovery: "pending" | "ready" | "failed";
+  target: DevServerTarget | null;
+  reconnecting: boolean;
+  preparing: boolean;
+  stopped: boolean;
+  environment: EnvironmentReport | null;
+}): QuietStep {
+  const { status } = snapshot;
+  if (stopped) return skip("");
+  if (discovery === "failed") return skip("Não foi possível ler os scripts do projeto.");
+  if (discovery === "pending" || reconnecting || preparing) return { action: "wait" };
+  if (status === "installing" || status === "starting" || status === "stopping") return { action: "wait" };
+  if (status === "running") {
+    if (!environment) return { action: "check" };
+    return environment.chrome.ok ? { action: "open" } : skip(NO_CHROME);
+  }
+  if (status === "available") return skip("Há um servidor Vite em execução. Escolha qual usar.");
+  if (status === "error") return skip(snapshot.error ?? "");
+  if (!snapshot.plan?.targets.length) return skip("");
+  if (!target) return skip("Escolha o script que roda este projeto.");
+  if (!target.trusted) return skip("Os comandos deste projeto ainda não foram aprovados.");
+  if (willInstall(target, false)) return skip("Instale as dependências para rodar o app.");
+  if (!environment) return { action: "check" };
+  const [missing] = missingTools(environment);
+  if (missing) return skip(missing.message);
+  return environment.chrome.ok ? { action: "start" } : skip(NO_CHROME);
+}
+
+const NO_CHROME = "Instale o Google Chrome para ver o app aqui.";
+const skip = (reason: string): QuietStep => ({ action: "skip", reason });

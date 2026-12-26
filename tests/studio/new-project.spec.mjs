@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -109,29 +109,6 @@ async function open(page, path) {
   await page.evaluate((value) => { window.dialogPath = value; }, path);
   await button(page, "Abrir projeto").click();
   await expect(page.getByTitle(`Trocar repositório de código · ${path}`)).toBeVisible();
-}
-
-// The command waits in the backend for its turn, before it does anything.
-async function delay(page, command) {
-  await page.evaluate((delayed) => {
-    const tauri = window.__TAURI_INTERNALS__;
-    const invoke = tauri.invoke;
-    window.waiting = false;
-    tauri.invoke = async (name, ...args) => {
-      if (name === delayed && !window.waiting) {
-        window.waiting = true;
-        await new Promise((resolve) => { window.proceed = resolve; });
-      }
-      return invoke(name, ...args);
-    };
-  }, command);
-  return {
-    held: () => expect.poll(() => read(page, "waiting")).toBe(true),
-    release: async () => {
-      await page.evaluate(() => window.proceed());
-      await twoFrames(page);
-    },
-  };
 }
 
 async function expectAppOpenOnce(page) {
@@ -409,6 +386,8 @@ for (const answered of [false, true]) {
       window.devServerPlans[path] = structuredClone(window.devServerPlans["/projects/Vitrine"]);
       Object.assign(window.devServerPlans[path], { repoPath: path });
       window.devServerPlans[path].targets[0].install.state = "ready";
+      // Approved, it would start its own app.
+      window.devServerPlans[path].targets[0].trusted = false;
       window.projectDocuments = { documents: window.projectDocuments?.documents ?? [] };
     }, "/projects/Blog");
     await open(page, "/projects/Blog");
@@ -481,9 +460,10 @@ test("the background install waits for an agent that is connecting", async ({ pa
   await expect(page.getByRole("log")).toContainText("Resposta de code");
   await expect(run(page, "Instalando dependências…")).toBeVisible();
   await finishInstall(page);
-  await expect(run(page)).toBeEnabled();
-  expect(await commands(page)).toEqual(["install_dependencies"]);
-  expect(await opened(page)).toEqual([]);
+  // Desenvolvedor is on screen, so the app starts after it, apart from the session.
+  await expectAppOpenOnce(page);
+  expect(await commands(page)).toEqual(["install_dependencies", "run_project"]);
+  expect(await opened(page)).toMatchObject([{ share: false }]);
 });
 
 test("the background install waits for an agent that is working", async ({ page }) => {
@@ -491,10 +471,10 @@ test("the background install waits for an agent that is working", async ({ page 
   await permit(page).click();
   await expect(page.getByRole("log")).toContainText("Resposta de code");
   await expect(run(page, "Instalando dependências…")).toBeVisible();
-  await finishInstall(page);
-  await expect(run(page)).toBeEnabled();
-  await twoFrames(page);
   expect(await commands(page)).toEqual(["install_dependencies"]);
+  await finishInstall(page);
+  await expectAppOpenOnce(page);
+  expect(await commands(page)).toEqual(["install_dependencies", "run_project"]);
 });
 
 test("the background install begins again when an agent that connects gets in its way", async ({ page }) => {
@@ -1236,4 +1216,38 @@ test("who only has the link of a template reaches the file and leaves the credit
     mode: "figma", path: "/downloads/Painel (Community).fig",
     origin: { title: "Painel", url: "https://www.figma.com/community/file/1449/painel", author: "Estúdio Azul", license: "CC BY 4.0" },
   });
+});
+
+test("a created project shown in Desenvolvedor opens its app after the install, shared with the agent", async ({ page }) => {
+  await create(page);
+  await expect(run(page, "Instalando dependências…")).toBeVisible();
+  await openDeveloper(page);
+  await twoFrames(page);
+  expect(await commands(page)).toEqual(["install_dependencies"]);
+  await finishInstall(page);
+  await expectAppOpenOnce(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(failure(page)).toHaveCount(0);
+  expect(await commands(page)).toEqual(["install_dependencies", "run_project"]);
+  expect(await opened(page)).toMatchObject([{ share: true }]);
+  await expect(browser(page).getByText("Compartilhado com o agente", { exact: true })).toBeVisible();
+
+  // The next openings are of a project like any other, and keep the page shared.
+  await open(page, "/projects/Blog");
+  await open(page, vitrine);
+  await expect(browser(page).getByRole("img")).toBeVisible();
+  await expect.poll(() => opened(page)).toMatchObject([{ share: true }, { share: true }]);
+  expect(await commands(page)).toEqual(["install_dependencies", "run_project", "run_project"]);
+});
+
+test("a created project whose install fails starts nothing in Desenvolvedor", async ({ page }) => {
+  const offline = "Não foi possível baixar as bibliotecas. Verifique a internet e tente novamente.";
+  await create(page);
+  await openDeveloper(page);
+  await finishInstall(page, { error: offline });
+  await expect(browser(page).getByText(offline)).toHaveCount(1);
+  await twoFrames(page);
+  await expect(failure(page)).toHaveCount(0);
+  expect(await commands(page)).toEqual(["install_dependencies"]);
+  expect(await opened(page)).toEqual([]);
 });

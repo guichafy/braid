@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/tauri";
-import type { DevServerTarget, EnvironmentReport } from "./devServer";
-import { missingTools, needsApproval, plainError, runPhase, willInstall, type RunPhase } from "./runProject";
+import type { DevServerStatus, DevServerTarget, EnvironmentReport } from "./devServer";
+import {
+  missingTools, needsApproval, plainError, quietStep, quietTarget, runPhase, willInstall, type RunPhase,
+} from "./runProject";
 import type { DevServerController } from "./useDevServer";
 
 const CANCELLED = "O início foi cancelado.";
@@ -17,6 +19,8 @@ export interface OpenRequest {
   isolated: boolean;
   // The server was not running when this was asked for, so a tab already open has to load again.
   started: boolean;
+  // Nobody asked for it, so it only takes the place of an empty App page.
+  quiet: boolean;
 }
 
 export type RunQuestion =
@@ -31,8 +35,16 @@ export interface RunController {
   environment: EnvironmentReport | null;
   openRequest: OpenRequest | null;
   opened: (id: number) => void;
+  // Tells that the opening ended, with or without a page.
+  settled: (id: number) => void;
+  // Why the app did not start on its own, in one line, or "".
+  quietReason: string;
+  // The app may still start or open on its own.
+  settling: boolean;
   run: (options?: { forceInstall?: boolean }) => void;
   view: () => void;
+  // Uses a Vite that is already running and opens its app.
+  connect: (candidateId: string) => void;
   restart: () => void;
   stop: () => void;
   cancel: () => void;
@@ -75,9 +87,39 @@ interface Request {
   stops: number;
 }
 
-// One object for each creation.
-export interface CreatedProject {
+// One object for each time that a project is entered. A new one has its libraries installed once, on
+// their own.
+export interface ProjectOpening {
   path: string;
+  created: boolean;
+}
+
+// The start that nobody asked for, once for each opening: it waits for Desenvolvedor to appear and
+// goes on from there, in any view, until it opens the app or gives up.
+interface QuietStart {
+  opening: ProjectOpening | null;
+  hasLeft: () => boolean;
+  stage: "waiting" | "settling" | "over";
+  // The person decided something, so nothing else is said about this start.
+  taken: boolean;
+  // Acts of the visit when it began.
+  acts: number;
+  // What a command answered, valid while the server stays as it was. The reasons that can be read
+  // from the state are not kept.
+  refusal: { status: DevServerStatus; message: string } | null;
+}
+
+// What is being done for that start. Like a `Request`, only the one in `automatic` counts.
+interface QuietWork {
+  opening: ProjectOpening | null;
+  hasLeft: () => boolean;
+  stops: number;
+  // A question to the computer or to the backend has no answer yet.
+  busy: boolean;
+  // The project was read again after everything else was decided.
+  fresh: boolean;
+  sent: boolean;
+  openId: number | null;
 }
 
 interface CodeAgent {
@@ -101,10 +143,11 @@ export function useRunProject(
   code: CodeAgent,
   notify: (message: string) => void,
   showCode: (page?: "browser") => void,
-  // The project that this window has just created. Its libraries are installed once, on their own.
-  created: CreatedProject | null,
+  opening: ProjectOpening | null,
+  developerVisible: boolean,
 ): RunController {
-  const { hasLeft, snapshot, selectedTarget } = devServer;
+  const { hasLeft, snapshot, selectedTarget, acts, discovery, reconnecting, lastScript } = devServer;
+  const created = opening?.created ? opening : null;
   const [visit, setVisit] = useState({ hasLeft });
   const [stage, setStage] = useState<Stage>("idle");
   const [question, setQuestion] = useState<RunQuestion | null>(null);
@@ -116,7 +159,15 @@ export function useRunProject(
   const [onlyInstalled, setOnlyInstalled] = useState(false);
   const request = useRef<Request | null>(null);
   const openIds = useRef(0);
-  const prepared = useRef<CreatedProject | null>(null);
+  const prepared = useRef<ProjectOpening | null>(null);
+  // The new project whose libraries need nothing else on their own.
+  const [settledCreation, setSettledCreation] = useState<ProjectOpening | null>(null);
+  const [quiet, setQuiet] = useState<QuietStart>(() => ({
+    opening: null, hasLeft, stage: "waiting", taken: false, acts: 0, refusal: null,
+  }));
+  const automatic = useRef<QuietWork | null>(null);
+  // An answer may leave everything as it was, and the next step still has to be decided.
+  const [, decideAgain] = useState(0);
   // `used` as of now.
   const asked = useRef(false);
 
@@ -132,6 +183,21 @@ export function useRunProject(
     setUsed(false);
     setOnlyInstalled(false);
   }
+  if (quiet.opening !== opening) {
+    setQuiet({ opening, hasLeft, stage: "waiting", taken: false, acts, refusal: null });
+    // The computer may have changed since the same project was open before, and a page that was on
+    // its way belonged to that opening.
+    setChecked(null);
+    setOpenRequest((open) => (open?.quiet ? null : open));
+  } else if (quiet.hasLeft !== hasLeft) {
+    // Another folder in the same opening. A start already under way was not meant for it.
+    setQuiet({ ...quiet, hasLeft, acts, ...(quiet.stage !== "waiting" && { stage: "over", taken: true }) });
+  } else if (quiet.acts !== acts) {
+    setQuiet({ ...quiet, acts, stage: "over", taken: true });
+  } else if (quiet.stage === "waiting" && opening && developerVisible) {
+    setQuiet({ ...quiet, stage: "settling" });
+  }
+  const settling = quiet.stage === "settling";
   useLayoutEffect(() => () => {
     request.current = null;
     asked.current = false;
@@ -179,6 +245,9 @@ export function useRunProject(
     };
     request.current = item;
     asked.current = true;
+    // From here on it is the person who runs the project, also when this is refused.
+    automatic.current = null;
+    setQuiet((start) => ({ ...start, stage: "over", taken: true }));
     setUsed(true);
     setOnlyInstalled(false);
     setRefusal(null);
@@ -203,7 +272,9 @@ export function useRunProject(
     }
     // Decided now: the agent may have connected during the install.
     const { session, busy } = live.current.code;
-    setOpenRequest({ id: ++openIds.current, url, isolated: session.connected || busy, started: item.kind === "run" });
+    setOpenRequest({
+      id: ++openIds.current, url, isolated: session.connected || busy, started: item.kind === "run", quiet: false,
+    });
     live.current.showCode("browser");
   }
 
@@ -240,11 +311,11 @@ export function useRunProject(
   // Decides the next step from what is known now, as often as needed until something runs.
   async function advance(item: Request, notice = ""): Promise<void> {
     const { devServer: server, code: agent } = live.current;
-    // However the install of a new project is answered, the request decides again after it.
-    const install = server.pendingInstall();
-    if (install) {
+    // However something that nobody asked for is answered, the request decides again after it.
+    const unasked = server.pendingUnasked();
+    if (unasked) {
       move(item, "sending");
-      await install;
+      await unasked;
       if (!dropped(item)) await advance(item, notice);
       return;
     }
@@ -344,12 +415,106 @@ export function useRunProject(
     if (!created || prepared.current === created || !repoPath) return;
     // Another folder was chosen before this one was read, or a request took over while this waited
     // for the agent. Coming back later installs nothing.
-    if (repoPath !== created.path || asked.current) prepared.current = created;
-    else if (selectedTarget && !code.busy) {
+    if (repoPath !== created.path || asked.current) {
       prepared.current = created;
-      void prepareCreated(selectedTarget);
+      setSettledCreation(created);
+    } else if (selectedTarget && !code.busy) {
+      prepared.current = created;
+      void prepareCreated(selectedTarget).finally(() => {
+        // Otherwise it waits for the agent, and begins again after it.
+        if (prepared.current === created) setSettledCreation(created);
+      });
     }
   }, [created, snapshot.repoPath, selectedTarget, code.busy]);
+
+  // What each step reads from the state. The rest is known only by the start itself.
+  const running = snapshot.status === "running";
+  const quietScript = running ? selectedTarget : snapshot.plan && quietTarget(snapshot.plan, lastScript);
+  const nextQuietStep = (stopped: boolean) => quietStep({
+    snapshot, discovery, target: quietScript, reconnecting, stopped,
+    preparing: Boolean(created && settledCreation !== created && selectedTarget),
+    environment: checked && checked.targetId === quietScript?.id ? checked.report : null,
+  });
+
+  function giveUp(work: QuietWork, message = "") {
+    if (automatic.current !== work) return;
+    automatic.current = null;
+    const refusal = message ? { status: live.current.devServer.current().status, message } : null;
+    setQuiet((start) => (start.stage === "settling" ? { ...start, stage: "over", refusal } : start));
+  }
+
+  // One step at a time: each answer changes the state, and the next step is decided from it.
+  function takeQuietStep(work: QuietWork) {
+    const { devServer: server } = live.current;
+    const lost = () => automatic.current !== work || work.hasLeft();
+    const wait = (answer: Promise<unknown>) => {
+      work.busy = true;
+      void answer.finally(() => {
+        work.busy = false;
+        if (!lost()) decideAgain((count) => count + 1);
+      });
+    };
+    // What is on screen may be older than the project: another answer is about to replace it.
+    const reading = server.reading();
+    if (reading) return wait(reading);
+    if (server.pending || work.openId !== null || server.current() !== snapshot) return;
+
+    const step = nextQuietStep(server.stops() !== work.stops);
+    if (step.action !== "start") work.fresh = false;
+    if (step.action === "wait") return;
+    if (step.action === "skip" || !quietScript) return giveUp(work);
+    // From here on whatever happens belongs to this start, which never shows the output.
+    server.keepOutputClosed(true);
+    if (step.action === "check") {
+      const { id } = quietScript;
+      return wait(api.projectEnvironment(id).then(
+        (report) => { if (!lost()) setChecked({ targetId: id, report }); },
+        (err) => giveUp(work, plainError(err)),
+      ));
+    }
+    if (step.action === "open") {
+      const { url } = snapshot;
+      if (!url) return giveUp(work);
+      work.openId = ++openIds.current;
+      const { session, busy } = live.current.code;
+      setOpenRequest({ id: work.openId, url, isolated: session.connected || busy, started: work.sent, quiet: true });
+      return;
+    }
+    // It started once and stopped on its own.
+    if (work.sent) return giveUp(work, snapshot.error ?? "");
+    // The libraries may be gone since the project was read, and an approved install would bring them
+    // back without anyone asking.
+    if (!work.fresh) {
+      work.fresh = true;
+      return wait(server.refresh());
+    }
+    work.sent = true;
+    wait(server.runQuietly(quietScript).then(({ busy, refusal: message }) => {
+      // Something else came first, so nothing was sent.
+      if (busy) work.sent = false;
+      else if (message !== undefined) giveUp(work, message === CANCELLED ? "" : message);
+    }));
+  }
+
+  useEffect(() => {
+    if (!settling) {
+      automatic.current = null;
+      devServer.keepOutputClosed(false);
+      return;
+    }
+    let work = automatic.current;
+    if (work?.opening !== opening || work.hasLeft !== hasLeft) {
+      work = { opening, hasLeft, stops: devServer.stops(), busy: false, fresh: false, sent: false, openId: null };
+      automatic.current = work;
+    }
+    if (!work.busy) takeQuietStep(work);
+  });
+
+  const settled = useCallback((id: number) => {
+    if (automatic.current?.openId !== id) return;
+    automatic.current = null;
+    setQuiet((start) => (start.stage === "settling" ? { ...start, stage: "over" } : start));
+  }, []);
 
   // Everything after the answer of `run_project`, and the end of the agent, arrives as state.
   useEffect(() => {
@@ -404,7 +569,7 @@ export function useRunProject(
 
   function run(options?: { forceInstall?: boolean }) {
     if (request.current || hasLeft() || !selectedTarget) return;
-    if (devServer.pending && !devServer.pendingInstall()) return;
+    if (devServer.pending && !devServer.pendingUnasked()) return;
     if (snapshot.status === "running") return view();
     if (snapshot.status === "available") return showDetails();
     void check(begin("run", selectedTarget, options?.forceInstall));
@@ -420,6 +585,19 @@ export function useRunProject(
     finish(item);
   }
 
+  async function connect(candidateId: string) {
+    if (request.current || hasLeft() || devServer.pending || !selectedTarget) return;
+    const item = begin("view", selectedTarget);
+    move(item, "sending");
+    await devServer.resolveConflict(candidateId, "connect");
+    if (dropped(item)) return;
+    // Whatever went wrong was already said.
+    if (live.current.devServer.current().status !== "running") return end();
+    if (!environment?.chrome.ok) return check(item);
+    item.report = environment;
+    finish(item);
+  }
+
   function restart() {
     if (request.current || hasLeft() || devServer.pending || !selectedTarget) return;
     void check(begin("restart", selectedTarget));
@@ -431,7 +609,7 @@ export function useRunProject(
     end();
     if (hasLeft()) return;
     // Before anything was sent there is nothing to stop.
-    if (item?.stage === "sending" || devServer.pendingInstall() || status === "installing" || status === "starting") void devServer.stop();
+    if (item?.stage === "sending" || devServer.pendingUnasked() || status === "installing" || status === "starting") void devServer.stop();
   }
 
   function approve() {
@@ -458,6 +636,10 @@ export function useRunProject(
   const refused = refusal && refusal.targetId === selectedTarget?.id
     && ["ready", "update", "failed"].includes(current) ? refusal.message : "";
   const phase = refused ? "failed" : current;
+  // Read again each time, so that what the person solved elsewhere is not asked for any more.
+  const step = quiet.stage === "over" && !quiet.taken ? nextQuietStep(false) : null;
+  const quietReason = step?.action === "skip" ? step.reason
+    : step && quiet.refusal?.status === snapshot.status ? quiet.refusal.message : "";
 
   return {
     phase,
@@ -465,8 +647,12 @@ export function useRunProject(
     environment,
     openRequest,
     opened,
+    settled,
+    quietReason,
+    settling,
     run,
     view,
+    connect: (candidateId) => void connect(candidateId),
     restart,
     stop: () => { end(); void devServer.stop(); },
     cancel,
@@ -474,8 +660,8 @@ export function useRunProject(
     showDetails,
     active: stage !== "idle",
     checking: stage === "checking" || stage === "sending",
-    // A request can wait for the install of a new project, which nobody asked for.
-    blocked: stage === "idle" && ((devServer.pending && !devServer.pendingInstall()) || snapshot.status === "stopping"),
+    // A request can wait for what nobody asked for: the install of a new project or a quiet start.
+    blocked: stage === "idle" && ((devServer.pending && !devServer.pendingUnasked()) || snapshot.status === "stopping"),
     failures,
     suggestInstall: phase === "failed" && snapshot.suggestInstall,
     onlyInstalled,
