@@ -162,7 +162,7 @@ export default function App() {
   const [selectedCodeConnectId, setSelectedCodeConnectId] = useState<string | null>(null);
   const [agentPrefillPrompt, setAgentPrefillPrompt] = useState<string | null>(null);
   const [agentPrefillOptions, setAgentPrefillOptions] = useState<AgentPrefillOptions | null>(null);
-  const [codeAttached, setCodeAttached] = useState(true);
+  const [codeScreenAttached, setCodeScreenAttached] = useState(false);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [canvasPrefill, setCanvasPrefill] = useState<{ text: string; options: AgentPrefillOptions } | null>(null);
   const [codeBrowserShared, setCodeBrowserShared] = useState(false);
@@ -1208,14 +1208,14 @@ export default function App() {
   ) => {
     setAgentPrefillPrompt(text);
     setAgentPrefillOptions({
-      attach: options?.attach ?? true,
+      attach: options?.attach,
       taskKind: options?.taskKind ?? "general",
     });
     showView("developer", { codePage: options?.page ?? "browser" });
   };
 
-  const requestImplementation = (text: string) => {
-    prepareCodePrompt(text);
+  const requestImplementation = (text: string, attach?: boolean) => {
+    prepareCodePrompt(text, { attach });
   };
 
   const handleInspectSite = (element?: InspectedElement | null) => {
@@ -1224,8 +1224,8 @@ export default function App() {
       const live = code.session.connected
         ? code.session.mcpLive
         : workspace?.acpConfig.attachMcpServer;
-      const measure = Boolean(live && codeAttached && selectionSize(selectedNode));
-      setAgentPrefillOptions({ attach: true, taskKind: "general" });
+      const measure = Boolean(live && codeScreenAttached && selectionSize(selectedNode));
+      setAgentPrefillOptions({ taskKind: "general" });
       setAgentPrefillPrompt(buildInspectPrompt({ measure, element }));
     }
   };
@@ -1325,15 +1325,16 @@ export default function App() {
       ? `${ds.name} (${ds.spec}, ${ds.packageScope}, ${ds.primitives}, ${ds.styling})`
       : "o Design System ativo";
     requestImplementation(
-      `Confira no projeto se existe um componente para "${figmaName}"${componentKey ? ` (key: ${componentKey})` : ""} em ${stackDesc}. Use o export real se já existir. Caso contrário, crie <${suggestedComp} /> em React e TypeScript com os tokens do projeto. Sugira o vínculo no Code Connect com o caminho de importação e as propriedades verificadas.`
+      `Confira no projeto se existe um componente para "${figmaName}"${componentKey ? ` (key: ${componentKey})` : ""} em ${stackDesc}. Use o export real se já existir. Caso contrário, crie <${suggestedComp} /> em React e TypeScript com os tokens do projeto. Sugira o vínculo no Code Connect com o caminho de importação e as propriedades verificadas.`,
+      true,
     );
   };
 
   const changes = useDesignChanges(selectedDocId, selectedNode, workspace?.targetRepoPath, notify, (focused) => {
     if (focused) {
-      prepareCodePrompt(`Atualize “${selectedNode?.name}” apenas com as alterações desde o baseline. Confira a referência atual.`, { taskKind: "design_diff" });
+      prepareCodePrompt(`Atualize “${selectedNode?.name}” apenas com as alterações desde o baseline. Confira a referência atual.`, { attach: true, taskKind: "design_diff" });
     } else {
-      requestImplementation(`Implemente “${selectedNode?.name ?? "a seleção"}” com o Design System ativo. Valide as medidas e os tokens.`);
+      requestImplementation(`Implemente “${selectedNode?.name ?? "a seleção"}” com o Design System ativo. Valide as medidas e os tokens.`, true);
     }
   });
   const handleGenerateFromInspector = changes.implement;
@@ -1584,7 +1585,7 @@ export default function App() {
                     setAgentPrefillPrompt(null);
                     setAgentPrefillOptions(null);
                   }}
-                  onAttach={setCodeAttached}
+                  onScreenAttached={setCodeScreenAttached}
                   onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
                   browserOpen={codeBrowserShared}
                   onMappings={openMappings}
@@ -1694,6 +1695,7 @@ export default function App() {
                 setSelectedNodeId(selectedFrameId);
                 prepareCodePrompt(
                   "Revise os desvios de cor do frame em audit_ds_coverage. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.",
+                  { attach: true },
                 );
               }}
               onAskDevinTokens={(kind, text) => {
@@ -1741,7 +1743,8 @@ export default function App() {
             runner={runner}
             docId={selectedDocId}
             selection={selectedNode}
-            attached={codeAttached}
+            attached={codeScreenAttached}
+            onRequestSent={() => setChatCollapsed(false)}
             busyElsewhere={canvas.busy}
             visible={activeTab === "code"}
             page={codePage}
@@ -1750,7 +1753,7 @@ export default function App() {
             onShared={setCodeBrowserShared}
             onPage={codeView}
             onPrepare={(text) => {
-              setAgentPrefillOptions({ attach: true, taskKind: "general" });
+              setAgentPrefillOptions({ taskKind: "general" });
               setAgentPrefillPrompt(text);
             }}
             onSelectRepo={handleSelectRepo}

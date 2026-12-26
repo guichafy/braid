@@ -650,3 +650,152 @@ test("with no app to run, the address takes the focus once the project is read",
   await release();
   await expect(address(page)).toBeFocused();
 });
+
+/** Opens a project whose only document is the Design System library, as one created from code. */
+async function openLibraryProject(page) {
+  await page.goto(origin);
+  await page.evaluate(() => {
+    const node = (id, nodeType, name, children) => ({
+      docId: "ds", id, nodeType, name, width: 1440, height: 900, x: 0, y: 0, rotation: 0, opacity: 1, visible: true,
+      fills: [], strokes: [], effects: [], children, boundVariables: {}, variantProperties: {},
+    });
+    window.projectDocuments = {
+      documents: [{
+        id: "ds", name: "Biblioteca.ds.fig", filePath: "/projects/Loja/Biblioteca.ds.fig", role: "design_system",
+        images: {}, components: [], variableCollections: [], variables: [], nodeCount: 2,
+        pages: [node("1:0", "CANVAS", "Componentes", [node("1:1", "FRAME", "Botões", [])])],
+      }],
+    };
+  });
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page);
+}
+
+const attachBox = (page) => chat(page).getByRole("checkbox", { name: "Anexar" });
+const lastPrompt = (page) => page.evaluate(() => window.prompts.at(-1));
+const openSite = async (page) => {
+  await address(page).fill("http://localhost:5173");
+  await button(appPage(page), "Abrir").click();
+  await expect(button(appPage(page), "Inspecionar e corrigir")).toBeVisible();
+};
+
+test("a frame of the library is not an attached screen, and is not attached by itself", async ({ page }) => {
+  await openLibraryProject(page);
+  const log = chat(page).getByRole("log");
+  await expect(attachBox(page)).toBeEnabled();
+  await expect(attachBox(page)).not.toBeChecked();
+  await expect(button(log, "Criar uma tela")).toBeVisible();
+  await expect(button(log, "Implementar tela")).toHaveCount(0);
+  await expect(log.getByRole("heading", { name: "Explore o projeto" })).toBeVisible();
+  await openSite(page);
+  await expect(button(appPage(page), "Comparar com Figma")).toHaveCount(0);
+
+  // A text prepared about a file of the repository does not bring the library along.
+  await openDeveloper(page, "files");
+  await button(page, "src").click();
+  await button(page, "Card.tsx").click();
+  await button(page, "Pedir ao agente").click();
+  await expect(prompt(page)).toHaveValue(/Card\.tsx/);
+  await expect(attachBox(page)).not.toBeChecked();
+  await prompt(page).press("Enter");
+  await expect.poll(() => lastPrompt(page)).toMatchObject({ attachFrameNodeId: null });
+});
+
+test("a library layer ticked on purpose goes with the request without becoming a screen", async ({ page }) => {
+  await openLibraryProject(page);
+  await attachBox(page).check();
+  await expect(button(chat(page).getByRole("log"), "Criar uma tela")).toBeVisible();
+  await openSite(page);
+  await expect(button(appPage(page), "Comparar com Figma")).toHaveCount(0);
+  await prompt(page).fill("Ajuste o botão");
+  await prompt(page).press("Enter");
+  await expect.poll(() => lastPrompt(page)).toMatchObject({ attachFrameDocId: "ds", attachFrameNodeId: "1:1" });
+});
+
+test("without an attached screen the inspection does not ask for the 1:1 size", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await openSite(page);
+  const inspect = button(appPage(page), "Inspecionar e corrigir");
+  const notice = appPage(page).getByText("A medição 1:1 requer");
+  await appPage(page).getByLabel("Tamanho da página").selectOption("mobile");
+  await expect(notice).toBeVisible();
+  await expect(inspect).toBeDisabled();
+
+  await attachBox(page).uncheck();
+  await expect(notice).toHaveCount(0);
+  await inspect.click();
+  await expect(inspect).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(inspect).toHaveAttribute("aria-pressed", "false");
+
+  // Also when it is asked from the chat.
+  await openDeveloper(page, "files");
+  await button(chat(page), "Criar uma tela").click();
+  await button(chat(page).getByRole("log"), "Inspecionar e corrigir").click();
+  await expect(inspect).toHaveAttribute("aria-pressed", "true");
+});
+
+test("unticking the attachment ends an open comparison", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await openSite(page);
+  await button(appPage(page), "Comparar com Figma").click();
+  const comparison = appPage(page).getByText("Modo comparação", { exact: true });
+  await expect(comparison).toBeVisible();
+  await attachBox(page).uncheck();
+  await expect(comparison).toHaveCount(0);
+  await attachBox(page).check();
+  await expect(button(appPage(page), "Comparar com Figma")).toBeVisible();
+  await expect(comparison).toHaveCount(0);
+});
+
+test("sending the errors to the agent opens the collapsed conversation", async ({ page }) => {
+  await openDeveloper(page);
+  await page.evaluate(() => { window.previewDiagnostics = [{ id: 1, kind: "TypeError", line: 12, column: 3 }]; });
+  await openSite(page);
+  await collapse(page).click();
+  await button(appPage(page), "Diagnósticos da prévia (1)").click();
+  await button(appPage(page), "Enviar erros ao agente").click();
+  await expect(chat(page).getByRole("log")).toContainText("Verifique estes erros da prévia");
+});
+
+test("a message being written keeps the focus when the App page opens", async ({ page }) => {
+  await openDeveloper(page, "files");
+  await prompt(page).fill("Rascunho");
+  await prompt(page).press("Control+5");
+  await expect(address(page)).toBeVisible();
+  await twoFrames(page);
+  await expect(prompt(page)).toBeFocused();
+});
+
+test("a message being written keeps the focus when the project read ends", async ({ page }) => {
+  await page.goto(origin);
+  const release = await holdProjectReads(page);
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page, "files");
+  await prompt(page).focus();
+  await prompt(page).press("Control+5");
+  await asked(page);
+  await release();
+  await expect(prompt(page)).toBeFocused();
+});
+
+test("focus moved while the project is read stays where it was moved", async ({ page }) => {
+  await page.goto(origin);
+  const release = await holdProjectReads(page);
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page);
+  await asked(page);
+  await prompt(page).focus();
+  await release();
+  await expect(prompt(page)).toBeFocused();
+});
+
+test("asking to implement a library layer from Designer attaches it", async ({ page }) => {
+  await openLibraryProject(page);
+  await openDesigner(page, "canvas");
+  await button(page, "Implementar").click();
+  await expect(prompt(page)).toHaveValue(/Implemente “Botões”/);
+  await expect(attachBox(page)).toBeChecked();
+});

@@ -25,6 +25,8 @@ interface Props {
   docId: string | null;
   selection: FigNode | null;
   attached: boolean;
+  /** A request left for the conversation without passing through it. */
+  onRequestSent: () => void;
   visible: boolean;
   busyElsewhere: boolean;
   page: CodePage;
@@ -69,6 +71,7 @@ function CodeContent({
   docId,
   selection,
   attached,
+  onRequestSent,
   visible,
   busyElsewhere,
   page,
@@ -165,6 +168,7 @@ function CodeContent({
             onSendDiagnostics={(request) => {
               const mock = session.connected ? session.isMock : workspace.acpConfig.useMockAgent;
               void agent.send(request, null, mock);
+              onRequestSent();
             }}
             onCapture={onCapture}
             onInspect={onInspectSite}

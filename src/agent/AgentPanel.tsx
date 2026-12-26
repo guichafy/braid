@@ -76,7 +76,8 @@ interface Props {
   onClosePanel?: () => void;
   headerStart?: ReactNode;
   onBrowse?: () => void;
-  onAttach?: (value: boolean) => void;
+  /** Whether a screen of the Canvas goes with the next request. */
+  onScreenAttached?: (value: boolean) => void;
   busyElsewhere: boolean;
   // Why nothing can be sent now, for a reason that is not an agent. The rest of the panel works.
   blocked?: string;
@@ -363,7 +364,7 @@ export function AgentPanel({
   onClosePanel,
   headerStart,
   onBrowse,
-  onAttach,
+  onScreenAttached,
   busyElsewhere,
   blocked = "",
   browserOpen,
@@ -397,15 +398,16 @@ export function AgentPanel({
   const mcp = session.connected ? session.mcpAttached : config.attachMcpServer;
   const design = mode === "design";
   const [draft, setDraft] = useState("");
-  const [attach, setAttach] = useState(true);
+  const [attachScreens, setAttachScreens] = useState(true);
+  // A layer of the library is only attached by ticking that layer: a project without screens
+  // selects one by itself.
+  const [libraryLayer, setLibraryLayer] = useState<string | null>(null);
   const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>("general");
   // Reading the repository for tokens does not edit the Canvas, so it needs no live MCP.
   const lacksMcp = (kind: AgentTaskKind) =>
     design && kind !== "tokens_suggest" && (!mcp || (session.connected && !session.mcpLive));
   const needsMcp = lacksMcp(pendingTaskKind);
   const [previewModal, setPreviewModal] = useState<PreviewModalPayload | null>(null);
-  // Also the value of a new mount, which starts attached again.
-  useEffect(() => onAttach?.(attach), [attach, onAttach]);
   const [tab, setTab] = useState<"chat" | "history" | "skills" | "logs" | "session">("chat");
   const [skills, setSkills] = useState<ProjectSkill[]>([]);
   const [skillsError, setSkillsError] = useState("");
@@ -416,6 +418,14 @@ export function AgentPanel({
   const follow = useRef(true);
   const scrollTop = useRef(0);
   const node = selection ?? frame;
+  const libraryDoc = (id: string | null) => documents.some((doc) => doc.id === id && doc.role === "design_system");
+  const library = !design && libraryDoc(docId);
+  const layerKey = docId && node ? `${docId}/${node.id}` : null;
+  const attach = library ? libraryLayer !== null && libraryLayer === layerKey : attachScreens;
+  function setAttach(value: boolean, doc = docId, layer = node?.id) {
+    if (!design && libraryDoc(doc)) setLibraryLayer(value ? `${doc}/${layer}` : null);
+    else setAttachScreens(value);
+  }
   const docImages = useMemo(
     () => documents.find((doc) => doc.id === docId)?.images,
     [documents, docId],
@@ -494,7 +504,9 @@ export function AgentPanel({
   }
   useEffect(() => {
     if (prefill) {
-      setAttach(prefillOptions?.attach ?? true);
+      // Without a choice of its own, a text keeps the library out.
+      if (prefillOptions?.attach !== undefined) setAttach(prefillOptions.attach);
+      else setAttachScreens(true);
       edit(prefill, prefillOptions?.taskKind ?? "general");
       onClearPrefill?.();
     }
@@ -612,9 +624,12 @@ export function AgentPanel({
     return list;
   }, [ds?.name, node]);
 
+  // The library is not a screen, even when one of its layers goes with the request.
+  const screenAttached = attach && !!target && !libraryDoc(docId);
+  // Also the value of a new mount, which starts attached again.
+  useEffect(() => onScreenAttached?.(screenAttached), [screenAttached, onScreenAttached]);
   // Without a screen of the Canvas, Desenvolvedor starts from the app instead of the design.
-  const attached = attach && !!target;
-  const fromApp = !design && !turns.length && !attached;
+  const fromApp = !design && !turns.length && !screenAttached;
   const choices = design
     ? node
       ? designSuggestions
@@ -666,7 +681,7 @@ export function AgentPanel({
             <button
               key={name}
               onClick={() => {
-                setAttach(true);
+                setAttachScreens(true);
                 edit(text);
               }}
             >
@@ -677,7 +692,7 @@ export function AgentPanel({
           ))}
       {!tokensContext && !fromApp && (
         <button onClick={() => {
-          setAttach(true);
+          setAttachScreens(true);
           edit(draft.trim() || (design ? "Crie uma tela com Auto Layout e componentes do Design System para " : "Implemente a seleção em blocos reutilizáveis e confira o resultado visual."), "multi_pass");
         }}>
           <WandSparkles />{design ? "Criar em três etapas" : "Implementar em três etapas"}<ArrowUpRight />
@@ -927,7 +942,7 @@ export function AgentPanel({
                       ? "Crie e edite no Canvas"
                       : browserOpen
                         ? "Revise o site em execução"
-                        : attached
+                        : screenAttached
                           ? "Do Figma para o projeto"
                           : "Explore o projeto"}
                 </h2>
@@ -953,7 +968,7 @@ export function AgentPanel({
                     "O simulador gera uma prévia de exemplo. Para inspecionar o site com DevTools, conecte um agente local."
                   ) : browserOpen ? (
                     "Peça ao agente para conferir o layout, o console e as requisições na página aberta."
-                  ) : !attached ? (
+                  ) : !screenAttached ? (
                     "Consulte os arquivos do repositório, configure tokens ou abra o site para revisar a implementação."
                   ) : (
                     <>
@@ -1055,7 +1070,7 @@ export function AgentPanel({
                 disabled={locked || !visible}
                 onSelect={(doc, id) => {
                   if (doc !== docId || id !== node?.id) onSelect(doc, id);
-                  setAttach(true);
+                  setAttach(true, doc, id);
                 }}
               />
               {!design && node && (
@@ -1153,7 +1168,7 @@ export function AgentPanel({
                     const section = largeScreen.find((item) => item.id === e.target.value);
                     if (!section) return;
                     onSelect(docId, section.id);
-                    setAttach(true);
+                    setAttach(true, docId, section.id);
                     edit(`Implemente a seção “${section.name}” da tela “${ir?.frameName}” em React e TypeScript usando os componentes e tokens do Design System ativo. Preserve as seções que já existem na página e confira o resultado nas dimensões originais.`);
                   }}
                 >
