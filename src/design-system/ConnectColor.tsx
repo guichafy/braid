@@ -116,6 +116,8 @@ export function useConnectColor({ measured, metrics, changes, evidence, node, pr
         tokenConfig: { ...config, mappings: [...config.mappings.filter((m) => m !== mapping), next] },
         ...(reference ? { referenceTokens: [...(profile?.referenceTokens ?? []), reference] } : {}),
       });
+      // Saved, the choice is the mapping, which may change later elsewhere.
+      setChoice(null);
       notify("Vínculo salvo em Tokens. Os estilos do projeto permanecem iguais.");
     } catch (err) {
       notify(String(err));
