@@ -39,4 +39,4 @@ O processo da CLI usa uma [ponte HTTP local](https://modelcontextprotocol.io/spe
 
 Use `list_documents` e `list_frames` para escolher o documento. Envie o `docId` em cada chamada para evitar que clientes simultâneos mudem a seleção dos demais. `query_nodes` recebe `docId`, `query`, `offset` e `limit`. Apenas os dois primeiros campos são obrigatórios.
 
-No aplicativo, somente o agente de Canvas em turno de Design pode usar `batch`. Envie `docId` e uma lista `updates` de 1 a 128 itens com `nodeId` e os campos de `update_node`. Uma falha cancela o lote inteiro. Uma edição bem-sucedida gera uma única entrada em Desfazer.
+No aplicativo, somente o agente de Designer em turno de design pode usar `batch`. Envie `docId` e uma lista `updates` de 1 a 128 itens com `nodeId` e os campos de `update_node`. Uma falha cancela o lote inteiro. Uma edição bem-sucedida gera uma única entrada em Desfazer.
