@@ -710,6 +710,36 @@ test("a library layer ticked on purpose goes with the request without becoming a
   await prompt(page).fill("Ajuste o botão");
   await prompt(page).press("Enter");
   await expect.poll(() => lastPrompt(page)).toMatchObject({ attachFrameDocId: "ds", attachFrameNodeId: "1:1" });
+  // The layer goes, but it is not measured against the page.
+  expect((await lastPrompt(page)).visualReference).toBeNull();
+});
+
+test("the wand does not offer to implement a frame of the library", async ({ page }) => {
+  await openLibraryProject(page);
+  await prompt(page).fill("Primeiro pedido");
+  await prompt(page).press("Enter");
+  await expect(chat(page).getByRole("log")).toContainText("Concluído");
+  await button(chat(page), "Sugestões de pedido").click();
+  await expect(button(chat(page), "Explorar projeto")).toBeVisible();
+  await expect(button(chat(page), "Revisar mapeamentos")).toBeVisible();
+  await expect(button(chat(page), "Implementar tela")).toHaveCount(0);
+  await expect(button(chat(page), "Implementar em três etapas")).toHaveCount(0);
+});
+
+test("sending an inspected element keeps the screen unticked and the inspection available", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await openSite(page);
+  await attachBox(page).uncheck();
+  await appPage(page).getByLabel("Tamanho da página").selectOption("mobile");
+  const inspect = button(appPage(page), "Inspecionar e corrigir");
+  await inspect.click();
+  await appPage(page).getByRole("img", { name: /Chrome/ }).click();
+  await button(appPage(page), "Enviar para o chat").click();
+  await expect(prompt(page)).toHaveValue(/elemento selecionado/i);
+  await expect(attachBox(page)).not.toBeChecked();
+  await expect(appPage(page).getByText("A medição 1:1 requer")).toHaveCount(0);
+  await expect(inspect).toBeEnabled();
 });
 
 test("without an attached screen the inspection does not ask for the 1:1 size", async ({ page }) => {
