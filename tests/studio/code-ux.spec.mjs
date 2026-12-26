@@ -950,9 +950,14 @@ test("choosing a screen navigates the open tab without opening another", async (
 
 test("before the page is open, choosing a screen opens the app there", async ({ page }) => {
   await running(page);
-  await picker(page).click();
-  await screenItem(page, "Agenda").click();
+  await picker(page).press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(screenItem(page, "Agenda")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(appPage(page).getByRole("img", { name: /Chrome/ })).toBeVisible();
   await expect(picker(page)).toHaveAccessibleName("Tela do app: Agenda");
+  await expect(picker(page)).toBeFocused();
   expect(await page.evaluate(() => window.browserRequests.map((request) => request.url))).toEqual([`${appUrl}#/agenda`]);
 });
 
