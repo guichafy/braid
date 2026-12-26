@@ -517,6 +517,13 @@ export function CodeBrowser({
     takenRequest.current = openRequest.id;
     runner.opened(openRequest.id);
     const { url, isolated, started } = openRequest;
+    // Opening the app ends the typing of an address, even when its page is already there. A field
+    // still in use stays, with its text.
+    setTyping(false);
+    if (document.activeElement !== field.current) {
+      setEdited(false);
+      if (frame) setAddress(frame.url);
+    }
     if (attachedElsewhere) {
       setError("");
       setAddress(url);
@@ -536,8 +543,10 @@ export function CodeBrowser({
       setError("Informe uma URL local com a porta do servidor, como http://localhost:5173.");
       return;
     }
-    if (explicitUrl) setAddress(url);
-    else leaveField();
+    if (explicitUrl) {
+      setAddress(url);
+      setTyping(false);
+    } else leaveField();
     setEdited(false);
     setError("");
     if (browser) {
@@ -766,7 +775,12 @@ export function CodeBrowser({
                 setEdited(true);
               }}
               onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
+              onBlur={(e) => {
+                // The window losing the focus, to copy an address elsewhere, is not leaving.
+                if (document.activeElement === e.target) return;
+                setFocused(false);
+                if (!edited) setTyping(false);
+              }}
               onKeyDown={(e) => {
                 // Abandons what was typed, so that "Abrir" never opens a hidden draft.
                 const back = frame?.url ?? appUrl;
