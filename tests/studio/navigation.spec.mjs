@@ -1223,6 +1223,8 @@ test("a folder with only a library and an app opens for the developer, and remem
   await openFolder(page, shop);
   await openApp(page, "/projects/Vitrine");
   await current(page, "developer");
+  // A remembered view opens on Arquivos, while deciding again would open Navegador.
+  await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
   await openDesigner(page);
   await openFolder(page, shop);
   await openApp(page, "/projects/Vitrine");
@@ -1240,4 +1242,24 @@ test("the app found later does not take the focus from a field being written in"
   await current(page, "designer");
   await expect(prompt(page)).toBeFocused();
   await expect(prompt(page)).toHaveValue("Crie um login");
+});
+
+test("a pending permission only redirects a page without the chat", async ({ page }) => {
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
+  await openDeveloper(page);
+  await prompt(page).fill("Ajuste o app");
+  await prompt(page).press("Enter");
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+  await button(tools(page), "Componentes").click();
+  const ask = async (command) => {
+    await page.keyboard.press("Control+k");
+    const search = page.getByRole("combobox", { name: "Buscar comando" });
+    await search.fill(command);
+    await search.press("Enter");
+  };
+  await ask("navegador");
+  await expect(button(tools(page), "Navegador")).toHaveAttribute("aria-current", "page");
+  await ask("componentes");
+  await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
 });

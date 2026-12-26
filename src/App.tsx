@@ -275,10 +275,12 @@ export default function App() {
 
   function showView(view: ProjectView, { canvasPage: nextCanvas, codePage: nextCode }: { canvasPage?: CanvasPage; codePage?: CodePage } = {}) {
     if (nextCanvas) setCanvasPage(nextCanvas);
-    if (nextCode) setCodePage(nextCode);
     if (view === "designer" && canvas.permissions.length) showCanvasPermission(nextCanvas ?? canvasPage);
-    // A page asked for by name is shown as it is.
-    if (view === "developer" && !nextCode && code.permissions.length && (codePage === "connect" || codePage === "components")) setCodePage("files");
+    if (view === "developer") {
+      // Code Connect and Componentes have no chat to answer a request for permission in.
+      const page = nextCode ?? codePage;
+      setCodePage(code.permissions.length && (page === "connect" || page === "components") ? "files" : page);
+    }
     setActiveTab(viewTabs[view]);
     const { project, view: previous } = shown.current;
     shown.current.view = view;
@@ -328,6 +330,7 @@ export default function App() {
       const snap = await api.getWorkspaceState();
       setWorkspace(snap);
       setProjectPath(snap.targetRepoPath);
+      shown.current.project = snap.targetRepoPath;
       const init = pickInitialSelection(snap.documents, lastScreen(snap.targetRepoPath));
       setSelectedDocId(init.docId);
       setSelectedFrameId(init.frameId);
@@ -1247,12 +1250,15 @@ export default function App() {
       showView("developer", { codePage: "files" });
       return;
     }
+    // Another project may be open by the time the source is found.
+    const { project } = shown.current;
     try {
       const resolved = await api.resolveComponentSource(
         comp.name,
         comp.filePath,
         comp.importPath,
       );
+      if (shown.current.project !== project) return;
       setRequestedCodeFile({
         path: resolved.displayPath,
         sourceKind: resolved.sourceKind,
@@ -1264,6 +1270,7 @@ export default function App() {
       });
       showView("developer", { codePage: "files" });
     } catch (err) {
+      if (shown.current.project !== project) return;
       notify(`Não foi possível abrir o código de <${comp.name} />: ${String(err)}`);
     }
   };
@@ -1344,8 +1351,7 @@ export default function App() {
   };
   const codeView = (page: CodePage) => {
     setTokenFilter("");
-    setCodePage(page);
-    showView("developer");
+    showView("developer", { codePage: page });
   };
   const commands: CommandHandlers = {
     canvas: inProject && (() => canvasView("canvas")),
