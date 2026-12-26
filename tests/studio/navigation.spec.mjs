@@ -99,7 +99,7 @@ test("registers an npm Design System and uses its exact named import in Code Con
   ]);
   await button(manager, "Fechar").click();
   await expect(button(header, "Material UI")).toBeVisible();
-  await openDeveloper(page, "links");
+  await openDesigner(page, "links");
   await page.getByLabel("Selecionar componente do Design System").selectOption({
     label: "Button · @mui/material (named)",
   });
@@ -519,7 +519,7 @@ test("browses repository files and opens Code Connect inside Code", async ({ pag
   expect(await page.evaluate(() => window.prompts)).toEqual([]);
   await review(page, "files");
 
-  await openDeveloper(page, "links");
+  await openDesigner(page, "links");
   await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("searchbox", { name: /Buscar componentes/ })).toBeVisible();
   await review(page, "connect");
@@ -527,7 +527,7 @@ test("browses repository files and opens Code Connect inside Code", async ({ pag
   await expect(source).toBeVisible();
   await expect(prompt(page)).toHaveValue(/src\/Card\.tsx/);
 
-  await openDeveloper(page, "links");
+  await openDesigner(page, "links");
   await page.getByLabel("Nome ou padrão no Figma").fill("AlertBanner");
   await button(page, "Criar em Code").click();
   await expect(prompt(page)).toHaveValue(/AlertBanner.*shadcn\/ui/);
