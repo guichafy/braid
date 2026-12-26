@@ -113,11 +113,19 @@ Depois de uma conexão bem-sucedida, o Figmify lembra a instância escolhida par
 
 A reutilização requer um servidor HTTP local que responda à verificação do Vite. Em sistemas Unix com `lsof` e `ps`, o Figmify confere o usuário, a pasta do script, a CLI, a porta e a identidade do processo antes de conectar ou encerrar. Se a porta estiver ocupada por um processo identificado do projeto sem uma resposta válida do Vite, o painel pode oferecer apenas **Liberar porta…** após uma falha de inicialização. Sem identificação segura, confira o terminal de origem. Para visitar uma URL local manualmente, use **App**.
 
+### Escolher a tela do app
+
+Com o servidor rodando, o **App** troca o campo de endereço por um seletor com as telas de `src/routes.ts`. O botão mostra a tela aberta, mesmo quando você chega a ela por um link do app: **Página inicial** em `#/`, o nome da rota ou, para uma página fora da lista, o caminho. Escolher uma tela navega na aba aberta, sem encerrar a sessão do agente. Sem uma aba aberta, abre o app naquela tela. O menu funciona pelo teclado (setas, **Enter** e **Esc**) e a lista é relida ao abrir o menu, ao voltar para o **App** e ao fim de cada pedido do agente.
+
+**Digitar endereço** mostra o campo com o foco. **Esc** volta ao seletor e descarta o que foi digitado, e abrir um endereço também volta a ele. O campo continua na barra enquanto você escreve, quando a página aberta é de outro servidor e quando não há o que listar.
+
+A lista precisa ser literal: `export const routes` com um array de objetos cujos `path` e `name` são textos entre aspas, como o app criado pelo Figmify escreve. Sem o arquivo, com mais de 256 KiB ou em outro formato (espalhamento, função, texto com crase ou erro de sintaxe), a barra mostra o campo de endereço, sem aviso de erro. O Figmify apenas analisa o arquivo e nunca o executa.
+
 ### Navegador Chrome compartilhado e recuperação de capturas
 
 A câmera **Capturar tela para o Canvas** cria um arquivo editável a partir do app local. Consulte [Da prévia local ao Canvas](codigo-para-canvas.md) para os limites e a sincronização incremental por MCP.
 
-O navegador controla uma aba do Chrome com perfil temporário. Clique na página para interagir, use **Esc** para voltar ao endereço e escolha o tamanho da janela no seletor. A opção **Seleção** usa as medidas do Figma quando cabem em 3840 × 2160 px. **Comparar com Figma**, que aparece quando há uma tela do Canvas anexada ao chat, obtém um PNG da aba e ativa o **Modo comparação** na própria aba **App**, mantendo a sobreposição com o Figma, controle de opacidade, zoom, modo **Diferença**, detalhes por camada, atualização da captura e saída para voltar à navegação interativa. Use **Diferença** em 100% para verificar a sobreposição. Áreas pretas representam pixels iguais no tamanho exibido. Confira avisos de redimensionamento, fontes e imagens.
+O navegador controla uma aba do Chrome com perfil temporário. Clique na página para interagir, use **Esc** para voltar ao endereço ou ao seletor de tela e escolha o tamanho da janela no seletor. A opção **Seleção** usa as medidas do Figma quando cabem em 3840 × 2160 px. **Comparar com Figma**, que aparece quando há uma tela do Canvas anexada ao chat, obtém um PNG da aba e ativa o **Modo comparação** na própria aba **App**, mantendo a sobreposição com o Figma, controle de opacidade, zoom, modo **Diferença**, detalhes por camada, atualização da captura e saída para voltar à navegação interativa. Use **Diferença** em 100% para verificar a sobreposição. Áreas pretas representam pixels iguais no tamanho exibido. Confira avisos de redimensionamento, fontes e imagens.
 
 Ao abrir a prévia, o Figmify espera o Chrome ativar a página antes de consultar o histórico. Se houver um redirecionamento local, ele usa o endereço de destino. Essa espera não recarrega a página nem consome as tentativas de recuperação da imagem.
 

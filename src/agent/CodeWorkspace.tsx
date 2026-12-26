@@ -165,6 +165,7 @@ function CodeContent({
             images={images}
             onShared={onShared}
             inspectRequestNonce={inspectRequestNonce}
+            routesRevision={`${lastTurn}/${configRevision}`}
             onSendDiagnostics={(request) => {
               const mock = session.connected ? session.isMock : workspace.acpConfig.useMockAgent;
               void agent.send(request, null, mock);

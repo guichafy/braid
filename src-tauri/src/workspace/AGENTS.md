@@ -20,6 +20,7 @@ Gerencia o estado agregado do workspace aberto (documentos `.fig`, biblioteca `.
 - [template_studio.rs](template_studio.rs) — comandos Tauri do construtor de templates (`list_templates`, `prepare_template`, `save_template`, etc.) com sessão ACP e workspace separados.
 - [iteration/mod.rs](iteration/mod.rs), [iteration/snapshot.rs](iteration/snapshot.rs) e [iteration/experiment.rs](iteration/experiment.rs) — pontos de restauração de Desenvolvedor e worktrees privados. Use caminhos de `acp/files.rs`, confira a revisão antes de aplicar e mantenha comandos Git fora da pasta de origem.
 - [repository_files.rs](repository_files.rs) — leitor preguiçoso da árvore do repositório (`list_repository_directory`, `read_repository_file`) e `implementation_digest` usado pelo salvamento automático de prévia em Desenvolvedor.
+- [routes.rs](routes.rs) — telas do app lidas de `src/routes.ts` para o seletor do **App** (`list_app_routes`). Analisa com tree-sitter, sem executar; o que não for uma lista literal devolve `None`, sem erro. Acesso por `scoped_entry`, até 256 KiB. Mude junto com o que [web_app/pages.rs](web_app/pages.rs) escreve.
 - [template_audit.rs](template_audit.rs) — percurso opcional que mede a importação de um `.fig` da Community com `pnpm audit:template`. Só existe nos testes com `integration-inputs`.
 
 ## Invariantes críticos

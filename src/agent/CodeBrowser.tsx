@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/tauri";
-import type { AcpHarnessConfig, AcpSessionInfo, FigNode, VisualIssue } from "../types";
+import type { AcpHarnessConfig, AcpSessionInfo, AppRoute, FigNode, VisualIssue } from "../types";
 import {
   formatPreparingLabel,
   isPreparing,
@@ -34,11 +34,14 @@ import { canShareCodeBrowser } from "./providers";
 import { BrowserComparison, makeReference, selectionSize, type VisualCapture } from "./visualReview";
 import {
   compactElementContext,
+  currentRoute,
   elementOverlayBox,
   formatElementLabel,
   pagePoint,
   queueAction,
+  routeUrl,
   sameOrigin,
+  screenName,
   type BrowserAction,
   type InspectedElement,
   type OpenBrowser,
@@ -47,6 +50,7 @@ import {
 import { DevServerToolbar } from "./DevServerControl";
 import { ViewportGrid } from "./ViewportGrid";
 import { BrowserDiagnostics } from "./BrowserDiagnostics";
+import { ScreenPicker } from "./ScreenPicker";
 
 const FRAME_RETRY_DELAYS = [500, 1000, 2000];
 
@@ -64,6 +68,8 @@ interface Props {
   devServer: DevServerController;
   runner: RunController;
   inspectRequestNonce?: number;
+  /** Changes when the list of screens may have changed on disk. */
+  routesRevision: string;
   onShared: (shared: boolean) => void;
   onCapture: (result: Awaited<ReturnType<typeof api.captureBrowserToCanvas>>) => void;
   onSendDiagnostics: (request: string) => void;
@@ -87,6 +93,7 @@ export function CodeBrowser({
   devServer,
   runner,
   inspectRequestNonce = 0,
+  routesRevision,
   onShared,
   onCapture,
   onSendDiagnostics,
@@ -117,6 +124,14 @@ export function CodeBrowser({
     width: number;
     height: number;
   } | null>(null);
+  const [routes, setRoutes] = useState<AppRoute[] | null>(null);
+  // The address field stays in the bar while the person is using it.
+  const [typing, setTyping] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const routeRead = useRef(0);
+  const picker = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<"bar" | "field" | null>(null);
   const queue = useRef<BrowserAction[]>([]);
   const running = useRef(false);
   const current = useRef("");
@@ -170,6 +185,50 @@ export function CodeBrowser({
   const customSize =
     frame &&
     (!selectedSize || frame.width !== selectedSize.pixels[0] || frame.height !== selectedSize.pixels[1]);
+
+  // Only once the server answers: without an app address a screen cannot be opened.
+  const appUrl = status === "running" ? serverUrl : null;
+  const pageUrl = frame?.url ?? (address || appUrl);
+  const screen = routes && appUrl && pageUrl ? screenName(pageUrl, routes, appUrl) : null;
+  const picking = screen !== null && !typing && !focused && !edited;
+  const openRoute = picking ? currentRoute(pageUrl!, routes!, appUrl!) : null;
+
+  const readRoutes = useCallback(() => {
+    const read = ++routeRead.current;
+    const settle = (found: AppRoute[] | null) => {
+      if (read === routeRead.current) setRoutes(found);
+    };
+    void api.listAppRoutes().then(settle, () => settle(null));
+  }, []);
+
+  useEffect(() => {
+    if (active) readRoutes();
+    return () => {
+      routeRead.current++;
+    };
+  }, [active, routesRevision, serverUrl, readRoutes]);
+
+  // The bar has either the picker or the field.
+  const focusBar = () => (picker.current ?? field.current)?.focus();
+
+  useLayoutEffect(() => {
+    const wanted = pendingFocus.current;
+    // The picker is disabled while the page opens, and a disabled button takes no focus.
+    if (!wanted || (wanted === "bar" && picker.current?.disabled)) return;
+    pendingFocus.current = null;
+    if (wanted === "field") field.current?.focus();
+    // Unless the person has gone elsewhere while waiting.
+    else if (document.activeElement === document.body) focusBar();
+  });
+
+  function leaveField() {
+    setTyping(false);
+    setEdited(false);
+    if (document.activeElement === field.current) {
+      pendingFocus.current = "bar";
+      field.current?.blur();
+    }
+  }
 
   async function send(action: BrowserAction) {
     const id = current.current;
@@ -240,7 +299,7 @@ export function CodeBrowser({
     openPage.current = browser?.id;
     entry.current = null;
     if (!active || browser) return;
-    if (closed) field.current?.focus();
+    if (closed) focusBar();
     else entry.current = { from: document.activeElement };
   }, [active, browser?.id]);
   useEffect(() => {
@@ -253,7 +312,9 @@ export function CodeBrowser({
   }, [active, browser?.id, devServer.discovered, hasApp]);
 
   useEffect(() => {
-    if (frame?.url) setAddress(frame.url);
+    if (!frame?.url) return;
+    setAddress(frame.url);
+    setEdited(false);
   }, [frame?.url]);
 
   useEffect(() => {
@@ -476,6 +537,8 @@ export function CodeBrowser({
       return;
     }
     if (explicitUrl) setAddress(url);
+    else leaveField();
+    setEdited(false);
     setError("");
     if (browser) {
       exitComparison();
@@ -600,7 +663,7 @@ export function CodeBrowser({
     if (inspectMode) return;
     // Escape returns to the address bar. Keep native paste and backwards focus traversal.
     if (e.key === "Escape") {
-      field.current?.focus();
+      focusBar();
       return;
     }
     if (e.key === "Tab" && e.shiftKey) return;
@@ -664,20 +727,54 @@ export function CodeBrowser({
         >
           <RefreshCw />
         </button>
-        <label className="flex min-w-44 flex-1 items-center gap-2 rounded-md bg-surface px-3 focus-within:ring-1 focus-within:ring-accent">
-          <Globe size={14} className="shrink-0" />
-          <input
-            type="url"
-            required
-            aria-label="URL do servidor local"
-            placeholder="http://localhost:5173"
-            className="min-w-0 flex-1 py-2 text-body outline-none"
-            spellCheck={false}
-            ref={field}
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
+        {picking ? (
+          <ScreenPicker
+            routes={routes!}
+            label={screen}
+            current={openRoute?.path ?? (screen === "Página inicial" ? "/" : null)}
+            active={active}
+            disabled={pending || openBlocked}
+            buttonRef={picker}
+            onOpen={readRoutes}
+            onRoute={(path) => void open(routeUrl(appUrl!, path))}
+            onType={() => {
+              setTyping(true);
+              pendingFocus.current = "field";
+            }}
+            onGone={() => {
+              pendingFocus.current = "field";
+            }}
           />
-        </label>
+        ) : (
+          <label className="flex min-w-44 flex-1 items-center gap-2 rounded-md bg-surface px-3 focus-within:ring-1 focus-within:ring-accent">
+            <Globe size={14} className="shrink-0" />
+            <input
+              type="url"
+              required
+              aria-label="URL do servidor local"
+              placeholder="http://localhost:5173"
+              className="min-w-0 flex-1 py-2 text-body outline-none"
+              spellCheck={false}
+              ref={field}
+              value={address}
+              onChange={(e) => {
+                setAddress(e.target.value);
+                setEdited(true);
+              }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onKeyDown={(e) => {
+                // Abandons what was typed, so that "Abrir" never opens a hidden draft.
+                const back = frame?.url ?? appUrl;
+                if (e.key !== "Escape" || !routes || !appUrl || !back || !screenName(back, routes, appUrl)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setAddress(back);
+                leaveField();
+              }}
+            />
+          </label>
+        )}
         <button
           className="primary"
           type="submit"

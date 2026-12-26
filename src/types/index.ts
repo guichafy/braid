@@ -1625,3 +1625,10 @@ export interface McpSessionActivity {
     payload: Record<string, string | number>;
   }[];
 }
+
+/** A page of the app, as its `src/routes.ts` lists it. */
+export interface AppRoute {
+  path: string;
+  name: string;
+  file: string | null;
+}

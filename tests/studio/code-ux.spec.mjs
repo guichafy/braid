@@ -907,3 +907,226 @@ test("asking for a component that no layer shows attaches no frame", async ({ pa
   await expect(prompt(page)).toHaveValue(/Confira no projeto se existe um componente/);
   await expect(attachBox(page)).not.toBeChecked();
 });
+
+const appUrl = "http://localhost:5173/";
+const appRoutes = [
+  { path: "/sign-in", name: "Sign In", file: "src/pages/SignIn.tsx" },
+  { path: "/agenda", name: "Agenda", file: "src/pages/Agenda.tsx" },
+];
+const picker = (page) => appPage(page).getByRole("button", { name: /^Tela do app:/ });
+const screens = (page) => appPage(page).getByRole("menu", { name: "Telas do app" });
+const screenItem = (page, name) => screens(page).getByRole("menuitem", { name: new RegExp(`^${name}`) });
+const navigated = (page) => page.evaluate(() => window.browserActions.filter((kind) => kind === "navigate").length);
+const serve = (page) => page.evaluate((url) => window.emitDevServerUpdate({ status: "running", url, port: 5173 }), appUrl);
+
+/** The App page of a project whose server answers and whose list of screens is `routes`. */
+async function running(page, routes = appRoutes) {
+  await page.evaluate((list) => { window.appRoutes = list; }, routes);
+  await openDeveloper(page, "app");
+  await serve(page);
+}
+
+async function openPage(page) {
+  await button(appPage(page), "Abrir").click();
+  await expect(appPage(page).getByRole("img", { name: /Chrome/ })).toBeVisible();
+}
+
+test("choosing a screen navigates the open tab without opening another", async ({ page }) => {
+  await running(page);
+  await openPage(page);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Página inicial");
+  await expect(address(page)).toHaveCount(0);
+  await picker(page).click();
+  await expect(screenItem(page, "Página inicial")).toHaveAttribute("aria-current", "page");
+  await screenItem(page, "Sign In").click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Sign In");
+  await picker(page).click();
+  await screenItem(page, "Página inicial").click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Página inicial");
+  expect(await navigated(page)).toBe(2);
+  expect(await page.evaluate(() => window.browserRequests.map((request) => request.url))).toEqual([appUrl]);
+  expect(await page.evaluate(() => window.disconnections)).toEqual([]);
+});
+
+test("before the page is open, choosing a screen opens the app there", async ({ page }) => {
+  await running(page);
+  await picker(page).click();
+  await screenItem(page, "Agenda").click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Agenda");
+  expect(await page.evaluate(() => window.browserRequests.map((request) => request.url))).toEqual([`${appUrl}#/agenda`]);
+});
+
+test("the button follows the page changed inside the app, and another server shows the address", async ({ page }) => {
+  await running(page);
+  await openPage(page);
+  await expect(picker(page)).toBeVisible();
+  await page.evaluate((url) => window.followLink(`${url}#/agenda`), appUrl);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Agenda");
+  await page.evaluate((url) => window.followLink(`${url}#/pedidos/7`), appUrl);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: /pedidos/7");
+  await page.evaluate(() => window.followLink("http://localhost:3000/painel"));
+  await expect(address(page)).toHaveValue("http://localhost:3000/painel");
+  await expect(picker(page)).toHaveCount(0);
+});
+
+test("the screens work by keyboard and Escape returns to the button", async ({ page }) => {
+  await running(page);
+  await openPage(page);
+  await picker(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(screenItem(page, "Página inicial")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(screenItem(page, "Sign In")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(screenItem(page, "Digitar endereço")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(screens(page)).toHaveCount(0);
+  await expect(picker(page)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Sign In");
+  await expect(picker(page)).toBeFocused();
+
+  // Escape in the page returns to the bar, whatever it holds.
+  await appPage(page).getByRole("img", { name: /Chrome/ }).focus();
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toBeFocused();
+});
+
+test("the screens close outside them and when the person leaves the page", async ({ page }) => {
+  await running(page);
+  await picker(page).click();
+  await prompt(page).click();
+  await expect(screens(page)).toHaveCount(0);
+  await expect(prompt(page)).toBeFocused();
+  await picker(page).click();
+  await openDeveloper(page, "files");
+  await openDeveloper(page, "app");
+  await expect(picker(page)).toBeVisible();
+  await expect(screens(page)).toHaveCount(0);
+});
+
+test("typing an address is a choice that Escape or opening it ends", async ({ page }) => {
+  await running(page);
+  await openPage(page);
+  const type = async () => {
+    await picker(page).click();
+    await screenItem(page, "Digitar endereço").click();
+    await expect(address(page)).toBeFocused();
+    await expect(address(page)).toHaveValue(appUrl);
+  };
+
+  await type();
+  await address(page).fill(`${appUrl}rascunho`);
+  await address(page).press("Escape");
+  await expect(picker(page)).toBeFocused();
+  // The abandoned text is not what "Abrir" opens.
+  await button(appPage(page), "Abrir").click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Página inicial");
+
+  await type();
+  await address(page).fill("nada");
+  await address(page).press("Enter");
+  await expect(address(page)).toHaveValue("nada");
+  await address(page).fill(`${appUrl}#/agenda`);
+  await address(page).press("Enter");
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Agenda");
+  await expect(picker(page)).toBeFocused();
+});
+
+test("opening the typed address of a closed app gives the focus back to the screens", async ({ page }) => {
+  await running(page);
+  await picker(page).click();
+  await screenItem(page, "Digitar endereço").click();
+  await address(page).press("Enter");
+  await expect(appPage(page).getByRole("img", { name: /Chrome/ })).toBeVisible();
+  await expect(picker(page)).toBeFocused();
+});
+
+test("a list that arrives while the person writes the address leaves the field and the text", async ({ page }) => {
+  await page.evaluate((list) => { window.appRoutes = list; }, appRoutes);
+  await openDeveloper(page, "app");
+  await address(page).fill("http://localhost:5173/meu");
+  await serve(page);
+  await twoFrames(page);
+  await expect(address(page)).toBeFocused();
+  await expect(address(page)).toHaveValue("http://localhost:5173/meu");
+  await expect(picker(page)).toHaveCount(0);
+  await address(page).press("Escape");
+  await expect(picker(page)).toBeFocused();
+});
+
+test("an empty list still offers the home page and typing an address", async ({ page }) => {
+  await running(page, []);
+  await picker(page).click();
+  await expect(screens(page).getByRole("menuitem")).toHaveText(["Página inicial/", "Digitar endereço"]);
+});
+
+test("without a list to read the bar is the one with the address, with no error", async ({ page }) => {
+  await running(page, null);
+  await twoFrames(page);
+  await expect(address(page)).toHaveValue(appUrl);
+  await expect(picker(page)).toHaveCount(0);
+  await expect(appPage(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("a screen the agent creates is listed when its request ends", async ({ page }) => {
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.finishReply = resolve; }); });
+  await running(page);
+  await expect(picker(page)).toBeVisible();
+  await openPage(page);
+  await page.evaluate((url) => window.followLink(`${url}#/clientes`), appUrl);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: /clientes");
+  await prompt(page).fill("Crie a tela de clientes");
+  await prompt(page).press("Enter");
+  await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
+  await page.evaluate((list) => {
+    window.appRoutes = [...list, { path: "/clientes", name: "Clientes", file: "src/pages/Clientes.tsx" }];
+    window.finishReply();
+  }, appRoutes);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Clientes");
+});
+
+test("a list that stops being readable during a request leaves the address, with no error", async ({ page }) => {
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.finishReply = resolve; }); });
+  await running(page);
+  await expect(picker(page)).toBeVisible();
+  await prompt(page).fill("Reescreva as rotas");
+  await prompt(page).press("Enter");
+  await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
+  await page.evaluate(() => { window.appRoutes = null; window.finishReply(); });
+  await expect(address(page)).toHaveValue(appUrl);
+  await expect(picker(page)).toHaveCount(0);
+  await expect(appPage(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("the list is read again when the menu opens, and a focused button passes to the field", async ({ page }) => {
+  await running(page);
+  await expect(picker(page)).toBeVisible();
+  await page.evaluate(() => { window.appRoutes = null; });
+  await picker(page).click();
+  await expect(address(page)).toBeFocused();
+  await expect(screens(page)).toHaveCount(0);
+});
+
+test("a late list of the previous project is ignored", async ({ page }) => {
+  await page.evaluate((list) => { window.appRoutes = list; }, appRoutes);
+  const late = await holdAnswer(page, "list_app_routes");
+  await openDeveloper(page, "app");
+  await late.held();
+  await page.evaluate((plan) => {
+    window.appRoutes = [{ path: "/outra", name: "Outra", file: null }];
+    window.dialogPath = "/projects/Outra";
+    // With an app to run, the address field of the new project is not focused.
+    window.devServerPlans = { "/projects/Outra": plan };
+  }, viteServer);
+  await page.getByTitle(/^Trocar repositório de código/).click();
+  await expect(page.getByTitle(/^Trocar repositório de código · \/projects\/Outra/)).toBeVisible();
+  await late.release();
+  await serve(page);
+  await picker(page).click();
+  await expect(screenItem(page, "Outra")).toBeVisible();
+  await expect(screenItem(page, "Sign In")).toHaveCount(0);
+});

@@ -316,6 +316,8 @@ export function installTauri() {
   };
   const history = [];
   let index = 0;
+  // A link followed inside the app, which the interface only learns from the next frame.
+  window.followLink = (url) => history.splice(++index, history.length, url);
   function frame() {
     return {
       diagnostics: window.previewDiagnostics ?? [],
@@ -1857,6 +1859,9 @@ export function installTauri() {
             logs: [...workbenchPreview.logs, { id: workbenchPreview.logs.length + 1, stream: "system", text: "Prévia real encerrada." }],
           };
           return emitWorkbenchPreview();
+        // `null` is a project without a list this can read.
+        case "list_app_routes":
+          return structuredClone(window.appRoutes ?? null);
         case "list_repository_directory":
           if (relativePath === "") {
             const entries = [{ name: "src", directory: true }];
