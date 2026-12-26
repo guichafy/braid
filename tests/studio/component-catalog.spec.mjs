@@ -828,6 +828,30 @@ test("opens the link of the component chosen in the chat context picker", async 
   await expect(name).toHaveValue("Badge/New");
 });
 
+test("a layer chosen on Canvas wins over one that only waited for a component", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    const project = window.projectDocuments;
+    const layers = project.documents[0].pages[0].children;
+    layers.push({ ...layers[0], id: "card", name: "Card/Metric" });
+    project.codeConnect.entries.push({ ...project.codeConnect.entries[0], id: "card",
+      figmaNamePattern: "Card/Metric", componentName: "MetricCard" });
+    project.documents[0].components = [{ name: "Badge/New", componentKey: "badge" }];
+  });
+  await button(page, "Abrir projeto").click();
+  await openDesigner(page, "links");
+  const name = page.getByRole("textbox", { name: "Nome ou padrão no Figma" });
+  await page.getByRole("button", { name: /^Badge\/New/ }).click();
+  await expect(name).toHaveValue("Badge/New");
+  await openDesigner(page, "canvas");
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await page.getByRole("button", { name: /Seleção enviada ao agente/ }).click();
+  await page.getByRole("combobox", { name: "Buscar em todos os arquivos" }).fill("Card/Metric");
+  await page.keyboard.press("Enter");
+  await openDesigner(page, "links");
+  await expect(name).toHaveValue("Card/Metric");
+});
+
 test("links a React component to a Figma layer and opens each one from the other", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
