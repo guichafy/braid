@@ -1,5 +1,5 @@
 import { CheckpointCard } from "./CodeHistory";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -74,6 +74,7 @@ interface Props {
   onMappings?: () => void;
   onOpenTokens?: () => void;
   onClosePanel?: () => void;
+  headerStart?: ReactNode;
   onBrowse?: () => void;
   onAttach?: (value: boolean) => void;
   busyElsewhere: boolean;
@@ -110,6 +111,12 @@ const designSuggestions = [
     "Crie uma variação da seleção em um novo frame. Preserve a hierarquia e os tokens. Quero mudar ",
   ],
   [Box, "Ajustar a seleção", "No frame selecionado, ajuste "],
+] as const;
+
+// Each one ends where the person goes on writing.
+const appSuggestions = [
+  [CodeXml, "Criar uma tela", "Crie uma tela nova no app, com página e endereço próprios, usando os componentes do projeto. A tela é "],
+  [Paintbrush, "Mudar esta tela", "Na tela aberta no app, mude "],
 ] as const;
 
 /** Outside the status text, so that screen readers do not announce every second. */
@@ -354,6 +361,7 @@ export function AgentPanel({
   onMappings,
   onOpenTokens,
   onClosePanel,
+  headerStart,
   onBrowse,
   onAttach,
   busyElsewhere,
@@ -389,17 +397,15 @@ export function AgentPanel({
   const mcp = session.connected ? session.mcpAttached : config.attachMcpServer;
   const design = mode === "design";
   const [draft, setDraft] = useState("");
-  const [attach, updateAttach] = useState(true);
+  const [attach, setAttach] = useState(true);
   const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>("general");
   // Reading the repository for tokens does not edit the Canvas, so it needs no live MCP.
   const lacksMcp = (kind: AgentTaskKind) =>
     design && kind !== "tokens_suggest" && (!mcp || (session.connected && !session.mcpLive));
   const needsMcp = lacksMcp(pendingTaskKind);
   const [previewModal, setPreviewModal] = useState<PreviewModalPayload | null>(null);
-  function setAttach(value: boolean) {
-    updateAttach(value);
-    onAttach?.(value);
-  }
+  // Also the value of a new mount, which starts attached again.
+  useEffect(() => onAttach?.(attach), [attach, onAttach]);
   const [tab, setTab] = useState<"chat" | "history" | "skills" | "logs" | "session">("chat");
   const [skills, setSkills] = useState<ProjectSkill[]>([]);
   const [skillsError, setSkillsError] = useState("");
@@ -469,7 +475,7 @@ export function AgentPanel({
     }
   }, [turns, tab, permissions, visible]);
 
-  function edit(text: string, taskKind: AgentTaskKind = "general") {
+  function edit(text: string, taskKind: AgentTaskKind = "general", caret?: "end") {
     // An update of the baseline needs a frame, which may not be selected anymore.
     if (taskKind === "design_diff" && !target) taskKind = "general";
     setTab("chat");
@@ -479,7 +485,9 @@ export function AgentPanel({
     setPendingTaskKind(taskKind);
     requestAnimationFrame(() => {
       input.current?.focus();
-      if (input.current && input.current.scrollHeight > input.current.clientHeight) {
+      if (caret === "end") {
+        input.current?.setSelectionRange(text.length, text.length);
+      } else if (input.current && input.current.scrollHeight > input.current.clientHeight) {
         input.current.setSelectionRange(0, 0);
       }
     });
@@ -604,6 +612,9 @@ export function AgentPanel({
     return list;
   }, [ds?.name, node]);
 
+  // Without a screen of the Canvas, Desenvolvedor starts from the app instead of the design.
+  const attached = attach && !!target;
+  const fromApp = !design && !turns.length && !attached;
   const choices = design
     ? node
       ? designSuggestions
@@ -624,7 +635,15 @@ export function AgentPanel({
         ] as const);
   const quickActions = (
     <div className="agent-suggestions">
-      {tokensContext
+      {fromApp
+        ? appSuggestions.map(([Icon, name, text]) => (
+            <button key={name} onClick={() => edit(text, "general", "end")}>
+              <Icon />
+              {name}
+              <ArrowUpRight />
+            </button>
+          ))
+        : tokensContext
         ? tokenChoices.map(({ Icon, name, text, attach: attachOpt, taskKind, writes }) => (
             <button
               key={name}
@@ -656,7 +675,7 @@ export function AgentPanel({
               <ArrowUpRight />
             </button>
           ))}
-      {!tokensContext && (
+      {!tokensContext && !fromApp && (
         <button onClick={() => {
           setAttach(true);
           edit(draft.trim() || (design ? "Crie uma tela com Auto Layout e componentes do Design System para " : "Implemente a seleção em blocos reutilizáveis e confira o resultado visual."), "multi_pass");
@@ -696,6 +715,7 @@ export function AgentPanel({
       }}
     >
       <header className="agent-header" aria-label={`Conversas de ${area}`}>
+        {headerStart}
         <button
           className="chat-history-toggle"
           aria-pressed={tab === "history"}
@@ -907,7 +927,7 @@ export function AgentPanel({
                       ? "Crie e edite no Canvas"
                       : browserOpen
                         ? "Revise o site em execução"
-                        : node
+                        : attached
                           ? "Do Figma para o projeto"
                           : "Explore o projeto"}
                 </h2>
@@ -933,7 +953,7 @@ export function AgentPanel({
                     "O simulador gera uma prévia de exemplo. Para inspecionar o site com DevTools, conecte um agente local."
                   ) : browserOpen ? (
                     "Peça ao agente para conferir o layout, o console e as requisições na página aberta."
-                  ) : !node ? (
+                  ) : !attached ? (
                     "Consulte os arquivos do repositório, configure tokens ou abra o site para revisar a implementação."
                   ) : (
                     <>

@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDeveloper, openDesigner, viewButton } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -371,4 +371,228 @@ test("a worktree that fails to resume can be discarded without leaving the origi
   await expect(button(page, "Experimentar em worktree isolado")).toBeVisible();
   await expect(prompt(page)).toHaveValue("Rascunho da origem");
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["discardWithoutReview"]);
+});
+
+const chat = (page) => page.getByRole("region", { name: "Chat de Desenvolvedor" });
+const appPage = (page) => page.getByRole("region", { name: "App local" });
+const address = (page) => appPage(page).getByLabel("URL do servidor local");
+const collapse = (page) => page.getByRole("button", { name: "Recolher conversa", exact: true });
+const expand = (page) => page.getByRole("button", { name: "Mostrar conversa", exact: true });
+const width = async (locator) => (await locator.boundingBox()).width;
+const viteServer = {
+  targets: [{ id: "root:dev", label: "dev · vite", framework: "vite", frameworkLabel: "Vite", packageDir: "",
+    command: "vite", scriptCommand: "vite", packageManager: "npm", scriptName: "dev", trusted: true }],
+  recommendedTargetId: "root:dev",
+};
+const newScreen = "Crie uma tela nova no app, com página e endereço próprios, usando os componentes do projeto. A tela é ";
+const changeScreen = "Na tela aberta no app, mude ";
+
+/** Chooses the folder and creates the project "Vitrine" named in the dialog. */
+async function createIn(page, folder) {
+  await page.evaluate((path) => { window.dialogPath = path; }, folder);
+  await page.getByLabel("Local da nova pasta").click();
+  await button(page, "Criar projeto").click();
+  await expect(page.getByTitle(`Trocar repositório de código · ${folder}/Vitrine`)).toBeVisible();
+}
+
+/** How far the message field stays from the bottom of the panel. */
+async function emptyBelowComposer(page) {
+  const panel = await page.getByRole("complementary", { name: "Assistente de implementação" }).boundingBox();
+  const composer = await chat(page).locator(".agent-compose").boundingBox();
+  return Math.round(panel.y + panel.height - composer.y - composer.height);
+}
+
+test("the conversation fills the height, with the message field at the bottom", async ({ page }) => {
+  await openDeveloper(page);
+  await expect(prompt(page)).toBeVisible();
+  expect(await emptyBelowComposer(page)).toBeLessThanOrEqual(1);
+});
+
+test("collapsing the conversation gives its width to the app and keeps the draft and the running answer", async ({ page }) => {
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.finishReply = resolve; }); });
+  await openDeveloper(page);
+  await prompt(page).fill("Primeiro pedido");
+  await prompt(page).press("Enter");
+  await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
+  await prompt(page).fill("Rascunho do próximo");
+  const before = await width(appPage(page));
+
+  await collapse(page).click();
+  await expect(chat(page)).toBeHidden();
+  await expect(expand(page)).toBeFocused();
+  expect(await width(appPage(page))).toBeGreaterThan(before + 250);
+
+  // Also reachable on Arquivos, and it stays collapsed across pages and views.
+  await openDeveloper(page, "files");
+  await expect(expand(page)).toBeVisible();
+  await openDeveloper(page, "components");
+  await expect(expand(page)).toBeHidden();
+  await openDesigner(page);
+  await expect(expand(page)).toBeHidden();
+  await openDeveloper(page, "app");
+
+  await page.evaluate(() => window.finishReply());
+  await expand(page).press("Enter");
+  await expect(collapse(page)).toBeFocused();
+  await expect(chat(page).getByRole("log")).toContainText("Concluído");
+  await expect(prompt(page)).toHaveValue("Rascunho do próximo");
+  expect(await width(appPage(page))).toBe(before);
+});
+
+test("a permission request opens the collapsed conversation again", async ({ page }) => {
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
+  await openDeveloper(page);
+  const connection = await holdAnswer(page, "acp_connect");
+  await prompt(page).fill("Ajuste o título");
+  await prompt(page).press("Enter");
+  await connection.held();
+  await collapse(page).click();
+  await connection.release();
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+
+  // Collapsing with a request still open is possible; coming back to the view shows it.
+  await collapse(page).click();
+  await openDesigner(page);
+  await openDeveloper(page);
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+});
+
+test("a text prepared for the chat opens the collapsed conversation, with the caret in the message", async ({ page }) => {
+  await openDeveloper(page, "files");
+  await button(page, "src").click();
+  await button(page, "Card.tsx").click();
+  await collapse(page).click();
+  await button(page, "Pedir ao agente").click();
+  await expect(prompt(page)).toHaveValue(/Card\.tsx/);
+  await expect(prompt(page)).toBeFocused();
+});
+
+test("entering another project starts with the conversation open", async ({ page }) => {
+  await openDeveloper(page);
+  await collapse(page).click();
+  await button(page, "Projetos").click();
+  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await page.getByLabel("Nome do projeto").fill("Vitrine");
+  await createIn(page, "/projects");
+  await openDeveloper(page);
+  await expect(prompt(page)).toBeVisible();
+  await expect(expand(page)).toHaveCount(0);
+});
+
+test("without an attached screen the suggestions start from the app, and nothing compares with Figma", async ({ page }) => {
+  await openDeveloper(page);
+  const log = chat(page).getByRole("log");
+  for (const name of ["Explorar projeto", "Revisar mapeamentos", "Implementar em três etapas"]) {
+    await expect(button(log, name)).toHaveCount(0);
+  }
+  await button(log, "Criar uma tela").click();
+  await expect(prompt(page)).toHaveValue(newScreen);
+  await expect(prompt(page)).toBeFocused();
+  // The person completes the sentence.
+  await prompt(page).pressSequentially("de login");
+  await expect(prompt(page)).toHaveValue(newScreen + "de login");
+  await button(log, "Mudar esta tela").click();
+  await expect(prompt(page)).toHaveValue(changeScreen);
+  await expect(prompt(page)).toBeFocused();
+  await prompt(page).pressSequentially("o título");
+  await expect(prompt(page)).toHaveValue(changeScreen + "o título");
+
+  await address(page).fill("http://localhost:5173");
+  await button(appPage(page), "Abrir").click();
+  await expect(button(appPage(page), "Inspecionar e corrigir")).toBeVisible();
+  await expect(button(appPage(page), "Comparar com Figma")).toHaveCount(0);
+});
+
+test("with an attached screen the suggestions and the comparison are the ones from Figma", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  const log = chat(page).getByRole("log");
+  await expect(button(log, "Implementar tela")).toBeVisible();
+  await expect(button(log, "Implementar em três etapas")).toBeVisible();
+  await expect(button(log, "Criar uma tela")).toHaveCount(0);
+  await address(page).fill("http://localhost:5173");
+  await button(appPage(page), "Abrir").click();
+  await expect(button(appPage(page), "Comparar com Figma")).toBeEnabled();
+
+  // Unticking "Anexar" leaves no screen attached, and the new suggestions do not attach it again.
+  const attach = chat(page).getByRole("checkbox", { name: "Anexar" });
+  await attach.uncheck();
+  await expect(button(appPage(page), "Comparar com Figma")).toHaveCount(0);
+  await button(log, "Criar uma tela").click();
+  await expect(attach).not.toBeChecked();
+});
+
+test("the next project does not inherit an unticked attachment", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await chat(page).getByRole("checkbox", { name: "Anexar" }).uncheck();
+  // The blank screen was never saved.
+  await page.evaluate(() => { window.confirmAnswer = true; });
+  await button(page, "Projetos").click();
+  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await page.getByLabel("Nome do projeto").fill("Vitrine");
+  await createIn(page, "/projects");
+  await openDeveloper(page);
+  await expect(chat(page).getByRole("checkbox", { name: "Anexar" })).toBeChecked();
+  await address(page).fill("http://localhost:5173");
+  await button(appPage(page), "Abrir").click();
+  await expect(button(appPage(page), "Comparar com Figma")).toBeVisible();
+});
+
+/** A new page, so that the project is read for the first time. */
+async function openProjectWithServer(page, before = async () => {}) {
+  await page.goto(origin);
+  await page.evaluate((plan) => { window.devServerPlan = plan; }, viteServer);
+  await before();
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page);
+}
+
+test("opening Desenvolvedor leaves the focus alone when there is an app to run", async ({ page }) => {
+  await openProjectWithServer(page);
+  await expect(button(appPage(page), "Rodar projeto")).toBeVisible();
+  await twoFrames(page);
+  await expect(address(page)).not.toBeFocused();
+});
+
+// Every read is held, because entering Desenvolvedor asks again while the first one waits.
+async function holdProjectReads(page) {
+  await page.evaluate(() => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    const released = new Promise((resolve) => { window.releaseReads = resolve; });
+    tauri.invoke = async (name, ...args) => {
+      const answer = invoke(name, ...args);
+      if (name !== "dev_server_state") return answer;
+      window.readAsked = true;
+      await released;
+      return answer;
+    };
+  });
+  return async () => {
+    await page.evaluate(() => window.releaseReads());
+    await twoFrames(page);
+  };
+}
+const asked = (page) => expect.poll(() => page.evaluate(() => window.readAsked)).toBe(true);
+
+test("the address waits for the project to be read before taking the focus", async ({ page }) => {
+  let release;
+  await openProjectWithServer(page, async () => { release = await holdProjectReads(page); });
+  await asked(page);
+  await expect(address(page)).not.toBeFocused();
+  await release();
+  await expect(button(appPage(page), "Rodar projeto")).toBeVisible();
+  await expect(address(page)).not.toBeFocused();
+});
+
+test("with no app to run, the address takes the focus once the project is read", async ({ page }) => {
+  await page.goto(origin);
+  const release = await holdProjectReads(page);
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page);
+  await asked(page);
+  await expect(address(page)).not.toBeFocused();
+  await release();
+  await expect(address(page)).toBeFocused();
 });

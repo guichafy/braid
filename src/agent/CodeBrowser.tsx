@@ -55,6 +55,8 @@ interface Props {
   config: AcpHarnessConfig;
   session: AcpSessionInfo;
   node: FigNode | null;
+  /** Whether the chat attaches that layer: without a screen there is nothing to compare with. */
+  attached: boolean;
   docId: string | null;
   images?: Record<string, string>;
   busy: boolean;
@@ -74,6 +76,7 @@ export function CodeBrowser({
   config,
   session,
   node,
+  attached,
   docId,
   images,
   busy,
@@ -222,9 +225,26 @@ export function CodeBrowser({
     }
   }
 
+  // With an app to run, entering the page leaves the focus where it is: the address is only
+  // the next step when there is nothing to start. The project may still be being read.
+  const hasApp = Boolean(devServer.selectedTarget || serverUrl);
+  const openPage = useRef<string | undefined>(undefined);
+  const entry = useRef<{ from: Element | null } | null>(null);
   useEffect(() => {
-    if (active && !browser) field.current?.focus();
+    const closed = openPage.current !== undefined && !browser;
+    openPage.current = browser?.id;
+    entry.current = null;
+    if (!active || browser) return;
+    if (closed) field.current?.focus();
+    else entry.current = { from: document.activeElement };
   }, [active, browser?.id]);
+  useEffect(() => {
+    const entered = entry.current;
+    if (!entered || !devServer.discovered) return;
+    entry.current = null;
+    const untouched = document.activeElement === entered.from || document.activeElement === document.body;
+    if (!hasApp && untouched) field.current?.focus();
+  }, [active, browser?.id, devServer.discovered, hasApp]);
 
   useEffect(() => {
     if (frame?.url) setAddress(frame.url);
@@ -1009,19 +1029,21 @@ export function CodeBrowser({
                   Compartilhar com o agente
                 </button>
               )}
-              <button
-                disabled={!node || pending || compareBlocked}
-                className="ml-auto shrink-0"
-                title={
-                  compareBlocked
-                    ? "Aguarde o agente concluir para comparar com o Figma"
-                    : undefined
-                }
-                onClick={compare}
-              >
-                {pending ? <LoaderCircle className="animate-spin" /> : <Layers2 />}
-                Comparar com Figma
-              </button>
+              {node && attached && (
+                <button
+                  disabled={pending || compareBlocked}
+                  className="ml-auto shrink-0"
+                  title={
+                    compareBlocked
+                      ? "Aguarde o agente concluir para comparar com o Figma"
+                      : undefined
+                  }
+                  onClick={compare}
+                >
+                  {pending ? <LoaderCircle className="animate-spin" /> : <Layers2 />}
+                  Comparar com Figma
+                </button>
+              )}
               {browser.devtools && (
                 <button
                   type="button"
