@@ -28,6 +28,8 @@
 - [Tema shadcn/ui com escolha guiada e personalização avançada](superpowers/specs/2026-12-26-tema-shadcn-design.md) e [plano de implementação](superpowers/plans/2026-12-26-tema-shadcn.md) — decisões e validação da prévia, escolha e personalização de temas, favoritos e componentes reais.
 - [RFC de colaboração P2P](colaboracao-p2p.md) — proposta de sincronização de operações entre editores.
 
+- [Visões Designer e Desenvolvedor](superpowers/specs/2026-12-26-visoes-designer-desenvolvedor-design.md) — especificação aprovada, ainda não implementada, para usar o mesmo projeto pelo Canvas ou direto pelo app em execução, com criação pelo código e templates de tela.
+- [Visões Designer e Desenvolvedor, etapa 1](superpowers/plans/2026-12-26-visoes-designer-desenvolvedor-etapa-1.md) — plano de implementação das visões, do app já rodando, da criação pelo código e do tema sem abrir o Canvas.
 - [Seleção de contexto no chat do agente](superpowers/specs/2026-12-25-selecao-contexto-agente-design.md) — busca e navegação por categorias na `Biblioteca.ds.fig` e nos demais arquivos abertos.
 - [superpowers/specs/2026-12-25-catalogo-registries-design.md](superpowers/specs/2026-12-25-catalogo-registries-design.md) — especificação, já implementada, do foco em shadcn/ui, navegação de registries e apps em Base UI.
 - [superpowers/plans/2026-12-25-catalogo-registries.md](superpowers/plans/2026-12-25-catalogo-registries.md) — plano de implementação do catálogo de registries e app em Base UI.
