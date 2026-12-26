@@ -1,4 +1,4 @@
-import { test, expect, origin, readPixels, serveApp } from "./app.mjs";
+import { test, expect, origin, readPixels, serveApp, openDesigner } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -71,7 +71,7 @@ test("the exported PNG respects the mask", async ({ page }) => {
 });
 
 test("a masked group does not take the clicks of the layers below it", async ({ page }) => {
-  await button(page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" }), "Protótipo").click();
+  await openDesigner(page, "prototype");
   await button(page, "Reproduzir").click();
   const player = page.getByRole("dialog", { name: "Reprodução do protótipo" });
   await expect(button(player, "Fundo. Ir para Próxima")).toBeVisible();

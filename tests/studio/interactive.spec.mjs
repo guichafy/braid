@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -75,7 +75,7 @@ async function open(page, interval) {
   await page.goto(origin);
   await button(page, "Abrir projeto").click();
   await button(page, "Criar tela em branco").click();
-  await button(page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" }), "Protótipo").click();
+  await openDesigner(page, "prototype");
 }
 
 test.afterEach(async ({ page }) => {

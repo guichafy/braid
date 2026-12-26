@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -76,7 +76,7 @@ test("Grid inspector keeps track IDs and sends cell anchors and spans through ed
 });
 
 test("library controls use keyboard and local state alongside Kiwi actions and restart cleanly", async ({ page }) => {
-  await button(page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" }), "Protótipo").click();
+  await openDesigner(page, "prototype");
   await layer(page, "Avisos").click();
   await panel(page).getByLabel("Controle interativo").check();
   await expect.poll(() => page.evaluate(() => window.editorRequests.at(-1).ops[0].patch.liveControl)).toBe(true);

@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, openDeveloper, viewButton } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -6,7 +6,6 @@ import { installTauri } from "./tauri.mjs";
 // development server or a real agent. No external requests leave Chromium.
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const areas = (page) => page.getByRole("navigation", { name: "Áreas do projeto" });
-const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
 const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
 const prompt = (page) => page.getByRole("textbox", { name: "Pedido ao agente" });
 
@@ -23,7 +22,7 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(installTauri);
   await page.goto(origin);
   await button(page, "Abrir projeto").click();
-  await expect(button(areas(page), "Canvas & IR")).toHaveAttribute("aria-current", "page");
+  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
 });
 
 test.afterEach(async ({ page }) => {
@@ -38,13 +37,11 @@ test("opens an empty project on Canvas with the design chat and two project area
   await expect(page.getByRole("region", { name: "Chat do Canvas" })).toBeVisible();
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await review(page, "canvas");
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Componentes").click();
+  await openDeveloper(page, "components");
   await expect(page.getByRole("heading", { name: "Catálogo", exact: true })).toBeVisible();
-  await button(areas(page), "Canvas & IR").click();
-  await button(canvasTools(page), "Tokens").click();
+  await openDesigner(page, "tokens");
   await expect(page.getByRole("heading", { name: "Design tokens" })).toBeVisible();
-  await button(canvasTools(page), "Canvas").click();
+  await openDesigner(page, "canvas");
   await expect(prompt(page)).toBeEditable();
 });
 
@@ -102,8 +99,7 @@ test("registers an npm Design System and uses its exact named import in Code Con
   ]);
   await button(manager, "Fechar").click();
   await expect(button(header, "Material UI")).toBeVisible();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await page.getByLabel("Selecionar componente do Design System").selectOption({
     label: "Button · @mui/material (named)",
   });
@@ -113,8 +109,8 @@ test("registers an npm Design System and uses its exact named import in Code Con
 });
 
 test("keeps drafts, ACP sessions and streamed responses separate", async ({ page }) => {
-  const canvas = areas(page).getByRole("button", { name: /^Canvas & IR/ });
-  const code = areas(page).getByRole("button", { name: /^Code/ });
+  const canvas = viewButton(page, "designer");
+  const code = viewButton(page, "developer");
   const input = prompt(page);
   const log = page.getByRole("log");
   const model = page.getByRole("button", { name: /modelo-/ });
@@ -196,7 +192,7 @@ test("passes the selected Figma frame and design system to Code without sending 
   expect(await page.evaluate(() => window.prompts[0])).toMatchObject({
     mode: "code", attachFrameDocId: "design", attachFrameNodeId: "1:1",
   });
-  await button(areas(page), "Canvas & IR").click();
+  await openDesigner(page);
   await expect(prompt(page)).toHaveValue("Ajuste a margem do título");
 });
 
@@ -204,7 +200,8 @@ test("Code measures an attached selection at 1x and keeps the comparison out of 
   await page.evaluate(() => { window.nestedStrokes = true; });
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await button(tools(page), "Navegador").click();
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
   await button(browser, "Abrir").click();
@@ -246,7 +243,8 @@ test("Code measures an attached selection at 1x and keeps the comparison out of 
 test("Code chat shows the saved Chrome capture inline and opens it in a lightbox modal", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await button(tools(page), "Navegador").click();
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
   await button(browser, "Abrir").click();
@@ -284,7 +282,8 @@ test("Code chat shows the saved Chrome capture inline and opens it in a lightbox
 test("manual comparison stays in Navegador with comparison mode controls and never stretches a mismatch into a score", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await button(tools(page), "Navegador").click();
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("Tamanho da página").selectOption("mobile");
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
@@ -336,7 +335,8 @@ test("manual and agent comparisons share the Figma reference across themes until
   await button(page, "Criar tela em branco").click();
   const initial = await setImage("red");
   await button(page, "Implementar").click();
-  await button(tools(page), "Navegador").click();
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
   await button(browser, "Abrir").click();
@@ -369,7 +369,8 @@ test("manual and agent comparisons share the Figma reference across themes until
 test("a suspended comparison keeps the live page updating and lets the user retry", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await button(tools(page), "Navegador").click();
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   const compare = button(browser, "Comparar com Figma");
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
@@ -399,8 +400,7 @@ async function openUnstablePreview(page, failures) {
   const start = new Date("2026-01-01T10:00:00Z");
   await page.clock.install({ time: start });
   await page.clock.pauseAt(new Date(start.getTime() + 5000));
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   const image = browser.getByRole("img", { name: /Página interativa/ });
   const nextImage = await page.evaluate((count) => {
@@ -427,10 +427,10 @@ test("recovers the live preview on the third retry without reloading or losing t
   await expect(browser).toContainText("DevTools MCP enviado à sessão");
   await tick();
   await expect(browser.getByRole("status")).toBeVisible();
-  await button(tools(page), "Arquivos").click();
+  await openDeveloper(page, "files");
   await tick();
   expect(await actions()).toEqual(["frame"]);
-  await tools(page).getByRole("button", { name: /^Navegador/ }).click();
+  await openDeveloper(page, "app");
   await tick();
   await tick();
   await expect(image).toHaveAttribute("src", initial);
@@ -505,7 +505,7 @@ test("closing the browser cancels preview recovery and resets the retry budget",
 });
 
 test("browses repository files and opens Code Connect inside Code", async ({ page }) => {
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   const files = button(tools(page), "Arquivos");
   await expect(files).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("region", { name: "Chat de Code" })).toBeVisible();
@@ -519,15 +519,15 @@ test("browses repository files and opens Code Connect inside Code", async ({ pag
   expect(await page.evaluate(() => window.prompts)).toEqual([]);
   await review(page, "files");
 
-  await button(tools(page), "Code Connect").click();
-  await expect(button(areas(page), "Code")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page, "links");
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("searchbox", { name: /Buscar componentes/ })).toBeVisible();
   await review(page, "connect");
-  await files.click();
+  await openDeveloper(page, "files");
   await expect(source).toBeVisible();
   await expect(prompt(page)).toHaveValue(/src\/Card\.tsx/);
 
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await page.getByLabel("Nome ou padrão no Figma").fill("AlertBanner");
   await button(page, "Criar em Code").click();
   await expect(prompt(page)).toHaveValue(/AlertBanner.*shadcn\/ui/);
@@ -543,15 +543,15 @@ test("Fast Refresh requires confirmation and keeps the browser and files in sync
       command, lockFile: "pnpm-lock.yaml", revision: "first",
     };
   }, command);
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   const setup = button(page, "Configurar Fast Refresh");
   await expect(setup).toBeInViewport({ ratio: 1 });
   await button(page, "Dispensar aviso de Fast Refresh").click();
   await expect(setup).toBeHidden();
-  await button(areas(page), "Canvas & IR").click();
-  await button(areas(page), "Code").click();
+  await openDesigner(page);
+  await openDeveloper(page);
   await button(page, "src").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
   await button(browser, "Abrir").click();
@@ -582,7 +582,7 @@ test("Fast Refresh requires confirmation and keeps the browser and files in sync
   await expect(browser.getByRole("img")).toBeVisible();
   expect(await page.evaluate(() => window.browserActions.filter((a) => a !== "frame"))).toEqual([]);
   expect(await page.evaluate(() => window.browserRequests)).toHaveLength(1);
-  await button(tools(page), "Arquivos").click();
+  await openDeveloper(page, "files");
   await expect(button(page, "Card.tsx")).toBeVisible();
   await expect(button(page, "vite.config.mjs")).toBeVisible();
 });
@@ -595,7 +595,7 @@ test("Fast Refresh waits for Code edits and requires a new review after a stale 
       command: "npm install --save-dev @vitejs/plugin-react", lockFile: "package-lock.json", revision: "stale",
     };
   });
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   const setup = button(page, "Configurar Fast Refresh");
   await expect(setup).toBeEnabled();
   await prompt(page).fill("Configure o projeto");
@@ -639,16 +639,17 @@ test("routes a pending permission to its original chat and blocks simultaneous p
   await expect(button(page, "Permitir uma vez")).toBeVisible();
   await expect(page.getByText("Ver comando completo")).toHaveCount(0);
   await expect(page.getByText("Ver função JavaScript completa")).toHaveCount(0);
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await prompt(page).fill("Verifique o projeto");
   await expect(button(page, "Enviar pedido")).toBeDisabled();
-  await areas(page).getByRole("button", { name: /Canvas & IR.*Permissão/ }).click();
+  await expect(viewButton(page, "designer")).toContainText("Permissão");
+  await openDesigner(page);
   await button(page, "Permitir uma vez").click();
   await expect(page.getByRole("log")).toContainText("Resposta de design");
   expect(await page.evaluate(() => window.permissionResponses)).toEqual([{
     mode: "design", requestId: "permit-1", optionId: "once",
   }]);
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await expect(button(page, "Enviar pedido")).toBeEnabled();
 });
 
@@ -660,7 +661,7 @@ test("reveals a full command on demand and keeps each permission independent", a
       { title: "Ran node", description: "node -e …", full_command: "node -e 'console.log(2)'" },
     ];
   }, command);
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await prompt(page).fill("Revise a implementação");
   await prompt(page).press("Enter");
   const requests = page.getByRole("alert").locator("section");
@@ -698,7 +699,7 @@ test("reveals the JavaScript function for one permission without responding to e
       { title: "evaluate_script", description: "function: () => …", full_function: source },
     ];
   }, source);
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await prompt(page).fill("Inspecione a página");
   await prompt(page).press("Enter");
   const requests = page.getByRole("alert").locator("section");
@@ -724,14 +725,14 @@ test("reveals the JavaScript function for one permission without responding to e
 });
 
 test("navigates a local site without a frame and prepares a DevTools review", async ({ page }) => {
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await prompt(page).fill("Confira o projeto");
   await prompt(page).press("Enter");
   const log = page.getByRole("log");
   const model = page.getByRole("button", { name: /modelo-code/ });
   await expect(log).toContainText("Resposta de code");
   await expect(model).toBeVisible();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   const address = browser.getByRole("textbox", { name: "URL do servidor local" });
   await expect(address).toBeInViewport({ ratio: 1 });
@@ -855,8 +856,7 @@ test("migrates a Devin permission flag and never forwards the selector to anothe
 });
 
 test("changing only permissions keeps the browser and transcript but reconnects Code", async ({ page }) => {
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   const address = browser.getByRole("textbox", { name: "URL do servidor local" });
   await address.fill("http://localhost:5173/produtos");
@@ -908,7 +908,7 @@ test("opens the browser in isolated mode during a Code turn and upgrades to shar
     window.permissionRequests = [{ title: "Editar App.tsx?" }];
   });
 
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await button(tools(page), "Iniciar Vite").click();
   await expect(button(tools(page), "Vite · :5173")).toBeVisible();
 
@@ -916,7 +916,7 @@ test("opens the browser in isolated mode during a Code turn and upgrades to shar
   await prompt(page).press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
 
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   const shareToggle = browser.getByRole("checkbox", { name: /Compartilhar/ });
   await expect(shareToggle).toBeChecked();
@@ -983,8 +983,7 @@ test("blocks manual Figma comparison on an isolated browser while Canvas agent i
   await prompt(page).press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
 
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
   await button(browser, "Abrir").click();
@@ -993,11 +992,12 @@ test("blocks manual Figma comparison on an isolated browser while Canvas agent i
   await expect(button(browser, "Compartilhar com Code")).toBeDisabled();
   await expect(button(browser, "Fechar preview local")).toBeEnabled();
 
-  await areas(page).getByRole("button", { name: /Canvas & IR.*Permissão/ }).click();
+  await expect(viewButton(page, "designer")).toContainText("Permissão");
+  await openDesigner(page);
   await button(page, "Permitir uma vez").click();
   await expect(page.getByRole("log")).toContainText("Resposta de design");
 
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await expect(button(browser, "Comparar com Figma")).toBeEnabled();
   await expect(button(browser, "Compartilhar com Code")).toBeEnabled();
 });
@@ -1063,7 +1063,7 @@ test("selects Claude Code and Codex with one-time npx confirmation and Bypass ga
 });
 
 test("changes session model inline, updates the composer and persists it to settings", async ({ page }) => {
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   const chat = page.getByRole("region", { name: "Chat de Code" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await chat.getByTitle("Ver detalhes da sessão ACP").click();
@@ -1108,7 +1108,7 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     },
   ];
 
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   for (const agent of cases) {
     await settings.click();
     const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
@@ -1127,8 +1127,7 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     await expect(chat).not.toContainText("Devin");
     await chat.getByTitle("Voltar à conversa").click();
 
-    await button(areas(page), "Canvas & IR").click();
-    await button(canvasTools(page), "Tokens").click();
+    await openDesigner(page, "tokens");
     const tokensView = page.getByRole("region", { name: "Design Tokens e integração com Design System" });
     await expect(tokensView).toBeVisible();
     await expect(tokensView).not.toContainText("Devin");
@@ -1138,8 +1137,7 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     await expect(canvasChat).toContainText("Configure tokens com o agente");
     await expect(canvasChat).not.toContainText("Devin");
     await button(tokensView, "Ocultar agente").click();
-    await areas(page).getByRole("button", { name: /^Code/ }).click();
-    await button(tools(page), "Arquivos").click();
+    await openDeveloper(page, "files");
   }
 });
 
