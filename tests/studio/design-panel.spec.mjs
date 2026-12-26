@@ -120,6 +120,26 @@ test("mapping another layer while a Canvas permission is pending replaces the fi
   await expect(page.getByLabel("Nome ou padrão no Figma")).toHaveValue("Time/Picker");
 });
 
+test("a layer chosen later wins over a mapping started before Vínculos was ever shown", async ({ page }) => {
+  // The pending permission answers "+ Mapear" with the Canvas chat, so Vínculos never opens.
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Ler src/index.css?" }]; });
+  await page.getByRole("tab", { name: "Chat" }).click();
+  const request = page.getByRole("textbox", { name: "Pedido ao agente" });
+  await request.fill("Revise a tela");
+  await request.press("Enter");
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+  await page.getByRole("tab", { name: /^Layers/ }).click();
+  await select(page, "Date/Range");
+  await button(card(page), "+ Mapear no Code Connect").click();
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+  await page.getByRole("tab", { name: /^Layers/ }).click();
+  await select(page, "Button/Primary");
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await button(page, "Permitir uma vez").click();
+  await openDesigner(page, "links");
+  await expect(page.getByLabel("Import Path")).toHaveValue("@/components/ui/button");
+});
+
 test("the inspector still opens a link or starts one after Vínculos was visited", async ({ page }) => {
   await select(page, "Button/Primary");
   await button(card(page), "Comparar lado a lado no Code Connect").click();
