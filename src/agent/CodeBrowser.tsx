@@ -1047,7 +1047,8 @@ export function CodeBrowser({
               {browser.devtools && (
                 <button
                   type="button"
-                  className={inspectMode ? "shrink-0" : "primary shrink-0"}
+                  // It keeps to the right also without the comparison beside it.
+                  className={`${inspectMode ? "" : "primary "}${node && attached ? "" : "ml-auto "}shrink-0`}
                   aria-pressed={inspectMode}
                   disabled={busy || pending || (!!node && !matches)}
                   onClick={() => {
