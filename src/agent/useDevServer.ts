@@ -15,7 +15,7 @@ import {
   type ServerLogs,
   type VitePreference,
 } from "./devServer";
-import { plainError } from "./runProject";
+import { lastScript, plainError, rememberScript } from "./runProject";
 
 const EMPTY_STATE: DevServerState = {
   repoPath: null,
@@ -31,20 +31,30 @@ const EMPTY_STATE: DevServerState = {
   plan: null,
 };
 
+// How the latest reading of the project ended. Until it is "ready", not having a plan means nothing.
+export type Discovery = "pending" | "ready" | "failed";
+
 export interface DevServerController {
   snapshot: DevServerState;
-  // Whether the project was read. Before that, not having a plan means nothing.
-  discovered: boolean;
+  discovery: Discovery;
+  // The reading still on its way, which may change what is known.
+  reading: () => Promise<unknown> | null;
   // Read with `useSyncExternalStore`, only where the output is shown.
   logs: ServerLogs;
   selectedTarget: DevServerTarget | null;
   remembered: VitePreference | null;
   rememberedId: string | null;
+  // A Vite found now is about to be connected on its own, or already is being.
+  reconnecting: boolean;
   setReconnect: (enabled: boolean) => void;
+  // The script that the person ran last in this folder.
+  lastScript: string | null;
   selectTarget: (targetId: string) => void;
   pending: boolean;
   logsOpen: boolean;
   setLogsOpen: (open: boolean) => void;
+  // Meanwhile a failure or a Vite found is only state, and does not open the output later either.
+  keepOutputClosed: (closed: boolean) => void;
   confirmTarget: DevServerTarget | null;
   confirmError: string;
   dismissConfirm: () => void;
@@ -60,12 +70,18 @@ export interface DevServerController {
   // What is known now, before React renders it.
   current: () => DevServerState;
   runProject: (target: DevServerTarget, approve: boolean, forceInstall: boolean) => Promise<RunAnswer>;
+  // Without approving or installing anything, and without counting as a choice of the person.
+  runQuietly: (target: DevServerTarget) => Promise<RunAnswer>;
   // Only with an approval that already exists. Never asks for one and never starts the server.
   installDependencies: (target: DevServerTarget) => Promise<RunAnswer>;
   // The answer of `installDependencies`, while there is none yet.
   pendingInstall: () => Promise<RunAnswer> | null;
+  // The same for anything that nobody asked for: a request of the person continues after it.
+  pendingUnasked: () => Promise<RunAnswer> | null;
   // How many times the person stopped the server in this visit, answered or not.
   stops: () => number;
+  // How many times the person decided something about the server in this visit, stopping included.
+  acts: number;
 }
 
 // Nothing means that the backend accepted. `busy` means that nothing was sent, because another
@@ -117,18 +133,24 @@ export function useDevServer(
   notify: (message: string) => void,
 ): DevServerController {
   const [snapshot, setSnapshot] = useState(EMPTY_STATE);
-  const [discovered, setDiscovered] = useState(false);
+  const [discovery, setDiscovery] = useState<Discovery>("pending");
   const [pending, showPending] = useState(false);
   const [logsOpen, openLogs] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<DevServerTarget | null>(null);
   const [confirmError, setConfirmError] = useState("");
   const [visit, setVisit] = useState(() => startVisit(projectPath, repoPath));
   const [preference, setPreference] = useState(() => readPreference(visit));
+  const [lastTarget, setLastTarget] = useState(() => repoPath && lastScript(repoPath));
   // Restore the workspace script before discovery, even if it isn't the recommended one.
-  const [preferredTargetId, setPreferredTargetId] = useState(preference?.targetId ?? null);
+  const [preferredTargetId, setPreferredTargetId] = useState(lastTarget ?? preference?.targetId ?? null);
+  const [acts, setActs] = useState(0);
+  // The state in which an automatic connection failed. A later reading may try again.
+  const [unreachable, setUnreachable] = useState<DevServerState | null>(null);
   const shownError = useRef<string | null>(null);
   const shownOffer = useRef(false);
+  const quiet = useRef(false);
   const refreshSeq = useRef(0);
+  const reading = useRef<Promise<unknown> | null>(null);
   const connecting = useRef(false);
   const attempted = useRef<DevServerState | null>(null);
   // `pending` as of now, for requests that continue after an answer instead of after a render.
@@ -139,18 +161,22 @@ export function useDevServer(
   }, []);
   // The `run_project` or `install_dependencies` without an answer. Stopping is what interrupts it.
   const running = useRef<object | null>(null);
-  const installing = useRef<Promise<RunAnswer> | null>(null);
+  const unasked = useRef<{ answer: Promise<RunAnswer>; installs: boolean } | null>(null);
 
   // Start over during render, not in an effect: React discards this pass, so no frame
   // shows the new project with the state of the previous one.
   if (visit.projectPath !== projectPath || visit.repoPath !== repoPath) {
     const next = startVisit(projectPath, repoPath);
     const saved = readPreference(next);
+    const last = repoPath && lastScript(repoPath);
     setVisit(next);
     setPreference(saved);
-    setPreferredTargetId(saved?.targetId ?? null);
+    setLastTarget(last);
+    setPreferredTargetId(last ?? saved?.targetId ?? null);
+    setActs(0);
+    setUnreachable(null);
     setSnapshot(EMPTY_STATE);
-    setDiscovered(false);
+    setDiscovery("pending");
     showPending(false);
     openLogs(false);
     setConfirmTarget(null);
@@ -163,16 +189,27 @@ export function useDevServer(
     currentVisit.current = visit;
     shownError.current = null;
     shownOffer.current = false;
+    quiet.current = false;
+    reading.current = null;
     connecting.current = false;
     attempted.current = null;
     locked.current = false;
     running.current = null;
-    installing.current = null;
+    unasked.current = null;
   }, [visit]);
   const hasLeft = useCallback(() => currentVisit.current !== visit, [visit]);
   const setLogsOpen = useCallback((open: boolean) => {
     if (!hasLeft()) openLogs(open);
   }, [hasLeft]);
+  const keepOutputClosed = useCallback((closed: boolean) => {
+    if (!hasLeft()) quiet.current = closed;
+  }, [hasLeft]);
+  const act = useCallback(() => setActs((count) => count + 1), []);
+  const saveScript = useCallback((targetId: string | null) => {
+    if (hasLeft() || !visit.repoPath || !targetId) return;
+    rememberScript(visit.repoPath, targetId);
+    setLastTarget(targetId);
+  }, [visit, hasLeft]);
 
   // React skips a state it already has. `again` renders even a repeated one, so that effects
   // look at it once more.
@@ -197,20 +234,30 @@ export function useDevServer(
     }
   }, [visit, hasLeft, notify]);
 
-  const refresh = useCallback(async (): Promise<DevServerSnapshot | null> => {
-    if (hasLeft() || !isTauriRuntime() || !visit.repoPath) return null;
+  const refresh = useCallback((): Promise<DevServerSnapshot | null> => {
+    if (hasLeft() || !isTauriRuntime() || !visit.repoPath) return Promise.resolve(null);
     const seq = ++refreshSeq.current;
-    try {
-      const next = await api.devServerState(preferredTargetId);
-      if (hasLeft() || seq !== refreshSeq.current || next.repoPath !== visit.repoPath) return null;
+    const answer = api.devServerState(preferredTargetId).then((next) => {
+      if (hasLeft() || seq !== refreshSeq.current) return null;
+      if (next.repoPath !== visit.repoPath) {
+        setDiscovery("failed");
+        return null;
+      }
       // An instance already tried, or known before entering Code, may be tried again now.
       show(visit, next, attempted.current === visit.known);
-      setDiscovered(true);
+      setDiscovery("ready");
       return next;
-    } catch {
+    }, () => {
+      if (!hasLeft() && seq === refreshSeq.current) setDiscovery("failed");
       return null;
-    }
+    }).finally(() => {
+      if (reading.current === answer) reading.current = null;
+    });
+    reading.current = answer;
+    return answer;
   }, [visit, hasLeft, show, preferredTargetId]);
+
+  const pendingRead = useCallback(() => (hasLeft() ? null : reading.current), [hasLeft]);
 
   // `refresh` changes with the project and the target. An empty revision only means that
   // the conversation was cleared, as when a project opens.
@@ -239,7 +286,7 @@ export function useDevServer(
       // This also drops an answer still on its way, so it counts as one.
       if (opening) return;
       refreshSeq.current++;
-      setDiscovered(true);
+      setDiscovery("ready");
     });
     return () => {
       disposed = true;
@@ -249,8 +296,8 @@ export function useDevServer(
 
   // In Canvas, a new error waits for Code. One already shown in Code does not open again.
   useEffect(() => {
-    if (snapshot.error && !codeVisible) return;
-    if (snapshot.error && snapshot.error !== shownError.current) setLogsOpen(true);
+    if (snapshot.error && !codeVisible && !quiet.current) return;
+    if (snapshot.error && snapshot.error !== shownError.current && !quiet.current) setLogsOpen(true);
     shownError.current = snapshot.error;
   }, [snapshot.error, codeVisible, visit]);
 
@@ -267,10 +314,12 @@ export function useDevServer(
     if (remembered) savePreference({ ...remembered, enabled });
   }, [remembered, savePreference]);
 
+  const reconnecting = reconnectId !== null && unreachable !== snapshot;
+
   const offering = snapshot.status === "available" && !reconnectId;
   useEffect(() => {
-    if (offering && !codeVisible) return;
-    if (offering && !shownOffer.current) setLogsOpen(true);
+    if (offering && !codeVisible && !quiet.current) return;
+    if (offering && !shownOffer.current && !quiet.current) setLogsOpen(true);
     shownOffer.current = offering;
   }, [offering, codeVisible, visit]);
 
@@ -296,8 +345,10 @@ export function useDevServer(
   }, [codeVisible, pending, confirmTarget, selectedTarget, snapshot.status, refresh, remembered]);
 
   const selectTarget = useCallback((targetId: string) => {
-    if (!hasLeft()) setPreferredTargetId(targetId);
-  }, [hasLeft]);
+    if (hasLeft()) return;
+    act();
+    setPreferredTargetId(targetId);
+  }, [hasLeft, act]);
 
   const dismissConfirm = useCallback(() => {
     if (hasLeft() || pending) return;
@@ -308,12 +359,16 @@ export function useDevServer(
   const runStart = useCallback(
     async (target: DevServerTarget, trust: boolean) => {
       if (hasLeft() || pending) return;
+      act();
       setPending(true);
       setConfirmError("");
       try {
         const next = await api.startDevServer(target.id, target.revision, trust);
         if (hasLeft()) return;
-        if (next.status === "starting" || next.status === "running") setReconnect(false);
+        if (next.status === "starting" || next.status === "running") {
+          setReconnect(false);
+          saveScript(target.id);
+        }
         show(visit, next);
         setConfirmTarget(null);
       } catch (err) {
@@ -336,7 +391,7 @@ export function useDevServer(
         if (!hasLeft()) setPending(false);
       }
     },
-    [pending, hasLeft, show, refresh, notify, setReconnect],
+    [pending, hasLeft, act, saveScript, show, refresh, notify, setReconnect],
   );
 
   // What both ways of preparing the project share. `accepted` runs before the answer is shown.
@@ -370,19 +425,32 @@ export function useDevServer(
 
   const runProject = useCallback((target: DevServerTarget, approve: boolean, forceInstall: boolean) => prepare(
     () => api.runProject(target.id, target.revision, target.install.revision, approve, forceInstall),
-    (next) => { if (next.status !== "available") setReconnect(false); },
-  ), [prepare, setReconnect]);
+    (next) => {
+      if (next.status === "available") return;
+      setReconnect(false);
+      saveScript(target.id);
+    },
+  ), [prepare, setReconnect, saveScript]);
 
-  const installDependencies = useCallback((target: DevServerTarget) => {
+  const askUnasked = useCallback((ask: () => Promise<DevServerSnapshot>, installs: boolean) => {
     if (hasLeft() || locked.current) return Promise.resolve<RunAnswer>({ busy: true });
     // Whoever waits for it continues only after it is no longer pending.
-    const answer: Promise<RunAnswer> = prepare(() => api.installDependencies(target.id)).finally(() => {
-      if (installing.current === answer) installing.current = null;
+    const answer: Promise<RunAnswer> = prepare(ask).finally(() => {
+      if (unasked.current?.answer === answer) unasked.current = null;
     });
-    installing.current = answer;
+    unasked.current = { answer, installs };
     return answer;
   }, [hasLeft, prepare]);
-  const pendingInstall = useCallback(() => (hasLeft() ? null : installing.current), [hasLeft]);
+  const installDependencies = useCallback(
+    (target: DevServerTarget) => askUnasked(() => api.installDependencies(target.id), true), [askUnasked],
+  );
+  const runQuietly = useCallback((target: DevServerTarget) => askUnasked(
+    () => api.runProject(target.id, target.revision, target.install.revision, false, false), false,
+  ), [askUnasked]);
+  const pendingUnasked = useCallback(() => (hasLeft() ? null : unasked.current?.answer ?? null), [hasLeft]);
+  const pendingInstall = useCallback(
+    () => (!hasLeft() && unasked.current?.installs ? unasked.current.answer : null), [hasLeft],
+  );
   const stops = useCallback(() => visit.stops, [visit]);
 
   const requestStart = useCallback(
@@ -410,6 +478,7 @@ export function useDevServer(
 
   const resolveConflict = useCallback(async (id: string, action: ConflictAction, automatic = false) => {
     if (hasLeft() || pending || connecting.current || !snapshot.candidates.some((item) => item.id === id)) return;
+    if (!automatic) act();
     connecting.current = true;
     refreshSeq.current++;
     setPending(true);
@@ -418,16 +487,23 @@ export function useDevServer(
       if (hasLeft()) return;
       show(visit, next);
       if (next.external) {
-        if (!automatic && next.repoPath === visit.repoPath) savePreference(connectedVite(next));
+        if (!automatic && next.repoPath === visit.repoPath) {
+          savePreference(connectedVite(next));
+          saveScript(next.activeTargetId);
+        }
         setLogsOpen(false);
         if (automatic) notify(`Vite reconectado na porta ${next.port}.`);
       } else if (action === "restart") {
         setReconnect(false);
+        saveScript(next.activeTargetId);
       }
     } catch (err) {
       // A stale ticket may have disappeared between discovery and attachment.
       // Wait for the next polling cycle instead of retrying in a tight loop.
-      if (automatic) return;
+      if (automatic) {
+        if (!hasLeft()) setUnreachable(visit.known);
+        return;
+      }
       const updated = await refresh();
       if (hasLeft()) return;
       if (!updated?.error || updated.candidates.length) notify(plainError(err));
@@ -437,7 +513,7 @@ export function useDevServer(
         setPending(false);
       }
     }
-  }, [pending, snapshot.candidates, visit, hasLeft, show, refresh, notify, savePreference, setReconnect]);
+  }, [pending, snapshot.candidates, visit, hasLeft, act, saveScript, show, refresh, notify, savePreference, setReconnect]);
 
   useEffect(() => {
     if (!reconnectId || pending || !codeVisible || confirmTarget || document.hidden
@@ -449,8 +525,9 @@ export function useDevServer(
   const stop = useCallback(async () => {
     if (hasLeft() || (pending && !running.current)) return;
     visit.stops++;
+    act();
     running.current = null;
-    installing.current = null;
+    unasked.current = null;
     setPending(true);
     try {
       const next = await api.stopDevServer();
@@ -462,10 +539,11 @@ export function useDevServer(
     } finally {
       if (!hasLeft()) setPending(false);
     }
-  }, [visit, pending, hasLeft, show, notify, setReconnect]);
+  }, [visit, pending, hasLeft, act, show, notify, setReconnect]);
 
   const restart = useCallback(async () => {
     if (hasLeft() || pending) return;
+    act();
     setPending(true);
     try {
       const next = await api.restartDevServer();
@@ -486,7 +564,7 @@ export function useDevServer(
     } finally {
       if (!hasLeft()) setPending(false);
     }
-  }, [pending, hasLeft, show, refresh, selectedTarget?.id, notify]);
+  }, [pending, hasLeft, act, show, refresh, selectedTarget?.id, notify]);
 
   const clearLogs = useCallback(async () => {
     if (hasLeft()) return;
@@ -500,16 +578,20 @@ export function useDevServer(
 
   return {
     snapshot,
-    discovered,
+    discovery,
+    reading: pendingRead,
     logs: visit.logs,
     selectedTarget,
     remembered,
     rememberedId,
+    reconnecting,
     setReconnect,
+    lastScript: lastTarget,
     selectTarget,
     pending,
     logsOpen,
     setLogsOpen,
+    keepOutputClosed,
     confirmTarget,
     confirmError,
     dismissConfirm,
@@ -523,8 +605,11 @@ export function useDevServer(
     hasLeft,
     current,
     runProject,
+    runQuietly,
     installDependencies,
     pendingInstall,
+    pendingUnasked,
     stops,
+    acts,
   };
 }

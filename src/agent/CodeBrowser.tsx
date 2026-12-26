@@ -12,11 +12,13 @@ import {
   Link2,
   LoaderCircle,
   Play,
+  Plug,
   RefreshCw,
   ScanEye,
   Send,
   Square,
   Terminal,
+  Unlink2,
   X,
 } from "lucide-react";
 import { api } from "../lib/tauri";
@@ -28,7 +30,7 @@ import {
 } from "./devServer";
 import type { DevServerController } from "./useDevServer";
 import { phaseLabel } from "./runProject";
-import type { RunController } from "./useRunProject";
+import type { OpenRequest, RunController } from "./useRunProject";
 import { localPreviewUrl } from "./turn";
 import { canShareCodeBrowser } from "./providers";
 import { BrowserComparison, makeReference, selectionSize, type VisualCapture } from "./visualReview";
@@ -39,9 +41,12 @@ import {
   formatElementLabel,
   pagePoint,
   queueAction,
+  rememberSharing,
   routeUrl,
   sameOrigin,
+  savedSharing,
   screenName,
+  sharesQuietly,
   type BrowserAction,
   type InspectedElement,
   type OpenBrowser,
@@ -56,6 +61,9 @@ const FRAME_RETRY_DELAYS = [500, 1000, 2000];
 
 interface Props {
   active: boolean;
+  repoPath: string | null;
+  /** Figmify created this project in the opening that is on screen. */
+  created: boolean;
   config: AcpHarnessConfig;
   session: AcpSessionInfo;
   node: FigNode | null;
@@ -82,6 +90,8 @@ const takesText = (element: Element | null) =>
 
 export function CodeBrowser({
   active,
+  repoPath,
+  created,
   config,
   session,
   node,
@@ -105,7 +115,7 @@ export function CodeBrowser({
   const [grid, setGrid] = useState(false);
   const [widths, setWidths] = useState([390, 768, 1440]);
   const [viewport, setViewport] = useState("frame");
-  const [share, setShare] = useState(true);
+  const [share, setShare] = useState(() => savedSharing(repoPath) ?? true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [frameFailure, setFrameFailure] = useState<{ count: number; message: string } | null>(null);
@@ -132,9 +142,14 @@ export function CodeBrowser({
   const routeRead = useRef(0);
   const picker = useRef<HTMLButtonElement>(null);
   const pendingFocus = useRef<"bar" | "field" | null>(null);
+  // The control of the bar that a page opening on its own disables.
+  const interrupted = useRef<HTMLElement | null>(null);
+  // What was typed before a page opened on its own stays until the person uses it.
+  const keepTyped = useRef(false);
   const queue = useRef<BrowserAction[]>([]);
   const running = useRef(false);
   const current = useRef("");
+  const bar = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -163,7 +178,7 @@ export function CodeBrowser({
   const { openRequest } = runner;
   const { status, url: serverUrl } = devServer.snapshot;
   // Only once the project was read, and not when reading it failed.
-  const withoutApp = devServer.discovered && status === "stopped"
+  const withoutApp = devServer.discovery === "ready" && status === "stopped"
     && !devServer.snapshot.plan && !devServer.snapshot.error;
   const runLabel = phaseLabel(runner.phase, runner.suggestInstall);
   // A request that has not reached the server yet. While it asks, its dialog covers this.
@@ -208,6 +223,8 @@ export function CodeBrowser({
     };
   }, [active, routesRevision, serverUrl, readRoutes]);
 
+  const inField = () => document.activeElement === field.current;
+
   // The bar has either the picker or the field.
   const focusBar = () => (picker.current ?? field.current)?.focus();
 
@@ -220,6 +237,13 @@ export function CodeBrowser({
     // Unless the person has gone elsewhere while waiting.
     else if (document.activeElement === document.body) focusBar();
   });
+
+  useLayoutEffect(() => {
+    const control = interrupted.current;
+    if (!control || pending) return;
+    interrupted.current = null;
+    if (document.activeElement === document.body) control.focus();
+  }, [pending]);
 
   function leaveField() {
     setTyping(false);
@@ -304,22 +328,22 @@ export function CodeBrowser({
   }, [active, browser?.id]);
   useEffect(() => {
     const entered = entry.current;
-    if (!entered || !devServer.discovered) return;
+    if (!entered || devServer.discovery === "pending") return;
     entry.current = null;
     const focused = document.activeElement;
     const untouched = focused === document.body || (focused === entered.from && !takesText(focused));
     if (!hasApp && untouched) field.current?.focus();
-  }, [active, browser?.id, devServer.discovered, hasApp]);
+  }, [active, browser?.id, devServer.discovery, hasApp]);
 
   useEffect(() => {
-    if (!frame?.url) return;
+    if (!frame?.url || (edited && (keepTyped.current || inField()))) return;
     setAddress(frame.url);
     setEdited(false);
   }, [frame?.url]);
 
   useEffect(() => {
     const nextUrl = status === "running" ? serverUrl : null;
-    if (!nextUrl) return;
+    if (!nextUrl || (edited && inField())) return;
     setAddress((prev) => {
       if (!shouldAutoFillAddress(prev, Boolean(browser), lastAutoUrl.current)) return prev;
       lastAutoUrl.current = nextUrl;
@@ -516,38 +540,58 @@ export function CodeBrowser({
     if (!openRequest || pending || takenRequest.current === openRequest.id) return;
     takenRequest.current = openRequest.id;
     runner.opened(openRequest.id);
-    const { url, isolated, started } = openRequest;
+    void follow(openRequest).finally(() => runner.settled(openRequest.id));
+  }, [openRequest, pending]);
+
+  async function follow({ url, isolated, started, quiet }: OpenRequest) {
     // Opening the app ends the typing of an address, even when its page is already there. A field
-    // still in use stays, with its text.
-    setTyping(false);
-    if (document.activeElement !== field.current) {
+    // still in use stays, with its text, and so does any text when nobody asked for the page.
+    const keep = edited && (quiet || inField());
+    keepTyped.current = keep;
+    if (!keep) {
+      setTyping(false);
       setEdited(false);
       if (frame) setAddress(frame.url);
     }
     if (attachedElsewhere) {
       setError("");
-      setAddress(url);
+      if (!keep) setAddress(url);
     } else if (!frame || !sameOrigin(frame.url, url)) {
-      void open(url, isolated || session.connected);
+      // The page on screen is a choice of the person.
+      if (frame && quiet) return;
+      if (quiet && document.activeElement instanceof HTMLElement && bar.current?.contains(document.activeElement)) {
+        const menu = document.activeElement.closest("[role=menu]");
+        interrupted.current = menu ? picker.current : document.activeElement;
+      }
+      const apart = quiet && !sharesQuietly(savedSharing(repoPath), created);
+      await open(url, { isolated: isolated || session.connected || apart, keep, quiet });
     } else if (started) {
       // The page was left without its server, and may be an error page that never tries again.
       exitComparison();
-      void send({ kind: "reload" });
+      await send({ kind: "reload" });
     }
-  }, [openRequest, pending]);
+  }
 
-  async function open(explicitUrl?: string, isolated = false) {
+  function chooseSharing(shared: boolean) {
+    setShare(shared);
+    if (repoPath) rememberSharing(repoPath, shared);
+  }
+
+  async function open(explicitUrl?: string, { isolated = false, keep = false, quiet = false } = {}) {
     const raw = explicitUrl ?? address;
     const url = localPreviewUrl(raw, location.origin);
     if (!url) {
       setError("Informe uma URL local com a porta do servidor, como http://localhost:5173.");
       return;
     }
-    if (explicitUrl) {
-      setAddress(url);
-      setTyping(false);
-    } else leaveField();
-    setEdited(false);
+    if (!keep) {
+      keepTyped.current = false;
+      if (explicitUrl) {
+        setAddress(url);
+        setTyping(false);
+      } else leaveField();
+      setEdited(false);
+    }
     setError("");
     if (browser) {
       exitComparison();
@@ -561,6 +605,9 @@ export function CodeBrowser({
       current.current = opened.id;
       setBrowser(opened);
       onShared(opened.devtools);
+      // A page apart only counts as a choice when the person asked for it that way.
+      if (opened.devtools) chooseSharing(true);
+      else if (!quiet && localAgent && !share) chooseSharing(false);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -577,6 +624,7 @@ export function CodeBrowser({
       if (current.current === upgraded.id) {
         setBrowser(upgraded);
         onShared(upgraded.devtools);
+        if (upgraded.devtools) chooseSharing(true);
       }
     } catch (err) {
       setError(String(err));
@@ -631,7 +679,7 @@ export function CodeBrowser({
         ? "O app está rodando. Abra-o abaixo ou cole outro endereço local na barra acima."
         : "O servidor está em execução, mas o endereço dele não pode ser aberto aqui. Veja o motivo na saída.";
     }
-    if (requested || isPreparing(status)) return "Quando o app estiver rodando, você pode abri-lo aqui.";
+    if (requested || runner.settling || isPreparing(status)) return "Quando o app estiver rodando, você pode abri-lo aqui.";
     if (status === "stopping") return "O servidor está encerrando. Aguarde para rodar o projeto de novo.";
     if (status === "available") {
       return "O Vite deste projeto já está em execução. Escolha como usá-lo para abrir o app.";
@@ -697,6 +745,7 @@ export function CodeBrowser({
   return (
     <section className={active ? "agent-root agent-stage" : "hidden"} aria-label="App local">
       <form
+        ref={bar}
         className="agent-bar @container flex-wrap"
         onSubmit={(event) => {
           event.preventDefault();
@@ -863,7 +912,16 @@ export function CodeBrowser({
             <X />
           </button>
         )}
-        <DevServerToolbar controller={devServer} />
+        {/* Together, so that a narrow bar takes both to its second line. */}
+        <div className="ml-auto flex shrink-0 items-center gap-3">
+          {browser && (
+            <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-body">
+              {browser.devtools ? <Link2 size={13} aria-hidden="true" /> : <Unlink2 size={13} aria-hidden="true" />}
+              {browser.devtools ? "Compartilhado com o agente" : "Isolado"}
+            </span>
+          )}
+          <DevServerToolbar controller={devServer} />
+        </div>
       </form>
       {(error || comparisonWarning) && (
         <p role="alert" className={`border-b border-line bg-panel px-5 py-3 text-xs ${error ? "text-danger" : "text-warning"}`}>
@@ -1198,6 +1256,7 @@ export function CodeBrowser({
             <Globe className="mb-4 text-accent" size={34} strokeWidth={1.5} />
             <h2 className="text-ink">{withoutApp ? "Nenhum app para abrir" : "Abra o site do projeto"}</h2>
             <p className="mt-2">{nextStep()}</p>
+            {!devServer.selectedTarget && runner.quietReason && <p className="mt-2 text-xs">{runner.quietReason}</p>}
             {devServer.selectedTarget && (
               // Each state has its own `key` and leaves the focus on the card. Otherwise React would
               // turn the button just pressed into the one that undoes it, and a second Enter would act.
@@ -1211,6 +1270,7 @@ export function CodeBrowser({
                         <code className="font-mono">{serverUrl}</code>
                       </span>
                     </div>
+                    {runner.quietReason && <p className="wrap-anywhere">{runner.quietReason}</p>}
                     {attachedElsewhere && (
                       <p id="attached-elsewhere" className="text-warning">
                         O agente está conectado a outra aba. Abrir aqui encerra essa sessão.
@@ -1286,7 +1346,22 @@ export function CodeBrowser({
                   </div>
                 ) : (
                   <div key="idle" className="flex flex-wrap items-center gap-2">
-                    {runner.error && <p className="w-full wrap-anywhere text-danger">{runner.error}</p>}
+                    {runner.error ? <p className="w-full wrap-anywhere text-danger">{runner.error}</p>
+                      : runner.quietReason && <p className="w-full wrap-anywhere">{runner.quietReason}</p>}
+                    {status === "available" && devServer.snapshot.candidates.map(({ id, url }) => url && (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={devServer.pending || runner.active}
+                        onClick={() => {
+                          card.current?.focus();
+                          runner.connect(id);
+                        }}
+                      >
+                        <Plug size={14} aria-hidden="true" />
+                        Conectar e abrir {url}
+                      </button>
+                    ))}
                     <button
                       type="button"
                       className="primary"
@@ -1323,7 +1398,7 @@ export function CodeBrowser({
                     type="checkbox"
                     checked={share}
                     disabled={pending || busy}
-                    onChange={(e) => setShare(e.target.checked)}
+                    onChange={(e) => chooseSharing(e.target.checked)}
                   />
                   Compartilhar com o agente de Desenvolvedor
                 </label>

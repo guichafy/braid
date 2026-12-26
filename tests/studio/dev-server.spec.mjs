@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, openDeveloperStopped } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -138,7 +138,7 @@ test("allows stop/restart while Code agent is busy and integrates with Fast Refr
     window.permissionRequests = [{ title: "Editar App.tsx?" }];
   }, samplePlan());
 
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await button(server(page), "Iniciar Vite").click();
   await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
 
@@ -191,7 +191,7 @@ test("confirms a verified Vite conflict in Componentes and retries only the appr
     plan.targets[0].trusted = true;
     window.devServerPlan = plan;
   }, samplePlan());
-  await openDeveloper(page, "components");
+  await openDeveloperStopped(page, "components");
   // The server controls belong to the App page, so from here they are only kept up to date.
   await expect(hiddenTools(page)).toContainText("Iniciar Vite");
   const conflict = {
@@ -307,7 +307,7 @@ test("refreshes external instances on focus and never launches the script when t
     plan.targets[0].trusted = true;
     window.devServerPlan = plan;
   }, samplePlan());
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await page.evaluate(() => {
     window.viteInstances = [{ id: "new", port: 7890, pid: 5231, url: "http://127.0.0.1:7890/" }];
@@ -366,7 +366,8 @@ test("restores the chosen Vite after reopening and keeps manual disconnect pause
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([
     { command: "resolve_dev_server_conflict", conflictId: "new-ticket", action: "connect" },
   ]);
-  expect(await page.evaluate(() => window.browserRequests)).toEqual([]);
+  // The app of a Vite that came back is approved and running, so it opens as well.
+  await expect.poll(() => page.evaluate(() => window.browserRequests)).toMatchObject([{ url: "http://[::1]:6210/", share: false }]);
 
   await button(server(page), "Desconectar do Vite").click();
   await expect(button(server(page), "Iniciar Vite")).toBeVisible();
@@ -570,7 +571,7 @@ test("switching projects reloads the remembered server without leaking the previ
     }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
   });
   await openProject(page, blog);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await expectOnlyBlog(page);
   expect(await page.evaluate(() => window.leakedFrames)).toEqual([]);
   expect(await savedPreferences(page)).toEqual(saved);
@@ -583,7 +584,8 @@ test("switching projects reloads the remembered server without leaking the previ
   expect(await page.evaluate(() => window.devServerRequests)).toEqual(Array(2).fill(
     { command: "resolve_dev_server_conflict", conflictId: "alternate", action: "connect" },
   ));
-  expect(await page.evaluate(() => window.browserRequests)).toEqual([]);
+  // Connecting by hand opened nothing. The one that came back on its own opened its app.
+  await expect.poll(() => page.evaluate(() => window.browserRequests)).toMatchObject([{ url: "http://[::1]:6210/", share: false }]);
 });
 
 const start = (page) => button(server(page), "Iniciar Vite").click();
@@ -666,7 +668,8 @@ for (const { name, command, target, instances = [], before, act, leave } of late
   test(`drops the late answer of a ${name} from the previous project`, async ({ page }) => {
     await usePlans(page, target);
     await page.evaluate((list) => { window.viteInstances = list; }, instances);
-    await openDeveloper(page);
+    // With a Vite already running nothing starts on its own.
+    await (instances.length ? openDeveloper(page) : openDeveloperStopped(page));
     await expect(server(page)).toContainText("Vite");
     await before?.(page);
     const late = await holdAnswer(page, command);
@@ -675,7 +678,7 @@ for (const { name, command, target, instances = [], before, act, leave } of late
     await leave?.(page);
 
     await openProject(page, blog);
-    await openDeveloper(page);
+    await openDeveloperStopped(page);
     await expectOnlyBlog(page);
     const saved = await savedPreferences(page);
     // A request of the new project stays pending when the old one ends.
@@ -698,7 +701,7 @@ for (const { name, command, target, instances = [], before, act, leave } of late
 
 test("a late refusal does not cancel the discovery of the new project", async ({ page }) => {
   await usePlans(page);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await page.evaluate(() => { window.devServerStartError = "Invalid input: O script mudou."; });
   const refusal = await holdAnswer(page, "start_dev_server");
   await start(page);
@@ -713,13 +716,15 @@ test("a late refusal does not cancel the discovery of the new project", async ({
 
 test("drops an answer from the first visit when the same project opens again", async ({ page }) => {
   await usePlans(page);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   const first = await holdAnswer(page, "start_dev_server");
   await start(page);
   await first.held();
+  // Left on Canvas, so that it reopens there.
+  await openDesigner(page);
   await openProject(page, blog);
   await openProject(page, shop);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await expect(button(server(page), "Iniciar Vite")).toBeEnabled();
 
   const second = await holdAnswer(page, "stop_dev_server");
@@ -738,7 +743,7 @@ test("keeps apart two projects that use the same repository", async ({ page }) =
   await page.evaluate((plans) => {
     window.devServerPlans = plans;
   }, { [shop]: trustedPlan(shop), [blog]: trustedPlan(blog) });
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await page.evaluate((path) => { window.dialogPath = path; }, blog);
   await page.getByTitle(/^Trocar repositório de código/).click();
   await expect(page.getByTitle(`Trocar repositório de código · ${blog}`)).toBeVisible();
@@ -759,7 +764,7 @@ test("keeps apart two projects that use the same repository", async ({ page }) =
   await start(page);
   await refusal.held();
   await openProject(page, blog);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await expect(button(server(page), "Iniciar Vite")).toBeEnabled();
   await refusal.release();
   expect(await toast(page).textContent()).toBe("");
@@ -811,7 +816,8 @@ test("discovers the server once in Canvas and leaves polling and reconnection to
   await openDesigner(page);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   expect(await commandCount(page, "dev_server_state")).toBe(checks);
-  expect(await page.evaluate(() => window.browserRequests)).toEqual([]);
+  // Only the one that came back on its own opened its app.
+  expect(await page.evaluate(() => window.browserRequests)).toMatchObject([{ url: "http://[::1]:6210/", share: false }]);
 });
 
 test("looks for the server again after a Code turn, but not when its conversation is cleared", async ({ page }) => {
@@ -885,7 +891,7 @@ test("an announcement of the opened project never erases what was found in it", 
   await countCommands(page);
   await openProject(page, blog);
   await expect.poll(() => commandCount(page, "dev_server_state")).toBe(1);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await expect(button(server(page), "Iniciar Next.js")).toBeVisible();
   await announce();
   await expect(button(server(page), "Iniciar Next.js")).toBeVisible();
@@ -901,7 +907,7 @@ test("an announcement of the opened project never erases what was found in it", 
 
 test("keeps following a live server whose project became unreadable", async ({ page }) => {
   await usePlans(page);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await startFirst(page);
   await page.evaluate(() => {
     window.devServerPlan = null;
@@ -969,7 +975,7 @@ const exposeController = (page) => page.evaluate(() => {
 
 test("the output of the previous repository is gone from the first frame of the next one", async ({ page }) => {
   await usePlans(page);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await startFirst(page);
   await button(server(page), "Saída do servidor local").click();
   await expect(serverOutput(page)).toContainText("Iniciando Vite");
@@ -1024,7 +1030,7 @@ test("a control kept from the previous project asks for nothing", async ({ page 
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
   await openProject(page, blog);
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await expectOnlyBlog(page);
   const saved = await savedPreferences(page);
   await page.evaluate(() => { window.devServerRequests = []; });

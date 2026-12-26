@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, openDeveloperStopped, viewButton } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -128,7 +128,7 @@ test("the top bar keeps the tools of each view and shows the shared ones in both
       targets: [{
         id: "root:dev", name: "dev", framework: "vite", frameworkLabel: "Vite", packageManager: "npm",
         scriptName: "dev", scriptCommand: "vite", displayCommand: "npm run dev", cwdRelative: "",
-        defaultPort: 5173, revision: "script-1", trusted: true, dependenciesInstalled: true, portBlocked: false,
+        defaultPort: 5173, revision: "script-1", trusted: false, dependenciesInstalled: true, portBlocked: false,
       }],
     };
     window.emitDevServerUpdate({});
@@ -1049,7 +1049,7 @@ test("opens the browser in isolated mode during a Code turn and upgrades to shar
     window.permissionRequests = [{ title: "Editar App.tsx?" }];
   });
 
-  await openDeveloper(page);
+  await openDeveloperStopped(page);
   await button(server(page), "Iniciar Vite").click();
   await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
 

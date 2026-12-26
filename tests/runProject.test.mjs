@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  installSummary, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
-  runCommands, runPhase, scriptCommands, visibleCommand, willInstall,
+  installSummary, lastScript, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
+  quietStep, quietTarget, rememberScript, runCommands, runPhase, scriptCommands, visibleCommand, willInstall,
 } from "../src/agent/runProject.ts";
+import { rememberSharing, savedSharing, sharesQuietly } from "../src/agent/browser.ts";
 
 const target = (state = "ready", { trusted = true, installTrusted = true, packages = [] } = {}) => ({
   id: "root:dev", trusted,
@@ -203,4 +204,113 @@ test("an error of the backend is shown without its technical prefix", () => {
     ["Falha. Invalid input: dev", "Falha. Invalid input: dev"],
   ];
   for (const [error, shown] of cases) assert.equal(plainError(error), shown);
+});
+
+// An approved project with everything installed, on a computer still to be checked.
+const quiet = ({ status = "stopped", ...patch } = {}) => {
+  const chosen = patch.target === undefined ? target() : patch.target;
+  const { error = null, plan = { repoPath: "/loja", recommendedId: "root:dev", warnings: [], targets: [chosen ?? target()] }, ...rest } = patch;
+  return quietStep({
+    snapshot: snapshot(status, { error, plan }), discovery: "ready", target: chosen, reconnecting: false,
+    preparing: false, stopped: false, environment: null, ...rest,
+  });
+};
+const skip = (reason) => ({ action: "skip", reason });
+
+test("a quiet start decides one step for each situation", () => {
+  const checked = { environment: environment() };
+  const noChrome = { environment: environment({ chrome: tool("Google Chrome", { ok: false }) }) };
+  const noNode = { environment: environment({
+    node: tool("Node.js", { ok: false, version: "18.0.0" }), manager: tool("npm", { ok: false }),
+  }) };
+  const noManager = { environment: environment({ manager: tool("pnpm", { ok: false }) }) };
+  const chrome = "Instale o Google Chrome para ver o app aqui.";
+  const cases = [
+    ["stopped by the person", { stopped: true, ...checked }, skip("")],
+    ["stopped by the person while it runs", { stopped: true, status: "running", ...checked }, skip("")],
+    ["unreadable project", { discovery: "failed" }, skip("Não foi possível ler os scripts do projeto.")],
+    ["not read yet", { discovery: "pending", plan: null, target: null }, { action: "wait" }],
+    ["reconnecting", { reconnecting: true, status: "available" }, { action: "wait" }],
+    ["new project being prepared", { preparing: true, target: target("missing") }, { action: "wait" }],
+    ["installing", { status: "installing", target: target("missing") }, { action: "wait" }],
+    ["starting", { status: "starting", ...checked }, { action: "wait" }],
+    ["stopping", { status: "stopping", ...checked }, { action: "wait" }],
+    ["running, computer unchecked", { status: "running" }, { action: "check" }],
+    ["running", { status: "running", ...checked }, { action: "open" }],
+    ["running without Chrome", { status: "running", ...noChrome }, skip(chrome)],
+    ["another Vite", { status: "available" }, skip("Há um servidor Vite em execução. Escolha qual usar.")],
+    ["server with an error", { status: "error", error: "A porta 5173 está em uso." }, skip("A porta 5173 está em uso.")],
+    ["folder without an app", { plan: null, target: null }, skip("")],
+    ["no script to run", { plan: { targets: [] }, target: null }, skip("")],
+    ["several approved scripts", { target: null }, skip("Escolha o script que roda este projeto.")],
+    ["script not approved", { target: target("ready", { trusted: false }) }, skip("Os comandos deste projeto ainda não foram aprovados.")],
+    ["missing libraries", { target: target("missing") }, skip("Instale as dependências para rodar o app.")],
+    ["libraries out of date", { target: target("outdated") }, skip("Instale as dependências para rodar o app.")],
+    ["computer unchecked", {}, { action: "check" }],
+    ["no Node.js", noNode, skip("Para rodar projetos, instale o Node.js 22.12 ou mais recente. Versão em uso: 18.0.0.")],
+    ["no manager", noManager, skip("Para rodar este projeto, instale o pnpm.")],
+    ["no Chrome", noChrome, skip(chrome)],
+    ["everything right", checked, { action: "start" }],
+    ["libraries that cannot be known", { target: target("unknown"), ...checked }, { action: "start" }],
+  ];
+  for (const [name, situation, step] of cases) assert.deepEqual(quiet(situation), step, name);
+});
+
+// Checking runs programs of the computer.
+test("never_checks_the_computer_for_an_unapproved_project", () => {
+  for (const state of ["ready", "missing", "outdated", "unknown"]) {
+    for (const installTrusted of [true, false]) {
+      const step = quiet({ target: target(state, { trusted: false, installTrusted }) });
+      assert.equal(step.action, "skip", `${state}, ${installTrusted}`);
+    }
+  }
+});
+
+test("a quiet start only takes the script that leaves no doubt", () => {
+  const script = (id, trusted = true) => ({ ...target("ready", { trusted }), id });
+  const plan = (targets, recommendedId = targets[0]?.id ?? null) => ({ repoPath: "/loja", recommendedId, warnings: [], targets });
+  const chosen = (targets, last = null, recommendedId) => quietTarget(plan(targets, recommendedId), last)?.id ?? null;
+
+  assert.equal(chosen([script("dev", false), script("demo")]), "demo", "the only approved one");
+  assert.equal(chosen([script("dev"), script("demo")]), null, "several approved");
+  assert.equal(chosen([script("dev"), script("demo")], "demo"), "demo", "the last one of the person");
+  assert.equal(chosen([script("dev"), script("demo", false)], "demo"), "demo", "never swapped for another approved one");
+  assert.equal(chosen([script("dev"), script("demo")], "gone"), null, "the last one no longer exists");
+  assert.equal(chosen([script("dev"), script("demo", false)], "gone"), "dev", "the last one is gone and one is approved");
+  assert.equal(chosen([script("dev", false), script("demo", false)], null, "demo"), "demo", "the recommended one, to say why not");
+  assert.equal(chosen([script("dev", false)], null, "gone"), "dev");
+  assert.equal(chosen([]), null);
+});
+
+test("remembers the last script and the sharing of each project", (t) => {
+  const data = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) },
+  });
+  assert.equal(lastScript("/loja"), null);
+  rememberScript("/loja", "root:demo");
+  assert.equal(lastScript("/loja"), "root:demo");
+  assert.equal(lastScript("/blog"), null);
+  assert.equal(savedSharing("/loja"), null);
+  rememberSharing("/loja", false);
+  assert.equal(savedSharing("/loja"), false);
+  assert.equal(savedSharing("/blog"), null);
+  assert.deepEqual([...data.keys()], ["figmify.project-scripts", "figmify.browser-sharing"]);
+  data.set("figmify.project-scripts", '[{"project":"/loja","value":true}]');
+  data.set("figmify.browser-sharing", '[{"project":"/loja","value":"sim"}]');
+  assert.equal(lastScript("/loja"), null);
+  assert.equal(savedSharing("/loja"), null);
+});
+
+test("a page opened without a click is shared only by a choice or in a project just created", () => {
+  assert.equal(sharesQuietly(null, false), false);
+  assert.equal(sharesQuietly(null, true), true);
+  assert.equal(sharesQuietly(true, false), true);
+  assert.equal(sharesQuietly(false, true), false);
 });

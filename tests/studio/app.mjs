@@ -71,6 +71,31 @@ async function openView(page, view, place) {
 export const openDesigner = (page, place) => openView(page, "designer", place);
 export const openDeveloper = (page, place) => openView(page, "developer", place);
 
+/**
+ * Enters Desenvolvedor with approved commands and a stopped server. The app starts on its own only in a
+ * project already approved when Desenvolvedor appears, so here the approval comes right after it.
+ */
+export async function openDeveloperStopped(page, place) {
+  const trusted = await page.evaluate(() => {
+    const { targets } = window.devServerPlan;
+    const before = targets.map((target) => target.trusted);
+    for (const target of targets) target.trusted = false;
+    window.emitDevServerUpdate({});
+    return before;
+  });
+  await openDeveloper(page, "app");
+  const app = page.getByRole("region", { name: "App local" });
+  const reason = "Os comandos deste projeto ainda não foram aprovados.";
+  await expect(app).toContainText(reason);
+  await page.evaluate((before) => {
+    window.devServerPlan.targets.forEach((target, index) => { target.trusted = before[index]; });
+    window.emitDevServerUpdate({});
+  }, trusted);
+  if (trusted.some(Boolean)) await expect(app).not.toContainText(reason);
+  await twoFrames(page);
+  if (place) await openDeveloper(page, place);
+}
+
 // Computes the next answer of `command` right away, but only delivers it when the returned
 // `release` is called. `held` waits until the interface has asked for it.
 export async function holdAnswer(page, command) {
@@ -98,6 +123,30 @@ export async function holdAnswer(page, command) {
     },
   };
 }
+
+// The command waits in the backend for its turn, before it does anything.
+export async function delay(page, command) {
+  await page.evaluate((delayed) => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    window.waiting = false;
+    tauri.invoke = async (name, ...args) => {
+      if (name === delayed && !window.waiting) {
+        window.waiting = true;
+        await new Promise((resolve) => { window.proceed = resolve; });
+      }
+      return invoke(name, ...args);
+    };
+  }, command);
+  return {
+    held: () => expect.poll(() => page.evaluate(() => window.waiting)).toBe(true),
+    release: async () => {
+      await page.evaluate(() => window.proceed());
+      await twoFrames(page);
+    },
+  };
+}
+
 export const twoFrames = (page) => page.evaluate(async () => {
   for (let i = 0; i < 2; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
 });

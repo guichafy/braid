@@ -247,7 +247,7 @@ export default function App() {
   const [entry, setEntry] = useState<ProjectEntry | null>(null);
   const runner = useRunProject(devServer, code, notify, (page) => {
     showView("developer", { codePage: page });
-  }, entry?.created ? entry : null);
+  }, entry, activeTab === "code");
   const installing = devServer.snapshot.status === "installing" || (devServer.pending && !!devServer.pendingInstall());
   const screenQueue = useScreenQueue(
     code,
@@ -1745,6 +1745,7 @@ export default function App() {
             agent={code}
             devServer={devServer}
             runner={runner}
+            created={Boolean(entry?.created) && entry?.path === workspace.targetRepoPath}
             docId={selectedDocId}
             selection={selectedNode}
             attached={codeScreenAttached}

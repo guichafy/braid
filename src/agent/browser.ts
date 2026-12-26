@@ -1,3 +1,4 @@
+import { readProjectValue, saveProjectValue } from "../lib/projectMemory.ts";
 import type { AppRoute } from "../types";
 
 export interface BrowserDiagnostic {
@@ -293,3 +294,16 @@ function readable(path: string): string {
     return path;
   }
 }
+
+const sharingKey = "figmify.browser-sharing";
+
+/** Whether the person shares the page of this folder with the agent, or `null` before choosing. */
+export function savedSharing(repoPath: string | null): boolean | null {
+  const shared = repoPath && readProjectValue(sharingKey, repoPath);
+  return typeof shared === "boolean" ? shared : null;
+}
+
+export const rememberSharing = (repoPath: string, shared: boolean) => saveProjectValue(sharingKey, repoPath, shared);
+
+/** The page of a repository that came from elsewhere is only shared by a choice of the person. */
+export const sharesQuietly = (saved: boolean | null, createdByFigmify: boolean): boolean => saved ?? createdByFigmify;
