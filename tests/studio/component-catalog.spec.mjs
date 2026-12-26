@@ -508,6 +508,27 @@ test("keeps token checks separate when Vite is unavailable and preserves drafts 
   await expect(page.getByRole("textbox", { name: "Pedido ao agente" })).toHaveValue(/#CC0000.*--action/s);
 });
 
+test("a saved color choice gives way to a mapping changed afterwards", async ({ page }) => {
+  await setupColorProject(page);
+  await button(page, "Abrir projeto").click();
+  await openDesigner(page, "links");
+  const picker = page.getByLabel("Token de cor no código");
+  await picker.selectOption("1");
+  await button(page, "Vincular cor").click();
+  await expect.poll(() => page.evaluate(() => window.tokenConfigRequests.length)).toBe(1);
+  // As if the mapping had been changed in Tokens.
+  await button(page, "Ver em Tokens").click();
+  await page.evaluate(async () => {
+    const { input } = window.tokenConfigRequests[0];
+    input.tokenConfig.mappings[0].codeToken = "--primary";
+    await window.__TAURI_INTERNALS__.invoke("update_ds_token_config", { input });
+    window.emitWorkspaceUpdate({});
+  });
+  await openDesigner(page, "links");
+  await expect(picker).toHaveValue("0");
+  await expect(button(page, "Vincular cor")).toHaveCount(0);
+});
+
 test("creates a local reference for a raw fill only after confirming its matching token", async ({ page }) => {
   await setupColorProject(page);
   await page.evaluate(() => {

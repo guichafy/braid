@@ -174,25 +174,25 @@ function CodeContent({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Also mounted in Vínculos, so that a dismissed warning does not come back after a visit. */}
       {(visible || connectView === "figma") && workspace.targetRepoPath && (
-        <>
-          <FastRefresh
-            repoPath={workspace.targetRepoPath}
-            visible={visible && (page === "files" || page === "browser")}
-            busy={locked}
-            canRestartServer={
-              (devServer.snapshot.status === "running" && !devServer.snapshot.external) ||
-              devServer.snapshot.status === "starting" ||
-              devServer.snapshot.status === "error"
-            }
-            restartingServer={devServer.pending || devServer.snapshot.status === "stopping"}
-            onRestartServer={() => void devServer.restart()}
-            onConfigured={() => {
-              setConfigRevision((n) => n + 1);
-              void devServer.refresh();
-            }}
-          />
-          <DevServerTrustDialog controller={devServer} repoPath={workspace.targetRepoPath} />
-        </>
+        <FastRefresh
+          repoPath={workspace.targetRepoPath}
+          visible={visible && (page === "files" || page === "browser")}
+          busy={locked}
+          canRestartServer={
+            (devServer.snapshot.status === "running" && !devServer.snapshot.external) ||
+            devServer.snapshot.status === "starting" ||
+            devServer.snapshot.status === "error"
+          }
+          restartingServer={devServer.pending || devServer.snapshot.status === "stopping"}
+          onRestartServer={() => void devServer.restart()}
+          onConfigured={() => {
+            setConfigRevision((n) => n + 1);
+            void devServer.refresh();
+          }}
+        />
+      )}
+      {visible && workspace.targetRepoPath && (
+        <DevServerTrustDialog controller={devServer} repoPath={workspace.targetRepoPath} />
       )}
       {children}
       {workspace.targetRepoPath && (
