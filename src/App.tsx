@@ -26,7 +26,7 @@ import { CanvasViewport } from "./editor/CanvasViewport";
 import { embedImages, layersWithoutImage } from "./lib/figImages";
 import { fontsOfPages, isFontMissing, textBatches } from "./lib/fonts";
 import { listenToTypography, registerTypography, typographyRevision } from "./lib/textLayout";
-import { findCodeConnectEntry, findFigmaNodeForPreview } from "./lib/figmaGeometry";
+import { findFigmaNodeForPreview } from "./lib/figmaGeometry";
 import { readImageFile, type ImportImages } from "./editor/ImagePicker";
 import { CanvasToolbar } from "./editor/CanvasToolbar";
 import { useDesignChanges } from "./editor/DesignChanges";
@@ -141,8 +141,9 @@ export default function App() {
   const [canvasSidebarTab, setCanvasSidebarTab] = useState<CanvasSidebarTab>("chat");
   const [inspectorOpen, setInspectorOpen] = useState({ canvas: true, prototype: true });
   const [codePage, setCodePage] = useState<CodePage>("files");
-  // Code Connect stays mounted behind the chat it sent a request to, keeping its preview and instance.
-  const [connectHeld, setConnectHeld] = useState(false);
+  // Once visited, Code Connect stays mounted for that repository and profile: its preview, instance
+  // and undo wait, inactive, while the person is elsewhere.
+  const [connectVisited, setConnectVisited] = useState("");
   const [projectRevision, setProjectRevision] = useState(0);
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
@@ -288,13 +289,6 @@ export default function App() {
   // A link opened or saved earlier must not win over a layer chosen since then.
   useEffect(() => {
     setSelectedCodeConnectId(null);
-    if (!workspace || !findCodeConnectEntry(selectedNode, workspace.codeConnect)) return;
-    // Nor a layer that was only waiting for its component. Real edits stay.
-    setDraftCodeConnect(null);
-    patchComponents(({ unsavedLink }) => ({
-      unsavedLink: unsavedLink && !unsavedLink.id && !unsavedLink.componentName.trim() && !unsavedLink.notes?.trim()
-        && !unsavedLink.propMappings.length && !unsavedLink.slots.length ? null : unsavedLink,
-    }));
   }, [selectedDocId, selectedNodeId]);
 
   useEffect(() => {
@@ -628,8 +622,8 @@ export default function App() {
     ? canvasPage === "links" ? "figma" : null
     : codePage === "components" && componentsSection === projectSection ? "react" : null;
   useEffect(() => {
-    if (connectView) setConnectHeld(false);
-  }, [connectView]);
+    setConnectVisited((visited) => connectView ? catalogKey : visited === catalogKey ? visited : "");
+  }, [connectView, catalogKey]);
 
   const profileSwitch = useProfileSwitch(projectScope);
   const handleSelectDesignSystem = async (profileId: string): Promise<ProfileSwitch> => {
@@ -760,7 +754,7 @@ export default function App() {
     setAgentPrefillPrompt(draft ?? null);
     setAgentPrefillOptions(draft ? { attach: false, taskKind: "general" } : null);
     setCanvasPrefill(null);
-    setConnectHeld(false);
+    setConnectVisited("");
     setTokensChatOpen(false);
     setLastTokenEditedDocId(null);
     setTokensPendingCodeSync(false);
@@ -1812,7 +1806,7 @@ export default function App() {
                 storageKey={`figmify.componentTemplates.${catalogKey}`}
               />
             )}
-            {(canvasPage === "links" || connectView || connectHeld) && (
+            {(connectView || connectVisited === catalogKey) && (
               <div className={connectView ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
                 <CodeConnectView
                   key={catalogKey}
@@ -1824,7 +1818,6 @@ export default function App() {
                   onOpenTokens={openTokens}
                   onSaveTokenConfig={handleSaveTokenConfig}
                   onAdjustColor={(text) => {
-                    setConnectHeld(true);
                     prepareCodePrompt(text, { attach: false, taskKind: "tokens_configure" });
                   }}
                   selection={selectedNode}
@@ -1862,12 +1855,7 @@ export default function App() {
                   unsavedEntry={components.unsavedLink}
                   onUnsavedEntry={(unsavedLink) => patchComponents(() => ({ unsavedLink }))}
                   view={connectView ?? "figma"}
-                  onView={(view) => {
-                    if (view === "react") return openProjectComponents();
-                    // A pending permission leads to the Canvas chat instead: the link waits behind it.
-                    if (canvas.permissions.length) setConnectHeld(true);
-                    openMappings();
-                  }}
+                  onView={(view) => view === "figma" ? openMappings() : openProjectComponents()}
                   exploredId={components.exploredId}
                   onExplore={(exploredId) => patchComponents(() => ({ exploredId }))}
                   onUseInAgent={requestImplementation}

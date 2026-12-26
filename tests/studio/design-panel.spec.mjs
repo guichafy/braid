@@ -120,6 +120,20 @@ test("mapping another layer while a Canvas permission is pending replaces the fi
   await expect(page.getByLabel("Nome ou padrão no Figma")).toHaveValue("Time/Picker");
 });
 
+test("the inspector still opens a link or starts one after Vínculos was visited", async ({ page }) => {
+  await select(page, "Button/Primary");
+  await button(card(page), "Comparar lado a lado no Code Connect").click();
+  await expect(page.getByLabel("Import Path")).toHaveValue("@/components/ui/button");
+  await openDesigner(page, "canvas");
+  await select(page, "Date/Range");
+  await button(card(page), "+ Mapear no Code Connect").click();
+  await expect(page.getByLabel("Nome ou padrão no Figma")).toHaveValue("Date/Range");
+  await openDesigner(page, "canvas");
+  await select(page, "Button/Primary");
+  await button(card(page), "Comparar lado a lado no Code Connect").click();
+  await expect(page.getByLabel("Import Path")).toHaveValue("@/components/ui/button");
+});
+
 test("collapsing Design gives the full panel width to Canvas and preserves selection across Prototype", async ({ page }) => {
   const canvas = page.getByRole("region", { name: "Canvas editor interativo estilo Figma" });
   const width = () => canvas.evaluate((element) => element.clientWidth);

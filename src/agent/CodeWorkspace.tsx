@@ -138,6 +138,7 @@ function CodeContent({
   visible,
   busyElsewhere,
   page,
+  connectView,
   onShared,
   onPage,
   onPrepare,
@@ -171,11 +172,12 @@ function CodeContent({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {visible && workspace.targetRepoPath && (
+      {/* Also mounted in Vínculos, so that a dismissed warning does not come back after a visit. */}
+      {(visible || connectView === "figma") && workspace.targetRepoPath && (
         <>
           <FastRefresh
             repoPath={workspace.targetRepoPath}
-            visible={page === "files" || page === "browser"}
+            visible={visible && (page === "files" || page === "browser")}
             busy={locked}
             canRestartServer={
               (devServer.snapshot.status === "running" && !devServer.snapshot.external) ||

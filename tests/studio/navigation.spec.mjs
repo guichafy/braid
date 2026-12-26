@@ -544,12 +544,19 @@ test("Fast Refresh requires confirmation and keeps the browser and files in sync
       command, lockFile: "pnpm-lock.yaml", revision: "first",
     };
   }, command);
+  // Designer is left on Vínculos, so that going there and back passes through no other page.
+  await openDeveloper(page);
+  await openDesigner(page, "links");
   await openDeveloper(page);
   const setup = button(page, "Configurar Fast Refresh");
   await expect(setup).toBeInViewport({ ratio: 1 });
   await button(page, "Dispensar aviso de Fast Refresh").click();
   await expect(setup).toBeHidden();
+  // A visit to Vínculos is no reason to offer it again. Leaving for Canvas is.
   await openDesigner(page);
+  await openDeveloper(page);
+  await expect(setup).toBeHidden();
+  await openDesigner(page, "canvas");
   await openDeveloper(page);
   await button(page, "src").click();
   await openDeveloper(page, "app");

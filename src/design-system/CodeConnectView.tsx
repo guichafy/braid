@@ -165,6 +165,29 @@ export function CodeConnectView({
   const [activeCatalogKey, setActiveCatalogKey] = useState(() =>
     editing.id ? `mapped:${editing.id}` : `unmapped:${editing.figmaNamePattern}`
   );
+  // What the app filled in by itself for a link that is not saved. Anything else was typed.
+  const [offered, setOffered] = useState(() => unsavedEntry ? EMPTY_ENTRY : draftEntry ?? EMPTY_ENTRY);
+  const offer = (entry: CodeConnectEntry) => {
+    setOffered(entry);
+    setEditing(entry);
+  };
+
+  // The view stays mounted while the person is elsewhere, so a link asked for meanwhile arrives here.
+  const asked = useRef({ draftEntry, selectedEntryId });
+  useEffect(() => {
+    const previous = asked.current;
+    asked.current = { draftEntry, selectedEntryId };
+    if (draftEntry && draftEntry !== previous.draftEntry) {
+      offer(draftEntry);
+      setActiveCatalogKey(`unmapped:${draftEntry.figmaNamePattern}`);
+      return;
+    }
+    if (!selectedEntryId || selectedEntryId === previous.selectedEntryId || selectedEntryId === editing.id) return;
+    const entry = registry.entries.find((item) => item.id === selectedEntryId);
+    if (!entry) return;
+    offer(entry);
+    setActiveCatalogKey(`mapped:${entry.id}`);
+  }, [draftEntry, selectedEntryId]);
 
   const catalogItems = useMemo<CatalogRowItem[]>(() => {
     const items: CatalogRowItem[] = [];
@@ -318,13 +341,14 @@ export function CodeConnectView({
     onClearDraft();
     setActiveCatalogKey(item.key);
     if (item.entry) {
+      setOffered(EMPTY_ENTRY);
       setEditing({
         ...item.entry,
         propMappings: item.entry.propMappings.map((p) => ({ ...p })),
       });
     } else {
       // Honest empty DS binding: do NOT fabricate a non-existent React component!
-      setEditing({
+      offer({
         ...EMPTY_ENTRY,
         figmaNamePattern: item.figmaName,
         figmaComponentKey: item.componentKey ?? "",
@@ -369,9 +393,7 @@ export function CodeConnectView({
   };
 
   const savedEntry = registry.entries.find((entry) => entry.id === editing.id);
-  const hasUnsavedEdits = savedEntry
-    ? JSON.stringify(savedEntry) !== JSON.stringify(editing)
-    : !!(editing.componentName.trim() || editing.notes?.trim() || editing.propMappings.length || editing.slots.length);
+  const hasUnsavedEdits = JSON.stringify(savedEntry ?? offered) !== JSON.stringify(editing);
   const discardEdits = () => !hasUnsavedEdits ||
     window.confirm(`Descartar as alterações não salvas de “${editing.figmaNamePattern || "novo vínculo"}”?`);
   // A layer picked in the list that still has no component.
@@ -389,10 +411,7 @@ export function CodeConnectView({
       onClearDraft();
       setActiveCatalogKey("new");
     }
-    const bound = bindComponent(linkTarget ? editing : EMPTY_ENTRY, component);
-    setEditing(bound);
-    // A pending permission can take this view off the screen before its effects run.
-    onUnsavedEntry(bound);
+    setEditing((prev) => bindComponent(linkTarget ? prev : EMPTY_ENTRY, component));
     onView("figma");
   };
 
@@ -489,7 +508,7 @@ export function CodeConnectView({
     await onDelete(editing.id);
     onClearDraft();
     notify(`Vínculo de “${editing.figmaNamePattern}” removido.`);
-    setEditing({
+    offer({
       ...EMPTY_ENTRY,
       figmaNamePattern: editing.figmaNamePattern,
       figmaComponentKey: editing.figmaComponentKey,
@@ -562,7 +581,7 @@ export function CodeConnectView({
               type="button"
               onClick={() => {
                 onClearDraft();
-                setEditing({ ...EMPTY_ENTRY });
+                offer({ ...EMPTY_ENTRY });
                 setActiveCatalogKey("new");
               }}
               className="flex items-center gap-1 rounded-md bg-selected px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent/15"
