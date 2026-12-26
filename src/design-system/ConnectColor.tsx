@@ -34,6 +34,9 @@ function swatch(color: string) {
   </span>;
 }
 
+// A choice names its token: the list is read again each time the view comes back.
+const tokenKey = (token: RepoTokenEntry) => JSON.stringify([token.filePath, token.name, token.mode]);
+
 export function useConnectColor({ measured, metrics, changes, evidence, node, profile, component, importPath, tokens, active, onAdjustColor, onOpenTokens, onSaveTokenConfig, notify }: ColorActions & {
   measured: ComponentColors | null;
   metrics: MetricValues | null;
@@ -55,7 +58,6 @@ export function useConnectColor({ measured, metrics, changes, evidence, node, pr
   useEffect(() => {
     if (!enabled) return;
     let canceled = false;
-    setChoice(null);
     setColors([]);
     setStatus("Lendo cores…");
     api.scanRepoTokens().then((scan) => {
@@ -95,7 +97,7 @@ export function useConnectColor({ measured, metrics, changes, evidence, node, pr
     const exact = colors.filter((item) => item.value.toUpperCase() === fill.hex);
     return exact.length === 1 ? exact[0] : null;
   }, [colors, mapped, fill?.hex]);
-  const selected = choice === null ? linked : colors[Number(choice)] ?? null;
+  const selected = choice === null ? linked : colors.find((item) => tokenKey(item) === choice) ?? null;
   const hex = useMemo(() => selected && toHex(resolveRepoColor(selected, colors)), [selected, colors]);
   const button = "rounded-md border border-line bg-panel px-2.5 py-1.5 text-xs font-medium text-body hover:border-accent disabled:opacity-50";
 
@@ -194,14 +196,14 @@ export function useConnectColor({ measured, metrics, changes, evidence, node, pr
           <div className="flex items-center gap-2">
             <select aria-label="Token de cor no código" className="max-w-60 rounded-md border border-line bg-workspace px-2 py-1.5 text-body"
               value={selected ? colors.indexOf(selected) : ""} onChange={(event) => {
-                setChoice(event.target.value || null);
+                setChoice(event.target.value ? tokenKey(colors[Number(event.target.value)]) : null);
               }}>
               <option value="">{status || (mapped ? `${mapped} · verificar modo ou origem` : "Escolher token do código")}</option>
               {colors.map((item, i) => <option key={i} value={i}>{item.name} · {item.mode} · {item.value} · {item.filePath}</option>)}
             </select>
             <button aria-label="Reler cores do repositório" onClick={() => { changes.refresh(); setRevision((v) => v + 1); }}><RefreshCw size={14} /></button>
             {!selected && suggested && <button className={button} onClick={() => {
-              setChoice(String(colors.indexOf(suggested)));
+              setChoice(tokenKey(suggested));
             }}>Usar {suggested.name} · mesma cor</button>}
             {hex && swatch(hex)}
             {hex ? <strong className={hex === fill.hex ? "text-success" : "text-warning"}>

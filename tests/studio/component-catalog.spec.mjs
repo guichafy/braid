@@ -493,11 +493,16 @@ test("keeps token checks separate when Vite is unavailable and preserves drafts 
   await button(page, "Vincular cor").click();
   await expect.poll(() => page.evaluate(() => window.tokenConfigRequests.at(-1)?.input.tokenConfig.mappings[0].codeToken)).toBe("--action");
   await page.getByLabel("Notas de uso para o agente").fill("Manter este rascunho");
+  await picker.selectOption("0");
   await button(page, "Ver em Tokens").click();
   await expect(page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" }).getByRole("button", { name: "Tokens", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByLabel("Filtrar tokens")).toHaveValue("Brand/Primary");
   await openDesigner(page, "links");
   await expect(page.getByLabel("Notas de uso para o agente")).toHaveValue("Manter este rascunho");
+  // A choice not saved yet is still the chosen one.
+  await expect(picker).toHaveValue("0");
+  await expect(page.getByText("Token diferente do Figma")).toBeVisible();
+  await picker.selectOption("1");
   await expect(page.getByText("Token igual ao Figma")).toBeVisible();
   await button(page, "Pedir ajuste ao agente").click();
   await expect(page.getByRole("textbox", { name: "Pedido ao agente" })).toHaveValue(/#CC0000.*--action/s);
@@ -852,6 +857,56 @@ test("a layer chosen on Canvas wins over one that only waited for a component", 
   await expect(name).toHaveValue("Card/Metric");
 });
 
+test("keeps a link typed by hand when another layer is chosen", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    const project = window.projectDocuments;
+    const layers = project.documents[0].pages[0].children;
+    layers.push({ ...layers[0], id: "card", name: "Card/Metric" });
+    project.codeConnect.entries.push({ ...project.codeConnect.entries[0], id: "card",
+      figmaNamePattern: "Card/Metric", componentName: "MetricCard" });
+  });
+  await button(page, "Abrir projeto").click();
+  await openDesigner(page, "links");
+  const name = page.getByRole("textbox", { name: "Nome ou padrão no Figma" });
+  await button(page, "Novo").click();
+  await name.fill("AlertBanner");
+  await openDesigner(page, "canvas");
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await page.getByRole("button", { name: /Seleção enviada ao agente/ }).click();
+  await page.getByRole("combobox", { name: "Buscar em todos os arquivos" }).fill("Card/Metric");
+  await page.keyboard.press("Enter");
+  await openDesigner(page, "links");
+  await expect(name).toHaveValue("AlertBanner");
+});
+
+test("follows a mapping started on Canvas after linking with a Canvas permission pending", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    const layers = window.projectDocuments.documents[0].pages[0].children;
+    layers.push({ ...layers[0], id: "loose", name: "Date/Range", nodeType: "INSTANCE",
+      instanceRef: { symbolId: "x", componentName: "Date/Range", overrides: {}, resolution: "unresolved_external",
+        componentKey: null, sourceDocId: null } });
+  });
+  await button(page, "Abrir projeto").click();
+  await openDesigner(page, "canvas");
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Ler src/index.css?" }]; });
+  const request = page.getByRole("textbox", { name: "Pedido ao agente" });
+  await request.fill("Revise a tela");
+  await request.press("Enter");
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+  await explore(page);
+  await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /^MetricCard/ }).click();
+  await button(page, "Vincular ao Figma").click();
+  await page.getByRole("tab", { name: /^Layers/ }).click();
+  await page.getByText("Date/Range", { exact: true }).first().click();
+  await button(page.getByRole("region", { name: "Code Connect da camada" }), "+ Mapear no Code Connect").click();
+  await button(page, "Permitir uma vez").click();
+  await openDesigner(page, "links");
+  await expect(page.getByRole("textbox", { name: "Nome ou padrão no Figma" })).toHaveValue("Date/Range");
+});
+
 test("links a React component to a Figma layer and opens each one from the other", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
@@ -1035,6 +1090,19 @@ test("applies a suggested DS token to the real Vite component and undoes the cha
     await expect(page.getByText("Cor conferida no React.")).toBeVisible();
     expect(edits).toEqual([{ componentId: "repo-button-1", revision: "a", edits: [{ edit: 0, token: "--brand-action" }] }]);
     expect(await readFile(file, "utf8")).toContain("var(--brand-action)");
+    // The preview, the chosen instance and the undo wait through the other Canvas pages.
+    await app.locator("html").evaluate(() => history.pushState(null, "", "#loja"));
+    const instance = page.getByLabel("Instância React");
+    await instance.selectOption("0");
+    for (const place of ["tokens", "canvas"]) {
+      await openDesigner(page, place);
+      await openDesigner(page, "links");
+      await expect(instance).toHaveValue("0");
+      expect(await app.locator("html").evaluate(() => location.hash)).toBe("#loja");
+      await expect(button(page, "Desfazer")).toBeVisible();
+    }
+    await instance.selectOption("-1");
+    await expect(readings.getByText("Igual")).toBeVisible();
     await button(page, "Desfazer").click();
     await expect(readings.getByText("Diferente")).toBeVisible();
     expect(await readFile(file, "utf8")).toEqual(source);
@@ -1994,11 +2062,8 @@ test("react_theme_preview_is_transient", async ({ page }) => {
       history.pushState(null, "", "#loja");
       document.documentElement.classList.add("dark");
     });
-    // From the palette, to stay in Vínculos with its preview.
-    await page.keyboard.press("Control+k");
-    const search = page.getByRole("combobox", { name: "Buscar comando" });
-    await search.fill("tema shadcn");
-    await search.press("Enter");
+    await openDesigner(page, "canvas");
+    await button(page, "Tema shadcn").first().click();
     const modal = page.getByRole("dialog", { name: "Tema shadcn/ui" });
     await expect(button(modal, "Canvas")).toHaveAttribute("aria-pressed", "true", { timeout: 2500 });
     await expect(modal.locator("iframe")).toHaveCount(0);
@@ -2033,9 +2098,7 @@ test("react_theme_preview_is_transient", async ({ page }) => {
     await page.keyboard.press("Escape");
     await button(modal, "Descartar ajustes").click();
     await expect(modal).toHaveCount(0);
-    // A visit to the other view keeps the app of Vínculos where it was.
-    await openDeveloper(page);
-    await openDesigner(page);
+    await openDesigner(page, "links");
     await expect(primary).toHaveCSS("background-color", "rgb(99, 102, 241)");
     expect(await primary.evaluate(() => [location.hash, document.documentElement.className])).toEqual(["#loja", "dark"]);
     expect(await page.evaluate(() => window.workbenchPreviewRequests.map((r) => r.command))).toEqual(["start_workbench_preview"]);
