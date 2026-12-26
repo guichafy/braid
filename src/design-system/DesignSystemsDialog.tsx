@@ -910,7 +910,7 @@ export function DesignSystemsDialog({
                 ))}
               </div>
 
-              <p className="text-[11px] text-muted">Vincule os componentes às camadas em Code → Code Connect. Os arquivos React detectados no projeto também aparecem lá.</p>
+              <p className="text-[11px] text-muted">Vincule os componentes às camadas em Canvas & IR → Vínculos. Os arquivos React detectados no projeto aparecem em Code → Componentes → No projeto.</p>
               {spec === "shadcn-registry" && (
                 <div className="flex gap-2 border-t border-line pt-2.5">
                   <input

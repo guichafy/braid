@@ -1,6 +1,6 @@
 import { commands } from "../lib/commands";
 import { useState } from "react";
-import { Layers, PanelRightClose, PanelRightOpen, ShieldCheck, SwatchBook, Workflow } from "lucide-react";
+import { Layers, Link2, PanelRightClose, PanelRightOpen, ShieldCheck, SwatchBook, Workflow } from "lucide-react";
 import type { CanvasPage, DesignIRDocument, DesignSystemProfile } from "../types";
 import type { FontUse } from "../lib/fonts";
 import type { CheckActions } from "./FrameChecks";
@@ -11,6 +11,7 @@ const pages = [
   { id: "canvas", label: commands.canvas.label, icon: Layers },
   { id: "prototype", label: commands.prototype.label, icon: Workflow },
   { id: "tokens", label: commands.tokens.label, icon: SwatchBook },
+  { id: "links", label: commands.links.label, icon: Link2 },
 ] as const;
 
 interface CanvasToolbarProps {
@@ -66,7 +67,7 @@ export function CanvasToolbar({
             <span className="truncate">{profile.name} · {tokenCount} tokens</span>
           </button>
         )}
-        {page !== "tokens" && (
+        {(page === "canvas" || page === "prototype") && (
           <>
             <MissingFontsButton fonts={missingFonts} onInspectNode={onRevealLayer} />
             {frameIr && checks && <AuditButton checks={checks} frameIr={frameIr} onInspectNode={onInspectNode} />}

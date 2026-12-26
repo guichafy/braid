@@ -6,7 +6,7 @@ export const commands = {
   files: { group: "Code", label: "Arquivos", shortcut: "4" },
   browser: { group: "Code", label: "Navegador", shortcut: "5" },
   components: { group: "Design System", label: "Componentes", shortcut: "6" },
-  connect: { group: "Design System", label: "Code Connect", shortcut: "7" },
+  links: { group: "Design System", label: "Vínculos", shortcut: "7" },
   systems: { group: "Design System", label: "Gerenciar Design Systems" },
   theme: { group: "Design System", label: "Tema shadcn" },
   inspect: { group: "Navegador", label: "Inspecionar e corrigir" },

@@ -1,6 +1,6 @@
 import { commands } from "../lib/commands";
 import { useEffect, useState, type ReactNode } from "react";
-import { Component, Files, Globe, Link2 } from "lucide-react";
+import { Component, Files, Globe } from "lucide-react";
 import type { FigNode, VisualIssue, WorkspaceSnapshot } from "../types";
 import type { InspectedElement } from "./browser";
 import type { AgentController } from "./useAgent";
@@ -12,6 +12,7 @@ import {
   DevServerTrustDialog,
 } from "./DevServerControl";
 import { FastRefresh } from "./FastRefresh";
+import type { CodeConnectViewMode } from "../design-system/CodeConnectView";
 import { MissingImports } from "./MissingImports";
 import { RepositoryFiles, type RequestedRepositoryFile } from "./RepositoryFiles";
 import type { DevServerController } from "./useDevServer";
@@ -21,7 +22,6 @@ const pages = [
   ["files", commands.files.label, Files],
   ["browser", commands.browser.label, Globe],
   ["components", commands.components.label, Component],
-  ["connect", commands.connect.label, Link2],
 ] as const;
 export type CodePage = (typeof pages)[number][0];
 
@@ -95,6 +95,8 @@ interface Props {
   visible: boolean;
   busyElsewhere: boolean;
   page: CodePage;
+  /** Which part of Code Connect is on screen: the links in Designer, the components in Developer. */
+  connectView: CodeConnectViewMode | null;
   shared: boolean;
   onShared: (shared: boolean) => void;
   onPage: (page: CodePage) => void;
@@ -116,9 +118,10 @@ export function CodeWorkspace({
 }: Props & { contentKey: string }) {
   return (
     <section
-      aria-label="Code"
+      aria-label={props.visible ? "Code" : "Vínculos"}
       className="min-h-0 min-w-0 flex-1 flex-col"
-      style={{ display: props.visible ? "flex" : "none" }}
+      // Designer borrows this section for Code Connect alone, which stays one instance.
+      style={{ display: props.visible || props.connectView ? "flex" : "none" }}
     >
       <CodeContent key={contentKey} {...props} />
     </section>
@@ -193,7 +196,7 @@ function CodeContent({
       {workspace.targetRepoPath && (
         <CodeExperiment active={visible && (page === "files" || page === "browser")} busy={locked || devServer.pending} onSwitch={onSwitchRepository} />
       )}
-      <div className={page !== "files" && page !== "browser" ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+      <div className={!visible || page !== "files" && page !== "browser" ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
         <div className="flex min-h-0 min-w-0 flex-1">
           {filesVisited && (
             <div className={page === "files" ? "flex min-w-0 flex-1" : "hidden"}>
@@ -232,14 +235,16 @@ function CodeContent({
           />
         </div>
       </div>
-      <DevServerOutputPanel
-        controller={devServer}
-        onOpenBrowser={page === "browser" ? undefined : () => onPage("browser")}
-      >
-        {profile && workspace.targetRepoPath && (
-          <MissingImports profile={profile} revision={`${lastTurn}/${devServer.snapshot.status}`} />
-        )}
-      </DevServerOutputPanel>
+      <div className={visible ? "contents" : "hidden"}>
+        <DevServerOutputPanel
+          controller={devServer}
+          onOpenBrowser={page === "browser" ? undefined : () => onPage("browser")}
+        >
+          {profile && workspace.targetRepoPath && (
+            <MissingImports profile={profile} revision={`${lastTurn}/${devServer.snapshot.status}`} />
+          )}
+        </DevServerOutputPanel>
+      </div>
     </div>
   );
 }

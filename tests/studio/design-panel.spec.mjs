@@ -79,8 +79,7 @@ test("Design starts a mapping for an unlinked component and stays quiet on a pla
   await expect(card(page)).toHaveCount(0);
   await select(page, "Date/Range");
   await button(card(page), "+ Mapear no Code Connect").click();
-  await expect(page.getByRole("navigation", { name: "Ferramentas de Code" })
-    .getByRole("button", { name: "Code Connect", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(tools(page).getByRole("button", { name: "Vínculos", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByLabel("Componente React", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Nome ou padrão no Figma")).toHaveValue("Date/Range");
 });

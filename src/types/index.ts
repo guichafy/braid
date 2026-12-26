@@ -1417,7 +1417,7 @@ export interface WorkspaceSnapshot {
 }
 
 export type StudioTab = "canvas" | "code";
-export type CanvasPage = "canvas" | "prototype" | "tokens";
+export type CanvasPage = "canvas" | "prototype" | "tokens" | "links";
 
 export interface ProjectSkill {
   id: string;

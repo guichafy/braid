@@ -50,8 +50,7 @@ const places = {
   canvas: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Canvas" },
   prototype: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Protótipo" },
   tokens: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Tokens" },
-  // A designer place that still sits under the Code button.
-  links: { view: "designer", area: "developer", bar: "Ferramentas de Code", name: "Code Connect" },
+  links: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Vínculos" },
   app: { view: "developer", bar: "Ferramentas de Code", name: /^Navegador/ },
   components: { view: "developer", bar: "Ferramentas de Code", name: "Componentes" },
   files: { view: "developer", bar: "Ferramentas de Code", name: "Arquivos" },
@@ -65,7 +64,7 @@ async function openView(page, view, place) {
   // Looked up first, so that a misspelled place fails before any click.
   const target = place && places[place];
   if (place && target?.view !== view) throw new Error(`Unknown ${view} place: ${place}`);
-  await viewButton(page, target?.area ?? view).click();
+  await viewButton(page, view).click();
   if (target) await page.getByRole("navigation", { name: target.bar }).getByRole("button", { name: target.name, exact: true }).click();
 }
 

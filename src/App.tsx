@@ -18,7 +18,7 @@ import { CodeConnectView, type CodeConnectViewMode } from "./design-system/CodeC
 import { DesignSystemsDialog, type ProfileSwitch } from "./design-system/DesignSystemsDialog";
 import { AgentToolkit } from "./design-system/AgentToolkit";
 import { ShadcnRegistries } from "./design-system/ShadcnRegistries";
-import { ComponentCatalogView } from "./design-system/ComponentCatalogView";
+import { catalogSections, ComponentCatalogView, projectSection } from "./design-system/ComponentCatalogView";
 import type { Part } from "./design-system/ComponentTemplates";
 import { ShadcnThemeDialog } from "./design-system/ShadcnThemeDialog";
 import { TokensView, type FigmaVariableEditInput } from "./design-system/TokensView";
@@ -108,7 +108,6 @@ function findRootFrameForNode(doc: ParsedFigDocument, nodeId: string): FigNode |
 
 interface ComponentState {
   key: string;
-  view: CodeConnectViewMode;
   exploredId: string | null;
   section: string | null;
   templateName: string;
@@ -117,7 +116,7 @@ interface ComponentState {
 }
 
 const freshComponentState = (key: string): ComponentState =>
-  ({ key, view: "figma", exploredId: null, section: null, templateName: "", parts: [], unsavedLink: null });
+  ({ key, exploredId: null, section: null, templateName: "", parts: [], unsavedLink: null });
 
 export interface ProjectStart {
   created: boolean;
@@ -144,9 +143,6 @@ export default function App() {
   const [codePage, setCodePage] = useState<CodePage>("files");
   // Code Connect stays mounted behind the chat it sent a request to, keeping its preview and instance.
   const [connectHeld, setConnectHeld] = useState(false);
-  useEffect(() => {
-    if (codePage === "connect") setConnectHeld(false);
-  }, [codePage]);
   const [projectRevision, setProjectRevision] = useState(0);
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
@@ -229,8 +225,9 @@ export default function App() {
   );
   const agentBusy = canvas.busy || code.busy;
   const inTokens = activeTab === "canvas" && canvasPage === "tokens";
-  const inCanvasEditor = activeTab === "canvas" && canvasPage !== "tokens";
-  const showInspector = canvasPage !== "tokens" && inspectorOpen[canvasPage];
+  const editorPage = canvasPage === "canvas" || canvasPage === "prototype" ? canvasPage : null;
+  const inCanvasEditor = activeTab === "canvas" && editorPage !== null;
+  const showInspector = editorPage !== null && inspectorOpen[editorPage];
   const activeAgent = activeTab === "code" ? code : canvas;
   // A proposal can come from either chat; the one asked for last wins.
   const tokenTurns = useMemo(
@@ -277,9 +274,9 @@ export default function App() {
     if (nextCanvas) setCanvasPage(nextCanvas);
     if (view === "designer" && canvas.permissions.length) showCanvasPermission(nextCanvas ?? canvasPage);
     if (view === "developer") {
-      // Code Connect and Componentes have no chat to answer a request for permission in.
+      // Componentes has no chat to answer a request for permission in.
       const page = nextCode ?? codePage;
-      setCodePage(code.permissions.length && (page === "connect" || page === "components") ? "files" : page);
+      setCodePage(code.permissions.length && page === "components" ? "browser" : page);
     }
     setActiveTab(viewTabs[view]);
     // Also a view that does not change: it may be the first choice made in it.
@@ -305,7 +302,7 @@ export default function App() {
   }, [inTokens]);
   useEffect(() => {
     if (code.permissions.length) {
-      setCodePage((page) => (page === "connect" || page === "components" ? "files" : page));
+      setCodePage((page) => (page === "components" ? "browser" : page));
     }
   }, [code.permissions.length]);
 
@@ -616,6 +613,16 @@ export default function App() {
       null,
     [workspace]
   );
+  const componentsSection = catalogSections(components.section, {
+    registries: activeDesignSystem?.spec === "shadcn-registry",
+    toolkit: !!activeDesignSystem,
+  }).view;
+  const connectView: CodeConnectViewMode | null = activeTab === "canvas"
+    ? canvasPage === "links" ? "figma" : null
+    : codePage === "components" && componentsSection === projectSection ? "react" : null;
+  useEffect(() => {
+    if (connectView) setConnectHeld(false);
+  }, [connectView]);
 
   const profileSwitch = useProfileSwitch(projectScope);
   const handleSelectDesignSystem = async (profileId: string): Promise<ProfileSwitch> => {
@@ -1141,8 +1148,14 @@ export default function App() {
   };
 
   const openMappings = () => {
-    patchComponents(() => ({ view: "figma" }));
-    showView("developer", { codePage: "connect" });
+    // A pending permission leads to the Canvas chat instead: what was being linked waits behind it.
+    if (canvas.permissions.length) setConnectHeld(true);
+    showView("designer", { canvasPage: "links" });
+  };
+
+  const openProjectComponents = () => {
+    patchComponents(() => ({ section: projectSection }));
+    showView("developer", { codePage: "components" });
   };
 
   const handleCreateMappingForNode = (node: FigNode) => {
@@ -1359,7 +1372,7 @@ export default function App() {
     files: inProject && (() => codeView("files")),
     browser: inProject && (() => codeView("browser")),
     components: inProject && (() => codeView("components")),
-    connect: inProject && (() => codeView("connect")),
+    links: inProject && (() => canvasView("links")),
     inspect: inProject && codeBrowserShared && handleOpenBrowserOrInspect,
     projects: inProject && !agentBusy && (() => setShowProjects(true)),
     resume: showProjects && Boolean(projectPath) && (() => setShowProjects(false)),
@@ -1470,9 +1483,7 @@ export default function App() {
             onOpenDesignSystems={() => setDesignSystemsOpen(true)}
             inspectorOpen={showInspector}
             onToggleInspector={() => {
-              if (canvasPage !== "tokens") {
-                setInspectorOpen((open) => ({ ...open, [canvasPage]: !open[canvasPage] }));
-              }
+              if (editorPage) setInspectorOpen((open) => ({ ...open, [editorPage]: !open[editorPage] }));
             }}
             frameIr={frameIr}
             missingFonts={missingFonts}
@@ -1721,6 +1732,7 @@ export default function App() {
             busyElsewhere={canvas.busy}
             visible={activeTab === "code"}
             page={codePage}
+            connectView={connectView}
             shared={codeBrowserShared}
             onShared={setCodeBrowserShared}
             onPage={(page) => {
@@ -1757,14 +1769,52 @@ export default function App() {
             colorRevision={colorRevision}
             requestedFile={requestedCodeFile}
           >
-            {(codePage === "connect" || connectHeld) && (
-              <div className={activeTab === "code" && codePage === "connect" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
+            {activeTab === "code" && codePage === "components" && (
+              <ComponentCatalogView
+                key={catalogKey}
+                onUseInAgent={requestImplementation}
+                section={components.section}
+                onSection={(section) => patchComponents(() => ({ section }))}
+                templateName={components.templateName}
+                onTemplateName={(templateName) => patchComponents(() => ({ templateName }))}
+                parts={components.parts}
+                onParts={(parts) => patchComponents(() => ({ parts }))}
+                onBrowseComponents={() => patchComponents(() => ({ section: projectSection }))}
+                activeDesignSystem={activeDesignSystem}
+                catalog={workspace.componentCatalog}
+                registries={activeDesignSystem?.spec === "shadcn-registry" && (
+                  <ShadcnRegistries
+                    project={workspace.detectedShadcn}
+                    hasRepo={!!workspace.targetRepoPath}
+                    busy={agentBusy}
+                    onDraft={(text) => prepareCodePrompt(text, { attach: false })}
+                    onUpdate={(detectedShadcn, componentCatalog) => setWorkspace((current) =>
+                      current && current.targetRepoPath === workspace.targetRepoPath
+                        ? { ...current, detectedShadcn, componentCatalog: componentCatalog ?? current.componentCatalog }
+                        : current
+                    )}
+                  />
+                )}
+                toolkit={activeDesignSystem && (
+                  <AgentToolkit
+                    profile={activeDesignSystem.name}
+                    hasRepo={!!workspace.targetRepoPath}
+                    config={workspace.acpConfig}
+                    agent={code}
+                    busy={agentBusy}
+                  />
+                )}
+                storageKey={`figmify.componentTemplates.${catalogKey}`}
+              />
+            )}
+            {(canvasPage === "links" || connectView || connectHeld) && (
+              <div className={connectView ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
                 <CodeConnectView
                   key={catalogKey}
                   contextKey={`figmify.previewContext.${catalogKey}`}
                   onOpenComponentCode={handleOpenComponentCode}
                   tokens={tokensBundle?.tokens ?? activeDesignSystem?.referenceTokens ?? []}
-                  active={activeTab === "code" && codePage === "connect"}
+                  active={connectView !== null}
                   onCodeChanged={() => setColorRevision((n) => n + 1)}
                   onOpenTokens={openTokens}
                   onSaveTokenConfig={handleSaveTokenConfig}
@@ -1806,58 +1856,17 @@ export default function App() {
                   onAskDevinToCreateComponent={handleAskDevinToCreateComponent}
                   unsavedEntry={components.unsavedLink}
                   onUnsavedEntry={(unsavedLink) => patchComponents(() => ({ unsavedLink }))}
-                  view={components.view}
-                  onView={(view) => patchComponents(() => ({ view }))}
+                  view={connectView ?? "figma"}
+                  onView={(view) => view === "figma" ? openMappings() : openProjectComponents()}
                   exploredId={components.exploredId}
                   onExplore={(exploredId) => patchComponents(() => ({ exploredId }))}
                   onUseInAgent={requestImplementation}
                   onAddToTemplate={(part: Part) => {
-                    patchComponents((current) => ({ parts: [...current.parts, part], section: "Templates" }));
-                    notify(`${part.name} adicionado ao template. Abra Componentes para montá-lo.`);
+                    patchComponents((current) => ({ parts: [...current.parts, part] }));
+                    notify(`${part.name} adicionado ao template. Abra Composições para montá-lo.`);
                   }}
                 />
               </div>
-            )}
-            {activeTab === "code" && codePage === "components" && (
-              <ComponentCatalogView
-                key={catalogKey}
-                onUseInAgent={requestImplementation}
-                section={components.section}
-                onSection={(section) => patchComponents(() => ({ section }))}
-                templateName={components.templateName}
-                onTemplateName={(templateName) => patchComponents(() => ({ templateName }))}
-                parts={components.parts}
-                onParts={(parts) => patchComponents(() => ({ parts }))}
-                onBrowseComponents={() => {
-                  patchComponents(() => ({ view: "react" }));
-                  setCodePage("connect");
-                }}
-                activeDesignSystem={activeDesignSystem}
-                catalog={workspace.componentCatalog}
-                registries={activeDesignSystem?.spec === "shadcn-registry" && (
-                  <ShadcnRegistries
-                    project={workspace.detectedShadcn}
-                    hasRepo={!!workspace.targetRepoPath}
-                    busy={agentBusy}
-                    onDraft={(text) => prepareCodePrompt(text, { attach: false })}
-                    onUpdate={(detectedShadcn, componentCatalog) => setWorkspace((current) =>
-                      current && current.targetRepoPath === workspace.targetRepoPath
-                        ? { ...current, detectedShadcn, componentCatalog: componentCatalog ?? current.componentCatalog }
-                        : current
-                    )}
-                  />
-                )}
-                toolkit={activeDesignSystem && (
-                  <AgentToolkit
-                    profile={activeDesignSystem.name}
-                    hasRepo={!!workspace.targetRepoPath}
-                    config={workspace.acpConfig}
-                    agent={code}
-                    busy={agentBusy}
-                  />
-                )}
-                storageKey={`figmify.componentTemplates.${catalogKey}`}
-              />
             )}
           </CodeWorkspace>
         </div>
