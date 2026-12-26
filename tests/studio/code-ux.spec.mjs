@@ -1129,9 +1129,58 @@ test("a late list of the previous project is ignored", async ({ page }) => {
   }, viteServer);
   await page.getByTitle(/^Trocar repositório de código/).click();
   await expect(page.getByTitle(/^Trocar repositório de código · \/projects\/Outra/)).toBeVisible();
-  await late.release();
   await serve(page);
   await picker(page).click();
   await expect(screenItem(page, "Outra")).toBeVisible();
+  // Nothing reads the list again from here on.
+  await late.release();
   await expect(screenItem(page, "Sign In")).toHaveCount(0);
+  await expect(screenItem(page, "Outra")).toBeVisible();
+});
+
+test("an older read of the list never replaces a newer one", async ({ page }) => {
+  await page.evaluate((list) => { window.appRoutes = list; }, appRoutes);
+  const late = await holdAnswer(page, "list_app_routes");
+  await openDeveloper(page, "app");
+  await late.held();
+  await page.evaluate(() => { window.appRoutes = [{ path: "/nova", name: "Nova", file: null }]; });
+  await serve(page);
+  await picker(page).click();
+  await expect(screenItem(page, "Nova")).toBeVisible();
+  await late.release();
+  await expect(screenItem(page, "Sign In")).toHaveCount(0);
+  await expect(screenItem(page, "Nova")).toBeVisible();
+});
+
+const seeApp = (page) => page.getByRole("banner").getByRole("button", { name: "Ver app", exact: true });
+
+test("opening the app by another way ends the typing of an address", async ({ page }) => {
+  // "Ver app" opens a project whose server script it knows.
+  await page.evaluate((plan) => { window.devServerPlan = plan; }, viteServer);
+  await running(page);
+  await openPage(page);
+  await picker(page).click();
+  await screenItem(page, "Digitar endereço").click();
+  await address(page).fill(`${appUrl}rascunho`);
+  await seeApp(page).click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Página inicial");
+  await expect(address(page)).toHaveCount(0);
+  // The abandoned text is not what "Abrir" opens.
+  await button(appPage(page), "Abrir").click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Página inicial");
+});
+
+test("leaving the address field without writing returns to the screens", async ({ page }) => {
+  await running(page);
+  await openPage(page);
+  await picker(page).click();
+  await screenItem(page, "Digitar endereço").click();
+  await expect(address(page)).toBeFocused();
+  // Going to another window, to copy an address, leaves the field where it is.
+  await address(page).dispatchEvent("focusout");
+  await twoFrames(page);
+  await expect(address(page)).toBeFocused();
+  await prompt(page).click();
+  await expect(picker(page)).toBeVisible();
+  await expect(prompt(page)).toBeFocused();
 });
