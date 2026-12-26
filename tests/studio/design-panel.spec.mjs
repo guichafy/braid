@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -96,12 +96,12 @@ test("collapsing Design gives the full panel width to Canvas and preserves selec
   await expect(inspector(page)).toHaveCount(0);
   await expect.poll(width).toBe(before + panelWidth);
 
-  await button(tools(page), "Protótipo").click();
+  await openDesigner(page, "prototype");
   await expect(button(tools(page), "Protótipo")).toHaveAttribute("aria-current", "page");
   await expect(inspector(page).getByRole("heading", { name: "Fundo" })).toBeVisible();
   await expect(button(inspector(page), "Reproduzir")).toBeVisible();
   await expect.poll(width).toBe(before);
-  await button(tools(page), "Canvas").click();
+  await openDesigner(page, "canvas");
   await expect.poll(width).toBe(before + panelWidth);
   await button(tools(page), "Mostrar painel de Design").press("Enter");
   await expect.poll(width).toBe(before);
@@ -146,7 +146,7 @@ test("audit findings open the affected layer in Design even from Prototype or a 
   await dialog.getByRole("button", { name: /Date\/Range/ }).click();
   await expect(dialog).toHaveCount(0);
   await expect(button(card(page), "+ Mapear no Code Connect")).toBeVisible();
-  await button(tools(page), "Protótipo").click();
+  await openDesigner(page, "prototype");
   await badge.click();
   await dialog.getByRole("button", { name: /Fundo/ }).click();
   await expect(button(tools(page), "Canvas")).toHaveAttribute("aria-current", "page");

@@ -1,5 +1,5 @@
 import themeSample from "./shadcn-metrics.json" with { type: "json" };
-import { test, expect, holdAnswer, origin, readPixels, serveApp } from "./app.mjs";
+import { test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, openDeveloper } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -522,7 +522,7 @@ test("browses library categories from Canvas and cancels without disturbing an i
 
 test("searches closed groups in Code, distinguishes icons and attaches only the chosen set", async ({ page }) => {
   await openContextProject(page);
-  await button(page.getByRole("navigation", { name: "Áreas do projeto" }), "Code").click();
+  await openDeveloper(page);
   const chat = page.getByRole("region", { name: "Chat de Code" });
   const trigger = chat.getByRole("button", { name: /Seleção enviada ao agente/ });
   const search = page.getByRole("combobox", { name: "Buscar em todos os arquivos" });
@@ -1190,7 +1190,7 @@ test("gallery_keeps_color_and_restores_selection", async ({ page }) => {
   await button(dialog, "Cancelar").click();
   await button(page, "Descartar ajustes").click();
   expect(await page.evaluate(() => window.applyShadcnThemeRequests ?? [])).toEqual([]);
-  await button(page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" }), "Tokens").click();
+  await openDesigner(page, "tokens");
   await button(page, "Tema shadcn").first().click();
   await expect(gallery).toHaveAttribute("aria-selected", "true");
   await expect(button(dialog, "Tema atual")).toHaveAttribute("aria-pressed", "true");

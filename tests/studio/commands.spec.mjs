@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDeveloper } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -52,7 +52,7 @@ test("three-step prompt is opt-in and does not cross the two chat sessions", asy
   await input.fill("Crie uma tela para relatórios");
   await input.press("Enter");
   await expect.poll(() => page.evaluate(() => window.prompts[0]?.taskKind)).toBe("multi_pass");
-  await button(page, "Code").click();
+  await openDeveloper(page);
   await expect(button(page, "Remover etapas")).toHaveCount(0);
   await button(page, "Implementar em três etapas").first().click();
   await button(page, "Remover etapas").click();

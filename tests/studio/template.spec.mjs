@@ -1,5 +1,5 @@
 // What a person meets when they open a big template from the Figma Community.
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, openDeveloper } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -63,14 +63,14 @@ test("a large screen can be implemented one section at a time", async ({ page })
     const section = (id, name, layers) => ({ id, name, layers, width: 200, height: 20 });
     window.irSections = { gallery: [section("bg", "Fundo", 1), section("avatar", "Avatar", 40), section("kept", "Logo", 12)] };
   });
-  await button(page, "Code").click();
+  await openDeveloper(page);
   const note = page.getByRole("note", { name: "Tela grande" });
   await expect(page.getByRole("textbox", { name: "Pedido ao agente" })).toBeVisible();
   await expect(note).toHaveCount(0);
 
-  await button(page, "Canvas & IR").click();
+  await openDesigner(page);
   await page.getByRole("button", { name: /^Galeria/ }).first().click();
-  await button(page, "Code").click();
+  await openDeveloper(page);
   await expect(note).toContainText("Esta tela é grande para um pedido só.");
   const sections = note.getByRole("combobox", { name: "Implementar uma seção" });
   await expect(sections.getByRole("option")).toHaveText(["Implementar uma seção…", "Avatar · 40 camadas", "Logo · 12 camadas"]);

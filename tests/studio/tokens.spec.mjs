@@ -1,7 +1,6 @@
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, viewButton } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
-const areas = (page) => page.getByRole("navigation", { name: "Áreas do projeto" });
 const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
 const codeTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -85,7 +84,7 @@ test("scans repository tokens, requests agent ACP suggestion side-by-side in Tok
   await expect(dsDialog).toContainText("Tokens do Design System");
   await button(dsDialog, "Gerenciar tokens com o agente").click();
   await expect(dsDialog).toBeHidden();
-  await expect(button(areas(page), "Canvas & IR")).toHaveAttribute("aria-current", "page");
+  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
   await expect(button(canvasTools(page), "Tokens")).toHaveAttribute("aria-current", "page");
 
   // Advanced manual configuration starts hidden for a cleaner experience
@@ -180,7 +179,7 @@ test("supports observed-layer fallback when .fig has no Variables or Styles", as
   await button(page, "Abrir projeto").click();
 
   await expect(button(codeTools(page), "Tokens")).toHaveCount(0);
-  await button(canvasTools(page), "Tokens").click();
+  await openDesigner(page, "tokens");
   // Automatically focuses observed values when no formal Variables/Styles exist
   await expect(page.getByText("#0F172A")).toBeVisible();
 
@@ -263,7 +262,7 @@ test("edits Figma variables live by mode with alias warning, Undo/Redo, and expl
   });
 
   await button(page, "Abrir projeto").click();
-  await button(canvasTools(page), "Tokens").click();
+  await openDesigner(page, "tokens");
 
   // Style tokens cannot have their .fig value edited directly; variables can.
   await expect(page.getByRole("button", { name: "Editar valor de Heading/H1" })).toHaveCount(0);
@@ -356,7 +355,7 @@ test("editing a calculated color loads the current mode and submits IDs for Mix"
     };
   });
   await button(page, "Abrir projeto").click();
-  await button(canvasTools(page), "Tokens").click();
+  await openDesigner(page, "tokens");
   await button(page, "Editar valor de Borda").click();
   const kind = page.getByLabel("Tipo de cor");
   await expect(kind).toHaveValue("alpha");
@@ -399,7 +398,7 @@ test("starts with the tokens of the screens, links the suggested names at once a
     window.mockEveryToken = { shadcnCss: ":root { /* everything */ }" };
   });
   await button(page, "Abrir projeto").click();
-  await button(canvasTools(page), "Tokens").click();
+  await openDesigner(page, "tokens");
 
   // What no screen uses is one click away, and the total is always there.
   await expect(button(page, "Em uso (2)")).toHaveAttribute("aria-pressed", "true");
@@ -452,7 +451,7 @@ test("a token request without an answer continues as the same task and its short
     };
   });
   await button(page, "Abrir projeto").click();
-  await button(canvasTools(page), "Tokens").click();
+  await openDesigner(page, "tokens");
   await button(page, "Analisar e sugerir").click();
   const chat = page.getByRole("region", { name: "Chat do Canvas" });
   await chat.getByRole("button", { name: "Enviar pedido" }).click();

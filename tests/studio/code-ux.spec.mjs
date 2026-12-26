@@ -1,8 +1,7 @@
-import { test, expect, origin, serveApp } from "./app.mjs";
+import { test, expect, origin, serveApp, openDeveloper, viewButton } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
-const areas = (page) => page.getByRole("navigation", { name: "Áreas do projeto" });
 const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
 const prompt = (page) => page.getByRole("textbox", { name: "Pedido ao agente" });
 
@@ -39,7 +38,7 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
     window.replyHold = new Promise((resolve) => { window.finishReply = resolve; });
   });
 
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   const chat = page.getByRole("region", { name: "Chat de Code" });
   const log = chat.getByRole("log");
 
@@ -82,7 +81,7 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
 });
 
 test("renders syntax highlighted code with aligned line numbers in Code → Arquivos", async ({ page }) => {
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
 
   await button(page, "src").click();
@@ -103,8 +102,7 @@ test("renders syntax highlighted code with aligned line numbers in Code → Arqu
 test("Inspecionar e corrigir enters visual element selection mode, supports parent traversal, and sends element context to chat", async ({
   page,
 }) => {
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
 
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/checkout");
@@ -174,7 +172,7 @@ test("keeps the text after a code block that shares its line with a list item, a
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } });
     window.mockAgentReply = "1. ```js\n   const a = 1;\n\n\n   const b = 2;\n   ```\n2. Depois rode o projeto.\n\nTudo pronto.";
   });
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await prompt(page).fill("Como rodo?");
   await prompt(page).press("Enter");
 
@@ -186,8 +184,7 @@ test("keeps the text after a code block that shares its line with a list item, a
 });
 
 test("element selection never types in the page nor scrolls it away from the chosen element", async ({ page }) => {
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/checkout");
   await button(browser, "Abrir").click();
@@ -221,7 +218,8 @@ test("element selection never types in the page nor scrolls it away from the cho
 test("Inspecionar e corrigir from the chat leaves an open comparison and starts the selection", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await button(tools(page), "Navegador").click();
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("Tamanho da página").selectOption("frame");
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
@@ -229,15 +227,14 @@ test("Inspecionar e corrigir from the chat leaves an open comparison and starts 
   await button(browser, "Comparar com Figma").click();
   await expect(browser.getByText("Modo comparação", { exact: true })).toBeVisible();
 
-  await button(tools(page), "Arquivos").click();
+  await openDeveloper(page, "files");
   await button(page.getByRole("region", { name: "Chat de Code" }), "Inspecionar e corrigir").click();
   await expect(browser.getByText("Modo comparação", { exact: true })).toHaveCount(0);
   await expect(browser.getByText(/Clique em um componente na página/)).toBeVisible();
 });
 
 test("freezing releases on escape and failure, and sending diagnostics preserves the draft", async ({ page }) => {
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await page.evaluate(() => { window.previewDiagnostics = [{id: 1, kind: "TypeError", line: 12, column: 3}]; });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173");
@@ -265,8 +262,7 @@ test("freezing releases on escape and failure, and sending diagnostics preserves
 });
 
 test("capturing the local page opens a dirty editable Canvas document", async ({page}) => {
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173");
   await button(browser, "Abrir").click();
@@ -276,8 +272,7 @@ test("capturing the local page opens a dirty editable Canvas document", async ({
 });
 
 test("live responsive previews keep the original browser viewport", async ({page}) => {
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Navegador").click();
+  await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "Navegador local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173");
   await button(browser, "Abrir").click();
@@ -297,7 +292,7 @@ test("Code checkpoint confirmation lists the diff and respects cancellation", as
     window.confirmAnswer = false;
     window.checkpoint = { id: "turn-one", files: [{path: "src/Buy.tsx", kind: "modified"}] };
   });
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await prompt(page).fill("Ajuste a ação");
   await prompt(page).press("Enter");
   await button(page, "Restaurar ponto anterior").click();
@@ -318,7 +313,7 @@ test("the isolated Code environment requires review to apply or discard", async 
     ];
     window.confirmAnswer = true;
   });
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await button(page, "Experimentar em worktree isolado").click();
   await expect(button(page, "Descartar worktree")).toBeVisible();
   await page.evaluate(() => { window.confirmAnswer = false; });
@@ -337,7 +332,7 @@ test("an unreadable worktree blocks apply and needs explicit confirmation to dis
     window.gitEnabled = true;
     window.confirmAnswer = true;
   });
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await button(page, "Experimentar em worktree isolado").click();
   await expect(button(page, "Descartar worktree")).toBeVisible();
   await page.evaluate(() => { window.experimentReviewError = "O arquivo excede o limite de 256 MiB."; });
@@ -360,7 +355,7 @@ test("a worktree that fails to resume can be discarded without leaving the origi
     window.experimentReviewError = "A configuração dos perfis de Design System é inválida.";
     window.confirmAnswer = true;
   });
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await prompt(page).fill("Rascunho da origem");
   await button(page, "Retomar experimento").click();
   await expect(page.getByRole("alert").filter({ hasText: "Design System" })).toBeVisible();

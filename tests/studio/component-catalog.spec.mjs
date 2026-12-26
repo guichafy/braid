@@ -1,11 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { withReactPreview } from "./live-react.mjs";
-import { test, expect, holdAnswer, origin, readPixels, serveApp } from "./app.mjs";
+import { test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, openDeveloper } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
-const areas = (page) => page.getByRole("navigation", { name: "Áreas do projeto" });
 const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
 const explorer = (page) => page.getByRole("region", { name: "Componentes React" });
 const views = (page) => page.getByRole("group", { name: "Visão do Code Connect" });
@@ -13,7 +12,7 @@ const sections = (page) => page.getByRole("group", { name: "Seções de Componen
 
 // The React components live in Code Connect, beside the Figma links.
 async function explore(page) {
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await button(views(page), "Componentes React").click();
 }
 
@@ -191,7 +190,7 @@ test("keeps Design System button preview unchanged after starting live preview, 
   }, { catalog: sampleCatalog(), plan: samplePreviewPlan() });
 
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
 
   // Simplified screen removes bottom Props and JSX/source cards.
@@ -284,7 +283,7 @@ test("opens repository component code and node_modules dependency code directly 
   }, sampleCatalog());
 
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
 
   // 1. Repository component jumps to Code → Arquivos and displays the file.
@@ -298,7 +297,7 @@ test("opens repository component code and node_modules dependency code directly 
   );
 
   // 2. Dependency component (@mui/material Chip) jumps to Code → Arquivos and shows node_modules code!
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
   const dsList = page.getByRole("list", { name: /Design System/ });
   await dsList.getByRole("button", { name: /Chip/ }).click();
@@ -330,7 +329,7 @@ test("previews a card that takes only children without inventing a value", async
     ],
   });
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
   await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /Card/ }).click();
   await expect(page.getByRole("article")).toHaveText("Pedidos no mês");
@@ -341,13 +340,13 @@ test("saves a composition with edited props and restores its imports from the ca
     window.projectDocuments = { componentCatalog: catalog };
   }, sampleCatalog());
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
   await button(page, "Adicionar ao template").click();
   // Adding stays with the components, and Componentes opens on the template next.
   await expect(page.getByRole("heading", { name: "<Button />" })).toBeVisible();
   await expect(page.getByText(/Button adicionado ao template/)).toBeVisible();
-  await button(tools(page), "Componentes").click();
+  await openDeveloper(page, "components");
   await expect(button(sections(page), "Templates")).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Nome do template").fill("Ofertas");
   await page.getByLabel("children", { exact: true }).fill("Ver ofertas");
@@ -355,7 +354,7 @@ test("saves a composition with edited props and restores its imports from the ca
   // The template being edited survives a visit to the components.
   await button(page, "Ver componentes").click();
   await expect(explorer(page)).toBeVisible();
-  await button(tools(page), "Componentes").click();
+  await openDeveloper(page, "components");
   await expect(page.getByLabel("Nome do template")).toHaveValue("Ofertas");
 
   await page.getByLabel("Componente do template").selectOption("sample-metric-card");
@@ -363,8 +362,8 @@ test("saves a composition with edited props and restores its imports from the ca
   await button(page, "Subir MetricCard").click();
   await button(page, "Salvar template").click();
   await expect(page.getByText("Template salvo.")).toBeVisible();
-  await button(tools(page), "Arquivos").click();
-  await button(tools(page), "Componentes").click();
+  await openDeveloper(page, "files");
+  await openDeveloper(page, "components");
   await button(page, "Novo template").click();
   await page.getByRole("button", { name: /^Ofertas/ }).click();
   const composition = page.getByRole("region", { name: "Composição do template" });
@@ -374,8 +373,7 @@ test("saves a composition with edited props and restores its imports from the ca
 
 test("Componentes keeps Registries, Templates and Skills e MCPs, in that order", async ({ page }) => {
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Componentes").click();
+  await openDeveloper(page, "components");
   await expect(sections(page).getByRole("button")).toHaveText(["Registries", "Templates", "Skills e MCPs"]);
   await expect(button(sections(page), "Registries")).toHaveAttribute("aria-pressed", "true");
 });
@@ -413,8 +411,7 @@ async function setupColorProject(page) {
 test("keeps token checks separate when Vite is unavailable and preserves drafts across Tokens", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   const picker = page.getByLabel("Token de cor no código");
   await picker.selectOption("0");
   await expect(page.getByText("Token diferente do Figma")).toBeVisible();
@@ -429,8 +426,7 @@ test("keeps token checks separate when Vite is unavailable and preserves drafts 
   await button(page, "Ver em Tokens").click();
   await expect(page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" }).getByRole("button", { name: "Tokens", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByLabel("Filtrar tokens")).toHaveValue("Brand/Primary");
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await expect(page.getByLabel("Notas de uso para o agente")).toHaveValue("Manter este rascunho");
   await expect(page.getByText("Token igual ao Figma")).toBeVisible();
   await button(page, "Pedir ajuste ao agente").click();
@@ -445,8 +441,7 @@ test("creates a local reference for a raw fill only after confirming its matchin
     window.mockRepoTokensScan.repoTokens[1].value = "#cc0000";
   });
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await button(page, "Usar --action · mesma cor").click();
   expect(await page.evaluate(() => window.tokenConfigRequests)).toEqual([]);
   await button(page, "Criar referência e vincular").click();
@@ -464,7 +459,7 @@ test("promises to remember the approval only when the configuration can be check
       window.workbenchPreviewPlan = plan;
     }, { catalog: sampleCatalog(), plan: { ...samplePreviewPlan(), approvalLasts } });
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
+    await openDeveloper(page);
     await explore(page);
     await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
     await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
@@ -480,7 +475,7 @@ test("a refused start shows the current plan, which can then be confirmed", asyn
     window.workbenchPreviewPlan = plan;
   }, { catalog: sampleCatalog(), plan: samplePreviewPlan() });
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
   await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
   const start = page.getByRole("button", { name: "Iniciar prévia real" }).first();
@@ -498,7 +493,7 @@ test("a refused start shows the current plan, which can then be confirmed", asyn
 
   // An approval that the change ended asks again instead of failing with the previous plan.
   await change({ trusted: true });
-  await button(tools(page), "Arquivos").click();
+  await openDeveloper(page, "files");
   await explore(page);
   await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
   await change({ revision: "rev-wb-4", trusted: false });
@@ -520,7 +515,7 @@ test("counts only the instances of each component, whatever file created them", 
   }, { catalog, plan: samplePreviewPlan() });
   await withReactPreview(page, catalog, async () => {
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
+    await openDeveloper(page);
     await explore(page);
     await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
     await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
@@ -547,8 +542,7 @@ test("measures the exact Vite export, tracks theme changes and invalidates stale
   }, samplePreviewPlan());
   await withReactPreview(page, sampleCatalog(), async () => {
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Cancelar").click();
     expect(await page.evaluate(() => window.workbenchPreviewRequests)).toEqual([]);
@@ -573,8 +567,7 @@ test("measures the exact Vite export, tracks theme changes and invalidates stale
     await app.locator("html").evaluate(() => history.pushState(null, "", "/checkout"));
     await button(page, "Pedir ajuste ao agente").click();
     await expect(page.getByRole("textbox", { name: "Pedido ao agente" })).toHaveValue(/Fundo no Figma #CC0000 e no React #6366F1/);
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     await expect(readings).toContainText("#6366F1");
     await expect(instances).toHaveValue("1");
     expect(await app.locator("html").evaluate(() => location.pathname)).toBe("/checkout");
@@ -634,8 +627,7 @@ async function setupSelectProject(page) {
 
 async function startPreview(page) {
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await button(page, "Iniciar prévia real").click();
   await button(page.getByRole("dialog"), "Confiar e iniciar").click();
 }
@@ -648,8 +640,7 @@ test("previews the Figma variant of a component the app never renders", async ({
   const catalog = await setupSelectProject(page);
   await withReactPreview(page, catalog, async () => {
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
 
@@ -693,8 +684,7 @@ test("gives an isolated inline element the size that a flex parent would", async
   }, { catalog, plan: samplePreviewPlan() });
   await withReactPreview(page, catalog, async () => {
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
     const box = page.frameLocator('iframe[title="Prévia real do app: Checkbox"]')
@@ -717,8 +707,7 @@ test("finds an instance that leaves the default variant unwritten", async ({ pag
   }, samplePreviewPlan());
   await withReactPreview(page, sampleCatalog(), async () => {
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
     const app = page.frameLocator('iframe[title="Prévia real do app: Button"]');
@@ -741,8 +730,7 @@ test("opens the link of the component chosen in the chat context picker", async 
     }
   });
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   const name = page.getByRole("textbox", { name: "Nome ou padrão no Figma" });
   const pick = async (layer) => {
     await page.getByRole("button", { name: /Seleção enviada ao agente/ }).click();
@@ -750,31 +738,31 @@ test("opens the link of the component chosen in the chat context picker", async 
     await page.keyboard.press("Enter");
   };
   // Code Connect stays mounted while the person chooses a layer in Canvas & IR.
-  await button(areas(page), "Canvas & IR").click();
+  await openDesigner(page);
   await page.getByRole("tab", { name: "Chat" }).click();
   await pick("Card/Metric");
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await expect(name).toHaveValue("Card/Metric");
   // An unsaved edit is never replaced.
   const notes = page.getByRole("textbox", { name: "Notas de uso para o agente" });
   await notes.fill("Em edição");
-  await button(areas(page), "Canvas & IR").click();
+  await openDesigner(page);
   await pick("Button/Primary");
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await expect(name).toHaveValue("Card/Metric");
   await expect(notes).toHaveValue("Em edição");
   // A saved link does not pin the screen once another layer is chosen.
   await button(page, "Atualizar vínculo").click();
-  await button(areas(page), "Canvas & IR").click();
+  await openDesigner(page);
   await pick("Badge/New");
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await expect(name).toHaveValue("Badge/New");
 });
 
 test("links a React component to a Figma layer and opens each one from the other", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
   const list = page.getByRole("list", { name: /Design System/ });
   await expect(list.getByRole("button", { name: /^Button/ })).toContainText("Vinculado");
@@ -802,8 +790,7 @@ test("links a React component to a Figma layer and opens each one from the other
 test("keeps an unsaved link across both views and asks before replacing it", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   const notes = page.getByRole("textbox", { name: "Notas de uso para o agente" });
   await notes.fill("Em edição");
   await button(views(page), "Componentes React").click();
@@ -827,8 +814,7 @@ test("keeps an unsaved link across both views and asks before replacing it", asy
 test("keeps an unsaved link while the person visits Templates, the chat and the code", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   const notes = page.getByRole("textbox", { name: "Notas de uso para o agente" });
   await notes.fill("Em edição");
   const unchanged = async () => {
@@ -839,26 +825,26 @@ test("keeps an unsaved link while the person visits Templates, the chat and the 
 
   await button(views(page), "Componentes React").click();
   await button(page, "Adicionar ao template").click();
-  await button(tools(page), "Componentes").click();
+  await openDeveloper(page, "components");
   await button(page, "Ver componentes").click();
   await unchanged();
 
   await button(page, "Usar em Code").click();
   await expect(button(tools(page), "Code Connect")).not.toHaveAttribute("aria-current", "page");
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await unchanged();
 
   await button(page, "Abrir código em Code").click();
   await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeVisible();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await unchanged();
 
   // Once saved, nothing is left to restore over it.
   await button(views(page), "Vínculos Figma").click();
   await button(page, "Atualizar vínculo").click();
   await notes.fill("Segunda edição");
-  await button(tools(page), "Arquivos").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "files");
+  await openDeveloper(page, "links");
   await expect(notes).toHaveValue("Segunda edição");
 });
 
@@ -868,8 +854,7 @@ test("fills the Figma layer that was waiting for a component", async ({ page }) 
     window.projectDocuments.documents[0].components = [{ name: "Badge/New", componentKey: "badge" }];
   });
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await page.getByRole("button", { name: /^Badge\/New/ }).click();
   await button(views(page), "Componentes React").click();
   await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /^MetricCard/ }).click();
@@ -881,7 +866,7 @@ test("fills the Figma layer that was waiting for a component", async ({ page }) 
 test("the links counter of Code returns to the Figma links", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
   await page.getByTitle("Revisar os vínculos do Design System").click();
   await expect(button(views(page), "Vínculos Figma")).toHaveAttribute("aria-pressed", "true");
@@ -892,7 +877,7 @@ test("starting the preview from the components does not open a hidden comparison
   await setupColorProject(page);
   await page.evaluate((plan) => { window.workbenchPreviewPlan = plan; }, samplePreviewPlan());
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
+  await openDeveloper(page);
   await explore(page);
   await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
   await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
@@ -930,8 +915,7 @@ test("applies a suggested DS token to the real Vite component and undoes the cha
     });
 
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
     const readings = page.getByRole("region", { name: "Cores medidas no React" });
@@ -1032,8 +1016,7 @@ async function withStyleProject(page, run) {
       await writeFile(file, history.previous);
     });
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
     const panel = page.getByRole("region", { name: "Medidas do componente" });
@@ -1178,8 +1161,7 @@ test("audits saved links in one Vite page and applies and undoes a reviewed mult
       await writeFile(second, b);
     });
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     const analyze = button(page, "Analisar todos (6)");
     const dialog = page.getByRole("dialog");
     await analyze.click();
@@ -1283,8 +1265,7 @@ test("measures unmounted exports and variants in isolated Vite frames with mappe
     });
     await page.exposeFunction("testStyleUndo", async () => writeFile(file, before));
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     const dialog = page.getByRole("dialog");
     await button(page, "Iniciar prévia real").first().click();
     await button(dialog, "Confiar e iniciar").click();
@@ -1356,8 +1337,7 @@ test("configures ordered React providers and distinguishes inherited values and 
   }, { catalog, plan: samplePreviewPlan() });
   await withReactPreview(page, catalog, async () => {
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "links");
     const dialog = page.getByRole("dialog");
     await button(page, "Iniciar prévia real").click();
     await button(dialog, "Confiar e iniciar").click();
@@ -1404,8 +1384,8 @@ test("configures ordered React providers and distinguishes inherited values and 
     await expect(offers).toContainText("5 medidas");
     await button(offers, "Rever vínculo").click();
     await expect(dialog).toHaveCount(0);
-    await button(tools(page), "Arquivos").click();
-    await button(tools(page), "Code Connect").click();
+    await openDeveloper(page, "files");
+    await openDeveloper(page, "links");
     await button(page, "Contexto das prévias (2)").click();
     await expect(dialog.getByLabel("Props do provider 1")).toHaveValue('{"theme":"dark"}');
     await button(dialog, "Restaurar padrão").click();
@@ -1418,8 +1398,7 @@ test("configures ordered React providers and distinguishes inherited values and 
 
 async function openRegistries(page) {
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Componentes").click();
+  await openDeveloper(page, "components");
 }
 
 const requests = (page) => page.evaluate(() => window.shadcnRequests);
@@ -1748,8 +1727,7 @@ test("only shadcn profiles have registries, even before the project is configure
       };
     }, spec);
     await button(page, "Abrir projeto").click();
-    await button(areas(page), "Code").click();
-    await button(tools(page), "Componentes").click();
+    await openDeveloper(page, "components");
     await expect(button(page, "Templates")).toBeVisible();
   };
   await open("npm-package");
@@ -1888,8 +1866,7 @@ test("shows ambiguous exports, missing props, native scales and SVG contracts", 
     };
   });
   await button(page, "Abrir projeto").click();
-  await button(areas(page), "Code").click();
-  await button(tools(page), "Code Connect").click();
+  await openDeveloper(page, "links");
   await button(page, "Sugerir vínculos").click();
   await expect(page.getByText("Props ausentes · State")).toBeVisible();
   await expect(page.getByText("Verifique também · @/other")).toBeVisible();
@@ -1922,7 +1899,7 @@ test("react_theme_preview_is_transient", async ({ page }) => {
       history.pushState(null, "", "#loja");
       document.documentElement.classList.add("dark");
     });
-    await button(areas(page), "Canvas & IR").click();
+    await openDesigner(page);
     await button(page, "Tema shadcn").first().click();
     const modal = page.getByRole("dialog", { name: "Tema shadcn/ui" });
     await expect(button(modal, "Canvas")).toHaveAttribute("aria-pressed", "true", { timeout: 2500 });
@@ -1958,7 +1935,7 @@ test("react_theme_preview_is_transient", async ({ page }) => {
     await page.keyboard.press("Escape");
     await button(modal, "Descartar ajustes").click();
     await expect(modal).toHaveCount(0);
-    await button(areas(page), "Code").click();
+    await openDeveloper(page);
     await expect(primary).toHaveCSS("background-color", "rgb(99, 102, 241)");
     expect(await primary.evaluate(() => [location.hash, document.documentElement.className])).toEqual(["#loja", "dark"]);
     expect(await page.evaluate(() => window.workbenchPreviewRequests.map((r) => r.command))).toEqual(["start_workbench_preview"]);

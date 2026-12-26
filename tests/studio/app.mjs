@@ -44,6 +44,33 @@ export const test = base.extend({
 
 export { expect };
 
+// The specs reach every area and page through these, so renaming or moving one changes this file only.
+const views = { designer: /^Canvas & IR/, developer: /^Code/ };
+const places = {
+  canvas: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Canvas" },
+  prototype: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Protótipo" },
+  tokens: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Tokens" },
+  links: { view: "developer", bar: "Ferramentas de Code", name: "Code Connect" },
+  app: { view: "developer", bar: "Ferramentas de Code", name: /^Navegador/ },
+  components: { view: "developer", bar: "Ferramentas de Code", name: "Componentes" },
+  files: { view: "developer", bar: "Ferramentas de Code", name: "Arquivos" },
+};
+
+// A prefix, because the button also names the state of its agent.
+export const viewButton = (page, view) =>
+  page.getByRole("navigation", { name: "Áreas do projeto" }).getByRole("button", { name: views[view] });
+
+async function openView(page, view, place) {
+  // Looked up first, so that a misspelled place fails before any click.
+  const target = place && places[place];
+  if (place && !target) throw new Error(`Unknown place: ${place}`);
+  await viewButton(page, target?.view ?? view).click();
+  if (target) await page.getByRole("navigation", { name: target.bar }).getByRole("button", { name: target.name, exact: true }).click();
+}
+
+export const openDesigner = (page, place) => openView(page, "designer", place);
+export const openDeveloper = (page, place) => openView(page, "developer", place);
+
 // Computes the next answer of `command` right away, but only delivers it when the returned
 // `release` is called. `held` waits until the interface has asked for it.
 export async function holdAnswer(page, command) {
