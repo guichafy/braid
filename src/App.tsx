@@ -26,7 +26,7 @@ import { CanvasViewport } from "./editor/CanvasViewport";
 import { embedImages, layersWithoutImage } from "./lib/figImages";
 import { fontsOfPages, isFontMissing, textBatches } from "./lib/fonts";
 import { listenToTypography, registerTypography, typographyRevision } from "./lib/textLayout";
-import { findFigmaNodeForPreview } from "./lib/figmaGeometry";
+import { findCodeConnectEntry, findFigmaNodeForPreview } from "./lib/figmaGeometry";
 import { readImageFile, type ImportImages } from "./editor/ImagePicker";
 import { CanvasToolbar } from "./editor/CanvasToolbar";
 import { useDesignChanges } from "./editor/DesignChanges";
@@ -288,6 +288,13 @@ export default function App() {
   // A link opened or saved earlier must not win over a layer chosen since then.
   useEffect(() => {
     setSelectedCodeConnectId(null);
+    if (!workspace || !findCodeConnectEntry(selectedNode, workspace.codeConnect)) return;
+    // Nor a layer that was only waiting for its component. Real edits stay.
+    setDraftCodeConnect(null);
+    patchComponents(({ unsavedLink }) => ({
+      unsavedLink: unsavedLink && !unsavedLink.id && !unsavedLink.componentName.trim() && !unsavedLink.notes?.trim()
+        && !unsavedLink.propMappings.length && !unsavedLink.slots.length ? null : unsavedLink,
+    }));
   }, [selectedDocId, selectedNodeId]);
 
   useEffect(() => {
@@ -1148,8 +1155,6 @@ export default function App() {
   };
 
   const openMappings = () => {
-    // A pending permission leads to the Canvas chat instead: what was being linked waits behind it.
-    if (canvas.permissions.length) setConnectHeld(true);
     showView("designer", { canvasPage: "links" });
   };
 
@@ -1857,7 +1862,12 @@ export default function App() {
                   unsavedEntry={components.unsavedLink}
                   onUnsavedEntry={(unsavedLink) => patchComponents(() => ({ unsavedLink }))}
                   view={connectView ?? "figma"}
-                  onView={(view) => view === "figma" ? openMappings() : openProjectComponents()}
+                  onView={(view) => {
+                    if (view === "react") return openProjectComponents();
+                    // A pending permission leads to the Canvas chat instead: the link waits behind it.
+                    if (canvas.permissions.length) setConnectHeld(true);
+                    openMappings();
+                  }}
                   exploredId={components.exploredId}
                   onExplore={(exploredId) => patchComponents(() => ({ exploredId }))}
                   onUseInAgent={requestImplementation}
