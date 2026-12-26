@@ -1,14 +1,37 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 const minimum = 350;
 
-export function CodeSidebar({ visible, children }: { visible: boolean; children: ReactNode }) {
+interface Props {
+  visible: boolean;
+  collapsed: boolean;
+  onCollapsed: (collapsed: boolean) => void;
+  /** Receives the button that collapses, to be shown in the header of the conversation. */
+  children: (collapseButton: ReactNode) => ReactNode;
+}
+
+export function CodeSidebar({ visible, collapsed, onCollapsed, children }: Props) {
   const [viewport, setViewport] = useState(window.innerWidth);
   const [preferred, setPreferred] = useState<number>();
   // Keep room for the repository tree and file viewer at the minimum window size.
   const maximum = Math.max(minimum, Math.min(600, viewport - 750));
   const clamp = (value: number) => Math.max(minimum, Math.min(value, maximum));
   const width = clamp(preferred ?? Math.round(viewport * 0.32));
+  const collapseRef = useRef<HTMLButtonElement>(null);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  // Focus follows only the person's click: a request that reopens the panel keeps its own.
+  const clicked = useRef(false);
+  const toggle = (next: boolean) => {
+    clicked.current = true;
+    onCollapsed(next);
+  };
+
+  useEffect(() => {
+    if (!clicked.current) return;
+    clicked.current = false;
+    (collapsed ? expandRef : collapseRef).current?.focus();
+  }, [collapsed]);
 
   useEffect(() => {
     const resize = () => setViewport(window.innerWidth);
@@ -20,10 +43,31 @@ export function CodeSidebar({ visible, children }: { visible: boolean; children:
     <aside
       aria-label="Assistente de implementação"
       className={visible ? "relative flex shrink-0 border-r border-line" : "hidden"}
-      style={{ width }}
+      style={{ width: collapsed ? undefined : width }}
     >
-      {children}
-      {maximum > minimum && (
+      {collapsed && (
+        <div className="flex flex-col bg-panel p-1.5">
+          <button
+            ref={expandRef}
+            type="button"
+            className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"
+            aria-label="Mostrar conversa"
+            title="Mostrar conversa"
+            onClick={() => toggle(false)}
+          >
+            <PanelLeftOpen size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {/* Only hidden: the draft, the scroll and a running answer stay. */}
+      <div className={collapsed ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col [&>.agent-root]:flex-1"}>
+        {children(
+          <button ref={collapseRef} type="button" aria-label="Recolher conversa" title="Recolher conversa" onClick={() => toggle(true)}>
+            <PanelLeftClose />
+          </button>,
+        )}
+      </div>
+      {!collapsed && maximum > minimum && (
         <div
           className="agent-divider"
           role="separator"

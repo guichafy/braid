@@ -47,6 +47,8 @@ test("command palette switches workspaces, filters accents and respects modal fo
 });
 
 test("three-step prompt is opt-in and does not cross the two chat sessions", async ({ page }) => {
+  // Desenvolvedor offers it only with a screen of the Canvas attached.
+  await button(page, "Criar tela em branco").click();
   await button(page, "Criar em três etapas").first().click();
   const input = page.getByRole("textbox", { name: "Pedido ao agente" });
   await input.fill("Crie uma tela para relatórios");

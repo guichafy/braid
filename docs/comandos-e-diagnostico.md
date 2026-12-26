@@ -12,6 +12,6 @@ O resultado distingue o login local da CLI, a sessão ACP v1 e a ponte MCP. O lo
 
 ## Pedidos em três etapas
 
-Nas sugestões do chat, escolha **Criar em três etapas** ou **Implementar em três etapas**. Revise o texto antes de enviar. **Remover etapas** mantém o rascunho. A opção vale para um pedido e usa um turno ACP, com o mesmo controle de permissões, histórico e cancelamento.
+Nas sugestões do chat, escolha **Criar em três etapas** ou **Implementar em três etapas** (em **Desenvolvedor**, com o chat vazio, ela aparece quando há uma tela do Canvas anexada). Revise o texto antes de enviar. **Remover etapas** mantém o rascunho. A opção vale para um pedido e usa um turno ACP, com o mesmo controle de permissões, histórico e cancelamento.
 
 No Canvas, o agente planeja o Auto Layout, compõe conteúdo e instâncias e revisa a geometria com o linter ou a auditoria de cobertura disponível. Em Desenvolvedor, mapeia componentes e tokens, implementa por blocos e confere a montagem. A comparação 1× exige seleção anexada e prévia compartilhada. O simulador mostra o plano, trabalha com dados locais e informa a pendência de verificação visual.

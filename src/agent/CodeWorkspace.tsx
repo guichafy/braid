@@ -24,6 +24,7 @@ interface Props {
   runner: RunController;
   docId: string | null;
   selection: FigNode | null;
+  attached: boolean;
   visible: boolean;
   busyElsewhere: boolean;
   page: CodePage;
@@ -67,6 +68,7 @@ function CodeContent({
   runner,
   docId,
   selection,
+  attached,
   visible,
   busyElsewhere,
   page,
@@ -155,6 +157,7 @@ function CodeContent({
             devServer={devServer}
             runner={runner}
             node={selection}
+            attached={attached}
             docId={docId}
             images={images}
             onShared={onShared}

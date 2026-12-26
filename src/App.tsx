@@ -163,6 +163,7 @@ export default function App() {
   const [agentPrefillPrompt, setAgentPrefillPrompt] = useState<string | null>(null);
   const [agentPrefillOptions, setAgentPrefillOptions] = useState<AgentPrefillOptions | null>(null);
   const [codeAttached, setCodeAttached] = useState(true);
+  const [chatCollapsed, setChatCollapsed] = useState(false);
   const [canvasPrefill, setCanvasPrefill] = useState<{ text: string; options: AgentPrefillOptions } | null>(null);
   const [codeBrowserShared, setCodeBrowserShared] = useState(false);
   const [inspectRequestNonce, setInspectRequestNonce] = useState(0);
@@ -256,6 +257,9 @@ export default function App() {
   useLanding(entry, devServer, screens, moved, () => showView("developer", { codePage: "browser" }));
 
   const showCodeChat = activeTab === "code" && (codePage === "files" || codePage === "browser");
+  // Open already in the render that carries a prepared text: the panel focuses its message field
+  // before an effect here could show it.
+  const codeChatCollapsed = chatCollapsed && !agentPrefillPrompt;
   // Tokens belongs to Designer: its side panel is the Canvas chat, never the Code one.
   const showTokensChat = inTokens && tokensChatOpen;
   const [tokenFilter, setTokenFilter] = useState("");
@@ -281,6 +285,7 @@ export default function App() {
       // Componentes has no chat to answer a request for permission in.
       const page = nextCode ?? codePage;
       setCodePage(code.permissions.length && page === "components" ? "browser" : page);
+      if (code.permissions.length) setChatCollapsed(false);
     }
     setActiveTab(viewTabs[view]);
     setChosen(true);
@@ -311,8 +316,13 @@ export default function App() {
   useEffect(() => {
     if (code.permissions.length) {
       setCodePage((page) => (page === "components" ? "browser" : page));
+      setChatCollapsed(false);
     }
   }, [code.permissions.length]);
+  // A text prepared for the chat must not land out of sight.
+  useEffect(() => {
+    if (agentPrefillPrompt) setChatCollapsed(false);
+  }, [agentPrefillPrompt]);
 
   const refreshTokens = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -751,6 +761,7 @@ export default function App() {
     setCanvasPage("canvas");
     setCanvasSidebarTab("chat");
     setInspectorOpen({ canvas: true, prototype: true });
+    setChatCollapsed(false);
     setSelectedDocId(init.docId);
     setSelectedFrameId(init.frameId);
     setSelectedNodeId(init.nodeId);
@@ -1555,29 +1566,32 @@ export default function App() {
             onAttachShadcnLibrary={() => void handleAttachShadcnLibrary()}
             onDispatchOps={handleDispatchOps}
           />
-          <CodeSidebar visible={showCodeChat}>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <ScreenQueueBar controller={screenQueue} />
-            <AgentPanel
-              key={projectScope}
-              {...chat}
-              agent={code}
-              busyElsewhere={canvas.busy}
-              blocked={installing ? "Aguarde a instalação das dependências." : ""}
-              visible={showCodeChat}
-              prefill={agentPrefillPrompt}
-              prefillOptions={agentPrefillOptions}
-              onClearPrefill={() => {
-                setAgentPrefillPrompt(null);
-                setAgentPrefillOptions(null);
-              }}
-              onAttach={setCodeAttached}
-              onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
-              browserOpen={codeBrowserShared}
-              onMappings={openMappings}
-              onOpenTokens={() => openTokens()}
-            />
-            </div>
+          <CodeSidebar visible={showCodeChat} collapsed={codeChatCollapsed} onCollapsed={setChatCollapsed}>
+            {(collapseButton) => (
+              <>
+                <ScreenQueueBar controller={screenQueue} />
+                <AgentPanel
+                  key={projectScope}
+                  {...chat}
+                  agent={code}
+                  busyElsewhere={canvas.busy}
+                  blocked={installing ? "Aguarde a instalação das dependências." : ""}
+                  visible={showCodeChat && !codeChatCollapsed}
+                  headerStart={collapseButton}
+                  prefill={agentPrefillPrompt}
+                  prefillOptions={agentPrefillOptions}
+                  onClearPrefill={() => {
+                    setAgentPrefillPrompt(null);
+                    setAgentPrefillOptions(null);
+                  }}
+                  onAttach={setCodeAttached}
+                  onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
+                  browserOpen={codeBrowserShared}
+                  onMappings={openMappings}
+                  onOpenTokens={() => openTokens()}
+                />
+              </>
+            )}
           </CodeSidebar>
           {inCanvasEditor && workspace && (
             <CanvasViewport
@@ -1727,6 +1741,7 @@ export default function App() {
             runner={runner}
             docId={selectedDocId}
             selection={selectedNode}
+            attached={codeAttached}
             busyElsewhere={canvas.busy}
             visible={activeTab === "code"}
             page={codePage}
