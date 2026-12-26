@@ -26,7 +26,7 @@ import { CanvasViewport } from "./editor/CanvasViewport";
 import { embedImages, layersWithoutImage } from "./lib/figImages";
 import { fontsOfPages, isFontMissing, textBatches } from "./lib/fonts";
 import { listenToTypography, registerTypography, typographyRevision } from "./lib/textLayout";
-import { findFigmaNodeForPreview } from "./lib/figmaGeometry";
+import { findCodeConnectEntry, findFigmaNodeForPreview } from "./lib/figmaGeometry";
 import { readImageFile, type ImportImages } from "./editor/ImagePicker";
 import { CanvasToolbar } from "./editor/CanvasToolbar";
 import { useDesignChanges } from "./editor/DesignChanges";
@@ -289,6 +289,9 @@ export default function App() {
   // A link opened or saved earlier must not win over a layer chosen since then.
   useEffect(() => {
     setSelectedCodeConnectId(null);
+    // Nor a draft that Vínculos never showed, which would be read when it first opens. What the
+    // person typed is kept apart, in the unsaved link.
+    if (workspace && findCodeConnectEntry(selectedNode, workspace.codeConnect)) setDraftCodeConnect(null);
   }, [selectedDocId, selectedNodeId]);
 
   useEffect(() => {
