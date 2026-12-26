@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -8,6 +8,7 @@ const button = (container, name) => container.getByRole("button", { name, exact:
 const areas = (page) => page.getByRole("navigation", { name: "Áreas do projeto" });
 const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
 const prompt = (page) => page.getByRole("textbox", { name: "Pedido ao agente" });
+const bar = (page) => page.getByRole("banner");
 
 async function review(page, view) {
   const dir = process.env.FIGMIFY_STUDIO_SCREENSHOTS;
@@ -1162,4 +1163,81 @@ test("marks a baseline and prepares a focused Code update only on request", asyn
   await expect.poll(() => page.evaluate(() => window.prompts[0])).toMatchObject({
     mode: "code", taskKind: "design_diff", attachFrameDocId: "design", attachFrameNodeId: "1:1",
   });
+});
+
+// The mock reopens `window.projectDocuments` for whatever folder the dialog answers with.
+async function openFolder(page, path) {
+  await button(page, "Projetos").click();
+  await page.evaluate((value) => { window.dialogPath = value; }, path);
+  await button(page, "Abrir projeto").click();
+  await expect(page.getByTitle(`Trocar repositório de código · ${path}`)).toBeVisible();
+}
+
+const shop = "/projects/Loja";
+const current = (page, view) => expect(viewButton(page, view)).toHaveAttribute("aria-current", "page");
+
+// A folder that only has the library of the Design System, and an app to run.
+async function openApp(page, path) {
+  await page.evaluate((folder) => {
+    window.projectDocuments = { documents: [{
+      id: "ds", name: "Biblioteca.ds.fig", filePath: `${folder}/Biblioteca.ds.fig`, role: "design_system",
+      images: {}, components: [], variableCollections: [], variables: [], nodeCount: 0, pages: [],
+    }] };
+    window.devServerPlans = { [folder]: {
+      repoPath: folder, recommendedId: "root:dev", warnings: [],
+      targets: [{
+        id: "root:dev", name: "dev", framework: "vite", frameworkLabel: "Vite", packageManager: "npm",
+        scriptName: "dev", scriptCommand: "vite", displayCommand: "npm run dev", cwdRelative: "",
+        defaultPort: 5173, revision: "script-1", trusted: true, dependenciesInstalled: true, portBlocked: false,
+      }],
+    } };
+  }, path);
+  await openFolder(page, path);
+}
+
+test("reopens each project on its last view, and another project does not inherit it", async ({ page }) => {
+  await openDeveloper(page, "components");
+  await openFolder(page, "/projects/Blog");
+  await current(page, "designer");
+
+  // With a saved view the project opens on it, before the app of the folder is read.
+  const reading = await holdAnswer(page, "dev_server_state");
+  await openFolder(page, shop);
+  await reading.held();
+  await current(page, "developer");
+  await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
+  await reading.release();
+  await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
+
+  await openDesigner(page);
+  await openFolder(page, "/projects/Blog");
+  await openFolder(page, shop);
+  await current(page, "designer");
+});
+
+test("a folder with only a library and an app opens for the developer, and remembers the way back", async ({ page }) => {
+  await openApp(page, "/projects/Vitrine");
+  await current(page, "developer");
+  await expect(button(tools(page), "Navegador")).toHaveAttribute("aria-current", "page");
+
+  await openFolder(page, shop);
+  await openApp(page, "/projects/Vitrine");
+  await current(page, "developer");
+  await openDesigner(page);
+  await openFolder(page, shop);
+  await openApp(page, "/projects/Vitrine");
+  await current(page, "designer");
+});
+
+test("the app found later does not take the focus from a field being written in", async ({ page }) => {
+  const reading = await holdAnswer(page, "dev_server_state");
+  await openApp(page, "/projects/Vitrine");
+  await reading.held();
+  await prompt(page).fill("Crie um login");
+  await reading.release();
+  await expect(bar(page).getByRole("button", { name: "Rodar projeto" }).first()).toBeVisible();
+  await twoFrames(page);
+  await current(page, "designer");
+  await expect(prompt(page)).toBeFocused();
+  await expect(prompt(page)).toHaveValue("Crie um login");
 });

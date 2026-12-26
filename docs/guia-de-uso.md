@@ -6,7 +6,7 @@ Referência detalhada dos fluxos de projetos, templates, Canvas & IR, protótipo
 
 O aplicativo desktop começa em **Projetos**. Use **Abrir projeto** e escolha uma pasta existente ou clique em um projeto recente. O Figmify carrega os arquivos `.fig` da raiz da pasta, identifica bibliotecas pelo sufixo `.ds.fig` e lê os perfis, vínculos e componentes do repositório. Se a pasta estiver vazia, crie um documento no Canvas ou use **Abrir .fig**.
 
-Um repositório web sem arquivos `.fig` abre em **Code → Navegador**; os demais abrem no Canvas. Abrir um projeto não executa nem instala nada. Para ver o app, clique em [Rodar projeto](code-e-agente.md#rodar-projeto), na barra superior. Se a pasta não tiver um app que o Figmify consiga iniciar, o botão não aparece e o **Navegador** avisa.
+Um projeto reabre na área em que você o deixou neste computador: **Canvas & IR** ou **Code**. Na primeira vez, um repositório com um app web e sem telas em `.fig` (mesmo que tenha a biblioteca `.ds.fig`) abre em **Code → Navegador**; os demais abrem no Canvas, assim como os projetos que você acabou de criar. Abrir um projeto não executa nem instala nada. Para ver o app, clique em [Rodar projeto](code-e-agente.md#rodar-projeto), na barra superior. Se a pasta não tiver um app que o Figmify consiga iniciar, o botão não aparece e o **Navegador** avisa.
 
 Para **Criar projeto**, escolha uma das três opções, dê um nome ao projeto e indique onde criar a nova pasta.
 

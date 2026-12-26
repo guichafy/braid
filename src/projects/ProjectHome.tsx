@@ -11,6 +11,7 @@ import {
   creationStatus, pathName, recentProjects, saveRecents, screenSizes, suggestedName, templateOptions, templateProfiles, unsavedDocuments,
   type FigPreview, type PersonalTemplate, type ProfileOption, type ProjectRequest, type ProjectSource, type ProjectTemplate, type TemplatePreview,
 } from "../lib/projects";
+import type { ProjectStart } from "../App";
 import type { WorkspaceSnapshot } from "../types";
 import { FigmifyBrand } from "../shell/TopBar";
 import { ThemeSwitch } from "../shell/ThemeSwitch";
@@ -34,8 +35,7 @@ interface Props {
   workspace: WorkspaceSnapshot;
   currentPath: string | null;
   onResume: () => void;
-  /** `imported` is a new project with a design that came from a `.fig`. */
-  onStarted: (workspace: WorkspaceSnapshot, created: boolean, imported: boolean) => void;
+  onStarted: (workspace: WorkspaceSnapshot, start: ProjectStart) => void;
   onSettings: () => void;
   onManageProfiles: () => void;
 }
@@ -170,7 +170,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
     });
     if (next.targetRepoPath) saveRecents([next.targetRepoPath, ...recents]);
     const created = request.kind === "create";
-    onStarted(next, created, created && request.source.mode === "figma");
+    onStarted(next, { created, origin: created ? "design" : "open", imported: created && request.source.mode === "figma" });
   }
 
   function openProject(recent?: string) {

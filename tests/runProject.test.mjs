@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  installSummary, landsInCode, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
+  installSummary, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
   runCommands, runPhase, scriptCommands, visibleCommand, willInstall,
 } from "../src/agent/runProject.ts";
 
@@ -102,14 +102,6 @@ test("shortens long library names and keeps them as plain text", () => {
   const long = `@${"x".repeat(200)}/y`;
   const text = installSummary(target("outdated", { packages: [long, "<b>zod</b>"] }).install);
   assert.match(text, /^O projeto passou a usar 2 bibliotecas: @x{38}… e <b>zod<\/b>\.$/);
-});
-
-test("lands in Code only without designs and with something to run", () => {
-  const plan = { repoPath: "/p", recommendedId: "root:dev", warnings: [], targets: [target()] };
-  assert.equal(landsInCode(0, plan), true);
-  assert.equal(landsInCode(1, plan), false);
-  assert.equal(landsInCode(0, { ...plan, targets: [] }), false);
-  assert.equal(landsInCode(0, null), false);
 });
 
 test("installs only what is missing, out of date or asked for", () => {
