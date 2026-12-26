@@ -543,6 +543,7 @@ test("multi-provider permissions and launchOptions preserve custom args verbatim
   assert.match(permissionModesFor("codex").manual.description, /Designer/);
   assert.match(permissionModesFor("claude_code").manual.description, /Designer/);
   assert.match(permissionModesFor("custom").manual.description, /Designer/);
+  assert.match(permissionModesFor("claude_code").bypass.description, /em Desenvolvedor \(bypassPermissions\)/);
 
   const customCfg = {
     provider: "custom",

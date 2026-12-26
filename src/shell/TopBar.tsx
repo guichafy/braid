@@ -275,7 +275,10 @@ export function TopBar({
           title={targetRepoPath ? `Trocar repositório de código · ${targetRepoPath}` : "Selecionar repositório do projeto"}
         >
           <FolderGit2 size={15} aria-hidden="true" />
-          <span className="sr-only max-w-28 truncate min-[1350px]:not-sr-only">{repoLabel}</span>
+          {/* The cut is on an inner element: not-sr-only would undo it on the same one. */}
+          <span className="sr-only min-[1350px]:not-sr-only">
+            <span className="block max-w-16 truncate min-[1400px]:max-w-28">{repoLabel}</span>
+          </span>
         </button>
         <span className="h-5 w-px bg-line xl:mx-1" aria-hidden="true" />
         <button type="button" className={toolButton} onClick={onCommands} aria-label="Paleta de comandos" title="Paleta de comandos (⌘K / Ctrl+K)">

@@ -148,7 +148,10 @@ test("the top bar keeps the tools of each view and shows the shared ones in both
 });
 
 test("a pending permission and a running agent show on the view switch from both views", async ({ page }) => {
-  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
+  await page.evaluate(() => {
+    window.permissionRequests = [{ title: "Editar App.tsx?" }];
+    window.agentThinking = new Promise((resolve) => { window.finishTurn = resolve; });
+  });
   await openDeveloper(page);
   await prompt(page).fill("Ajuste o app");
   await prompt(page).press("Enter");
@@ -161,22 +164,33 @@ test("a pending permission and a running agent show on the view switch from both
   await openDeveloper(page);
   await button(page, "Permitir uma vez").click();
   await expect(viewButton(page, "developer")).not.toContainText("· Permissão");
+  for (const view of ["developer", "designer"]) {
+    await viewButton(page, view).click();
+    await expect(viewButton(page, "developer").getByTitle("Em execução")).toBeVisible();
+    await expect(viewButton(page, "designer").getByTitle("Em execução")).toHaveCount(0);
+  }
+  await page.evaluate(() => window.finishTurn());
+  await expect(viewButton(page, "developer").getByTitle("Em execução")).toHaveCount(0);
 });
 
 test("the top bar fits in one line in the longest state", async ({ page }) => {
-  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
+  const folder = "loja-virtual-de-calcados-e-acessorios-para-o-verao";
+  await page.evaluate((folder) => {
+    window.permissionRequests = [{ title: "Editar App.tsx?" }];
+    window.emitWorkspaceUpdate({ targetRepoPath: `/projects/${folder}` });
+  }, folder);
   await openDeveloper(page);
   await prompt(page).fill("Ajuste o app");
   await prompt(page).press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
-  await page.evaluate(() => window.emitDevServerUpdate({ status: "installing", plan: {
-    repoPath: "/projects/Loja", recommendedId: "root:dev", warnings: [],
+  await page.evaluate((folder) => window.emitDevServerUpdate({ repoPath: `/projects/${folder}`, status: "installing", plan: {
+    repoPath: `/projects/${folder}`, recommendedId: "root:dev", warnings: [],
     targets: [{
       id: "root:dev", name: "dev", framework: "vite", frameworkLabel: "Vite", packageManager: "npm",
       scriptName: "dev", scriptCommand: "vite", displayCommand: "npm run dev", cwdRelative: "",
       defaultPort: 5173, revision: "script-1", trusted: true, dependenciesInstalled: false, portBlocked: false,
     }],
-  } }));
+  } }), folder);
   await expect(button(bar(page), "Instalando dependências…")).toBeVisible();
   const widths = [page.viewportSize().width, 1100, 1280, 1350, 1400, 1440, 1536];
   for (const width of widths) {
@@ -216,6 +230,13 @@ test("the top bar fits in one line in the longest state", async ({ page }) => {
         return problems;
       });
       expect(layout, `${view} at ${width}px`).toEqual([]);
+      // Where the folder name is shown, it is cut with an ellipsis instead of wrapping or spilling over.
+      if (width >= 1350) {
+        const name = bar(page).getByText(folder, { exact: true });
+        await expect(name).toHaveCSS("text-overflow", "ellipsis");
+        await expect(name).toHaveCSS("white-space", "nowrap");
+        expect((await name.boundingBox()).width).toBeLessThan(150);
+      }
       expect((await button(bar(page), "shadcn/ui").boundingBox()).width).toBeGreaterThan(70);
     }
   }
