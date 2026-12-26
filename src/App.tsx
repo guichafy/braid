@@ -163,6 +163,11 @@ export default function App() {
   const [agentPrefillPrompt, setAgentPrefillPrompt] = useState<string | null>(null);
   const [agentPrefillOptions, setAgentPrefillOptions] = useState<AgentPrefillOptions | null>(null);
   const [codeScreenAttached, setCodeScreenAttached] = useState(false);
+  const [codeScreenTicked, setCodeScreenTicked] = useState(false);
+  const reportCodeScreen = useCallback((attached: boolean, ticked: boolean) => {
+    setCodeScreenAttached(attached);
+    setCodeScreenTicked(ticked);
+  }, []);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [canvasPrefill, setCanvasPrefill] = useState<{ text: string; options: AgentPrefillOptions } | null>(null);
   const [codeBrowserShared, setCodeBrowserShared] = useState(false);
@@ -1224,7 +1229,7 @@ export default function App() {
       const live = code.session.connected
         ? code.session.mcpLive
         : workspace?.acpConfig.attachMcpServer;
-      const measure = Boolean(live && codeScreenAttached && selectionSize(selectedNode));
+      const measure = Boolean(live && codeScreenTicked && selectionSize(selectedNode));
       setAgentPrefillOptions({ taskKind: "general" });
       setAgentPrefillPrompt(buildInspectPrompt({ measure, element }));
     }
@@ -1310,13 +1315,11 @@ export default function App() {
     componentKey: string | null
   ) => {
     const match = findFigmaNodeForPreview(workspace?.documents ?? [], componentKey, figmaName);
-    if (match) {
-      const source = workspace?.documents.find(d => d.name === match.docName && findRootFrameForNode(d, match.node.id));
-      if (source) {
-        setSelectedDocId(source.id);
-        setSelectedFrameId(findRootFrameForNode(source, match.node.id)!.id);
-        setSelectedNodeId(match.node.id);
-      }
+    const source = match && workspace?.documents.find(d => d.name === match.docName && findRootFrameForNode(d, match.node.id));
+    if (match && source) {
+      setSelectedDocId(source.id);
+      setSelectedFrameId(findRootFrameForNode(source, match.node.id)!.id);
+      setSelectedNodeId(match.node.id);
     }
     const suggestedComp =
       figmaName.split("/")[0].replace(/[^A-Za-z0-9]/g, "") || "NewComponent";
@@ -1326,7 +1329,8 @@ export default function App() {
       : "o Design System ativo";
     requestImplementation(
       `Confira no projeto se existe um componente para "${figmaName}"${componentKey ? ` (key: ${componentKey})` : ""} em ${stackDesc}. Use o export real se já existir. Caso contrário, crie <${suggestedComp} /> em React e TypeScript com os tokens do projeto. Sugira o vínculo no Code Connect com o caminho de importação e as propriedades verificadas.`,
-      true,
+      // Without the layer of the component, there is no frame to send.
+      Boolean(source),
     );
   };
 
@@ -1585,7 +1589,7 @@ export default function App() {
                     setAgentPrefillPrompt(null);
                     setAgentPrefillOptions(null);
                   }}
-                  onScreenAttached={setCodeScreenAttached}
+                  onScreenAttached={reportCodeScreen}
                   onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
                   browserOpen={codeBrowserShared}
                   onMappings={openMappings}

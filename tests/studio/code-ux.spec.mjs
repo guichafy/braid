@@ -829,3 +829,81 @@ test("asking to implement a library layer from Designer attaches it", async ({ p
   await expect(prompt(page)).toHaveValue(/Implemente “Botões”/);
   await expect(attachBox(page)).toBeChecked();
 });
+
+/** A request of the app that goes without the screen: configuring the tokens in the repository. */
+async function prepareTokensRequest(page) {
+  await openDesigner(page, "tokens");
+  // The panel of the agent stays open from one visit to the next.
+  const agent = page.getByRole("region", { name: "Chat de Designer" });
+  if (!await agent.isVisible()) await button(page, "Configurar com agente").click();
+  const option = button(agent, "Configurar tokens no repositório (em Desenvolvedor)");
+  if (!await option.isVisible()) await button(agent, "Sugestões de pedido").click();
+  await option.click();
+  await expect(prompt(page)).toHaveValue(/Configure os tokens do Figma/);
+  await expect(attachBox(page)).not.toBeChecked();
+}
+
+async function askAboutFile(page) {
+  await openDeveloper(page, "files");
+  await button(page, "src").click();
+  await button(page, "Card.tsx").click();
+  await button(page, "Pedir ao agente").click();
+  await expect(prompt(page)).toHaveValue(/Card\.tsx/);
+}
+
+const sendAndRead = async (page) => {
+  const before = await page.evaluate(() => window.prompts.length);
+  await prompt(page).press("Enter");
+  await expect.poll(() => page.evaluate(() => window.prompts.length)).toBe(before + 1);
+  await expect(chat(page).getByRole("button", { name: "Cancelar", exact: true })).toHaveCount(0);
+  return lastPrompt(page);
+};
+
+test("a detachment of the app does not outlive the text it came with", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await prepareTokensRequest(page);
+  await askAboutFile(page);
+  await expect(attachBox(page)).toBeChecked();
+  expect((await sendAndRead(page)).attachFrameNodeId).not.toBeNull();
+});
+
+test("the tick of the person is back once a detached request is sent or its draft discarded", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await prepareTokensRequest(page);
+  expect((await sendAndRead(page)).attachFrameNodeId).toBeNull();
+  await expect(attachBox(page)).toBeChecked();
+
+  await prepareTokensRequest(page);
+  await prompt(page).fill("");
+  await expect(attachBox(page)).toBeChecked();
+  await prompt(page).fill("Ajuste o título");
+  expect((await sendAndRead(page)).attachFrameNodeId).not.toBeNull();
+});
+
+test("a screen unticked by the person stays unticked through requests of the app", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await attachBox(page).uncheck();
+  await askAboutFile(page);
+  await expect(attachBox(page)).not.toBeChecked();
+  expect((await sendAndRead(page)).attachFrameNodeId).toBeNull();
+  await prepareTokensRequest(page);
+  await prompt(page).fill("");
+  await expect(attachBox(page)).not.toBeChecked();
+});
+
+test("ticking a detached request is a choice of the person", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await prepareTokensRequest(page);
+  await attachBox(page).check();
+  expect((await sendAndRead(page)).attachFrameNodeId).not.toBeNull();
+  await expect(attachBox(page)).toBeChecked();
+});
+
+test("asking for a component that no layer shows attaches no frame", async ({ page }) => {
+  await openLibraryProject(page);
+  await openDesigner(page, "links");
+  await button(page, "Criar no código").click();
+  await expect(prompt(page)).toHaveValue(/Confira no projeto se existe um componente/);
+  await expect(attachBox(page)).not.toBeChecked();
+});

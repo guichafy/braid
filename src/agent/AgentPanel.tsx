@@ -76,8 +76,8 @@ interface Props {
   onClosePanel?: () => void;
   headerStart?: ReactNode;
   onBrowse?: () => void;
-  /** Whether a screen of the Canvas goes with the next request. */
-  onScreenAttached?: (value: boolean) => void;
+  /** Whether a screen of the Canvas goes with the next request, and whether the person ticked it. */
+  onScreenAttached?: (attached: boolean, ticked: boolean) => void;
   busyElsewhere: boolean;
   // Why nothing can be sent now, for a reason that is not an agent. The rest of the panel works.
   blocked?: string;
@@ -398,10 +398,12 @@ export function AgentPanel({
   const mcp = session.connected ? session.mcpAttached : config.attachMcpServer;
   const design = mode === "design";
   const [draft, setDraft] = useState("");
+  // What the person ticked. A layer of the library is only attached by ticking that layer: a
+  // project without screens selects one by itself.
   const [attachScreens, setAttachScreens] = useState(true);
-  // A layer of the library is only attached by ticking that layer: a project without screens
-  // selects one by itself.
   const [libraryLayer, setLibraryLayer] = useState<string | null>(null);
+  // What a text prepared by the app asks for, until it is sent or its draft is discarded.
+  const [appAttach, setAppAttach] = useState<{ attach: boolean; layer: string | null } | null>(null);
   const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>("general");
   // Reading the repository for tokens does not edit the Canvas, so it needs no live MCP.
   const lacksMcp = (kind: AgentTaskKind) =>
@@ -421,8 +423,12 @@ export function AgentPanel({
   const libraryDoc = (id: string | null) => documents.some((doc) => doc.id === id && doc.role === "design_system");
   const library = !design && libraryDoc(docId);
   const layerKey = docId && node ? `${docId}/${node.id}` : null;
-  const attach = library ? libraryLayer !== null && libraryLayer === layerKey : attachScreens;
+  const ticked = library ? libraryLayer !== null && libraryLayer === layerKey : attachScreens;
+  // In the library it holds only for the layer it was asked about.
+  const attach = appAttach && (!appAttach.attach || !library || appAttach.layer === layerKey) ? appAttach.attach : ticked;
+  /** The choice of the person, which ends the one of the app. */
   function setAttach(value: boolean, doc = docId, layer = node?.id) {
+    setAppAttach(null);
     if (!design && libraryDoc(doc)) setLibraryLayer(value ? `${doc}/${layer}` : null);
     else setAttachScreens(value);
   }
@@ -485,7 +491,9 @@ export function AgentPanel({
     }
   }, [turns, tab, permissions, visible]);
 
-  function edit(text: string, taskKind: AgentTaskKind = "general", caret?: "end") {
+  function edit(text: string, taskKind: AgentTaskKind = "general", caret?: "end", attachment?: boolean) {
+    // Every new text replaces the draft, and with it what the previous one asked for.
+    setAppAttach(attachment === undefined ? null : { attach: attachment, layer: layerKey });
     // An update of the baseline needs a frame, which may not be selected anymore.
     if (taskKind === "design_diff" && !target) taskKind = "general";
     setTab("chat");
@@ -504,9 +512,8 @@ export function AgentPanel({
   }
   useEffect(() => {
     if (prefill) {
-      // Without a choice of its own, a text keeps what the person ticked.
-      if (prefillOptions?.attach !== undefined) setAttach(prefillOptions.attach);
-      edit(prefill, prefillOptions?.taskKind ?? "general");
+      // Without a choice of its own, a text follows what the person ticked.
+      edit(prefill, prefillOptions?.taskKind ?? "general", undefined, prefillOptions?.attach);
       onClearPrefill?.();
     }
   }, [prefill, prefillOptions, onClearPrefill]);
@@ -582,6 +589,7 @@ export function AgentPanel({
     setPendingTaskKind("general");
     void agent.send(draft.trim(), attach ? target : null, mock, reference, kind);
     setDraft("");
+    setAppAttach(null);
   }
 
   const tokenChoices = useMemo(() => {
@@ -625,8 +633,9 @@ export function AgentPanel({
 
   // The library is not a screen, even when one of its layers goes with the request.
   const screenAttached = attach && !!target && !libraryDoc(docId);
-  // Also the value of a new mount, which starts attached again.
-  useEffect(() => onScreenAttached?.(screenAttached), [screenAttached, onScreenAttached]);
+  const screenTicked = ticked && !!target && !libraryDoc(docId);
+  // Also the values of a new mount, which starts attached again.
+  useEffect(() => onScreenAttached?.(screenAttached, screenTicked), [screenAttached, screenTicked, onScreenAttached]);
   // Without a screen of the Canvas, Desenvolvedor starts from the app instead of the design.
   const fromApp = !design && !turns.length && !screenAttached;
   const choices = design
@@ -667,8 +676,7 @@ export function AgentPanel({
                   onCodeTask?.(text, { attach: attachOpt, taskKind });
                   return;
                 }
-                setAttach(attachOpt);
-                edit(text, taskKind);
+                edit(text, taskKind, undefined, attachOpt);
               }}
             >
               <Icon />
@@ -1199,7 +1207,10 @@ export function AgentPanel({
                 aria-label="Pedido ao agente"
                 ref={input}
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  if (!e.target.value) setAppAttach(null);
+                }}
                 placeholder={
                   tokensContext
                     ? "Descreva o ajuste de tokens no Canvas ou escolha uma sugestão…"
