@@ -136,8 +136,8 @@ export default function App() {
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [designStart, setDesignStart] = useState<{ path: string | null; plan: DesignPlan; mappings: TokenMappingEntry[] } | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>("canvas");
-  // Read by `showView`, which also runs after an `await` and must not see the project or view of then.
-  const shown = useRef<{ project: string | null; view: ProjectView }>({ project: null, view: "designer" });
+  // The open project, for what runs after an `await` and must not act on the project of then.
+  const shownProject = useRef<string | null>(null);
   const [canvasPage, setCanvasPage] = useState<CanvasPage>("canvas");
   const [canvasSidebarTab, setCanvasSidebarTab] = useState<CanvasSidebarTab>("chat");
   const [inspectorOpen, setInspectorOpen] = useState({ canvas: true, prototype: true });
@@ -282,9 +282,8 @@ export default function App() {
       setCodePage(code.permissions.length && (page === "connect" || page === "components") ? "files" : page);
     }
     setActiveTab(viewTabs[view]);
-    const { project, view: previous } = shown.current;
-    shown.current.view = view;
-    if (project && previous !== view) rememberView(project, view);
+    // Also a view that does not change: it may be the first choice made in it.
+    if (shownProject.current) rememberView(shownProject.current, view);
   }
 
   const openArea = (tab: StudioTab) => showView(tab === "canvas" ? "designer" : "developer");
@@ -330,7 +329,7 @@ export default function App() {
       const snap = await api.getWorkspaceState();
       setWorkspace(snap);
       setProjectPath(snap.targetRepoPath);
-      shown.current.project = snap.targetRepoPath;
+      shownProject.current = snap.targetRepoPath;
       const init = pickInitialSelection(snap.documents, lastScreen(snap.targetRepoPath));
       setSelectedDocId(init.docId);
       setSelectedFrameId(init.frameId);
@@ -726,7 +725,7 @@ export default function App() {
     const screens = snap.documents.filter((doc) => doc.role === "screen").length;
     // Without history, the app of the folder is still unknown: `useLanding` decides once it is read.
     const view = initialView({ saved, origin, screens, targets: 0 });
-    shown.current = { project: path, view };
+    shownProject.current = path;
     previousDocuments.current = [];
     setWorkspace(snap);
     setProjectPath(path);
@@ -1251,14 +1250,14 @@ export default function App() {
       return;
     }
     // Another project may be open by the time the source is found.
-    const { project } = shown.current;
+    const project = shownProject.current;
     try {
       const resolved = await api.resolveComponentSource(
         comp.name,
         comp.filePath,
         comp.importPath,
       );
-      if (shown.current.project !== project) return;
+      if (shownProject.current !== project) return;
       setRequestedCodeFile({
         path: resolved.displayPath,
         sourceKind: resolved.sourceKind,
@@ -1270,7 +1269,7 @@ export default function App() {
       });
       showView("developer", { codePage: "files" });
     } catch (err) {
-      if (shown.current.project !== project) return;
+      if (shownProject.current !== project) return;
       notify(`Não foi possível abrir o código de <${comp.name} />: ${String(err)}`);
     }
   };
