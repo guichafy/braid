@@ -1263,3 +1263,20 @@ test("a pending permission only redirects a page without the chat", async ({ pag
   await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
 });
+
+test("remembers a Designer page chosen before the app of a new folder is known", async ({ page }) => {
+  const canvasTools = page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
+  const reading = await holdAnswer(page, "dev_server_state");
+  await openApp(page, "/projects/Vitrine");
+  await reading.held();
+  // The view does not change: the project is still on the Designer view that it opened with.
+  await button(canvasTools, "Tokens").click();
+  await reading.release();
+  await current(page, "designer");
+
+  await openFolder(page, shop);
+  await openApp(page, "/projects/Vitrine");
+  await expect(bar(page).getByRole("button", { name: "Rodar projeto" }).first()).toBeVisible();
+  await twoFrames(page);
+  await current(page, "designer");
+});
