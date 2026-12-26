@@ -48,6 +48,7 @@ import { useProfileSwitch } from "./shell/SwitchProfile";
 import { ThemeSwitch } from "./shell/ThemeSwitch";
 import { FigmifyBrand, TopBar } from "./shell/TopBar";
 import { useLanding, type ProjectEntry } from "./shell/useLanding";
+import { initialView, rememberView, savedView, type ProjectOrigin, type ProjectView } from "./lib/views";
 import {
   api,
   isTauriRuntime,
@@ -118,12 +119,25 @@ interface ComponentState {
 const freshComponentState = (key: string): ComponentState =>
   ({ key, view: "figma", exploredId: null, section: null, templateName: "", parts: [], unsavedLink: null });
 
+export interface ProjectStart {
+  created: boolean;
+  origin: ProjectOrigin;
+  /** A new project with a design that came from a `.fig`. */
+  imported: boolean;
+  /** A request waiting in the Code chat, for the person to review and send. */
+  draft?: string;
+}
+
+const viewTabs: Record<ProjectView, StudioTab> = { designer: "canvas", developer: "code" };
+
 export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [showProjects, setShowProjects] = useState(true);
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [designStart, setDesignStart] = useState<{ path: string | null; plan: DesignPlan; mappings: TokenMappingEntry[] } | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>("canvas");
+  // Read by `showView`, which also runs after an `await` and must not see the project or view of then.
+  const shown = useRef<{ project: string | null; view: ProjectView }>({ project: null, view: "designer" });
   const [canvasPage, setCanvasPage] = useState<CanvasPage>("canvas");
   const [canvasSidebarTab, setCanvasSidebarTab] = useState<CanvasSidebarTab>("chat");
   const [inspectorOpen, setInspectorOpen] = useState({ canvas: true, prototype: true });
@@ -227,8 +241,7 @@ export default function App() {
   const devServer = useDevServer(projectPath, workspace?.targetRepoPath ?? null, activeTab === "code", lastCodeTurn, notify);
   const [entry, setEntry] = useState<ProjectEntry | null>(null);
   const runner = useRunProject(devServer, code, notify, (page) => {
-    openArea("code");
-    if (page) setCodePage(page);
+    showView("developer", { codePage: page });
   }, entry?.created ? entry : null);
   const installing = devServer.snapshot.status === "installing" || (devServer.pending && !!devServer.pendingInstall());
   const screenQueue = useScreenQueue(
@@ -238,10 +251,8 @@ export default function App() {
     code.session.connected ? code.session.isMock : workspace?.acpConfig.useMockAgent ?? false,
   );
   const moved = showProjects || activeTab !== "canvas" || canvasPage !== "canvas" || codePage !== "files";
-  useLanding(entry, devServer, workspace?.documents.length ?? 0, moved, () => {
-    openArea("code");
-    setCodePage("browser");
-  });
+  const screens = workspace?.documents.filter((doc) => doc.role === "screen").length ?? 0;
+  useLanding(entry, devServer, screens, moved, () => showView("developer", { codePage: "browser" }));
 
   const showCodeChat = activeTab === "code" && (codePage === "files" || codePage === "browser");
   // Tokens belongs to Canvas & IR: its side panel is the Canvas chat, never the Code one.
@@ -249,8 +260,7 @@ export default function App() {
   const [tokenFilter, setTokenFilter] = useState("");
   function openTokens(filter = "") {
     setTokenFilter(filter);
-    setCanvasPage("tokens");
-    setActiveTab("canvas");
+    showView("designer", { canvasPage: "tokens" });
   }
 
   /** Tokens has the Canvas chat of its own, so a request for permission stays there. */
@@ -263,12 +273,19 @@ export default function App() {
     setCanvasSidebarTab("chat");
   }
 
-  // A sub-tab passes its own page, which the state does not hold yet.
-  function openArea(tab: StudioTab, page: CanvasPage = canvasPage) {
-    if (tab === "canvas" && canvas.permissions.length) showCanvasPermission(page);
-    if (tab === "code" && code.permissions.length && (codePage === "connect" || codePage === "components")) setCodePage("files");
-    setActiveTab(tab);
+  function showView(view: ProjectView, { canvasPage: nextCanvas, codePage: nextCode }: { canvasPage?: CanvasPage; codePage?: CodePage } = {}) {
+    if (nextCanvas) setCanvasPage(nextCanvas);
+    if (nextCode) setCodePage(nextCode);
+    if (view === "designer" && canvas.permissions.length) showCanvasPermission(nextCanvas ?? canvasPage);
+    // A page asked for by name is shown as it is.
+    if (view === "developer" && !nextCode && code.permissions.length && (codePage === "connect" || codePage === "components")) setCodePage("files");
+    setActiveTab(viewTabs[view]);
+    const { project, view: previous } = shown.current;
+    shown.current.view = view;
+    if (project && previous !== view) rememberView(project, view);
   }
+
+  const openArea = (tab: StudioTab) => showView(tab === "canvas" ? "designer" : "developer");
 
   // A link opened or saved earlier must not win over a layer chosen since then.
   useEffect(() => {
@@ -452,7 +469,6 @@ export default function App() {
     const added = snap.documents[snap.documents.length - 1];
     const firstFrame = added?.pages.flatMap((p) => p.children)[0];
     if (added && firstFrame) {
-      setActiveTab((tab) => tab === "code" ? tab : "canvas");
       setSelectedDocId(added.id);
       setSelectedFrameId(firstFrame.id);
       setSelectedNodeId(firstFrame.id);
@@ -699,13 +715,20 @@ export default function App() {
     }
   };
 
-  const enterProject = (snap: WorkspaceSnapshot, isNew: boolean, imported = false) => {
-    const init = pickInitialSelection(snap.documents, isNew ? null : lastScreen(snap.targetRepoPath));
+  const enterProject = (snap: WorkspaceSnapshot, { created, origin, imported, draft }: ProjectStart) => {
+    const path = snap.targetRepoPath;
+    const init = pickInitialSelection(snap.documents, created ? null : lastScreen(path));
+    // What a new folder keeps is nothing: an older project may have been at the same path.
+    const saved = !created && path ? savedView(path) : null;
+    const screens = snap.documents.filter((doc) => doc.role === "screen").length;
+    // Without history, the app of the folder is still unknown: `useLanding` decides once it is read.
+    const view = initialView({ saved, origin, screens, targets: 0 });
+    shown.current = { project: path, view };
     previousDocuments.current = [];
     setWorkspace(snap);
-    setProjectPath(snap.targetRepoPath);
+    setProjectPath(path);
     setProjectRevision((revision) => revision + 1);
-    setEntry(snap.targetRepoPath ? { path: snap.targetRepoPath, created: isNew } : null);
+    setEntry(path ? { path, origin, created, decided: created || saved !== null } : null);
     setCodePage("files");
     setCanvasPage("canvas");
     setCanvasSidebarTab("chat");
@@ -718,15 +741,15 @@ export default function App() {
     setClipboardSourcePath(null);
     setDraftCodeConnect(null);
     setSelectedCodeConnectId(null);
-    setAgentPrefillPrompt(null);
-    setAgentPrefillOptions(null);
+    setAgentPrefillPrompt(draft ?? null);
+    setAgentPrefillOptions(draft ? { attach: false, taskKind: "general" } : null);
     setCanvasPrefill(null);
     setConnectHeld(false);
     setTokensChatOpen(false);
     setLastTokenEditedDocId(null);
     setTokensPendingCodeSync(false);
     setToast(null);
-    setActiveTab("canvas");
+    setActiveTab(viewTabs[view]);
     setShowProjects(false);
     setDesignStart(null);
     void refreshTokens();
@@ -1117,8 +1140,7 @@ export default function App() {
 
   const openMappings = () => {
     patchComponents(() => ({ view: "figma" }));
-    setCodePage("connect");
-    setActiveTab("code");
+    showView("developer", { codePage: "connect" });
   };
 
   const handleCreateMappingForNode = (node: FigNode) => {
@@ -1156,8 +1178,7 @@ export default function App() {
       attach: options?.attach ?? true,
       taskKind: options?.taskKind ?? "general",
     });
-    setCodePage(options?.page ?? (codeBrowserShared ? "browser" : "files"));
-    setActiveTab("code");
+    showView("developer", { codePage: options?.page ?? (codeBrowserShared ? "browser" : "files") });
   };
 
   const requestImplementation = (text: string) => {
@@ -1165,8 +1186,7 @@ export default function App() {
   };
 
   const handleInspectSite = (element?: InspectedElement | null) => {
-    setCodePage("browser");
-    setActiveTab("code");
+    showView("developer", { codePage: "browser" });
     if (codeBrowserShared) {
       const live = code.session.connected
         ? code.session.mcpLive
@@ -1178,8 +1198,7 @@ export default function App() {
   };
 
   const handleOpenBrowserOrInspect = () => {
-    setCodePage("browser");
-    setActiveTab("code");
+    showView("developer", { codePage: "browser" });
     if (codeBrowserShared) {
       setInspectRequestNonce((n) => n + 1);
     }
@@ -1225,8 +1244,7 @@ export default function App() {
         content: comp.sourcePreview,
         nonce: Date.now(),
       });
-      setCodePage("files");
-      setActiveTab("code");
+      showView("developer", { codePage: "files" });
       return;
     }
     try {
@@ -1244,8 +1262,7 @@ export default function App() {
             : resolved.content,
         nonce: Date.now(),
       });
-      setCodePage("files");
-      setActiveTab("code");
+      showView("developer", { codePage: "files" });
     } catch (err) {
       notify(`Não foi possível abrir o código de <${comp.name} />: ${String(err)}`);
     }
@@ -1323,13 +1340,12 @@ export default function App() {
   const canEdit = inProject && inCanvasEditor && Boolean(selectedDocId) && !agentBusy;
   const canvasView = (page: CanvasPage) => {
     if (page === "tokens") setTokenFilter("");
-    setCanvasPage(page);
-    openArea("canvas", page);
+    showView("designer", { canvasPage: page });
   };
   const codeView = (page: CodePage) => {
     setTokenFilter("");
     setCodePage(page);
-    openArea("code");
+    showView("developer");
   };
   const commands: CommandHandlers = {
     canvas: inProject && (() => canvasView("canvas")),
@@ -1726,9 +1742,8 @@ export default function App() {
               setSelectedDocId(docId);
               setSelectedFrameId(frameId);
               setSelectedNodeId(frameId);
-              setCanvasPage("canvas");
               setCanvasSidebarTab("layers");
-              setActiveTab("canvas");
+              showView("designer", { canvasPage: "canvas" });
               notify(truncated ? "Captura parcial. A página excedeu o limite de camadas ou profundidade." : "Tela capturada em um novo arquivo editável.");
             }}
             onInspectSite={handleInspectSite}
@@ -1915,8 +1930,7 @@ export default function App() {
             if (colors) void refreshTokens();
             if (implement) {
               screenQueue.start(applied.screens);
-              setCodePage("files");
-              setActiveTab("code");
+              showView("developer", { codePage: "files" });
             }
             const pages = applied.screens.length;
             notify(pages === 0 ? "O app agora usa as cores do design."
@@ -1934,7 +1948,7 @@ export default function App() {
           onInspect={(docId, id) => {
             if (!revealLayer(docId, id)) return notify("A camada não está mais disponível.");
             setSettingsOpen(false);
-            openArea("canvas");
+            showView("designer");
           }}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveAcpConfig}

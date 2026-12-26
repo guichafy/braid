@@ -335,6 +335,21 @@ async function enterWithInstances(page, instances, recommendedId = "root:dev") {
   await openDeveloper(page);
 }
 
+// A project left in Code reopens there and reads its server at once, so it must be in place before.
+async function reopenWithInstances(page, instances, plan = samplePlan()) {
+  await page.evaluate(({ plan, instances }) => {
+    window.devServerPlan = plan;
+    window.viteInstances = instances;
+  }, { plan, instances });
+  await button(page, "Abrir projeto").click();
+}
+
+const trustedSamplePlan = (recommendedId = "root:dev") => {
+  const plan = { ...samplePlan(), recommendedId };
+  plan.targets[0].trusted = true;
+  return plan;
+};
+
 test("restores the chosen Vite after reopening and keeps manual disconnect paused across reloads", async ({ page }) => {
   await enterWithInstances(page, [primaryVite, alternateVite]);
   const output = page.getByRole("region", { name: "Saída do servidor local" });
@@ -345,8 +360,7 @@ test("restores the chosen Vite after reopening and keeps manual disconnect pause
 
   const instances = [primaryVite, { ...alternateVite, id: "new-ticket", pid: 10003 }];
   await page.reload();
-  await button(page, "Abrir projeto").click();
-  await enterWithInstances(page, instances, "apps/web:dev");
+  await reopenWithInstances(page, instances, trustedSamplePlan("apps/web:dev"));
   await expect(connected).toBeVisible();
   await expect(output).toBeHidden();
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([
@@ -357,8 +371,7 @@ test("restores the chosen Vite after reopening and keeps manual disconnect pause
   await button(tools(page), "Desconectar do Vite").click();
   await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
   await page.reload();
-  await button(page, "Abrir projeto").click();
-  await enterWithInstances(page, instances);
+  await reopenWithInstances(page, instances, trustedSamplePlan());
   await expect(output.getByRole("radio", { name: /6210.*Última conexão/ })).toBeChecked();
   const reconnect = output.getByRole("checkbox", { name: "Reconectar automaticamente à porta 6210" });
   await expect(reconnect).not.toBeChecked();
@@ -411,13 +424,9 @@ test("does not reconnect a remembered Vite if the script needs approval again", 
   await button(page, "Conectar ao servidor").click();
   await expect(button(tools(page), "Vite · :5173 · externo")).toBeVisible();
   await page.reload();
-  await button(page, "Abrir projeto").click();
-  await page.evaluate(({ plan, instance }) => {
-    plan.targets[0].revision = "new-script";
-    window.devServerPlan = plan;
-    window.viteInstances = [instance];
-  }, { plan: samplePlan(), instance: primaryVite });
-  await openDeveloper(page);
+  const changed = samplePlan();
+  changed.targets[0].revision = "new-script";
+  await reopenWithInstances(page, [primaryVite], changed);
   await button(tools(page), "Iniciar Vite").click();
   const dialog = page.getByRole("dialog", { name: /Iniciar servidor de desenvolvimento/ });
   await expect(dialog).toBeVisible();
@@ -778,6 +787,8 @@ test("discovers the server once in Canvas and leaves polling and reconnection to
   await openDeveloper(page);
   await button(page, "Conectar ao servidor").click();
   await expect(button(tools(page), "Vite · :6210 · externo")).toBeVisible();
+  // Left on Canvas, so that it reopens there.
+  await openDesigner(page);
   await openProject(page, blog);
   await page.evaluate(() => { window.devServerRequests = []; });
 

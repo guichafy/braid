@@ -2,7 +2,7 @@
 // Tested directly with `node --experimental-strip-types` (no JSX, no enum).
 
 import type {
-  DevServerPlan, DevServerState, DevServerTarget, EnvironmentReport, InstallPlan, ToolStatus,
+  DevServerState, DevServerTarget, EnvironmentReport, InstallPlan, ToolStatus,
 } from "./devServer";
 
 // `MAX_LISTED_PACKAGES` in src-tauri/src/dev_server/dependencies.rs cuts the list here.
@@ -103,10 +103,6 @@ function shorten(name: string): string {
   return letters.length > PACKAGE_NAME_LENGTH
     ? `${letters.slice(0, PACKAGE_NAME_LENGTH - 1).join("")}…`
     : name;
-}
-
-export function landsInCode(documents: number, plan: DevServerPlan | null): boolean {
-  return documents === 0 && !!plan?.targets.length;
 }
 
 // The kinds of `AppError` in src-tauri/src/error.rs that commands about the project answer with.
