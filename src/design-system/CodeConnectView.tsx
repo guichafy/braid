@@ -389,7 +389,10 @@ export function CodeConnectView({
       onClearDraft();
       setActiveCatalogKey("new");
     }
-    setEditing((prev) => bindComponent(linkTarget ? prev : EMPTY_ENTRY, component));
+    const bound = bindComponent(linkTarget ? editing : EMPTY_ENTRY, component);
+    setEditing(bound);
+    // A pending permission can take this view off the screen before its effects run.
+    onUnsavedEntry(bound);
     onView("figma");
   };
 
@@ -539,17 +542,6 @@ export function CodeConnectView({
     if (!canCompare || !live.canMeasure) setCompareMode("split");
   }, [canCompare, live.canMeasure]);
 
-  const viewSwitch = (
-    <div role="group" aria-label="Visão do Code Connect" className="mt-2.5 flex rounded-lg bg-workspace p-1 text-[11px]">
-      {([["figma", "Vínculos Figma"], ["react", "Componentes React"]] as const).map(([id, label]) => (
-        <button key={id} type="button" aria-pressed={view === id} onClick={() => onView(id)}
-          className="flex-1 rounded-md py-1 text-center font-medium text-muted aria-pressed:bg-selected aria-pressed:text-accent">
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
     {/* The comparison stays mounted so that the app keeps its route and theme. */}
@@ -579,8 +571,6 @@ export function CodeConnectView({
               <span>Novo</span>
             </button>
           </div>
-
-          {viewSwitch}
 
           {colorActions.active && registry.entries.length > 0 && (
             <LinkedStylesReport entries={registry.entries} documents={documents} catalog={componentCatalog.localComponents}
@@ -1272,10 +1262,7 @@ export function CodeConnectView({
         onUseInAgent={onUseInAgent}
         onOpenComponentCode={onOpenComponentCode}
         onSelectRepo={onSelectRepo}
-        sidebarHeader={<>
-          <h1 className="text-xs font-semibold text-body">Code Connect</h1>
-          {viewSwitch}
-        </>}
+        sidebarHeader={<h1 className="text-xs font-semibold text-body">Componentes React</h1>}
       />
     )}
     </div>

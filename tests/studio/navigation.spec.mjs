@@ -505,7 +505,7 @@ test("closing the browser cancels preview recovery and resets the retry budget",
   expect(await actions()).toEqual(Array(6).fill("frame"));
 });
 
-test("browses repository files and opens Code Connect inside Code", async ({ page }) => {
+test("browses repository files and opens Vínculos in Canvas & IR", async ({ page }) => {
   await openDeveloper(page);
   const files = button(tools(page), "Arquivos");
   await expect(files).toHaveAttribute("aria-current", "page");
@@ -521,7 +521,7 @@ test("browses repository files and opens Code Connect inside Code", async ({ pag
   await review(page, "files");
 
   await openDesigner(page, "links");
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("searchbox", { name: /Buscar componentes/ })).toBeVisible();
   await review(page, "connect");
   await openDeveloper(page, "files");
@@ -1257,10 +1257,10 @@ test("a pending permission only redirects a page without the chat", async ({ pag
     await search.fill(command);
     await search.press("Enter");
   };
-  await ask("navegador");
-  await expect(button(tools(page), "Navegador")).toHaveAttribute("aria-current", "page");
-  await ask("componentes");
+  await ask("arquivos");
   await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
+  await ask("componentes");
+  await expect(button(tools(page), "Navegador")).toHaveAttribute("aria-current", "page");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
 });
 

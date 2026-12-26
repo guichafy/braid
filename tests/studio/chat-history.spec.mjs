@@ -330,10 +330,10 @@ test("answers a Canvas permission inside Tokens without leaving the sub-tab", as
   await button(page, "Ocultar agente").click();
   await expect(button(page, "Permitir uma vez")).toBeHidden();
   // The same request shows in the Canvas sub-tab, and coming back stays in Tokens.
-  // Only the sub-tabs are pressed: pressing the area again would reopen the hidden agent by itself.
+  // Canvas is pressed by its sub-tab alone: pressing the area while on Tokens would reopen the hidden agent.
   await button(canvasTools, "Canvas").click();
   await expect(button(page, "Permitir uma vez")).toBeVisible();
-  await button(canvasTools, "Tokens").click();
+  await openDesigner(page, "tokens");
   await expect(button(canvasTools, "Tokens")).toHaveAttribute("aria-current", "page");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
   await button(page, "Ocultar agente").click();

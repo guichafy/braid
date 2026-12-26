@@ -701,12 +701,12 @@ for (const back of [false, true]) {
     const read = await holdReading(page);
     await openFrom(page, blog);
     await openDesigner(page, "links");
-    if (back) await viewButton(page, "designer").click();
+    if (back) await openDesigner(page, "canvas");
     await read();
     await expect(run(page)).toBeVisible();
     await twoFrames(page);
     if (back) await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
-    else await expect(codeTool(page, "Code Connect")).toHaveAttribute("aria-current", "page");
+    else await expect(canvasTools(page).getByRole("button", { name: "Vínculos" })).toHaveAttribute("aria-current", "page");
   });
 }
 

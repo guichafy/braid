@@ -3,6 +3,20 @@ import { ComponentTemplates, type Part } from "./ComponentTemplates";
 import { groupWorkbenchComponents } from "../lib/componentWorkbench";
 import type { ComponentCatalog, DesignSystemProfile } from "../types";
 
+/** The React components of the project, which `CodeWorkspace` shows below the header. */
+export const projectSection = "No projeto";
+
+/** Without a choice, or when the chosen section stops being offered, the first one is shown. */
+export function catalogSections(chosen: string | null, offered: { registries: boolean; toolkit: boolean }) {
+  const sections = [
+    projectSection,
+    ...(offered.registries ? ["Registries"] : []),
+    "Composições",
+    ...(offered.toolkit ? ["Skills e MCPs"] : []),
+  ];
+  return { sections, view: chosen && sections.includes(chosen) ? chosen : sections[0] };
+}
+
 interface ComponentCatalogViewProps {
   onUseInAgent: (text: string) => void;
   activeDesignSystem: DesignSystemProfile | null;
@@ -14,7 +28,6 @@ interface ComponentCatalogViewProps {
   onTemplateName: (name: string) => void;
   parts: Part[];
   onParts: (parts: Part[]) => void;
-  /** The components themselves are browsed in Code Connect. */
   onBrowseComponents: () => void;
   registries?: React.ReactNode;
   toolkit?: React.ReactNode;
@@ -35,16 +48,15 @@ export function ComponentCatalogView({
   registries,
   toolkit,
 }: ComponentCatalogViewProps) {
-  const sections = [...(registries ? ["Registries"] : []), "Templates", ...(toolkit ? ["Skills e MCPs"] : [])];
-  // Without a choice, or when the chosen section stops being offered, show the first one.
-  const view = section && sections.includes(section) ? section : sections[0];
+  const { sections, view } = catalogSections(section, { registries: !!registries, toolkit: !!toolkit });
   const components = useMemo(() => {
     const grouped = groupWorkbenchComponents(catalog.localComponents, activeDesignSystem);
     return [...grouped.designSystem, ...grouped.project];
   }, [catalog.localComponents, activeDesignSystem]);
 
   return (
-    <section aria-label="Componentes" className="flex flex-1 flex-col overflow-hidden">
+    <section aria-label="Componentes"
+      className={view === projectSection ? "flex shrink-0 flex-col" : "flex flex-1 flex-col overflow-hidden"}>
       <div className="flex flex-wrap items-center gap-3 border-b border-line bg-panel px-5 py-3">
         <h1 className="text-sm font-semibold text-ink">Catálogo</h1>
         <div role="group" aria-label="Seções de Componentes" className="flex rounded-lg bg-workspace p-1 text-xs">
@@ -58,7 +70,7 @@ export function ComponentCatalogView({
       </div>
 
       {view === "Registries" && registries}
-      {view === "Templates" && (
+      {view === "Composições" && (
         <div className="flex min-h-0 flex-1">
           <ComponentTemplates storageKey={storageKey} components={components} profile={activeDesignSystem}
             name={templateName} setName={onTemplateName} parts={parts} setParts={onParts}

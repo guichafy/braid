@@ -186,12 +186,12 @@ test("allows stop/restart while Code agent is busy and integrates with Fast Refr
   await expect(output).toBeHidden();
 });
 
-test("confirms a verified Vite conflict in Code Connect and retries only the approved attempt", async ({ page }) => {
+test("confirms a verified Vite conflict in Componentes and retries only the approved attempt", async ({ page }) => {
   await page.evaluate((plan) => {
     plan.targets[0].trusted = true;
     window.devServerPlan = plan;
   }, samplePlan());
-  await openDesigner(page, "links");
+  await openDeveloper(page, "components");
   await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
   const conflict = {
     status: "error", activeTargetId: "root:dev", url: null, port: null,
@@ -237,7 +237,7 @@ test("offers a verified external Vite, detaches without stopping it and confirms
     window.devServerPlan = plan;
     window.viteInstances = [{ id: "vite-existing", port: 5174, pid: 57044, url: "http://127.0.0.1:5174/" }];
   }, samplePlan());
-  await openDesigner(page, "links");
+  await openDeveloper(page, "components");
   const start = button(tools(page), "Iniciar Vite");
   const output = page.getByRole("region", { name: "Saída do servidor local" });
   await expect(output).toContainText("127.0.0.1:5174");
