@@ -7,6 +7,9 @@ import {
   pagePoint,
   queueAction,
   sameOrigin,
+  currentRoute,
+  routeUrl,
+  screenName,
 } from "../src/agent/browser.ts";
 import {
   connectedVite,
@@ -721,4 +724,31 @@ test("elapsed time is short and a turn without an answer reaches the recap of th
   assert.equal(formatElapsed(620_000), "10 min 20 s");
   const turn = { ...base, response: "", result: { stopReason: "empty_response" } };
   assert.match(buildHistoryContext([turn]), /sem escrever uma resposta/);
+});
+
+test("a screen of the app is a hash address of its server", () => {
+  const app = "http://localhost:5173/";
+  const routes = [
+    { path: "/sign-in", name: "Sign In", file: "src/pages/SignIn.tsx" },
+    { path: "/configurações", name: "Configurações", file: null },
+  ];
+  assert.equal(routeUrl(app, "/sign-in"), "http://localhost:5173/#/sign-in");
+  assert.equal(routeUrl("http://localhost:5173/loja/", "/sign-in"), "http://localhost:5173/loja/#/sign-in");
+  assert.equal(routeUrl("http://localhost:5173/#/old", "/"), "http://localhost:5173/#/");
+
+  assert.equal(currentRoute("http://localhost:5173/#/sign-in", routes, app), routes[0]);
+  // Chrome answers with the address encoded.
+  assert.equal(currentRoute("http://localhost:5173/#/configura%C3%A7%C3%B5es", routes, app), routes[1]);
+  assert.equal(currentRoute("http://localhost:5173/#/", routes, app), null);
+  assert.equal(currentRoute("http://localhost:3000/#/sign-in", routes, app), null);
+  assert.equal(currentRoute("", routes, app), null);
+
+  assert.equal(screenName("http://localhost:5173/#/sign-in", routes, app), "Sign In");
+  assert.equal(screenName("http://localhost:5173/", routes, app), "Página inicial");
+  assert.equal(screenName("http://localhost:5173/#/", routes, app), "Página inicial");
+  // An anchor stays in the page that is open.
+  assert.equal(screenName("http://localhost:5173/#precos", routes, app), "Página inicial");
+  assert.equal(screenName("http://localhost:5173/#/pedidos/7", routes, app), "/pedidos/7");
+  assert.equal(screenName("http://localhost:5173/admin", routes, app), "/admin");
+  assert.equal(screenName("http://localhost:3000/", routes, app), null);
 });

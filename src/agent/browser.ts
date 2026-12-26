@@ -1,3 +1,5 @@
+import type { AppRoute } from "../types";
+
 export interface BrowserDiagnostic {
   id: number;
   kind: string;
@@ -256,5 +258,38 @@ export function sameOrigin(page: string, url: string): boolean {
     return new URL(page).origin === new URL(url).origin;
   } catch {
     return false;
+  }
+}
+
+/** The address of a page of the app, whose pages come after `#`. */
+export function routeUrl(appUrl: string, path: string): string {
+  const url = new URL(appUrl);
+  url.hash = path;
+  return url.href;
+}
+
+/** The route on screen, or `null` for the home page, an unlisted page or another server. */
+export function currentRoute(pageUrl: string, routes: AppRoute[], appUrl: string): AppRoute | null {
+  if (!sameOrigin(pageUrl, appUrl)) return null;
+  const { hash } = new URL(pageUrl);
+  // Compared once both went through the same encoding.
+  return routes.find((route) => route.path !== "/" && new URL(routeUrl(appUrl, route.path)).hash === hash) ?? null;
+}
+
+/** What to call the page on screen, or `null` when it is not of the app. */
+export function screenName(pageUrl: string, routes: AppRoute[], appUrl: string): string | null {
+  if (!sameOrigin(pageUrl, appUrl)) return null;
+  const route = currentRoute(pageUrl, routes, appUrl);
+  if (route) return route.name;
+  const { hash, pathname } = new URL(pageUrl);
+  if (hash.startsWith("#/") && hash !== "#/") return readable(hash.slice(1));
+  return hash !== "#/" && pathname !== new URL(appUrl).pathname ? readable(pathname) : "Página inicial";
+}
+
+function readable(path: string): string {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
   }
 }

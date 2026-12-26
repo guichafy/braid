@@ -10,6 +10,7 @@ import { applyUpdate, type Received, type WorkspaceUpdate } from "./workspaceSyn
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
+  AppRoute,
   AcpConfigOptionUpdate,
   AcpConfigUpdate,
   AcpHarnessConfig,
@@ -387,6 +388,7 @@ export const api = {
   stopDevServer: () => invoke<DevServerSnapshot>("stop_dev_server"),
   restartDevServer: () => invoke<DevServerSnapshot>("restart_dev_server"),
   clearDevServerLogs: () => invoke<DevServerSnapshot>("clear_dev_server_logs"),
+  listAppRoutes: () => invoke<AppRoute[] | null>("list_app_routes"),
   listRepositoryDirectory: (relativePath: string) =>
     invoke<RepositoryDirectory>("list_repository_directory", { relativePath }),
   readRepositoryFile: (relativePath: string) =>

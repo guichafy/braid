@@ -2128,6 +2128,7 @@ pub fn run() {
             dev_server::clear_dev_server_logs,
             workspace::repository_files::list_repository_directory,
             workspace::repository_files::read_repository_file,
+            workspace::routes::list_app_routes,
             workspace::repository_files::resolve_component_source,
             upsert_code_connect,
             delete_code_connect,

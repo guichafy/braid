@@ -10,6 +10,7 @@ pub(crate) mod library;
 mod origin;
 pub(crate) mod project;
 pub(crate) mod repository_files;
+pub(crate) mod routes;
 pub(crate) mod sync;
 #[cfg(all(test, feature = "integration-inputs"))]
 mod template_audit;
