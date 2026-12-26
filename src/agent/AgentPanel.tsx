@@ -504,9 +504,8 @@ export function AgentPanel({
   }
   useEffect(() => {
     if (prefill) {
-      // Without a choice of its own, a text keeps the library out.
+      // Without a choice of its own, a text keeps what the person ticked.
       if (prefillOptions?.attach !== undefined) setAttach(prefillOptions.attach);
-      else setAttachScreens(true);
       edit(prefill, prefillOptions?.taskKind ?? "general");
       onClearPrefill?.();
     }
@@ -548,7 +547,7 @@ export function AgentPanel({
 
   function referenceFor(kind: AgentTaskKind) {
     const visual = kind === "general" || kind === "design_diff" || kind === "multi_pass";
-    if (design || !visual || !browserOpen || !docId || !node || !selectionSize(node)) return undefined;
+    if (design || !visual || !browserOpen || !docId || library || !node || !selectionSize(node)) return undefined;
     return makeReference(docId, node, docImages);
   }
 
@@ -634,7 +633,7 @@ export function AgentPanel({
     ? node
       ? designSuggestions
       : [designSuggestions[0]]
-    : node
+    : node && !library
       ? suggestions
       : ([
           [
@@ -690,7 +689,7 @@ export function AgentPanel({
               <ArrowUpRight />
             </button>
           ))}
-      {!tokensContext && !fromApp && (
+      {!tokensContext && !fromApp && !library && (
         <button onClick={() => {
           setAttachScreens(true);
           edit(draft.trim() || (design ? "Crie uma tela com Auto Layout e componentes do Design System para " : "Implemente a seleção em blocos reutilizáveis e confira o resultado visual."), "multi_pass");
