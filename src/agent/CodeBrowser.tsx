@@ -736,7 +736,11 @@ export function CodeBrowser({
             disabled={pending || openBlocked}
             buttonRef={picker}
             onOpen={readRoutes}
-            onRoute={(path) => void open(routeUrl(appUrl!, path))}
+            onRoute={(path) => {
+              // Opening the page disables the button that has the focus.
+              pendingFocus.current = "bar";
+              void open(routeUrl(appUrl!, path));
+            }}
             onType={() => {
               setTyping(true);
               pendingFocus.current = "field";

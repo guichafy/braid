@@ -39,8 +39,9 @@ export function ScreenPicker({
   }, []);
 
   useEffect(() => {
-    if (!active) setOpen(false);
-  }, [active]);
+    // While disabled, a screen chosen from the menu could replace the Chrome of a running agent.
+    if (!active || disabled) setOpen(false);
+  }, [active, disabled]);
 
   // WKWebView does not focus a button that is clicked, so the focus is always placed by hand.
   // A list read again while the menu is open may remove the item that had it.
