@@ -84,55 +84,55 @@ const PERMISSION_MODES: Record<AgentProvider, Record<AgentPermissionMode, Permis
   claude_code: {
     manual: {
       label: "Manual",
-      description: "Você confirma as gravações de arquivos via ACP e responde aos pedidos de permissão do Claude Code. Em Canvas & IR, a edição no repositório fica bloqueada.",
+      description: "Você confirma as gravações de arquivos via ACP e responde aos pedidos de permissão do Claude Code. Em Designer, a edição no repositório fica bloqueada.",
     },
     edit: {
       label: "Edit",
-      description: "O Claude Code pode editar arquivos do projeto sem perguntar (acceptEdits). Em Canvas & IR, a edição no repositório fica bloqueada.",
+      description: "O Claude Code pode editar arquivos do projeto sem perguntar (acceptEdits). Em Designer, a edição no repositório fica bloqueada.",
     },
     smart: {
       label: "Smart",
-      description: "O Claude Code usa aprovação automática (auto, se disponível na sessão). Em Canvas & IR, a edição no repositório fica bloqueada.",
+      description: "O Claude Code usa aprovação automática (auto, se disponível na sessão). Em Designer, a edição no repositório fica bloqueada.",
     },
     bypass: {
       label: "Bypass",
-      description: "O Claude Code pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Code (bypassPermissions). Em Canvas & IR, a edição no repositório continua bloqueada.",
+      description: "O Claude Code pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Code (bypassPermissions). Em Designer, a edição no repositório continua bloqueada.",
     },
   },
   codex: {
     manual: {
       label: "Manual",
-      description: "O Codex usa workspace-write com confirmação extra do Figmify para gravações via ACP. Em Canvas & IR, opera em read-only sem escrever no repositório.",
+      description: "O Codex usa workspace-write com confirmação extra do Figmify para gravações via ACP. Em Designer, opera em read-only sem escrever no repositório.",
     },
     edit: {
       label: "Edit",
-      description: "O Codex edita arquivos do projeto em workspace-write sem interceptação extra via ACP. Em Canvas & IR, opera em read-only sem escrever no repositório.",
+      description: "O Codex edita arquivos do projeto em workspace-write sem interceptação extra via ACP. Em Designer, opera em read-only sem escrever no repositório.",
     },
     smart: {
       label: "Smart",
-      description: "O Codex usa revisão automática (agent). Em Canvas & IR, opera em read-only sem escrever no repositório.",
+      description: "O Codex usa revisão automática (agent). Em Designer, opera em read-only sem escrever no repositório.",
     },
     bypass: {
       label: "Bypass",
-      description: "O Codex opera com acesso total em Code (agent-full-access) sem pedir confirmação. Em Canvas & IR, opera em read-only sem escrever no repositório.",
+      description: "O Codex opera com acesso total em Desenvolvedor (agent-full-access) sem pedir confirmação. Em Designer, opera em read-only sem escrever no repositório.",
     },
   },
   custom: {
     manual: {
       label: "Manual",
-      description: "Você confirma as gravações de arquivos via ACP e responde aos pedidos de permissão do agente. Em Canvas & IR, a edição no repositório fica bloqueada.",
+      description: "Você confirma as gravações de arquivos via ACP e responde aos pedidos de permissão do agente. Em Designer, a edição no repositório fica bloqueada.",
     },
     edit: {
       label: "Edit",
-      description: "O agente pode editar arquivos do projeto sem perguntar. Em Canvas & IR, a edição no repositório fica bloqueada.",
+      description: "O agente pode editar arquivos do projeto sem perguntar. Em Designer, a edição no repositório fica bloqueada.",
     },
     smart: {
       label: "Smart",
-      description: "O agente libera edições no projeto e pede confirmação para ações fora do escopo seguro. Em Canvas & IR, a edição no repositório fica bloqueada.",
+      description: "O agente libera edições no projeto e pede confirmação para ações fora do escopo seguro. Em Designer, a edição no repositório fica bloqueada.",
     },
     bypass: {
       label: "Bypass",
-      description: "O agente pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Code. Em Canvas & IR, a edição no repositório continua bloqueada.",
+      description: "O agente pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Desenvolvedor. Em Designer, a edição no repositório continua bloqueada.",
     },
   },
 };

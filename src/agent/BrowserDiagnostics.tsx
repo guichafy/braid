@@ -29,7 +29,7 @@ export function BrowserDiagnostics({ entries, send, sendToAgent, busy }: {
             {lines.map((line, index) => <li className="py-1" key={index}>{line}</li>)}
             {!lines.length && <li>Nenhum erro registrado.</li>}
           </ol>
-          <p>Envie ao chat de Code até 12 erros recentes, sem mensagens, endereços ou seleção do Canvas.</p>
+          <p>Envie ao chat de Desenvolvedor até 12 erros recentes, sem mensagens, endereços ou seleção do Canvas.</p>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={include} onChange={(e) => {
               setInclude(e.target.checked);

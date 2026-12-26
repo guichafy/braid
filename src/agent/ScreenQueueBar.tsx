@@ -26,7 +26,7 @@ export function ScreenQueueBar({ controller }: { controller: ScreenQueueControll
       </div>
       <progress aria-labelledby={label} className="screen-queue-progress" max={screens.length} value={done} />
       {status === "stopped" && problem && <p role="alert" className="mt-1.5 wrap-anywhere text-danger">{problem}</p>}
-      {status === "finished" && <p className="mt-1.5 text-muted">Confira cada página no Navegador antes de publicar.</p>}
+      {status === "finished" && <p className="mt-1.5 text-muted">Confira cada página no App antes de publicar.</p>}
     </section>
   );
 }

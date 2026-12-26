@@ -2,7 +2,8 @@ import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, op
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
-const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
+const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
+const server = (page) => page.getByRole("group", { name: "Servidor local" });
 
 const samplePlan = () => ({
   repoPath: "/projects/Loja",
@@ -58,25 +59,25 @@ test.afterEach(async ({ page }) => {
 
 test("hides the dev server control when no local server is detected", async ({ page }) => {
   await openDeveloper(page);
-  await expect(tools(page).getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
+  await expect(server(page).getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
 });
 
 test("requires first-time confirmation, autofills Browser without disrupting ACP, and remembers trust", async ({ page }) => {
   await page.evaluate((plan) => { window.devServerPlan = plan; }, samplePlan());
   await openDeveloper(page);
 
-  const startBtn = button(tools(page), "Iniciar Vite");
+  const startBtn = button(server(page), "Iniciar Vite");
   await expect(startBtn).toBeVisible();
   await expect(startBtn).toBeInViewport({ ratio: 1 });
 
   // Switch target via split dropdown menu and back to Vite.
-  await button(tools(page), "Escolher servidor local").click();
+  await button(server(page), "Escolher servidor local").click();
   const menu = page.getByRole("menu", { name: "Servidores locais detectados" });
   await expect(menu).toContainText("apps/web · dev");
   await menu.getByRole("menuitemradio", { name: /apps\/web · dev/ }).click();
-  await expect(button(tools(page), "Iniciar Next.js")).toBeVisible();
+  await expect(button(server(page), "Iniciar Next.js")).toBeVisible();
 
-  await button(tools(page), "Escolher servidor local").click();
+  await button(server(page), "Escolher servidor local").click();
   await page.getByRole("menu", { name: "Servidores locais detectados" })
     .getByRole("menuitemradio", { name: /\bdev\b.*Vite/ }).click();
   await expect(startBtn).toBeVisible();
@@ -91,30 +92,29 @@ test("requires first-time confirmation, autofills Browser without disrupting ACP
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([]);
 
-  // Confirm starts the server and fills the URL in Navegador without auto-opening Chrome.
+  // Confirm starts the server and fills the URL in App without auto-opening Chrome.
   await startBtn.click();
   await button(dialog, "Confiar e iniciar").click();
   await expect(dialog).toBeHidden();
-  await expect(button(tools(page), "Vite · :5173")).toBeVisible();
+  await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.browserRequests)).toEqual([]);
 
-  // Clicking the live pill switches to Navegador with URL pre-filled and explicit CTA.
-  await button(tools(page), "Vite · :5173").click();
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  // The App page is already on screen, with the URL filled in and an explicit call to open it.
+  const browser = page.getByRole("region", { name: "App local" });
   await expect(browser.getByLabel("URL do servidor local")).toHaveValue("http://localhost:5173/");
-  await expect(button(browser, "Abrir no Navegador")).toBeVisible();
-  await button(browser, "Abrir no Navegador").click();
+  await expect(button(browser, "Abrir no App")).toBeVisible();
+  await button(browser, "Abrir no App").click();
   await expect(browser.getByRole("img")).toBeVisible();
   expect(await page.evaluate(() => window.browserRequests)).toHaveLength(1);
 
   // Stop keeps the Chrome browser open and next start skips the confirmation dialog.
-  await button(tools(page), "Parar servidor local").click();
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await button(server(page), "Parar servidor local").click();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await expect(browser.getByRole("img")).toBeVisible();
 
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(button(tools(page), "Vite · :5173")).toBeVisible();
+  await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
   const requests = await page.evaluate(() => window.devServerRequests);
   expect(requests.map((r) => [r.command, r.trust])).toEqual([
     ["start_dev_server", true],
@@ -139,8 +139,8 @@ test("allows stop/restart while Code agent is busy and integrates with Fast Refr
   }, samplePlan());
 
   await openDeveloper(page);
-  await button(tools(page), "Iniciar Vite").click();
-  await expect(button(tools(page), "Vite · :5173")).toBeVisible();
+  await button(server(page), "Iniciar Vite").click();
+  await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
 
   // Configure Fast Refresh and use the direct "Reiniciar servidor" button in the success banner.
   await button(page, "Configurar Fast Refresh").click();
@@ -157,9 +157,9 @@ test("allows stop/restart while Code agent is busy and integrates with Fast Refr
   await chatInput.fill("Ajuste o botão");
   await chatInput.press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
-  await expect(button(tools(page), "Reiniciar servidor local")).toBeEnabled();
-  await expect(button(tools(page), "Parar servidor local")).toBeEnabled();
-  await button(tools(page), "Reiniciar servidor local").click();
+  await expect(button(server(page), "Reiniciar servidor local")).toBeEnabled();
+  await expect(button(server(page), "Parar servidor local")).toBeEnabled();
+  await button(server(page), "Reiniciar servidor local").click();
   await button(page, "Permitir uma vez").click();
   await expect(page.getByRole("log")).toContainText("Resposta de code");
 
@@ -192,7 +192,8 @@ test("confirms a verified Vite conflict in Componentes and retries only the appr
     window.devServerPlan = plan;
   }, samplePlan());
   await openDeveloper(page, "components");
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  // The server controls belong to the App page, so from here they are only kept up to date.
+  await expect(hiddenTools(page)).toContainText("Iniciar Vite");
   const conflict = {
     status: "error", activeTargetId: "root:dev", url: null, port: null,
     error: "O Vite deste projeto já está em execução na porta 5173.",
@@ -224,7 +225,7 @@ test("confirms a verified Vite conflict in Componentes and retries only the appr
   await open.click();
   await button(dialog, "Encerrar e iniciar").click();
   await expect(dialog).toBeHidden();
-  await expect(button(tools(page), "Vite · :5173")).toBeVisible();
+  await expect(hiddenTools(page)).toContainText("Vite · :5173");
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([
     { command: "resolve_dev_server_conflict", conflictId: "first", action: "restart" },
     { command: "resolve_dev_server_conflict", conflictId: "second", action: "restart" },
@@ -238,19 +239,19 @@ test("offers a verified external Vite, detaches without stopping it and confirms
     window.viteInstances = [{ id: "vite-existing", port: 5174, pid: 57044, url: "http://127.0.0.1:5174/" }];
   }, samplePlan());
   await openDeveloper(page, "components");
-  const start = button(tools(page), "Iniciar Vite");
+  const start = button(server(page), "Iniciar Vite");
   const output = page.getByRole("region", { name: "Saída do servidor local" });
   await expect(output).toContainText("127.0.0.1:5174");
   await expect(output.getByRole("alert")).toHaveCount(0);
   await button(output, "Fechar saída do servidor").click();
-  await button(tools(page), "Vite disponível").click();
+  await openDeveloper(page, "app");
+  await button(server(page), "Vite disponível").click();
   await button(output, "Conectar ao servidor").click();
-  await expect(button(tools(page), "Reiniciar servidor local")).toHaveCount(0);
-  await expect(button(tools(page), "Parar servidor local")).toHaveCount(0);
-  await button(tools(page), "Vite · :5174 · externo").click();
+  await expect(button(server(page), "Reiniciar servidor local")).toHaveCount(0);
+  await expect(button(server(page), "Parar servidor local")).toHaveCount(0);
   await expect(page.getByLabel("URL do servidor local")).toHaveValue("http://127.0.0.1:5174/");
   expect(await page.evaluate(() => window.browserRequests)).toEqual([]);
-  await button(tools(page), "Desconectar do Vite").click();
+  await button(server(page), "Desconectar do Vite").click();
   await expect(start).toBeVisible();
   await start.click();
   await button(output, "Encerrar e iniciar…").click();
@@ -259,8 +260,8 @@ test("offers a verified external Vite, detaches without stopping it and confirms
   await expect(button(output, "Conectar ao servidor")).toBeVisible();
   await button(output, "Encerrar e iniciar…").click();
   await button(dialog, "Encerrar e iniciar").click();
-  await expect(button(tools(page), "Vite · :5173")).toBeVisible();
-  await expect(button(tools(page), "Parar servidor local")).toBeVisible();
+  await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
+  await expect(button(server(page), "Parar servidor local")).toBeVisible();
   const actions = await page.evaluate(() => window.devServerRequests.filter(r => r.command === "resolve_dev_server_conflict"));
   expect(actions).toEqual([
     { command: "resolve_dev_server_conflict", conflictId: "vite-existing", action: "connect" },
@@ -279,7 +280,7 @@ test("discovers multiple ports on entry, refreshes the list and connects to the 
   }, samplePlan());
   await openDeveloper(page);
   const output = page.getByRole("region", { name: "Saída do servidor local" });
-  await expect(button(tools(page), "Vite · 2 instâncias")).toBeVisible();
+  await expect(server(page).getByText("Vite · 2 instâncias", { exact: true })).toBeVisible();
   await expect(output.getByRole("radio", { name: /5173.*Porta configurada/ })).toBeChecked();
   const alternate = output.getByRole("radio", { name: /6210.*57045/ });
   await alternate.check();
@@ -295,7 +296,6 @@ test("discovers multiple ports on entry, refreshes the list and connects to the 
   await expect(alternate).toBeChecked();
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([]);
   await button(output, "Conectar ao servidor").click();
-  await button(tools(page), "Vite · :6210 · externo").click();
   await expect(page.getByLabel("URL do servidor local")).toHaveValue("http://[::1]:6210/");
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([
     { command: "resolve_dev_server_conflict", conflictId: "alternate", action: "connect" },
@@ -308,7 +308,7 @@ test("refreshes external instances on focus and never launches the script when t
     window.devServerPlan = plan;
   }, samplePlan());
   await openDeveloper(page);
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await page.evaluate(() => {
     window.viteInstances = [{ id: "new", port: 7890, pid: 5231, url: "http://127.0.0.1:7890/" }];
     window.dispatchEvent(new Event("focus"));
@@ -318,7 +318,7 @@ test("refreshes external instances on focus and never launches the script when t
   await page.evaluate(() => { window.viteInstances = []; });
   await button(output, "Atualizar instâncias do Vite").click();
   await expect(output).toContainText("Nenhuma instância do Vite disponível");
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([]);
 });
 
@@ -355,7 +355,7 @@ test("restores the chosen Vite after reopening and keeps manual disconnect pause
   const output = page.getByRole("region", { name: "Saída do servidor local" });
   await output.getByRole("radio", { name: /6210/ }).check();
   await button(output, "Conectar ao servidor").click();
-  const connected = button(tools(page), "Vite · :6210 · externo");
+  const connected = server(page).getByText("Vite · :6210 · externo", { exact: true });
   await expect(connected).toBeVisible();
 
   const instances = [primaryVite, { ...alternateVite, id: "new-ticket", pid: 10003 }];
@@ -368,8 +368,8 @@ test("restores the chosen Vite after reopening and keeps manual disconnect pause
   ]);
   expect(await page.evaluate(() => window.browserRequests)).toEqual([]);
 
-  await button(tools(page), "Desconectar do Vite").click();
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await button(server(page), "Desconectar do Vite").click();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await page.reload();
   await reopenWithInstances(page, instances, trustedSamplePlan());
   await expect(output.getByRole("radio", { name: /6210.*Última conexão/ })).toBeChecked();
@@ -386,7 +386,7 @@ test("waits for the saved endpoint after loss, recovers from stale tickets and n
   await page.clock.install();
   await enterWithInstances(page, [alternateVite]);
   await button(page, "Conectar ao servidor").click();
-  const connected = button(tools(page), "Vite · :6210 · externo");
+  const connected = server(page).getByText("Vite · :6210 · externo", { exact: true });
   await expect(connected).toBeVisible();
   await page.evaluate((other) => {
     window.viteInstances = [other];
@@ -397,7 +397,7 @@ test("waits for the saved endpoint after loss, recovers from stale tickets and n
   }, primaryVite);
   await expect(page.getByText("Aguardando o Vite deste projeto.")).toBeVisible();
   await page.clock.fastForward(5500);
-  await expect(button(tools(page), "Vite disponível")).toBeVisible();
+  await expect(button(server(page), "Vite disponível")).toBeVisible();
   expect(await page.evaluate(() => window.devServerRequests)).toHaveLength(1);
 
   await page.evaluate((instance) => {
@@ -422,12 +422,12 @@ test("waits for the saved endpoint after loss, recovers from stale tickets and n
 test("does not reconnect a remembered Vite if the script needs approval again", async ({ page }) => {
   await enterWithInstances(page, [primaryVite]);
   await button(page, "Conectar ao servidor").click();
-  await expect(button(tools(page), "Vite · :5173 · externo")).toBeVisible();
+  await expect(server(page).getByText("Vite · :5173 · externo", { exact: true })).toBeVisible();
   await page.reload();
   const changed = samplePlan();
   changed.targets[0].revision = "new-script";
   await reopenWithInstances(page, [primaryVite], changed);
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   const dialog = page.getByRole("dialog", { name: /Iniciar servidor de desenvolvimento/ });
   await expect(dialog).toBeVisible();
   await button(dialog, "Cancelar").click();
@@ -456,25 +456,25 @@ async function enterWithoutDependencies(page, steps) {
 test("shows a running install, never offers to start over it, and cancels it", async ({ page }) => {
   await enterWithoutDependencies(page, ["wait", "wait"]);
   expect((await invoke(page, "run_project", runArgs)).status).toBe("installing");
-  await expect(tools(page)).toContainText("Instalando dependências…");
-  await expect(button(tools(page), "Iniciar Vite")).toHaveCount(0);
+  await expect(server(page)).toContainText("Instalando dependências…");
+  await expect(button(server(page), "Iniciar Vite")).toHaveCount(0);
   // The whole control fits, with a shorter label in the narrowest window.
-  await expect(button(tools(page), "Cancelar instalação")).toBeInViewport({ ratio: 1 });
-  await expect(button(tools(page), "Saída do servidor local")).toBeInViewport({ ratio: 1 });
-  expect(await tools(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(button(server(page), "Cancelar instalação")).toBeInViewport({ ratio: 1 });
+  await expect(button(server(page), "Saída do servidor local")).toBeInViewport({ ratio: 1 });
+  expect(await server(page).evaluate((el) => el.closest("form").scrollWidth <= el.closest("form").clientWidth)).toBe(true);
 
   await openDeveloper(page, "app");
-  const browser = page.getByRole("region", { name: "Navegador local" });
+  const browser = page.getByRole("region", { name: "App local" });
   await expect(browser).toContainText("Instalando dependências…");
   await expect(browser.getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
-  await button(browser, "Cancelar instalação").click();
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await button(browser.locator(".figmify-canvas-grid"), "Cancelar instalação").click();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
 
   expect((await invoke(page, "run_project", { ...runArgs, approve: false })).status).toBe("installing");
-  await button(tools(page), "Cancelar instalação").click();
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await button(server(page), "Cancelar instalação").click();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await page.evaluate(() => window.finishInstall());
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
 });
 
 test("starts the server after the install and shows why an install failed", async ({ page }) => {
@@ -482,9 +482,9 @@ test("starts the server after the install and shows why an install failed", asyn
   await invoke(page, "run_project", runArgs);
   await expect(page.getByRole("alert")).toContainText("Não há espaço em disco");
   await invoke(page, "run_project", { ...runArgs, approve: false });
-  await expect(tools(page)).toContainText("Instalando dependências…");
+  await expect(server(page)).toContainText("Instalando dependências…");
   await page.evaluate(() => window.finishInstall());
-  await expect(button(tools(page), "Vite · :5173")).toBeVisible();
+  await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
 });
 
 const shop = "/projects/Loja";
@@ -536,14 +536,14 @@ const savedPreferences = (page) => page.evaluate(() => Object.fromEntries(
 ));
 
 // Also finds the controls while Canvas is showing.
-const hiddenTools = (page) => page.locator("nav[aria-label='Ferramentas de Code']");
+const hiddenTools = (page) => page.locator("[aria-label='Servidor local']");
 const toast = (page) => page.locator("[aria-live=polite].fixed");
 const serverOutput = (page) => page.getByRole("region", { name: "Saída do servidor local", includeHidden: true });
 
 async function expectOnlyBlog(page) {
-  await expect(button(tools(page), "Iniciar Next.js")).toBeEnabled();
-  await expect(tools(page)).not.toContainText("Vite");
-  await expect(button(tools(page), "Saída do servidor local")).toHaveCount(0);
+  await expect(button(server(page), "Iniciar Next.js")).toBeEnabled();
+  await expect(server(page)).not.toContainText("Vite");
+  await expect(button(server(page), "Saída do servidor local")).toHaveCount(0);
   await expect(serverOutput(page)).toHaveCount(0);
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   // A toast goes away by itself, so waiting for an empty one would hide a leak.
@@ -555,7 +555,7 @@ test("switching projects reloads the remembered server without leaking the previ
   await page.evaluate((instance) => { window.viteInstances = [instance]; }, alternateVite);
   await openDeveloper(page);
   await button(page, "Conectar ao servidor").click();
-  const connected = button(tools(page), "Vite · :6210 · externo");
+  const connected = server(page).getByText("Vite · :6210 · externo", { exact: true });
   await expect(connected).toBeVisible();
   const saved = await savedPreferences(page);
   expect(Object.keys(saved)).toHaveLength(1);
@@ -565,7 +565,7 @@ test("switching projects reloads the remembered server without leaking the previ
     window.leakedFrames = [];
     new MutationObserver(() => {
       const repository = document.querySelector("[title$='/projects/Blog']");
-      const controls = document.querySelector("nav[aria-label='Ferramentas de Code']")?.textContent ?? "";
+      const controls = document.querySelector("[aria-label='Servidor local']")?.textContent ?? "";
       if (repository && controls.includes("Vite")) window.leakedFrames.push(controls);
     }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
   });
@@ -586,10 +586,10 @@ test("switching projects reloads the remembered server without leaking the previ
   expect(await page.evaluate(() => window.browserRequests)).toEqual([]);
 });
 
-const start = (page) => button(tools(page), "Iniciar Vite").click();
+const start = (page) => button(server(page), "Iniciar Vite").click();
 const startFirst = async (page) => {
   await start(page);
-  await expect(button(tools(page), "Vite · :5173")).toBeVisible();
+  await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
 };
 const lateAnswers = [
   { name: "start", command: "start_dev_server", act: start },
@@ -617,7 +617,7 @@ const lateAnswers = [
   },
   {
     name: "stop", command: "stop_dev_server", before: startFirst,
-    act: (page) => button(tools(page), "Parar servidor local").click(),
+    act: (page) => button(server(page), "Parar servidor local").click(),
   },
   {
     name: "refused stop", command: "stop_dev_server",
@@ -625,11 +625,11 @@ const lateAnswers = [
       await startFirst(page);
       await page.evaluate(() => { window.devServerStopError = "O processo não respondeu."; });
     },
-    act: (page) => button(tools(page), "Parar servidor local").click(),
+    act: (page) => button(server(page), "Parar servidor local").click(),
   },
   {
     name: "restart", command: "restart_dev_server", before: startFirst,
-    act: (page) => button(tools(page), "Reiniciar servidor local").click(),
+    act: (page) => button(server(page), "Reiniciar servidor local").click(),
   },
   {
     name: "refused restart", command: "restart_dev_server",
@@ -637,13 +637,13 @@ const lateAnswers = [
       await startFirst(page);
       await page.evaluate(() => { window.devServerPlan.targets = []; });
     },
-    act: (page) => button(tools(page), "Reiniciar servidor local").click(),
+    act: (page) => button(server(page), "Reiniciar servidor local").click(),
   },
   {
     name: "cleared output", command: "clear_dev_server_logs",
     before: async (page) => {
       await startFirst(page);
-      await button(tools(page), "Saída do servidor local").click();
+      await button(server(page), "Saída do servidor local").click();
     },
     act: (page) => button(page, "Limpar saída do servidor").click(),
   },
@@ -651,7 +651,7 @@ const lateAnswers = [
     name: "refused cleared output", command: "clear_dev_server_logs",
     before: async (page) => {
       await startFirst(page);
-      await button(tools(page), "Saída do servidor local").click();
+      await button(server(page), "Saída do servidor local").click();
       await page.evaluate(() => { window.devServerClearError = "A saída não pôde ser limpa."; });
     },
     act: (page) => button(page, "Limpar saída do servidor").click(),
@@ -667,7 +667,7 @@ for (const { name, command, target, instances = [], before, act, leave } of late
     await usePlans(page, target);
     await page.evaluate((list) => { window.viteInstances = list; }, instances);
     await openDeveloper(page);
-    await expect(tools(page)).toContainText("Vite");
+    await expect(server(page)).toContainText("Vite");
     await before?.(page);
     const late = await holdAnswer(page, command);
     await act(page);
@@ -681,18 +681,18 @@ for (const { name, command, target, instances = [], before, act, leave } of late
     // A request of the new project stays pending when the old one ends.
     await page.evaluate(() => { window.devServerStartError = null; });
     const current = await holdAnswer(page, "start_dev_server");
-    await button(tools(page), "Iniciar Next.js").click();
+    await button(server(page), "Iniciar Next.js").click();
     await current.held();
     await late.release();
-    await expect(button(tools(page), "Next.js · :3000")).toBeVisible();
-    await expect(button(tools(page), "Parar servidor local")).toBeDisabled();
-    await expect(tools(page)).not.toContainText("Vite");
+    await expect(server(page).getByText("Next.js · :3000", { exact: true })).toBeVisible();
+    await expect(button(server(page), "Parar servidor local")).toBeDisabled();
+    await expect(server(page)).not.toContainText("Vite");
     await expect(serverOutput(page)).toHaveCount(0);
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     expect(await toast(page).textContent()).toBe("");
     expect(await savedPreferences(page)).toEqual(saved);
     await current.release();
-    await expect(button(tools(page), "Parar servidor local")).toBeEnabled();
+    await expect(button(server(page), "Parar servidor local")).toBeEnabled();
   });
 }
 
@@ -720,17 +720,17 @@ test("drops an answer from the first visit when the same project opens again", a
   await openProject(page, blog);
   await openProject(page, shop);
   await openDeveloper(page);
-  await expect(button(tools(page), "Iniciar Vite")).toBeEnabled();
+  await expect(button(server(page), "Iniciar Vite")).toBeEnabled();
 
   const second = await holdAnswer(page, "stop_dev_server");
   await start(page);
-  await button(tools(page), "Parar servidor local").click();
+  await button(server(page), "Parar servidor local").click();
   await second.held();
-  await expect(button(tools(page), "Iniciar Vite")).toBeDisabled();
+  await expect(button(server(page), "Iniciar Vite")).toBeDisabled();
   await first.release();
-  await expect(button(tools(page), "Iniciar Vite")).toBeDisabled();
+  await expect(button(server(page), "Iniciar Vite")).toBeDisabled();
   await second.release();
-  await expect(button(tools(page), "Iniciar Vite")).toBeEnabled();
+  await expect(button(server(page), "Iniciar Vite")).toBeEnabled();
 });
 
 test("keeps apart two projects that use the same repository", async ({ page }) => {
@@ -747,9 +747,9 @@ test("keeps apart two projects that use the same repository", async ({ page }) =
     window.dispatchEvent(new Event("focus"));
   }, alternateVite);
   await button(page, "Conectar ao servidor").click();
-  await expect(button(tools(page), "Vite · :6210 · externo")).toBeVisible();
-  await button(tools(page), "Desconectar do Vite").click();
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await expect(server(page).getByText("Vite · :6210 · externo", { exact: true })).toBeVisible();
+  await button(server(page), "Desconectar do Vite").click();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   const saved = await savedPreferences(page);
   expect(Object.keys(saved)).toHaveLength(1);
 
@@ -760,7 +760,7 @@ test("keeps apart two projects that use the same repository", async ({ page }) =
   await refusal.held();
   await openProject(page, blog);
   await openDeveloper(page);
-  await expect(button(tools(page), "Iniciar Vite")).toBeEnabled();
+  await expect(button(server(page), "Iniciar Vite")).toBeEnabled();
   await refusal.release();
   expect(await toast(page).textContent()).toBe("");
   await page.evaluate((instance) => {
@@ -774,10 +774,10 @@ test("keeps apart two projects that use the same repository", async ({ page }) =
 
 test("choosing the same repository again looks for a server", async ({ page }) => {
   await openDeveloper(page);
-  await expect(tools(page).getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
+  await expect(server(page).getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
   await usePlans(page);
   await page.getByTitle(/^Trocar repositório de código/).click();
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
 });
 
 test("discovers the server once in Canvas and leaves polling and reconnection to Code", async ({ page }) => {
@@ -786,7 +786,7 @@ test("discovers the server once in Canvas and leaves polling and reconnection to
   await page.evaluate((instance) => { window.viteInstances = [instance]; }, alternateVite);
   await openDeveloper(page);
   await button(page, "Conectar ao servidor").click();
-  await expect(button(tools(page), "Vite · :6210 · externo")).toBeVisible();
+  await expect(server(page).getByText("Vite · :6210 · externo", { exact: true })).toBeVisible();
   // Left on Canvas, so that it reopens there.
   await openDesigner(page);
   await openProject(page, blog);
@@ -803,7 +803,7 @@ test("discovers the server once in Canvas and leaves polling and reconnection to
   // The instance found on opening may be long gone: Code only tries a fresh one.
   await page.evaluate((instance) => { window.viteInstances = [{ ...instance, id: "fresh" }]; }, alternateVite);
   await openDeveloper(page);
-  await expect(button(tools(page), "Vite · :6210 · externo")).toBeVisible();
+  await expect(server(page).getByText("Vite · :6210 · externo", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.devServerRequests)).toEqual([
     { command: "resolve_dev_server_conflict", conflictId: "fresh", action: "connect" },
   ]);
@@ -822,7 +822,7 @@ test("looks for the server again after a Code turn, but not when its conversatio
   await input.fill("Crie o projeto");
   await input.press("Enter");
   await expect(page.getByRole("log")).toContainText("Resposta de code");
-  await expect(button(tools(page), "Iniciar Vite")).toBeVisible();
+  await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   expect(await commandCount(page, "dev_server_state")).toBe(1);
 
   await openProject(page, blog);
@@ -864,7 +864,7 @@ test("an error or an available Vite waits for Code and stays closed once dismiss
     await button(serverOutput(page), "Fechar saída do servidor").click();
     await openDesigner(page);
     await openDeveloper(page);
-    await expect(button(tools(page), "Saída do servidor local")).toBeVisible();
+    await expect(button(server(page), "Saída do servidor local")).toBeVisible();
     await expect(serverOutput(page)).toHaveCount(0);
     await openDesigner(page);
   }
@@ -886,9 +886,9 @@ test("an announcement of the opened project never erases what was found in it", 
   await openProject(page, blog);
   await expect.poll(() => commandCount(page, "dev_server_state")).toBe(1);
   await openDeveloper(page);
-  await expect(button(tools(page), "Iniciar Next.js")).toBeVisible();
+  await expect(button(server(page), "Iniciar Next.js")).toBeVisible();
   await announce();
-  await expect(button(tools(page), "Iniciar Next.js")).toBeVisible();
+  await expect(button(server(page), "Iniciar Next.js")).toBeVisible();
 
   // The same announcement while the project is still being read.
   const discovery = await holdAnswer(page, "dev_server_state");
@@ -908,7 +908,7 @@ test("keeps following a live server whose project became unreadable", async ({ p
     window.emitDevServerUpdate({ status: "error", url: null, port: null, error: "O processo parou." });
   });
   await expect(serverOutput(page).getByRole("alert")).toContainText("O processo parou.");
-  await expect(button(tools(page), "Vite · :5173")).toHaveCount(0);
+  await expect(server(page).getByText("Vite · :5173", { exact: true })).toHaveCount(0);
 });
 
 // React gives an element new props on every render, even when nothing changed on screen.
@@ -971,7 +971,7 @@ test("the output of the previous repository is gone from the first frame of the 
   await usePlans(page);
   await openDeveloper(page);
   await startFirst(page);
-  await button(tools(page), "Saída do servidor local").click();
+  await button(server(page), "Saída do servidor local").click();
   await expect(serverOutput(page)).toContainText("Iniciando Vite");
   await exposeController(page);
   await page.evaluate(() => {
@@ -988,7 +988,7 @@ test("the output of the previous repository is gone from the first frame of the 
   });
   // Stays in Code, so nothing hides the output but the change of repository.
   await page.getByTitle(/^Trocar repositório de código/).click();
-  await expect(button(tools(page), "Iniciar Next.js")).toBeVisible();
+  await expect(button(server(page), "Iniciar Next.js")).toBeVisible();
   expect(await page.evaluate(() => window.frames)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.leakedFrames)).toEqual([]);
 });
@@ -1005,12 +1005,12 @@ test("a control kept from the previous project asks for nothing", async ({ page 
   await expect(button(page, "Conectar ao servidor")).toBeVisible();
   await keepController();
   await button(page, "Conectar ao servidor").click();
-  await expect(button(tools(page), "Vite · :6210 · externo")).toBeVisible();
-  await expect(button(tools(page), "Desconectar do Vite")).toBeEnabled();
+  await expect(server(page).getByText("Vite · :6210 · externo", { exact: true })).toBeVisible();
+  await expect(button(server(page), "Desconectar do Vite")).toBeEnabled();
   await keepController();
   await page.evaluate(() => { window.viteInstances = []; });
-  await button(tools(page), "Desconectar do Vite").click();
-  await expect(button(tools(page), "Iniciar Vite")).toBeEnabled();
+  await button(server(page), "Desconectar do Vite").click();
+  await expect(button(server(page), "Iniciar Vite")).toBeEnabled();
   await keepController();
   // With the question open, the kept controller also holds an approval ready to be given.
   await page.evaluate(() => {
@@ -1057,9 +1057,9 @@ test("a control kept from the previous project asks for nothing", async ({ page 
   }
 
   // The other way around: neither may close what the new project has open.
-  await button(tools(page), "Iniciar Next.js").click();
-  await expect(button(tools(page), "Next.js · :3000")).toBeVisible();
-  await button(tools(page), "Saída do servidor local").click();
+  await button(server(page), "Iniciar Next.js").click();
+  await expect(server(page).getByText("Next.js · :3000", { exact: true })).toBeVisible();
+  await button(server(page), "Saída do servidor local").click();
   await page.evaluate(() => {
     const live = window.serverController();
     live.requestStart({ ...live.snapshot.plan.targets[0], trusted: false });

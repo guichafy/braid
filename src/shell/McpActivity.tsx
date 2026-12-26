@@ -3,7 +3,7 @@ import { Activity, ArrowUpRight, RefreshCw } from "lucide-react";
 import { api } from "../lib/tauri";
 import type { McpSessionActivity } from "../types";
 
-const source = { canvas: "Canvas", code: "Code", external: "Externo" };
+const source = { canvas: "Designer", code: "Desenvolvedor", external: "Externo" };
 
 export function McpActivity({ onInspect }: { onInspect: (docId: string, id: string) => void }) {
   const [activity, setActivity] = useState<McpSessionActivity | null>(null);

@@ -45,20 +45,20 @@ export const test = base.extend({
 export { expect };
 
 // The specs reach every area and page through these, so renaming or moving one changes this file only.
-const views = { designer: /^Canvas & IR/, developer: /^Code/ };
+const views = { designer: /^Designer/, developer: /^Desenvolvedor/ };
 const places = {
-  canvas: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Canvas" },
-  prototype: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Protótipo" },
-  tokens: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Tokens" },
-  links: { view: "designer", bar: "Ferramentas de Canvas & IR", name: "Vínculos" },
-  app: { view: "developer", bar: "Ferramentas de Code", name: /^Navegador/ },
-  components: { view: "developer", bar: "Ferramentas de Code", name: "Componentes" },
-  files: { view: "developer", bar: "Ferramentas de Code", name: "Arquivos" },
+  canvas: { view: "designer", bar: "Ferramentas de Designer", name: "Canvas" },
+  prototype: { view: "designer", bar: "Ferramentas de Designer", name: "Protótipo" },
+  tokens: { view: "designer", bar: "Ferramentas de Designer", name: "Tokens" },
+  links: { view: "designer", bar: "Ferramentas de Designer", name: "Vínculos" },
+  app: { view: "developer", bar: "Páginas do app", name: "App" },
+  components: { view: "developer", bar: "Páginas do app", name: "Componentes" },
+  files: { view: "developer", bar: "Páginas do app", name: "Arquivos" },
 };
 
 // A prefix, because the button also names the state of its agent.
 export const viewButton = (page, view) =>
-  page.getByRole("navigation", { name: "Áreas do projeto" }).getByRole("button", { name: views[view] });
+  page.getByRole("navigation", { name: "Visões do projeto" }).getByRole("button", { name: views[view] });
 
 async function openView(page, view, place) {
   // Looked up first, so that a misspelled place fails before any click.

@@ -974,7 +974,7 @@ export function CodeConnectView({
                     >
                       <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
-                        Criar em Code
+                        Criar no código
                       </span>
                     </button>
                   </div>

@@ -1088,7 +1088,7 @@ impl Connection {
                 ));
             }
             startup_errors.push(
-                "O servidor MCP do Figmify não iniciou nesta sessão de Code. Ferramentas de leitura do Figma ficarão indisponíveis."
+                "O servidor MCP do Figmify não iniciou nesta sessão de Desenvolvedor. Ferramentas de leitura do Figma ficarão indisponíveis."
                     .to_owned(),
             );
         }

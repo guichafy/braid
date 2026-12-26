@@ -44,6 +44,7 @@ import {
   type OpenBrowser,
 } from "./browser";
 
+import { DevServerToolbar } from "./DevServerControl";
 import { ViewportGrid } from "./ViewportGrid";
 import { BrowserDiagnostics } from "./BrowserDiagnostics";
 
@@ -591,9 +592,9 @@ export function CodeBrowser({
   }
 
   return (
-    <section className={active ? "agent-root agent-stage" : "hidden"} aria-label="Navegador local">
+    <section className={active ? "agent-root agent-stage" : "hidden"} aria-label="App local">
       <form
-        className="agent-bar"
+        className="agent-bar @container flex-wrap"
         onSubmit={(event) => {
           event.preventDefault();
           void open();
@@ -632,7 +633,7 @@ export function CodeBrowser({
         >
           <RefreshCw />
         </button>
-        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md bg-surface px-3 focus-within:ring-1 focus-within:ring-accent">
+        <label className="flex min-w-44 flex-1 items-center gap-2 rounded-md bg-surface px-3 focus-within:ring-1 focus-within:ring-accent">
           <Globe size={14} className="shrink-0" />
           <input
             type="url"
@@ -708,7 +709,7 @@ export function CodeBrowser({
               closeBlocked
                 ? "Aguarde o agente concluir para fechar a aba compartilhada"
                 : browser.devtools
-                  ? "Fechar Chrome e desconectar a sessão de Code"
+                  ? "Fechar Chrome e desconectar a sessão de Desenvolvedor"
                   : "Fechar Chrome"
             }
             aria-label="Fechar preview local"
@@ -716,6 +717,7 @@ export function CodeBrowser({
             <X />
           </button>
         )}
+        <DevServerToolbar controller={devServer} />
       </form>
       {(error || comparisonWarning) && (
         <p role="alert" className={`border-b border-line bg-panel px-5 py-3 text-xs ${error ? "text-danger" : "text-warning"}`}>
@@ -1000,11 +1002,11 @@ export function CodeBrowser({
                   title={
                     busy
                       ? "Aguarde o agente concluir para conectar o Chrome DevTools MCP"
-                      : "Conectar o Chrome DevTools MCP a esta aba (encerra a sessão atual de Code)"
+                      : "Conectar o Chrome DevTools MCP a esta aba (encerra a sessão atual de Desenvolvedor)"
                   }
                 >
                   <Link2 />
-                  Compartilhar com Code
+                  Compartilhar com o agente
                 </button>
               )}
               <button
@@ -1074,7 +1076,7 @@ export function CodeBrowser({
                         onClick={() => void open(serverUrl)}
                       >
                         <Globe size={14} aria-hidden="true" />
-                        {forceIsolated ? "Abrir em modo isolado" : "Abrir no Navegador"}
+                        {forceIsolated ? "Abrir em modo isolado" : "Abrir no App"}
                       </button>
                       <button
                         type="button"
@@ -1174,7 +1176,7 @@ export function CodeBrowser({
                     disabled={pending || busy}
                     onChange={(e) => setShare(e.target.checked)}
                   />
-                  Compartilhar com o agente de Code
+                  Compartilhar com o agente de Desenvolvedor
                 </label>
                 {openBlocked ? (
                   <p className="mt-2 text-xs leading-relaxed text-warning" role="status">
@@ -1185,7 +1187,7 @@ export function CodeBrowser({
                   <p className="mt-2 text-xs leading-relaxed text-body" role="status">
                     Agente em execução: o navegador abrirá em <strong>modo isolado</strong> para não
                     interromper o pedido atual. Quando o agente terminar, você poderá clicar em{" "}
-                    <strong>Compartilhar com Code</strong> sem recarregar a página.
+                    <strong>Compartilhar com o agente</strong> sem recarregar a página.
                   </p>
                 ) : share && (
                   <p className="mt-2 text-xs leading-relaxed text-muted">
@@ -1195,7 +1197,7 @@ export function CodeBrowser({
                     Com a seleção anexada em 1×, o agente recebe as diferenças visuais por camada.
                     {session.connected && (
                       <strong className="mt-2 block text-warning">
-                        Ao abrir, Code encerra a sessão atual. O chat fica visível, mas o agente se
+                        Ao abrir, a sessão atual de Desenvolvedor é encerrada. O chat fica visível, mas o agente se
                         reconecta sem o contexto anterior no próximo pedido.
                       </strong>
                     )}

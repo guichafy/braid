@@ -5,8 +5,8 @@
 ## Referências ativas
 
 - [README.md](../README.md) — visão geral compacta do produto, fluxo principal e comandos essenciais.
-- [guia-de-uso.md](guia-de-uso.md) — comportamento detalhado de projetos, templates, Canvas & IR, protótipos, copiar/colar com o Figma, Design Systems, Code Connect e Componentes.
-- [code-e-agente.md](code-e-agente.md) — fluxo em Code, navegador Chrome compartilhado, Fast Refresh, comparação visual 1×, skills, sessão ACP, agentes multi-provedor (**Devin CLI**, **Claude Code**, **Codex**), permissões e limites.
+- [guia-de-uso.md](guia-de-uso.md) — comportamento detalhado de projetos, templates, Designer, protótipos, copiar/colar com o Figma, Design Systems, Code Connect e Componentes.
+- [code-e-agente.md](code-e-agente.md) — fluxo em Desenvolvedor, navegador Chrome compartilhado, Fast Refresh, comparação visual 1×, skills, sessão ACP, agentes multi-provedor (**Devin CLI**, **Claude Code**, **Codex**), permissões e limites.
 - [Contexto compacto](contexto-compacto.md), [correspondências no projeto](correspondencias-do-projeto.md) e [comparação de alterações](comparar-alteracoes.md) — implementação de telas e atualizações por frame.
 - [Temas e fórmulas](temas-e-formulas.md) — importação de CSS, contraste e variáveis calculadas.
 - [Comandos e diagnóstico](comandos-e-diagnostico.md) — atalhos, provedores e pedidos em etapas.

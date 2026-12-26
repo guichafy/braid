@@ -5,9 +5,9 @@ import { test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, o
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
-const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
+const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
 const explorer = (page) => page.getByRole("region", { name: "Componentes React" });
-const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
+const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Designer" });
 const linksTab = (page) => button(canvasTools(page), "Vínculos");
 const sections = (page) => page.getByRole("group", { name: "Seções de Componentes" });
 
@@ -277,7 +277,7 @@ test("keeps Design System button preview unchanged after starting live preview, 
   await expect(page.getByText("Prévia real · :54321")).toBeVisible();
 });
 
-test("opens repository component code and node_modules dependency code directly in Code → Arquivos", async ({ page }) => {
+test("opens repository component code and node_modules dependency code directly in Desenvolvedor → Arquivos", async ({ page }) => {
   await page.evaluate((catalog) => {
     window.projectDocuments = { componentCatalog: catalog };
   }, sampleCatalog());
@@ -285,22 +285,22 @@ test("opens repository component code and node_modules dependency code directly 
   await button(page, "Abrir projeto").click();
   await explore(page);
 
-  // 1. Repository component jumps to Code → Arquivos and displays the file.
+  // 1. Repository component jumps to Desenvolvedor → Arquivos and displays the file.
   const projectList = page.getByRole("list", { name: /Componentes do projeto/ });
   await projectList.getByRole("button", { name: /ChristmasScene/ }).click();
-  await button(page, "Abrir código em Code").click();
+  await button(page, "Abrir código").click();
 
   await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Conteúdo do arquivo" })).toContainText(
     "export function ChristmasScene()",
   );
 
-  // 2. Dependency component (@mui/material Chip) jumps to Code → Arquivos and shows node_modules code!
+  // 2. Dependency component (@mui/material Chip) jumps to Desenvolvedor → Arquivos and shows node_modules code!
   await openDeveloper(page);
   await explore(page);
   const dsList = page.getByRole("list", { name: /Design System/ });
   await dsList.getByRole("button", { name: /Chip/ }).click();
-  await button(page, "Abrir código em Code").click();
+  await button(page, "Abrir código").click();
 
   await expect(page.getByText("Dependência · node_modules")).toBeVisible();
   await expect(page.getByRole("region", { name: "Conteúdo do arquivo" })).toContainText(
@@ -388,11 +388,11 @@ test("Vínculos sits beside Tokens and shows nothing of the Code tools", async (
   await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("textbox", { name: "Nome ou padrão no Figma" })).toHaveValue("Button/Primary");
   await expect(tools(page)).toBeHidden();
-  await expect(page.getByRole("region", { name: "Navegador", exact: true })).toBeHidden();
+  await expect(page.getByRole("region", { name: "App local", exact: true })).toBeHidden();
   await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeHidden();
   await expect(page.getByRole("region", { name: "Saída do servidor local" })).toBeHidden();
-  await expect(page.getByRole("region", { name: "Chat de Code" })).toBeHidden();
-  await expect(page.getByRole("region", { name: "Chat do Canvas" })).toBeHidden();
+  await expect(page.getByRole("region", { name: "Chat de Desenvolvedor" })).toBeHidden();
+  await expect(page.getByRole("region", { name: "Chat de Designer" })).toBeHidden();
   await expect(page.getByRole("button", { name: /painel de Design/ })).toHaveCount(0);
 });
 
@@ -402,12 +402,12 @@ test("asking to create a component in Vínculos prepares the request in Code, no
   await openDesigner(page, "links");
   await button(page, "Novo").click();
   await page.getByLabel("Nome ou padrão no Figma").fill("AlertBanner");
-  await button(page, "Criar em Code").click();
+  await button(page, "Criar no código").click();
   await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
   const request = page.getByRole("textbox", { name: "Pedido ao agente" });
   await expect(request).toHaveValue(/AlertBanner/);
   await openDesigner(page, "canvas");
-  await expect(page.getByRole("region", { name: "Chat do Canvas" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Chat de Designer" })).toBeVisible();
   await expect(request).toHaveValue("");
 });
 
@@ -420,7 +420,7 @@ test("a pending Code permission leads from Componentes to the app", async ({ pag
   await request.press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
   await openDeveloper(page, "components");
-  await expect(button(tools(page), "Navegador")).toHaveAttribute("aria-current", "page");
+  await expect(button(tools(page), "App")).toHaveAttribute("aria-current", "page");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
 });
 
@@ -495,7 +495,7 @@ test("keeps token checks separate when Vite is unavailable and preserves drafts 
   await page.getByLabel("Notas de uso para o agente").fill("Manter este rascunho");
   await picker.selectOption("0");
   await button(page, "Ver em Tokens").click();
-  await expect(page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" }).getByRole("button", { name: "Tokens", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Ferramentas de Designer" }).getByRole("button", { name: "Tokens", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByLabel("Filtrar tokens")).toHaveValue("Brand/Primary");
   await openDesigner(page, "links");
   await expect(page.getByLabel("Notas de uso para o agente")).toHaveValue("Manter este rascunho");
@@ -1003,11 +1003,11 @@ test("keeps an unsaved link while the person visits Composições, the chat and 
   await button(page, "Ver componentes").click();
   await unchanged();
 
-  await button(page, "Usar em Code").click();
-  await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
+  await button(page, "Usar no código").click();
+  await expect(button(tools(page), "App")).toHaveAttribute("aria-current", "page");
   await unchanged();
 
-  await button(page, "Abrir código em Code").click();
+  await button(page, "Abrir código").click();
   await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeVisible();
   await unchanged();
 
@@ -1035,11 +1035,12 @@ test("fills the Figma layer that was waiting for a component", async ({ page }) 
   await expect(page.getByRole("textbox", { name: "Componente React" })).toHaveValue("MetricCard");
 });
 
-test("the links counter of Code returns to the Figma links", async ({ page }) => {
+test("the Figma links are reached from the components through Designer, with no counter in Developer", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
   await explore(page);
-  await page.getByTitle("Revisar os vínculos do Design System").click();
+  await expect(page.getByRole("banner")).not.toContainText("vínculos");
+  await openDesigner(page, "links");
   await expect(linksTab(page)).toHaveAttribute("aria-current", "page");
   await expect(explorer(page)).toHaveCount(0);
 });

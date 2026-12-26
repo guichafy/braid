@@ -32,6 +32,8 @@ interface TopBarProps {
   canvas: AgentController;
   code: AgentController;
   runProject: ReactNode;
+  /** The pages of the Developer view, while it is on screen. */
+  developerNav: ReactNode;
   onProjects: () => void;
   onOpenScreenFig: () => void;
   onOpenDsFig: () => void;
@@ -41,8 +43,8 @@ interface TopBarProps {
 }
 
 const NAV_ITEMS: { id: StudioTab; label: string; icon: LucideIcon }[] = [
-  { id: "canvas", label: "Canvas & IR", icon: Frame },
-  { id: "code", label: "Code", icon: CodeXml },
+  { id: "canvas", label: "Designer", icon: Frame },
+  { id: "code", label: "Desenvolvedor", icon: CodeXml },
 ];
 
 export function FigmifyBrand() {
@@ -67,6 +69,7 @@ export function TopBar({
   canvas,
   code,
   runProject,
+  developerNav,
   onProjects,
   onCommands,
   onOpenScreenFig,
@@ -86,13 +89,13 @@ export function TopBar({
     : "Repositório";
 
   return (
-    <header className="relative z-40 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
-      <div className="flex min-w-0 items-center gap-3 xl:gap-5">
+    <header className="relative z-40 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 xl:gap-3 xl:px-4">
+      <div className="flex min-w-0 items-center gap-2 xl:gap-4">
         <button type="button" onClick={onProjects} disabled={agentBusy}
-          className="flex shrink-0 items-center gap-2 rounded-lg py-1 pr-1.5 text-xs font-medium text-body hover:bg-hover hover:text-ink"
+          className="flex shrink-0 items-center gap-2 rounded-lg py-1 text-xs min-[1350px]:pr-1.5 font-medium text-body hover:bg-hover hover:text-ink"
           title={agentBusy ? "Aguarde o agente para trocar de projeto" : "Projetos do Figmify — abrir ou criar um projeto"}>
           <img src={logo} alt="" className="size-7 rounded-[7px]" />
-          {commands.projects.label}
+          <span className="sr-only min-[1350px]:not-sr-only">{commands.projects.label}</span>
         </button>
         <span className="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
 
@@ -207,7 +210,7 @@ export function TopBar({
       </div>
 
       {/* Beside the left group, which keeps its width: the main button changes its text while a project runs. */}
-      <nav aria-label="Áreas do projeto" className="flex h-full shrink-0 items-stretch gap-1 min-[1400px]:gap-2">
+      <nav aria-label="Visões do projeto" className="flex h-full shrink-0 items-stretch gap-1 min-[1400px]:gap-2">
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const agent = id === "canvas" ? canvas : id === "code" ? code : null;
           const pending = !!agent?.permissions.length;
@@ -231,34 +234,38 @@ export function TopBar({
         })}
       </nav>
 
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+      {developerNav}
+
+      <div className="ml-auto flex shrink-0 items-center gap-1 xl:gap-1.5">
         {runProject}
-        <div className="flex items-center">
-          <button type="button" onClick={onOpenScreenFig} className={toolButton} aria-label={commands.open.label} title="Abrir arquivo .fig de tela">
-            <FolderOpen size={16} aria-hidden="true" />
-            <span className="hidden xl:inline">Abrir .fig</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenDsFig}
-            className={toolButton}
-            aria-label={commands.library.label}
-            title="Abrir biblioteca de Design System (.fig)"
-          >
-            <Library size={16} aria-hidden="true" />
-            <span className="hidden 2xl:inline">+ DS .fig</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenClipboardModal}
-            className={toolButton}
-            aria-label={commands.paste.label}
-            title="Colar do Figma (Cmd+V)"
-          >
-            <ClipboardPaste size={16} aria-hidden="true" />
-            <span className="hidden 2xl:inline">Colar</span>
-          </button>
-        </div>
+        {activeTab === "canvas" && (
+          <div className="flex items-center">
+            <button type="button" onClick={onOpenScreenFig} className={toolButton} aria-label={commands.open.label} title="Abrir arquivo .fig de tela">
+              <FolderOpen size={16} aria-hidden="true" />
+              <span className="hidden xl:inline">Abrir .fig</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenDsFig}
+              className={toolButton}
+              aria-label={commands.library.label}
+              title="Abrir biblioteca de Design System (.fig)"
+            >
+              <Library size={16} aria-hidden="true" />
+              <span className="hidden 2xl:inline">+ DS .fig</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenClipboardModal}
+              className={toolButton}
+              aria-label={commands.paste.label}
+              title="Colar do Figma (Cmd+V)"
+            >
+              <ClipboardPaste size={16} aria-hidden="true" />
+              <span className="hidden 2xl:inline">Colar</span>
+            </button>
+          </div>
+        )}
 
         <button
           type="button"
@@ -268,9 +275,9 @@ export function TopBar({
           title={targetRepoPath ? `Trocar repositório de código · ${targetRepoPath}` : "Selecionar repositório do projeto"}
         >
           <FolderGit2 size={15} aria-hidden="true" />
-          <span className="max-w-20 truncate xl:max-w-28">{repoLabel}</span>
+          <span className="sr-only max-w-28 truncate min-[1350px]:not-sr-only">{repoLabel}</span>
         </button>
-        <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+        <span className="h-5 w-px bg-line xl:mx-1" aria-hidden="true" />
         <button type="button" className={toolButton} onClick={onCommands} aria-label="Paleta de comandos" title="Paleta de comandos (⌘K / Ctrl+K)">
           <Search size={15} aria-hidden="true" />
         </button>

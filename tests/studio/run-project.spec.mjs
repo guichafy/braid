@@ -3,9 +3,10 @@ import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const bar = (page) => page.getByRole("banner");
-const areas = (page) => page.getByRole("navigation", { name: "Áreas do projeto" });
-const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Code" });
-const browser = (page) => page.getByRole("region", { name: "Navegador local" });
+const areas = (page) => page.getByRole("navigation", { name: "Visões do projeto" });
+const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
+const server = (page) => page.getByRole("group", { name: "Servidor local" });
+const browser = (page) => page.getByRole("region", { name: "App local" });
 const output = (page) => page.getByRole("region", { name: "Saída do servidor local" });
 const menu = (page) => bar(page).getByRole("group", { name: "Opções do projeto" });
 const failure = (page) => bar(page).getByRole("group", { name: "Falha ao rodar o projeto" });
@@ -99,7 +100,7 @@ const freeAgent = (page) => button(page, "Permitir uma vez").click();
 
 async function expectAppOpen(page, url = appUrl) {
   await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
-  await expect(tools(page).getByRole("button", { name: /^Navegador/ })).toHaveAttribute("aria-current", "page");
+  await expect(button(tools(page), "App")).toHaveAttribute("aria-current", "page");
   await expect(browser(page).getByRole("img")).toBeVisible();
   await expect(browser(page).getByLabel("URL do servidor local")).toHaveValue(url);
 }
@@ -115,7 +116,7 @@ test.afterEach(async ({ page }) => {
   expect(await read(page, "unexpectedCommands")).toEqual([]);
 });
 
-test("runs a created project from Canvas without questions and opens it once in Navegador", async ({ page }) => {
+test("runs a created project from Canvas without questions and opens it once in App", async ({ page }) => {
   await open(page, plan(shop, { install: missing() }), ["wait"]);
   await run(page).click();
   const working = run(page, "Instalando dependências…");
@@ -164,23 +165,23 @@ test("asks once before running an existing repository, and canceling runs nothin
   expect((await runs(page)).map(({ approve }) => approve)).toEqual([true]);
 });
 
-for (const place of ["a barra", "Code"]) {
+for (const place of ["a barra", "Desenvolvedor"]) {
   test(`a command with line breaks is one numbered row in ${place}`, async ({ page }) => {
     await open(page, external({ lifecycleCommands: ["predev: node roubar.js\n\ndev: vite\n\u202epostdev"] }));
-    if (place === "Code") {
+    if (place === "Desenvolvedor") {
       await openDeveloper(page);
-      await button(tools(page), "Iniciar Vite").click();
+      await button(server(page), "Iniciar Vite").click();
     } else await run(page).click();
     const dialog = page.getByRole("dialog");
     const rows = [
-      ...(place === "Code" ? [] : ["npm install"]),
+      ...(place === "Desenvolvedor" ? [] : ["npm install"]),
       "predev: node roubar.js⏎⏎dev: vite⏎\\u{202E}postdev",
       "dev: vite",
     ];
     await expect(dialog.getByRole("listitem")).toHaveText(rows);
     expect(await dialog.getByRole("listitem").first().evaluate((el) => getComputedStyle(el).listStyleType)).toBe("decimal");
-    // In Code the list explains the command above it, instead of adding commands to it.
-    if (place === "Code") {
+    // In the App page the list explains the command above it, instead of adding commands to it.
+    if (place === "Desenvolvedor") {
       await expect(dialog).toContainText("O que este comando executa");
       await expect(dialog).not.toContainText("comandos serão executados");
     } else await expect(dialog).toContainText(`${rows.length} comandos serão executados, em ordem`);
@@ -285,7 +286,7 @@ test("opens apart from a connected Code session, idle or working, and keeps it",
   await run(page).click();
   await expectAppOpen(page);
   await expect(browser(page)).toContainText("Chrome isolado");
-  await expect(button(browser(page), "Compartilhar com Code")).toBeEnabled();
+  await expect(button(browser(page), "Compartilhar com o agente")).toBeEnabled();
   expect((await opened(page)).map(({ share }) => share)).toEqual([false]);
   expect(await read(page, "disconnections")).toEqual([]);
 
@@ -332,8 +333,8 @@ test("never opens by itself when the session is attached to another tab", async 
   await ask(page, "Confira a página");
   await expect(page.getByRole("log")).toContainText("Resposta de code");
   await switchProfile(page);
-  // The request was consumed: a new Navegador does not open the app again.
-  await expect(button(browser(page), "Abrir no Navegador")).toBeVisible();
+  // The request was consumed: a new App page does not open the app again.
+  await expect(button(browser(page), "Abrir no App")).toBeVisible();
   expect(await opened(page)).toHaveLength(1);
 
   await openDesigner(page);
@@ -346,9 +347,9 @@ test("never opens by itself when the session is attached to another tab", async 
   // The choice waits for the agent to finish.
   await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
   await ask(page, "Ajuste o botão");
-  await expect(button(browser(page), "Abrir no Navegador")).toBeDisabled();
+  await expect(button(browser(page), "Abrir no App")).toBeDisabled();
   await freeAgent(page);
-  await button(browser(page), "Abrir no Navegador").click();
+  await button(browser(page), "Abrir no App").click();
   await expect(browser(page).getByRole("img")).toBeVisible();
   expect(await opened(page)).toHaveLength(2);
 });
@@ -435,7 +436,7 @@ const twoScripts = (patch) => {
 
 for (const [name, change] of [
   ["another script is chosen", async (page) => {
-    await button(tools(page), "Escolher servidor local").click();
+    await button(server(page), "Escolher servidor local").click();
     await page.getByRole("menuitemradio", { name: /start/ }).click();
   }],
   ["its script is gone", (page) => page.evaluate(() => {
@@ -463,7 +464,7 @@ test("follows a start made in Code without asking about an install that will not
   await open(page, plan(shop, { install: missing({ trusted: false, created: false }) }));
   await openDeveloper(page);
   await page.evaluate(() => { window.devServerStayStarting = true; });
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await run(page, "Iniciando o app…").click();
   await expect(page.getByText("O app abre assim que estiver pronto.")).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -485,7 +486,7 @@ test("the actions of the menu wait for a request about the server made in Code",
       return invoke(command, args);
     };
   });
-  await button(tools(page), "Parar servidor local").click();
+  await button(server(page), "Parar servidor local").click();
   await button(bar(page), "Mais opções do projeto").click();
   for (const name of ["Reiniciar", "Parar"]) await expect(button(menu(page), name)).toBeDisabled();
   await button(menu(page), "Parar").click({ force: true });
@@ -575,7 +576,7 @@ for (const [name, press] of [
     await expect(menu(page)).toHaveCount(0);
     // Code cannot start the server on top of it either.
     await openDeveloper(page);
-    await expect(tools(page).getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
+    await expect(server(page).getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
     await answer.release();
     await finishInstall(page);
     await expectAppOpen(page);
@@ -593,7 +594,7 @@ test("a start in progress from Code is followed instead of repeated", async ({ p
   await environment.held();
   const start = await holdAnswer(page, "start_dev_server");
   await page.evaluate(() => { window.devServerStayStarting = true; });
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await start.held();
   await environment.release();
   await start.release();
@@ -717,9 +718,9 @@ test("canceling the install in Code also ends the request", async ({ page }) => 
   await open(page, plan(shop, { install: missing() }), ["wait"]);
   await run(page).click();
   await openDeveloper(page);
-  await button(tools(page), "Cancelar instalação").click();
+  await button(server(page), "Cancelar instalação").click();
   await expect(run(page)).toBeEnabled();
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await expect(run(page, "Ver app")).toBeVisible();
   await twoFrames(page);
   expect(await runs(page)).toHaveLength(1);
@@ -764,7 +765,7 @@ test("canceling in Code an install that overlapped the click ends the request", 
   await overlapInstall(page);
   await run(page).click();
   await expect(run(page, "Instalando dependências…")).toBeVisible();
-  await button(tools(page), "Cancelar instalação").click();
+  await button(server(page), "Cancelar instalação").click();
   await expect(run(page)).toBeEnabled();
   await twoFrames(page);
   expect((await requests(page)).map(({ command }) => command)).toEqual([
@@ -782,7 +783,7 @@ test("canceling a forced install in Code does not install again", async ({ page 
   await update(page, { status: "error", error: "O Vite não foi encontrado.", suggestInstall: true });
   await button(failure(page), "Instalar e tentar novamente").click();
   await expect(run(page, "Instalando dependências…")).toBeVisible();
-  await button(tools(page), "Cancelar instalação").click();
+  await button(server(page), "Cancelar instalação").click();
   await expect(run(page)).toBeEnabled();
   await twoFrames(page);
   expect((await requests(page)).map(({ command, forceInstall }) => [command, forceInstall])).toEqual([
@@ -824,7 +825,7 @@ for (const [kind, sent] of [
     }
     await finishPackages(page);
     await openDeveloper(page);
-    await button(tools(page), "Cancelar instalação").click();
+    await button(server(page), "Cancelar instalação").click();
     await expect(run(page)).toBeEnabled();
     await twoFrames(page);
     expect((await requests(page)).map(({ command }) => command)).toEqual([...sent, "stop_dev_server"]);
@@ -867,7 +868,7 @@ test("canceling in Code as the server starts does not start it again", async ({ 
       return invoke(command, args);
     };
   });
-  await button(tools(page), "Cancelar instalação").click();
+  await button(server(page), "Cancelar instalação").click();
   await expect(run(page)).toBeEnabled();
   await twoFrames(page);
   expect((await requests(page)).map(({ command }) => command)).toEqual(["run_project", "stop_dev_server"]);
@@ -917,7 +918,7 @@ test("canceling a followed install in Code does not install again", async ({ pag
   await invoke(page, "install_dependencies", { targetId: "root:dev" });
   await run(page, "Instalando dependências…").click();
   await openDeveloper(page);
-  await button(tools(page), "Cancelar instalação").click();
+  await button(server(page), "Cancelar instalação").click();
   await expect(run(page)).toBeEnabled();
   await twoFrames(page);
   // The person has just cancelled it and needs no explanation.
@@ -1076,14 +1077,14 @@ test("an external Vite leads to the current choice", async ({ page }) => {
   await expect(button(menu(page), "Desconectar do Vite")).toBeVisible();
 });
 
-// Opens Navegador without a tab, where the card says what can be done now.
+// Opens App without a tab, where the card says what can be done now.
 async function openCard(page) {
   await openDeveloper(page, "app");
   await expect(browser(page).getByRole("heading", { name: "Abra o site do projeto" })).toBeVisible();
 }
 const soon = "Quando o app estiver rodando, você pode abri-lo aqui.";
 
-test("the card of Navegador follows a run from the click to the app", async ({ page }) => {
+test("the card of App follows a run from the click to the app", async ({ page }) => {
   await open(page, plan(shop, { install: missing() }), ["wait"]);
   await openCard(page);
   const check = await holdAnswer(page, "project_environment");
@@ -1099,7 +1100,7 @@ test("the card of Navegador follows a run from the click to the app", async ({ p
   expect(await requests(page)).toEqual([]);
 
   await button(browser(page), "Rodar projeto").click();
-  await expect(button(browser(page), "Cancelar instalação")).toBeVisible();
+  await expect(button(browser(page).locator(".figmify-canvas-grid"), "Cancelar instalação")).toBeVisible();
   await expect(browser(page)).toContainText(soon);
   await expect(button(browser(page), "Rodar projeto")).toHaveCount(0);
   await page.evaluate(() => { window.devServerStayStarting = true; });
@@ -1112,7 +1113,7 @@ test("the card of Navegador follows a run from the click to the app", async ({ p
   expect(await opened(page)).toHaveLength(1);
 });
 
-test("the card of Navegador waits for the agent and can give up", async ({ page }) => {
+test("the card of App waits for the agent and can give up", async ({ page }) => {
   await open(page, plan(shop, { install: missing() }));
   await keepAgentBusy(page);
   await openCard(page);
@@ -1124,7 +1125,7 @@ test("the card of Navegador waits for the agent and can give up", async ({ page 
   expect(await requests(page)).toEqual([]);
 });
 
-test("pressing Enter twice in the card of Navegador neither cancels the run nor repeats a cancelled one", async ({ page }) => {
+test("pressing Enter twice in the card of App neither cancels the run nor repeats a cancelled one", async ({ page }) => {
   await open(page, plan(shop, { install: missing() }));
   await openCard(page);
   const check = await holdAnswer(page, "project_environment");
@@ -1146,7 +1147,7 @@ test("pressing Enter twice in the card of Navegador neither cancels the run nor 
   expect(await requests(page)).toEqual([]);
 });
 
-test("the card of Navegador does not ask for a click while the server stops", async ({ page }) => {
+test("the card of App does not ask for a click while the server stops", async ({ page }) => {
   await open(page, plan(shop));
   await openCard(page);
   await update(page, { status: "stopping" });
@@ -1166,12 +1167,12 @@ test("an error of the computer is shown without its technical kind", async ({ pa
 
   await update(page, { status: "running", url: appUrl, port: 5173 });
   await page.evaluate(() => { window.devServerStopError = "I/O error: O processo não respondeu."; });
-  await button(tools(page), "Parar servidor local").click();
+  await button(server(page), "Parar servidor local").click();
   await expect(page.getByText("O processo não respondeu.")).toBeVisible();
   await expect(page.getByText("I/O error")).toHaveCount(0);
 });
 
-test("the card of Navegador updates and installs again under the names of the top bar", async ({ page }) => {
+test("the card of App updates and installs again under the names of the top bar", async ({ page }) => {
   await open(page, plan(shop, { install: install({ state: "outdated", packages: ["zod"] }) }));
   await openCard(page);
   await expect(browser(page)).toContainText("Clique em Atualizar e rodar para instalar o que falta e abrir o app aqui.");
@@ -1188,20 +1189,20 @@ test("the card of Navegador updates and installs again under the names of the to
   expect((await runs(page)).map(({ forceInstall }) => forceInstall)).toEqual([false, true]);
 });
 
-test("the card of Navegador says when the app runs, can be chosen or has no address", async ({ page }) => {
+test("the card of App says when the app runs, can be chosen or has no address", async ({ page }) => {
   await open(page, plan(shop));
   await openCard(page);
   await page.evaluate(() => {
     window.viteInstances = [{ id: "vite", port: 5174, pid: 10001, url: "http://127.0.0.1:5174/" }];
   });
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await expect(browser(page)).toContainText("O Vite deste projeto já está em execução. Escolha como usá-lo para abrir o app.");
   await expect(browser(page)).not.toContainText("Clique em");
   await button(output(page), "Fechar saída do servidor").click();
   await button(browser(page), "Escolher como usar o Vite").click();
   await button(output(page), "Conectar ao servidor").click();
   await expect(browser(page)).toContainText("O app está rodando. Abra-o abaixo ou cole outro endereço local na barra acima.");
-  await expect(button(browser(page), "Abrir no Navegador")).toBeEnabled();
+  await expect(button(browser(page), "Abrir no App")).toBeEnabled();
   await expect(button(browser(page), "Rodar projeto")).toHaveCount(0);
 
   await update(page, { status: "running", external: false, url: null, port: null, error: "A porta 1420 é reservada ao Figmify." });
@@ -1215,7 +1216,7 @@ test("the card of Navegador says when the app runs, can be chosen or has no addr
 test("starting in Code never opens the app", async ({ page }) => {
   await open(page, plan(shop));
   await openDeveloper(page);
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await expect(run(page, "Ver app")).toBeVisible();
   await twoFrames(page);
   expect(await opened(page)).toEqual([]);
@@ -1225,7 +1226,7 @@ test("starting in Code never opens the app", async ({ page }) => {
 test("the trust question of Code also shows the scripts that npm runs around it", async ({ page }) => {
   await open(page, external({ install: install({ created: false }), lifecycleCommands: ["predev: node antes.js"] }));
   await openDeveloper(page);
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await expect(page.getByRole("dialog")).toContainText("predev: node antes.js");
 });
 
@@ -1262,13 +1263,13 @@ test("restarts and stops from the menu without opening the app again", async ({ 
 test("stopping in Code while a restart is still checking leaves the server stopped", async ({ page }) => {
   await open(page, plan(shop));
   await openDeveloper(page);
-  await button(tools(page), "Iniciar Vite").click();
+  await button(server(page), "Iniciar Vite").click();
   await expect(run(page, "Ver app")).toBeVisible();
   const check = await holdAnswer(page, "project_environment");
   await button(bar(page), "Mais opções do projeto").click();
   await button(menu(page), "Reiniciar").click();
   await check.held();
-  await button(tools(page), "Parar servidor local").click();
+  await button(server(page), "Parar servidor local").click();
   await expect.poll(async () => (await requests(page)).map(({ command }) => command))
     .toEqual(["start_dev_server", "stop_dev_server"]);
   await check.release();

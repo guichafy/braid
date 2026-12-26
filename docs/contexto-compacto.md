@@ -1,6 +1,6 @@
 # IR compacta e Design-JSX
 
-Em Canvas e Code, use `get_implementation_context` com `docId`, `nodeId` e `compact: true`. Percorra `nextOffset` até `null`. Cada página contém até 64 camadas visíveis e seus próprios dicionários. O formato antigo continua disponível omitindo a opção. Em `get_frame_ir`, o padrão continua sendo Markdown.
+Em Designer e Desenvolvedor, use `get_implementation_context` com `docId`, `nodeId` e `compact: true`. Percorra `nextOffset` até `null`. Cada página contém até 64 camadas visíveis e seus próprios dicionários. O formato antigo continua disponível omitindo a opção. Em `get_frame_ir`, o padrão continua sendo Markdown.
 
 Para reconstruir uma camada, combine o corpo de `elements[template]` com os campos da ocorrência e substitua cada referência `{"style":"s0"}` pelo valor em `styles.s0`. Junte `textStyle` ao conteúdo e aos trechos de `text`. As coordenadas fracionárias, IDs e relações de parentesco permanecem em cada ocorrência. A contagem acontece depois de extrair corpos repetidos, de modo que um estilo exclusivo do corpo fica nele. Estilos nomeados e pinturas vinculadas continuam identificáveis mesmo com um uso. A resolução das props acontece antes do processamento.
 

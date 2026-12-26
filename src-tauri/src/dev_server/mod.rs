@@ -876,7 +876,7 @@ impl DevServerManager {
             if target.port_blocked {
                 state.push_log(
                     "system",
-                    "Aviso: a porta 1420 é reservada ao Figmify e não pode ser aberta no Navegador."
+                    "Aviso: a porta 1420 é reservada ao Figmify e não pode ser aberta no App."
                         .into(),
                 );
             }
@@ -1051,7 +1051,7 @@ where
                             }
                             ServerSignal::BlockedPort(port) => {
                                 let msg = format!(
-                                    "O servidor iniciou na porta {port}, reservada ao Figmify. Configure outra porta para abrir no Navegador."
+                                    "O servidor iniciou na porta {port}, reservada ao Figmify. Configure outra porta para abrir no App."
                                 );
                                 state.hint = None;
                                 state.status = DevServerStatus::Running;

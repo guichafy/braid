@@ -354,7 +354,7 @@ pub(crate) fn design_servers(
     }
     let refused = || {
         AppError::Acp(
-            "Confirme os MCPs do Design System ativo em Code, com um agente local.".into(),
+            "Confirme os MCPs do Design System ativo em Desenvolvedor, com um agente local.".into(),
         )
     };
     if area != Mode::Code

@@ -1,6 +1,6 @@
 # src-tauri/src/dev_server — Detecção e Ciclo de Vida do Servidor Local
 
-Detecta servidores Node/JS no repositório selecionado (Vite, Next.js, Astro, React Router, Remix, Nuxt, SvelteKit, Angular, CRA, Rsbuild, Parcel, Webpack e scripts `dev`/`start`/`serve`, inclusive workspaces) e gerencia instalação, início, parada, reinício e saída sanitizada na aba **Code**.
+Detecta servidores Node/JS no repositório selecionado (Vite, Next.js, Astro, React Router, Remix, Nuxt, SvelteKit, Angular, CRA, Rsbuild, Parcel, Webpack e scripts `dev`/`start`/`serve`, inclusive workspaces) e gerencia instalação, início, parada, reinício e saída sanitizada na aba **Desenvolvedor**.
 
 ## Mapa do módulo
 

@@ -3,7 +3,7 @@ import { test, expect, origin, serveApp, openDesigner, openDeveloper } from "./a
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
-const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
+const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Designer" });
 
 // Runs in the page.
 function installTemplate() {

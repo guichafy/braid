@@ -23,10 +23,10 @@ Use **somente** quando o usuário pedir verificação/inspeção visual no naveg
    - Para reproduzir fielmente o ambiente do Studio com **CSP de `src-tauri/tauri.conf.json`** e **IPC simulado**, use o servidor de [tests/studio/app.mjs](../../../tests/studio/app.mjs) e o mock de [tests/studio/tauri.mjs](../../../tests/studio/tauri.mjs) (ou rode um spec focado do Playwright com `--headed` / screenshot em `test-results/`).
 
 2. **Inspecione os cenários críticos:**
-   - **Viewports obrigatórios:** `1100 × 700` (largura mínima do app, onde o painel do chat em Code fica fixo em `350 px`) e `1440 × 900`.
+   - **Viewports obrigatórios:** `1100 × 700` (largura mínima do app, onde o painel do chat em Desenvolvedor fica fixo em `350 px`) e `1440 × 900`.
    - **Temas:** confira modo **claro** (padrão) e modo **escuro**; confirme que cores do documento `.fig` no Canvas nunca herdam variáveis de [src/index.css](../../../src/index.css).
    - **Console e CSP:** confirme zero erros de console e zero violações de Content Security Policy.
-   - **Acessibilidade visual:** contraste de texto/bordas, foco visível por teclado (`Tab`/`Esc`) e ausência de overflow horizontal nas barras superiores e abas de **Code**.
+   - **Acessibilidade visual:** contraste de texto/bordas, foco visível por teclado (`Tab`/`Esc`) e ausência de overflow horizontal nas barras superiores e abas de **Desenvolvedor**.
 
 3. **Ao usar `preview_*` (T3 Code):**
    - Verifique `preview_status` antes de abrir uma aba (`preview_open`), prefira locators de snapshot a coordenadas e feche a aba aberta ao terminar (a menos que o usuário peça para mantê-la).

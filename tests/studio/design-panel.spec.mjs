@@ -2,7 +2,7 @@ import { test, expect, origin, serveApp, openDesigner } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
-const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Canvas & IR" });
+const tools = (page) => page.getByRole("navigation", { name: "Ferramentas de Designer" });
 const inspector = (page) => page.getByRole("complementary", { name: "Inspetor de propriedades" });
 const card = (page) => page.getByRole("region", { name: "Code Connect da camada" });
 

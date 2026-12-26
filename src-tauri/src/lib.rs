@@ -1593,7 +1593,7 @@ async fn send_prompt(
         Some("tokens_suggest") => Some(TokenTaskKind::Suggest),
         Some("tokens_configure") if design => {
             return Err(AppError::InvalidInput(
-                "Configurar tokens grava arquivos. Envie o pedido pelo chat de Code.".into(),
+                "Configurar tokens grava arquivos. Envie o pedido pelo chat de Desenvolvedor.".into(),
             ));
         }
         Some("tokens_configure") => Some(TokenTaskKind::Configure),

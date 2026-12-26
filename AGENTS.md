@@ -99,7 +99,7 @@ pnpm build && pnpm exec playwright test --config tests/studio/playwright.config.
 - **Estilo:** sem ESLint/Prettier; siga o estilo do arquivo. Não rode `cargo fmt` no projeto todo (formate apenas o que alterou).
 - **Invariantes inegociáveis:**
   - **Figma offline:** zero chamadas à API do Figma ou token.
-  - **Canvas e Code separados:** sessões ACP, histórico e permissões isolados; ponte MCP só edita o Canvas durante pedido de design.
+  - **Designer e Desenvolvedor separados:** sessões ACP, histórico e permissões isolados; ponte MCP só edita o Canvas durante pedido de design.
   - **Arquivos do repositório:** todo caminho relativo passa por `src-tauri/src/acp/files.rs` (sem travessia nem symlinks).
   - **Dados sensíveis:** nunca exponha credenciais, variáveis de ambiente, URLs privadas ou argumentos de servidores na UI, logs ou testes.
 - **Não altere sem pedido explícito:**

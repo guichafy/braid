@@ -1,6 +1,6 @@
 # src-tauri/src/browser — Chrome Isolado, CDP e Revisão Visual
 
-Controla a aba compartilhada do Chrome em Code, a ponte com Chrome DevTools MCP e a medição visual 1× contra o Canvas.
+Controla a aba compartilhada do Chrome em Desenvolvedor, a ponte com Chrome DevTools MCP e a medição visual 1× contra o Canvas.
 
 ## Mapa do módulo
 

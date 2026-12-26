@@ -40,7 +40,7 @@ export function CanvasToolbar({
 
   return (
     <nav
-      aria-label="Ferramentas de Canvas & IR"
+      aria-label="Ferramentas de Designer"
       className="@container flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-panel px-3"
     >
       {pages.map(({ id, label, icon: Icon }) => (

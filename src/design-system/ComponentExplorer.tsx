@@ -494,8 +494,8 @@ export function ComponentExplorer({
                   </button>
                   <button
                     type="button"
-                    aria-label="Abrir código em Code"
-                    title="Abrir código-fonte na aba Code (inclui dependências)"
+                    aria-label="Abrir código"
+                    title="Abrir código-fonte em Arquivos (inclui dependências)"
                     onClick={() => void onOpenComponentCode(selectedComp)}
                     className="flex min-h-8 items-center justify-center rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-body hover:border-accent/60 hover:text-ink"
                   >
@@ -511,7 +511,7 @@ export function ComponentExplorer({
                       )
                     }
                   >
-                    Usar em Code
+                    Usar no código
                   </button>
 
                   <button

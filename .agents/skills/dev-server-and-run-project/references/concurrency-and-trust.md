@@ -28,8 +28,8 @@ Detalhamento técnico extraído de `dev_server/` e `src/agent/` para consulta so
 
 ## 4. Controladores no frontend (`useDevServer.ts`, `useRunProject.ts`, `CodeBrowser.tsx`)
 
-- Um único controlador de servidor vive em `App` e atende Canvas e Code. Busca o servidor ao abrir o projeto em qualquer área; polling periódico, reconexão e abertura automática de saída só rodam com **Code** visível.
+- Um único controlador de servidor vive em `App` e atende Designer e Desenvolvedor. Busca o servidor ao abrir o projeto em qualquer área; polling periódico, reconexão e abertura automática de saída só rodam com **Desenvolvedor** visível.
 - Linhas de log vivem em `controller.logs` fora do estado React de `App`: leia via `useSyncExternalStore` apenas onde a saída é exibida para não re-renderizar o Canvas.
-- Em `useRunProject.ts`, só existe um pedido ativo (em ref com `visit` e `script`). Cancelar, trocar projeto ou desmontar limpa a ref. Só `run` e `view` geram `OpenRequest` (consumido uma vez por `CodeBrowser`): `run` recarrega aba já aberta; `view` não recarrega. Com sessão de Code conectada/ocupada, abre em aba isolada; se a sessão já usa outra aba, nada abre sem clique.
-- `CreatedProject` instala dependências uma vez em segundo plano sem perguntar nem abrir aba, cedendo a vez ao primeiro clique e aguardando o agente de Code ficar livre.
+- Em `useRunProject.ts`, só existe um pedido ativo (em ref com `visit` e `script`). Cancelar, trocar projeto ou desmontar limpa a ref. Só `run` e `view` geram `OpenRequest` (consumido uma vez por `CodeBrowser`): `run` recarrega aba já aberta; `view` não recarrega. Com sessão de Desenvolvedor conectada/ocupada, abre em aba isolada; se a sessão já usa outra aba, nada abre sem clique.
+- `CreatedProject` instala dependências uma vez em segundo plano sem perguntar nem abrir aba, cedendo a vez ao primeiro clique e aguardando o agente de Desenvolvedor ficar livre.
 - No cartão do servidor sem página aberta (`CodeBrowser.tsx`), cada fase tem `key` própria e mantém o foco no cartão para que um segundo `Enter` não reverta a ação.

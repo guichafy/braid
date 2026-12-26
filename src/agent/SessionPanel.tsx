@@ -349,7 +349,7 @@ export function SessionPanel({
           <details>
             <summary>Ferramentas oferecidas <strong>{mcpTools.length}</strong></summary>
             <small>Servidor MCP integrado</small>
-            {session.mcpLive && <small>Edição disponível apenas no chat de Canvas & IR.</small>}
+            {session.mcpLive && <small>Edição disponível apenas no chat de Designer.</small>}
             <ul>{mcpTools.map((t) => <li key={t}>{t}</li>)}</ul>
           </details>
         )}

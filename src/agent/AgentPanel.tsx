@@ -56,7 +56,7 @@ export interface AgentPrefillOptions {
 interface Props {
   workspace: WorkspaceSnapshot;
   agent: AgentController;
-  /** The Canvas chat shown beside Canvas & IR → Tokens. */
+  /** The Canvas chat shown beside Designer → Tokens. */
   tokensContext?: boolean;
   /** Hands to Code a request that writes to the repository. */
   onCodeTask?: (text: string, options: AgentPrefillOptions) => void;
@@ -584,7 +584,7 @@ export function AgentPanel({
       },
       {
         Icon: SwatchBook,
-        name: "Configurar tokens no repositório (em Code)",
+        name: "Configurar tokens no repositório (em Desenvolvedor)",
         writes: true,
         text: `Configure os tokens do Figma nos arquivos reais de estilo/tema do repositório para o Design System ${dsName}, respeitando a stack e os modos do projeto. Preserve a compatibilidade do app e devolva a proposta estruturada atualizada ao final.`,
         attach: false,
@@ -594,7 +594,7 @@ export function AgentPanel({
     if (node) {
       list.push({
         Icon: Layers,
-        name: "Revisar cores sem token no frame (em Code)",
+        name: "Revisar cores sem token no frame (em Desenvolvedor)",
         writes: true,
         text: "Revise os desvios de cor do frame em audit_ds_coverage. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.",
         attach: true,
@@ -684,11 +684,11 @@ export function AgentPanel({
     ? modelWithLevel(session) ?? "Modelo não informado"
     : requestedModel ? `Solicitado · ${requestedModel}` : null;
   const usage = contextWindow(session)?.percent;
-  const area = design ? "Canvas & IR" : "Code";
+  const area = design ? "Designer" : "Desenvolvedor";
   return (
     <section
       className="agent-root agent-chat"
-      aria-label={design ? "Chat do Canvas" : "Chat de Code"}
+      aria-label={design ? "Chat de Designer" : "Chat de Desenvolvedor"}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || tab === "chat" || event.defaultPrevented) return;
         event.stopPropagation();
@@ -760,7 +760,7 @@ export function AgentPanel({
           className="flex shrink-0 items-center gap-1.5 border-b border-line bg-selected/60 px-3 py-1.5 text-[11px] font-medium text-accent"
         >
           <CodeXml className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">Canvas & IR · repositório somente para leitura</span>
+          <span className="truncate">Designer · repositório somente para leitura</span>
         </div>
       )}
       {tab === "history" ? (
@@ -802,7 +802,7 @@ export function AgentPanel({
               </p>
               <p>
                 Execuções reais com ferramentas ou arquivos e sem falhas reforçam verificações da
-                auditoria. Revisões feitas no modo comparação do Navegador ficam salvas de imediato.
+                auditoria. Revisões feitas no modo comparação do App ficam salvas de imediato.
               </p>
               <p className="mt-3 text-muted">
                 Só contagens e preferências ficam no computador. Desative para impedir o uso. Uma skill
@@ -916,7 +916,7 @@ export function AgentPanel({
                     <>
                       {agentName} analisa o repositório via ACP e sugere os vínculos dos tokens do Figma para{" "}
                       <strong>{ds?.name ?? "o Design System ativo"}</strong>. Para gravar no projeto, use{" "}
-                      <strong>Configurar tokens no repositório (em Code)</strong>, que leva o pedido ao chat de Code.
+                      <strong>Configurar tokens no repositório (em Desenvolvedor)</strong>, que leva o pedido ao chat de Desenvolvedor.
                     </>
                   ) : design ? (
                     mock ? (
@@ -947,7 +947,7 @@ export function AgentPanel({
                   <div className="chat-recent-box">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-muted">
-                        Conversas recentes ({design ? "Canvas & IR" : "Code"})
+                        Conversas recentes ({design ? "Designer" : "Desenvolvedor"})
                       </span>
                       {history.length > 3 && (
                         <button
@@ -1146,7 +1146,7 @@ export function AgentPanel({
             )}
             {busyElsewhere && (
               <p className="mb-2 text-xs text-muted" role="status">
-                Aguarde a execução em {design ? "Code" : "Canvas & IR"} para enviar.
+                Aguarde a execução em {design ? "Desenvolvedor" : "Designer"} para enviar.
               </p>
             )}
             {blocked && !busyElsewhere && <p className="mb-2 text-xs text-muted" role="status">{blocked}</p>}
@@ -1266,7 +1266,7 @@ export function AgentPanel({
                   className="shrink-0"
                   disabled={locked}
                   onClick={onImplement}
-                  title="Preparar implementação da seleção em Code"
+                  title="Preparar implementação da seleção no código"
                 >
                   <CodeXml />
                   Implementar

@@ -96,7 +96,7 @@ export function ChatHistoryView({
     <div className="flex min-h-0 flex-1 flex-col px-3">
       <div className="flex items-center justify-between gap-2 py-3">
         <h2 className="min-w-0">
-          Histórico · {design ? "Canvas & IR" : "Code"}
+          Histórico · {design ? "Designer" : "Desenvolvedor"}
         </h2>
         <button type="button" onClick={onClose} title="Voltar à conversa" aria-label="Voltar à conversa">
           <X />
@@ -115,7 +115,7 @@ export function ChatHistoryView({
                   setQuery("");
                 }
               }}
-              aria-label={design ? "Buscar chats de Canvas & IR" : "Buscar chats de Code"}
+              aria-label={design ? "Buscar chats de Designer" : "Buscar chats de Desenvolvedor"}
               placeholder="Buscar no histórico…"
               className="chat-search min-w-0 flex-1 bg-transparent py-1.5 text-xs text-ink"
               value={query}
@@ -137,11 +137,11 @@ export function ChatHistoryView({
             {design ? <Paintbrush size={18} /> : <CodeXml size={18} />}
           </div>
           <p className="text-xs font-medium text-ink">
-            Nenhum chat salvo em {design ? "Canvas & IR" : "Code"}
+            Nenhum chat salvo em {design ? "Designer" : "Desenvolvedor"}
           </p>
           <p className="mt-1 text-xs leading-relaxed text-muted">
             As conversas desta área são salvas localmente por projeto e ficam separadas do modo{" "}
-            {design ? "Code" : "Canvas & IR"}.
+            {design ? "Desenvolvedor" : "Designer"}.
           </p>
         </div>
       ) : !filtered.length ? (
@@ -151,7 +151,7 @@ export function ChatHistoryView({
       ) : (
         <ul
           className="figmify-scroll min-h-0 space-y-1 overflow-y-auto pb-3"
-          aria-label={design ? "Conversas salvas em Canvas & IR" : "Conversas salvas em Code"}
+          aria-label={design ? "Conversas salvas em Designer" : "Conversas salvas em Desenvolvedor"}
         >
           {filtered.map((item) => {
             const isCurrent = item.id === activeChatId;

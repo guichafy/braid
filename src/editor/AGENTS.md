@@ -1,6 +1,6 @@
 # src/editor — Viewport do Canvas, Inspetor e Árvore de Camadas
 
-Interface interativa da área **Canvas & IR**: manipulação direta no Canvas infinito, árvore de camadas, propriedades de design, inspetor e seleção de imagens.
+Interface interativa da área **Designer**: manipulação direta no Canvas infinito, árvore de camadas, propriedades de design, inspetor e seleção de imagens.
 
 ## Mapa do módulo
 
@@ -16,7 +16,7 @@ Interface interativa da área **Canvas & IR**: manipulação direta no Canvas in
 - [MissingFontsDialog.tsx](MissingFontsDialog.tsx) — botão e lista das fontes do arquivo que faltam no computador. O comando `layout_canvas_text` informa as substituições a [../lib/fonts.ts](../lib/fonts.ts) e `set_missing_fonts` leva a lista à IR.
 - [MissingImagesNotice.tsx](MissingImagesNotice.tsx) — aviso de imagens ausentes. Em uma colagem, conta o documento inteiro e pede o `.fig` de origem. Em um arquivo aberto, considera só as camadas visíveis da página atual, leva a elas e pode ser dispensado.
 - [CodeConnectCard.tsx](CodeConnectCard.tsx) — cartão **Code Connect** da aba **Design**: componente vinculado à camada ou atalho para criar o vínculo.
-- [LayerTree.tsx](LayerTree.tsx) — sidebar esquerda unificada de **Canvas & IR** com alternância **Chat** | **Layers** | **Assets** (largura ajustável), criação de `.fig`, busca/filtro, aba **Assets** com `ComponentSet`s reais da biblioteca `.ds.fig` por categoria (arraste e `+`) e atalho para anexar `Biblioteca.ds.fig` shadcn/ui.
+- [LayerTree.tsx](LayerTree.tsx) — sidebar esquerda unificada de **Designer** com alternância **Chat** | **Layers** | **Assets** (largura ajustável), criação de `.fig`, busca/filtro, aba **Assets** com `ComponentSet`s reais da biblioteca `.ds.fig` por categoria (arraste e `+`) e atalho para anexar `Biblioteca.ds.fig` shadcn/ui.
 - [LayersPanel.tsx](LayersPanel.tsx) — aba **Layers**: lista de páginas por arquivo (vazias recolhidas, remoção segura de documentos), árvore da página ativa, revelação da seleção e cópia de página inteira para o Figma. A lógica pura fica em [../lib/layerTree.ts](../lib/layerTree.ts).
 - [SidebarDivider.tsx](SidebarDivider.tsx) — divisor de largura da sidebar (ponteiro e teclado).
 - [ImagePicker.tsx](ImagePicker.tsx) — leitura e validação de arquivos de imagem importados para preenchimentos.
