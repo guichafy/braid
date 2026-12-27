@@ -2,6 +2,7 @@
 //! `Package`: a set of files with a digest and the items that a project can turn on.
 
 mod format;
+mod store;
 
 use crate::error::{AppError, AppResult};
 use serde::Serialize;

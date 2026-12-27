@@ -202,7 +202,7 @@ impl PluginStore {
     pub fn save_project(&self, repo: &Path, state: &ProjectState) -> AppResult<()>
 }
 pub(crate) fn default_key(ds: &DesignSystemProfile) -> String      // "shadcn" for spec shadcn-registry, else ds.id
-pub(crate) fn builtin(key: &str) -> Vec<(Approval, Vec<PackageFile>)>
+pub(crate) fn builtin(key: &str) -> AppResult<Vec<(Approval, Vec<PackageFile>)>>
 ```
 
 Regras fixas:
@@ -210,7 +210,7 @@ Regras fixas:
 - `shadcn-ui` e `shadcn-base-ui` dividem a chave `shadcn`.
 - `builtin("shadcn")` tem um plugin `shadcn`, com todos os itens ligados: `.claude-plugin/plugin.json`, `skills/shadcn/**` de `toolkit::official_files` e `.mcp.json` com `npx --yes shadcn@4.24.1 mcp`. As outras chaves não trazem nada. `source` é `figmify`, e `version` é `4.24.1`.
 - Sem arquivo gravado, `default_set` devolve o incluído no app. Gravado, vale o gravado, mesmo que o app traga uma versão nova.
-- Pastas: `files/<digest>/`, `defaults/<chave>.json` e `projects/<sha256 do caminho>.json`. Gravações por `write_private_atomic`. Arquivos entram por pasta temporária e `rename`.
+- Pastas: `files/<digest>/`, `defaults/<sha256 da chave>.json` e `projects/<sha256 do caminho>.json`. Gravações por `write_private_atomic`. Arquivos entram por pasta temporária e `rename`.
 - Um JSON corrompido é erro, nunca um estado vazio.
 - `save_files` relê o que gravou e confere o digest, porque o macOS funde nomes que só diferem na normalização Unicode.
 
