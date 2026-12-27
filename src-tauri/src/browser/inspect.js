@@ -386,10 +386,9 @@
       }
     }
     const name = extractComponentName(fiber.type);
-    if (name && componentStack[componentStack.length - 1] !== name) {
-      componentStack.push(name);
-      if (componentStack.length >= 6) break;
-    }
+    if (name && componentStack.length < 6 && componentStack.at(-1) !== name) componentStack.push(name);
+    // A library may nest more components than the list has room for before the one of the app.
+    if (!searching && componentStack.length === 6) break;
   }
   if (onlyCreation) return creation;
 
