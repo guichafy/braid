@@ -9,7 +9,7 @@ import { agentDisplayName, canShareCodeBrowser } from "./agent/providers";
 import { ScreenQueueBar } from "./agent/ScreenQueueBar";
 import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
-import { buildInspectPrompt, forgetSharing, savedSharing, sharesQuietly, type InspectedElement } from "./agent/browser";
+import { buildInspectPrompt, forgetSharing, opensShared, savedSharing, type InspectedElement } from "./agent/browser";
 import { forgetScript } from "./agent/runProject";
 import { useDevServer } from "./agent/useDevServer";
 import { useRunProject } from "./agent/useRunProject";
@@ -251,14 +251,15 @@ export default function App() {
   }, entry, activeTab === "code");
   const installing = devServer.snapshot.status === "installing" || (devServer.pending && !!devServer.pendingInstall());
   const createdHere = Boolean(entry?.created) && entry?.path === workspace?.targetRepoPath;
-  // A request typed for a project that starts from code is for the app that is about to open.
-  const firstOpening = runner.settling && createdHere && entry?.origin === "code";
-  // While Chrome opens to be shared with the agent, the backend refuses a turn. `CodeBrowser` shares
-  // a page that nobody asked for under this same rule.
-  // With a shared page already open, the start opens no other Chrome.
-  const openingShared = runner.settling && !!workspace?.targetRepoPath && !code.session.connected
-    && !codeBrowserShared && canShareCodeBrowser(workspace.acpConfig)
-    && sharesQuietly(savedSharing(workspace.targetRepoPath), createdHere);
+  // A request typed for a project that starts from code is for the app that is about to open, also
+  // when the person runs it before it opened on its own.
+  const firstOpening = (runner.settling || runner.tookOver) && createdHere && entry?.origin === "code";
+  // While Chrome opens to be shared with the agent, the backend refuses a turn. With a shared page
+  // already open, the start opens no other Chrome.
+  const openingShared = runner.settling && !!workspace?.targetRepoPath && !codeBrowserShared && opensShared({
+    saved: savedSharing(workspace.targetRepoPath), createdByFigmify: createdHere,
+    localAgent: canShareCodeBrowser(workspace.acpConfig), connected: code.session.connected,
+  });
   const OPENING = "O app está abrindo. Seu pedido já pode ser escrito.";
   const codeBlocked = firstOpening ? OPENING
     : installing ? "Aguarde a instalação das dependências." : openingShared ? OPENING : "";

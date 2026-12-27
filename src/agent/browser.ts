@@ -308,3 +308,11 @@ export const forgetSharing = (repoPath: string) => forgetProjectValue(sharingKey
 
 /** The page of a repository that came from elsewhere is only shared by a choice of the person. */
 export const sharesQuietly = (saved: boolean | null, createdByFigmify: boolean): boolean => saved ?? createdByFigmify;
+
+/** Whether a page that opens without a click is shared with the agent. A connected session is never ended. */
+export const opensShared = ({ saved, createdByFigmify, localAgent, connected }: {
+  saved: boolean | null;
+  createdByFigmify: boolean;
+  localAgent: boolean;
+  connected: boolean;
+}): boolean => localAgent && !connected && sharesQuietly(saved, createdByFigmify);

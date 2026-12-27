@@ -46,7 +46,7 @@ import {
   sameOrigin,
   savedSharing,
   screenName,
-  sharesQuietly,
+  opensShared,
   type BrowserAction,
   type InspectedElement,
   type OpenBrowser,
@@ -567,8 +567,10 @@ export function CodeBrowser({
         const menu = document.activeElement.closest("[role=menu]");
         interrupted.current = menu ? picker.current : document.activeElement;
       }
-      const apart = quiet && !sharesQuietly(savedSharing(repoPath), created);
-      await open(url, { isolated: isolated || session.connected || apart, keep, quiet });
+      const apart = quiet
+        ? !opensShared({ saved: savedSharing(repoPath), createdByFigmify: created, localAgent, connected: session.connected })
+        : session.connected;
+      await open(url, { isolated: isolated || apart, keep, quiet });
     } else if (started) {
       // The page was left without its server, and may be an error page that never tries again.
       exitComparison();
