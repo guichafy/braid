@@ -75,20 +75,39 @@ test("Grid inspector keeps track IDs and sends cell anchors and spans through ed
     .toMatchObject({ columnAnchor: initial[1].id, columnSpan: 2 });
 });
 
-const gridOf = (page, name) => page.evaluate((name) => {
+const nodeOf = (page, name) => page.evaluate((name) => {
   const screen = window.prototypeDocument.pages[0].children[0];
-  return (screen.name === name ? screen : screen.children.find((node) => node.name === name)).grid;
+  return screen.name === name ? screen : screen.children.find((node) => node.name === name);
 }, name);
+const gridOf = async (page, name) => (await nodeOf(page, name)).grid;
 
-/** Keep the answers of the next edits. `answer` lets the oldest one go. */
+/** Keep the answers of the next edits. `answer` and `refuse` let the oldest one go. */
 async function holdAnswers(page) {
   await page.evaluate(() => { window.heldEdits = []; });
 }
+const waiting = (page) => page.evaluate(() => window.heldEdits.length);
+/** The fields already had the values before the answer. Its own name for a layer says that it arrived. */
 async function answer(page) {
-  await expect.poll(() => page.evaluate(() => window.heldEdits.length)).toBeGreaterThan(0);
+  await expect.poll(() => waiting(page)).toBeGreaterThan(0);
+  const name = await page.evaluate(() => {
+    window.answers = (window.answers ?? 0) + 1;
+    const name = `Contador ${window.answers}`;
+    window.heldEdits.shift()((doc) => { doc.pages[0].children[0].children.at(-1).name = name; });
+    return name;
+  });
+  await expect(layer(page, name)).toBeVisible();
+}
+async function refuse(page) {
+  await expect.poll(() => waiting(page)).toBeGreaterThan(0);
   await page.evaluate(() => { window.heldEdits.shift()(); });
 }
-const waiting = (page) => page.evaluate(() => window.heldEdits.length);
+/** Someone else changes a layer, as the agent does. */
+const outside = (page, name, change) => page.evaluate(([name, change]) => {
+  const screen = window.prototypeDocument.pages[0].children[0];
+  const node = screen.name === name ? screen : screen.children.find((node) => node.name === name);
+  for (const [key, value] of Object.entries(change)) node[key] = { ...node[key], ...value };
+  window.emitWorkspaceUpdate({ documents: [structuredClone(window.prototypeDocument)] });
+}, [name, change]);
 
 test("Grid edits made before the previous answer add up", async ({ page }) => {
   await layer(page, "Preferências").click();
@@ -171,10 +190,10 @@ test("a refused Grid edit gives the field back to the document", async ({ page }
   await field("Colunas").fill("80px 2fr");
   await field("Colunas").press("Enter");
   await expect(field("Entre colunas")).toHaveValue("24");
-  await answer(page);
+  await refuse(page);
   await expect(field("Entre colunas")).toHaveValue("12");
   await expect(field("Colunas")).toHaveValue("80px 2fr");
-  await answer(page);
+  await refuse(page);
   await expect(field("Colunas")).toHaveValue("1fr 1fr");
   await expect(page.getByText(/Erro ao editar layout/)).toBeVisible();
 
@@ -214,16 +233,12 @@ test("a Grid edit on its way stays with its layer, and the document wins afterwa
   await expect(field("Entre linhas")).toHaveValue("8");
 
   // The agent changes the grid while an edit is on its way, and again after the answer.
-  const outside = (change) => page.evaluate((change) => {
-    Object.assign(window.prototypeDocument.pages[0].children[0].grid, change);
-    window.emitWorkspaceUpdate({ documents: [structuredClone(window.prototypeDocument)] });
-  }, change);
   await field("Entre colunas").fill("30");
-  await outside({ rowGap: 16 });
+  await outside(page, "Preferências", { grid: { rowGap: 16 } });
   await expect(field("Entre linhas")).toHaveValue("16");
   await expect(field("Entre colunas")).toHaveValue("30");
   await answer(page);
-  await outside({ columnGap: 40, rowGap: 20, columns: [{ id: "9:1", kind: "FIXED", value: 64 }] });
+  await outside(page, "Preferências", { grid: { columnGap: 40, rowGap: 20, columns: [{ id: "9:1", kind: "FIXED", value: 64 }] } });
   await expect(field("Entre colunas")).toHaveValue("40");
   await expect(field("Entre linhas")).toHaveValue("20");
   await expect(field("Colunas")).toHaveValue("64px");
