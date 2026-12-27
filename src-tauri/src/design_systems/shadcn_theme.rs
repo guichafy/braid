@@ -1468,6 +1468,48 @@ mod tests {
     }
 
     #[test]
+    fn a_library_updates_what_the_profile_already_keeps() {
+        use ThemeScope::Library;
+        let (_parent, mut ws) = developer_project();
+        let index = position(&ws, DocumentRole::DesignSystem);
+        let library = ws.documents.remove(index);
+        for index in 0..CHOICES.len() {
+            apply_in(&mut ws, Library, choice(index), true);
+        }
+        let count = ws.active_ds().reference_tokens.len();
+        ws.documents.insert(index, library);
+        for (style, radius) in [("vega", "0.75rem"), ("nova", "1.25rem")] {
+            apply_in(&mut ws, Library, json!({"style": style}), true);
+            for edit in [
+                json!({"radius": radius, "radiusSource": "custom"}),
+                json!({"font": "Arial"}),
+                json!({"shadow": 3}),
+                json!({"metricOverrides": {"sizeControlMd": 34, "spacingCard": 30}}),
+            ] {
+                apply_in(&mut ws, Library, edit, true);
+            }
+            let chosen = shown(&open_in(&ws, Library));
+            // A change that Designer takes back leaves the profile as it was.
+            let kept = json!(ws.active_ds().reference_tokens);
+            let id = ws.documents[index].id.clone();
+            apply_in(&mut ws, Library, choice(0), false);
+            assert_ne!(json!(ws.active_ds().reference_tokens), kept);
+            crate::editor::library::undo_in_workspace(&mut ws.documents, &mut ws.history, &id).unwrap();
+            reconcile_theme_history(&mut ws, &id);
+            assert_eq!(json!(ws.active_ds().reference_tokens), kept);
+
+            let library = ws.documents.remove(index);
+            assert_eq!(shown(&open_in(&ws, Library)), chosen, "{style}");
+            ws.documents.insert(index, library);
+        }
+        assert_eq!(ws.active_ds().reference_tokens.len(), count);
+        ws.documents.remove(index);
+        apply_in(&mut ws, Library, json!({"css": ":root { --primary: #123456; }"}), true);
+        let css = theme_css(&ws);
+        assert!(css.contains("--radius: 1.25rem;") && css.contains("--font-sans: Arial;"), "{css}");
+    }
+
+    #[test]
     fn without_a_library_the_profile_follows_what_an_agent_chose() {
         let (_parent, mut ws) = project_without_a_library(true);
         for index in 0..CHOICES.len() {
