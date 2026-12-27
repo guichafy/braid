@@ -2271,6 +2271,18 @@ mod tests {
             assert_eq!(json!(saved_references(&ws)), references(&ws), "sync {sync}");
         }
 
+        // The file has the first of two themes, and both are undone before the next sync.
+        let (_parent, mut ws) = project_without_a_library(true);
+        let id = ws.documents[0].id.clone();
+        let kept = references(&ws);
+        apply_in(&mut ws, Frame, radius("0.75rem"), true);
+        apply_in(&mut ws, Frame, json!({"font": "Georgia"}), false);
+        undo(&mut ws, &id);
+        undo(&mut ws, &id);
+        assert_eq!(references(&ws), kept);
+        apply_in(&mut ws, Library, color("#123456"), true);
+        assert_eq!(names(&json!(saved_references(&ws))), names(&kept));
+
         // A style chosen later is in the reference that the theme created.
         let (_parent, mut ws) = project_without_a_library(true);
         let id = ws.documents[0].id.clone();
