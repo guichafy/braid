@@ -758,53 +758,55 @@ fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
             token.value.clone_from(value);
         }
     }
-    // With a library, `Style` keeps these values. Without one, `profile_style` reads them back.
-    if plan.resolved.target != Some(DocumentRole::DesignSystem) {
-        let style = &preview.style;
-        let alone = plan.resolved.target.is_none();
-        let original = &plan.resolved.original;
-        let original = studio::style_texts(&original.metrics, original.shadow);
-        let values = studio::style_texts(&preview.metrics, preview.shadow);
-        let chosen: Vec<_> = values
-            .iter()
-            .filter(|value| match (ctx, value.0) {
-                (Some(_), _) => !original.contains(value),
-                // Without a context the original values are not the ones of the project.
-                (None, name) if name.starts_with("radius/") => plan.resolved.change_radius,
-                (None, name) => {
-                    plan.resolved.style_updates.contains_key(&studio::css_name(name))
-                        || plan.resolved.density_updates.contains_key(name)
-                }
-            })
-            .map(|(name, _)| *name)
-            .collect();
-        for (name, value) in values {
-            let key = studio::css_name(name);
-            let index = profile.reference_tokens.iter().position(|t| t.css_var == key);
-            // The next style starts from the choices of this one, so they need to be there.
-            let carried = alone
-                && ctx.is_some()
-                && plan.resolved.change_style
-                && index.is_some_and(|i| studio::has_styles(&profile.reference_tokens[i]));
-            if !carried && !chosen.iter().any(|other| studio::chosen_together(name, other)) {
-                continue;
+    // Without a library, `profile_style` reads these values back. With one, `Style` keeps them, and
+    // the profile only follows the choices that it already had. Otherwise the old ones would come
+    // back when the library leaves the project.
+    let library = plan.resolved.target == Some(DocumentRole::DesignSystem);
+    let alone = plan.resolved.target.is_none();
+    let style = &preview.style;
+    let original = &plan.resolved.original;
+    let original = studio::style_texts(&original.metrics, original.shadow);
+    let values = studio::style_texts(&preview.metrics, preview.shadow);
+    let chosen: Vec<_> = values
+        .iter()
+        .filter(|value| match (ctx, value.0) {
+            (Some(_), _) => !original.contains(value),
+            // Without a context the original values are not the ones of the project.
+            (None, name) if name.starts_with("radius/") => plan.resolved.change_radius,
+            (None, name) => {
+                plan.resolved.style_updates.contains_key(&studio::css_name(name))
+                    || plan.resolved.density_updates.contains_key(name)
             }
-            let previous = index.map(|i| profile.reference_tokens[i].value.clone());
-            let index = index.unwrap_or_else(|| {
-                profile.reference_tokens.push(new_reference(&key));
-                profile.reference_tokens.len() - 1
-            });
-            let token = &mut profile.reference_tokens[index];
-            record(&key, "Atual", previous, &value);
-            let previous = token.mode_values.insert(style.clone(), value.clone());
-            record(&key, style, previous, &value);
-            token.value = value;
+        })
+        .map(|(name, _)| *name)
+        .collect();
+    for (name, value) in values {
+        let key = studio::css_name(name);
+        let index = profile.reference_tokens.iter().position(|t| t.css_var == key);
+        let has_styles = index.is_some_and(|i| studio::has_styles(&profile.reference_tokens[i]));
+        let chosen = chosen.iter().any(|other| studio::chosen_together(name, other));
+        // The next style starts from the choices of this one, so they need to be there.
+        let carried = alone && ctx.is_some() && plan.resolved.change_style && has_styles;
+        if !carried && !(chosen && (!library || has_styles)) {
+            continue;
         }
-        // Nothing else keeps a style that the code did not receive.
-        if let Some(ctx) = ctx.filter(|ctx| alone && !input.sync_to_code && ctx.style != *style) {
-            record(STYLE_CHOICE, "Atual", Some(ctx.style.clone()), style);
-        }
-    } else if plan.resolved.change_radius
+        let previous = index.map(|i| profile.reference_tokens[i].value.clone());
+        let index = index.unwrap_or_else(|| {
+            profile.reference_tokens.push(new_reference(&key));
+            profile.reference_tokens.len() - 1
+        });
+        let token = &mut profile.reference_tokens[index];
+        record(&key, "Atual", previous, &value);
+        let previous = token.mode_values.insert(style.clone(), value.clone());
+        record(&key, style, previous, &value);
+        token.value = value;
+    }
+    // Nothing else keeps a style that the code did not receive.
+    if let Some(ctx) = ctx.filter(|ctx| alone && !input.sync_to_code && ctx.style != *style) {
+        record(STYLE_CHOICE, "Atual", Some(ctx.style.clone()), style);
+    }
+    if library
+        && plan.resolved.change_radius
         && (ctx.is_none() || preview.changes.iter().any(|v| v.token == "--radius"))
     {
         if let Some(token) = profile

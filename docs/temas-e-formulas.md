@@ -70,7 +70,7 @@ Sem biblioteca, o perfil guarda também o raio, a fonte, as sombras e a densidad
 - A densidade fica no perfil e não aparece em `src/styles/theme.css`.
 - Sem sincronizar, as escolhas e o estilo ficam em memória enquanto o projeto estiver aberto. A próxima sincronização grava tudo no projeto.
 
-Em **Designer**, um tema aplicado sem biblioteca aberta também registra essas escolhas no perfil.
+Em **Designer**, um tema aplicado sem biblioteca aberta também registra essas escolhas no perfil. Com uma biblioteca aberta, os valores ficam nela. O perfil só atualiza as escolhas que já guardava, para não recuperar valores antigos se você remover a biblioteca.
 
 A opção **Sincronizar com o código do projeto** já vem marcada quando o projeto passa na [verificação do destino](#sincronizar-com-o-código-do-projeto). Escolha **Revisar alterações** para conferir os arquivos antes de aplicar. A revisão pode aparecer mesmo sem ajustes quando o código ainda não tem os dois modos do tema. Fechar o diálogo sem ajustes não pede confirmação.
 
