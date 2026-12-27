@@ -6,6 +6,7 @@ import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { CreationStep, FigPreview, PersonalTemplate, ProfileOption, ProjectRequest, ProjectTemplate, TemplateDraft, TemplateInput, TemplatePreview } from "./projects";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
+import type { CodeEditor, EditorTarget } from "./codeEditor";
 import { applyUpdate, type Received, type WorkspaceUpdate } from "./workspaceSync";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -392,6 +393,8 @@ export const api = {
   restartDevServer: () => invoke<DevServerSnapshot>("restart_dev_server"),
   clearDevServerLogs: () => invoke<DevServerSnapshot>("clear_dev_server_logs"),
   listAppRoutes: () => invoke<AppRoute[] | null>("list_app_routes"),
+  openInEditor: (editor: CodeEditor, { path, line, column }: EditorTarget) =>
+    invoke<void>("open_in_editor", { editor, path, line, column }),
   listRepositoryDirectory: (relativePath: string) =>
     invoke<RepositoryDirectory>("list_repository_directory", { relativePath }),
   readRepositoryFile: (relativePath: string) =>
@@ -437,12 +440,14 @@ export const api = {
     invoke<BrowserFrame[]>("code_browser_viewports", { id, sizes }),
   captureBrowserToCanvas: (id: string) =>
     invokeWithWorkspace<{ workspace: WorkspaceSnapshot; docId: string; frameId: string; truncated: boolean }>("capture_browser_to_canvas", { id }),
-  inspectCodeBrowserElement: (id: string, x: number, y: number, ancestorDepth = 0) =>
+  /** Only for a `chosen` element does the location have the line of the file. */
+  inspectCodeBrowserElement: (id: string, x: number, y: number, ancestorDepth = 0, chosen = false) =>
     invoke<InspectedElement | null>("inspect_code_browser_element", {
       id,
       x,
       y,
       ancestorDepth,
+      chosen,
     }),
   compareCodeBrowser: (id: string, reference: VisualReference) =>
     invoke<VisualCapture>("compare_code_browser", { id, reference }),

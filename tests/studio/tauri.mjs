@@ -484,6 +484,7 @@ export function installTauri() {
   };
   window.exportedAssets = [];
   window.inspectedPoints = [];
+  window.openedInEditor = [];
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
     unregisterListener: (name) => listeners.delete(name),
   };
@@ -1902,6 +1903,11 @@ export function installTauri() {
         // `null` is a project without a list this can read.
         case "list_app_routes":
           return structuredClone(window.appRoutes ?? null);
+        case "open_in_editor":
+          window.openedInEditor.push(args);
+          // The backend rejects with plain text.
+          if (window.editorFailure) throw window.editorFailure;
+          return null;
         case "list_repository_directory":
           if (relativePath === "") {
             const entries = [{ name: "src", directory: true }];
@@ -2041,7 +2047,8 @@ export function installTauri() {
               textPreview: "Finalizar pedido",
               componentName: "PrimaryButton",
               componentStack: ["PrimaryButton", "CheckoutForm", "CheckoutPage"],
-              sourceLocation: "src/components/PrimaryButton.tsx:42",
+              // Looked up only for the chosen element.
+              sourceLocation: `src/components/PrimaryButton.tsx${args.chosen ? ":42:7" : ""}`,
               rect: { x: 92, y: 126, width: 180, height: 48 },
               styles: {
                 display: "inline-flex",
@@ -2069,7 +2076,7 @@ export function installTauri() {
             textPreview: "Resumo do pedido Finalizar pedido",
             componentName: "CheckoutForm",
             componentStack: ["CheckoutForm", "CheckoutPage"],
-            sourceLocation: "src/components/CheckoutForm.tsx:18",
+            sourceLocation: `src/components/CheckoutForm.tsx${args.chosen ? ":18:5" : ""}`,
             rect: { x: 40, y: 80, width: 320, height: 200 },
             styles: {
               display: "flex",

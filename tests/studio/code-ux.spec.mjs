@@ -138,7 +138,7 @@ test("Inspecionar e corrigir enters visual element selection mode, supports pare
   // Selection confirmation bar shows the picked React component and source location.
   await expect(browser.getByText("PrimaryButton · button#checkout-cta", { exact: true })).toBeVisible();
   await expect(browser.locator(".agent-inspect-tag")).toContainText("PrimaryButton · button#checkout-cta · 180×48");
-  await expect(browser.getByText("src/components/PrimaryButton.tsx:42", { exact: true })).toBeVisible();
+  await expect(browser.getByText("src/components/PrimaryButton.tsx:42:7", { exact: true })).toBeVisible();
   await expect(prompt(page)).toHaveValue("");
 
   // Walk up to parent element and confirm parent button disables at root.
@@ -146,7 +146,7 @@ test("Inspecionar e corrigir enters visual element selection mode, supports pare
   await expect(parentBtn).toBeEnabled();
   await parentBtn.click();
   await expect(browser.getByText("CheckoutForm · section.checkout-card", { exact: true })).toBeVisible();
-  await expect(browser.getByText("src/components/CheckoutForm.tsx:18", { exact: true })).toBeVisible();
+  await expect(browser.getByText("src/components/CheckoutForm.tsx:18:5", { exact: true })).toBeVisible();
   await expect(parentBtn).toBeDisabled();
 
   // Pick another element and send it to the chat input box (without auto-sending to the agent).
@@ -159,7 +159,7 @@ test("Inspecionar e corrigir enters visual element selection mode, supports pare
   await expect(prompt(page)).toHaveValue(/elemento selecionado/i);
   await expect(prompt(page)).toHaveValue(/PrimaryButton/);
   await expect(prompt(page)).toHaveValue(/CheckoutPage > CheckoutForm > PrimaryButton/);
-  await expect(prompt(page)).toHaveValue(/src\/components\/PrimaryButton\.tsx:42/);
+  await expect(prompt(page)).toHaveValue(/src\/components\/PrimaryButton\.tsx:42:7/);
   await expect(prompt(page)).toHaveValue(/button#checkout-cta/);
   await expect(prompt(page)).toHaveValue(/180 × 48 px/);
   await expect(prompt(page)).toHaveValue(/http:\/\/localhost:5173\/checkout/);
@@ -1183,4 +1183,220 @@ test("leaving the address field without writing returns to the screens", async (
   await prompt(page).click();
   await expect(picker(page)).toBeVisible();
   await expect(prompt(page)).toBeFocused();
+});
+
+const editorButton = (container) => button(container, "Abrir no editor");
+const editorQuestion = (page) => page.getByRole("dialog", { name: "Em qual editor abrir?" });
+const opened = (page) => page.evaluate(() => window.openedInEditor);
+const savedEditor = (page) => page.evaluate(() => localStorage.getItem("figmify.editor"));
+
+/** Opens a file in Arquivos and returns its section. */
+async function openCard(page) {
+  await openDeveloper(page, "files");
+  await button(page, "src").click();
+  await button(page, "Card.tsx").click();
+  return page.getByRole("region", { name: "src/Card.tsx" });
+}
+
+async function useEditor(page, editor) {
+  await page.evaluate((id) => localStorage.setItem("figmify.editor", id), editor);
+  await page.reload();
+  await button(page, "Abrir projeto").click();
+}
+
+test("the first file asks for the editor and opens after the choice, and the next one does not ask", async ({ page }) => {
+  const file = await openCard(page);
+  await expect(editorButton(file)).toHaveAttribute("title", "Abrir no editor");
+  await editorButton(file).click();
+  const question = editorQuestion(page);
+  await expect(question.getByRole("listitem")).toHaveText(["VS Code", "Cursor", "Zed", "WebStorm"]);
+
+  // Giving up opens nothing and is not a choice.
+  await button(question, "Cancelar").click();
+  await expect(question).toHaveCount(0);
+  await expect(editorButton(file)).toBeFocused();
+  await editorButton(file).click();
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  expect([await opened(page), await savedEditor(page)]).toEqual([[], null]);
+
+  await editorButton(file).click();
+  await button(question, "Zed").click();
+  await expect(question).toHaveCount(0);
+  await expect.poll(() => opened(page)).toEqual([{ editor: "zed", path: "src/Card.tsx" }]);
+  await expect(editorButton(file)).toHaveAttribute("title", "Abrir no Zed");
+  await editorButton(file).click();
+  await expect.poll(async () => (await opened(page)).length).toBe(2);
+  await expect(question).toHaveCount(0);
+
+  // It is a choice of the computer, so it outlives the window.
+  await page.reload();
+  await button(page, "Abrir projeto").click();
+  await expect(editorButton(await openCard(page))).toHaveAttribute("title", "Abrir no Zed");
+});
+
+test("the screen on display opens in the editor, and only when its file is known", async ({ page }) => {
+  await useEditor(page, "cursor");
+  await running(page, [...appRoutes, { path: "/sobre", name: "Sobre", file: null }]);
+  await openPage(page);
+  // The home page is not in the list.
+  await expect(editorButton(appPage(page))).toHaveCount(0);
+  await picker(page).click();
+  await screenItem(page, "Agenda").click();
+  await editorButton(appPage(page)).click();
+  await expect.poll(() => opened(page)).toEqual([{ editor: "cursor", path: "src/pages/Agenda.tsx" }]);
+  expect(await navigated(page)).toBe(1);
+
+  await page.evaluate((url) => window.followLink(`${url}#/sign-in`), appUrl);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Sign In");
+  await editorButton(appPage(page)).click();
+  await expect.poll(async () => (await opened(page)).at(-1).path).toBe("src/pages/SignIn.tsx");
+
+  await page.evaluate((url) => window.followLink(`${url}#/sobre`), appUrl);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Sobre");
+  await expect(editorButton(appPage(page))).toHaveCount(0);
+  await page.evaluate((url) => window.followLink(`${url}#/agenda`), appUrl);
+  await expect(editorButton(appPage(page))).toBeVisible();
+  await picker(page).click();
+  await screenItem(page, "Digitar endereço").click();
+  await expect(editorButton(appPage(page))).toHaveCount(0);
+});
+
+test("the button of the screen takes no line of its own in the bar", async ({ page }) => {
+  await running(page);
+  await openPage(page);
+  const bar = appPage(page).locator("form").first();
+  const height = () => bar.evaluate((form) => form.getBoundingClientRect().height);
+  const before = await height();
+  await page.evaluate((url) => window.followLink(`${url}#/agenda`), appUrl);
+  await expect(editorButton(appPage(page))).toBeVisible();
+  expect(await height()).toBe(before);
+  expect(await bar.evaluate((form) => form.scrollWidth <= form.clientWidth)).toBe(true);
+  const [screen, editor] = await Promise.all([picker(page).boundingBox(), editorButton(appPage(page)).boundingBox()]);
+  expect(editor.x).toBeGreaterThanOrEqual(screen.x + screen.width);
+  expect(Math.abs(editor.y + editor.height / 2 - (screen.y + screen.height / 2))).toBeLessThan(2);
+});
+
+test("the inspected element opens at its line, and the question does not lose it", async ({ page }) => {
+  await running(page);
+  await openPage(page);
+  const app = appPage(page);
+  const preview = app.getByRole("img", { name: /Chrome/ });
+  await button(app, "Inspecionar e corrigir").click();
+  await preview.hover();
+  await expect(app.locator(".agent-inspect-box")).toBeVisible();
+  // The line costs a read of the code, so passing over the page does not ask for it.
+  expect((await page.evaluate(() => window.inspectedPoints)).every(({ chosen }) => chosen === false)).toBe(true);
+  await preview.click();
+  await expect(app.getByText("src/components/PrimaryButton.tsx:42:7", { exact: true })).toBeVisible();
+
+  await editorButton(app).click();
+  await expect(editorQuestion(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(editorQuestion(page)).toHaveCount(0);
+  await expect(app.getByText("PrimaryButton · button#checkout-cta", { exact: true })).toBeVisible();
+  await editorButton(app).click();
+  await button(editorQuestion(page), "VS Code").click();
+  await expect.poll(() => opened(page)).toEqual([
+    { editor: "vscode", path: "src/components/PrimaryButton.tsx", line: 42, column: 7 },
+  ]);
+  await button(app, "Subir ao pai").click();
+  await expect(app.getByText("src/components/CheckoutForm.tsx:18:5", { exact: true })).toBeVisible();
+  await editorButton(app).click();
+  await expect.poll(async () => (await opened(page)).at(-1)).toEqual(
+    { editor: "vscode", path: "src/components/CheckoutForm.tsx", line: 18, column: 5 });
+});
+
+test("an inspected element without a known file has no editor button, and one without a line opens the file", async ({ page }) => {
+  await useEditor(page, "webstorm");
+  await running(page);
+  await openPage(page);
+  const app = appPage(page);
+  await page.evaluate(() => {
+    const element = (id, sourceLocation) => ({
+      tag: "div", id, classes: [], selector: `div#${id}`, role: null, ariaLabel: null, testId: null, textPreview: null,
+      componentName: null, componentStack: [], sourceLocation, rect: { x: 10, y: 10, width: 80, height: 40 },
+      styles: {}, ancestorDepth: 0, hasParent: true, pageUrl: "http://localhost:5173/",
+    });
+    window.mockInspectedElements = [element("nowhere", null), element("somewhere", "src/pages/Olá.tsx")];
+  });
+  await button(app, "Inspecionar e corrigir").click();
+  await app.getByRole("img", { name: /Chrome/ }).click();
+  await expect(app.getByText("div#nowhere", { exact: true })).toBeVisible();
+  await expect(editorButton(app)).toHaveCount(0);
+  await button(app, "Subir ao pai").click();
+  await editorButton(app).click();
+  await expect.poll(() => opened(page)).toEqual([{ editor: "webstorm", path: "src/pages/Olá.tsx" }]);
+});
+
+test("Configurações chooses the editor at once, whatever the form of the agent has", async ({ page }) => {
+  const settings = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const editor = settings.getByRole("combobox", { name: "Editor de código" });
+  const openSettings = () => button(page, "Configurações do Harness ACP e Workspace").click();
+  await openSettings();
+  await expect(editor.locator("option:checked")).toHaveText("Não escolhido");
+  // An agent without its executable cannot be saved.
+  await settings.getByRole("radio", { name: /^Personalizado/ }).check();
+  await settings.getByRole("checkbox", { name: /Usar simulador local/ }).uncheck();
+  await settings.getByLabel("Executável ACP").fill("");
+  await expect(button(settings, "Salvar configuração")).toBeDisabled();
+  await editor.selectOption("WebStorm");
+  await button(settings, "Cancelar").click();
+  expect(await savedEditor(page)).toBe("webstorm");
+
+  const file = await openCard(page);
+  await expect(editorButton(file)).toHaveAttribute("title", "Abrir no WebStorm");
+  await editorButton(file).click();
+  await expect.poll(() => opened(page)).toEqual([{ editor: "webstorm", path: "src/Card.tsx" }]);
+  await openSettings();
+  await expect(editor).toHaveValue("webstorm");
+  await expect(editor.getByRole("option", { name: "Não escolhido" })).toHaveCount(0);
+  await editor.selectOption("VS Code");
+  await button(settings, "Cancelar").click();
+  await expect(editorButton(file)).toHaveAttribute("title", "Abrir no VS Code");
+});
+
+test("an editor that does not open is named, and the path can be copied", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("figmify.editor", "zed"));
+  await page.reload();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } });
+    window.editorFailure = "Launcher \"/usr/bin/open\" \"zed://file/repo/src/Card.tsx\" failed";
+  });
+  await button(page, "Abrir projeto").click();
+  const file = await openCard(page);
+  await editorButton(file).click();
+  const failure = page.getByText("Não foi possível abrir o Zed.", { exact: true });
+  await expect(failure).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("zed://");
+  await button(page, "Copiar caminho").click();
+  await expect(button(page, "Caminho copiado")).toBeVisible();
+  expect(await page.evaluate(() => window.copied)).toBe("/projects/Loja/src/Card.tsx");
+  await button(page, "Fechar aviso").click();
+  await expect(failure).toHaveCount(0);
+
+  // The editor is not to blame for a file that the project does not have.
+  await page.evaluate(() => { window.editorFailure = "O arquivo não foi encontrado neste projeto."; });
+  await editorButton(file).click();
+  await expect(page.getByText("O arquivo não foi encontrado neste projeto.", { exact: true })).toBeVisible();
+  await expect(failure).toHaveCount(0);
+  await expect(button(page, "Copiar caminho")).toHaveCount(0);
+
+  await page.evaluate(() => { window.editorFailure = null; });
+  await editorButton(file).click();
+  await expect(page.getByText("O arquivo não foi encontrado neste projeto.", { exact: true })).toHaveCount(0);
+});
+
+test("a file opens in the editor while the agent works", async ({ page }) => {
+  await useEditor(page, "vscode");
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.finishReply = resolve; }); });
+  const file = await openCard(page);
+  await prompt(page).fill("Ajuste o cartão");
+  await prompt(page).press("Enter");
+  await expect(button(file, "Pedir ao agente")).toBeDisabled();
+  await editorButton(file).click();
+  await expect.poll(() => opened(page)).toEqual([{ editor: "vscode", path: "src/Card.tsx" }]);
+  expect(await page.evaluate(() => window.prompts.length)).toBe(1);
+  await page.evaluate(() => window.finishReply());
+  await expect(button(file, "Pedir ao agente")).toBeEnabled();
 });

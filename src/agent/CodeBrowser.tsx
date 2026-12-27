@@ -56,6 +56,8 @@ import { DevServerToolbar } from "./DevServerControl";
 import { ViewportGrid } from "./ViewportGrid";
 import { BrowserDiagnostics } from "./BrowserDiagnostics";
 import { ScreenPicker } from "./ScreenPicker";
+import { parseSourceLocation } from "../lib/codeEditor";
+import { EditorButton, type EditorLink } from "../shell/EditorDialog";
 
 const FRAME_RETRY_DELAYS = [500, 1000, 2000];
 
@@ -83,6 +85,7 @@ interface Props {
   onSendDiagnostics: (request: string) => void;
   onInspect: (element?: InspectedElement | null) => void;
   onIssue: (issue: VisualIssue) => void;
+  editorLink: EditorLink;
 }
 
 const takesText = (element: Element | null) =>
@@ -109,6 +112,7 @@ export function CodeBrowser({
   onSendDiagnostics,
   onInspect,
   onIssue,
+  editorLink,
 }: Props) {
   const [address, setAddress] = useState("");
   const [browser, setBrowser] = useState<OpenBrowser | null>(null);
@@ -211,6 +215,7 @@ export function CodeBrowser({
   const screen = routes && appUrl && pageUrl ? screenName(pageUrl, routes, appUrl) : null;
   const picking = screen !== null && !typing && !focused && !edited;
   const openRoute = picking ? currentRoute(pageUrl!, routes!, appUrl!) : null;
+  const selectedSource = selectedElement?.sourceLocation ? parseSourceLocation(selectedElement.sourceLocation) : null;
 
   const readRoutes = useCallback(() => {
     const read = ++routeRead.current;
@@ -435,7 +440,7 @@ export function CodeBrowser({
         const nextPoint = pendingHoverPoint.current;
         pendingHoverPoint.current = null;
         try {
-          const found = await api.inspectCodeBrowserElement(id, nextPoint.x, nextPoint.y, 0);
+          const found = await api.inspectCodeBrowserElement(id, nextPoint.x, nextPoint.y);
           if (gen === inspectGeneration.current && current.current === id) {
             setHoveredElement(found);
           }
@@ -456,7 +461,7 @@ export function CodeBrowser({
     setInspectPending(true);
     setError("");
     try {
-      const found = await api.inspectCodeBrowserElement(id, point.x, point.y, depth);
+      const found = await api.inspectCodeBrowserElement(id, point.x, point.y, depth, true);
       if (gen !== inspectGeneration.current || current.current !== id) return;
       if (found) {
         setPickedPoint(point);
@@ -848,6 +853,7 @@ export function CodeBrowser({
             />
           </label>
         )}
+        {openRoute?.file && <EditorButton link={editorLink} target={{ path: openRoute.file }} />}
         <button
           className="primary"
           type="submit"
@@ -982,6 +988,7 @@ export function CodeBrowser({
                       </span>
                     </div>
                     <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
+                      {selectedSource && <EditorButton link={editorLink} target={selectedSource} />}
                       <button type="button" title="Copiar contexto para o agente" aria-label="Copiar contexto para o agente"
                         onClick={() => void navigator.clipboard.writeText(compactElementContext(selectedElement)).catch(() => setError("Não foi possível copiar o contexto."))}>
                         <Copy />

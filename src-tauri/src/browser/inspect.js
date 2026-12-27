@@ -1,4 +1,4 @@
-(function inspectElementAt(x, y, requestedDepth) {
+(function inspectElementAt(x, y, requestedDepth, onlyCreation) {
   const parent = (node) => {
     const doc = node.ownerDocument;
     if (node.parentElement && node.parentElement !== doc.documentElement) return node.parentElement;
@@ -187,6 +187,9 @@
 
   const componentStack = [];
   let sourceLocation = null;
+  // Where the code that the page runs created the element. It is not a position of the file.
+  let served = null;
+  let creation = null;
   let fiberHost = el;
   let fiber = null;
   for (let hops = 0; fiberHost && fiberHost !== document.documentElement && hops < 6; hops++) {
@@ -209,7 +212,12 @@
       for (const match of fiber._debugStack.stack.matchAll(/(https?:[^\s()]+):(\d+):(\d+)/g)) {
         const url = new URL(match[1]);
         if (url.origin === location.origin && !url.pathname.includes("node_modules/") && /\.[jt]sx?$/.test(url.pathname)) {
-          sourceLocation = `${url.pathname.slice(1)}:${match[2]}:${match[3]}`;
+          sourceLocation = url.pathname.slice(1);
+          try {
+            sourceLocation = decodeURIComponent(sourceLocation);
+          } catch {}
+          served = { url: match[1], line: Number(match[2]), column: Number(match[3]) };
+          creation = fiber._debugStack;
           break;
         }
       }
@@ -220,6 +228,7 @@
       if (componentStack.length >= 6) break;
     }
   }
+  if (onlyCreation) return creation;
 
   const rect = el.getBoundingClientRect();
   for (let frame = frames.get(el.ownerDocument); frame; frame = frames.get(frame.node.ownerDocument)) {
@@ -247,6 +256,7 @@
     componentName: componentStack[0] || null,
     componentStack,
     sourceLocation,
+    served,
     rect: {
       x: Number.isFinite(rect.x) ? rect.x : 0,
       y: Number.isFinite(rect.y) ? rect.y : 0,

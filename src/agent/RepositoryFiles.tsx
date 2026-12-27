@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/tauri";
 import { detectLanguageFromPath } from "../lib/codeHighlight";
+import { EditorButton, type EditorLink } from "../shell/EditorDialog";
 import { HighlightedCode } from "./HighlightedCode";
 import "./repositoryFiles.css";
 
@@ -32,6 +33,7 @@ interface Props {
   revision: string;
   onAsk: (relativePath: string) => void;
   requestedFile?: RequestedRepositoryFile | null;
+  editorLink: EditorLink;
 }
 
 // Each open folder and the selected document refresh independently. Keep existing
@@ -133,7 +135,7 @@ function Directory({ path, selected, select, revision, autoExpandPath }: FolderP
 
 const FileTree = memo(Directory);
 
-interface SourceProps extends Pick<Props, "revision" | "busy" | "onAsk"> {
+interface SourceProps extends Pick<Props, "revision" | "busy" | "onAsk" | "editorLink"> {
   path: string;
   sourceKind: "repository" | "dependency" | "profile";
   inlineContent?: string | null;
@@ -148,6 +150,7 @@ function Source({
   revision,
   busy,
   onAsk,
+  editorLink,
   showFiles,
   toggleFiles,
 }: SourceProps) {
@@ -190,6 +193,8 @@ function Source({
             {badge}
           </span>
         )}
+        {/* Also for what this page cannot show, such as an image or a large file. */}
+        {!isInline && <EditorButton link={editorLink} target={{ path }} />}
         {text !== undefined && (
           <>
             <button
@@ -250,6 +255,7 @@ function Explorer({
   onAsk,
   revision,
   requestedFile,
+  editorLink,
 }: Omit<Props, "onSelectRepo">) {
   const [selected, setSelected] = useState(
     requestedFile?.sourceKind === "repository" ? requestedFile.path : "",
@@ -312,6 +318,7 @@ function Explorer({
           revision={version}
           busy={busy}
           onAsk={onAsk}
+          editorLink={editorLink}
           showFiles={showFiles}
           toggleFiles={() => setShowFiles(!showFiles)}
         />
@@ -323,6 +330,7 @@ function Explorer({
           revision={version}
           busy={busy}
           onAsk={onAsk}
+          editorLink={editorLink}
           showFiles={showFiles}
           toggleFiles={() => setShowFiles(!showFiles)}
         />
@@ -344,6 +352,7 @@ export function RepositoryFiles({
   revision,
   onAsk,
   requestedFile,
+  editorLink,
 }: Props) {
   if (!repoPath) {
     return (
@@ -364,6 +373,7 @@ export function RepositoryFiles({
       onAsk={onAsk}
       revision={revision}
       requestedFile={requestedFile}
+      editorLink={editorLink}
     />
   );
 }

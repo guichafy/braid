@@ -225,7 +225,7 @@ fn read_safe_text_file(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-fn read(repo: &Path, relative: &str) -> Result<String, String> {
+pub(crate) fn read(repo: &Path, relative: &str) -> Result<String, String> {
     let path = resolve(repo, relative)?;
     read_safe_text_file(&path)
 }
