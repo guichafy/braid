@@ -45,7 +45,7 @@ export const test = base.extend({
 export { expect };
 
 // The specs reach every area and page through these, so renaming or moving one changes this file only.
-const views = { designer: /^Designer/, developer: /^Desenvolvedor/ };
+const views = { designer: "canvas", developer: "code" };
 const places = {
   canvas: { view: "designer", bar: "Ferramentas de Designer", name: "Canvas" },
   prototype: { view: "designer", bar: "Ferramentas de Designer", name: "Protótipo" },
@@ -56,15 +56,13 @@ const places = {
   files: { view: "developer", bar: "Páginas do app", name: "Arquivos" },
 };
 
-// A prefix, because the button also names the state of its agent.
-export const viewButton = (page, view) =>
-  page.getByRole("navigation", { name: "Visões do projeto" }).getByRole("button", { name: views[view] });
+export const viewSelect = (page) => page.getByRole("combobox", { name: "Área do projeto" });
 
 async function openView(page, view, place) {
   // Looked up first, so that a misspelled place fails before any click.
   const target = place && places[place];
   if (place && target?.view !== view) throw new Error(`Unknown ${view} place: ${place}`);
-  await viewButton(page, view).click();
+  await viewSelect(page).selectOption(views[view]);
   if (target) await page.getByRole("navigation", { name: target.bar }).getByRole("button", { name: target.name, exact: true }).click();
 }
 

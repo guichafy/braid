@@ -27,7 +27,7 @@ Pelo design, clique em **Criar projeto** para abrir o Canvas. A nova pasta cont�
 
 A lista de recentes guarda somente os caminhos neste computador. Remover um item da lista mantém a pasta no disco.
 
-A barra superior alterna entre as visões **Designer** e **Desenvolvedor** do mesmo projeto. Em **Desenvolvedor**, ela traz as páginas **App**, **Componentes** e **Arquivos**, além de **Tema** nos perfis shadcn. **Abrir .fig**, **+ DS .fig** e **Colar** aparecem só em **Designer**.
+Na barra superior, use o seletor **Área do projeto** para alternar entre **Designer** e **Desenvolvedor**. O ponto amarelo indica uma permissão pendente. Abra a lista para conferir em qual área o agente aguarda sua resposta. Em **Desenvolvedor**, ela traz as páginas **App**, **Componentes** e **Arquivos**, além de **Tema** nos perfis shadcn. **Abrir .fig**, **+ DS .fig** e **Colar** aparecem só em **Designer**.
 
 Na barra superior, **Projetos** permite trocar de projeto ou voltar ao editor. O botão com o ícone de repositório troca apenas a pasta de código e os perfis associados. **Abrir .fig** adiciona um arquivo ao espaço de trabalho atual e edita esse arquivo no próprio local. **Configurações** reúne o agente do projeto e o **Editor de código** deste computador, usado por [Abrir no editor](code-e-agente.md#abrir-no-editor).
 

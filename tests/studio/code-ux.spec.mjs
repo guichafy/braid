@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDeveloper, openDesigner, viewButton, chooseDesign } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDeveloper, openDesigner, viewSelect, chooseDesign } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -218,7 +218,7 @@ test("element selection never types in the page nor scrolls it away from the cho
 test("Inspecionar e corrigir from the chat leaves an open comparison and starts the selection", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("Tamanho da página").selectOption("frame");
