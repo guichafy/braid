@@ -757,13 +757,14 @@ test("the screen at `/` is the home page of the app", () => {
   const app = "http://localhost:5173/loja/";
   const home = { path: "/", name: "Catálogo", file: "src/pages/Catalogo.tsx" };
   const routes = [{ path: "/agenda", name: "Agenda", file: null }, home, { path: "/", name: "Outra", file: null }];
-  // The last one is an anchor of the page.
-  for (const end of ["", "#", "#/", "#precos"]) {
+  for (const end of ["", "#", "#/"]) {
     assert.equal(currentRoute(app + end, routes, app), home, end);
     assert.equal(screenName(app + end, routes, app), "Catálogo", end);
   }
   assert.equal(currentRoute(`${app}#/agenda`, routes, app), routes[0]);
   for (const [page, name] of [
+    // The app stays in the screen that has the anchor, and the address does not tell which one it is.
+    [`${app}#precos`, "Página inicial"],
     [`${app}#/pedidos/7`, "/pedidos/7"], ["http://localhost:5173/admin", "/admin"], ["http://localhost:3000/", null],
   ]) {
     assert.equal(currentRoute(page, routes, app), null, page);

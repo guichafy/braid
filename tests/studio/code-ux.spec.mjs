@@ -1281,6 +1281,13 @@ test("a screen at the address of the home page takes its place, with its name an
   await screenItem(page, "Catálogo").click();
   await expect(picker(page)).toHaveAccessibleName("Tela do app: Catálogo");
   await expect(editorButton(appPage(page))).toBeVisible();
+
+  // An anchor of the page Agenda, which the app keeps open.
+  await page.evaluate((url) => window.followLink(`${url}#/agenda`), appUrl);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Agenda");
+  await page.evaluate((url) => window.followLink(`${url}#precos`), appUrl);
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Página inicial");
+  await expect(editorButton(appPage(page))).toHaveCount(0);
 });
 
 test("the button of the screen takes no line of its own in the bar", async ({ page }) => {
