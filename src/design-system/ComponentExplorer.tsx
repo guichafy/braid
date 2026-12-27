@@ -281,7 +281,7 @@ export function ComponentExplorer({
                         </span>
                       )}
                       {linksOf(links, comp).length > 0 && (
-                        <span title="Vinculado no Code Connect" className="text-component">
+                        <span title="Vinculado no Code Connect" className="relative text-component">
                           <Link2 className="size-3" aria-hidden="true" />
                           <span className="visually-hidden">Vinculado</span>
                         </span>
@@ -764,7 +764,7 @@ export function ComponentExplorer({
                     onPickComponent={handlePickFromPreview}
                   />
                 ) : (
-                  <div className="figmify-canvas-grid flex min-h-0 flex-1 items-center justify-center p-8">
+                  <div className="figmify-canvas-grid figmify-scroll flex min-h-0 flex-1 items-center-safe justify-center-safe overflow-auto p-8">
                     <DesignSystemPreview
                       componentName={selectedComp.name}
                       props={effectiveProps}

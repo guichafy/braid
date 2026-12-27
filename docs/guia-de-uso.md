@@ -387,6 +387,8 @@ A medição usa os estilos calculados de uma única raiz visível. A comparaçã
 
 ### Componentes React do projeto
 
+Em **No projeto**, a lista e a prévia estática têm rolagem independente quando o conteúdo excede o espaço disponível.
+
 O Code Connect aparece em dois lugares, que leem os mesmos vínculos, inclusive uma edição ainda não salva. **Designer → Vínculos** (tecla `7` com **Ctrl** ou **⌘**) parte das camadas do Figma. **Desenvolvedor → Componentes → No projeto** parte dos exports do repositório e do perfil, mesmo sem um `.fig` aberto. Os pedidos ao agente feitos em **Vínculos**, como **Criar no código** ou **Pedir ajuste ao agente**, vão para o chat de **Desenvolvedor**: o chat de Designer não escreve no repositório.
 
 Em **Desenvolvedor → Componentes → No projeto**, busque pelo nome ou pela importação. A leitura local identifica exports e props em arquivos `.tsx`. Não é preciso manter um servidor de catálogo.
