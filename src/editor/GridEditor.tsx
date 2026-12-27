@@ -1,45 +1,16 @@
 import { useEffect, useState } from "react";
 import type { FigNode, Grid, GridTrack } from "../types";
+import { emptyGrid } from "./useLayoutEdits";
 
 const field = "mt-1 w-full min-w-0 rounded-md border border-line bg-workspace p-1.5 text-xs text-ink";
-const empty: Grid = { columns: [], rows: [], columnGap: 0, rowGap: 0, columnSpan: 1, rowSpan: 1 };
-
-export interface GridEdits {
-  /** The grid of the document with the edits that still wait for an answer. */
-  shown: (node: FigNode) => Grid;
-  send: (node: FigNode, change: Partial<Grid>, dispatch: (grid: Grid) => Promise<unknown>) => Promise<void>;
-}
-
-/**
- * The backend replaces the whole grid, so an edit has to repeat the ones that still have no answer.
- * They live in the inspector, which stays open when the person selects another layer and comes back.
- * An answered edit leaves the list, accepted or not, and the field shows what the document has.
- */
-export function useGridEdits(): GridEdits {
-  const [edits, setEdits] = useState<{ key: string; change: Partial<Grid> }[]>([]);
-  const keyOf = (node: FigNode) => `${node.docId}/${node.id}`;
-  const merge = (node: FigNode, list: typeof edits): Grid =>
-    list.reduce((grid, edit) => edit.key === keyOf(node) ? { ...grid, ...edit.change } : grid, node.grid ?? empty);
-  return {
-    shown: (node) => merge(node, edits),
-    send: async (node, change, dispatch) => {
-      const edit = { key: keyOf(node), change };
-      setEdits((list) => [...list, edit]);
-      try {
-        await dispatch(merge(node, [...edits, edit]));
-      } finally {
-        setEdits((list) => list.filter((other) => other !== edit));
-      }
-    },
-  };
-}
 
 function trackId() {
   const [session, local] = crypto.getRandomValues(new Uint32Array(2));
   return `${session || 2}:${local || 1}`;
 }
 
-export function initialGrid(node: FigNode, grid: Grid): Grid {
+export function initialGrid(node: FigNode): Grid {
+  const grid = node.grid ?? emptyGrid;
   const gap = Math.max(0, node.autoLayout?.spacing ?? 0);
   return {
     ...grid,

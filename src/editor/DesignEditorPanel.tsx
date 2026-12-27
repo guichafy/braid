@@ -26,7 +26,8 @@ import { paintToHex } from "../lib/figmaGeometry";
 import { isFontMissing, replacementOf } from "../lib/fonts";
 import { resolveActiveCollectionModeId } from "../lib/shadcnAssets";
 import { ImagePicker, type ImportImages } from "./ImagePicker";
-import { GridCell, GridEditor, initialGrid, type GridEdits } from "./GridEditor";
+import { GridCell, GridEditor, initialGrid } from "./GridEditor";
+import { emptyGrid, type LayoutChange, type LayoutEdits } from "./useLayoutEdits";
 import { layerTrail } from "../lib/interactive";
 import { InstancePropsEditor } from "./InstancePropsEditor";
 import type {
@@ -55,7 +56,7 @@ interface DesignEditorPanelProps {
   componentSets: ComponentSetInfo[];
   availableModes: VariableMode[];
   variableCollections?: VariableCollection[];
-  gridEdits: GridEdits;
+  layoutEdits: LayoutEdits;
   onDispatchOps: (
     label: string,
     ops: EditorOp[],
@@ -93,7 +94,7 @@ function isHexColor(val: string): boolean {
 
 export function DesignEditorPanel({
   onImportImages,
-  node,
+  node: layer,
   codeConnect,
   isRootFrame,
   parentHasAutoLayout,
@@ -103,7 +104,7 @@ export function DesignEditorPanel({
   componentSets,
   availableModes,
   variableCollections = [],
-  gridEdits,
+  layoutEdits,
   onDispatchOps,
   onSwitchVariant,
   onSetInstanceProperty,
@@ -113,6 +114,7 @@ export function DesignEditorPanel({
   onInstantiateComponent,
   onExportAsset,
 }: DesignEditorPanelProps) {
+  const node = layoutEdits.shown(layer);
   const [nameDraft, setNameDraft] = useState(node.name);
   const [textDraft, setTextDraft] = useState(node.text?.characters ?? "");
   const [newVariantLabel, setNewVariantLabel] = useState("Outline");
@@ -124,8 +126,9 @@ export function DesignEditorPanel({
   }, [node.id, node.name, node.text?.characters]);
 
   const fontMissing = !!node.text && isFontMissing(node.text.fontFamily);
-  const parent = parentHasAutoLayout && documents.find((d) => d.id === node.docId)?.pages
+  const parentLayer = parentHasAutoLayout && documents.find((d) => d.id === node.docId)?.pages
     .flatMap((page) => layerTrail(page, node.id)).at(-2);
+  const parent = parentLayer && layoutEdits.shown(parentLayer);
   const primaryFill = node.fills[0] ?? null;
   const primaryFillHex = primaryFill ? paintToHex(primaryFill) ?? "#6366F1" : "#6366F1";
   const primaryStroke = node.strokes[0] ?? null;
@@ -139,17 +142,15 @@ export function DesignEditorPanel({
     coalesceKey?: string
   ) => onDispatchOps(label, [{ op: "update_node", nodeId: node.id, patch }], coalesceKey);
 
-  const updateGrid = (label: string, change: Partial<Grid>) => {
-    void gridEdits.send(node, change, (grid) => patchNode(label, { grid }));
+  const updateLayout = (label: string, change: LayoutChange, coalesceKey?: string) => {
+    void layoutEdits.send(layer, change, (patch) => patchNode(label, patch, coalesceKey));
   };
 
-  const updateAutoLayout = (partial: Partial<AutoLayout>, label = "Editar Auto Layout") => {
+  const updateGrid = (label: string, grid: Partial<Grid>) => updateLayout(label, { grid });
+
+  const updateAutoLayout = (autoLayout: Partial<AutoLayout>, label = "Editar Auto Layout") => {
     if (!node.autoLayout) return;
-    patchNode(
-      label,
-      { autoLayout: { ...node.autoLayout, ...partial } },
-      `al:${node.id}`
-    );
+    updateLayout(label, { autoLayout }, `al:${node.id}`);
   };
 
   return (
@@ -309,7 +310,7 @@ export function DesignEditorPanel({
         )}
 
         {parent && parent.autoLayout?.mode === "GRID" && parent.grid && node.layoutPositioning !== "ABSOLUTE" && (
-          <GridCell parent={gridEdits.shown(parent)} grid={gridEdits.shown(node)}
+          <GridCell parent={parent.grid} grid={node.grid ?? emptyGrid}
             update={(change) => updateGrid("Editar célula da grade", change)} />
         )}
 
@@ -660,9 +661,9 @@ export function DesignEditorPanel({
                   <ArrowDown className="h-3 w-3" /> Col
                 </button>
                 <button type="button"
-                  onClick={() => patchNode("Organizar em grade", {
-                    autoLayout: { ...node.autoLayout!, mode: "GRID", wrap: false, primarySizing: "FIXED", counterSizing: "FIXED" },
-                    grid: initialGrid(node, gridEdits.shown(node)),
+                  onClick={() => updateLayout("Organizar em grade", {
+                    autoLayout: { mode: "GRID", wrap: false, primarySizing: "FIXED", counterSizing: "FIXED" },
+                    grid: initialGrid(node),
                   })}
                   aria-pressed={node.autoLayout.mode === "GRID"}
                   className="flex-1 rounded py-1 text-[10px] font-medium text-muted hover:text-body aria-pressed:bg-action aria-pressed:text-white"
@@ -682,7 +683,7 @@ export function DesignEditorPanel({
             </div>
 
             {node.autoLayout.mode === "GRID" ? (
-              <GridEditor key={node.id} grid={gridEdits.shown(node)} update={(change) => updateGrid("Editar grade", change)} />
+              <GridEditor key={node.id} grid={node.grid ?? emptyGrid} update={(change) => updateGrid("Editar grade", change)} />
             ) : <div className="flex items-start gap-2.5">
               <AutoLayoutAlignMatrix
                 autoLayout={node.autoLayout}

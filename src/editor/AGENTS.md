@@ -21,7 +21,8 @@ Interface interativa da área **Designer**: manipulação direta no Canvas infin
 - [SidebarDivider.tsx](SidebarDivider.tsx) — divisor de largura da sidebar (ponteiro e teclado).
 - [ImagePicker.tsx](ImagePicker.tsx) — leitura e validação de arquivos de imagem importados para preenchimentos.
 - [FigmaMiniPreview.tsx](FigmaMiniPreview.tsx) — busca e prévia reduzida de camadas Figma (compartilhada com `CodeConnectView`).
-- [GridEditor.tsx](GridEditor.tsx) — edição de trilhas, espaçamento e ocupação das células de Grid. `update_node` substitui a grade inteira: envie só o campo mudado por `useGridEdits`, que repete as edições ainda sem resposta.
+- [GridEditor.tsx](GridEditor.tsx) — edição de trilhas, espaçamento e ocupação das células de Grid.
+- [useLayoutEdits.ts](useLayoutEdits.ts) — edições de Auto Layout e de Grid ainda sem resposta. `update_node` substitui o Auto Layout e a grade inteiros: envie só o campo mudado por `send`, que repete as edições pendentes, e leia a camada por `shown`.
 
 ## Invariantes críticos
 
