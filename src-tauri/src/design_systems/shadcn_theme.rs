@@ -2071,6 +2071,28 @@ mod tests {
     }
 
     #[test]
+    fn a_style_synced_with_another_profile_replaces_the_one_that_waits() {
+        use ThemeScope::{Frame, Library};
+        let switch = |ws: &mut WorkspaceState, id: &str| {
+            let mut next = ws.design_systems.clone();
+            next.set_active(id).unwrap();
+            crate::commit_design_systems(ws, next).unwrap();
+        };
+        // A color says nothing about the style, so the one of the first profile still waits.
+        for (edit, expected) in [(json!({"style": "luma"}), "Luma"), (color("#123456"), "Vega")] {
+            let (_parent, mut ws, id, _) = designer_after_choices("screens", true);
+            apply_in(&mut ws, Frame, json!({"style": "nova", "font": "Arial"}), true);
+            undo(&mut ws, &id);
+            switch(&mut ws, "shadcn-base-ui");
+            apply_in(&mut ws, Library, edit, true);
+            switch(&mut ws, "shadcn-ui");
+            assert_eq!(open_in(&ws, Library)["style"], expected);
+            apply_in(&mut ws, Library, color("#654321"), true);
+            assert_eq!(current::code_style(&ws), expected);
+        }
+    }
+
+    #[test]
     fn undo_keeps_what_was_chosen_after_the_theme() {
         use ThemeScope::{Frame, Library};
         for place in ["screens", "own collections"] {

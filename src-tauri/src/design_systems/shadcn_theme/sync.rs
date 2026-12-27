@@ -175,9 +175,13 @@ pub(super) fn record_publication(ws: &mut WorkspaceState, resolved: &ResolvedThe
     let key = (ws.target_repo_path.clone(), ws.active_ds().id.clone());
     let preview = &resolved.preview;
     if preview.code_review.is_some() {
+        if resolved.code_style.is_some() {
+            // The code has one style for all the profiles, and it just received the last choice.
+            ws.pending_theme_references.values_mut().for_each(|pending| pending.style = None);
+        }
         // A frame with its own style syncs without writing the one that waits for the code.
         let style = ws.pending_theme_references.remove(&key).and_then(|pending| pending.style);
-        if let Some(style) = style.filter(|style| resolved.code_style.is_none() && *style != current::code_style(ws)) {
+        if let Some(style) = style.filter(|style| *style != current::code_style(ws)) {
             ws.pending_theme_references.entry(key).or_default().style = Some(style);
         }
     } else if !preview.profile_changes.is_empty() {
