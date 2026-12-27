@@ -134,10 +134,10 @@ fn follow_variables(
         edit.doc_id == doc.id && edit.mode == "Atual" && edit.before.is_none()
     }) {
         let Some(id) = &edit.variable_id else { continue };
-        let generated = plan::new_reference(&edit.token);
         if !doc.variables.iter().any(|v| v.id == *id) {
-            tokens.retain(|t| t.id != generated.id || t.css_var != edit.token);
+            tokens.retain(|t| t.css_var != edit.token);
         } else if !tokens.iter().any(|t| t.css_var == edit.token) {
+            let generated = plan::new_reference(&edit.token, tokens);
             tokens.push(generated);
         }
     }
@@ -535,17 +535,17 @@ fn merge_references(
             .iter()
             .find(|t| t.css_var == change.token)
             .ok_or_else(conflicting_profile)?;
-        let Some(current) = references.iter_mut().find(|v| v["id"] == token.id) else {
-            if change.before.is_some() || references.iter().any(|v| v["cssVar"] == change.token) {
+        // Earlier versions could give the same id to two references, so it does not tell them apart.
+        let same = |v: &Value| v["id"] == token.id && v["cssVar"] == change.token;
+        let Some(current) = references.iter_mut().find(|v| same(v)) else {
+            let taken = |v: &Value| v["id"] == token.id || v["cssVar"] == change.token;
+            if change.before.is_some() || references.iter().any(taken) {
                 return Err(conflicting_profile());
             }
             references.push(serde_json::to_value(token)?);
             changes.push(describe_reference(change));
             continue;
         };
-        if current["cssVar"] != change.token {
-            return Err(conflicting_profile());
-        }
         let field = if change.mode == "Atual" {
             &mut current["value"]
         } else {
