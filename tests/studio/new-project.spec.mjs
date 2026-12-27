@@ -462,7 +462,7 @@ test("the background install waits for an agent that is connecting", async ({ pa
   await finishInstall(page);
   // Desenvolvedor is on screen, so the app starts after it, apart from the session.
   await expectAppOpenOnce(page);
-  expect(await commands(page)).toEqual(["install_dependencies", "run_project"]);
+  expect(await commands(page)).toEqual(["install_dependencies", "start_dev_server"]);
   expect(await opened(page)).toMatchObject([{ share: false }]);
 });
 
@@ -474,7 +474,7 @@ test("the background install waits for an agent that is working", async ({ page 
   expect(await commands(page)).toEqual(["install_dependencies"]);
   await finishInstall(page);
   await expectAppOpenOnce(page);
-  expect(await commands(page)).toEqual(["install_dependencies", "run_project"]);
+  expect(await commands(page)).toEqual(["install_dependencies", "start_dev_server"]);
 });
 
 test("the background install begins again when an agent that connects gets in its way", async ({ page }) => {
@@ -1228,7 +1228,7 @@ test("a created project shown in Desenvolvedor opens its app after the install, 
   await expectAppOpenOnce(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(failure(page)).toHaveCount(0);
-  expect(await commands(page)).toEqual(["install_dependencies", "run_project"]);
+  expect(await commands(page)).toEqual(["install_dependencies", "start_dev_server"]);
   expect(await opened(page)).toMatchObject([{ share: true }]);
   await expect(browser(page).getByText("Compartilhado com o agente", { exact: true })).toBeVisible();
 
@@ -1237,7 +1237,7 @@ test("a created project shown in Desenvolvedor opens its app after the install, 
   await open(page, vitrine);
   await expect(browser(page).getByRole("img")).toBeVisible();
   await expect.poll(() => opened(page)).toMatchObject([{ share: true }, { share: true }]);
-  expect(await commands(page)).toEqual(["install_dependencies", "run_project", "run_project"]);
+  expect(await commands(page)).toEqual(["install_dependencies", "start_dev_server", "start_dev_server"]);
 });
 
 test("a created project whose install fails starts nothing in Desenvolvedor", async ({ page }) => {
@@ -1247,6 +1247,7 @@ test("a created project whose install fails starts nothing in Desenvolvedor", as
   await finishInstall(page, { error: offline });
   await expect(browser(page).getByText(offline)).toHaveCount(1);
   await twoFrames(page);
+  await expect(page.getByRole("region", { name: "Saída do servidor local" })).toHaveCount(0);
   await expect(failure(page)).toHaveCount(0);
   expect(await commands(page)).toEqual(["install_dependencies"]);
   expect(await opened(page)).toEqual([]);

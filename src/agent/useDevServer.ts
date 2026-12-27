@@ -3,6 +3,7 @@ import { api, isTauriRuntime } from "../lib/tauri";
 import {
   connectedVite,
   createServerLogs,
+  isPreparing,
   keepUnchanged,
   parseVitePreference,
   rememberedViteId,
@@ -53,7 +54,7 @@ export interface DevServerController {
   pending: boolean;
   logsOpen: boolean;
   setLogsOpen: (open: boolean) => void;
-  // Meanwhile a failure or a Vite found is only state, and does not open the output later either.
+  // Meanwhile not even a running app that fails opens the output.
   keepOutputClosed: (closed: boolean) => void;
   confirmTarget: DevServerTarget | null;
   confirmError: string;
@@ -70,14 +71,17 @@ export interface DevServerController {
   // What is known now, before React renders it.
   current: () => DevServerState;
   runProject: (target: DevServerTarget, approve: boolean, forceInstall: boolean) => Promise<RunAnswer>;
-  // Without approving or installing anything, and without counting as a choice of the person.
-  runQuietly: (target: DevServerTarget) => Promise<RunAnswer>;
+  // Only starts the script, without approving or installing anything, and without counting as a
+  // choice of the person.
+  startQuietly: (target: DevServerTarget) => Promise<RunAnswer>;
   // Only with an approval that already exists. Never asks for one and never starts the server.
   installDependencies: (target: DevServerTarget) => Promise<RunAnswer>;
   // The answer of `installDependencies`, while there is none yet.
   pendingInstall: () => Promise<RunAnswer> | null;
   // The same for anything that nobody asked for: a request of the person continues after it.
   pendingUnasked: () => Promise<RunAnswer> | null;
+  // Makes what is already being prepared a request of the person as well.
+  follow: () => void;
   // How many times the person stopped the server in this visit, answered or not.
   stops: () => number;
   // How many times the person decided something about the server in this visit, stopping included.
@@ -100,6 +104,11 @@ interface Visit {
   // Last state sent to React, to tell news from repetition as soon as it arrives.
   known: DevServerState;
   stops: number;
+  // Whether the person asked for what the server is doing now. If not, how it ends is only state.
+  asked: boolean;
+  // Something that the output still has to show, as soon as Code appears.
+  unseen: boolean;
+  outputClosed: boolean;
 }
 
 function startVisit(projectPath: string | null, repoPath: string | null): Visit {
@@ -110,6 +119,9 @@ function startVisit(projectPath: string | null, repoPath: string | null): Visit 
     logs: createServerLogs(),
     known: EMPTY_STATE,
     stops: 0,
+    asked: false,
+    unseen: false,
+    outputClosed: false,
   };
 }
 
@@ -146,9 +158,6 @@ export function useDevServer(
   const [acts, setActs] = useState(0);
   // The state in which an automatic connection failed. A later reading may try again.
   const [unreachable, setUnreachable] = useState<DevServerState | null>(null);
-  const shownError = useRef<string | null>(null);
-  const shownOffer = useRef(false);
-  const quiet = useRef(false);
   const refreshSeq = useRef(0);
   const reading = useRef<Promise<unknown> | null>(null);
   const connecting = useRef(false);
@@ -159,7 +168,7 @@ export function useDevServer(
     locked.current = value;
     showPending(value);
   }, []);
-  // The `run_project` or `install_dependencies` without an answer. Stopping is what interrupts it.
+  // What `prepare` asked for and has no answer yet. Stopping is what interrupts it.
   const running = useRef<object | null>(null);
   const unasked = useRef<{ answer: Promise<RunAnswer>; installs: boolean } | null>(null);
 
@@ -187,9 +196,6 @@ export function useDevServer(
   const currentVisit = useRef(visit);
   useLayoutEffect(() => {
     currentVisit.current = visit;
-    shownError.current = null;
-    shownOffer.current = false;
-    quiet.current = false;
     reading.current = null;
     connecting.current = false;
     attempted.current = null;
@@ -202,8 +208,8 @@ export function useDevServer(
     if (!hasLeft()) openLogs(open);
   }, [hasLeft]);
   const keepOutputClosed = useCallback((closed: boolean) => {
-    if (!hasLeft()) quiet.current = closed;
-  }, [hasLeft]);
+    visit.outputClosed = closed;
+  }, [visit]);
   const act = useCallback(() => setActs((count) => count + 1), []);
   const saveScript = useCallback((targetId: string | null) => {
     if (hasLeft() || !visit.repoPath || !targetId) return;
@@ -215,6 +221,14 @@ export function useDevServer(
   // look at it once more.
   const show = useCallback((owner: Visit, { logs, ...next }: DevServerSnapshot, again = false) => {
     owner.logs.write(logs);
+    const { status, error } = owner.known;
+    const failed = !!next.error && next.error !== error;
+    const offered = next.status === "available" && status !== "available";
+    // Decided here because React may render only the last of several states. What nobody asked for
+    // stays in the App page, and its choice is one click away in every view.
+    if (owner.asked ? failed || offered : failed && status === "running" && !owner.outputClosed) owner.unseen = true;
+    else if (!next.error && (offered || next.status !== "available")) owner.unseen = false;
+    if (isPreparing(status) && !isPreparing(next.status)) owner.asked = false;
     const state = keepUnchanged(owner.known, next);
     owner.known = again ? { ...state } : state;
     setSnapshot(owner.known);
@@ -294,13 +308,6 @@ export function useDevServer(
     };
   }, [show]);
 
-  // In Canvas, a new error waits for Code. One already shown in Code does not open again.
-  useEffect(() => {
-    if (snapshot.error && !codeVisible && !quiet.current) return;
-    if (snapshot.error && snapshot.error !== shownError.current && !quiet.current) setLogsOpen(true);
-    shownError.current = snapshot.error;
-  }, [snapshot.error, codeVisible, visit]);
-
   const selectedTarget = useMemo(
     () => resolveSelectedTarget(snapshot.plan, preferredTargetId, snapshot.activeTargetId),
     [snapshot.plan, preferredTargetId, snapshot.activeTargetId],
@@ -316,12 +323,12 @@ export function useDevServer(
 
   const reconnecting = reconnectId !== null && unreachable !== snapshot;
 
-  const offering = snapshot.status === "available" && !reconnectId;
+  // Once shown, it does not open again. A Vite about to be connected leaves nothing to choose.
   useEffect(() => {
-    if (offering && !codeVisible && !quiet.current) return;
-    if (offering && !shownOffer.current && !quiet.current) setLogsOpen(true);
-    shownOffer.current = offering;
-  }, [offering, codeVisible, visit]);
+    if (!codeVisible || !visit.unseen || (snapshot.status === "available" && reconnectId)) return;
+    visit.unseen = false;
+    setLogsOpen(true);
+  }, [snapshot, codeVisible, reconnectId, visit]);
 
   useEffect(() => {
     if (!codeVisible || pending || confirmTarget || !selectedTarget?.trusted || selectedTarget.framework !== "vite"
@@ -356,10 +363,16 @@ export function useDevServer(
     setConfirmError("");
   }, [hasLeft, pending]);
 
+  // An answer that leaves nothing on its way ends what was asked for.
+  const answered = useCallback(() => {
+    if (!isPreparing(visit.known.status)) visit.asked = false;
+  }, [visit]);
+
   const runStart = useCallback(
     async (target: DevServerTarget, trust: boolean) => {
       if (hasLeft() || pending) return;
       act();
+      visit.asked = true;
       setPending(true);
       setConfirmError("");
       try {
@@ -388,19 +401,22 @@ export function useDevServer(
           notify(message);
         }
       } finally {
+        answered();
         if (!hasLeft()) setPending(false);
       }
     },
-    [pending, hasLeft, act, saveScript, show, refresh, notify, setReconnect],
+    [visit, pending, hasLeft, act, answered, saveScript, show, refresh, notify, setReconnect],
   );
 
-  // What both ways of preparing the project share. `accepted` runs before the answer is shown.
+  // What every way of preparing the project shares. Only a request of the person has something to
+  // do once it is `accepted`, before the answer is shown.
   const prepare = useCallback(async (
     ask: () => Promise<DevServerSnapshot>, accepted?: (next: DevServerSnapshot) => void,
   ): Promise<RunAnswer> => {
     if (hasLeft() || locked.current) return { busy: true };
     const call = {};
     running.current = call;
+    visit.asked = Boolean(accepted);
     const seq = ++refreshSeq.current;
     setPending(true);
     try {
@@ -418,10 +434,11 @@ export function useDevServer(
       // Otherwise the stop that interrupted it is still waiting for its own answer.
       if (running.current === call) {
         running.current = null;
+        answered();
         setPending(false);
       }
     }
-  }, [visit, hasLeft, show, refresh, setPending]);
+  }, [visit, hasLeft, answered, show, refresh, setPending]);
 
   const runProject = useCallback((target: DevServerTarget, approve: boolean, forceInstall: boolean) => prepare(
     () => api.runProject(target.id, target.revision, target.install.revision, approve, forceInstall),
@@ -444,13 +461,16 @@ export function useDevServer(
   const installDependencies = useCallback(
     (target: DevServerTarget) => askUnasked(() => api.installDependencies(target.id), true), [askUnasked],
   );
-  const runQuietly = useCallback((target: DevServerTarget) => askUnasked(
-    () => api.runProject(target.id, target.revision, target.install.revision, false, false), false,
-  ), [askUnasked]);
+  const startQuietly = useCallback(
+    (target: DevServerTarget) => askUnasked(() => api.startDevServer(target.id, target.revision, false), false), [askUnasked],
+  );
   const pendingUnasked = useCallback(() => (hasLeft() ? null : unasked.current?.answer ?? null), [hasLeft]);
   const pendingInstall = useCallback(
     () => (!hasLeft() && unasked.current?.installs ? unasked.current.answer : null), [hasLeft],
   );
+  const follow = useCallback(() => {
+    if (isPreparing(visit.known.status)) visit.asked = true;
+  }, [visit]);
   const stops = useCallback(() => visit.stops, [visit]);
 
   const requestStart = useCallback(
@@ -479,6 +499,7 @@ export function useDevServer(
   const resolveConflict = useCallback(async (id: string, action: ConflictAction, automatic = false) => {
     if (hasLeft() || pending || connecting.current || !snapshot.candidates.some((item) => item.id === id)) return;
     if (!automatic) act();
+    visit.asked = !automatic;
     connecting.current = true;
     refreshSeq.current++;
     setPending(true);
@@ -508,12 +529,13 @@ export function useDevServer(
       if (hasLeft()) return;
       if (!updated?.error || updated.candidates.length) notify(plainError(err));
     } finally {
+      answered();
       if (!hasLeft()) {
         connecting.current = false;
         setPending(false);
       }
     }
-  }, [pending, snapshot.candidates, visit, hasLeft, act, saveScript, show, refresh, notify, savePreference, setReconnect]);
+  }, [pending, snapshot.candidates, visit, hasLeft, act, answered, saveScript, show, refresh, notify, savePreference, setReconnect]);
 
   useEffect(() => {
     if (!reconnectId || pending || !codeVisible || confirmTarget || document.hidden
@@ -525,6 +547,7 @@ export function useDevServer(
   const stop = useCallback(async () => {
     if (hasLeft() || (pending && !running.current)) return;
     visit.stops++;
+    visit.asked = false;
     act();
     running.current = null;
     unasked.current = null;
@@ -544,6 +567,7 @@ export function useDevServer(
   const restart = useCallback(async () => {
     if (hasLeft() || pending) return;
     act();
+    visit.asked = true;
     setPending(true);
     try {
       const next = await api.restartDevServer();
@@ -562,9 +586,10 @@ export function useDevServer(
         notify(message);
       }
     } finally {
+      answered();
       if (!hasLeft()) setPending(false);
     }
-  }, [pending, hasLeft, act, show, refresh, selectedTarget?.id, notify]);
+  }, [visit, pending, hasLeft, act, answered, show, refresh, selectedTarget?.id, notify]);
 
   const clearLogs = useCallback(async () => {
     if (hasLeft()) return;
@@ -605,10 +630,11 @@ export function useDevServer(
     hasLeft,
     current,
     runProject,
-    runQuietly,
+    startQuietly,
     installDependencies,
     pendingInstall,
     pendingUnasked,
+    follow,
     stops,
     acts,
   };

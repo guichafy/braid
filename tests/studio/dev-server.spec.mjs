@@ -4,6 +4,8 @@ import { installTauri } from "./tauri.mjs";
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
 const server = (page) => page.getByRole("group", { name: "Servidor local" });
+// A Vite found on its own is only listed in the output when the person asks for it.
+const showInstances = (page) => server(page).getByRole("button", { name: /^Vite (disponível|· \d+ instâncias)$/ }).click();
 
 const samplePlan = () => ({
   repoPath: "/projects/Loja",
@@ -191,9 +193,16 @@ test("confirms a verified Vite conflict in Componentes and retries only the appr
     plan.targets[0].trusted = true;
     window.devServerPlan = plan;
   }, samplePlan());
-  await openDeveloperStopped(page, "components");
+  await openDeveloperStopped(page);
+  await page.evaluate(() => { window.devServerStayStarting = true; });
+  await button(server(page), "Iniciar Vite").click();
+  await openDeveloper(page, "components");
   // The server controls belong to the App page, so from here they are only kept up to date.
-  await expect(hiddenTools(page)).toContainText("Iniciar Vite");
+  await expect(hiddenTools(page)).toContainText("Iniciando Vite…");
+  await page.evaluate(() => {
+    window.devServerStayStarting = false;
+    window.devServerRequests = [];
+  });
   const conflict = {
     status: "error", activeTargetId: "root:dev", url: null, port: null,
     error: "O Vite deste projeto já está em execução na porta 5173.",
@@ -241,6 +250,9 @@ test("offers a verified external Vite, detaches without stopping it and confirms
   await openDeveloper(page, "components");
   const start = button(server(page), "Iniciar Vite");
   const output = page.getByRole("region", { name: "Saída do servidor local" });
+  await twoFrames(page);
+  await expect(output).toHaveCount(0);
+  await button(page.getByRole("banner"), "Rodar projeto").click();
   await expect(output).toContainText("127.0.0.1:5174");
   await expect(output.getByRole("alert")).toHaveCount(0);
   await button(output, "Fechar saída do servidor").click();
@@ -281,6 +293,9 @@ test("discovers multiple ports on entry, refreshes the list and connects to the 
   await openDeveloper(page);
   const output = page.getByRole("region", { name: "Saída do servidor local" });
   await expect(server(page).getByText("Vite · 2 instâncias", { exact: true })).toBeVisible();
+  await twoFrames(page);
+  await expect(output).toHaveCount(0);
+  await showInstances(page);
   await expect(output.getByRole("radio", { name: /5173.*Porta configurada/ })).toBeChecked();
   const alternate = output.getByRole("radio", { name: /6210.*57045/ });
   await alternate.check();
@@ -314,6 +329,7 @@ test("refreshes external instances on focus and never launches the script when t
     window.dispatchEvent(new Event("focus"));
   });
   const output = page.getByRole("region", { name: "Saída do servidor local" });
+  await showInstances(page);
   await expect(output).toContainText("127.0.0.1:7890");
   await page.evaluate(() => { window.viteInstances = []; });
   await button(output, "Atualizar instâncias do Vite").click();
@@ -333,6 +349,7 @@ async function enterWithInstances(page, instances, recommendedId = "root:dev") {
     window.viteInstances = instances;
   }, { plan: samplePlan(), instances, recommendedId });
   await openDeveloper(page);
+  await showInstances(page);
 }
 
 // A project left in Code reopens there and reads its server at once, so it must be in place before.
@@ -373,6 +390,7 @@ test("restores the chosen Vite after reopening and keeps manual disconnect pause
   await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await page.reload();
   await reopenWithInstances(page, instances, trustedSamplePlan());
+  await showInstances(page);
   await expect(output.getByRole("radio", { name: /6210.*Última conexão/ })).toBeChecked();
   const reconnect = output.getByRole("checkbox", { name: "Reconectar automaticamente à porta 6210" });
   await expect(reconnect).not.toBeChecked();
@@ -481,7 +499,7 @@ test("shows a running install, never offers to start over it, and cancels it", a
 test("starts the server after the install and shows why an install failed", async ({ page }) => {
   await enterWithoutDependencies(page, [{ error: "Não há espaço em disco para instalar as dependências." }, "wait"]);
   await invoke(page, "run_project", runArgs);
-  await expect(page.getByRole("alert")).toContainText("Não há espaço em disco");
+  await expect(page.getByRole("region", { name: "App local" })).toContainText("Não há espaço em disco");
   await invoke(page, "run_project", { ...runArgs, approve: false });
   await expect(server(page)).toContainText("Instalando dependências…");
   await page.evaluate(() => window.finishInstall());
@@ -555,6 +573,7 @@ test("switching projects reloads the remembered server without leaking the previ
   await usePlans(page);
   await page.evaluate((instance) => { window.viteInstances = [instance]; }, alternateVite);
   await openDeveloper(page);
+  await showInstances(page);
   await button(page, "Conectar ao servidor").click();
   const connected = server(page).getByText("Vite · :6210 · externo", { exact: true });
   await expect(connected).toBeVisible();
@@ -610,11 +629,15 @@ const lateAnswers = [
   },
   {
     name: "connection", command: "resolve_dev_server_conflict", instances: [alternateVite],
+    before: (page) => showInstances(page),
     act: (page) => button(page, "Conectar ao servidor").click(),
   },
   {
     name: "refused connection", command: "resolve_dev_server_conflict", instances: [alternateVite],
-    before: (page) => page.evaluate(() => { window.devServerConflictError = "O processo mudou."; }),
+    before: async (page) => {
+      await showInstances(page);
+      await page.evaluate(() => { window.devServerConflictError = "O processo mudou."; });
+    },
     act: (page) => button(page, "Conectar ao servidor").click(),
   },
   {
@@ -751,6 +774,7 @@ test("keeps apart two projects that use the same repository", async ({ page }) =
     window.viteInstances = [instance];
     window.dispatchEvent(new Event("focus"));
   }, alternateVite);
+  await showInstances(page);
   await button(page, "Conectar ao servidor").click();
   await expect(server(page).getByText("Vite · :6210 · externo", { exact: true })).toBeVisible();
   await button(server(page), "Desconectar do Vite").click();
@@ -772,6 +796,7 @@ test("keeps apart two projects that use the same repository", async ({ page }) =
     window.viteInstances = [instance];
     window.dispatchEvent(new Event("focus"));
   }, alternateVite);
+  await showInstances(page);
   await expect(serverOutput(page)).toContainText("[::1]:6210");
   await expect(page.getByRole("checkbox", { name: /Reconectar automaticamente/ })).toHaveCount(0);
   expect(await savedPreferences(page)).toEqual(saved);
@@ -790,6 +815,7 @@ test("discovers the server once in Canvas and leaves polling and reconnection to
   await usePlans(page);
   await page.evaluate((instance) => { window.viteInstances = [instance]; }, alternateVite);
   await openDeveloper(page);
+  await showInstances(page);
   await button(page, "Conectar ao servidor").click();
   await expect(server(page).getByText("Vite · :6210 · externo", { exact: true })).toBeVisible();
   // Left on Canvas, so that it reopens there.
@@ -836,7 +862,7 @@ test("looks for the server again after a Code turn, but not when its conversatio
   expect(await commandCount(page, "dev_server_state")).toBe(2);
 });
 
-test("an error or an available Vite waits for Code and stays closed once dismissed", async ({ page }) => {
+test("only the failure of a running app opens the output, once and after Code appears", async ({ page }) => {
   await usePlans(page);
   await page.evaluate((instance) => { window.viteInstances = [instance]; }, alternateVite);
   await openProject(page, blog);
@@ -846,28 +872,29 @@ test("an error or an available Vite waits for Code and stays closed once dismiss
   await expect(serverOutput(page)).toHaveCount(0);
 
   const failure = hiddenTools(page).getByTitle(/^Última execução falhou/);
+  const fail = async (...before) => {
+    await page.evaluate((patches) => {
+      window.viteInstances = [];
+      for (const patch of patches) window.emitDevServerUpdate({ activeTargetId: "root:dev", candidates: [], ...patch });
+    }, [...before, { status: "error", url: null, port: null, error: "O processo parou." }]);
+    await expect(failure).toHaveCount(1);
+  };
+  const live = { status: "running", url: "http://localhost:5173/", port: 5173, error: null };
   const visits = [
-    async () => {},
-    async () => {
-      await page.evaluate(() => {
-        window.viteInstances = [];
-        window.emitDevServerUpdate({ status: "error", activeTargetId: "root:dev", candidates: [], error: "O processo parou." });
-      });
-      await expect(failure).toHaveCount(1);
-    },
+    // A Vite found, and then a failure, that nobody asked for.
+    { change: async () => {} },
+    { change: () => fail() },
+    { change: () => fail(live), opens: true },
     // The same message again is a new failure if the server recovered in between.
-    async () => {
-      await page.evaluate(() => window.emitDevServerUpdate({ status: "stopped", error: null }));
-      await expect(failure).toHaveCount(0);
-      await page.evaluate(() => window.emitDevServerUpdate({ status: "error", error: "O processo parou." }));
-      await expect(failure).toHaveCount(1);
-    },
+    { change: () => fail(live), opens: true },
   ];
-  for (const change of visits) {
+  for (const { change, opens } of visits) {
     await change();
     await expect(serverOutput(page)).toHaveCount(0);
     await openDeveloper(page);
-    await button(serverOutput(page), "Fechar saída do servidor").click();
+    if (opens) await button(serverOutput(page), "Fechar saída do servidor").click();
+    await twoFrames(page);
+    await expect(serverOutput(page)).toHaveCount(0);
     await openDesigner(page);
     await openDeveloper(page);
     await expect(button(server(page), "Saída do servidor local")).toBeVisible();
@@ -953,6 +980,7 @@ test("server output never renders the Canvas again", async ({ page }) => {
   expect(await emit([{ status: "error", error: "O processo parou." }])).toBe(2);
 
   await openDeveloper(page);
+  await button(server(page), "Saída do servidor local").click();
   await expect(serverOutput(page)).toContainText("linha 20");
   await expect(serverOutput(page)).toContainText("linha 21");
   await page.evaluate((next) => window.emitDevServerUpdate({ logs: [next] }), line(22));
@@ -1008,6 +1036,7 @@ test("a control kept from the previous project asks for nothing", async ({ page 
   const keepController = () => page.evaluate(() => {
     (window.keptControllers ??= []).push(window.serverController());
   });
+  await showInstances(page);
   await expect(button(page, "Conectar ao servidor")).toBeVisible();
   await keepController();
   await button(page, "Conectar ao servidor").click();

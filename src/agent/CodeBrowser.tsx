@@ -183,6 +183,10 @@ export function CodeBrowser({
   const runLabel = phaseLabel(runner.phase, runner.suggestInstall);
   // A request that has not reached the server yet. While it asks, its dialog covers this.
   const requested = runner.checking || runner.phase === "waiting-agent";
+  const problem = runner.error || devServer.snapshot.error;
+  const reason = (problem || runner.quietReason) && (
+    <p className={`w-full wrap-anywhere ${problem ? "text-danger" : ""}`}>{problem || runner.quietReason}</p>
+  );
   const compareBlocked = Boolean(browser?.devtools ? busy : canvasBusy);
   const resizeBlocked = Boolean(browser?.devtools && busy);
   const selection = selectionSize(node);
@@ -677,7 +681,7 @@ export function CodeBrowser({
     if (status === "running") {
       return serverUrl
         ? "O app está rodando. Abra-o abaixo ou cole outro endereço local na barra acima."
-        : "O servidor está em execução, mas o endereço dele não pode ser aberto aqui. Veja o motivo na saída.";
+        : `O servidor está em execução, mas o endereço dele não pode ser aberto aqui.${problem ? "" : " Veja o motivo na saída."}`;
     }
     if (requested || runner.settling || isPreparing(status)) return "Quando o app estiver rodando, você pode abri-lo aqui.";
     if (status === "stopping") return "O servidor está encerrando. Aguarde para rodar o projeto de novo.";
@@ -1256,7 +1260,7 @@ export function CodeBrowser({
             <Globe className="mb-4 text-accent" size={34} strokeWidth={1.5} />
             <h2 className="text-ink">{withoutApp ? "Nenhum app para abrir" : "Abra o site do projeto"}</h2>
             <p className="mt-2">{nextStep()}</p>
-            {!devServer.selectedTarget && runner.quietReason && <p className="mt-2 text-xs">{runner.quietReason}</p>}
+            {!devServer.selectedTarget && reason && <div className="mt-2 text-xs">{reason}</div>}
             {devServer.selectedTarget && (
               // Each state has its own `key` and leaves the focus on the card. Otherwise React would
               // turn the button just pressed into the one that undoes it, and a second Enter would act.
@@ -1270,7 +1274,7 @@ export function CodeBrowser({
                         <code className="font-mono">{serverUrl}</code>
                       </span>
                     </div>
-                    {runner.quietReason && <p className="wrap-anywhere">{runner.quietReason}</p>}
+                    {reason}
                     {attachedElsewhere && (
                       <p id="attached-elsewhere" className="text-warning">
                         O agente está conectado a outra aba. Abrir aqui encerra essa sessão.
@@ -1297,10 +1301,13 @@ export function CodeBrowser({
                     </div>
                   </div>
                 ) : status === "running" ? (
-                  <button key="output" type="button" className="primary" onClick={() => devServer.setLogsOpen(true)}>
-                    <Terminal size={14} aria-hidden="true" />
-                    Ver saída
-                  </button>
+                  <div key="output" className="space-y-2.5">
+                    {reason}
+                    <button type="button" className="primary" onClick={() => devServer.setLogsOpen(true)}>
+                      <Terminal size={14} aria-hidden="true" />
+                      Ver saída
+                    </button>
+                  </div>
                 ) : isPreparing(status) ? (
                   <div key="preparing" className="flex flex-wrap items-center gap-2">
                     <span className="flex items-center gap-2 font-medium text-ink">
@@ -1346,8 +1353,7 @@ export function CodeBrowser({
                   </div>
                 ) : (
                   <div key="idle" className="flex flex-wrap items-center gap-2">
-                    {runner.error ? <p className="w-full wrap-anywhere text-danger">{runner.error}</p>
-                      : runner.quietReason && <p className="w-full wrap-anywhere">{runner.quietReason}</p>}
+                    {reason}
                     {status === "available" && devServer.snapshot.candidates.map(({ id, url }) => url && (
                       <button
                         key={id}

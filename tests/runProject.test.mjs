@@ -241,6 +241,7 @@ test("a quiet start decides one step for each situation", () => {
     ["another Vite", { status: "available" }, skip("Há um servidor Vite em execução. Escolha qual usar.")],
     ["server with an error", { status: "error", error: "A porta 5173 está em uso." }, skip("A porta 5173 está em uso.")],
     ["folder without an app", { plan: null, target: null }, skip("")],
+    ["files that cannot be understood", { plan: null, target: null, error: "O package.json não é válido." }, skip("O package.json não é válido.")],
     ["no script to run", { plan: { targets: [] }, target: null }, skip("")],
     ["several approved scripts", { target: null }, skip("Escolha o script que roda este projeto.")],
     ["script not approved", { target: target("ready", { trusted: false }) }, skip("Os comandos deste projeto ainda não foram aprovados.")],
