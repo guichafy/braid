@@ -1,25 +1,25 @@
 # src/projects — Tela Inicial de Projetos e Templates Pessoais
 
-Interface inicial do aplicativo para abrir projetos existentes, criar projetos novos (pelo código ou pelo design: em branco, por template ou importando `.fig`) e gerenciar templates pessoais reutilizáveis.
+Abertura e criação de projetos (pelo código, em branco, por template ou importando `.fig`), fluxo pós-importação e templates pessoais.
 
 ## Mapa do módulo
 
-- [ProjectHome.tsx](ProjectHome.tsx) e [ProjectHome.css](ProjectHome.css) — tela **Projetos**, recentes locais, **Começar pelo código** ou **pelo design** (cada passo volta para onde a pessoa veio; Esc é tratado no teclado porque o Chrome fecha o diálogo no segundo seguido) e confirmação de documentos não salvos antes de trocar de projeto.
-- [ProjectArt.tsx](ProjectArt.tsx) e [ProjectFields.tsx](ProjectFields.tsx) — miniaturas visuais, seletores de Design System, resumo do app que será criado (`AppDetails`) miniatura do `.fig` escolhido (`FigFileCard`) e prévia em Canvas (`DomSvgRenderer`).
-- [CommunitySource.tsx](CommunitySource.tsx) — **Link da Community**, etapas para salvar a cópia local e crédito do template. A regra do endereço está em [../lib/community.ts](../lib/community.ts) e em `origin.rs`: mude as duas juntas. O link só abre no navegador da pessoa (`openExternalUrl`); nada ali pode consultar o Figma.
-- [DesignStart.tsx](DesignStart.tsx) — etapa opcional depois de importar um `.fig`: páginas, cores e implementação em sequência. `App` pede o plano (`plan_design_start`) e abre o diálogo só quando há algo a oferecer. Pular não grava nada.
-- [TemplateBuilder.tsx](TemplateBuilder.tsx) — criador de templates pessoais via agente em sessão isolada ou arquivo `.fig` local.
+- [ProjectHome.tsx](ProjectHome.tsx) e [ProjectHome.css](ProjectHome.css) — modal **Projetos**, recentes locais, **Começar pelo código** / **pelo design** e confirmação de documentos não salvos.
+- [ProjectArt.tsx](ProjectArt.tsx) e [ProjectFields.tsx](ProjectFields.tsx) — miniaturas, seletores de Design System, `AppDetails`, `FigFileCard` e `TemplateCanvas` (que renderiza `DomSvgRenderer`).
+- [CommunitySource.tsx](CommunitySource.tsx) — fluxo **Link da Community** offline (abre apenas no navegador da pessoa via `openExternalUrl`, sem consultar o Figma).
+- [DesignStart.tsx](DesignStart.tsx) — etapa opcional pós-importação de `.fig` (páginas, cores e fila); pular não grava nada.
+- [TemplateBuilder.tsx](TemplateBuilder.tsx) — criação de templates pessoais via agente ACP isolado ou `.fig` local.
 
 ## Invariantes críticos
 
-- **Lógica pura testada no Node:** ordenação de recentes, filtragem de templates por perfil de Design System e detecção de documentos não salvos (`unsavedDocuments`) vivem em [../lib/projects.ts](../lib/projects.ts) e são testadas em `tests/projects.test.mjs`. `appDetails` repete a regra de `stack_for` do Rust, e o teste compara o resultado com os templates.
-- **Criar termina quando os arquivos estão gravados:** a instalação das dependências começa depois, em `useRunProject`. Uma falha dela nunca aparece como erro do formulário.
-- **Começar pelo código:** o texto de **O que você quer criar?** não vai no IPC: segue como `draft` de `onStarted` para o chat de Desenvolvedor, só neste caminho. `App` segura apenas o envio enquanto `runner.settling`.
-- **Proteção antes de trocar projeto:** nunca descarte alterações não salvas ao sair do editor para outro projeto sem confirmação explícita.
-- **Isolamento de templates pessoais (`TemplateBuilder.tsx`):** a geração de prévia usa sessão ACP, permissões (`PermissionActions`) e workspace próprios no backend (`workspace::template_studio`); cancelar ou fechar sem clicar em **Salvar template** deve descartar o rascunho sem alterar o projeto aberto.
-- **Recentes e exclusão não destrutivos:** remover um projeto da lista de recentes ou excluir um template em **Meus templates** nunca apaga pastas do projeto no disco.
+- **Paridade pura ([../lib/projects.ts](../lib/projects.ts)):** deduplicação MRU de `recentProjects` (teto de 6 entradas), filtragem de templates, `unsavedDocuments` e `appDetails` (espelho de `stack_for`) são testados em `tests/projects.test.mjs`. Regras da Community em [../lib/community.ts](../lib/community.ts) devem acompanhar [src-tauri/src/workspace/origin.rs](../../src-tauri/src/workspace/origin.rs).
+- **Modal e perfil inicial.** `ProjectHome` abre via `<dialog>.showModal()`, mantém o editor montado e inerte e intercepta `Escape` no `keydown`. Em `initialProfile`, preserve a escolha explícita e os perfis personalizados. Com um perfil shadcn aberto, a seleção inicial é **Radix UI** quando disponível.
+- **Criar, código e `DesignStart`:** criar termina ao gravar em disco (instalação roda depois em `useRunProject` sem virar erro do formulário). Em **Começar pelo código**, o texto segue como `draft` fora do IPC e `App` segura o envio durante `runner.settling || runner.tookOver` (além de `installing`/`openingShared`). `DesignStart` abre uma vez quando `plan_design_start` devolve trabalho.
+- **Templates e exclusão segura:** `TemplateBuilder` usa sessão ACP própria (`workspace::template_studio`) e chama `discardTemplate` ao cancelar/desmontar. Remover recentes ou templates pessoais nunca apaga pastas no disco; trocas confirmam `unsavedDocuments` ([../AGENTS.md](../AGENTS.md)) via `@tauri-apps/plugin-dialog`.
 
-## Validação
+## Validação e skill
+
+Consulte [`web-app-template-change`](../../.agents/skills/web-app-template-change/SKILL.md) ao alterar stacks ou templates embutidos.
 
 ```bash
 pnpm test

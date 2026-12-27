@@ -1,39 +1,36 @@
-# src-tauri/src/acp — Cliente ACP, Turnos, Segurança de Arquivos e Skills
+# src-tauri/src/acp — Cliente ACP, Provedores e Permissões
 
-Domínio de integração com agentes externos via Agent Client Protocol (ACP v1 sobre stdio), isolamento de sistema de arquivos do repositório e verificações aprendidas localmente.
+Integra agentes externos via ACP v1 (stdio), isola arquivos do repositório e gerencia histórico, diagnóstico e skills locais.
 
 ## Mapa do módulo
 
-- [mod.rs](mod.rs) — declarações do módulo e constantes compartilhadas (`BRIDGE_TOKEN_ENV`, `DESIGN_PREFIX`).
-- [protocol.rs](protocol.rs) — tipos JSON-RPC 2.0 do ACP v1 (`AgentProvider`, `AcpHarnessConfig`, `PermissionMode`) e eventos enviados ao frontend.
-- [providers.rs](providers.rs) — registro declarativo de provedores (**Devin CLI**, **Claude Code**, **Codex** e **Personalizado**), detecção local, resolução híbrida (binário local ou fallback `npx` com versão pinada), mapeamento de modos por área e dicas neutras de login.
-- [config_store.rs](config_store.rs) — persistência atômica e privada (`0600` no Unix) em `dev.figmify.app/acp-config-v1.json` (sem `env` nem `Bypass`) e aprovações `npx` por hash SHA-256 em `dev.figmify.app/acp-adapter-trust-v1.json`.
-- [client.rs](client.rs) — cliente assíncrono (`devin acp`, `claude-agent-acp`, `codex-acp`, executável personalizado ou `--acp-mock-agent`), handshake `authenticate` (`api-key` no Codex), `_meta` específico por provedor, verificação de falhas `mcp__*__startup`, troca inline de opções (`set_config_option`), streaming, permissões (`command` string ou array/`cmd`) e callbacks `fs/*`.
-- [files.rs](files.rs) — guardião de caminhos relativos ao repositório (`scoped_entry`, `write_scoped_file`, `write_scoped_bytes`), bloqueando também `.claude`, `.codex` e `.mcp.json` (a única exceção é `skill_entry`, para skills do catálogo do Figmify), usado por exportações e leitor de arquivos.
-- [turn.rs](turn.rs) — preparação de prompts com alvo explícito do Figma, resumo de continuação de histórico, validação e salvamento de prévias em `.figmify/preview-<id>.png`.
-- [chat_history.rs](chat_history.rs) — histórico persistido localmente em `dev.figmify.app/chats-v1/<repo-hash>/<mode>/`, estritamente separado entre `design` (Designer) e `code` (Desenvolvedor), sem gravar blobs base64 de capturas.
-- [details.rs](details.rs) — projeção somente leitura dos metadados da sessão (`description` de comandos, tipo `select`/`boolean` em opções) para a interface.
-- [inventory.rs](inventory.rs) — descoberta local unificada e somente leitura para Devin CLI (`skills/mcp list --json`), Claude Code (`.claude/skills`, `.agents/skills`, `.mcp.json`, `~/.claude.json`, `.claude/settings(.local).json`) e Codex (`.agents/skills`, `.codex/skills`, `.codex/config.toml` e `$CODEX_HOME`).
-- [skills.rs](skills.rs) — catálogo controlado de verificações locais aprendidas por repositório/DS (`dev.figmify.app/skills-v1`).
-- [mock_agent.rs](mock_agent.rs), [mock_design.rs](mock_design.rs), [mock_preview.rs](mock_preview.rs) — simulador offline e determinístico.
-- [tests.rs](tests.rs) — testes stdio de ponta a ponta com binário de teste isolado.
-- [diagnostics.rs](diagnostics.rs) — diagnóstico do provedor e teste da ponte MCP com dados de exemplo.
+- [mod.rs](mod.rs) — exports do módulo e constantes (`BRIDGE_TOKEN_ENV`, `DESIGN_PREFIX`).
+- [protocol.rs](protocol.rs) — tipos JSON-RPC 2.0 ACP v1 (`AgentProvider`, `AcpHarnessConfig`, `PermissionMode`) e eventos.
+- [providers.rs](providers.rs) — **Devin CLI**, **Claude Code**, **Codex** e **Personalizado**, fallback `npx`, `design_servers` e `has_model_arg`.
+- [config_store.rs](config_store.rs) — `acp-config-v1.json` e confiança `npx` (`acp-adapter-trust-v1.json`).
+- [client.rs](client.rs) — cliente assíncrono ACP, `authenticate`, streaming, `set_config_option`, permissões e `fs/*`.
+- [files.rs](files.rs) — guardião do repositório (`scoped_entry`, `write_scoped_file`, `write_scoped_bytes`, `is_git_root`, `skill_entry`, `skill_file_entry`).
+- [turn.rs](turn.rs) — prompts com alvo Figma, continuação e prévias `.figmify/preview-<id>.png`.
+- [chat_history.rs](chat_history.rs) — `chats-v1/<repo-hash>/<mode>/` (`list_chat_history`, `load_chat_thread`, `save_chat_thread`, `rename_chat_thread`, `delete_chat_thread`).
+- [details.rs](details.rs) e [inventory.rs](inventory.rs) — projeção somente leitura da sessão e inventário de skills/MCPs.
+- [skills.rs](skills.rs) — verificações aprendidas (`skills-v1`) e `multi_pass`.
+- [diagnostics.rs](diagnostics.rs) — `diagnose_agent` com ponte MCP descartável sobre `WorkspaceState::empty()` (`list_frames` → `"[]"`, sem projeto/amostra).
+- [mock_agent.rs](mock_agent.rs), [mock_design.rs](mock_design.rs), [mock_preview.rs](mock_preview.rs) — simulador ACP offline.
+- [tests.rs](tests.rs) — testes stdio ponta a ponta.
 
 ## Invariantes críticos
 
-- **Sessões Designer e Desenvolvedor isoladas:** `Mode::Design` e `Mode::Code` têm clientes, históricos e permissões independentes, com no máximo um turno por vez (`ManagedAppState::turn`). Em `Mode::Design`, `fs.writeTextFile` é `false` e callbacks de escrita são bloqueados; Claude Code recebe `disallowedTools` (`Bash`, `Edit`, `Write`, `NotebookEdit`) + `default`, e Codex opera em `read-only` (`INITIAL_AGENT_MODE=read-only`). O `taskKind` `tokens_suggest` é a análise somente leitura de Tokens nessa sessão: não abre `canvas_write` nem exige MCP ao vivo. `tokens_configure` é recusado nela.
-- **Segurança de arquivos (`files.rs`):** todo caminho relativo vindo do agente ou da interface deve passar por `files.rs`, que bloqueia travessia (`..`), caminhos absolutos, links simbólicos escapando do repositório e segmentos protegidos (`.git`, `.ssh`, `.devin`, `.claude`, `.codex`, `.vscode`, `.mcp.json`), em qualquer grafia que o APFS ou o HFS+ trate como o mesmo nome (`.ßh` abre `.ssh`; compare com `is_protected`, nunca só com minúsculas ASCII), e grava de forma atômica via `crate::fs_atomic`.
-- **Persistência sem segredos (`config_store.rs`):** `acp-config-v1.json` nunca grava `env` (chaves de API/tokens), `approveNpxFallback` nem `Bypass` (sempre rebaixado para `Manual`); `acp-adapter-trust-v1.json` guarda apenas hash SHA-256 e data da aprovação `npx`.
-- **Zero vazamento de dados sensíveis (`details.rs`, `inventory.rs`):** nunca encaminhe `_meta` arbitrário, argumentos de inicialização, URLs/definições de servidores MCP, variáveis de ambiente ou credenciais para a interface ou logs.
-- **MCPs do Design System (`providers::design_servers`):** só os do perfil ativo, do catálogo de `design_systems/toolkit.rs`, apenas em Desenvolvedor local, com a versão exata enviada e validada a cada sessão. A preferência de conexão automática fica no Figmify local e começa ligada em projetos novos. Não criar arquivos de configuração do provedor.
-- **Turnos e prévias (`turn.rs`):** cada turno carrega um destino explícito do Figma e um caminho exclusivo de prévia gerado pelo backend; nunca resolva nomes de arquivo citados no texto da resposta do modelo ou em turnos anteriores.
-- **Integridade do catálogo (`skills.rs`):** persista apenas contadores, preferências e timestamps; todas as instruções vêm exclusivamente do catálogo controlado em código, nunca de saída de modelo, arquivo `.fig` ou repositório do usuário. O simulador nunca alimenta aprendizado.
-- **Modos de permissão e opções:** `Manual` (padrão), `Edit`, `Smart` e `Bypass` aplicam-se a Devin local (fora de `--cloud`/`--sandbox`), Claude Code e Codex. Em `Manual`, o app intercepta `fs/write_text_file` antes de gravar. `acp_set_config_option` recusa alterar `mode`, e só persiste `model` fora do simulador e do Devin `--cloud`.
-- **Raciocínio e turno vazio (`client.rs`):** o cliente avisa que o agente está pensando, sem encaminhar o texto do raciocínio. Um turno encerrado sem resposta vira `stopReason: "empty_response"`, reconhecido pela mensagem do provedor, e não um erro de protocolo.
+- **Isolamento e travas:** `Mode::Design` e `Mode::Code` isolam cliente, histórico e permissões (`ManagedAppState::turn`, um turno por vez). `acp_connect` recusa raiz do disco (`cwd.parent().is_none()`); `send_prompt` em `Mode::Code` toma `state.node_modules.try_lock_owned()` contra `dev_server`/`fast_refresh`.
+- **Bloqueio de escrita e `taskKind`:** em `Mode::Design`, `fs.writeTextFile=false`, Claude recebe `disallowedTools` (`Bash`, `Edit`, `Write`, `NotebookEdit`) + `default` e Codex usa `INITIAL_AGENT_MODE=read-only`. `client.rs` aplica `config.env` **antes** de `launch.extra_env` para travas vencerem o ambiente da pessoa. `tokens_suggest` é somente leitura (sem `canvas_write`/MCP ao vivo), `tokens_configure` falha em **Designer**, e `design_diff`/`multi_pass` (`skills::multi_pass`) enriquecem o turno.
+- **Arquivos (`files.rs`):** aceita absolutos só dentro do repositório, rejeita **todos** os symlinks (internos/quebrados) e arquivos especiais, bloqueia `:` e nomes protegidos com dobra Unicode (`is_protected`: `.git`, `.ssh`, `.devin`, `.claude`, `.codex`, `.vscode`, `.mcp.json`; exceção única: `skill_entry`/`skill_file_entry` para `.claude/skills/<id>/<relative>`) e grava via `fs_atomic::replace_file` (sem mutar hard links externos).
+- **Privacidade.** `config_store.rs` grava atomicamente (`0600` em Unix) e omite `env` e `approveNpxFallback`. Persiste `Bypass` como `Manual` e guarda só SHA-256 e data em `acp-adapter-trust-v1.json`. Projete apenas os campos de `_meta` previstos em `details.rs`. Proteja variáveis de ambiente, URLs e argumentos de MCP e raciocínio bruto. `chat_history.rs` remove imagens base64 de capturas e comparações, mantendo o caminho da captura.
+- Em **Desenvolvedor**, preserve a confirmação de `Manual` para `fs/write_text_file` delegado. [Permissões por provedor](../../../docs/code-e-agente.md)
+- **MCPs do Design System (`providers::design_servers`):** aceita só pacotes pinados de `toolkit::active` ou `toolkit::market_servers` com correspondência exata por sessão, só em `Mode::Code` local, sem gravar configs do provedor.
+- **Turnos, opções e skills:** `turn.rs` fixa alvo Figma e prévia no backend; `acp_set_config_option` proíbe `mode` e persiste `model` só fora do simulador, de Devin `--cloud` e de `--model` (`providers::has_model_arg`); `skills.rs` salva só contadores/prefs/timestamps (instruções só do código; simulador não aprende); turno vazio → `stopReason: "empty_response"`.
 
 ## Validação e skill
 
-Use a skill [`mcp-server-and-acp-change`](../../../.agents/skills/mcp-server-and-acp-change/SKILL.md) ao alterar provedores, permissões, prompts ou integração MCP.
+Skill: [`mcp-server-and-acp-change`](../../../.agents/skills/mcp-server-and-acp-change/SKILL.md).
 
 ```bash
 pnpm test:rust

@@ -1,32 +1,34 @@
-# src-tauri/src/editor — Grafo de Cena, Transações e Auto Layout
+# src-tauri/src/editor — Motor de Edição Visual, Histórico e Auto Layout
 
-Motor de edição visual do Figmify: garante que toda alteração (Canvas, inspetor, atalhos, templates ou MCP) siga o mesmo modelo transacional.
+Motor transacional de edição visual: mantém histórico, layout e round-trip `.fig` consistentes entre Canvas, inspetor, atalhos, templates e MCP.
 
 ## Mapa do módulo
 
-- [mod.rs](mod.rs) — `TransactionRequest`/`TransactionResponse`, coordenação de transações e criação de documentos em branco.
-- [ops.rs](ops.rs) — esquema canônico `EditorOp` e aplicação de mutações no grafo de cena. A extensão de coleções do kit (`ExtendVariableCollection`) é interna e nasce da revisão de tema.
-- [history.rs](history.rs) — `HistoryStack` por documento com coalescing de gestos, marcação `dirty`, lotes de IA e rastreamento de `mutated_node_ids`/`deleted_node_ids`.
-- [library.rs](library.rs) — execução, `undo` e `redo` sobre o workspace inteiro, propagando edições de componentes mestres e variáveis de biblioteca para instâncias e frames nos arquivos abertos (`.ds.fig` → telas).
-- [components.rs](components.rs) — promoção para `SYMBOL`, Component Sets (variantes), propriedades nativas (`VARIANT`, `BOOLEAN`, `TEXT`, `INSTANCE_SWAP`), instanciação (incluindo sub-instâncias aninhadas cross-file) e troca de variante preservando overrides e propriedades.
-- [layout.rs](layout.rs) — motor determinístico de Auto Layout com `taffy`.
-- [modes.rs](modes.rs) — Variable Modes ortogonais (`dark`, `light`, `high-contrast`) e resolução multi-coleção independente (`active_modes`, `apply_collection_mode_to_node`, aliases e propriedades `COLOR`/`FLOAT`/`STRING`). `VariableEnv` resolve aliases por documento e aplica o modo herdado de cada coleção.
-- [compose.rs](compose.rs) e [templates.rs](templates.rs) — composição em lote (`compose_frame` recursivo até profundidade 6 e 128 elementos, instanciação real de biblioteca, tokens semânticos e modos) e layouts compartilhados entre criação de projetos e simulador.
-- [images.rs](images.rs) — importação e substituição de preenchimentos de imagem com suporte a undo/redo.
-- [color_formulas.rs](color_formulas.rs) — resolução de cores por modo, dependências de Alpha e Mix e prevenção de ciclos.
+- [mod.rs](mod.rs) — transações (`TransactionRequest`/`TransactionResponse`), `execute_with_libraries`, `retain_unchanged` e documento em branco.
+- [ops.rs](ops.rs) — `EditorOp` e mutações no grafo de cena.
+- [history.rs](history.rs) — `EditorHistoryStore`, `DocumentEditState` (`HistoryEntry`, `HistoryStatus`, `ChangedIds`), coalescing e lotes de IA.
+- [library.rs](library.rs) — `execute_in_workspace`, `undo`/`redo` e propagação entre abertos (`.ds.fig` → telas).
+- [components.rs](components.rs) — `SYMBOL`, Component Sets, props (`VARIANT`, `BOOLEAN`, `TEXT`, `INSTANCE_SWAP`), instanciação entre arquivos e troca de variante.
+- [layout.rs](layout.rs) — `taffy` para Auto Layout Flex e CSS Grid (`mode == "GRID"`, `figma::grid::Grid`).
+- [modes.rs](modes.rs) — **Variable Modes** ortogonais, `VariableEnv` e resolução `COLOR`/`FLOAT`/`STRING`.
+- [color_formulas.rs](color_formulas.rs) — fórmulas `Alpha`, `Mix` e `Alias` por coleção.
+- [compose.rs](compose.rs) e [templates.rs](templates.rs) — `compose_frame_staged` e layouts compartilhados.
+- [images.rs](images.rs) — importação/troca de imagens e recuperação por SHA-1.
 
 ## Invariantes críticos
 
-- **Toda mutação passa por `EditorOp`:** não altere `ParsedFigDocument` por fora de `ops.rs` e `library.rs`, pois isso quebra `HistoryStack`, `taffy` e o round-trip `.fig`.
-- **Undo/Redo lossless (`history.rs`):** cada entrada de histórico deve restaurar não apenas as páginas, mas também `mutated_node_ids` e `deleted_node_ids`, garantindo que `fazer → desfazer → salvar` não descarte campos Kiwi não modelados na IR.
-- **Um único mecanismo de propagação (`library.rs`):** alterações em um componente mestre propagam para instâncias preservando overrides já ajustados; desfazer no arquivo do componente reverte as instâncias afetadas nos documentos abertos, enquanto desfazer em uma tela não reverte o mestre. Nunca reintroduza reconciliação paralela fora do histórico.
-- **Separação ortogonal em `modes.rs`:** o **Active Design System** (TopBar) define marca, stack, componentes e `referenceTokens`; **Variable Modes** definem apenas aparência/contexto dentro do DS ativo. Nunca misture os dois conceitos.
-- **Paridade de layout (`layout.rs`):** caixas `(x, y, width, height)` computadas por `taffy` são a fonte única de verdade para DOM/SVG, Skia, MCP e gravação `.fig`.
-- **Composição segura (`compose.rs`):** construa cada camada como `EditorOp` antes de aplicar ao documento, respeitando o limite de 128 camadas por transação.
+- **Entrada.** Prefira `EditorOp` via `execute_in_workspace`. Auxiliares que alteram o grafo da cena devem registrar os IDs alterados ou excluídos em `DocumentEditState`, recalcular layout quando houver efeito geométrico e preservar a resolução entre arquivos. Recuperar apenas bytes de imagem por hash não altera a cena.
+- **Reversão atômica (`mod.rs`):** `execute_with_libraries` restaura `pages`, `variables` e `variable_collections` em erro; `retain_unchanged` preserva o compartilhamento estrutural de `Shared`.
+- **Ops internos (`ops.rs`):** `ImportFrame`, `RecordConversion`, `ExtendVariableCollection` e `SetCollectionMode.library_id` usam `#[serde(skip)]` (nunca aceitos via IPC/agentes).
+- **Undo/Redo e tema (`history.rs`):** restaurar `pages`, `variables`, `variable_collections` e `mutated_node_ids`/`deleted_node_ids`, reaplicar `library_changes`/`variable_changes` recentes e coordenar `theme_step` via `shadcn_theme::reconcile_theme_history`.
+- **Propagação unilateral (`library.rs`):** edições no mestre/variável propagam preservando overrides; desfazer no mestre reverte instâncias, desfazer na tela não altera o mestre.
+- **DS ativo vs modos (`modes.rs`):** **Design System ativo** define marca, stack, componentes e `referenceTokens`; **Variable Modes** alteram só aparência/contexto (`MAX_ALIAS_DEPTH = 64`).
+- **Fórmulas e layout (`color_formulas.rs`, `layout.rs`):** avaliar `Alpha`/`Mix`/`Alias` em lote na mesma coleção (profundidade ≤ 64) antes de atualizar camadas; `taffy` (Flex e Grid) é a fonte única de `(x, y, width, height)` para DOM/SVG, Skia, MCP e `.fig`.
+- **Composição e imagens (`compose.rs`, `images.rs`):** `compose_frame_staged` emite `EditorOp` (`MAX_DEPTH = 6`, `MAX_ELEMENTS = 128`); `images.rs` retém bytes substituídos em `doc.images` para Undo/Redo e, com `node_id = None`, recupera ausentes só por SHA-1 (`image_recovery::missing`), nunca por nome ou ordem.
 
 ## Validação e skill
 
-Use a skill [`editor-op-change`](../../../.agents/skills/editor-op-change/SKILL.md) ao criar ou alterar operações.
+Use [`editor-op-change`](../../../.agents/skills/editor-op-change/SKILL.md) ao criar ou alterar operações.
 
 ```bash
 pnpm test:rust

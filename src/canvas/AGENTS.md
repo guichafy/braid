@@ -1,29 +1,27 @@
-# src/canvas — Motores de Renderização, Exportação e Índice Espacial
+# src/canvas — Motores de Renderização 2D e Exportação
 
-Implementa os renderizadores visuais do documento `.fig` (DOM/SVG e Skia/CanvasKit), exportação de ativos e primitivas geométricas de interação no Canvas.
+Renderizadores 2D de documentos `.fig` (DOM/SVG e Skia/CanvasKit), exportação de ativos, cache de tiles e índice espacial.
 
 ## Mapa do módulo
 
-- [DomSvgRenderer.tsx](DomSvgRenderer.tsx) — renderizador DOM/SVG usado no Canvas, nas miniaturas de projetos, na reprodução de protótipos e na geração da referência visual 1× para `visual_review`.
-- [SkiaCanvasRenderer.tsx](SkiaCanvasRenderer.tsx) — renderizador acelerado por `canvaskit-wasm` (Skia).
-- [tiles.ts](tiles.ts) — cache de tiles do Skia, invalidação por região, limite de memória e retomada após zoom.
-- [renderer.ts](renderer.ts) — tipos e seleção/fallback de renderizador.
-- [exporter.ts](exporter.ts) — exportação SVG/PNG a partir da árvore `FigNode` (usado também nos testes SSR via Vite em `tests/figmaClipboard.test.mjs`).
-- [smartGuides.ts](smartGuides.ts) — cálculo de guias inteligentes de alinhamento ao mover/redimensionar camadas.
-- [spatialIndex.ts](spatialIndex.ts) — `SpatialRTree` para hit-test e consultas espaciais rápidas no Canvas.
+- [DomSvgRenderer.tsx](DomSvgRenderer.tsx) — DOM/SVG para **Canvas**, miniaturas, `PrototypePlayer`, `PreviewModal` e referência 1× de `visual_review`.
+- [SkiaCanvasRenderer.tsx](SkiaCanvasRenderer.tsx) — `canvaskit-wasm` (WebGL) com recuo para Canvas 2D.
+- [exporter.ts](exporter.ts) — SVG, PNG, JPEG, `thumbnail.png` do `.fig` e `layerBounds` (importa `drawShape2D`, `drawText2D`, `paintChildren2D` e `traceRoundedPath2D` de `SkiaCanvasRenderer.tsx`; SSR em `tests/figmaClipboard.test.mjs`).
+- [renderer.ts](renderer.ts) — só tipos TS (`OptimisticRect`, `CanvasRendererBackend`, `CanvasRenderStats`, `CanvasRendererProps`), sem lógica de seleção ou recuo.
+- [spatialIndex.ts](spatialIndex.ts) — `SpatialRTree` para hit-test e consultas por caixa.
+- [smartGuides.ts](smartGuides.ts) — guias de alinhamento e espaçamento apenas ao mover (`computeMoveSmartGuides`).
+- [tiles.ts](tiles.ts) — cache de tiles do Skia (puro compatível com Node `strip-types`, `tests/tiles.test.mjs`; ver [../AGENTS.md](../AGENTS.md)).
 
 ## Invariantes críticos
 
-- **Paridade visual entre 3 pipelines:** mudanças em gradientes, máscaras, blend modes, linhas de texto, preenchimentos de imagem (`FILL`/`FIT`), traços (`strokeCap`/`strokeJoin`) ou rotações precisam manter consistência entre [DomSvgRenderer.tsx](DomSvgRenderer.tsx), [SkiaCanvasRenderer.tsx](SkiaCanvasRenderer.tsx) e [exporter.ts](exporter.ts). Reutilize as funções puras de [../lib/figmaGeometry.ts](../lib/figmaGeometry.ts) em vez de duplicar geometria.
-- **Contorno das camadas:** vetores, roscas, fatias e arcos (`FigNode.arc`) saem de `layerPaths`, usada pelos três motores. `arc_path` em `src-tauri/src/figma/vectors.rs` desenha o mesmo contorno no SVG do backend.
-- **Camadas espelhadas:** `FigNode.mirror` inverte a camada dentro da própria caixa, antes da rotação (`mirrorTransform`). `x`/`y` são sempre o canto da caixa em pé. Para converter uma posição da tela em coordenadas do pai, use `localPosition`, que considera os pais espelhados.
-- **Preenchimentos:** desenhe todos os visíveis, de baixo para cima, com `visiblePaints`. Cores sólidas de textos e traços viram uma só com `flattenSolids` (`flat_color` no Rust). No motor Skia, as imagens ficam na mesma camada das formas; só os textos usam o canvas 2D de cima, e uma forma que cobre um texto o apaga dali. `tests/studio/rendering.spec.mjs` compara os pixels de Skia, DOM, PNG e SVG: acrescente ali os casos novos.
-- **Linhas de texto:** Use as linhas e larguras de `layout_canvas_text` ([../lib/textLayout.ts](../lib/textLayout.ts)) no DOM, no Skia e na exportação. Na espera ou sem o backend, o navegador mede o texto e `layoutText` calcula as quebras. Textos com `autoWidth` só quebram onde a pessoa digitou. Nunca passe a largura máxima ao `fillText`: ela espreme as letras.
-- **Máscaras alpha:** uma máscara recorta as camadas acima dela no mesmo container, não é desenhada como camada visível e não afeta camadas abaixo dela (`splitAtMask`). Valide alterações com `tests/studio/masks.spec.mjs` e `tests/figmaClipboard.test.mjs`.
-- **Referência visual 1×:** [DomSvgRenderer.tsx](DomSvgRenderer.tsx) é a fonte da referência usada em **Comparar com Figma** e no comparador MCP; nunca injete estilos dependentes do tema da interface (`src/index.css`) na árvore renderizada do documento `.fig`.
-- **Coordenadas do `.fig`:** confie nas caixas computadas pelo backend (`taffy` / `.fig`) e nunca reescreva a geometria silenciosamente durante o render.
+- **Paridade 3 pipelines e acoplamento 2D:** mantenha gradientes, máscaras, blend modes, imagens (`FILL`/`FIT` e `TILE` em DOM/Skia/2D vs `meet`/`slice` em SVG), traços e rotações consistentes entre `DomSvgRenderer`, `SkiaCanvasRenderer` e `exporter.ts` via [../lib/figmaGeometry.ts](../lib/figmaGeometry.ts) (`layerPaths`↔`arc_path` em `src-tauri/src/figma/vectors.rs`, `mirrorTransform`/`localPosition`, `visiblePaints`, `flattenSolids`↔`flat_color`, `splitAtMask`).
+- **Texto.** Os renderizadores e a exportação reaproveitam `nativeLayout` (`layout_canvas_text`). Sem resultado nativo, DOM usa quebra por CSS (`pre`/`pre-wrap`), e Skia e exportação usam a quebra em JS de `layoutText`. Limite `maxWidth` de `fillText` a rótulos de prévia de `INSTANCE` folha. [textLayout.ts](../lib/textLayout.ts)
+- **Tiles, R-tree e WASM/GPU (`SkiaCanvasRenderer.tsx`):** `TileCache` só ativa com `orderedNodes.length >= 256 && !optimisticRect && !editingTextNodeId` (recua em `tileAllocationFailed`), `SpatialRTree` indexa `paintBounds` expandidos (rotações/traços/sombras/desfoques) e todo recurso WASM/GPU (`Surface`, `SkiaImage`, `Paint`, `Shader`, `Path`, `MaskFilter`, `PathEffect`, tiles) exige `.delete()`/`.dispose()`.
+- **Máscaras e referência 1×.** No Skia, `destination-out` remove o texto coberto por formas. Máscaras alpha afetam apenas as camadas acima no mesmo contêiner (`splitAtMask`). Máscaras SVG no DOM usam `embedImages` (`data:`) e `pointerEvents: "none"`. `DomSvgRenderer` usa as caixas do backend (`taffy`/`.fig`) independentemente de `src/index.css`.
 
-## Validação
+## Validação e skills
+
+Consulte [`browser-visual-review`](../../.agents/skills/browser-visual-review/SKILL.md) e [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md) (specs `rendering`, `masks`, `tiles`, `grid-renderers`).
 
 ```bash
 pnpm test

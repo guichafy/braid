@@ -1,35 +1,33 @@
-# src-tauri/src/mcp_server — Servidor MCP Embutido e Ponte Loopback
+# src-tauri/src/mcp_server — Servidor MCP Embutido e Pontes Loopback
 
-Expõe o estado do Figmify ao agente ACP via MCP stdio e ponte HTTP loopback autenticada.
+Expõe o estado do Figmify ao agente ACP via MCP stdio sobre ponte TCP NDJSON em loopback (`127.0.0.1:0`) e via HTTP local somente leitura opcional.
 
 ## Mapa do módulo
 
-- [code_context.rs](code_context.rs) — consultas adicionais exclusivas da ponte ao vivo de Desenvolvedor.
-- [mod.rs](mod.rs) — servidor JSON-RPC 2.0 MCP, despacho de ferramentas, ponte loopback autenticada (`start_guarded_mcp_bridge`, `start_code_mcp_bridge`) e snapshot somente leitura de contingência. Ao desfazer uma edição do Canvas, `reconcile_theme_history` atualiza as referências pendentes do tema em memória.
-- [external.rs](external.rs) — sessão de leitura local iniciada explicitamente e cliente stdio da CLI.
-- [activity.rs](activity.rs) — histórico limitado por projeto com parâmetros filtrados.
-- [batch.rs](batch.rs) — atualizações de até 128 camadas em uma única transação.
-- [context.rs](context.rs) — `get_implementation_context` paginado com medidas exatas em unidades de origem (apenas camadas visíveis).
-- [compose.rs](compose.rs) — implementação de `compose_frame` (recursivo com Auto Layout, tokens, modos e instâncias reais) e `instantiate_component` via `crate::editor::compose`.
-- [conversion.rs](conversion.rs) — sincronização incremental de componentes, telas e tokens por chave de origem em turnos de Design, com sugestões de Code Connect em memória.
-- [tests.rs](tests.rs) — testes de contrato MCP e ponte loopback (incluindo testes `--ignored` que abrem socket loopback).
+- [mod.rs](mod.rs) — servidor JSON-RPC 2.0 MCP, despacho, pontes TCP NDJSON (`start_guarded_mcp_bridge`, `start_code_mcp_bridge`, `call_live_bridge`) e snapshot.
+- [code_context.rs](code_context.rs) — consultas exclusivas da ponte ao vivo de **Desenvolvedor**.
+- [context.rs](context.rs) — `get_implementation_context` paginado (unidades de origem, só camadas visíveis).
+- [batch.rs](batch.rs) — edições em lote no **Canvas** em transação única.
+- [compose.rs](compose.rs) — `compose_frame` (Auto Layout, tokens, modos, instâncias) e `instantiate_component` via `crate::editor::compose`.
+- [conversion.rs](conversion.rs) — `conversion_status` e `upsert_*` em **Designer**.
+- [external.rs](external.rs) — `set_external_mcp`, HTTP opt-in (`axum` `POST http://127.0.0.1:<port>/mcp`), CLI `stdio()` e testes do HTTP externo (`--ignored`).
+- [activity.rs](activity.rs) — `mcp_activity`, registro limitado por projeto.
+- [tests.rs](tests.rs) — contrato MCP e ponte loopback.
 
 ## Invariantes críticos
 
-- **Separação rígida de privilégios:**
-  - Ponte de **Designer** anuncia ferramentas de leitura e escrita (39 ferramentas, incluindo `list_component_sets`, `list_variable_collections`, `instantiate_component`, `set_instance_properties`, `set_collection_mode` e `apply_shadcn_theme` estritamente em memória com `allow_disk_sync = false`), mas mutações só são aceitas enquanto `canvas_write` estiver ativo durante um turno de design (`CanvasAccess` guard).
-  - Ponte de **Desenvolvedor** usa token e endpoint separados, é estritamente **somente leitura** (21 ferramentas, incluindo `list_component_sets` e `list_variable_collections`) e só pode acionar `compare_preview_to_figma` no escopo do gate visual ativo.
-  - Snapshot de contingência em disco é sempre somente leitura (`mcp_read_only: true`).
-- **Mesmo pipeline de edição:** toda ferramenta de escrita (`compose_frame`, edições de camada) deve passar por `crate::editor` (`EditorOp` + `HistoryStack` + `library.rs`) e respeitar o limite de 128 camadas por transação.
-- **Consistência IR ↔ MCP:** `get_implementation_context` e a IR resolvem instâncias Code Connect com a mesma prioridade: valor fixo > override > variante > valor padrão.
-- **Limites de comparação visual:** `compare_preview_to_figma` aceita `{}` e respeita o teto de 6 consultas por pedido controlado por `browser::visual_review::Gate`.
-- **Negociação MCP e higiene de schemas:** `initialize` negocia `SUPPORTED_MCP_PROTOCOL_VERSIONS` (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) e inclui `instructions` curtas. `compose_frame` não usa `oneOf` em `elements.items` (compatibilidade com Codex/OpenAI e Claude), e `switch_instance_variant.variantProps` declara `additionalProperties: { type: "string" }`.
-- **Rótulos neutros:** operações de escrita registram rótulos `"Agente: ..."` no histórico Undo/Redo e `create_document` usa `"AgentScreen.fig"` como nome padrão.
-- **Segurança da ponte:** credenciais/tokens de loopback passam apenas via `FIGMIFY_MCP_BRIDGE_TOKEN` no ambiente do servidor filho e nunca devem aparecer em logs, erros ou `acp/details.rs`.
+- **Matriz `Access` e pontes:**
+  - **Designer** (`Access::Canvas`, 39 ferramentas): escrita exige `canvas_write` (`CanvasAccess`); `conversion_status`/`upsert_*` são exclusivos de `Access::Canvas`; `apply_shadcn_theme` remove `scope` e força `sync_to_code = false` / `allow_disk_sync = false`.
+  - **Desenvolvedor** (`Access::ReadOnly` ao vivo, 21 ferramentas): token/endpoint próprios, somente leitura; `code_context.rs` e `compare_preview_to_figma` (`{}`, teto 6 em `browser::visual_review::Gate`) existem só nessa ponte.
+  - **Standalone e snapshot:** `save_fig_document` é exclusivo de `Access::Standalone` (fora de `Access::Canvas`); snapshots de contingência são sempre `mcp_read_only: true`.
+- **Pipeline de edição:** escritas passam por `crate::editor` (`EditorOp` ou helpers de componentes/modos + `DocumentEditState`/`EditorHistoryStore` + `library.rs`), rótulo `"Agente: ..."`, teto de 128 itens (`compose_frame`/`batch`/`upsert_variables`), `reconcile_theme_history` em `undo_last_batch` e `"AgentScreen.fig"` em `create_document`.
+- **Ponte e snapshot:** nunca reenvie falha ao vivo para snapshot obsoleto; `load_workspace_from_snapshot` aceita `target_repo_path` só se igual ao `current_dir()` canônico; `agent_profile` remove `registry_url`; token só em `FIGMIFY_MCP_BRIDGE_TOKEN`.
+- **HTTP externo e atividade.** `set_external_mcp` grava `dev.figmify.app/mcp-live-v1.json` com modo `0600` em Unix e expõe somente as consultas de `ALLOWED`. Preserve validação de host, origem, autorização e tipo de conteúdo, os limites de tamanho e concorrência e a conexão direta do cliente `stdio()`. `activity.rs` guarda até 100 chamadas por projeto e só registra nomes conhecidos, IDs validados e contagens.
+- **IR ↔ MCP e schemas.** Para a precedência de props, siga o [contrato do Code Connect](../code_connect/AGENTS.md#invariantes-críticos). `initialize` negocia `SUPPORTED_MCP_PROTOCOL_VERSIONS` com `instructions` curtas. Preserve o schema de `compose_frame.elements.items` sem `oneOf` e `additionalProperties: { type: "string" }` em `variantProps`.
 
 ## Validação e skill
 
-Use a skill [`mcp-server-and-acp-change`](../../../.agents/skills/mcp-server-and-acp-change/SKILL.md) ao alterar ferramentas, schemas ou privilégios do servidor MCP.
+Skill: [`mcp-server-and-acp-change`](../../../.agents/skills/mcp-server-and-acp-change/SKILL.md).
 
 ```bash
 pnpm test:rust

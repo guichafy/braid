@@ -1,29 +1,32 @@
-# tests — Suítes Automatizadas e Contratos de Teste
+# tests — Suítes Node, Playwright Studio e Semgrep
 
-Concentra os testes unitários TypeScript/Node, os testes E2E da interface (Playwright + IPC simulado), o catálogo de componentes e os testes das regras do Semgrep.
+Unitários Node, E2E da UI (Playwright + IPC simulado) e casos Semgrep. Integração Rust e fixtures `.fig` ficam em `src-tauri/tests/`.
 
-## Mapa do diretório
+## Mapa da camada
 
-- `tests/*.test.mjs` — testes unitários executados por `pnpm test` via `node --experimental-strip-types --test`, importando módulos `.ts` diretamente de `src/lib/`, `src/agent/` e dos modelos em `src-tauri/templates/web/`.
-- `tests/studio/` — suíte Playwright (`pnpm test:studio`) contra `dist/` nos viewports `1100 × 700` e `1440 × 900`, servida com a CSP de `src-tauri/tauri.conf.json` via [studio/app.mjs](studio/app.mjs) (validada por [studio/csp.spec.mjs](studio/csp.spec.mjs)) e com o mock de IPC em [studio/tauri.mjs](studio/tauri.mjs).
-- [studio/shadcn-canvas.spec.mjs](studio/shadcn-canvas.spec.mjs) — biblioteca e temas do Canvas. A jornada `select_compare_customize_save_reopen` cobre seleção, comparação, correção de contraste, cópia, cancelamento, aplicação e reabertura em Radix UI e Base UI. A referência de medidas e cores [shadcn-metrics.json](studio/shadcn-metrics.json) é conferida pelo teste Rust `style_metrics_follow_native_kit`.
-- [studio/component-catalog.spec.mjs](studio/component-catalog.spec.mjs) — componentes, templates, inspetor Vite e vínculos de cor. O app temporário de [live-react.mjs](studio/live-react.mjs) também verifica a prévia de tema em um componente real, incluindo a atualização de exports e o descarte dos estilos.
-- [studio/design-start.spec.mjs](studio/design-start.spec.mjs) — páginas e cores de um design importado e a sequência de telas no agente (`window.designPlan`, `window.agentError`).
-- [studio/run-project.spec.mjs](studio/run-project.spec.mjs) e [studio/new-project.spec.mjs](studio/new-project.spec.mjs) — **Rodar projeto** e criação de projetos, com IPC simulado. Quem instala e abre os apps gerados é [scripts/test-web-app.mjs](../scripts/test-web-app.mjs), chamado por `pnpm test:template`.
-- `tests/semgrep/` — casos positivos (`// ruleid:`) e negativos (`// ok:`) para `.semgrep/project.yml` (`pnpm test:semgrep`).
+- **`tests/*.test.mjs`** — suíte Node (`pnpm test`, `node --experimental-strip-types --test`): importa `.ts` puros de `src/lib/`, `src/agent/` (incl. `toolkit.ts`), `src/canvas/tiles.ts`, `src-tauri/templates/web/`, `scripts/*.mjs` e checagens AST/harness (`scrollResult.test.mjs`, `harness.test.mjs`).
+- **`tests/studio/`** — infraestrutura Playwright (`pnpm test:studio`; catálogo de specs em [testes-e-qualidade.md](../docs/testes-e-qualidade.md)):
+  - [playwright.config.mjs](studio/playwright.config.mjs) — viewports `1100 × 700` e `1440 × 900`.
+  - [app.mjs](studio/app.mjs) — serve `dist/` com CSP de `tauri.conf.json`, fixture `auto: true` contra violações e helpers.
+  - [tauri.mjs](studio/tauri.mjs) — mock estrito de IPC (`window.unexpectedCommands`) e trava de turno único.
+  - [live-react.mjs](studio/live-react.mjs) — Vite real via `workbench_runner.mjs` (`src-tauri/src/storybook/`).
+  - [shadcn-metrics.json](studio/shadcn-metrics.json) — métricas/cores em paridade com `style_metrics_follow_native_kit`.
+  - [csp.spec.mjs](studio/csp.spec.mjs) — valida bloqueios reais da CSP.
+  - *Fronteira:* Studio simula IPC; apps gerados reais rodam por [test-web-app.mjs](../scripts/test-web-app.mjs) (`pnpm test:template`).
+- **`tests/semgrep/`** — [project.ts](semgrep/project.ts) e [project.rs](semgrep/project.rs) (`// ruleid:` e `// ok:`) para [.semgrep/project.yml](../.semgrep/project.yml).
 
-## Regras obrigatórias
+## Contratos transversais
 
-1. **Contrato de mock IPC (`tests/studio/tauri.mjs`):** qualquer comando Tauri acionado pela interface durante um teste Playwright precisa estar simulado em [studio/tauri.mjs](studio/tauri.mjs); comandos não simulados falham o teste propositalmente.
-2. **Build antes de Playwright Studio:** `tests/studio/` serve o conteúdo compilado de `dist/`. Ao rodar `playwright test` diretamente com `-g`, execute `pnpm build` antes (o script `pnpm test:studio` já faz isso).
-3. **Sem regenerar referências para "fazer passar":** nunca atualize fixtures em `src-tauri/tests/fixtures/figma/` para silenciar um teste quebrado; atualize apenas após mudança estrutural intencional seguindo [docs/testes-e-qualidade.md](../docs/testes-e-qualidade.md).
-4. **Restrições do Node strip-types:** módulos importados por `tests/*.test.mjs` devem evitar `enum`, `namespace` e JSX, usar `import type` e incluir extensão `.ts` nos imports de valores.
-5. **Regras Semgrep sempre testadas:** toda nova regra em [.semgrep/project.yml](../.semgrep/project.yml) deve ter pelo menos um caso `ruleid` e um caso `ok` em `tests/semgrep/`.
-6. **Navegação pelos helpers:** os specs de `tests/studio/` chegam às áreas e páginas por `openDesigner(page, lugar?)` e `openDeveloper(page, lugar?)` de [studio/app.mjs](studio/app.mjs), e localizam o seletor de área com `viewSelect(page)`. Lugares de `openDesigner`: `canvas`, `prototype`, `tokens` e `links` (Designer → Vínculos). Lugares de `openDeveloper`: `app` (App), `components` e `files`. Com um lugar, o helper abre a área e depois a página; para voltar à página que ficou aberta, chame-o sem lugar. Asserções sobre rótulos, estado e permissões da barra continuam no próprio spec. Os formulários de criação pelo design são abertos com `chooseDesign(page, opção)`, do mesmo arquivo. Um script aprovado no mock inicia sozinho quando Desenvolvedor aparece: para testar um servidor parado, use `openDeveloperStopped(page, lugar?)` ou `trusted: false`.
+- **CSP obrigatória.** Importe `test` e `expect` de `./app.mjs` para instalar a fixture automática que detecta violações de CSP. Use `serveApp(page)` para abrir o app com a política de `tauri.conf.json`.
+- **Mock IPC estrito:** `tauri.mjs` grava em `window.unexpectedCommands` e falha em comandos não simulados; nunca crie ramo `default` genérico.
+- **Build antes de Playwright isolado:** `tests/studio/` serve `dist/`; rode `pnpm build` antes de `playwright test -g` (`pnpm test:studio` já compila).
+- **Helpers (`app.mjs`):** navegue via `openDesigner(page, place?)` (`canvas|prototype|tokens|links`), `openDeveloper(page, place?)` (`app|components|files`), `viewSelect(page)` e `chooseDesign(page, option)`. Scripts aprovados sobem sozinhos em **Desenvolvedor**: use `openDeveloperStopped(page, place?)` ou `trusted: false` para servidor parado. Prefira `holdAnswer`, `delay`, `twoFrames` e `readPixels` a `waitForTimeout`.
+- **Paridade Rust/JS:** alinhe `shadcn-metrics.json` a `style_metrics_follow_native_kit` (`src-tauri/src/design_systems/shadcn_theme/studio.rs`).
+- **Semgrep e strip-types:** cada regra em `.semgrep/project.yml` exige `// ruleid:` e `// ok:` em `tests/semgrep/project.{ts,rs}`. Regras strip-types: [src/AGENTS.md](../src/AGENTS.md).
 
-## Validação e skill
+## Validação e skills
 
-Use a skill [`studio-e2e-test`](../.agents/skills/studio-e2e-test/SKILL.md) ao criar ou alterar testes de interface.
+Ative [studio-e2e-test](../.agents/skills/studio-e2e-test/SKILL.md) e [studio-ui-visual-qa](../.agents/skills/studio-ui-visual-qa/SKILL.md) (QA visual no navegador).
 
 ```bash
 pnpm test

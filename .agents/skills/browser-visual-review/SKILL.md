@@ -25,6 +25,8 @@ Guia de segurança e regressão para o pipeline de validação visual em Desenvo
 3. **Seletor visual de elementos (`inspect.rs`, `inspect.js`, `CodeBrowser.tsx`):**
    - A inspeção em **Inspecionar e corrigir** é estritamente somente leitura: desenhe o destaque em overlay React sem mutar o DOM do site, nunca dispare cliques/teclas/cola na página ao escolher um elemento, pause a rolagem após a escolha (para preservar a moldura e **Subir ao pai**), sanitize caminhos de origem relativos ao repositório e nunca leia valores de campos de entrada sensíveis.
 
+   - Ao alterar a resolução de arquivo e linha, consulte a [referência de origem React](references/inspect-origin.md).
+
 4. **Comparação visual e estabilização (`comparison.rs`, `comparison.js`, `visual_review.rs`, `visual_diff.rs`):**
    - A referência DOM/SVG do Canvas roda exclusivamente no Chrome offline isolado sem scripts nem rede; nunca injete o desenho na aba compartilhada.
    - Sempre restaure scroll e animações da aba ao fim da medição (inclusive em erro ou cancelamento).
