@@ -263,7 +263,7 @@ pub async fn open_code_browser(
     let existing_shared = preview.as_ref().is_some_and(|p| p.server.is_some());
     // Isolated browsing does not touch the Code ACP session and is safe during an active turn.
     let _turn = if requires_turn_lock_to_open(share, existing_shared, code_devtools_attached) {
-        Some(state.reserve_turn()?)
+        Some(state.reserve_page_opening()?)
     } else {
         None
     };

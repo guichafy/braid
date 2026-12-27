@@ -252,9 +252,10 @@ pub(crate) async fn configure_fast_refresh(
     revision: String,
     state: State<'_, ManagedAppState>,
 ) -> Result<(), String> {
-    let _turn = state
-        .reserve_turn()
-        .map_err(|_| "Aguarde a execução atual para configurar o Fast Refresh.")?;
+    let _turn = state.reserve_turn().map_err(|error| match error {
+        crate::error::AppError::PageOpening => error.to_string(),
+        _ => "Aguarde a execução atual para configurar o Fast Refresh.".into(),
+    })?;
     let _node_modules = state
         .node_modules
         .try_lock()
