@@ -146,7 +146,7 @@ A lista precisa ser literal: `export const routes` com um array de objetos cujos
 
 **Abrir no editor** abre um arquivo do projeto no seu editor de código. O botão aparece em três lugares:
 
-- na barra do **App**, ao lado do seletor de tela, quando o Figmify conhece o arquivo da tela aberta;
+- na barra do **App**, ao lado do seletor de tela, quando o Figmify conhece o arquivo da tela aberta. Ele vem do `import` da página em `src/routes.ts`, padrão ou nomeado, de `@/pages/…` ou `./pages/…`;
 - na barra do arquivo aberto em **Arquivos**, inclusive quando o conteúdo não pode ser exibido ali;
 - na barra do elemento escolhido em **Inspecionar e corrigir**, quando a origem dele é um arquivo do projeto. Neste caso, o editor abre na linha do elemento, se ela puder ser confirmada.
 

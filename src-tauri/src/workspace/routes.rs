@@ -33,7 +33,7 @@ pub(crate) fn read_routes(source: &str) -> Option<Vec<AppRoute>> {
     let mut list = None;
     for statement in named(root) {
         match statement.kind() {
-            "import_statement" => imports.extend(page_import(statement, source)),
+            "import_statement" => imports.extend(page_imports(statement, source).unwrap_or_default()),
             "export_statement" => {
                 let Some(declaration) = statement.child_by_field_name("declaration") else { continue };
                 for declarator in named(declaration) {
@@ -100,14 +100,28 @@ fn named(node: Node) -> Vec<Node> {
     children.collect()
 }
 
-/// The local name and the file of `import X from "@/pages/..."`.
-fn page_import<'a>(statement: Node, source: &'a str) -> Option<(&'a str, String)> {
+/// The local names that an import takes from a file in `src/pages/`, each with that file. The name of
+/// a namespace is not a page.
+fn page_imports<'a>(statement: Node, source: &'a str) -> Option<Vec<(&'a str, String)>> {
     let from = literal(statement.child_by_field_name("source")?, source)?;
-    let page = from.strip_prefix("@/pages/")?;
-    let clause = named(statement).into_iter().find(|child| child.kind() == "import_clause")?;
-    let local = named(clause).into_iter().find(|child| child.kind() == "identifier")?;
+    let page = from.strip_prefix("@/pages/").or_else(|| from.strip_prefix("./pages/"))?;
+    if page.contains('\\') || page.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return None;
+    }
     let extension = if page.ends_with(".tsx") { "" } else { ".tsx" };
-    Some((&source[local.byte_range()], format!("src/pages/{page}{extension}")))
+    let file = format!("src/pages/{page}{extension}");
+    let clause = named(statement).into_iter().find(|child| child.kind() == "import_clause")?;
+    let mut locals = Vec::new();
+    for child in named(clause) {
+        match child.kind() {
+            "identifier" => locals.push(child),
+            "named_imports" => locals.extend(named(child).into_iter().filter_map(|specifier| {
+                specifier.child_by_field_name("alias").or_else(|| specifier.child_by_field_name("name"))
+            })),
+            _ => {}
+        }
+    }
+    Some(locals.into_iter().map(|local| (&source[local.byte_range()], file.clone())).collect())
 }
 
 /// The value of a quoted string. A template string is not one.
@@ -206,6 +220,46 @@ mod tests {
                 route("/agenda", "Agenda d'hoje é", Some("src/pages/agenda/Agenda.tsx")),
                 route("/inicio", "Início", None),
             ])
+        );
+    }
+
+    #[test]
+    fn finds_the_file_of_every_way_to_import_a_page() {
+        for (import, file) in [
+            ("import Carrinho from \"@/pages/Carrinho\";", Some("src/pages/Carrinho.tsx")),
+            ("import { Carrinho } from \"@/pages/Carrinho\";", Some("src/pages/Carrinho.tsx")),
+            ("import { Page as Carrinho } from \"@/pages/Compra\";", Some("src/pages/Compra.tsx")),
+            ("import { default as Carrinho } from \"@/pages/Compra\";", Some("src/pages/Compra.tsx")),
+            ("import Compra, { Carrinho } from \"@/pages/Compra\";", Some("src/pages/Compra.tsx")),
+            ("import Carrinho, { Outra } from \"@/pages/Compra\";", Some("src/pages/Compra.tsx")),
+            ("import Carrinho from \"./pages/Carrinho\";", Some("src/pages/Carrinho.tsx")),
+            ("import { Carrinho } from './pages/loja/Carrinho.tsx';", Some("src/pages/loja/Carrinho.tsx")),
+            // The name of the page in its own file is not the one in this list.
+            ("import { Carrinho as Outra } from \"@/pages/Carrinho\";", None),
+            ("import * as Carrinho from \"@/pages/Carrinho\";", None),
+            ("import { Carrinho } from \"@/pages\";", None),
+            ("import { Carrinho } from \"@/components/Carrinho\";", None),
+            ("import { Carrinho } from \"./components/Carrinho\";", None),
+            ("import { Carrinho } from \"../pages/Carrinho\";", None),
+            ("import { Carrinho } from \"@/pages/../components/Carrinho\";", None),
+            ("import { Carrinho } from \"./pages/../../Carrinho\";", None),
+            ("import { Carrinho } from \"./pages/loja/\\x2e\\x2e/../Carrinho\";", None),
+            ("import { Carrinho } from \"./pages/..\\\\Carrinho\";", None),
+            ("import { Carrinho } from \"@/pages//Carrinho\";", None),
+            ("const Carrinho = lazy(() => import(\"@/pages/Carrinho\"));", None),
+        ] {
+            let source = format!("{import}\nexport const routes = [{{ path: \"/\", name: \"Carrinho\", Page: Carrinho }}];");
+            assert_eq!(read_routes(&source), Some(vec![route("/", "Carrinho", file)]), "{import}");
+        }
+    }
+
+    #[test]
+    fn one_file_can_have_several_pages() {
+        let source = "import Loja, { Carrinho, Resumo as Page } from \"./pages/Loja\";\nexport const routes = [\n  { path: \"/loja\", name: \"Loja\", Page: Loja },\n  { path: \"/carrinho\", name: \"Carrinho\", Page: Carrinho },\n  { path: \"/resumo\", name: \"Resumo\", Page },\n];";
+        let file = Some("src/pages/Loja.tsx");
+        assert_eq!(
+            read_routes(source),
+            Some(vec![route("/loja", "Loja", file), route("/carrinho", "Carrinho", file), route("/resumo", "Resumo", file)])
         );
     }
 
