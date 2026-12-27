@@ -2573,6 +2573,9 @@ test("library preview drops stale renders", async ({ page }) => {
     const frame = await mountLibrary(page, libraryTree("Atual"), "2", "tile");
     const preview = frame.locator("button");
     await expect(preview).toHaveText("Atual");
+    // The button can render inside a hidden frame before the host accepts the result.
+    const tile = page.getByTitle("Miniatura do componente", { exact: true });
+    await expect(tile).toBeVisible();
     await expect(preview).toBeVisible();
     await expect(frame.locator("body")).toHaveAttribute("inert", "");
 
@@ -2588,6 +2591,7 @@ test("library preview drops stale renders", async ({ page }) => {
       }, { revision, exportKey: libraryTree("Atual").exportKey });
     }
     await deliver("1");
+    await expect(tile).toBeVisible();
     await expect(preview).toHaveText("Atual");
     await deliver("2");
     await expect(page.getByText("Confira o módulo e suas dependências.")).toBeVisible();
