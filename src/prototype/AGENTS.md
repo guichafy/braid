@@ -1,22 +1,24 @@
-# src/prototype — Editor e Reprodutor de Protótipos Navegáveis
+# src/prototype — Painel e Reprodutor de Protótipos
 
-Interface para configurar ligações de protótipo entre telas/variantes e reproduzir o fluxo interativo sem alterar o documento `.fig`.
+Configuração de ligações entre telas/variantes e reprodução interativa local sem alterar o `.fig`.
 
 ## Mapa do módulo
 
-- [PrototypePanel.tsx](PrototypePanel.tsx) — aba **Protótipo**: criação/edição de ligações (`Ir para uma tela`, `Voltar`, `Trocar variante`), gatilhos, transições e marcação de início de fluxo (`flowStartingPoints`).
-- [PrototypePlayer.tsx](PrototypePlayer.tsx) — reprodutor modal sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx) com destaque de áreas clicáveis, navegação por teclado (`Tab`, `Enter`, `Esc`), reinício e respeito a `prefers-reduced-motion`.
-- [usePrototypeInput.ts](usePrototypeInput.ts) — hook de gestos (arraste com limiar de 8 px, hover, press, intervalos temporizados e foco de teclado).
-- [LiveControls.tsx](LiveControls.tsx) — controles acessíveis das instâncias shadcn com estado temporário no reprodutor.
+- [PrototypePlayer.tsx](PrototypePlayer.tsx) — modal sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx): foco, `afterSwap`, variáveis em memória e `prefers-reduced-motion`.
+- [PrototypePanel.tsx](PrototypePanel.tsx) — página **Protótipo** (inspetor **Interações**): ligações, gatilhos, transições, `flowStart` (`clearFlowStart: true`), `liveControl`, **Nova tela** / **Duplicar tela**.
+- [usePrototypeInput.ts](usePrototypeInput.ts) — ponteiro (arraste 8 px, hover, press), `AFTER_TIMEOUT` e ativação (`Enter`/`Space`).
+- [LiveControls.tsx](LiveControls.tsx) — controles HTML nativos (setas/`Home`/`End` em `tabs`) com estado temporário.
 
 ## Invariantes críticos
 
-- **Reprodução somente leitura:** reproduzir o protótipo, trocar variantes durante o playback ou reiniciar o fluxo **nunca** pode mutar o documento `.fig` nem marcar o arquivo como `dirty`.
-- **Lógica de máquina de estados em `src/lib/`:** regras de navegação, resolução de destinos na mesma página, troca de variantes com preservação de overrides e cálculo de gestos ficam em [../lib/prototype.ts](../lib/prototype.ts) e [../lib/interactive.ts](../lib/interactive.ts), testadas diretamente no Node (`tests/prototype.test.mjs` e `tests/interactive.test.mjs`). Mantenha os componentes React finos.
-- **Acessibilidade e movimento reduzido:** preserve navegação por `Tab`/`Enter`/`Esc` e desative animações de transição quando o sistema preferir movimento reduzido.
-- **Interações não editáveis do Figma:** preserve links importados com overlays, variáveis ou condições sem sobrescrever seu `source` no backend (`src-tauri/src/figma/prototype/mod.rs`).
+- **Somente leitura:** `PrototypePlayer` mescla em memória variáveis `design_system` sem mutar o workspace nem marcar `.fig` como `dirty`, respeitando `prefers-reduced-motion`.
+- **Lista permitida (`LiveControls.tsx`):** só 7 controles `shadcn:*` (`switch`, `checkbox`, `slider`, `tabs`, `input`, `textarea`, `select`) em HTML nativo — **nunca** monte ou execute código do projeto da pessoa no Estúdio.
+- **Estado e orçamento.** `SET_VARIABLE`, `SET_VARIABLE_MODE`, `CONDITIONAL` e `MULTIPLE` interpretam localmente os dados de `link.source` e aplicam mudanças de estado de forma atômica. Preserve o conteúdo das ações não editáveis e mantenha sobreposições, URLs, código e rolagem fora da execução. O avaliador TS limita a 512 passos, listas de 128 ações, 16 níveis de condicionais e 24 níveis de expressões. A visita a destinos de troca em Rust compartilha os limites de lista e condicionais. [Avaliador TS](../lib/prototypeState.ts) e [parser Rust](../../src-tauri/src/figma/prototype/mod.rs)
+- **Gestos e herança:** `usePrototypeInput` sintetiza `ON_CLICK` em `pointerdown` + `window` `pointerup`/`pointercancel` (`ON_PRESS` pode desmontar o alvo), ignora `pointermove` estacionário e delega `[data-live-control]`. Em `PrototypePanel`, editar ligação herdada limpa `inherited: false` (override no Rust); herdadas não são excluíveis.
 
-## Validação
+## Validação e skills
+
+Consulte [`figma-roundtrip-change`](../../.agents/skills/figma-roundtrip-change/SKILL.md) e [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md) (specs `prototype`, `interactive`, `grid-prototype`).
 
 ```bash
 pnpm test

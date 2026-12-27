@@ -35,7 +35,7 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
 
 4. **Temas shadcn e Code Connect (`shadcn_theme.rs`, `code_connect/`):**
    - Sincronização em disco (`allow_disk_sync = true`) só ocorre via ação explícita na UI, nunca pelo MCP de Design (`allow_disk_sync = false`).
-   - Mantenha a prioridade idêntica na IR, MCP e [componentSnippet.ts](../../../src/lib/componentSnippet.ts): **valor fixo > override > variante > valor padrão**.
+   - Preserve a precedência de props documentada no [contrato do Code Connect](../../../src-tauri/src/code_connect/AGENTS.md#invariantes-críticos).
 
 ## Validação obrigatória
 

@@ -1,25 +1,24 @@
-# src-tauri/src/fast_refresh — Detecção e Configuração de Fast Refresh (Vite)
+# src-tauri/src/fast_refresh — Configuração Segura de Fast Refresh
 
 Analisa repositórios React + Vite localmente e configura `@vitejs/plugin-react` com aprovação explícita da pessoa.
 
 ## Mapa do módulo
 
-- [mod.rs](mod.rs) — plano read-only (`inspect_fast_refresh`), revisão e aplicação (`configure_fast_refresh`).
-- [config.rs](config.rs) — análise sintática (AST via `tree-sitter`) de `vite.config.*` e inserção preservando os bytes originais.
-- [install.rs](install.rs) — escolha nativa de gerenciador (`npm` ou `pnpm`), flags sem scripts de instalação e versão compatível do plugin.
-- [tests.rs](tests.rs) — testes unitários de AST/gerenciador e teste integrado `setup_and_edit_a_live_react_component` (`pnpm test:fast-refresh`).
+- [mod.rs](mod.rs) — inspeção somente leitura (`inspect_fast_refresh`), `revision` e aplicação (`configure_fast_refresh`).
+- [config.rs](config.rs) — análise AST (`tree-sitter`) de `vite.config.*` e inserção preservando os bytes originais.
+- [install.rs](install.rs) — escolha nativa de `npm`/`pnpm`, flags sem scripts e versão pinada compatível de `@vitejs/plugin-react`.
+- [tests.rs](tests.rs) — testes unitários e teste integrado `setup_and_edit_a_live_react_component` (`pnpm test:fast-refresh`).
 
 ## Invariantes críticos
 
-- **Análise puramente sintática (`config.rs`, enforced via Semgrep):** nunca importe, avalie ou execute código do repositório alvo; nunca use `std::process::Command` em `config.rs`.
-- **Preservação de fonte (`config.rs`):** insira texto somente em fronteiras de AST, preservando formatação, outros plugins e opções existentes. Em configurações dinâmicas, HMR desativado ou gerenciadores conflitantes, oriente a revisão manual em vez de tentar reescrever.
-- **Plano fechado no lado nativo (`mod.rs`, `install.rs`):** a interface aprova apenas a revisão do plano exibido; nunca aceite caminho de arquivo, executável, flag, faixa de versão do projeto ou trecho JavaScript vindo da UI.
-- **Zero invocação de shell (`install.rs`, enforced via Semgrep):** execute o binário do gerenciador diretamente (`npm` ou `pnpm`), nunca via `sh`, `bash`, `zsh`, `cmd` ou `powershell`, e sempre desative scripts de instalação (`--ignore-scripts`). Procure o binário e monte o `PATH` com `dev_server::runner::resolve_manager_in`, que descarta as pastas do repositório.
-- **Verificação contra concorrência:** se a configuração mudar no disco entre a inspeção e a aplicação, recuse aplicar e peça nova verificação.
+- **Análise puramente sintática (`config.rs`):** nunca execute código do repositório; `Command::new` (`std` ou `tokio`) é proibido em `config.rs` (`no-command-in-fast-refresh-config`, verificado por Semgrep).
+- **Preservação de fonte e limites.** Edite apenas nas fronteiras da AST. Respeite as recusas para `.cjs`/`.cts`, scripts com `-c`/`--config`, configurações dinâmicas ou HMR desativado. Reconheça `@vitejs/plugin-react-swc` já presente. A instalação automática aceita apenas `@vitejs/plugin-react` com versão fixa e é bloqueada em workspaces.
+- **Plano fechado e zero shell (`mod.rs`, `install.rs`):** a UI envia só `revision` (nunca caminhos, comandos ou JS). `install.rs` usa `dev_server::runner::resolve_manager_in` e `manager_command` sem shell (`no-shell-in-fast-refresh`, verificado por Semgrep), com `--ignore-scripts`, `--save-exact`, `--workspaces=false` (npm) ou `--ignore-workspace --ignore-pnpmfile` (pnpm) e timeout de 120 s.
+- **Concorrência em duas etapas (`mod.rs`):** `configure_fast_refresh` adquire `state.reserve_turn()` e `state.node_modules.try_lock()`, valida `revision` antes da instalação e reexecuta `inspect(root)` após instalar antes de gravar `vite.config.*` via `acp::files::write_scoped_file`.
 
 ## Validação e skill
 
-Use a skill [`browser-visual-review`](../../../.agents/skills/browser-visual-review/SKILL.md) ao mexer neste módulo.
+Use a skill [`browser-visual-review`](../../../.agents/skills/browser-visual-review/SKILL.md) ao alterar este módulo.
 
 ```bash
 pnpm test:rust

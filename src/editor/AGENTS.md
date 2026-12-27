@@ -1,43 +1,27 @@
-# src/editor — Viewport do Canvas, Inspetor e Árvore de Camadas
+# src/editor — Viewport do Canvas, Camadas e Inspetor
 
-Interface interativa da área **Designer**: manipulação direta no Canvas infinito, árvore de camadas, propriedades de design, inspetor e seleção de imagens.
+Manipulação direta na área **Designer**: **Canvas** infinito, árvore de camadas, inspetor de propriedades, auditorias e imagens.
 
 ## Mapa do módulo
 
-- [DesignChanges.tsx](DesignChanges.tsx) — comparação e atualização explícita do baseline de uma seleção.
-- [CanvasViewport.tsx](CanvasViewport.tsx) — viewport 2D infinito, cursores (`V`, `H`/Espaço, `M`/Alt redlines, `Z`), réguas (`Shift+R`), overlay de cobertura DS (`Shift+O`), gestos de arraste/redimensionamento e despacho de `EditorOp`. Sem frame aberto, mostra a área vazia, que oferece a base do Design System em um repositório sem `.fig`.
-- [DesignEditorPanel.tsx](DesignEditorPanel.tsx) — aba **Design** (geometria, preenchimentos, imagens, variantes, propriedades nativas via `InstancePropsEditor`, Variable Modes multi-coleção, gatilho **Tema shadcn**, Auto Layout e desvincular instância).
-- [InstancePropsEditor.tsx](InstancePropsEditor.tsx) — edição de propriedades `VARIANT`, `BOOLEAN`, `TEXT` e `INSTANCE_SWAP` (seletor pesquisável de ícones SVG) em instâncias de `ComponentSet`.
-- [CanvasToolbar.tsx](CanvasToolbar.tsx) — navegação entre **Canvas**, **Protótipo** e **Tokens**, controle do inspetor e indicador de cobertura do DS.
-- [CollectionModesMenu.tsx](CollectionModesMenu.tsx) — modos das coleções de variáveis na barra do Canvas. Com mais de uma coleção, ficam em um só menu para que **Exportar** e **Salvar .fig** continuem visíveis em 1100×700.
-- [InspectorPanel.tsx](InspectorPanel.tsx) — inspetor direito recolhível com identidade da camada e propriedades de **Design** ou interações de **Protótipo**.
-- [FrameChecks.tsx](FrameChecks.tsx) — aba Qualidade da auditoria com seleção de camada e alinhamento aos pixels via EditorOp.
-- [FrameAuditDialog.tsx](FrameAuditDialog.tsx) — modal **IR & Audit** do frame, seleção de camadas com pendências e cópia de Markdown ou JSON.
-- [MissingFontsDialog.tsx](MissingFontsDialog.tsx) — botão e lista das fontes do arquivo que faltam no computador. O comando `layout_canvas_text` informa as substituições a [../lib/fonts.ts](../lib/fonts.ts) e `set_missing_fonts` leva a lista à IR.
-- [MissingImagesNotice.tsx](MissingImagesNotice.tsx) — aviso de imagens ausentes. Em uma colagem, conta o documento inteiro e pede o `.fig` de origem. Em um arquivo aberto, considera só as camadas visíveis da página atual, leva a elas e pode ser dispensado.
-- [CodeConnectCard.tsx](CodeConnectCard.tsx) — cartão **Code Connect** da aba **Design**: componente vinculado à camada ou atalho para criar o vínculo.
-- [LayerTree.tsx](LayerTree.tsx) — sidebar esquerda unificada de **Designer** com alternância **Chat** | **Layers** | **Assets** (largura ajustável), criação de `.fig`, busca/filtro, aba **Assets** com `ComponentSet`s reais da biblioteca `.ds.fig` por categoria (arraste e `+`) e atalho para criar ou abrir `Biblioteca.ds.fig` shadcn/ui, o mesmo comando da área vazia do Canvas.
-- [LayersPanel.tsx](LayersPanel.tsx) — aba **Layers**: lista de páginas por arquivo (vazias recolhidas, remoção segura de documentos), árvore da página ativa, revelação da seleção e cópia de página inteira para o Figma. A lógica pura fica em [../lib/layerTree.ts](../lib/layerTree.ts).
-- [SidebarDivider.tsx](SidebarDivider.tsx) — divisor de largura da sidebar (ponteiro e teclado).
-- [ImagePicker.tsx](ImagePicker.tsx) — leitura e validação de arquivos de imagem importados para preenchimentos.
-- [FigmaMiniPreview.tsx](FigmaMiniPreview.tsx) — busca e prévia reduzida de camadas Figma (compartilhada com `CodeConnectView`).
-- [GridEditor.tsx](GridEditor.tsx) — edição de trilhas, espaçamento e ocupação das células de Grid.
-- [useLayoutEdits.ts](useLayoutEdits.ts) — edições de Auto Layout e de Grid ainda sem resposta. `update_node` substitui o Auto Layout e a grade inteiros: envie só o campo mudado por `send`, que repete as edições pendentes, e leia a camada por `shown`.
+- **Viewport e barras:** [CanvasViewport.tsx](CanvasViewport.tsx) (ferramentas de seleção, navegação, redlines, zoom, formas/texto, réguas, cobertura DS e despacho de `EditorOp`), [CanvasToolbar.tsx](CanvasToolbar.tsx) (4 páginas — **Canvas**, **Protótipo**, **Tokens** e **Vínculos**/`links`, atalho `7` — mais **Design System ativo**, `MissingFontsButton`, **IR & Audit** e alternância **Design**/**Interações**) e [CollectionModesMenu.tsx](CollectionModesMenu.tsx) (**Variable Modes** multi-coleção).
+- **Inspetor e propriedades:** [InspectorPanel.tsx](InspectorPanel.tsx) (alterna `DesignEditorPanel` e `PrototypePanel` por `canvasPage === "prototype"` em `App.tsx`, hospeda `useLayoutEdits()` e exibe **Marcar baseline** e **Implementar no código**), [useLayoutEdits.ts](useLayoutEdits.ts), [DesignEditorPanel.tsx](DesignEditorPanel.tsx) (geometria, preenchimentos, Auto Layout e `GRID` com `GridEditor`/`GridCell` via `useLayoutEdits`, modos e **Tema shadcn**), [GridEditor.tsx](GridEditor.tsx), [InstancePropsEditor.tsx](InstancePropsEditor.tsx) (`VARIANT`, `BOOLEAN`, `TEXT`, `INSTANCE_SWAP` via `listSwapOptions`, **Converter em Component Set** e **Desvincular instância**), [CodeConnectCard.tsx](CodeConnectCard.tsx), [DesignChanges.tsx](DesignChanges.tsx), [ImagePicker.tsx](ImagePicker.tsx) e [FigmaMiniPreview.tsx](FigmaMiniPreview.tsx) (só prévia reduzida; busca fica em `findFigmaNodeForPreview` de [../lib/figmaGeometry.ts](../lib/figmaGeometry.ts); usada só por [../design-system/CodeConnectView.tsx](../design-system/CodeConnectView.tsx)).
+- **Barra lateral e auditorias:** [LayerTree.tsx](LayerTree.tsx) (**Chat** | **Layers** | **Assets** e `Biblioteca.ds.fig`), [LayersPanel.tsx](LayersPanel.tsx) ([../lib/layerTree.ts](../lib/layerTree.ts)), [SidebarDivider.tsx](SidebarDivider.tsx), [FrameAuditDialog.tsx](FrameAuditDialog.tsx), [FrameChecks.tsx](FrameChecks.tsx), [MissingFontsDialog.tsx](MissingFontsDialog.tsx) (exporta `MissingFontsButton`; `App.tsx` chama `api.layoutCanvasText` → [../lib/textLayout.ts](../lib/textLayout.ts)/[../lib/fonts.ts](../lib/fonts.ts) e `api.setMissingFonts`) e [MissingImagesNotice.tsx](MissingImagesNotice.tsx).
 
 ## Invariantes críticos
 
-- **Edições sempre via `EditorOp`:** o frontend nunca muta `ParsedFigDocument` localmente como fonte de verdade; toda edição despacha `EditorOp` via [../lib/tauri.ts](../lib/tauri.ts) e aplica o `WorkspaceSnapshot` retornado pelo Rust.
-- **Mapeamentos ocultos por padrão:** o Canvas abre com o overlay de cobertura do Code Connect oculto até o usuário clicar no ícone de olho ou pressionar `Shift+O`. O indicador de cobertura abre **IR & Audit** sem alterar a sobreposição.
-- **Proteção contra perda de dados (`LayersPanel.tsx` + `App.tsx`):** remover um documento ou reabrir o mesmo caminho deve sempre confirmar quando houver alterações não salvas (`unsavedDocuments`).
-- **Instâncias vs camadas soltas:** respeite a semântica do Figma ao editar camadas dentro de `INSTANCE` (excluir oculta; reorganizar filhos exige **Desvincular instância**).
-- **Cuidados de manutenção em `CanvasViewport.tsx`:** o componente tem alta densidade de estados e atalhos; ao adicionar gestos ou cálculos geométricos, extraia lógica pura para `src/lib/` com testes em `tests/` em vez de inflar handlers inline.
+- **Edições via `EditorOp`:** nunca mute `ParsedFigDocument` localmente; despache `EditorOp` em [../lib/tauri.ts](../lib/tauri.ts) e aplique o `WorkspaceSnapshot` do Rust.
+- **Estado persistente:** mantenha `useLayoutEdits()` em `InspectorPanel.tsx` (patches sobrevivem à troca de camada; envie só campos mudados via `send` e leia via `shown`) e `useLayerExpansion()` em `LayerTree.tsx`, montando `{chat}` **após** `LayersPanel`/Assets (`<select>` ocultos nunca precedem linhas visíveis; `chatOnly` oculta abas em **Tokens**).
+- **Instâncias (`CanvasViewport.tsx`):** `hitTestContainerAt` recusa contêineres dentro de `INSTANCE` (espelha `check_instance_structure`); excluir oculta a camada e mudanças estruturais exigem **Desvincular instância**.
+- **Imagens (`ImagePicker.tsx`):** valide com `Image.decode()` e envie os bytes originais em base64 sem recodificar em `<canvas>` (preserva hashes do Figma).
+- **Sobreposição DS e `1100×700`:** cobertura **Code Connect** inicia oculta (`Shift+O` ou olho; indicador abre **IR & Audit** sem alterá-la). `CollectionModesMenu` agrupa coleções para manter **Exportar** e **Salvar .fig** visíveis em `1100×700`. Extraia cálculos de `CanvasViewport.tsx` para `src/lib/` + `tests/`.
 
 ## Validação e skill
 
-Ao alterar operações de edição ponta a ponta, consulte [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md).
+Consulte [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md).
 
 ```bash
-pnpm build
 pnpm test
+pnpm build
 pnpm test:studio
 ```

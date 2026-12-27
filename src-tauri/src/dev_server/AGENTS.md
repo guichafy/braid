@@ -1,35 +1,30 @@
-# src-tauri/src/dev_server — Detecção e Ciclo de Vida do Servidor Local
+# src-tauri/src/dev_server — Servidor Local, Dependências e Conflitos
 
-Detecta servidores Node/JS no repositório selecionado (Vite, Next.js, Astro, React Router, Remix, Nuxt, SvelteKit, Angular, CRA, Rsbuild, Parcel, Webpack e scripts `dev`/`start`/`serve`, inclusive workspaces) e gerencia instalação, início, parada, reinício e saída sanitizada na aba **Desenvolvedor**.
+Detecta servidores Node/JS no repositório (incluindo workspaces) e gerencia instalação, execução, conflitos de porta e logs em **Desenvolvedor**.
 
 ## Mapa do módulo
 
-- [mod.rs](mod.rs) — `DevServerManager`, ciclo de vida assíncrono, eventos `dev-server:updated`, diagnóstico e comandos Tauri (`dev_server_state`, `start_dev_server`, `stop_dev_server`, `restart_dev_server`, `resolve_dev_server_conflict`, `clear_dev_server_logs`, `project_environment`, `run_project`, `install_dependencies`).
-- [run.rs](run.rs) — sequência única cancelável de instalação + início do servidor (`DevServerStatus::Installing`).
-- [detect.rs](detect.rs) — análise puramente estática de `package.json`, lockfiles, workspaces e `vite.config.*` via `scoped_entry`.
-- [dependencies.rs](dependencies.rs) — verificação estática das dependências instaladas (`Ready`, `Missing`, `Outdated`, `Unknown`).
-- [revision.rs](revision.rs) — hash dos manifestos, workspaces, configurações de gerenciador e lockfiles que definem a instalação.
-- [install.rs](install.rs) — `InstallPlan`, argumentos fixos por gerenciador e aprovação em `dev.figmify.app/install-trust-v1.json`.
-- [environment.rs](environment.rs) — verificação de Node.js, gerenciador e Google Chrome (`EnvironmentReport`).
-- [runner.rs](runner.rs) — resolução segura de `pnpm`/`npm`/`yarn`/`bun` fora do repositório, execução sem shell, `PATH` filtrado, normalização de URLs, redação de segredos e encerramento por grupo de processos.
-- [conflict.rs](conflict.rs) — diagnóstico de porta ocupada, validação do Vite local e identificação do processo Node.js.
-- [trust.rs](trust.rs) — ledger de aprovação em `dev.figmify.app/dev-server-trust-v1.json` sob `lock_ledgers`/`write_ledger` (apenas hashes SHA-256 e timestamps). Cada aprovação guarda também a identidade da pasta (`folder`).
-- [tests.rs](tests.rs) e [run_tests.rs](run_tests.rs) — testes unitários e testes de instalação com `npm` falso sincronizados por arquivos/travas (sem sleeps).
+- [mod.rs](mod.rs) — `DevServerManager`, `dev-server:updated` e 9 comandos (`dev_server_state`, `start_dev_server`, `stop_dev_server`, `restart_dev_server`, `resolve_dev_server_conflict`, `clear_dev_server_logs`, `project_environment`, `run_project`, `install_dependencies`).
+- [run.rs](run.rs) — sequência cancelável de instalação + início (`DevServerStatus::Installing`).
+- [detect.rs](detect.rs) e [dependencies.rs](dependencies.rs) — análise estática de manifestos/lockfiles/workspaces/`vite.config.*` e estado (`Ready`/`Missing`/`Outdated`/`Unknown`).
+- [revision.rs](revision.rs) e [install.rs](install.rs) — hash da instalação, `InstallPlan`, `InstallStore` e `install-trust-v1.json`.
+- [environment.rs](environment.rs) — diagnóstico de Node.js, gerenciador e Chrome (`EnvironmentReport`).
+- [runner.rs](runner.rs) — resolução fora do projeto, execução sem shell, redação de logs e encerramento.
+- [conflict.rs](conflict.rs) e [trust.rs](trust.rs) — porta ocupada/Vite externo e `dev-server-trust-v1.json`.
+- [tests.rs](tests.rs) e [run_tests.rs](run_tests.rs) — testes unitários e de instalação/concorrência (`#[cfg(all(test, unix))]`).
 
 ## Invariantes críticos
 
-- **Análise estática sem execução (`detect.rs`, `dependencies.rs`, `environment.rs`):** leia o repositório apenas via `crate::acp::files::scoped_entry` (única exceção: `dependencies.rs` em `node_modules` se o destino canônico ficar dentro do repositório). `environment.rs` roda `--version` em pasta temporária com `PATH` filtrado, `COREPACK_ENABLE_NETWORK=0` e limite de 5 s, sem abrir Chrome.
-- **Zero shell e plano fechado (`mod.rs`, `runner.rs`):** a UI envia apenas `targetId` + `revision` + `trust` (ou identificador descartável de conflito + `connect`/`restart`). Todo processo nasce em `runner::manager_command` (impede `.corepack.env`, filtra pastas do repositório do `PATH`, sem `sh`/`bash`/`cmd`).
-- **Instalação só pelo comando aprovado (`runner.rs`):** `manager_command` define `pnpm_config_verify_deps_before_run=false`, porque o `pnpm run` 11+ instala por padrão o que estiver desatualizado antes do script. Iniciar um servidor não pode instalar nada.
-- **Aprovações separadas e exatas (`trust.rs`, `install.rs`, `revision.rs`):** instalação e script têm ledgers independentes e exigem revisão completa/exata (incluindo `pre`/`post`, `InstallStore::pending/allow/renew` para a CLI do shadcn e busca de arquivos por caminho exato contra equivalência Unicode no APFS). A do script vale só para a pasta aprovada: `is_trusted` recusa outra pasta no mesmo caminho e um registro sem identidade. O conteúdo dos arquivos fica de fora, e esse limite é aceito.
-- **Travas e cancelamento determinístico (`mod.rs`, `run.rs`):** comece comandos de início por `DevServerManager::enter` e chame `refuse_if_stopped` antes de `begin`, `conflict::release` e de cada processo. `ManagedAppState::node_modules` tem um único escritor via `try_lock`. `stop_for_repo_change` mantém `op_lock` até a troca do workspace concluir. `install_finished` só é `true` em `Stopped` de uma instalação sem início concluída com sucesso.
-- **Isolamento de processos e privacidade (`runner.rs`, `conflict.rs`):** servidores gerenciados rodam em `process_group(0)` (`SIGTERM` → `SIGKILL` ao trocar projeto/repositório ou sair); Vite externo nunca vira `RunningProcess` e permanece vivo ao desconectar/sair. Trocar Design System ou ACP preserva o servidor. Redija segredos/ANSI nos logs e nunca salve caminhos ou scripts em texto puro nos ledgers.
+- **Análise estática e sondagem (`detect.rs`, `dependencies.rs`, `environment.rs`):** `detect.rs` e `dependencies.rs` nunca executam comandos (`no-command-in-static-analyzers`, verificado por Semgrep) e leem só via `acp::files::scoped_entry` (única exceção: `dependencies.rs` em `node_modules` se o destino canônico ficar no repositório). `environment.rs` roda `--version` em pasta temporária com `PATH` filtrado, `COREPACK_ENABLE_NETWORK=0` e limite de 5 s, checando Chrome via `chrome_executable().is_ok()` sem abri-lo.
+- **Plano fechado e execução sem shell.** A UI envia `targetId`, `revision` e `trust` para o início, ou ID de conflito e ação `connect`/`restart`. Resolva o binário fora do projeto e filtre as pastas do repositório do `PATH`. Centralize a execução em `runner::manager_command` (`COREPACK_ENV_FILE=0`, `pnpm_config_verify_deps_before_run=false`). A instalação deve passar pelo fluxo de aprovação, mesmo que o pnpm normalmente instale dependências ao iniciar um script.
+- **Ledgers e escopo de confiança (`trust.rs`, `install.rs`, `revision.rs`):** instalação e script usam ledgers separados sob `lock_ledgers`/`write_ledger` (`InstallStore::pending`/`allow`/`renew` para CLI do shadcn; caminho exato contra Unicode no APFS). `revision.rs` cobre manifestos/lockfiles/configs de gerenciador; `trust.rs` cobre script + `pre`/`post` + `folder`, fora arquivos como `vite.config.ts`/`.npmrc`.
+- **Travas, processos e privacidade (`mod.rs`, `run.rs`, `runner.rs`, `conflict.rs`):** inícios passam por `DevServerManager::enter` e `refuse_if_stopped` antes de `begin`, `conflict::release` e cada processo. `node_modules` usa `try_lock`; `stop_for_repo_change` retém `op_lock` até concluir a troca; `install_finished` só é `true` no `Stopped` bem-sucedido sem início. Gerenciados usam `process_group(0)` (`SIGTERM` → `SIGKILL`); Vite externo fica fora de `RunningProcess` e segue vivo ao desconectar/sair. Logs removem ANSI/segredos (máx. 300 linhas); ledgers nunca gravam caminhos ou scripts em texto puro.
 
-Para detalhes completos de locks, `run.rs`, `InstallStore` e Vite externo, leia [concurrency-and-trust.md](../../../.agents/skills/dev-server-and-run-project/references/concurrency-and-trust.md).
+Detalhes de travas, `run.rs`, `InstallStore` e Vite externo em [concurrency-and-trust.md](../../../.agents/skills/dev-server-and-run-project/references/concurrency-and-trust.md).
 
 ## Validação e skill
 
-Use a skill [`dev-server-and-run-project`](../../../.agents/skills/dev-server-and-run-project/SKILL.md) ao alterar este módulo.
+Skill: [`dev-server-and-run-project`](../../../.agents/skills/dev-server-and-run-project/SKILL.md).
 
 ```bash
 pnpm test:rust

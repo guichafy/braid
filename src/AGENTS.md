@@ -1,34 +1,35 @@
-# src — Frontend React 19, TypeScript e Tailwind CSS v4
+# src — Frontend React, Shell e Utilitários
 
-Regras transversais da interface do Figmify. Leia também o `AGENTS.md` específico do módulo de domínio antes de editar.
+Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENTS.md` do domínio antes de editar.
 
-## Organização de pastas
+## Mapa da camada
 
-- [App.tsx](App.tsx) e [main.tsx](main.tsx) — estado principal da aplicação e composição das áreas.
-- `src/agent/` — chat, sessões ACP, permissões, navegador e prévias de Desenvolvedor ([agent/AGENTS.md](agent/AGENTS.md)).
-- `src/canvas/` — motores DOM/SVG e Skia/CanvasKit, exportação e índice espacial ([canvas/AGENTS.md](canvas/AGENTS.md)).
-- `src/editor/` — `CanvasViewport`, inspetor, árvore de camadas, propriedades e imagens ([editor/AGENTS.md](editor/AGENTS.md)).
-- `src/prototype/` — editor e reprodutor de protótipos navegáveis ([prototype/AGENTS.md](prototype/AGENTS.md)).
-- `src/design-system/` — Code Connect, perfis DS, componentes e tokens ([design-system/AGENTS.md](design-system/AGENTS.md)).
-- `src/projects/` — tela inicial de projetos e construtor de templates ([projects/AGENTS.md](projects/AGENTS.md)).
-- `src/shell/` — casca da janela e diálogos globais ([TopBar.tsx](shell/TopBar.tsx), [DeveloperNav.tsx](shell/DeveloperNav.tsx), [RunProject.tsx](shell/RunProject.tsx), [SwitchProfile.tsx](shell/SwitchProfile.tsx), [ReplaceFile.tsx](shell/ReplaceFile.tsx) (a pergunta de **Salvar .fig** quando o arquivo mudou no disco), [QuestionDialog.tsx](shell/QuestionDialog.tsx) (o diálogo das duas perguntas), [ThemeSwitch.tsx](shell/ThemeSwitch.tsx), [SettingsDialog.tsx](shell/SettingsDialog.tsx), [ClipboardDialog.tsx](shell/ClipboardDialog.tsx), [EditorDialog.tsx](shell/EditorDialog.tsx) (**Abrir no editor**: a pergunta, o botão e o aviso de falha, que nunca mostra o caminho nem o erro do sistema), [useLanding.ts](shell/useLanding.ts)). `useProfileSwitch` pergunta antes de trocar para um Design System com componentes que o app criado não tem: toda troca passa por `handleSelectDesignSystem`, que responde se ela aconteceu, e quem a chama não pode continuar depois de uma recusa. Criar um perfil ou excluir o ativo não pergunta: `lacks` diz depois, no gerenciador, o que falta. Cada projeto abre na última área usada ([views.ts](lib/views.ts), chave `figmify.project-views`). Só `showView` e `enterProject`, em `App`, trocam de área, e apenas `showView` grava a escolha. Sem histórico, `useLanding` leva um repositório com app web e sem telas a **Desenvolvedor → App**, uma vez por abertura e só se a pessoa ainda não escolheu uma área ou página (mesmo a que já estava na tela), não está em um campo nem com um diálogo aberto.
-- `src/lib/` — camada IPC ([tauri.ts](lib/tauri.ts)) e funções puras testadas diretamente no Node (`agentMarkdown.ts`, `codeEditor.ts` (o editor de código deste computador, chave `figmify.editor`), `codeHighlight.ts`, `community.ts`, `componentSnippet.ts`, `componentWorkbench.ts`, `connectColor.ts`, `connectMetrics.ts`, `designStart.ts`, `figImages.ts`, `figmaClipboard.ts`, `figmaGeometry.ts`, `fonts.ts`, `interactive.ts`, `linkedStyles.ts`, `notice.ts`, `previewContext.ts`, `projects.ts`, `projectMemory.ts` (um valor por projeto neste computador), `prototype.ts`, `shadcnAssets.ts`, `shadcnTheme.ts`, `startScreen.ts`, `textLayout.ts`, `themeDraft.ts`, `themeStudio.ts`, `tokenConfig.ts`, `views.ts` (qual área abre primeiro), `workspaceSync.ts`).
-- `src/types/index.ts` — espelho dos tipos serializados pelo Rust (alguns tipos locais de área ficam em `src/agent/browser.ts`, `src/agent/visualReview.tsx`, etc.).
+- **Raiz:** [App.tsx](App.tsx) (estado global e áreas **Designer**/**Desenvolvedor**), [main.tsx](main.tsx) e [index.css](index.css) (tokens do estúdio, `:root[data-theme="dark"]`, `@source not "../src-tauri/templates"`).
+- **Domínios:** [agent/](agent/AGENTS.md), [canvas/](canvas/AGENTS.md), [editor/](editor/AGENTS.md), [prototype/](prototype/AGENTS.md), [design-system/](design-system/AGENTS.md), [projects/](projects/AGENTS.md).
+- **`src/shell/`:** navegação (`TopBar.tsx`, `DeveloperNav.tsx`, `RunProject.tsx`, `ThemeSwitch.tsx`, `CommandPalette.tsx`, `useLanding.ts`); configurações e diagnósticos (`SettingsDialog.tsx`, `AgentDiagnostic.tsx`, `McpActivity.tsx`, `ClipboardDialog.tsx`, `EditorDialog.tsx`); confirmações (`QuestionDialog.tsx`, `<dialog>` reutilizável de `ReplaceFile.tsx` e `SwitchProfile.tsx`).
+- **`src/lib/`:** ponte IPC ([tauri.ts](lib/tauri.ts)) e utilitários puros testados em Node — projetos/navegação (`commands.ts`, `views.ts`, `projects.ts`, `workspaceSync.ts`, `codeEditor.ts`), geometria/protótipo (`figmaGeometry.ts`, `layerTree.ts`, `prototypeState.ts`), Design System/Code Connect (`designSystems.ts`, `codeConnectVariants.ts`, `componentSnippet.ts` e helpers de tema, tokens, texto e prévia).
+- **Tipos:** [types/index.ts](types/index.ts) espelha contratos Rust (tipos locais ficam no domínio).
 
-## Contratos obrigatórios
+## Contratos transversais
 
-1. **IPC centralizado (enforced via Semgrep):** chame `invoke`, `listen` e `@tauri-apps/api/window` **somente** em [lib/tauri.ts](lib/tauri.ts). Mantenha paridade com `generate_handler!` em `src-tauri/src/lib.rs` (verificado por `pnpm check:harness`) e simule comandos exercitados pela UI em [tests/studio/tauri.mjs](../tests/studio/tauri.mjs).
-2. **Módulos testados pelo Node (`src/lib/*.ts`, `src/agent/{browser,contextCatalog,devServer,providers,runProject,session,turn}.ts`):** `pnpm test` importa esses arquivos diretamente com `node --experimental-strip-types`. Use sempre `import type` para tipos, inclua a extensão `.ts` nos imports de valores entre módulos testados, e **evite** `enum`, `namespace` e JSX nesses arquivos.
-3. **Temas vs cores do documento:** cores da interface vêm das variáveis CSS em [index.css](index.css) (com modo claro padrão e modo escuro); a tipografia de Markdown/prosa vive em [typeset.css](typeset.css) (`@layer components`, ritmo unidirecional em `margin-block-start` e escape `.not-typeset` / `[data-not-typeset]`). As cores dos documentos `.fig` são independentes do tema da interface e nunca devem usar tokens do tema do app.
-4. **Idioma da UI:** todos os textos visíveis, avisos, labels e mensagens de erro devem estar em português do Brasil com acentuação correta.
-5. **Proteção de trabalho não salvo:** fluxos que descartam documentos (trocar projeto, remover documento, reabrir `.fig`, fechar janela) devem consultar `unsavedDocuments` ([lib/projects.ts](lib/projects.ts)) e pedir confirmação.
-6. **Chaves persistidas:** não altere chaves `figmify.*` de `localStorage` sem pedido explícito.
+- **IPC centralizado (verificado por Semgrep):** chame `invoke`, `listen` e `@tauri-apps/api/window` só em `lib/tauri.ts`, em paridade com `src-tauri/src/lib.rs` e [tests/studio/tauri.mjs](../tests/studio/tauri.mjs). Exceções não-IPC: `@tauri-apps/api/app` (`ThemeSwitch.tsx`) e `@tauri-apps/plugin-dialog` (`ProjectHome.tsx`).
+- **Node `--experimental-strip-types`.** `src/lib/*.ts`, módulos puros de `src/agent/` (incluindo `toolkit.ts`) e `src/canvas/tiles.ts` rodam direto no Node (`pnpm test`). Use `import type` e extensão `.ts` em imports relativos de valores. Evite `enum`, `namespace` e JSX nesses módulos.
+- **Tema vs `.fig`:** cores da casca vêm de `index.css` (`:root[data-theme="dark"]`); tintas/tokens `.fig` são independentes. Preserve `@source not "../src-tauri/templates"` para o Tailwind do estúdio não escanear templates.
+- **Tipografia de prosa.** Mantenha as regras compartilhadas em `@layer components` e o espaçamento vertical unidirecional via `margin-block-start`. Preserve os escapes `.not-typeset` e `[data-not-typeset]`. [typeset.css](typeset.css)
+- **Documentos não salvos e disco.** Consulte `unsavedDocuments` (`lib/projects.ts`) e confirme antes de descartar mudanças. Trate conflitos ao salvar `.fig` via `ReplaceFile.tsx`.
+- Preserve as chaves `figmify.*` de `localStorage` sem pedido explícito de alteração.
+- **Áreas e aterrissagem:** só `showView` e `enterProject` (`App.tsx`) mudam área; só `showView` persiste (`views.ts`). Sem histórico, `useLanding.ts` leva app web sem telas a **Desenvolvedor → App** uma vez por abertura — só sem escolha prévia da pessoa, sem campo focado e sem `<dialog>` aberto.
+- **Design System ativo:** toda troca passa por `handleSelectDesignSystem` + `useProfileSwitch` (`SwitchProfile.tsx`), retorna `{ switched, warning }` e aborta em recusa; criar perfil ou excluir o ativo pula o diálogo e reporta via `lacks`.
+- **Atalhos globais:** `CommandPalette.tsx` escuta `keydown` em captura e ignora `dialog[open]`, `[aria-modal="true"]` ou `header button[aria-expanded="true"]`; `⌘1–7` seguem ativos em campos.
+- **Editor externo:** `EditorDialog.tsx` e `codeEditor.ts` nunca expõem caminhos de disco nem erros brutos do SO.
 
-## Validação
+## Validação e skills
+
+Ative [tauri-ipc-command](../.agents/skills/tauri-ipc-command/SKILL.md) (IPC) e [studio-ui-visual-qa](../.agents/skills/studio-ui-visual-qa/SKILL.md) (QA visual no navegador quando pedido).
 
 ```bash
-pnpm build
 pnpm test
+pnpm build
 pnpm test:studio
 pnpm check:harness
 ```

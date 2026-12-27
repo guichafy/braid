@@ -21,7 +21,7 @@ A criação monta as camadas nesta ordem (a última sobrescreve arquivos anterio
 
 1. `src-tauri/templates/web/common/` — base comum (`index.html`, `tsconfig*.json`, `api/openapi.yaml`, `dev-mocks.ts`, `src/mocks/*`, `_gitignore`, `_AGENTS.md`, `_CLAUDE.md`).
 2. `src-tauri/templates/web/shared/tailwind/` — `vite.config.ts` com Tailwind v4.
-3. `src-tauri/templates/web/shared/shadcn/` — `index.html`, `src/App.tsx`, `src/lib/utils.ts` e componentes independentes de primitivas.
+3. Apenas nas bases Radix UI e Base UI, `src-tauri/templates/web/shared/shadcn/` inclui `index.html`, `src/App.tsx`, `src/lib/utils.ts` e os componentes comuns às duas bases.
 4. Camada da base escolhida por `stack_for`:
    - `stacks/shadcn/` — perfil `shadcn-registry` com **Radix UI** (`new-york`).
    - `stacks/shadcn-base/` — perfil `shadcn-registry` com **Base UI** (`base-vega`, `@base-ui/react`).
