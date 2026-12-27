@@ -108,7 +108,7 @@ fn parse(bytes: &[u8], path: Option<&Path>) -> AppResult<(ParsedFigDocument, Raw
 }
 
 /// Applies the theme in a workspace that has only the library, so the history and the profiles of
-/// the open project know nothing about it. Also tells whether the profile gave a radius.
+/// the open project know nothing about it. Also tells whether the profile gave the radius of `style`.
 fn themed(
     bytes: Vec<u8>,
     theme: Option<&ProjectTheme>,
@@ -138,7 +138,11 @@ fn themed(
     if theme.is_none() && updates.is_empty() {
         return Ok((bytes, false));
     }
-    let own_radius = page_radius.is_none() && updates.iter().any(|update| update.variable_name == "radius/control");
+    let own_radius = page_radius.is_none() && updates.iter().any(|update| {
+        let mut modes = ws.documents[0].variable_collections.iter().flat_map(|c| &c.modes);
+        let mode = modes.find(|mode| mode.name == style);
+        update.variable_name == "radius/control" && mode.is_some_and(|m| update.mode_values.contains_key(&m.mode_id))
+    });
     if !updates.is_empty() {
         let request = TransactionRequest {
             doc_id: ws.documents[0].id.clone(),
@@ -172,11 +176,18 @@ fn kept_choices(
     for mode in &styles.modes {
         let kept = profile_style(profile, None, &mode.name, &mode.name);
         let mut values = style_values(None, None, Default::default(), &mode.name, &kept);
-        let radius = kept("radius/control").and_then(|px| px.as_f64());
-        // The page is in the style of the code, and a new screen starts in the default mode. The CSS
-        // only has the radius of the controls. The profile completes it while they agree.
-        let page = page_radius.filter(|_| mode.name == code_style || mode.mode_id == styles.default_mode_id);
-        if let Some(page) = page.filter(|page| radius != Some(*page)) {
+        // The page is in the style of the code, and a new screen starts in the default mode. For the
+        // others the CSS gives nothing, and only a radius that the profile has for the style counts.
+        let on_page = mode.name == code_style || mode.mode_id == styles.default_mode_id;
+        let own = || {
+            let mut tokens = profile.reference_tokens.iter();
+            tokens.any(|token| token.css_var == "--radius" && token.mode_values.contains_key(&mode.name))
+        };
+        let radius = kept("radius/control")
+            .and_then(|px| px.as_f64())
+            .filter(|_| on_page || page_radius.is_none() || own());
+        // The CSS only has the radius of the controls. The profile completes it while they agree.
+        if let Some(page) = page_radius.filter(|page| on_page && radius != Some(*page)) {
             values.metrics.set_radius(page);
         }
         let current = style_values(Some(library), Some(styles), Default::default(), &mode.name, |_| None);
@@ -446,6 +457,28 @@ mod tests {
         keep(&mut ws, "--font-sans", "Vega", "Georgia");
         let library = create(&ws).unwrap();
         assert_eq!((library.theme, &style_of(&library.document, "Vega")[0]["fontSans"]), (BaseTheme::Default, &json!("Georgia")));
+    }
+
+    #[test]
+    fn a_radius_of_the_profile_only_goes_where_it_was_chosen() {
+        let radius = |library: &BaseLibrary, style: &str| style_of(&library.document, style)[0]["radiusControl"].clone();
+        // The page has a radius that is not understood, and the profile has one of another style.
+        let dir = repository(":root { --primary: #123456; --radius: calc(1rem - 2px); }");
+        let mut ws = open(dir.path());
+        keep(&mut ws, "--radius", "Nova", "12px");
+        let library = create(&ws).unwrap();
+        assert_eq!([radius(&library, "Vega"), radius(&library, "Nova")], [8., 12.]);
+        assert_eq!(library.skipped, ["--radius"]);
+
+        // One without styles says nothing about a style that is not on the page.
+        for (css, radii) in [(CSS, [4., 8., 14.]), ("@import 'tailwindcss';", [16., 16., 16.])] {
+            let dir = repository(css);
+            let mut ws = open(dir.path());
+            let tokens = &mut ws.design_systems.active_mut().reference_tokens;
+            tokens.iter_mut().find(|t| t.css_var == "--radius").unwrap().value = "16px".into();
+            let library = create(&ws).unwrap();
+            assert_eq!(["Vega", "Nova", "Maia"].map(|style| radius(&library, style)), radii, "{css}");
+        }
     }
 
     #[test]
