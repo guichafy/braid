@@ -1276,4 +1276,4 @@ pub(crate) async fn install_dependencies(
 #[cfg(all(test, unix))]
 mod run_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

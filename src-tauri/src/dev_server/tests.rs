@@ -613,8 +613,8 @@ async fn releases_only_the_confirmed_vite_listener_in_the_same_project() {
     assert!(release(conflict, &target).is_err());
 }
 
-#[cfg(target_os = "macos")]
-pub(super) async fn temporary_vite(root: &std::path::Path) -> (tokio::process::Child, u16) {
+#[cfg(any(target_os = "macos", feature = "integration-inputs"))]
+pub(crate) async fn temporary_vite(root: &std::path::Path) -> (tokio::process::Child, u16) {
     use std::net::TcpListener;
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
@@ -654,6 +654,8 @@ pub(super) async fn temporary_vite(root: &std::path::Path) -> (tokio::process::C
     })
     .await
     .unwrap();
+    // Vite writes again on each update, and a closed pipe would end it.
+    child.stdout = Some(lines.into_inner().into_inner());
     (child, port)
 }
 

@@ -29,7 +29,7 @@ A lista de recentes guarda somente os caminhos neste computador. Remover um item
 
 A barra superior alterna entre as visões **Designer** e **Desenvolvedor** do mesmo projeto. Em **Desenvolvedor**, ela traz as páginas **App**, **Componentes** e **Arquivos**, além de **Tema** nos perfis shadcn. **Abrir .fig**, **+ DS .fig** e **Colar** aparecem só em **Designer**.
 
-Na barra superior, **Projetos** permite trocar de projeto ou voltar ao editor. O botão com o ícone de repositório troca apenas a pasta de código e os perfis associados. **Abrir .fig** adiciona um arquivo ao espaço de trabalho atual e edita esse arquivo no próprio local.
+Na barra superior, **Projetos** permite trocar de projeto ou voltar ao editor. O botão com o ícone de repositório troca apenas a pasta de código e os perfis associados. **Abrir .fig** adiciona um arquivo ao espaço de trabalho atual e edita esse arquivo no próprio local. **Configurações** reúne o agente do projeto e o **Editor de código** deste computador, usado por [Abrir no editor](code-e-agente.md#abrir-no-editor).
 
 O Figmify pede confirmação antes de descartar alterações não salvas: ao trocar de projeto, remover um documento, reabrir um arquivo ou fechar o aplicativo com a janela ou ⌘Q. Encerrar pelo Dock ou desligar o macOS fecha o app sem perguntar. Salvar um `.fig`, exportar uma imagem ou um PDF e exportar o `figmify.connect.json` substituem o arquivo somente depois que o conteúdo novo está inteiro no disco.
 

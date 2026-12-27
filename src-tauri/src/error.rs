@@ -27,6 +27,12 @@ pub enum AppError {
     #[error("Aguarde a instalação das dependências para enviar o pedido.")]
     InstallRunning,
 
+    #[error("O arquivo não foi encontrado neste projeto.")]
+    ProjectFileMissing,
+
+    #[error("Não foi possível abrir o editor.")]
+    EditorUnavailable,
+
     #[error("Not found: {0}")]
     NotFound(String),
 

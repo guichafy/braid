@@ -17,6 +17,7 @@ import {
   permissionModesFor,
   permissionSettings,
 } from "../agent/session";
+import { CODE_EDITORS, type CodeEditor } from "../lib/codeEditor";
 import type {
   AcpHarnessConfig,
   AcpSessionInfo,
@@ -33,6 +34,9 @@ interface SettingsDialogProps {
   onInspect: (docId: string, id: string) => void;
   onClose: () => void;
   onSave: (config: AcpHarnessConfig) => Promise<void>;
+  /** The code editor of this computer, which is not part of what the form saves. */
+  editor: CodeEditor | null;
+  onEditor: (editor: CodeEditor) => void;
 }
 
 const PROVIDER_ORDER: AgentProvider[] = ["devin", "claude_code", "codex", "custom"];
@@ -58,6 +62,8 @@ export function SettingsDialog({
   onClose,
   onInspect,
   onSave,
+  editor,
+  onEditor,
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -306,7 +312,27 @@ export function SettingsDialog({
         </button>
       </div>
 
-      <form id={formId} onSubmit={handleSubmit} className="figmify-scroll space-y-4 overflow-y-auto p-5 text-xs">
+      <div className="figmify-scroll space-y-4 overflow-y-auto p-5 text-xs">
+      {/* Apart from the form, which may be waiting for something about the agent. */}
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-3">
+        <div>
+          <label htmlFor="cfg-editor" className="font-semibold text-ink">Editor de código</label>
+          <p id="cfg-editor-help" className="mt-0.5 text-[11px] text-muted">
+            Usado por <strong className="font-medium">Abrir no editor</strong>. A escolha vale neste computador, sem salvar a configuração do agente.
+          </p>
+        </div>
+        <select
+          id="cfg-editor"
+          aria-describedby="cfg-editor-help"
+          value={editor ?? ""}
+          onChange={(event) => onEditor(event.target.value as CodeEditor)}
+          className="min-w-32 rounded-lg border border-edge bg-panel px-2.5 py-1.5 font-medium text-ink"
+        >
+          {!editor && <option value="" disabled>Não escolhido</option>}
+          {CODE_EDITORS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </div>
+      <form id={formId} onSubmit={handleSubmit} className="space-y-4">
         {session.connected && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-selected px-3 py-2 text-accent">
             <strong>Sessão atual · {modelName(session) ?? "Modelo não informado"}</strong>
@@ -661,6 +687,7 @@ export function SettingsDialog({
           </div>
         </label>
       </form>
+      </div>
       <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
         {error && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-danger">{error}</p>}
         <button

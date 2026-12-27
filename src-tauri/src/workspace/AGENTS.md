@@ -21,6 +21,7 @@ Gerencia o estado agregado do workspace aberto (documentos `.fig`, biblioteca `.
 - [iteration/mod.rs](iteration/mod.rs), [iteration/snapshot.rs](iteration/snapshot.rs) e [iteration/experiment.rs](iteration/experiment.rs) — pontos de restauração de Desenvolvedor e worktrees privados. Use caminhos de `acp/files.rs`, confira a revisão antes de aplicar e mantenha comandos Git fora da pasta de origem.
 - [repository_files.rs](repository_files.rs) — leitor preguiçoso da árvore do repositório (`list_repository_directory`, `read_repository_file`) e `implementation_digest` usado pelo salvamento automático de prévia em Desenvolvedor.
 - [routes.rs](routes.rs) — telas do app lidas de `src/routes.ts` para o seletor do **App** (`list_app_routes`). Analisa com tree-sitter, sem executar; o que não for uma lista literal devolve `None`, sem erro. Acesso por `scoped_entry`, até 256 KiB. Mude junto com o que [web_app/pages.rs](web_app/pages.rs) escreve.
+- [editor_link.rs](editor_link.rs) — **Abrir no editor** (`open_in_editor`). O frontend envia só o editor, o caminho relativo e a posição; o Rust confere o arquivo com `scoped_entry`, monta o endereço do editor e o entrega ao sistema. O erro do sistema traz o caminho: nunca o repasse nem registre. Não usa o lock de turno.
 - [template_audit.rs](template_audit.rs) — percurso opcional que mede a importação de um `.fig` da Community com `pnpm audit:template`. Só existe nos testes com `integration-inputs`.
 
 ## Invariantes críticos

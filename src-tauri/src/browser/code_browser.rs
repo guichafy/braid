@@ -389,6 +389,7 @@ pub async fn inspect_code_browser_element(
     x: f64,
     y: f64,
     ancestor_depth: Option<u32>,
+    chosen: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Option<InspectedElement>> {
     let repo_root = state
@@ -401,10 +402,13 @@ pub async fn inspect_code_browser_element(
     let session = preview.as_mut().filter(|p| p.id == id).ok_or_else(|| {
         AppError::InvalidInput("Preview encerrado. Abra o site novamente.".into())
     })?;
-    session
-        .browser
-        .inspect_element(x, y, ancestor_depth.unwrap_or(0), repo_root.as_deref())
-        .await
+    let (browser, depth) = (&mut session.browser, ancestor_depth.unwrap_or(0));
+    // The line costs a read of the code, which the pointer passing over the page does not need.
+    if chosen {
+        browser.pick_element(x, y, depth, repo_root.as_deref()).await
+    } else {
+        browser.inspect_element(x, y, depth, repo_root.as_deref()).await
+    }
 }
 
 #[tauri::command]

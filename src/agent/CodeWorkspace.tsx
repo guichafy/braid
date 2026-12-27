@@ -12,6 +12,7 @@ import { FastRefresh } from "./FastRefresh";
 import type { CodeConnectViewMode } from "../design-system/CodeConnectView";
 import { MissingImports } from "./MissingImports";
 import { RepositoryFiles, type RequestedRepositoryFile } from "./RepositoryFiles";
+import type { EditorLink } from "../shell/EditorDialog";
 import type { DevServerController } from "./useDevServer";
 import type { RunController } from "./useRunProject";
 
@@ -46,6 +47,7 @@ interface Props {
   onReportIssue: (issue: VisualIssue) => void;
   colorRevision: number;
   requestedFile?: RequestedRepositoryFile | null;
+  editorLink: EditorLink;
   children: ReactNode;
 }
 
@@ -90,6 +92,7 @@ function CodeContent({
   onReportIssue,
   requestedFile,
   colorRevision,
+  editorLink,
   children,
 }: Props) {
   const { turns, busy, session } = agent;
@@ -148,6 +151,7 @@ function CodeContent({
                 busy={locked}
                 revision={lastTurn + "/" + configRevision + "/" + colorRevision}
                 requestedFile={requestedFile}
+                editorLink={editorLink}
                 onAsk={(path) =>
                   onPrepare(`Revise o arquivo ${JSON.stringify(path)} no repositório selecionado. `)
                 }
@@ -179,6 +183,7 @@ function CodeContent({
             onCapture={onCapture}
             onInspect={onInspectSite}
             onIssue={onReportIssue}
+            editorLink={editorLink}
           />
         </div>
       </div>

@@ -2103,6 +2103,7 @@ pub fn run() {
             workspace::repository_files::list_repository_directory,
             workspace::repository_files::read_repository_file,
             workspace::routes::list_app_routes,
+            workspace::editor_link::open_in_editor,
             workspace::repository_files::resolve_component_source,
             upsert_code_connect,
             delete_code_connect,

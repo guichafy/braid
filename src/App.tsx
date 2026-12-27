@@ -49,6 +49,7 @@ import { ClipboardDialog } from "./shell/ClipboardDialog";
 import { DeveloperNav } from "./shell/DeveloperNav";
 import { RunProject } from "./shell/RunProject";
 import { SettingsDialog } from "./shell/SettingsDialog";
+import { useCodeEditor } from "./shell/EditorDialog";
 import { useProfileSwitch } from "./shell/SwitchProfile";
 import { ThemeSwitch } from "./shell/ThemeSwitch";
 import { FigmifyBrand, TopBar } from "./shell/TopBar";
@@ -674,6 +675,7 @@ export default function App() {
   }, [connectView, catalogKey]);
 
   const profileSwitch = useProfileSwitch(projectScope);
+  const codeEditor = useCodeEditor(workspace?.targetRepoPath ?? null);
   const handleSelectDesignSystem = async (profileId: string): Promise<ProfileSwitch> => {
     if (workspace?.activeDesignSystemId === profileId) {
       profileSwitch.keep();
@@ -1521,6 +1523,7 @@ export default function App() {
             {toast}
           </div>
         )}
+        {codeEditor.failure}
       </div>
 
       {clipboardSourcePath && (
@@ -1842,6 +1845,7 @@ export default function App() {
             onReportIssue={(issue) => void handleReportVisualIssue(issue)}
             colorRevision={colorRevision}
             requestedFile={requestedCodeFile}
+            editorLink={codeEditor.link}
           >
             {activeTab === "code" && codePage === "components" && (
               <ComponentCatalogView
@@ -2004,6 +2008,7 @@ export default function App() {
       )}
       {changes.dialog}
       {profileSwitch.dialog}
+      {codeEditor.dialog}
 
       {workspace && designStart && !showProjects && designStart.path === projectPath && (
         <DesignStart
@@ -2039,6 +2044,8 @@ export default function App() {
           }}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveAcpConfig}
+          editor={codeEditor.link.editor}
+          onEditor={codeEditor.choose}
         />
       )}
 

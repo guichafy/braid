@@ -1039,6 +1039,119 @@ async fn chrome_picker_crosses_frames_and_shadow_and_restores_motion_without_lea
 
 #[cfg(feature = "integration-inputs")]
 #[tokio::test]
+#[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
+async fn chrome_gives_the_line_of_an_element_in_its_file_before_and_after_an_edit() {
+    const FILE: &str = "src/Página inicial.tsx";
+    // The types and the comments are not in the code that the page runs.
+    let source = r#"import { useState } from "react";
+
+/** What a panel needs. */
+interface PanelProps {
+  title: string;
+}
+
+export function Panel({ title }: PanelProps) {
+  return <h2 id="near-top">{title}</h2>;
+}
+
+const items: { id: number }[] = [{ id: 1 }, { id: 2 }];
+
+export default function Home() {
+  const [count] = useState<number>(0);
+  return (
+    <main>
+      <Panel title="Painel" />
+      <ul>
+        {items.map((item) => (
+          <li key={item.id}>Item {item.id}</li>
+        ))}
+        <li>Item {count}</li>
+        <li id="repeated">Item {count}</li>
+      </ul>
+      <footer>
+        <small id="near-end">Fim</small>
+      </footer>
+    </main>
+  );
+}
+"#;
+    let project = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    // Inside this repository, so that the app finds its packages.
+    let folder = tempfile::Builder::new().prefix(".figmify-react-test-").tempdir_in(project).unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    for (name, text) in [
+        ("package.json", r#"{"type":"module","private":true}"#),
+        ("vite.config.mjs", "import react from '@vitejs/plugin-react';\nexport default { plugins: [react()] };"),
+        ("index.html", "<!doctype html><div id=root></div><script type=module src=/src/main.tsx></script>"),
+        ("src/main.tsx", "import { createRoot } from 'react-dom/client';\nimport Home from './Página inicial';\ncreateRoot(document.getElementById('root')!).render(<Home />);"),
+        (FILE, source),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let (_vite, port) = crate::dev_server::tests::temporary_vite(&root).await;
+    let mut chrome = Browser::open(&format!("http://127.0.0.1:{port}/"), 800, 600).await.unwrap();
+
+    async fn value(chrome: &mut Browser, expression: String) -> Value {
+        chrome.call("Runtime.evaluate", json!({"expression":expression,"returnByValue":true})).await.unwrap()["result"]["value"].take()
+    }
+    async fn wait_for(chrome: &mut Browser, condition: &str) {
+        for _ in 0..200 {
+            if value(chrome, format!("!!({condition})")).await == true { return; }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{condition}");
+    }
+    async fn point(chrome: &mut Browser, id: &str) -> (f64, f64) {
+        let rect = value(chrome, format!("(({{x, y}}) => [x + 2, y + 2])(document.getElementById('{id}').getBoundingClientRect())")).await;
+        (rect[0].as_f64().unwrap(), rect[1].as_f64().unwrap())
+    }
+    async fn location(chrome: &mut Browser, root: &std::path::Path, id: &str) -> String {
+        let (x, y) = point(chrome, id).await;
+        let element = chrome.pick_element(x, y, 0, Some(root)).await.unwrap().unwrap();
+        assert_eq!(element.id.as_deref(), Some(id));
+        element.source_location.unwrap()
+    }
+    // Where the file has the element now.
+    let expected = |text: &str, id: &str| {
+        let (line, content) = text.lines().enumerate().find(|(_, line)| line.contains(&format!("id=\"{id}\""))).unwrap();
+        format!("{FILE}:{}:{}", line + 1, content.find(['<']).unwrap() + 1)
+    };
+
+    wait_for(&mut chrome, "document.getElementById('near-end')").await;
+    for id in ["near-top", "repeated", "near-end"] {
+        assert_eq!(location(&mut chrome, &root, id).await, expected(source, id));
+    }
+    // Passing over the page does not ask Chrome for the code, and says nothing about the line.
+    let (x, y) = point(&mut chrome, "near-end").await;
+    let hovered = chrome.inspect_element(x, y, 0, Some(&root)).await.unwrap().unwrap();
+    assert_eq!(hovered.source_location.as_deref(), Some(FILE));
+
+    // Fast Refresh keeps the element and the position of the code that created it.
+    value(&mut chrome, "window.samePage = true".into()).await;
+    let edited = source
+        .replace("/** What a panel needs. */", "/**\n * What a panel needs.\n */")
+        .replace("        <li>Item {count}</li>\n", "        <li>Item {count}</li>\n        <li>Item {count}</li>\n")
+        .replace("    </main>", "      <p id=\"added\">Novo</p>\n    </main>");
+    std::fs::write(root.join(FILE), &edited).unwrap();
+    wait_for(&mut chrome, "document.getElementById('added')").await;
+    assert_eq!(value(&mut chrome, "window.samePage".into()).await, true);
+    for id in ["near-top", "repeated", "near-end", "added"] {
+        assert_ne!(expected(&edited, id), if id == "added" { String::new() } else { expected(source, id) });
+        assert_eq!(location(&mut chrome, &root, id).await, expected(&edited, id));
+    }
+    // The line of the element itself changed, so only the file is certain.
+    std::fs::write(root.join(FILE), edited.replace(">Fim<", ">Fim da página<")).unwrap();
+    wait_for(&mut chrome, "document.getElementById('near-end').textContent === 'Fim da página'").await;
+    assert_eq!(location(&mut chrome, &root, "near-end").await, FILE);
+
+    // The code was read without leaving the page exposed to its own `debugger`.
+    let running = timeout(Duration::from_secs(2), value(&mut chrome, "(() => { debugger; return 1 })()".into())).await;
+    assert_eq!(running.unwrap(), 1);
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
 #[ignore = "Requer Google Chrome local e sockets loopback"]
 async fn chrome_capture_keeps_visible_flex_items_at_their_scrolled_positions() {
     let mut chrome = Browser::open(&preview_server().await, 640, 500).await.unwrap();

@@ -1,3 +1,4 @@
+use super::source_map::{current_line, original_position};
 use super::*;
 use std::path::Path;
 
@@ -41,11 +42,21 @@ pub struct InspectedElement {
     pub component_name: Option<String>,
     pub component_stack: Vec<String>,
     pub source_location: Option<String>,
+    #[serde(default, skip_serializing)]
+    served: Option<Served>,
     pub rect: InspectedElementRect,
     pub styles: InspectedElementStyles,
     pub ancestor_depth: u32,
     pub has_parent: bool,
     pub page_url: String,
+}
+
+/// A position in the code that the page runs, which the dev server made from a file.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+struct Served {
+    url: String,
+    line: u32,
+    column: u32,
 }
 
 pub(crate) fn validate_inspect_point(x: f64, y: f64) -> AppResult<(f64, f64)> {
@@ -113,6 +124,12 @@ pub(crate) fn sanitize_source_location(
     })
 }
 
+/// `only_creation` gives the error that React keeps from where it created the element.
+fn inspector(x: f64, y: f64, ancestor_depth: u32, only_creation: bool) -> String {
+    let depth = ancestor_depth.min(32);
+    format!("({})({x}, {y}, {depth}, {only_creation})", include_str!("inspect.js"))
+}
+
 fn split_line_suffix(raw: &str) -> (&str, Option<&str>) {
     let Some((prefix, last)) = raw.rsplit_once(':') else {
         return (raw, None);
@@ -130,7 +147,8 @@ fn split_line_suffix(raw: &str) -> (&str, Option<&str>) {
 
 impl Browser {
     /// Inspects the DOM element and optional React component metadata at `(x, y)`
-    /// without mutating the page or dispatching pointer events.
+    /// without mutating the page or dispatching pointer events. The location of the source has a
+    /// line only if React knows the one of the file.
     pub async fn inspect_element(
         &mut self,
         x: f64,
@@ -139,7 +157,6 @@ impl Browser {
         repo_root: Option<&Path>,
     ) -> AppResult<Option<InspectedElement>> {
         let (x, y) = validate_inspect_point(x, y)?;
-        let depth = ancestor_depth.min(32);
 
         timeout(Duration::from_secs(4), async {
             let tree = self.call("Page.getFrameTree", json!({})).await?;
@@ -149,7 +166,7 @@ impl Browser {
             let mut validated_url = local_url(url, self.port)?;
             validated_url.set_query(None);
             validated_url.set_fragment(None);
-            let expression = format!("({})({x}, {y}, {depth})", include_str!("inspect.js"));
+            let expression = inspector(x, y, ancestor_depth, false);
             let evaluated = self
                 .call(
                     "Runtime.evaluate",
@@ -178,6 +195,69 @@ impl Browser {
         })
         .await
         .map_err(|_| invalid("O Chrome demorou a inspecionar o elemento na página."))?
+    }
+
+    /// As `inspect_element`, for an element that the person chose: this also asks Chrome for the
+    /// code that created it, to find the line in the file.
+    pub async fn pick_element(
+        &mut self,
+        x: f64,
+        y: f64,
+        ancestor_depth: u32,
+        repo_root: Option<&Path>,
+    ) -> AppResult<Option<InspectedElement>> {
+        let Some(mut element) = self.inspect_element(x, y, ancestor_depth, repo_root).await? else {
+            return Ok(None);
+        };
+        if let (Some(file), Some(served), Some(root)) = (&element.source_location, element.served.take(), repo_root) {
+            let expression = inspector(x, y, ancestor_depth, true);
+            let script = self.running_script(expression, &served).await;
+            let position = script.and_then(|script| original_position(&script, served.line, served.column));
+            if let Some((created_from, line, column)) = position {
+                let (root, path) = (root.to_owned(), file.clone());
+                let read = move || crate::workspace::repository_files::read(&root, &path);
+                let now = tokio::task::spawn_blocking(read).await.ok().and_then(Result::ok);
+                // Fast Refresh keeps an element with the code that first created it.
+                if let Some(line) = now.and_then(|now| current_line(&created_from, &now, line)) {
+                    element.source_location = Some(format!("{file}:{line}:{column}"));
+                }
+            }
+        }
+        Ok(Some(element))
+    }
+
+    /// The code that created the element, from Chrome itself. The page cannot read it: the server
+    /// only has the current version, and the cache keeps a module apart from what `fetch` asks for.
+    async fn running_script(&mut self, expression: String, served: &Served) -> Option<String> {
+        const GROUP: &str = "figmify-picker";
+        let read = async {
+            let creation = self
+                .call("Runtime.evaluate", json!({"expression":expression, "silent":true, "objectGroup":GROUP}))
+                .await?;
+            let details = self
+                .call("Runtime.getExceptionDetails", json!({"errorObjectId":creation["result"]["objectId"]}))
+                .await?;
+            let frames = &details["exceptionDetails"]["stackTrace"]["callFrames"];
+            // The page may have changed since `served` was read. CDP counts from zero.
+            let script = frames.as_array().into_iter().flatten().find(|frame| {
+                frame["url"] == served.url.as_str()
+                    && frame["lineNumber"].as_u64() == u64::from(served.line).checked_sub(1)
+                    && frame["columnNumber"].as_u64() == u64::from(served.column).checked_sub(1)
+            });
+            let script = script.ok_or_else(disconnected)?["scriptId"].clone();
+            self.call("Debugger.enable", json!({})).await?;
+            self.call("Debugger.setSkipAllPauses", json!({"skip":true})).await?;
+            self.call("Debugger.getScriptSource", json!({"scriptId":script})).await
+        };
+        let source = timeout(Duration::from_secs(2), read).await;
+        // Always, or the page would stop at the next `debugger` of its own code.
+        for (method, params) in [
+            ("Debugger.disable", json!({})),
+            ("Runtime.releaseObjectGroup", json!({"objectGroup":GROUP})),
+        ] {
+            let _ = timeout(Duration::from_secs(1), self.call(method, params)).await;
+        }
+        source.ok()?.ok()?["scriptSource"].as_str().map(str::to_owned)
     }
 }
 
