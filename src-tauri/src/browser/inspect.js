@@ -233,7 +233,8 @@
 
   // The elements that `component` received and may have cloned into the one that `fiber` shows, as
   // `asChild` and `render` do. cloneElement keeps the type and copies the props first, in the same
-  // order. It is `sure` when something in the props can only have come from that element.
+  // order. It also keeps the owner, which only a `ref` changes to the component that clones. It is
+  // `sure` when something in the props can only have come from that element.
   function clonedInto(fiber, component) {
     const held = component.memoizedProps ?? {};
     const shown = fiber.memoizedProps ?? {};
@@ -242,8 +243,11 @@
     const inside = elementsIn(shown.children, true);
     const passed = elementsIn(held.children, true);
     const found = [];
+    const returned = sameFiber(fiber._debugOwner, component);
+    if (returned && !order.includes("ref")) return found;
     for (const item of new Set([...passed, ...elementsIn(Object.values(held), true)])) {
       const names = Object.keys(item.props);
+      if (!returned && !sameFiber(fiber._debugOwner, item._owner)) continue;
       // What the element has inside is not the element.
       if (inside.has(item) || (item.type !== fiber.type && item.type !== fiber.elementType)) continue;
       if (names.some((name, index) => name !== order[index])) continue;
@@ -253,6 +257,8 @@
         ? shown.children === (passed.has(item) ? undefined : held.children)
         : shown.children === children || (Array.isArray(shown.children) && shown.children.includes(children));
       if (!kept && (children !== undefined || passed.has(item))) continue;
+      // JSX puts the children last, and a clone that gets new ones has the `ref` after them.
+      if (returned && children === undefined && order.at(-1) === "children") continue;
       // These are joined with the ones of the component, and prove nothing. A class proves nothing
       // either, as many elements share it, but the clone has all of them.
       const values = names.filter((name) => !/^(children|ref|style|aria-describedby|on[A-Z].*)$/.test(name));
