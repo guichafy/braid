@@ -16,6 +16,7 @@ import {
   type ServerLogs,
   type VitePreference,
 } from "./devServer";
+import { endSharing } from "./browser";
 import { lastScript, plainError, rememberScript } from "./runProject";
 
 const EMPTY_STATE: DevServerState = {
@@ -86,6 +87,9 @@ export interface DevServerController {
   stops: () => number;
   // How many times the person decided something about the server in this visit, stopping included.
   acts: number;
+  // How many times the person confirmed a script that was not approved, which ends the sharing that
+  // was remembered for the folder.
+  approvals: number;
 }
 
 // Nothing means that the backend accepted. `busy` means that nothing was sent, because another
@@ -156,6 +160,7 @@ export function useDevServer(
   // Restore the workspace script before discovery, even if it isn't the recommended one.
   const [preferredTargetId, setPreferredTargetId] = useState(lastTarget ?? preference?.targetId ?? null);
   const [acts, setActs] = useState(0);
+  const [approvals, setApprovals] = useState(0);
   // The state in which an automatic connection failed. A later reading may try again.
   const [unreachable, setUnreachable] = useState<DevServerState | null>(null);
   const refreshSeq = useRef(0);
@@ -183,6 +188,7 @@ export function useDevServer(
     setLastTarget(last);
     setPreferredTargetId(last ?? saved?.targetId ?? null);
     setActs(0);
+    setApprovals(0);
     setUnreachable(null);
     setSnapshot(EMPTY_STATE);
     setDiscovery("pending");
@@ -211,6 +217,11 @@ export function useDevServer(
     visit.outputClosed = closed;
   }, [visit]);
   const act = useCallback(() => setActs((count) => count + 1), []);
+  const approveScript = useCallback((target: DevServerTarget) => {
+    if (target.trusted || !visit.repoPath) return;
+    endSharing(visit.repoPath);
+    setApprovals((count) => count + 1);
+  }, [visit]);
   const saveScript = useCallback((targetId: string | null) => {
     if (hasLeft() || !visit.repoPath || !targetId) return;
     rememberScript(visit.repoPath, targetId);
@@ -372,6 +383,7 @@ export function useDevServer(
     async (target: DevServerTarget, trust: boolean) => {
       if (hasLeft() || pending) return;
       act();
+      if (trust) approveScript(target);
       visit.asked = true;
       setPending(true);
       setConfirmError("");
@@ -405,7 +417,7 @@ export function useDevServer(
         if (!hasLeft()) setPending(false);
       }
     },
-    [visit, pending, hasLeft, act, answered, saveScript, show, refresh, notify, setReconnect],
+    [visit, pending, hasLeft, act, approveScript, answered, saveScript, show, refresh, notify, setReconnect],
   );
 
   // What every way of preparing the project shares. Only a request of the person has something to
@@ -441,13 +453,16 @@ export function useDevServer(
   }, [visit, hasLeft, answered, show, refresh, setPending]);
 
   const runProject = useCallback((target: DevServerTarget, approve: boolean, forceInstall: boolean) => prepare(
-    () => api.runProject(target.id, target.revision, target.install.revision, approve, forceInstall),
+    () => {
+      if (approve) approveScript(target);
+      return api.runProject(target.id, target.revision, target.install.revision, approve, forceInstall);
+    },
     (next) => {
       if (next.status === "available") return;
       setReconnect(false);
       saveScript(target.id);
     },
-  ), [prepare, setReconnect, saveScript]);
+  ), [prepare, approveScript, setReconnect, saveScript]);
 
   const askUnasked = useCallback((ask: () => Promise<DevServerSnapshot>, installs: boolean) => {
     if (hasLeft() || locked.current) return Promise.resolve<RunAnswer>({ busy: true });
@@ -638,5 +653,6 @@ export function useDevServer(
     follow,
     stops,
     acts,
+    approvals,
   };
 }

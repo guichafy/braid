@@ -315,6 +315,11 @@ export function savedSharing(repoPath: string | null): boolean | null {
 export const rememberSharing = (repoPath: string, shared: boolean) => saveProjectValue(sharingKey, repoPath, shared);
 export const forgetSharing = (repoPath: string) => forgetProjectValue(sharingKey, repoPath);
 
+/** Another project may be in this folder now. Forgetting is not enough: a click shares by default. */
+export function endSharing(repoPath: string) {
+  if (savedSharing(repoPath)) rememberSharing(repoPath, false);
+}
+
 /** The page of a repository that came from elsewhere is only shared by a choice of the person. */
 export const sharesQuietly = (saved: boolean | null, createdByFigmify: boolean): boolean => saved ?? createdByFigmify;
 

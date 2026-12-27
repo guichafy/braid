@@ -2410,10 +2410,67 @@ test("a page opened by the person is shared again the next time", async ({ page 
   expect((await opened(page)).map(({ share }) => share)).toEqual([true, true]);
 });
 
+const rememberSharing = (page, project) => page.evaluate((path) => {
+  localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project: path, value: true }]));
+}, project);
+
+// Another repository may be at the same path, so the approval and the sharing begin again.
+for (const place of ["Designer", "Desenvolvedor"]) {
+  test(`confirming the commands again in ${place} opens the page apart until the person shares it`, async ({ page }) => {
+    await rememberSharing(page, shop);
+    await open(page, external({ install: install({ created: false }) }));
+    if (place === "Desenvolvedor") {
+      await openDeveloper(page);
+      await expect(browser(page).getByText("Os comandos deste projeto ainda não foram aprovados.")).toBeVisible();
+    }
+    await run(page).click();
+    await button(page.getByRole("dialog"), "Confiar e rodar").click();
+    await expectAppOpen(page);
+    expect((await opened(page)).map(({ share }) => share)).toEqual([false]);
+    await expect(browser(page).getByText("Isolado", { exact: true })).toBeVisible();
+
+    // The next opening asks nothing, and still has no choice to repeat.
+    await openProject(page, blog);
+    await openProject(page, shop);
+    await expectAppOpen(page);
+    expect((await opened(page)).map(({ share }) => share)).toEqual([false, false]);
+    await button(browser(page), "Compartilhar com o agente").click();
+    await openProject(page, blog);
+    await openProject(page, shop);
+    await expectAppOpen(page);
+    expect((await opened(page)).at(-1)).toMatchObject({ share: true });
+  });
+}
+
+test("confirming the commands in the bar of the server also ends the remembered sharing", async ({ page }) => {
+  await rememberSharing(page, shop);
+  await open(page, external({ install: install({ created: false }) }));
+  await openDeveloper(page);
+  const box = browser(page).getByRole("checkbox", { name: /Compartilhar/ });
+  await expect(box).toBeChecked();
+  await button(server(page), "Iniciar Vite").click();
+  await button(page.getByRole("dialog"), "Cancelar").click();
+  await expect(box).toBeChecked();
+  await button(server(page), "Iniciar Vite").click();
+  await button(page.getByRole("dialog"), "Confiar e iniciar").click();
+  await expect(run(page, "Ver app")).toBeVisible();
+  await expect(box).not.toBeChecked();
+  await run(page, "Ver app").click();
+  await expectAppOpen(page);
+  expect((await opened(page)).map(({ share }) => share)).toEqual([false]);
+});
+
+test("approving only an install keeps the remembered sharing", async ({ page }) => {
+  await rememberSharing(page, shop);
+  await open(page, plan(shop, { install: missing({ trusted: false, created: false }) }));
+  await run(page).click();
+  await button(page.getByRole("dialog"), "Instalar e rodar").click();
+  await expectAppOpen(page);
+  expect((await opened(page)).map(({ share }) => share)).toEqual([true]);
+});
+
 test("a quiet opening keeps the connected session, whatever was chosen before", async ({ page }) => {
-  await page.evaluate((project) => {
-    localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project, value: true }]));
-  }, shop);
+  await rememberSharing(page, shop);
   await open(page, plan(shop));
   const start = await delay(page, "start_dev_server");
   await openDeveloper(page);

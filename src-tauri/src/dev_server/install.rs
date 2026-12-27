@@ -631,8 +631,15 @@ mod tests {
 
         let moved = project.parent.path().join("Movido");
         fs::rename(&project.root, &moved).unwrap();
-        let moved = project.target_at(&moved);
-        assert!(!moved.trusted && !moved.install.trusted && !moved.install.created);
+        let found = project.target_at(&moved);
+        assert!(!found.trusted && !found.install.trusted && !found.install.created);
+
+        // The same folder needs no question when it comes back, and a copy in its place does.
+        fs::rename(&moved, &project.root).unwrap();
+        assert!(!needs_approval(&project.target(), false));
+        fs::rename(&project.root, &moved).unwrap();
+        fs::rename(&copy, &project.root).unwrap();
+        assert!(!project.target().trusted && needs_approval(&project.target(), false));
     }
 
     #[test]

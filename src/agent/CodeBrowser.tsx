@@ -120,6 +120,11 @@ export function CodeBrowser({
   const [widths, setWidths] = useState([390, 768, 1440]);
   const [viewport, setViewport] = useState("frame");
   const [share, setShare] = useState(() => savedSharing(repoPath) ?? true);
+  const [approvals, setApprovals] = useState(devServer.approvals);
+  if (approvals !== devServer.approvals) {
+    setApprovals(devServer.approvals);
+    setShare(savedSharing(repoPath) ?? true);
+  }
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [frameFailure, setFrameFailure] = useState<{ count: number; message: string } | null>(null);

@@ -650,6 +650,37 @@ async fn a_start_of_the_previous_project_runs_and_approves_nothing() {
     assert_eq!(now.repo_path, other.path().canonicalize().unwrap().to_str().map(str::to_owned));
 }
 
+/// The automatic start sends no confirmation, and only a confirmation approves the new folder.
+#[tokio::test]
+async fn another_folder_at_an_approved_path_waits_for_a_confirmation() {
+    let project = Project::new();
+    project.installed();
+    project.approve_install();
+    project.approve_server();
+    assert!(project.target("root:dev").trusted);
+    let aside = project.root.with_file_name("antiga");
+    fs::rename(&project.root, &aside).unwrap();
+    fs::create_dir(&project.root).unwrap();
+    for item in fs::read_dir(&aside).unwrap() {
+        let item = item.unwrap();
+        fs::rename(item.path(), project.root.join(item.file_name())).unwrap();
+    }
+
+    let start = || {
+        let (root, emit) = (project.root.clone(), project.emit.clone());
+        let revision = Some(project.target("root:dev").revision);
+        project.manager.start_target_locked(root, "root:dev".into(), revision, false, None, false, 0, emit)
+    };
+    assert!(message(start().await).contains("Confirme o comando do projeto"));
+    assert!(message(project.send(project.request("root:dev", false)).await).contains("Confirme a execução"));
+    project.assert_over().await;
+    assert!(project.calls().is_empty());
+    assert!(!project.target("root:dev").trusted);
+    project.run(true).await;
+    assert!(project.target("root:dev").trusted);
+    project.stop().await;
+}
+
 /// The workspace changes while the guard is held. Without it, a refresh in between would put the
 /// previous folder back, and the next start would be about it.
 #[tokio::test]
