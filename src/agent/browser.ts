@@ -1,4 +1,4 @@
-import { readProjectValue, saveProjectValue } from "../lib/projectMemory.ts";
+import { forgetProjectValue, readProjectValue, saveProjectValue } from "../lib/projectMemory.ts";
 import type { AppRoute } from "../types";
 
 export interface BrowserDiagnostic {
@@ -304,6 +304,7 @@ export function savedSharing(repoPath: string | null): boolean | null {
 }
 
 export const rememberSharing = (repoPath: string, shared: boolean) => saveProjectValue(sharingKey, repoPath, shared);
+export const forgetSharing = (repoPath: string) => forgetProjectValue(sharingKey, repoPath);
 
 /** The page of a repository that came from elsewhere is only shared by a choice of the person. */
 export const sharesQuietly = (saved: boolean | null, createdByFigmify: boolean): boolean => saved ?? createdByFigmify;

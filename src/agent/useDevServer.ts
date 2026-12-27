@@ -538,9 +538,10 @@ export function useDevServer(
   }, [pending, snapshot.candidates, visit, hasLeft, act, answered, saveScript, show, refresh, notify, savePreference, setReconnect]);
 
   useEffect(() => {
-    if (!reconnectId || pending || !codeVisible || confirmTarget || document.hidden
-      || document.querySelector("dialog[open]") || attempted.current === snapshot) return;
+    if (!reconnectId || pending || !codeVisible || confirmTarget || attempted.current === snapshot) return;
     attempted.current = snapshot;
+    // Neither of these runs this again when it ends. The next reading does.
+    if (document.hidden || document.querySelector("dialog[open]")) return;
     void resolveConflict(reconnectId, "connect", true);
   }, [snapshot, reconnectId, pending, codeVisible, confirmTarget, resolveConflict]);
 

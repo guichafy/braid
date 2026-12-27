@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  installSummary, lastScript, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
+  forgetScript, installSummary, lastScript, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
   quietStep, quietTarget, rememberScript, runCommands, runPhase, scriptCommands, visibleCommand, willInstall,
 } from "../src/agent/runProject.ts";
-import { rememberSharing, savedSharing, sharesQuietly } from "../src/agent/browser.ts";
+import { forgetSharing, rememberSharing, savedSharing, sharesQuietly } from "../src/agent/browser.ts";
 
 const target = (state = "ready", { trusted = true, installTrusted = true, packages = [] } = {}) => ({
   id: "root:dev", trusted,
@@ -241,7 +241,7 @@ test("a quiet start decides one step for each situation", () => {
     ["another Vite", { status: "available" }, skip("Há um servidor Vite em execução. Escolha qual usar.")],
     ["server with an error", { status: "error", error: "A porta 5173 está em uso." }, skip("A porta 5173 está em uso.")],
     ["folder without an app", { plan: null, target: null }, skip("")],
-    ["files that cannot be understood", { plan: null, target: null, error: "O package.json não é válido." }, skip("O package.json não é válido.")],
+    ["files that cannot be understood, which the server itself explains", { plan: null, target: null, error: "O package.json não é válido." }, skip("")],
     ["no script to run", { plan: { targets: [] }, target: null }, skip("")],
     ["several approved scripts", { target: null }, skip("Escolha o script que roda este projeto.")],
     ["script not approved", { target: target("ready", { trusted: false }) }, skip("Os comandos deste projeto ainda não foram aprovados.")],
@@ -303,6 +303,12 @@ test("remembers the last script and the sharing of each project", (t) => {
   assert.equal(savedSharing("/loja"), false);
   assert.equal(savedSharing("/blog"), null);
   assert.deepEqual([...data.keys()], ["figmify.project-scripts", "figmify.browser-sharing"]);
+  rememberScript("/blog", "root:dev");
+  rememberSharing("/blog", true);
+  forgetScript("/loja");
+  forgetSharing("/loja");
+  assert.deepEqual([lastScript("/loja"), savedSharing("/loja")], [null, null]);
+  assert.deepEqual([lastScript("/blog"), savedSharing("/blog")], ["root:dev", true]);
   data.set("figmify.project-scripts", '[{"project":"/loja","value":true}]');
   data.set("figmify.browser-sharing", '[{"project":"/loja","value":"sim"}]');
   assert.equal(lastScript("/loja"), null);
