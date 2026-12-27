@@ -265,6 +265,7 @@ export function useRunProject(
     // From here on it is the person who runs the project, also when this is refused.
     automatic.current = null;
     setQuiet((start) => ({ ...start, stage: "over", taken: true }));
+    dropQuietPage();
     setUsed(true);
     setOnlyInstalled(false);
     setRefusal(null);
