@@ -114,16 +114,6 @@ impl ThemeStep {
         Self { owner, changes, earlier, style, applied: true }
     }
 
-    /// The colors of the preset are nobody's choice, so they keep following the document.
-    fn from_preset(&self, token: &str) -> bool {
-        SHADCN_SEMANTIC_DEFAULTS.iter().filter(|(key, ..)| *key == token).any(|(_, light, dark)| {
-            self.changes.iter().filter(|change| change.token == token).all(|change| {
-                let preset = if change.mode == "Light" { light } else { dark };
-                change.before.as_ref().is_some_and(|v| v.eq_ignore_ascii_case(preset))
-            })
-        })
-    }
-
     /// Follow the undo or the redo of the document. A value that changed after the theme stays.
     fn turn(&mut self, pending: &mut PendingProfile, tokens: &mut Vec<DesignToken>, coded: &String) {
         self.applied = !self.applied;
@@ -134,16 +124,19 @@ impl ThemeStep {
             .map(|c| if redo { (c, c.before.as_ref(), Some(&c.after)) } else { (c, Some(&c.after), c.before.as_ref()) })
             .filter(|(change, from, _)| reference_value(tokens, change) == *from)
             .collect();
-        // A reference can only leave after its modes.
-        changes.sort_by_key(|(change, ..)| change.mode == "Atual");
+        // A reference comes back before its modes and leaves after them.
+        changes.sort_by_key(|(change, ..)| (change.mode == "Atual") != redo);
         for (change, from, to) in changes {
+            // The reference may have left the profile after the undo, and a mode alone cannot bring it back.
+            if change.mode != "Atual" && !tokens.iter().any(|t| t.css_var == change.token) {
+                continue;
+            }
             set_reference(tokens, change, to);
             let earlier = self.earlier.iter().find(|e| e.token == change.token && e.mode == change.mode);
             let mut edit = match earlier {
                 _ if redo => change.clone(),
                 Some(earlier) => earlier.clone(),
-                None if self.from_preset(&change.token) => change.clone(),
-                // Without a variable, what the document has now does not replace the choice.
+                // Without a variable, what the document has now does not replace what the profile had.
                 None => studio::ThemeChange {
                     mode: change.mode.clone(),
                     token: change.token.clone(),

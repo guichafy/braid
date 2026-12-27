@@ -2139,6 +2139,84 @@ mod tests {
     }
 
     #[test]
+    fn undo_gives_back_the_colors_of_the_profile_and_not_the_ones_of_the_document() {
+        use ThemeScope::{Frame, Library};
+        // The colors that the profile comes with, and the ones of another base.
+        for (light, dark) in [("#18181B", "#FAFAFA"), ("#171717", "#FAFAFA")] {
+            for place in ["library", "own collections"] {
+                let start = || {
+                    let (parent, mut ws, id, _) = designer_after_choices(place, true);
+                    let doc = ws.documents.iter_mut().find(|d| d.id == id).unwrap();
+                    let own = doc.variables.iter_mut().find(|v| v.name == "color/primary").unwrap();
+                    own.mode_values.values_mut().for_each(|value| *value = json!("#FF0000"));
+                    let mut next = ws.design_systems.clone();
+                    let mut tokens = next.active_mut().reference_tokens.iter_mut();
+                    let token = tokens.find(|t| t.css_var == "--primary").unwrap();
+                    token.mode_values = [("Light", light), ("Dark", dark)].map(|(k, v)| (k.into(), v.into())).into();
+                    crate::commit_design_systems(&mut ws, next).unwrap();
+                    (parent, ws, id)
+                };
+                // What a sync that says nothing about the color writes, in the code and in the profile.
+                let synced = |ws: &mut WorkspaceState, view, ring: &str| {
+                    apply_in(ws, view, json!({"css": format!(":root {{ --ring: {ring}; }}")}), true);
+                    let css = theme_css(ws);
+                    let primary: Vec<_> = css.lines().map(str::trim).filter(|l| l.starts_with("--primary:")).collect();
+                    (primary.join(" "), saved_reference(ws, "--primary"))
+                };
+                for views in [[Library, Frame], [Frame, Library]] {
+                    let both = |ws: &mut WorkspaceState| {
+                        [synced(ws, views[0], "#AABBCC"), synced(ws, views[1], "#CCBBAA")]
+                    };
+                    let (_parent, mut control, _) = start();
+                    let kept = references(&control);
+                    let expected = both(&mut control);
+                    if place == "own collections" {
+                        let at = views.iter().position(|view| *view == Library).unwrap();
+                        assert_eq!(expected[at].0, format!("--primary: {light}; --primary: {dark};"));
+                    }
+                    for sync in [true, false] {
+                        let case = format!("{light} · {place} · {views:?} · sync {sync}");
+                        let (_parent, mut ws, id) = start();
+                        let theme = json!({"css": ":root { --primary: #123456; } .dark { --primary: #654321; }"});
+                        apply_in(&mut ws, Frame, theme, sync);
+                        let themed = references(&ws);
+                        for _ in 0..2 {
+                            undo(&mut ws, &id);
+                            assert_eq!(references(&ws), kept, "{case}");
+                            assert_eq!(open_in(&ws, Frame)["lightTokens"]["--primary"], "#FF0000", "{case}");
+                            redo(&mut ws, &id);
+                            assert_eq!(references(&ws), themed, "{case}");
+                        }
+                        undo(&mut ws, &id);
+                        assert_eq!(both(&mut ws), expected, "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn redo_never_creates_a_reference_without_its_value() {
+        use ThemeScope::Frame;
+        let (_parent, mut ws) = project_without_a_library(true);
+        let id = ws.documents[0].id.clone();
+        apply_in(&mut ws, Frame, json!({"radius": "0.75rem", "radiusSource": "custom", "font": "Arial"}), false);
+        let find = |ws: &WorkspaceState, name: &str| {
+            ws.active_ds().reference_tokens.iter().find(|t| t.css_var == name).cloned()
+        };
+        let font = find(&ws, "--font-sans").unwrap();
+        undo(&mut ws, &id);
+        // The radius came with the profile and the font did not. Now the profile has neither.
+        assert!(find(&ws, "--radius").unwrap().mode_values.is_empty());
+        assert!(find(&ws, "--font-sans").is_none());
+        ws.design_systems.active_mut().reference_tokens.retain(|t| t.css_var != "--radius");
+        redo(&mut ws, &id);
+        assert_eq!(json!(find(&ws, "--font-sans")), json!(font));
+        assert_eq!(json!(find(&ws, "--radius")), json!(null));
+        assert!(ws.active_ds().reference_tokens.iter().all(|t| !t.value.is_empty()));
+    }
+
+    #[test]
     fn undo_gives_back_the_style_that_waits_for_the_code() {
         use ThemeScope::{Frame, Library};
         let (_parent, mut ws) = project_without_a_library(true);
