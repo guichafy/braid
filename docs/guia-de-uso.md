@@ -39,7 +39,9 @@ Para que um arquivo ou uma colagem pequena não esgote a memória, o Figmify rec
 
 Em um repositório sem nenhum `.fig`, o Canvas oferece **Criar base do Design System** nos perfis incluídos shadcn/ui, em Radix UI ou Base UI. Antes do clique, nada é gravado. Ao clicar, o Figmify salva `Biblioteca.ds.fig` na raiz do projeto, com as cores e o raio do seu CSS, e abre a biblioteca no Canvas. O código não muda.
 
-As cores e `--radius` vêm de `:root` e `.dark` no CSS indicado em `components.json` e nos arquivos `.css` do projeto que ele importa diretamente. O aviso no final diz de onde veio o tema:
+As cores e `--radius` vêm de `:root` e `.dark` no CSS indicado em `components.json` e nos arquivos `.css` do projeto que ele importa diretamente. Como na página, uma regra fora de `@layer` vence uma de `@layer base`. A base ainda pode diferir da página, sem que o aviso diga, quando a cor vem de `@media`, `@theme`, outra camada, outros seletores (como `html` ou `.tema-azul`) ou de um arquivo importado por outro import.
+
+O aviso no final diz de onde veio o tema:
 
 - **Tema do projeto:** as variáveis com valores que o Figmify não entende, como `color-mix()` e `calc()`, ficam no padrão e aparecem no aviso.
 - **Tema padrão do shadcn/ui:** o Figmify não conseguiu ler as cores, e a base difere do projeto. Ajuste em **Tema shadcn**.

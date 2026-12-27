@@ -35,6 +35,7 @@ import { InspectorPanel } from "./editor/InspectorPanel";
 import { FileImagesNotice, PastedImagesNotice } from "./editor/MissingImagesNotice";
 import { LayerTree, type CanvasSidebarTab } from "./editor/LayerTree";
 import { clipboardError, clipboardSource, figmaSelection, hasMissingImages, missingImageCount, unlinkedImageCount } from "./lib/figmaClipboard";
+import { noticeDuration } from "./lib/notice";
 import { hideImageNotice, isImageNoticeHidden, unsavedDocuments } from "./lib/projects";
 import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/prototype";
 import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
@@ -189,11 +190,12 @@ export default function App() {
   const [readingSource, setReadingSource] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const toastTimer = useRef<number>(undefined);
   const notify = useCallback((msg: string) => {
+    // The same text can come again, so the time of the previous notice must not end this one.
+    clearTimeout(toastTimer.current);
     setToast(msg);
-    setTimeout(() => {
-      setToast((curr) => (curr === msg ? null : curr));
-    }, 3500);
+    toastTimer.current = window.setTimeout(() => setToast(null), noticeDuration(msg));
   }, []);
 
   const catalogKey = JSON.stringify([workspace?.targetRepoPath, workspace?.activeDesignSystemId]);
