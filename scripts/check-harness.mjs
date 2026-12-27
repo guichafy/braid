@@ -9,6 +9,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { mcpToolCounts } from "./mcp-catalog.mjs";
 
 const ROOT = process.cwd();
 const MAX_AGENTS_BYTES = 12_000;
@@ -333,24 +334,11 @@ if (unmocked.length > 0) {
 // 4. Check MCP tool count parity between src-tauri/src/mcp_server/mod.rs and docs
 const mcpModPath = path.join(ROOT, "src-tauri", "src", "mcp_server", "mod.rs");
 const mcpMod = fs.readFileSync(mcpModPath, "utf8");
-const schemasFnMatch = mcpMod.match(
-  /fn schemas_for\([\s\S]*?let mut tools = json!\(\[([\s\S]*?)\]\);\s*if access == Access::ReadOnly[\s\S]*?let mut writes = json!\(\[([\s\S]*?)\]\);/
-);
 let mcpSummary = "";
-if (schemasFnMatch) {
-  const countToolsInBlock = (block) => {
-    const inlineNames = [...block.matchAll(/"name":\s*"([a-z0-9_]+)"/g)].length;
-    const schemaCalls = [...block.matchAll(/\b[a-z_]+::schema\(\)/g)].length;
-    return inlineNames + schemaCalls;
-  };
-  const readCount = countToolsInBlock(schemasFnMatch[1]);
-  const writeCount = countToolsInBlock(schemasFnMatch[2]);
-  const canvasRemoved = mcpMod.includes('tool["name"] != "save_fig_document"') ? 1 : 0;
-  const codeCompare = mcpMod.includes("name\": COMPARE_PREVIEW") ? 1 : 0;
-  const canvasCount = readCount + writeCount - canvasRemoved;
-  const codeOnly = fs.readFileSync(path.join(path.dirname(mcpModPath), "code_context.rs"), "utf8");
-  const codeCount = readCount + codeCompare + countToolsInBlock(codeOnly.split("#[cfg(test)]")[0]);
-  mcpSummary = `, ${canvasCount}/${codeCount} ferramentas MCP`;
+try {
+  const context = fs.readFileSync(path.join(path.dirname(mcpModPath), "code_context.rs"), "utf8");
+  const { canvasCount, codeCount } = mcpToolCounts(mcpMod, context);
+  mcpSummary = `, ${canvasCount} ferramentas MCP em Canvas e ${codeCount} em Code`;
 
   const mcpDocs = [
     path.join(ROOT, "src-tauri", "src", "mcp_server", "AGENTS.md"),
@@ -370,6 +358,8 @@ if (schemasFnMatch) {
       }
     }
   }
+} catch (error) {
+  errors.push(`Falha ao contar ferramentas MCP em ${error.message}`);
 }
 
 // 5. Validate optional .agents/hooks.json
