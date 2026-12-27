@@ -107,8 +107,23 @@ const items = [
 ];
 const missingExample = (path) => `Sem resposta de exemplo para GET ${path}`;
 
+// Since Chrome 159 the scroll methods return a Promise, which React takes for a cleanup when an effect
+// returns it. The Chromium of Playwright may be older than the Chrome that opens the apps.
+function scrollLikeChrome() {
+  for (const target of [window, Element.prototype]) {
+    for (const name of ["scroll", "scrollTo", "scrollBy", "scrollIntoView"]) {
+      const native = target[name];
+      if (!native) continue; // Only elements have scrollIntoView.
+      target[name] = function (...args) {
+        return native.apply(this, args) ?? Promise.resolve({ interrupted: false });
+      };
+    }
+  }
+}
+
 async function openApp(url) {
   const page = await browser.newPage();
+  await page.addInitScript(scrollLikeChrome);
   page.errors = [];
   page.apiRequests = [];
   page.on("console", (message) => message.type() === "error" && page.errors.push(message.text()));

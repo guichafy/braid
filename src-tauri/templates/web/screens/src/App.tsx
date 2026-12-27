@@ -19,7 +19,10 @@ function onAddressChange(update: () => void) {
 
 export default function App() {
   const current = useSyncExternalStore(onAddressChange, readAddress);
-  useEffect(() => window.scrollTo(0, 0), [current]);
+  // Browsers may return a Promise from `scrollTo`, and React would call it as the cleanup.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [current]);
   const route = routes.find(({ path }) => path === current);
   return route ? <route.Page /> : <PageList />;
 }
