@@ -1261,6 +1261,38 @@ test("restarts and stops from the menu without opening the app again", async ({ 
   expect(await opened(page)).toHaveLength(1);
 });
 
+test("a restart drops the page that the quiet start had not opened yet", async ({ page }) => {
+  await open(page, plan(shop));
+  const start = await delay(page, "start_dev_server");
+  await openDeveloper(page);
+  await start.held();
+  // An address of the person is on its way, so the page of the app waits.
+  await page.evaluate(() => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    window.asked = [];
+    tauri.invoke = async (command, args) => {
+      if (command !== "open_code_browser") return invoke(command, args);
+      window.asked.push(args.url);
+      if (window.asked.length > 1) return invoke(command, args);
+      return new Promise((_, reject) => { window.refuse = () => reject("O endereço não respondeu."); });
+    };
+  });
+  await address(page).fill("http://localhost:3000/painel");
+  await address(page).press("Enter");
+  await expect.poll(() => read(page, "asked")).toHaveLength(1);
+  await start.release();
+  await expect(run(page, "Ver app")).toBeVisible();
+  await button(bar(page), "Mais opções do projeto").click();
+  await button(menu(page), "Reiniciar").click();
+  await expect.poll(async () => (await runs(page)).length).toBe(1);
+  await expect(run(page, "Ver app")).toBeVisible();
+  await page.evaluate(() => window.refuse());
+  await twoFrames(page);
+  expect(await read(page, "asked")).toEqual(["http://localhost:3000/painel"]);
+  await expect(page.getByText("O endereço não respondeu.")).toBeVisible();
+});
+
 test("stopping in Code while a restart is still checking leaves the server stopped", async ({ page }) => {
   await open(page, plan(shop));
   await openDeveloperStopped(page);

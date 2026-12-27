@@ -16,6 +16,8 @@ src-tauri/WixTools/
 # Figmify runtime & local test outputs
 .figmify/
 .figmify-tmp/
+# Left behind by an interrupted run of the browser tests
+.figmify-react-test-*/
 src-tauri/.figmify/
 src-tauri/figmify.connect.json
 src-tauri/generated/

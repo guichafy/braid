@@ -1288,6 +1288,9 @@ test("a screen at the address of the home page takes its place, with its name an
   await page.evaluate((url) => window.followLink(`${url}#precos`), appUrl);
   await expect(picker(page)).toHaveAccessibleName("Tela do app: Página inicial");
   await expect(editorButton(appPage(page))).toHaveCount(0);
+  await picker(page).click();
+  await expect(screenItem(page, "Catálogo")).toBeVisible();
+  await expect(screens(page).locator("[aria-current]")).toHaveCount(0);
 });
 
 test("the button of the screen takes no line of its own in the bar", async ({ page }) => {

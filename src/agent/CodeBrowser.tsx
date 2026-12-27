@@ -220,6 +220,9 @@ export function CodeBrowser({
   const screen = routes && appUrl && pageUrl ? screenName(pageUrl, routes, appUrl) : null;
   const picking = screen !== null && !typing && !focused && !edited;
   const openRoute = picking ? currentRoute(pageUrl!, routes!, appUrl!) : null;
+  // The menu has a home page even when the app has no route for it. With one, only an anchor gets
+  // here, and the address does not tell which screen has it.
+  const atHome = screen === "Página inicial" && !routes!.some(({ path }) => path === "/");
   // Without a repository there is no project to have the file.
   const selectedSource = repoPath && selectedElement?.sourceLocation ? parseSourceLocation(selectedElement.sourceLocation) : null;
 
@@ -806,7 +809,7 @@ export function CodeBrowser({
           <ScreenPicker
             routes={routes!}
             label={screen}
-            current={openRoute?.path ?? (screen === "Página inicial" ? "/" : null)}
+            current={openRoute?.path ?? (atHome ? "/" : null)}
             active={active}
             disabled={pending || openBlocked}
             buttonRef={picker}

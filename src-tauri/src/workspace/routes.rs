@@ -161,7 +161,8 @@ fn unescape(sequence: &str) -> Option<char> {
     })
 }
 
-/// The file of an imported page, when the project has one that can open. In the order of Vite.
+/// The file of an imported page, when the project has one that can open: the path as it is, then
+/// with `.tsx`, then the `index.tsx` of a folder. No other extension is tried.
 fn page_file(repo: &Path, page: &str) -> Option<String> {
     let files = [page.to_owned(), format!("{page}.tsx"), format!("{page}/index.tsx")];
     files.into_iter().find(|file| project_file(repo, file).is_ok())
