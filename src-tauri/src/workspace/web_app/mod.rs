@@ -12,6 +12,7 @@ mod theme;
 #[cfg(test)]
 mod tests;
 
+use super::project::has_library;
 use crate::design_systems::DesignSystemProfile;
 use crate::error::AppResult;
 use include_dir::{include_dir, Dir};
@@ -65,6 +66,20 @@ pub(crate) fn render(name: &str, ds: &DesignSystemProfile) -> AppResult<Vec<WebF
 
 /// The app with a page for each screen, or with its usual home page when there is none.
 pub(crate) fn render_with(name: &str, ds: &DesignSystemProfile, pages: &[Page]) -> AppResult<Vec<WebFile>> {
+    compose(name, ds, |files| {
+        if !pages.is_empty() {
+            pages::add_pages(files, pages);
+        }
+    })
+}
+
+/// The app of a project that starts from code: an empty list of pages, waiting for the agent.
+pub(crate) fn render_code(name: &str, ds: &DesignSystemProfile) -> AppResult<Vec<WebFile>> {
+    compose(name, ds, |files| pages::add_code_home(files, has_library(ds)))
+}
+
+/// `home` changes the home page of the template.
+fn compose(name: &str, ds: &DesignSystemProfile, home: impl FnOnce(&mut Files)) -> AppResult<Vec<WebFile>> {
     let mut files = Files::new();
     add_layer(&mut files, "common");
     let stack = stack_for(ds);
@@ -80,9 +95,7 @@ pub(crate) fn render_with(name: &str, ds: &DesignSystemProfile, pages: &[Page]) 
         guide.extend(SHADCN_GUIDE.as_bytes());
         guide.extend(primitives(ds).1.as_bytes());
     }
-    if !pages.is_empty() {
-        pages::add_pages(&mut files, pages);
-    }
+    home(&mut files);
 
     let theme = scheme::theme(ds, stack);
     if theme.light && stack == Stack::Shadcn {
