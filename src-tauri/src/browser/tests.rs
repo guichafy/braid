@@ -1373,14 +1373,14 @@ export const Marked = ({ children: [mark, { props: { children } }] }) =>
   cloneElement(children, { ref: null }, mark, children.props.children);
 export const Titled = ({ children }) => cloneElement(children, { title: "Dica" });
 export const Renamed = ({ id, children }) => cloneElement(children, { id, ref: null });
-export const Unwrapped = ({ children, ...props }) => createElement("p", props, children.props.children);
+export const Unwrapped = ({ children, ...props }) => createElement("p", { ...props, ref: null }, children.props.children);
 export const Framed = ({ title, children, id }) =>
-  createElement("div", { className: "panel flex", children: [title, children], id });
-export const Labelled = ({ children, id }) => createElement("p", { className: "label flex", children, id });
+  createElement("div", { className: "panel flex", children: [title, children], id, ref: null });
+export const Labelled = ({ children, id }) => createElement("p", { className: "label flex", children, id, ref: null });
 export const Text = (props) => createElement("p", props);
 export const As = ({ as, ...props }) => createElement(as, props);
 export const Ignoring = ({ own, children, ...props }) =>
-  own ? createElement("p", props, "Da biblioteca") : cloneElement(children, { ref: null });
+  own ? createElement("p", { ...props, children: "Da biblioteca", ref: null }) : cloneElement(children, { ref: null });
 // As a tab of Radix, inside more components than the list of names has.
 export const Deep = ["One", "Two", "Three", "Four", "Five", "Six", "Seven"]
   .reduce((Inner, displayName) => Object.assign((props) => createElement(Inner, props), { displayName }), "p");
@@ -1394,7 +1394,7 @@ import {
 } from "some-library";
 import { Field } from "./Field";
 import { Group } from "./Group";
-import { AppLink, Button, Frame, Noted, Own, Twin } from "./ui";
+import { AppLink, Button, Frame, Loaded, LoadedText, LoadedWithRef, Noted, Own, Twin } from "./ui";
 
 // It refuses to be read, as the window of another origin.
 const closed = Proxy.revocable({}, {});
@@ -1488,6 +1488,15 @@ export default function Home() {
         <div className="flex">{false}</div>
       </Frame>
       <Labelled id="labelled" icon={<p className="flex" />}>Com ícone</Labelled>
+      <Loaded id="loaded" ready={ready} fallback={<div />}>Pronto</Loaded>
+      <Loaded id="loaded-class" ready={ready} fallback={<div className="flex" />}>Pronto</Loaded>
+      <Loaded id="loaded-role" ready={ready} fallback={<div className="flex" role="status" />}>Pronto</Loaded>
+      <LoadedWithRef id="loaded-ref" ready={ready} fallback={<div className="flex" role="status" />}>
+        Pronto
+      </LoadedWithRef>
+      <section id="loaded-text-box">
+        <LoadedText ready={ready} fallback={<p>Pronto</p>} />
+      </section>
       <Noted />
       <Deep id="deep">Fundo</Deep>
       <Panel id="panel">Painel</Panel>
@@ -1499,6 +1508,7 @@ export default function Home() {
   );
 }
 "#;
+    // An element with a `ref` can't be told from a clone by its owner.
     let ui = r#"import { cloneElement } from "react";
 import { Slot } from "some-library";
 import { note } from "./Field";
@@ -1515,19 +1525,31 @@ export function AppLink(props) {
 }
 
 export function Own({ ready, id, children }) {
-  return ready ? <p id={id}>Próprio</p> : cloneElement(children, { ref: null });
+  return ready ? <p id={id} children="Próprio" ref={null} /> : cloneElement(children, { ref: null });
 }
 
 export function Twin({ id }) {
   return (
-    <p className="twin" title="Igual" id={id} style={{ height: 20 }} />
+    <p className="twin" title="Igual" id={id} style={{ height: 20 }} ref={null} />
   );
 }
 
 export function Frame({ children, id }) {
   return (
-    <div className="frame flex" children={children} id={id} />
+    <div className="frame flex" children={children} id={id} ref={null} />
   );
+}
+
+export function Loaded({ ready, id, fallback, children }) {
+  return ready ? <div className="flex gap-2" role="status" id={id}>{children}</div> : fallback;
+}
+
+export function LoadedWithRef({ ready, id, fallback, children }) {
+  return ready ? <div className="flex gap-2" role="status" ref={null} id={id}>{children}</div> : fallback;
+}
+
+export function LoadedText({ ready, fallback }) {
+  return ready ? <p>Pronto</p> : fallback;
 }
 
 export function Noted() {
@@ -1565,7 +1587,9 @@ export function Noted() {
     page.value("window.nodes = document.querySelectorAll('main [id]'); nodes[0].click()").await;
     page.wait_for("document.getElementById('other-after')").await;
     // React kept every node, or this would say nothing about the elements that take a place.
-    assert_eq!(page.value("nodes.length === 25 && [...nodes].every((node) => node.isConnected)").await, true);
+    assert_eq!(page.value("nodes.length === 26 && [...nodes].every((node) => node.isConnected)").await, true);
+    // This one has only a text, as the placeholder that it replaced.
+    page.value("document.querySelector('#loaded-text-box > p').id = 'loaded-text'").await;
     let mut expected: Vec<_> = ["same", "other-after", "nested", "nested-after", "rendered-after", "without-ref", "slottable", "unwrapped", "as", "framed", "deep", "panel"]
         .map(|id| (id, place(id))).into();
     expected.extend([
@@ -1577,6 +1601,12 @@ export function Noted() {
         // Each one has the child of `Home` in its props, but shows another of the same type.
         ("own", None),
         ("ignoring", None),
+        // Each one took the place of an empty or equal placeholder of `Home`, which is still in the props.
+        ("loaded", None),
+        ("loaded-class", None),
+        ("loaded-role", None),
+        ("loaded-ref", None),
+        ("loaded-text", None),
         ("twin", None),
         ("no-twin", file("ui")),
         ("frame", file("ui")),
@@ -1618,6 +1648,9 @@ export const ByContext = ({ ready, id }) => {
 import { ByClone, ByContext, ByElement, ByFunction, ByRenamed, Shown } from "some-library";
 import { Item } from "./a/Item";
 
+// No component created it.
+const outside = <p title="Igual" id="from-context">Do app</p>;
+
 export default function Home() {
   const [ready, setReady] = useState(false);
   return (
@@ -1632,8 +1665,8 @@ export default function Home() {
         <p id="from-clone">Do app</p>
       } />
       <ByRenamed id="renamed-own" ready={ready} shown={<p id="original">Do app</p>} />
-      <Shown.Provider value={<p id="from-context">Do app</p>}>
-        <ByContext id="context-own" ready={ready} />
+      <Shown.Provider value={outside}>
+        <ByContext id="context-own" ready={ready} shown={<p title="Igual" />}>Do app</ByContext>
       </Shown.Provider>
       <Item ready={ready} />
     </main>
