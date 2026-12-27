@@ -274,178 +274,95 @@
 .agent-turn {
   padding: 20px 0 8px;
 }
-.agent-turn h3,
+.agent-turn > h3,
 .agent-tool,
 .agent-question small {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.agent-turn h3 {
+.agent-turn > h3 {
   font-weight: 600;
   margin: 18px 0 8px;
   color: var(--color-accent);
 }
-.agent-turn p {
+.agent-turn :where(p):where(:not(.typeset *, .agent-proposal-card *, .agent-turn-comparison *)) {
   white-space: pre-wrap;
   margin: 10px 0;
 }
-.agent-md {
-  color: var(--color-body);
-  line-height: 1.6;
-}
-.agent-md > :first-child {
-  margin-top: 6px;
-}
-.agent-md > :last-child {
-  margin-bottom: 6px;
-}
-.agent-md p {
-  white-space: normal;
-  margin: 8px 0;
-}
-.agent-md-h1,
-.agent-md-h2,
-.agent-md-h3 {
-  color: var(--color-ink);
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-}
-.agent-md-h1 {
-  font-size: 15px;
-  margin: 14px 0 6px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--color-line);
-}
-.agent-md-h2 {
-  font-size: 14px;
-  margin: 12px 0 5px;
-}
-.agent-md-h3 {
-  font-size: 13px;
-  margin: 10px 0 4px;
-}
-.agent-md strong {
-  color: var(--color-ink);
-  font-weight: 600;
-}
-.agent-md em {
-  font-style: italic;
-}
-.agent-md del {
-  color: var(--color-muted);
-  text-decoration: line-through;
-}
-.agent-md ul,
-.agent-md ol {
-  margin: 8px 0;
-  padding-left: 20px;
-}
-.agent-md ul {
-  list-style-type: disc;
-}
-.agent-md ol {
-  list-style-type: decimal;
-}
-.agent-md ul ul,
-.agent-md ol ul {
-  list-style-type: circle;
-  margin: 4px 0;
-}
-.agent-md li {
-  margin: 3px 0;
-}
-.agent-md li > p {
-  margin: 4px 0;
-}
-.agent-md li:has(> .agent-md-task-check) {
-  list-style-type: none;
-  margin-left: -18px;
-}
-.agent-md-task-check {
-  margin-right: 6px;
-  vertical-align: middle;
-  accent-color: var(--color-accent);
-}
-.agent-md blockquote {
-  margin: 8px 0;
-  padding: 4px 12px;
-  border-left: 3px solid var(--color-accent);
-  background: var(--color-workspace);
-  border-radius: 0 6px 6px 0;
-  color: var(--color-muted);
-}
-.agent-md blockquote p {
-  margin: 4px 0;
-}
-.agent-md hr {
-  margin: 12px 0;
-  border: 0;
-  border-top: 1px solid var(--color-line);
-}
-.agent-md-inline-code {
-  padding: 1px 5px;
-  border: 1px solid var(--color-line);
-  border-radius: 5px;
-  background: var(--color-surface);
-  color: var(--color-ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-}
-.agent-md-link {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  color: var(--color-accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.agent-md-link:hover {
-  color: var(--color-action-hover);
-}
-.agent-md-link-icon {
-  display: inline;
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
-  vertical-align: middle;
-}
-.agent-md-img-fallback {
-  display: inline-block;
-  padding: 1px 6px;
-  border: 1px solid var(--color-line);
-  border-radius: 5px;
-  background: var(--color-surface);
-  font-size: 11px;
-  color: var(--color-muted);
-}
-.agent-md-table-wrap {
-  margin: 10px 0;
-  overflow-x: auto;
-  border: 1px solid var(--color-line);
-  border-radius: 8px;
-}
-.agent-md table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  text-align: left;
-}
-.agent-md th,
-.agent-md td {
-  padding: 6px 9px;
-  border-bottom: 1px solid var(--color-line);
-  vertical-align: top;
-}
-.agent-md th {
-  background: var(--color-surface);
-  color: var(--color-ink);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.agent-md tbody tr:last-child td {
-  border-bottom: none;
+@layer components {
+  .typeset-chat {
+    --typeset-size: 13px;
+    --typeset-leading: 1.6;
+    --typeset-flow: 0.75em;
+  }
+
+  .agent-md {
+    padding-block: 6px;
+  }
+
+  /* Chat turns start Markdown headings at `<h4>` under the `<h3>` speaker header. */
+  :where(.typeset-chat > * + .agent-md-h1) {
+    margin-block-start: calc(var(--typeset-flow) * 1.4);
+  }
+  :where(.typeset-chat > * + .agent-md-h2) {
+    margin-block-start: calc(var(--typeset-flow) * 1.3);
+  }
+  :where(.typeset-chat > * + :where(.agent-md-h3, .agent-md-h4)) {
+    margin-block-start: calc(var(--typeset-flow) * 1.15);
+  }
+  :where(.typeset-chat > :where(.agent-md-h1, .agent-md-h2, .agent-md-h3, .agent-md-h4) + *) {
+    margin-block-start: calc(var(--typeset-flow) * 0.55);
+  }
+
+  :where(.typeset-chat) :where(.agent-md-h1) {
+    font-size: 1.23em;
+    line-height: 1.3;
+    padding-block-end: 0.3em;
+    border-block-end: 1px solid var(--color-line);
+  }
+  :where(.typeset-chat) :where(.agent-md-h2) {
+    font-size: 1.12em;
+    line-height: 1.35;
+  }
+  :where(.typeset-chat) :where(.agent-md-h3) {
+    font-size: 1.04em;
+    line-height: 1.4;
+  }
+  :where(.typeset-chat) :where(.agent-md-h4) {
+    font-size: 1em;
+    line-height: 1.4;
+    color: var(--color-muted);
+  }
+  :where(.typeset-chat) :where(.agent-md-task-check) {
+    margin-inline-end: 0.45em;
+    vertical-align: middle;
+    accent-color: var(--color-accent);
+  }
+  :where(.typeset-chat) :where(.agent-md-link) {
+    display: inline;
+  }
+  :where(.typeset-chat) :where(.agent-md-link-icon) {
+    display: inline;
+    width: 0.85em;
+    height: 0.85em;
+    margin-inline-start: 0.25em;
+    vertical-align: -0.1em;
+  }
+  :where(.typeset-chat) :where(.agent-md-img-fallback) {
+    display: inline-block;
+    padding: 0.08em 0.45em;
+    border: 1px solid var(--color-line);
+    border-radius: 5px;
+    background: var(--color-surface);
+    font-size: 0.85em;
+    color: var(--color-muted);
+  }
+  :where(.typeset-chat) :where(.agent-md-table-wrap) {
+    overflow-x: auto;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+  }
 }
 .agent-root .agent-question {
   display: block;
@@ -465,7 +382,7 @@
 }
 .agent-tool,
 .agent-rule p,
-.agent-turn details {
+.agent-turn details:where(:not(.typeset *)) {
   font-size: 12px;
   margin: 6px 0;
   color: var(--color-body);
@@ -474,7 +391,6 @@
   cursor: pointer;
 }
 .agent-code-block {
-  margin: 10px 0;
   overflow: hidden;
   border: 1px solid var(--color-line);
   border-radius: 9px;

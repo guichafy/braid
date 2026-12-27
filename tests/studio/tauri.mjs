@@ -1845,9 +1845,10 @@ export function installTauri() {
           const empty = window.emptyResponses > 0;
           if (empty) window.emptyResponses--;
           for (const chunk of empty ? [] : replyChunks) {
+            const text = typeof chunk === "string" ? chunk : await chunk;
             listeners.get("acp:" + mode)({ payload: {
               eventType: "session_update", session_id: current.sessionId,
-              update_type: "agent_message_chunk", text: chunk,
+              update_type: "agent_message_chunk", text,
             } });
           }
           const cancelled = new Promise((resolve) => { cancelTurn = () => resolve(true); });

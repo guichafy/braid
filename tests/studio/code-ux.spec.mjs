@@ -24,14 +24,19 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
   await page.evaluate(() => {
     window.mockAgentReply = [
       "# Resumo da revisão\n\n",
+      "## Ajustes aplicados\n\n",
+      "### Botão\n\n",
+      "#### Detalhes\n\n",
       "Ajustei o **botão principal** e o `padding`.\n\n",
-      "- [x] Contraste conferido\n- [ ] Revisar mobile\n\n",
+      "- [x] Contraste conferido\n- [ ] Revisar mobile\n- Conferir espaçamento\n\n",
       "> Mantive os tokens do Design System.\n\n",
-      "| Propriedade | Valor |\n| --- | --- |\n| `radius` | `8px` |\n\n",
+      "| Propriedade | Valor |\n| --- | --- |\n| `radius` | `8px` |\n",
+      new Promise((resolve) => { window.appendTableRow = () => resolve("| `font` | `Inter` |\n\n"); }),
       "Veja a [documentação](https://example.com/ds) e ignore [link inválido](javascript:alert(1)).\n\n",
       "![Captura remota](https://example.com/pixel.png)\n\n",
       "<script>window.xssRan = true</script>\n\n",
       "```tsx\nexport function PrimaryButton() {\n  return <button className=\"btn\">Salvar</button>;\n}\n```\n\n",
+      "```\n```\n\n",
       "```figmify-token-proposal\n{\"format\":\"shadcn-css-vars\",\"targetFiles\":[\"src/index.css\"],\"mappings\":[]}\n```\n\n",
       "```ts\nconst unclosedStreamingFence = true;",
     ];
@@ -45,12 +50,44 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
   await prompt(page).fill("Revise o botão principal");
   await prompt(page).press("Enter");
 
+  const md = log.locator(".agent-md.typeset.typeset-chat").first();
+  await expect(md).toBeVisible();
   await expect(log.getByRole("heading", { name: "Resumo da revisão" })).toBeVisible();
   await expect(log.locator("strong", { hasText: "botão principal" })).toBeVisible();
   await expect(log.locator("code.agent-md-inline-code", { hasText: "padding" })).toBeVisible();
   await expect(log.locator("blockquote")).toContainText("Mantive os tokens do Design System.");
   await expect(log.locator("table")).toContainText("radius");
   await expect(log.locator("input[type='checkbox'][checked]")).toHaveCount(1);
+
+  const rows = md.locator("tbody tr");
+  const firstCell = rows.first().getByRole("cell").first();
+  await expect(rows).toHaveCount(1);
+  await expect(firstCell).toHaveCSS("border-top-width", "1px");
+  await expect(firstCell).toHaveCSS("border-bottom-width", "0px");
+  await page.evaluate(() => window.appendTableRow());
+  await expect(rows).toHaveCount(2);
+  await expect(firstCell).toHaveCSS("border-top-width", "1px");
+  await expect(firstCell).toHaveCSS("border-bottom-width", "0px");
+  await expect(rows.last().getByRole("cell").first()).toHaveCSS("border-top-width", "1px");
+
+  const headingStyles = await md.getByRole("heading").evaluateAll((headings) =>
+    headings.map((heading) => {
+      const { fontSize, color } = getComputedStyle(heading);
+      return { size: parseFloat(fontSize), color };
+    }),
+  );
+  const [h1, h2, h3, h4] = headingStyles;
+  expect(h1.size).toBeGreaterThan(h2.size);
+  expect(h2.size).toBeGreaterThan(h3.size);
+  expect(h4.color).not.toBe(h3.color);
+  await expect(md.getByRole("listitem").filter({ hasText: "Contraste conferido" })).toHaveCSS("list-style-type", "none");
+  await expect(md.getByRole("listitem").filter({ hasText: "Conferir espaçamento" })).toHaveCSS("list-style-type", "disc");
+  await expect(md.getByRole("link", { name: "documentação" })).toHaveCSS("display", "inline");
+  await expect(md.locator(".agent-code-block.not-typeset")).toBeVisible();
+  const emptyCode = md.locator("pre:not(.agent-code-block pre) code");
+  await expect(emptyCode).not.toHaveClass(/agent-md-inline-code/);
+  await expect(emptyCode).toHaveCSS("border-top-width", "0px");
+  await expect(md.locator("p").first()).toHaveCSS("margin-bottom", "0px");
 
   await expect(log).not.toContainText("unclosedStreamingFence");
   await page.evaluate(() => window.finishReply());

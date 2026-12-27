@@ -1,0 +1,325 @@
+/*
+ * Typography and vertical rhythm for rendered HTML and Markdown, modeled after shadcn/typeset.
+ *
+ * Design invariants:
+ * - Rules live in `@layer components` wrapped in `:where()` so Tailwind utilities override them.
+ * - Vertical rhythm flows strictly top-to-bottom via `margin-block-start` derived from
+ *   `--typeset-size`, `--typeset-leading`, and `--typeset-flow`.
+ * - Forward-looking selectors (`:last-child`, `:has()`, `:empty`) are avoided so streaming
+ *   content never restyles or shifts previously rendered blocks.
+ * - Descendants inside `.not-typeset` or `[data-not-typeset]` opt out of typography rules.
+ */
+
+@layer components {
+  :where(.typeset) {
+    --typeset-size: 1em;
+    --typeset-leading: 1.75;
+    --typeset-flow: 1.25em;
+    --typeset-font-body: inherit;
+    --typeset-font-heading: inherit;
+    --typeset-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    color: var(--color-body);
+    font-family: var(--typeset-font-body);
+    font-size: var(--typeset-size);
+    line-height: var(--typeset-leading);
+    overflow-wrap: anywhere;
+  }
+
+  /* Reset browser block margins so unidirectional flow owns spacing exclusively. */
+  :where(.typeset)
+    :where(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, pre, hr, table, figure):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    margin-block: 0;
+  }
+
+  /* Unidirectional vertical flow for direct children of `.typeset`. */
+  :where(.typeset > * + *) {
+    margin-block-start: var(--typeset-flow);
+  }
+
+  :where(.typeset > * + :where(h1, h2, h3, h4, h5, h6)):where(
+      :not(.not-typeset, [data-not-typeset])
+    ) {
+    margin-block-start: calc(var(--typeset-flow) * 1.35);
+  }
+
+  :where(.typeset > * + h1):where(:not(.not-typeset, [data-not-typeset])) {
+    margin-block-start: calc(var(--typeset-flow) * 1.6);
+  }
+
+  :where(.typeset > * + h2):where(:not(.not-typeset, [data-not-typeset])) {
+    margin-block-start: calc(var(--typeset-flow) * 1.45);
+  }
+
+  :where(.typeset > * + hr):where(:not(.not-typeset, [data-not-typeset])) {
+    margin-block-start: calc(var(--typeset-flow) * 1.35);
+  }
+
+  /* Backward-looking adjacent sibling rule keeps headings paired with the block that follows. */
+  :where(.typeset > :where(h1, h2, h3, h4, h5, h6) + *) {
+    margin-block-start: calc(var(--typeset-flow) * 0.55);
+  }
+
+  /* Headings */
+  :where(.typeset)
+    :where(h1, h2, h3, h4, h5, h6):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    color: var(--color-ink);
+    font-family: var(--typeset-font-heading);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
+  }
+
+  :where(.typeset)
+    :where(h1):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    font-size: 1.75em;
+    line-height: 1.2;
+  }
+
+  :where(.typeset)
+    :where(h2):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    font-size: 1.375em;
+    line-height: 1.25;
+  }
+
+  :where(.typeset)
+    :where(h3):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    font-size: 1.15em;
+    line-height: 1.3;
+  }
+
+  :where(.typeset)
+    :where(h4):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    font-size: 1.05em;
+  }
+
+  :where(.typeset)
+    :where(h5, h6):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    font-size: 1em;
+  }
+
+  /* Paragraphs & inline formatting */
+  :where(.typeset)
+    :where(p):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    white-space: normal;
+  }
+
+  :where(.typeset)
+    :where(strong, b):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  :where(.typeset)
+    :where(em, i):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    font-style: italic;
+  }
+
+  :where(.typeset)
+    :where(del, s):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    color: var(--color-muted);
+    text-decoration: line-through;
+  }
+
+  :where(.typeset)
+    :where(a):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    text-decoration-thickness: 1px;
+  }
+
+  :where(.typeset)
+    :where(a):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ):hover {
+    color: var(--color-action-hover);
+  }
+
+  /* Code & keyboard shortcuts */
+  :where(.typeset)
+    :where(code):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    padding: 0.08em 0.38em;
+    border: 1px solid var(--color-line);
+    border-radius: 5px;
+    background: var(--color-surface);
+    color: var(--color-ink);
+    font-family: var(--typeset-font-mono);
+    font-size: 0.88em;
+  }
+
+  :where(.typeset)
+    :where(pre):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    overflow-x: auto;
+    padding: 0.75em 0.9em;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-workspace);
+    color: var(--color-body);
+    font-family: var(--typeset-font-mono);
+    font-size: 0.85em;
+    line-height: 1.5;
+  }
+
+  :where(.typeset)
+    :where(pre)
+    :where(code):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font-size: inherit;
+  }
+
+  :where(.typeset)
+    :where(kbd):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    padding: 0.08em 0.35em;
+    border: 1px solid var(--color-line);
+    border-radius: 4px;
+    background: var(--color-surface);
+    font-family: var(--typeset-font-mono);
+    font-size: 0.85em;
+  }
+
+  /* Lists & GFM task lists (class-based, no `:has()`) */
+  :where(.typeset)
+    :where(ul, ol):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    padding-inline-start: 1.5em;
+  }
+
+  :where(.typeset)
+    :where(ul):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    list-style-type: disc;
+  }
+
+  :where(.typeset)
+    :where(ol):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    list-style-type: decimal;
+  }
+
+  :where(.typeset)
+    :where(ul, ol)
+    :where(ul):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    list-style-type: circle;
+  }
+
+  :where(.typeset)
+    :where(ul, ol)
+    :where(ul, ol)
+    :where(ul):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    list-style-type: square;
+  }
+
+  :where(.typeset)
+    :where(li + li):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    margin-block-start: calc(var(--typeset-flow) * 0.35);
+  }
+
+  :where(.typeset)
+    :where(li):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    )
+    > :where(* + *) {
+    margin-block-start: calc(var(--typeset-flow) * 0.45);
+  }
+
+  :where(.typeset)
+    :where(li.task-list-item):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    list-style-type: none;
+    margin-inline-start: -1.35em;
+  }
+
+  /* Blockquotes & horizontal rules */
+  :where(.typeset)
+    :where(blockquote):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    padding: 0.35em 0.9em;
+    border-inline-start: 3px solid var(--color-accent);
+    border-radius: 0 6px 6px 0;
+    background: var(--color-workspace);
+    color: var(--color-muted);
+  }
+
+  :where(.typeset)
+    :where(blockquote):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    )
+    > :where(* + *) {
+    margin-block-start: calc(var(--typeset-flow) * 0.5);
+  }
+
+  :where(.typeset)
+    :where(hr):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    border: 0;
+    border-block-start: 1px solid var(--color-line);
+  }
+
+  /* Tables use top cell borders (`border-block-start`) so streaming rows never restyle earlier rows. */
+  :where(.typeset)
+    :where(table):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92em;
+    text-align: start;
+  }
+
+  :where(.typeset)
+    :where(th, td):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    padding: 0.45em 0.7em;
+    vertical-align: top;
+  }
+
+  :where(.typeset)
+    :where(th):where(:not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)) {
+    background: var(--color-surface);
+    color: var(--color-ink);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  :where(.typeset)
+    :where(tbody > tr > :where(th, td)):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    border-block-start: 1px solid var(--color-line);
+  }
+
+  :where(.typeset)
+    :where(tbody:first-child > tr:first-child > :where(th, td)):where(
+      :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
+    ) {
+    border-block-start: 0;
+  }
+}

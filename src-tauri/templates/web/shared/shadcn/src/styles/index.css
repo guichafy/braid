@@ -55,6 +55,17 @@
   --radius-xl: calc(var(--radius, 8px) + 4px);
 }
 
+/*
+ * Keep font tokens in `@layer theme` so unlayered `:root` overrides in `theme.css`
+ * (or font loaders and stylesheets like shadcn/typeset) update `html`, `code`, and
+ * `font-*` utilities without self-referential CSS variables.
+ */
+@theme static {
+  --font-sans: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-heading: var(--font-sans, ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji");
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
 @utility no-scrollbar {
   scrollbar-width: none;
 }
@@ -67,6 +78,6 @@
     color-scheme: dark;
   }
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background font-sans text-foreground antialiased;
   }
 }

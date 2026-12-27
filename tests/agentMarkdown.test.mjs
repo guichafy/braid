@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
@@ -84,4 +85,40 @@ test("safeMarkdownHref allows only http, https, and mailto URLs", () => {
   assert.equal(safeMarkdownHref("#anchor"), null);
   assert.equal(safeMarkdownHref(""), null);
   assert.equal(safeMarkdownHref(undefined), null);
+});
+
+test("typeset.css keeps zero-specificity layered rules and streaming-safe selectors", () => {
+  const indexCss = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+  const typesetCss = readFileSync(new URL("../src/typeset.css", import.meta.url), "utf8");
+  const agentCss = readFileSync(new URL("../src/agent/agent.css", import.meta.url), "utf8");
+
+  assert.match(indexCss, /@import\s+"tailwindcss";[\s\S]*@import\s+"\.\/typeset\.css";/);
+  assert.match(typesetCss, /@layer\s+components\s*\{/);
+  for (const token of [
+    "--typeset-size",
+    "--typeset-leading",
+    "--typeset-flow",
+    "--typeset-font-body",
+    "--typeset-font-heading",
+    "--typeset-font-mono",
+    ".not-typeset",
+    "[data-not-typeset]",
+    "margin-block-start",
+    "border-block-start",
+  ]) {
+    assert.ok(typesetCss.includes(token), `expected ${token} in src/typeset.css`);
+  }
+
+  // Strip comments before checking for forward-looking selectors that break streaming stability.
+  const uncomment = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const cleanTypeset = uncomment(typesetCss);
+  for (const forbidden of [":last-child", ":has(", ":empty", "margin-bottom", "margin-block-end"]) {
+    assert.ok(!cleanTypeset.includes(forbidden), `unexpected ${forbidden} in src/typeset.css`);
+  }
+
+  const chatLayer = uncomment(agentCss).match(/@layer\s+components\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.ok(chatLayer.includes(".typeset-chat"), "expected .typeset-chat in @layer components");
+  for (const forbidden of [":last-child", ":has(", ":empty"]) {
+    assert.ok(!chatLayer.includes(forbidden), `unexpected ${forbidden} in .typeset-chat layer`);
+  }
 });
