@@ -100,8 +100,8 @@ fn named(node: Node) -> Vec<Node> {
     children.collect()
 }
 
-/// The local names that an import takes from a file in `src/pages/`, each with that file. The name of
-/// a namespace is not a page.
+/// The local names that an import takes from a file in `src/pages/`, each with that file. An import
+/// with a namespace gives none.
 fn page_imports<'a>(statement: Node, source: &'a str) -> Option<Vec<(&'a str, String)>> {
     let from = literal(statement.child_by_field_name("source")?, source)?;
     let page = from.strip_prefix("@/pages/").or_else(|| from.strip_prefix("./pages/"))?;
@@ -118,6 +118,7 @@ fn page_imports<'a>(statement: Node, source: &'a str) -> Option<Vec<(&'a str, St
             "named_imports" => locals.extend(named(child).into_iter().filter_map(|specifier| {
                 specifier.child_by_field_name("alias").or_else(|| specifier.child_by_field_name("name"))
             })),
+            "namespace_import" => return None,
             _ => {}
         }
     }
@@ -237,6 +238,7 @@ mod tests {
             // The name of the page in its own file is not the one in this list.
             ("import { Carrinho as Outra } from \"@/pages/Carrinho\";", None),
             ("import * as Carrinho from \"@/pages/Carrinho\";", None),
+            ("import Carrinho, * as tudo from \"@/pages/Carrinho\";", None),
             ("import { Carrinho } from \"@/pages\";", None),
             ("import { Carrinho } from \"@/components/Carrinho\";", None),
             ("import { Carrinho } from \"./components/Carrinho\";", None),
