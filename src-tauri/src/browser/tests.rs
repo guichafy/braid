@@ -1766,8 +1766,11 @@ export function Renamed() {
   return <Icon id="renamed" className={useFlip() ? "on" : "off"} />;
 }
 "#;
-    let home = r#"import { Compared, Icon, Placeholder, Switch } from "some-library";
+    let home = r#"import { lazy } from "react";
+import { Compared, Icon, Placeholder, Switch } from "some-library";
 import { Direct, Own, OwnChild, Renamed, State } from "./ui";
+
+const Late = lazy(async () => ({ default: Icon }));
 
 export default function Home() {
   return (
@@ -1785,6 +1788,10 @@ export default function Home() {
       <Direct
         before={<Compared id="compared" />}
         after={<Compared id="compared" />}
+      />
+      <Direct
+        before={<Late id="late" />}
+        after={<Late id="late" />}
       />
       <Own fallback={<Icon id="own" />} />
       <OwnChild>
@@ -1810,12 +1817,13 @@ export default function Home() {
         Some(format!("{HOME}:{}:{}", line + 1, content.rfind('<').unwrap() + 1))
     };
 
-    page.wait_for("document.querySelector('output')").await;
+    page.wait_for("document.querySelector('output') && document.querySelector('#late')").await;
     places(&mut page, vec![
         ("alone", place("id=\"alone\"")),
         ("direct", place("before={<Icon id=\"direct\"")),
         ("switch", place("before={<Icon id=\"switch\"")),
         ("compared", place("before={<Compared")),
+        ("late", place("before={<Late")),
         ("own", place("<Own fallback")),
         ("own-child", place("id=\"own-child\"")),
         ("library-own", place("id=\"library-own\"")),
@@ -1826,7 +1834,7 @@ export default function Home() {
     for state in ["on", "off", "on"] {
         page.value("dispatchEvent(new Event('flip'))").await;
         page.wait_for(&format!("document.querySelector('output').textContent === '{state}'")).await;
-        assert_eq!(page.value("nodes.length === 8 && [...nodes].every((node) => node.isConnected)").await, true);
+        assert_eq!(page.value("nodes.length === 9 && [...nodes].every((node) => node.isConnected)").await, true);
         let on = state == "on";
         places(&mut page, vec![
             ("alone", place("id=\"alone\"")),
@@ -1835,6 +1843,7 @@ export default function Home() {
             ("switch", Some(HOME.into())),
             // With a function to compare, React keeps the props of the current element.
             ("compared", place(if on { "after={<Compared" } else { "before={<Compared" })),
+            ("late", Some(HOME.into())),
             // Another component created the first one, and equal props do not tell them apart.
             ("own", None),
             ("own-child", None),
