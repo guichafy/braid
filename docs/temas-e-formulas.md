@@ -60,7 +60,7 @@ A opacidade própria da camada e a do preenchimento continuam independentes da v
 
 Em **Desenvolvedor**, você pode mudar o tema sem abrir o Canvas. O tema ignora o quadro e as camadas selecionados. O alcance continua o mesmo até você fechar o diálogo.
 
-- **Com uma biblioteca aberta:** o tema altera a biblioteca do Design System, por exemplo `Biblioteca.ds.fig`, e o código. O estilo de partida vem de `components.json`. As telas abertas que usam a biblioteca acompanham a mudança.
+- **Com uma biblioteca aberta:** o tema altera a biblioteca do Design System, por exemplo `Biblioteca.ds.fig`, e o código. O estilo de partida vem de `components.json` ou é o que ainda espera a sincronização. As telas abertas que usam a biblioteca acompanham a mudança.
 - **Sem biblioteca aberta:** o tema altera o perfil e o código. Nenhum arquivo `.fig` muda. Se a sincronização estiver desmarcada, só o perfil em memória muda, e o rodapé avisa.
 
 Sem biblioteca, o perfil guarda também o raio, a fonte, as sombras e a densidade, com um valor por estilo. O diálogo reabre com o que você aplicou, e mudar uma cor não altera essas escolhas.
@@ -70,7 +70,7 @@ Sem biblioteca, o perfil guarda também o raio, a fonte, as sombras e a densidad
 - A densidade fica no perfil e não aparece em `src/styles/theme.css`.
 - Sem sincronizar, as escolhas e o estilo ficam em memória enquanto o projeto estiver aberto. A próxima sincronização grava tudo no projeto.
 
-Em **Designer**, um tema aplicado sem biblioteca aberta também registra essas escolhas no perfil. Com uma biblioteca aberta, os valores ficam nela. O perfil só atualiza as escolhas que já guardava, para não recuperar valores antigos se você remover a biblioteca.
+Em **Designer**, um tema aplicado sem biblioteca aberta também registra essas escolhas no perfil. Com uma biblioteca aberta, os valores ficam nela. O perfil só atualiza as escolhas que já guardava, para não recuperar valores antigos se você remover a biblioteca. [Criar a base do Design System](guia-de-uso.md#criar-a-base-do-design-system) leva essas escolhas para a biblioteca.
 
 A opção **Sincronizar com o código do projeto** já vem marcada quando o projeto passa na [verificação do destino](#sincronizar-com-o-código-do-projeto). Escolha **Revisar alterações** para conferir os arquivos antes de aplicar. A revisão pode aparecer mesmo sem ajustes quando o código ainda não tem os dois modos do tema. Fechar o diálogo sem ajustes não pede confirmação.
 

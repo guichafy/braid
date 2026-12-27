@@ -37,9 +37,11 @@ Para que um arquivo ou uma colagem pequena não esgote a memória, o Figmify rec
 
 ### Criar a base do Design System
 
-Em um repositório sem nenhum `.fig`, o Canvas oferece **Criar base do Design System** nos perfis incluídos shadcn/ui, em Radix UI ou Base UI. Antes do clique, nada é gravado. Ao clicar, o Figmify salva `Biblioteca.ds.fig` na raiz do projeto, com as cores e o raio do seu CSS, e abre a biblioteca no Canvas. O código não muda.
+Em um repositório sem nenhum `.fig`, o Canvas oferece **Criar base do Design System** nos perfis incluídos shadcn/ui, em Radix UI ou Base UI. Antes do clique, nada é gravado. Ao clicar, o Figmify salva `Biblioteca.ds.fig` na raiz do projeto, com as cores e o raio do seu CSS e com a fonte, as sombras e a densidade que você escolheu em **Desenvolvedor**. Depois, abre a biblioteca no Canvas. O código não muda.
 
 As cores e `--radius` vêm de `:root` e `.dark` no CSS indicado em `components.json` e nos arquivos `.css` do projeto que ele importa diretamente. Como na página, uma regra fora de `@layer` vence uma de `@layer base`. A base ainda pode diferir da página, sem que o aviso diga, quando a cor vem de `@media`, `@theme`, outra camada, outros seletores (como `html` ou `.tema-azul`) ou de um arquivo importado por outro import, e quando `:root` vem depois de `.dark`.
+
+A fonte, as sombras e a densidade vêm do perfil ativo, com um valor por estilo. Se você nunca as escolheu, a base usa as do estilo. O raio do CSS vale no estilo do código e em Vega, o primeiro do Canvas. O raio guardado no perfil vale nos demais estilos e quando o CSS não tem um raio que o Figmify entenda. Cores escolhidas sem sincronizar não estão no CSS, por isso não entram na base.
 
 O aviso no final diz de onde veio o tema:
 
