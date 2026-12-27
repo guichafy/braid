@@ -1381,8 +1381,8 @@ export const Text = (props) => createElement("p", props);
 export const As = ({ as, ...props }) => createElement(as, props);
 export const Ignoring = ({ own, children, ...props }) =>
   own ? createElement("p", { ...props, children: "Da biblioteca", ref: null }) : cloneElement(children, { ref: null });
-// As a tab of Radix, inside more components than the list of names has.
-export const Deep = ["One", "Two", "Three", "Four", "Five", "Six", "Seven"]
+// As a menu of Radix, which has 38 of them, inside more components than the list of names has.
+export const Deep = Array.from({ length: 60 }, (_, index) => `Level${index + 1}`)
   .reduce((Inner, displayName) => Object.assign((props) => createElement(Inner, props), { displayName }), "p");
 const Presence = ({ children }) => children({ present: true });
 export const Panel = (props) => createElement(Presence, null, () => createElement("section", props));
@@ -1582,7 +1582,7 @@ export function Noted() {
     places(&mut page, expected).await;
     let (x, y) = page.point("deep").await;
     let names = page.chrome.inspect_element(x, y, 0, None).await.unwrap().unwrap().component_stack;
-    assert_eq!(names, ["One", "Two", "Three", "Four", "Five", "Six"]);
+    assert_eq!(names, ["Level1", "Level2", "Level3", "Level4", "Level5", "Level6"]);
 
     page.value("window.nodes = document.querySelectorAll('main [id]'); nodes[0].click()").await;
     page.wait_for("document.getElementById('other-after')").await;
