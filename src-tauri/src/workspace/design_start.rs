@@ -4,7 +4,7 @@ use super::project::invalid;
 use super::web_app::{is_figmify_app, look, pages_for, render, render_with, with_design_colors, Look, Page};
 use super::{sync::WorkspaceUpdate, WorkspaceState};
 use crate::acp::files::{scoped_entry, write_scoped_bytes};
-use crate::design_systems::{DesignSystemProfile, TokenMappingEntry};
+use crate::design_systems::{shadcn_theme::profiles_saved, DesignSystemProfile, TokenMappingEntry};
 use crate::editor::modes::refresh_active_modes_for_design_system;
 use crate::error::AppResult;
 use crate::figma::{
@@ -155,7 +155,7 @@ fn apply(
         Ok(())
     })?;
     if mappings.is_some() {
-        ws.pending_theme_references.clear();
+        profiles_saved(ws);
     }
     ws.design_systems = store;
     let active = ws.active_ds().clone();
@@ -402,6 +402,23 @@ mod tests {
         let reopened = ProjectRequest::Open { path: root }.load(&DesignSystemStore::default()).unwrap();
         assert_eq!(linked(&reopened), ["--primary"]);
         assert_eq!(reopened.active_ds().brand_color, "#E91E63");
+    }
+
+    #[test]
+    fn the_colors_of_the_design_keep_the_style_that_waits_for_the_code() {
+        use crate::design_systems::shadcn_theme::{apply_reviewed_theme, preview_theme, theme_dialog_context, ThemeScope};
+        let parent = tempfile::tempdir().unwrap();
+        let mut ws = imported(parent.path(), "shadcn-ui", "#F0F2F5", &["Home"], &[]);
+        let open = |ws: &WorkspaceState| json!(theme_dialog_context(ws, None, None, ThemeScope::Library).unwrap());
+        let input = serde_json::from_value(json!({
+            "scope": "library", "sourceRevision": open(&ws)["sourceRevision"], "edits": ["style"], "style": "maia",
+        }))
+        .unwrap();
+        let review = preview_theme(&ws, &input).unwrap().review_id;
+        apply_reviewed_theme(&mut ws, &input, &review).unwrap();
+        assert_eq!(open(&ws)["style"], "Maia");
+        apply(&mut ws, &[], Some(&[])).unwrap();
+        assert_eq!(open(&ws)["style"], "Maia");
     }
 
     #[test]

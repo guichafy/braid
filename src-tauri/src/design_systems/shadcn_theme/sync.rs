@@ -163,6 +163,16 @@ impl ThemeStep {
     }
 }
 
+/// Every profile is in its file now. Only a style that the code still has to receive keeps waiting.
+pub(crate) fn profiles_saved(ws: &mut WorkspaceState) {
+    let coded = current::code_style(ws);
+    ws.pending_theme_references.retain(|_, pending| {
+        let style = pending.style.take().filter(|style| *style != coded);
+        *pending = PendingProfile { style, ..Default::default() };
+        pending.style.is_some()
+    });
+}
+
 pub(super) fn pending_style(ws: &WorkspaceState) -> Option<&str> {
     let key = (ws.target_repo_path.clone(), ws.design_systems.active_id.clone());
     ws.pending_theme_references.get(&key)?.style.as_deref()
