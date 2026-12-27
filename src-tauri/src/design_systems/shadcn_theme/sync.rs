@@ -230,19 +230,6 @@ fn follow_variables(
         }
     };
     let tokens = &mut store.active_mut().reference_tokens;
-    // A generated reference has no previous default. Undo its creation together
-    // with the variable, then recreate it before restoring the modes on Redo.
-    for edit in pending.iter().filter(|edit| {
-        edit.doc_id == doc.id && edit.mode == "Atual" && edit.before.is_none()
-    }) {
-        let Some(id) = &edit.variable_id else { continue };
-        if !doc.variables.iter().any(|v| v.id == *id) {
-            tokens.retain(|t| t.css_var != edit.token);
-        } else if !tokens.iter().any(|t| t.css_var == edit.token) {
-            let generated = plan::new_reference(&edit.token, tokens);
-            tokens.push(generated);
-        }
-    }
     for edit in pending.iter().filter(|edit| edit.doc_id == doc.id) {
         let Some(id) = &edit.variable_id else {
             continue;
@@ -617,7 +604,7 @@ fn conflicting_profile() -> AppError {
     AppError::InvalidInput("O perfil ou uma referência do tema mudou fora do Figmify. Reabra o projeto antes de sincronizar.".into())
 }
 
-fn describe_reference(change: &studio::ThemeChange) -> String {
+fn describe_reference(change: &studio::ThemeChange, after: Option<&String>) -> String {
     let mode = match change.mode.as_str() {
         "Light" => "Claro",
         "Dark" => "Escuro",
@@ -632,52 +619,15 @@ fn describe_reference(change: &studio::ThemeChange) -> String {
         Some(_) => "Atual",
         None => "Novo",
     };
-    let after = if change.after.is_empty() { "Removido" } else { &change.after };
+    let after = after.map_or("Removido", String::as_str);
     format!("{mode} · {} · {before} → {after}", change.token)
-}
-
-/// Undo takes away what only the theme created, and the file may already have it.
-fn remove_reference(
-    references: &mut Vec<Value>,
-    store: &DesignSystemStore,
-    change: &studio::ThemeChange,
-    edits: &[studio::ThemeChange],
-) -> AppResult<bool> {
-    let Some(index) = references.iter().position(|v| v["cssVar"] == change.token) else {
-        return Ok(false);
-    };
-    let whole = change.mode == "Atual";
-    // The theme wrote the whole entry. A field that Figmify does not know came from someone else.
-    let entry = &references[index];
-    let known = serde_json::from_value::<DesignToken>(entry.clone()).is_ok_and(|token| json!(token) == *entry);
-    let modes = entry["modeValues"].as_object().into_iter().flatten();
-    let mut fields: Vec<_> = modes
-        .filter(|(mode, _)| whole || **mode == change.mode)
-        .map(|(mode, value)| (mode.as_str(), value))
-        .collect();
-    if whole {
-        fields.push(("Atual", &entry["value"]));
-    }
-    let undone = |(mode, value): &(&str, &Value)| {
-        let mut same = edits.iter().filter(|e| e.token == change.token && e.mode == *mode);
-        same.any(|e| value.as_str() == e.before.as_deref() && reference_value(&store.active().reference_tokens, e).is_none())
-    };
-    if (whole && !known) || !fields.iter().all(undone) {
-        return Err(conflicting_profile());
-    }
-    if whole {
-        references.remove(index);
-        return Ok(true);
-    }
-    let modes = references[index]["modeValues"].as_object_mut();
-    Ok(modes.is_some_and(|modes| modes.remove(&change.mode).is_some()))
 }
 
 // Work on the current JSON, including nested data unknown to this version of Figmify.
 // Only a field in the reviewed delta may displace an existing value.
 fn merge_references(
     profile: &mut Value,
-    store: &DesignSystemStore,
+    tokens: &[DesignToken],
     edits: &[studio::ThemeChange],
 ) -> AppResult<Vec<String>> {
     let mut changes = Vec::new();
@@ -685,42 +635,41 @@ fn merge_references(
         .as_array_mut()
         .ok_or_else(conflicting_profile)?;
     for change in edits {
-        if reference_value(&store.active().reference_tokens, change).is_none() {
-            if remove_reference(references, store, change, edits)? {
-                changes.push(describe_reference(change));
-            }
-            continue;
-        }
-        let token = store
-            .active()
-            .reference_tokens
-            .iter()
-            .find(|t| t.css_var == change.token)
-            .ok_or_else(conflicting_profile)?;
+        let whole = change.mode == "Atual";
+        let token = tokens.iter().find(|t| t.css_var == change.token);
+        let after = reference_value(tokens, change);
         // Earlier versions could give the same id to two references, so it does not tell them apart.
-        let same = |v: &Value| v["id"] == token.id && v["cssVar"] == change.token;
-        let Some(current) = references.iter_mut().find(|v| same(v)) else {
-            let taken = |v: &Value| v["id"] == token.id || v["cssVar"] == change.token;
-            if change.before.is_some() || references.iter().any(taken) {
-                return Err(conflicting_profile());
-            }
-            references.push(serde_json::to_value(token)?);
-            changes.push(describe_reference(change));
-            continue;
-        };
-        let field = if change.mode == "Atual" {
-            &mut current["value"]
-        } else {
-            &mut current["modeValues"][&change.mode]
-        };
-        if field.as_str() == Some(&change.after) {
-            continue;
-        }
-        if field.as_str() != change.before.as_deref() {
+        let same = |v: &Value| v["cssVar"] == change.token && token.is_none_or(|t| v["id"] == t.id);
+        let index = references.iter().position(same);
+        let taken = |v: &Value| v["cssVar"] == change.token || token.is_some_and(|t| v["id"] == t.id);
+        if index.is_none() && references.iter().any(taken) {
             return Err(conflicting_profile());
         }
-        *field = json!(change.after);
-        changes.push(describe_reference(change));
+        let field = index.map(|i| &references[i]);
+        let field = field.and_then(|v| if whole { &v["value"] } else { &v["modeValues"][&change.mode] }.as_str());
+        if field == after.map(String::as_str) {
+            continue;
+        }
+        if field != change.before.as_deref() {
+            return Err(conflicting_profile());
+        }
+        match (index, after) {
+            (None, _) => references.push(serde_json::to_value(token)?),
+            (Some(index), Some(after)) if whole => references[index]["value"] = json!(after),
+            (Some(index), Some(after)) => references[index]["modeValues"][&change.mode] = json!(after),
+            (Some(index), None) if whole => {
+                // The theme created it, but a mode or a field that is still there came from someone else.
+                let entry = references.remove(index);
+                let token = serde_json::from_value::<DesignToken>(entry.clone());
+                if !token.is_ok_and(|token| token.mode_values.is_empty() && json!(token) == entry) {
+                    return Err(conflicting_profile());
+                }
+            }
+            (Some(index), None) => {
+                references[index]["modeValues"].as_object_mut().and_then(|modes| modes.remove(&change.mode));
+            }
+        }
+        changes.push(describe_reference(change, after));
     }
     Ok(changes)
 }
@@ -737,16 +686,14 @@ fn profiles(
         .get(&key)
         .map(|pending| pending.changes.clone())
         .unwrap_or_default();
-    edits.retain_mut(|edit| {
-        let value = reference_value(&store.active().reference_tokens, edit);
-        edit.after = value.cloned().unwrap_or_default();
-        value.is_some() || edit.before.is_some()
-    });
     combine_references(&mut edits, changes);
-    edits.retain(|edit| edit.before.as_ref() != Some(&edit.after));
+    let tokens = &store.active().reference_tokens;
+    edits.retain(|edit| edit.before.as_ref() != reference_value(tokens, edit));
+    // A reference only leaves after the modes that left with it.
+    edits.sort_by_key(|edit| edit.mode == "Atual" && reference_value(tokens, edit).is_none());
     let Some(raw) = sync.originals[PROFILES_FILE].clone() else {
         let mut changes = vec!["Criar o arquivo de perfis com as referências do tema".into()];
-        changes.extend(edits.iter().map(describe_reference));
+        changes.extend(edits.iter().map(|edit| describe_reference(edit, reference_value(tokens, edit))));
         return sync.stage(
             PROFILES_FILE,
             serde_json::to_string_pretty(&serde_json::to_value(store)?)?,
@@ -802,7 +749,7 @@ fn profiles(
         .iter_mut()
         .find(|entry| entry["id"] == store.active_id)
         .ok_or_else(conflicting_profile)?;
-    let fields = merge_references(active, store, &edits)?;
+    let fields = merge_references(active, tokens, &edits)?;
     if !fields.is_empty() {
         changes.push(format!(
             "Atualizar as referências do tema ({})",
