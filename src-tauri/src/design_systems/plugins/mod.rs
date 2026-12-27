@@ -1,6 +1,7 @@
 //! What an agent can receive from a plugin, a loose skill or a loose MCP server, all as one
 //! `Package`: a set of files with a digest and the items that a project can turn on.
 
+mod active;
 mod format;
 mod store;
 
