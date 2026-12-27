@@ -41,7 +41,7 @@ Em um repositório sem nenhum `.fig`, o Canvas oferece **Criar base do Design Sy
 
 As cores e `--radius` vêm de `:root` e `.dark` no CSS indicado em `components.json` e nos arquivos `.css` do projeto que ele importa diretamente. Como na página, uma regra fora de `@layer` vence uma de `@layer base`. A base ainda pode diferir da página, sem que o aviso diga, quando a cor vem de `@media`, `@theme`, outra camada, outros seletores (como `html` ou `.tema-azul`) ou de um arquivo importado por outro import, e quando `:root` vem depois de `.dark`.
 
-A fonte, as sombras e a densidade vêm do perfil ativo, com um valor por estilo. Se você nunca as escolheu, a base usa as do estilo. O raio do CSS vale no estilo do código e em Vega, o primeiro do Canvas. O raio guardado no perfil vale nos demais estilos e quando o CSS não tem um raio que o Figmify entenda. Cores escolhidas sem sincronizar não estão no CSS, por isso não entram na base.
+A fonte, as sombras e a densidade vêm do perfil ativo, com um valor por estilo. Se você nunca as escolheu, a base usa as do estilo. O raio do CSS vale no estilo do código e em Vega, o primeiro do Canvas. Um raio guardado no perfil para outro estilo vale nesse estilo. Se o CSS não tiver um raio que o Figmify entenda, vale o do perfil. Cores escolhidas sem sincronizar não estão no CSS, por isso não entram na base.
 
 O aviso no final diz de onde veio o tema:
 
