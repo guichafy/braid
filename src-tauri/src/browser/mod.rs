@@ -439,51 +439,33 @@ async fn read_current_frame(
     }
 }
 
-pub struct Browser {
-    port: u16,
-    chrome: Arc<Mutex<Option<Chrome>>>,
+struct Connection {
     requests: mpsc::Sender<Request>,
     committed: watch::Receiver<()>,
     loading: watch::Receiver<PageLoad>,
     session: String,
     worker: JoinHandle<()>,
-    diagnostics: Arc<Mutex<diagnostics::Diagnostics>>,
 }
 
-impl Drop for Browser {
+impl Drop for Connection {
     fn drop(&mut self) {
         self.worker.abort();
-        // Do not depend on an async task being polled after application exit.
-        self.chrome.lock().take();
     }
 }
 
-impl Browser {
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
-    pub async fn open(url: &str, width: u32, height: u32) -> AppResult<Self> {
-        local_url(url, 0)?;
-        viewport(width, height)?;
-        timeout(
-            Duration::from_secs(15),
-            Self::launch(Some(url), width, height),
-        )
-        .await
-        .map_err(|_| invalid("O Chrome demorou a abrir o preview. Confira o servidor local."))?
-    }
-
-    // None creates an offline renderer on about:blank. Never expose that
-    // browser to the shared preview or Chrome DevTools MCP.
-    async fn launch(url: Option<&str>, width: u32, height: u32) -> AppResult<Self> {
-        let reference = url.is_none();
-        let (chrome, port, endpoint) = Chrome::start().await?;
+impl Connection {
+    async fn connect(
+        endpoint: &str,
+        port: u16,
+        reference: bool,
+        log: Arc<Mutex<diagnostics::Diagnostics>>,
+        guard: Option<Arc<Mutex<Option<Chrome>>>>,
+    ) -> AppResult<Self> {
         // A lossless 4K frame can exceed the normal 16 MiB frame size.
         let config = WebSocketConfig::default()
             .max_frame_size(Some(48 << 20))
             .max_message_size(Some(48 << 20));
-        let (mut socket, _) = connect_async_with_config(&endpoint, Some(config), true)
+        let (mut socket, _) = connect_async_with_config(endpoint, Some(config), true)
             .await
             .map_err(|_| disconnected())?;
         // Leave a slot for restoration if cancellation races a queued CDP request.
@@ -492,10 +474,6 @@ impl Browser {
         let (loading_tx, loading) = watch::channel(PageLoad::Idle);
         // Service Fetch continuously. Links, redirects and MCP-driven navigation
         // must work even when the app has paused screenshot polling.
-        let chrome = Arc::new(Mutex::new(Some(chrome)));
-        let child = chrome.clone();
-        let diagnostics = Arc::new(Mutex::new(diagnostics::Diagnostics::default()));
-        let log = diagnostics.clone();
         let worker = tokio::spawn(async move {
             let mut id = 0u64;
             let mut pending = None;
@@ -528,6 +506,9 @@ impl Browser {
                             }
                             continue;
                         }
+                        if msg["method"] == "Target.detachedFromTarget" && primary_page.is_some() {
+                            break;
+                        }
                         if !reference { log.lock().observe(&msg, port); }
                         let Some(next) = on_event(&msg, port, primary_page.as_ref(), &commit, &loading_tx, reference) else { continue };
                         next
@@ -543,70 +524,17 @@ impl Browser {
                 }
             }
             // Losing the guard connection must also close the browser.
-            child.lock().take();
+            if let Some(child) = guard {
+                child.lock().take();
+            }
         });
-        let mut browser = Self {
-            chrome,
-            port,
+        Ok(Self {
             requests,
             committed,
             loading,
             session: String::new(),
             worker,
-            diagnostics,
-        };
-        // Chrome may publish DevToolsActivePort before creating its first tab.
-        let target_id = loop {
-            let targets = browser.call("Target.getTargets", json!({})).await?;
-            if let Some(page) = targets["targetInfos"].as_array().and_then(|list| {
-                list.iter()
-                    .find(|t| t["type"] == "page" && t["url"] == "about:blank")
-            }) {
-                break page["targetId"].clone();
-            }
-            sleep(Duration::from_millis(40)).await;
-        };
-        browser
-            .call("Browser.setDownloadBehavior", json!({"behavior":"deny"}))
-            .await?;
-        // Intercept at browser level, including redirects and new pages. Other
-        // assets (e.g. fonts) may load normally, except from reserved ports.
-        let patterns = if reference {
-            json!([{"urlPattern":"*"}])
-        } else {
-            json!([
-                {"resourceType":"Document"},
-                {"urlPattern":"*://*:1420/*"},
-                {"urlPattern":format!("*://*:{port}/*")}
-            ])
-        };
-        browser
-            .call("Fetch.enable", json!({"patterns":patterns}))
-            .await?;
-        let attached = browser
-            .call(
-                "Target.attachToTarget",
-                json!({
-                    "targetId":target_id,"flatten":true
-                }),
-            )
-            .await?;
-        browser
-            .call("Target.setDiscoverTargets", json!({"discover":true}))
-            .await?;
-        browser.session = attached["sessionId"]
-            .as_str()
-            .ok_or_else(disconnected)?
-            .to_owned();
-        browser.call("Page.enable", json!({})).await?;
-        browser.resize(width, height).await?;
-        if let Some(url) = url {
-            for domain in ["Runtime.enable", "Log.enable", "Console.enable"] {
-                browser.call(domain, json!({})).await?;
-            }
-            browser.navigate(url).await?;
-        }
-        Ok(browser)
+        })
     }
 
     async fn call(&mut self, method: &str, params: Value) -> AppResult<Value> {
@@ -633,26 +561,24 @@ impl Browser {
         Ok(response["result"].take())
     }
 
-    async fn navigation_history(&mut self) -> AppResult<Value> {
-        // A separate receiver keeps loaded_capture's change detector intact.
-        self.loading
-            .clone()
-            .wait_for(|state| !matches!(state, PageLoad::AwaitingActivation(_)))
-            .await
-            .map_err(|_| disconnected())?;
-        self.call("Page.getNavigationHistory", json!({})).await
-    }
-
-    async fn navigate(&mut self, url: &str) -> AppResult<()> {
-        let url = local_url(url, self.port)?;
-        self.committed.borrow_and_update();
-        let result = self
-            .call("Page.navigate", json!({"url":url.as_str()}))
+    async fn attach(&mut self, target_id: &str, width: u32, height: u32) -> AppResult<()> {
+        let attached = self
+            .call(
+                "Target.attachToTarget",
+                json!({
+                    "targetId":target_id,"flatten":true
+                }),
+            )
             .await?;
-        if result["errorText"].is_string() {
-            return Err(invalid("Não foi possível abrir a página. Confira o servidor e os redirecionamentos locais."));
-        }
-        self.committed.changed().await.map_err(|_| disconnected())
+        self.call("Target.setDiscoverTargets", json!({"discover":true}))
+            .await?;
+        self.session = attached["sessionId"]
+            .as_str()
+            .ok_or_else(disconnected)?
+            .to_owned();
+        self.call("Page.enable", json!({})).await?;
+        self.resize(width, height).await?;
+        Ok(())
     }
 
     async fn resize(&mut self, width: u32, height: u32) -> AppResult<()> {
@@ -666,11 +592,194 @@ impl Browser {
         .await?;
         Ok(())
     }
+}
+
+// The network guard stays connected while the page transport is replaced.
+// Never reconnect to a different tab, restart Chrome or replay navigation.
+struct Preview {
+    guard: Connection,
+    endpoint: String,
+    target_id: String,
+    width: u32,
+    height: u32,
+}
+
+impl Preview {
+    async fn attach(
+        &self,
+        port: u16,
+        log: Arc<Mutex<diagnostics::Diagnostics>>,
+    ) -> AppResult<Connection> {
+        if self.guard.requests.is_closed() {
+            return Err(disconnected());
+        }
+        let mut page = Connection::connect(&self.endpoint, port, false, log, None).await?;
+        page.attach(&self.target_id, self.width, self.height)
+            .await?;
+        for domain in ["Runtime.enable", "Log.enable", "Console.enable"] {
+            page.call(domain, json!({})).await?;
+        }
+        Ok(page)
+    }
+}
+
+pub struct Browser {
+    port: u16,
+    chrome: Arc<Mutex<Option<Chrome>>>,
+    page: Connection,
+    preview: Option<Preview>,
+    diagnostics: Arc<Mutex<diagnostics::Diagnostics>>,
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        // Do not depend on an async task being polled after application exit.
+        self.chrome.lock().take();
+    }
+}
+
+impl Browser {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub async fn open(url: &str, width: u32, height: u32) -> AppResult<Self> {
+        local_url(url, 0)?;
+        viewport(width, height)?;
+        timeout(
+            Duration::from_secs(15),
+            Self::launch(Some(url), width, height),
+        )
+        .await
+        .map_err(|_| invalid("O Chrome demorou a abrir o preview. Confira o servidor local."))?
+    }
+
+    // None creates an offline renderer on about:blank. Never expose that
+    // browser to the shared preview or Chrome DevTools MCP.
+    async fn launch(url: Option<&str>, width: u32, height: u32) -> AppResult<Self> {
+        let reference = url.is_none();
+        let (chrome, port, endpoint) = Chrome::start().await?;
+        let chrome = Arc::new(Mutex::new(Some(chrome)));
+        let diagnostics = Arc::new(Mutex::new(diagnostics::Diagnostics::default()));
+        let mut guard = Connection::connect(
+            &endpoint,
+            port,
+            reference,
+            diagnostics.clone(),
+            Some(chrome.clone()),
+        )
+        .await?;
+        // Chrome may publish DevToolsActivePort before creating its first tab.
+        let target_id = loop {
+            let targets = guard.call("Target.getTargets", json!({})).await?;
+            if let Some(page) = targets["targetInfos"].as_array().and_then(|list| {
+                list.iter()
+                    .find(|t| t["type"] == "page" && t["url"] == "about:blank")
+            }) {
+                break page["targetId"]
+                    .as_str()
+                    .ok_or_else(disconnected)?
+                    .to_owned();
+            }
+            sleep(Duration::from_millis(40)).await;
+        };
+        guard
+            .call("Browser.setDownloadBehavior", json!({"behavior":"deny"}))
+            .await?;
+        // Intercept at browser level, including redirects and new pages. Other
+        // assets (e.g. fonts) may load normally, except from reserved ports.
+        let patterns = if reference {
+            json!([{"urlPattern":"*"}])
+        } else {
+            json!([
+                {"resourceType":"Document"},
+                {"urlPattern":"*://*:1420/*"},
+                {"urlPattern":format!("*://*:{port}/*")}
+            ])
+        };
+        guard
+            .call("Fetch.enable", json!({"patterns":patterns}))
+            .await?;
+        let (page, preview) = if reference {
+            guard.attach(&target_id, width, height).await?;
+            (guard, None)
+        } else {
+            let preview = Preview {
+                guard,
+                endpoint,
+                target_id,
+                width,
+                height,
+            };
+            (
+                preview.attach(port, diagnostics.clone()).await?,
+                Some(preview),
+            )
+        };
+        let mut browser = Self {
+            chrome,
+            port,
+            page,
+            preview,
+            diagnostics,
+        };
+        if let Some(url) = url {
+            browser.navigate(url).await?;
+        }
+        Ok(browser)
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> AppResult<Value> {
+        self.page.call(method, params).await
+    }
+
+    async fn recover_page(&mut self) -> AppResult<()> {
+        if self.page.requests.is_closed() {
+            let preview = self.preview.as_ref().ok_or_else(disconnected)?;
+            self.page = preview.attach(self.port, self.diagnostics.clone()).await?;
+        }
+        Ok(())
+    }
+
+    async fn navigation_history(&mut self) -> AppResult<Value> {
+        // A separate receiver keeps loaded_capture's change detector intact.
+        self.page
+            .loading
+            .clone()
+            .wait_for(|state| !matches!(state, PageLoad::AwaitingActivation(_)))
+            .await
+            .map_err(|_| disconnected())?;
+        self.call("Page.getNavigationHistory", json!({})).await
+    }
+
+    async fn navigate(&mut self, url: &str) -> AppResult<()> {
+        let url = local_url(url, self.port)?;
+        self.page.committed.borrow_and_update();
+        let result = self
+            .call("Page.navigate", json!({"url":url.as_str()}))
+            .await?;
+        if result["errorText"].is_string() {
+            return Err(invalid("Não foi possível abrir a página. Confira o servidor e os redirecionamentos locais."));
+        }
+        self.page
+            .committed
+            .changed()
+            .await
+            .map_err(|_| disconnected())
+    }
 
     pub async fn action(&mut self, action: BrowserAction) -> AppResult<BrowserFrame> {
+        let polling = matches!(action, BrowserAction::Frame);
         timeout(Duration::from_secs(10), self.apply(action))
             .await
-            .map_err(|_| invalid("O Chrome demorou a responder. Confira o servidor local."))?
+            .map_err(|_| {
+                // A stalled socket may never send a close frame. Only retire the
+                // page channel, leaving the independent network guard in place.
+                if polling && self.preview.is_some() {
+                    self.page.worker.abort();
+                }
+                invalid("O Chrome demorou a responder. Confira o servidor local.")
+            })?
     }
 
     // Keep this wait out of interactive polling. Read from an isolated world
@@ -751,11 +860,12 @@ impl Browser {
     async fn loaded_capture(&mut self, compare: bool) -> AppResult<BrowserFrame> {
         timeout(Duration::from_secs(8), async {
             loop {
-                self.loading
+                self.recover_page().await?;
+                self.page.loading
                     .wait_for(|state| matches!(state, PageLoad::Idle))
                     .await
                     .map_err(|_| disconnected())?;
-                let result = read_current_frame(self.committed.clone(), async {
+                let result = read_current_frame(self.page.committed.clone(), async {
                     let context = self.wait_for_paint(false).await?;
                     if compare {
                         self.stable_capture(context).await
@@ -765,7 +875,7 @@ impl Browser {
                 })
                 .await;
                 // A load can start before Chrome commits the new document.
-                if self.loading.has_changed().map_err(|_| disconnected())? {
+                if self.page.loading.has_changed().map_err(|_| disconnected())? {
                     continue;
                 }
                 if let Some(frame) = result? {
@@ -781,8 +891,9 @@ impl Browser {
 
     async fn apply(&mut self, action: BrowserAction) -> AppResult<BrowserFrame> {
         use BrowserAction::*;
+        self.recover_page().await?;
         let lossless = matches!(action, Capture);
-        self.committed.borrow_and_update();
+        self.page.committed.borrow_and_update();
         match action {
             FreezePicker { enabled } => self.freeze_picker(enabled).await?,
             Diagnostics { include, clear } => {
@@ -793,7 +904,7 @@ impl Browser {
             Frame | Capture => {}
             Reload => {
                 self.call("Page.reload", json!({})).await?;
-                self.committed.changed().await.map_err(|_| disconnected())?;
+                self.page.committed.changed().await.map_err(|_| disconnected())?;
             }
             Back | Forward => {
                 let history = self.navigation_history().await?;
@@ -805,11 +916,17 @@ impl Browser {
                 } {
                     self.call("Page.navigateToHistoryEntry", json!({"entryId":id}))
                         .await?;
-                    self.committed.changed().await.map_err(|_| disconnected())?;
+                    self.page.committed.changed().await.map_err(|_| disconnected())?;
                 }
             }
             Navigate { url } => self.navigate(&url).await?,
-            Resize { width, height } => self.resize(width, height).await?,
+            Resize { width, height } => {
+                self.page.resize(width, height).await?;
+                if let Some(preview) = &mut self.preview {
+                    preview.width = width;
+                    preview.height = height;
+                }
+            }
             Mouse {
                 event,
                 x,
@@ -864,7 +981,8 @@ impl Browser {
         // doesn't consume the retry budget for failed reads.
         let mut retries = 0;
         loop {
-            match read_current_frame(self.committed.clone(), self.capture(lossless)).await {
+            self.recover_page().await?;
+            match read_current_frame(self.page.committed.clone(), self.capture(lossless)).await {
                 Ok(Some(frame)) => return Ok(frame),
                 Ok(None) => continue,
                 Err(error) if retries == 3 => return Err(error),

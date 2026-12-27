@@ -123,11 +123,14 @@ fn test_browser(
     Browser {
         port: 9222,
         chrome: Arc::new(Mutex::new(None)),
-        requests,
-        committed,
-        loading,
-        session: "main".into(),
-        worker: tokio::spawn(async {}),
+        preview: None,
+        page: Connection {
+            requests,
+            committed,
+            loading,
+            session: "main".into(),
+            worker: tokio::spawn(async {}),
+        },
         diagnostics: Default::default(),
     }
 }
@@ -511,6 +514,47 @@ async fn preview_server() -> String {
 #[cfg(feature = "integration-inputs")]
 #[tokio::test]
 #[ignore = "Requer Google Chrome local e sockets loopback"]
+async fn chrome_recovers_the_same_page_after_a_transport_loss() {
+    let url = preview_server().await;
+    let mut site = Browser::open(&url, 390, 844).await.unwrap();
+    site.action(BrowserAction::Resize {
+        width: 420,
+        height: 720,
+    })
+    .await
+    .unwrap();
+    let port = site.port();
+    site.call("Runtime.evaluate", json!({
+        "expression": "window.clicks = 0; document.onclick = () => window.clicks++; document.body.click()"
+    })).await.unwrap();
+
+    for _ in 0..2 {
+        let session = site.page.session.clone();
+        site.page.worker.abort();
+        site.page.requests.closed().await;
+        let frame = site.action(BrowserAction::Frame).await.unwrap();
+        assert_ne!(site.page.session, session);
+        assert_eq!(site.port(), port);
+        assert_eq!(frame.url, url);
+        assert_eq!((frame.width, frame.height), (420, 720));
+        let state = site
+            .call("Runtime.evaluate", json!({"expression":"window.clicks"}))
+            .await
+            .unwrap();
+        assert_eq!(state["result"]["value"], 1);
+    }
+    assert!(site
+        .action(BrowserAction::Navigate {
+            url: format!("{url}redirect")
+        })
+        .await
+        .is_err());
+    assert_eq!(site.action(BrowserAction::Frame).await.unwrap().url, url);
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local e sockets loopback"]
 async fn chrome_first_capture_after_local_redirect_needs_no_retry_or_reload() {
     let url = preview_server().await;
     let mut site = Browser::open(&format!("{url}home"), 390, 844)
@@ -739,7 +783,7 @@ async fn chrome_comparison_restores_nested_scroll_and_web_animations() {
     )
     .await
     .unwrap();
-    let mut signal = site.committed.clone();
+    let mut signal = site.page.committed.clone();
     signal.borrow_and_update();
     tokio::select! {
         _ = signal.changed() => {},
