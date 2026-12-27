@@ -155,6 +155,11 @@ export function installTauri() {
       pages: [node("1:0", "CANVAS", "Telas", [node("1:1", "FRAME", "Tela", [])])],
     };
   };
+  // A project that starts from code has the library of the shadcn profiles and no screens.
+  const codeDocuments = (folder, profileId) => ["shadcn-ui", "shadcn-base-ui"].includes(profileId)
+    ? [{ ...blankDocument(folder), id: "biblioteca", name: "Biblioteca.ds.fig",
+      filePath: `${folder}/Biblioteca.ds.fig`, role: "design_system", pages: [], nodeCount: 0 }]
+    : [];
   const createdPlan = (folder) => ({
     repoPath: folder, recommendedId: "root:dev", warnings: [],
     targets: [{
@@ -739,7 +744,8 @@ export function installTauri() {
           }
           repoPath = creating ? `${parent}/${name}` : folder;
           Object.assign(workspace, { documents: [], history: {} }, creating
-            ? { documents: [blankDocument(repoPath)], activeDesignSystemId: profileId } : window.projectDocuments);
+            ? { documents: args.request.source.mode === "code" ? codeDocuments(repoPath, profileId) : [blankDocument(repoPath)],
+              activeDesignSystemId: profileId } : window.projectDocuments);
           if (creating) (window.devServerPlans ??= {})[repoPath] ??= createdPlan(repoPath);
           openRepository(repoPath);
           return structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });

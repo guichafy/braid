@@ -24,8 +24,9 @@ export default function App() {
       <section className="border-l-4 border-brand pl-4">
         <h2 className="font-semibold">Próximo passo</h2>
         <p className="mt-1 text-slate-700">
-          Volte ao Canvas e clique em <strong>Implementar</strong> para transformar uma tela em
-          código. Esta página fica em <code>src/App.tsx</code> e pode ser substituída.
+          Peça uma tela ao agente ou, no Canvas, clique em <strong>Implementar</strong> para
+          transformar uma tela em código. Esta página fica em <code>src/App.tsx</code> e pode ser
+          substituída.
         </p>
       </section>
     </main>

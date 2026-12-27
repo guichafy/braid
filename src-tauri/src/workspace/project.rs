@@ -58,6 +58,8 @@ pub(crate) enum Source {
         #[serde(default)]
         origin: Option<Origin>,
     },
+    /// A project that starts from code: the library of the Design System, without screens.
+    Code,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +103,11 @@ pub(crate) fn directory(path: &Path) -> AppResult<PathBuf> {
         ));
     }
     Ok(dir)
+}
+
+/// The profiles whose projects are born with `Biblioteca.ds.fig`.
+pub(super) fn has_library(ds: &DesignSystemProfile) -> bool {
+    matches!(ds.id.as_str(), "shadcn-ui" | "shadcn-base-ui")
 }
 
 pub(crate) fn profile(store: &DesignSystemStore, id: &str) -> AppResult<DesignSystemProfile> {
@@ -205,7 +212,10 @@ fn create(parent: &Path, name: &str, files: ProjectFiles, report: &dyn Fn(Step))
     let parent = directory(parent)?;
     let ProjectFiles { mut ds, screen, library, credit } = files;
     report(Step::App);
-    let mut app = web_app::render(name, &ds)?;
+    let mut app = match screen {
+        Some(_) => web_app::render(name, &ds)?,
+        None => web_app::render_code(name, &ds)?,
+    };
     if let Some(readme) = app.iter_mut().find(|file| file.path == "README.md") {
         readme.bytes.extend(credit.bytes());
     }
@@ -215,7 +225,8 @@ fn create(parent: &Path, name: &str, files: ProjectFiles, report: &dyn Fn(Step))
     profiles.active_id = ds.id.clone();
     profiles.profiles.push(ds);
 
-    let mut contents = vec![("Telas.fig".to_owned(), screen)];
+    let mut contents = Vec::new();
+    contents.extend(screen.map(|bytes| ("Telas.fig".to_owned(), bytes)));
     contents.extend(library.map(|bytes| ("Biblioteca.ds.fig".to_owned(), bytes)));
     contents.push((
         ".figmify/design-systems.json".into(),
@@ -310,7 +321,8 @@ pub(crate) fn read_fig(path: &Path) -> AppResult<Vec<u8>> {
 
 struct ProjectFiles {
     ds: DesignSystemProfile,
-    screen: Vec<u8>,
+    /// Absent in a project that starts from code.
+    screen: Option<Vec<u8>>,
     library: Option<Vec<u8>>,
     /// Added to the README.
     credit: String,
@@ -329,7 +341,7 @@ impl Source {
                 return Ok(ProjectFiles {
                     ds: configured()?,
                     credit: origin.map(|origin| origin.credit()).transpose()?.unwrap_or_default(),
-                    screen: read_fig(&path)?,
+                    screen: Some(read_fig(&path)?),
                     library: None,
                 })
             }
@@ -342,7 +354,7 @@ impl Source {
                 let ds = configured()?;
                 let mut doc =
                     create_blank_document("Telas.fig".into(), DocumentRole::Screen, Some(size));
-                if matches!(ds.id.as_str(), "shadcn-ui" | "shadcn-base-ui") {
+                if has_library(&ds) {
                     if let Some(frame) = doc.pages.get_mut(0).and_then(|p| p.children.get_mut(0)) {
                         frame
                             .bound_variables
@@ -367,7 +379,7 @@ impl Source {
                     )?;
                     return Ok(ProjectFiles {
                         ds,
-                        screen,
+                        screen: Some(screen),
                         library: Some(generate_shadcn_design_system_fig()?),
                         credit: String::new(),
                     });
@@ -378,14 +390,14 @@ impl Source {
                 let (label, layout) = match template {
                     Template::Custom(id) => {
                         let (ds, screen) = library()?.load(&id, profile_id)?;
-                        return Ok(ProjectFiles { ds, screen, library: None, credit: String::new() });
+                        return Ok(ProjectFiles { ds, screen: Some(screen), library: None, credit: String::new() });
                     }
                     Template::Login => ("Login", Layout::Login),
                     Template::Dashboard => ("Painel", Layout::Dashboard),
                     Template::Checkout => ("Checkout", Layout::Checkout),
                 };
                 let ds = configured()?;
-                if matches!(ds.id.as_str(), "shadcn-ui" | "shadcn-base-ui") {
+                if has_library(&ds) {
                     let lib_bytes = generate_shadcn_design_system_fig()?;
                     let (lib_doc, _) = parse_fig_bytes_with_archive(
                         &lib_bytes,
@@ -402,7 +414,7 @@ impl Source {
                     )?;
                     return Ok(ProjectFiles {
                         ds,
-                        screen,
+                        screen: Some(screen),
                         library: Some(lib_bytes),
                         credit: String::new(),
                     });
@@ -422,15 +434,20 @@ impl Source {
                 apply_ops_to_document(&mut doc, &ops)?;
                 (ds, doc)
             }
+            Self::Code => {
+                let ds = configured()?;
+                let library = has_library(&ds).then(generate_shadcn_design_system_fig).transpose()?;
+                return Ok(ProjectFiles { ds, screen: None, library, credit: String::new() });
+            }
         };
         Ok(ProjectFiles {
             ds,
-            screen: serialize_document_to_fig_bytes(
+            screen: Some(serialize_document_to_fig_bytes(
                 &doc,
                 None,
                 &Default::default(),
                 &Default::default(),
-            )?,
+            )?),
             library: None,
             credit: String::new(),
         })
@@ -443,13 +460,15 @@ pub(crate) fn preview(
     template: Template,
 ) -> AppResult<library::Preview> {
     let files = Source::Template { template }.resolve(profiles, profile_id, Library::local)?;
-    library::preview(&files.screen)
+    let screen = files.screen.ok_or_else(|| invalid("Este template não tem telas."))?;
+    library::preview(&screen)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::figma::sample::{generate_sample_design_system_fig, generate_sample_screen_fig};
+    use crate::workspace::routes::read_routes;
     use serde_json::json;
 
     #[test]
@@ -728,7 +747,7 @@ mod tests {
         let files = ProjectFiles {
             credit: String::new(),
             ds: profile(&DesignSystemStore::default(), "shadcn-ui").unwrap(),
-            screen: b"broken".to_vec(),
+            screen: Some(b"broken".to_vec()),
             library: Some(generate_sample_design_system_fig().unwrap()),
         };
         assert!(create(parent.path(), "Projeto", files, &|_| ()).is_err());
@@ -771,5 +790,69 @@ mod tests {
         assert!(ir.audit.total_instances >= 5);
         assert_eq!(ir.audit.unmapped_instances, 0, "unmapped: {:?}", ir.audit.unmapped_components);
         assert_eq!(ir.audit.coverage_percent, Some(100.0));
+    }
+
+    fn code_project(parent: &Path, profile: &str, store: &DesignSystemStore) -> PathBuf {
+        let request: ProjectRequest = serde_json::from_value(json!({
+            "kind":"create", "parent":parent, "name":profile, "profileId":profile,
+            "source":{"mode":"code"}
+        }))
+        .unwrap();
+        request.load(store).unwrap().target_repo_path.unwrap()
+    }
+
+    #[test]
+    fn code_projects_have_a_library_and_no_screens() {
+        let parent = tempfile::tempdir().unwrap();
+        let store = DesignSystemStore::with_builtin_presets();
+        for profile in ["shadcn-ui", "shadcn-base-ui"] {
+            let root = code_project(parent.path(), profile, &store);
+            assert!(root.join("Biblioteca.ds.fig").is_file(), "{profile}");
+            assert!(!root.join("Telas.fig").exists(), "{profile}");
+            let ws = open(&root).unwrap();
+            assert_eq!(ws.active_ds().id, profile);
+            assert_eq!(ws.documents.len(), 1, "{profile}");
+            assert_eq!(ws.documents[0].role, DocumentRole::DesignSystem);
+            assert!(ws.pending_theme_references.is_empty() && ws.history.by_doc.is_empty());
+            let readme = fs::read_to_string(root.join("README.md")).unwrap();
+            assert!(readme.contains("`Biblioteca.ds.fig`") && !readme.contains("Telas.fig"), "{readme}");
+        }
+    }
+
+    #[test]
+    fn code_projects_of_other_profiles_have_no_design() {
+        let parent = tempfile::tempdir().unwrap();
+        let mut store = DesignSystemStore::with_builtin_presets();
+        let mut personal = store.active().clone();
+        personal.id = "minha-marca".into();
+        personal.is_builtin = false;
+        store.profiles.push(personal);
+        let root = code_project(parent.path(), "minha-marca", &store);
+        let ws = open(&root).unwrap();
+        assert_eq!(ws.active_ds().id, "minha-marca");
+        assert!(ws.documents.is_empty());
+        let readme = fs::read_to_string(root.join("README.md")).unwrap();
+        assert!(!readme.contains(".fig"), "{readme}");
+    }
+
+    #[test]
+    fn code_projects_start_with_an_empty_route_list() {
+        let parent = tempfile::tempdir().unwrap();
+        let store = DesignSystemStore::with_builtin_presets();
+        for profile in ["shadcn-ui", "shadcn-base-ui"] {
+            let root = code_project(parent.path(), profile, &store);
+            let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+            assert_eq!(read_routes(&read("src/routes.ts")), Some(vec![]));
+            assert!(!root.join("src/components/PendingScreen.tsx").exists());
+            let guide = read("AGENTS.md");
+            assert!(guide.contains("src/routes.ts") && guide.contains("src/pages/"), "{guide}");
+            for file in ["AGENTS.md", "README.md", "src/App.tsx"] {
+                assert!(!read(file).contains("PendingScreen"), "{file}");
+            }
+            // The guide teaches the shape that the screen selector reads.
+            let example = guide.split("```ts\n").nth(1).and_then(|rest| rest.split("```").next()).unwrap();
+            let routes = read_routes(example).expect(example);
+            assert!(routes.len() == 1 && routes[0].file.is_some(), "{routes:?}");
+        }
     }
 }

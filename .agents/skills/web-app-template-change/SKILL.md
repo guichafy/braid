@@ -26,7 +26,7 @@ A criação monta as camadas nesta ordem (a última sobrescreve arquivos anterio
    - `stacks/shadcn/` — perfil `shadcn-registry` com **Radix UI** (`new-york`).
    - `stacks/shadcn-base/` — perfil `shadcn-registry` com **Base UI** (`base-vega`, `@base-ui/react`).
    - `stacks/tailwind/` — perfil `shadcn-registry` com `react-aria` (sem `components.json`, pronto para **Inicializar**).
-5. `src-tauri/templates/web/screens/` — só quando o app tem uma página por tela do design (`render_with`): `src/App.tsx` com os endereços e `PendingScreen`. `web_app/pages.rs` gera `src/routes.ts` e `src/pages/*`. Vale para todas as bases, sem dependência nova e sem classes que uma delas não tem.
+5. `src-tauri/templates/web/screens/` — quando o app tem uma página por tela do design (`render_with`) ou começa pelo código (`render_code`): `src/App.tsx` com os endereços e, só com telas, `PendingScreen`. `web_app/pages.rs` gera `src/routes.ts` (vazio em `render_code`) e `src/pages/*`. Vale para todas as bases, sem dependência nova e sem classes que uma delas não tem.
 
 ## Regras obrigatórias
 

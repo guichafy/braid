@@ -31,22 +31,28 @@ function PageList() {
         <p className="text-sm">{project.designSystem}</p>
         <h1 className="mt-1 text-4xl font-bold tracking-tight break-words">{project.name}</h1>
       </header>
-      <nav aria-label="Páginas">
-        <ul className="flex flex-col gap-3">
-          {routes.map(({ path, name }) => (
-            <li key={path}>
-              <a href={`#${path}`} className="flex justify-between gap-6 rounded-xl border px-6 py-4 hover:underline">
-                <span className="min-w-0 font-medium break-words">{name}</span>
-                <code className="shrink-0 text-sm">{path}</code>
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      <p className="border-l-4 border-brand pl-4">
-        Os endereços ficam em <code>src/routes.ts</code>. Para abrir o app direto em uma página,
-        troque esta lista em <code>src/App.tsx</code>.
-      </p>
+      {routes.length === 0 ? (
+        <p className="border-l-4 border-brand pl-4">Nenhuma tela ainda. Peça ao agente.</p>
+      ) : (
+        <>
+          <nav aria-label="Páginas">
+            <ul className="flex flex-col gap-3">
+              {routes.map(({ path, name }) => (
+                <li key={path}>
+                  <a href={`#${path}`} className="flex justify-between gap-6 rounded-xl border px-6 py-4 hover:underline">
+                    <span className="min-w-0 font-medium break-words">{name}</span>
+                    <code className="shrink-0 text-sm">{path}</code>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <p className="border-l-4 border-brand pl-4">
+            Os endereços ficam em <code>src/routes.ts</code>. Para abrir o app direto em uma página,
+            troque esta lista em <code>src/App.tsx</code>.
+          </p>
+        </>
+      )}
     </main>
   );
 }

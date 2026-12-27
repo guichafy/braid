@@ -1030,6 +1030,7 @@ fn fast_refresh_is_already_configured() {
 fn each_file_is_written_once_with_its_final_name() {
     for ds in profiles() {
         check_file_names(&render("Loja", &ds).unwrap());
+        check_file_names(&render_code("Loja", &ds).unwrap());
     }
 }
 
@@ -1372,17 +1373,26 @@ fn generated_apps_install_build_and_run() {
     let screens = pages_for(["Sign In", "Configurações {da} <conta>", "Sign In", "Component Type"]);
     let with_pages = [synced_light("shadcn-ui"), builtin("shadcn-base-ui"), plain.clone()]
         .map(|ds| (format!("Páginas {}", ds.id), ds));
+    // Projects that start from code, with an empty list of pages.
+    let from_code = [builtin("shadcn-ui"), builtin("shadcn-base-ui"), plain.clone()]
+        .map(|ds| (format!("Código {}", ds.id), ds));
     let pending: Vec<_> = [builtin("shadcn-ui"), builtin("shadcn-base-ui"), plain]
         .into_iter()
         .map(named)
         .chain([light])
         .chain(with_pages)
+        .chain(from_code)
         .map(|(name, ds)| (name, ds, ""))
         .chain(exported)
         .map(|(name, ds, format)| {
             let root = temp.path().join(&name);
             let pages = if name.starts_with("Páginas") { screens.as_slice() } else { &[] };
-            write_all(&root, &render_with(&name, &ds, pages).unwrap());
+            let app = if name.starts_with("Código") {
+                render_code(&name, &ds)
+            } else {
+                render_with(&name, &ds, pages)
+            };
+            write_all(&root, &app.unwrap());
             if !format.is_empty() {
                 export(&root, &ds, format);
             }

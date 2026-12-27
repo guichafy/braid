@@ -59,13 +59,36 @@ fn capitalized(word: &str) -> String {
 
 pub(super) fn add_pages(files: &mut Files, pages: &[Page]) {
     add_layer(files, "screens");
+    for page in pages {
+        files.insert(page.file(), source(page).into_bytes());
+    }
+    files.insert("src/routes.ts".into(), routes_module(pages));
+    files.get_mut("AGENTS.md").expect("template file").extend(GUIDE.as_bytes());
+    replace(files, "README.md", HOME_ROW, PAGES_ROWS);
+}
+
+/// The list of pages without any: the agent writes the first one. `library` tells whether the
+/// project has `Biblioteca.ds.fig`.
+pub(super) fn add_code_home(files: &mut Files, library: bool) {
+    add_layer(files, "screens");
+    files.remove("src/components/PendingScreen.tsx");
+    files.insert("src/routes.ts".into(), routes_module(&[]));
+    files.get_mut("AGENTS.md").expect("template file").extend(CODE_GUIDE.as_bytes());
+    replace(files, "README.md", HOME_ROW, CODE_ROWS);
+    let (row, with) = if library { (SCREENS_ROW, LIBRARY_ROW) } else { ("\n| `Telas.fig` | Telas do projeto |", "") };
+    replace(files, "README.md", row, with);
+}
+
+fn routes_module(pages: &[Page]) -> Vec<u8> {
     let mut routes = String::new();
     for page in pages {
         routes += &format!("import {0} from \"@/pages/{0}\";\n", page.component);
-        files.insert(page.file(), source(page).into_bytes());
+    }
+    if !pages.is_empty() {
+        routes += "\n";
     }
     // A screen called "Component Type" already imports a value named ComponentType.
-    routes += "\ninterface Route {\n  path: string;\n  name: string;\n  Page: import(\"react\").ComponentType;\n}\n\n";
+    routes += "interface Route {\n  path: string;\n  name: string;\n  Page: import(\"react\").ComponentType;\n}\n\n";
     routes += "/** The pages of the app. A link to one of them is `<a href=\"#/endereco\">`. */\n";
     routes += "export const routes: Route[] = [\n";
     for page in pages {
@@ -76,9 +99,7 @@ pub(super) fn add_pages(files: &mut Files, pages: &[Page]) {
             page.component
         );
     }
-    files.insert("src/routes.ts".into(), (routes + "];\n").into_bytes());
-    files.get_mut("AGENTS.md").expect("template file").extend(GUIDE.as_bytes());
-    replace(files, "README.md", HOME_ROW, PAGES_ROWS);
+    (routes + "];\n").into_bytes()
 }
 
 /// The name is a string for the parser of JSX, where `{`, `<` and `&` are only text.
@@ -95,6 +116,32 @@ const HOME_ROW: &str = "| `src/App.tsx` | Página inicial, feita para ser substi
 const PAGES_ROWS: &str = "| `src/routes.ts` | Endereço de cada página, como `#/entrar` |
 | `src/pages/` | Uma página por tela do design. As que faltam implementar mostram um aviso |
 | `src/App.tsx` | Abre a página do endereço e lista todas em `#/` |";
+const CODE_ROWS: &str = "| `src/routes.ts` | Endereço de cada página, como `#/entrar` |
+| `src/pages/` | Uma página por tela do app |
+| `src/App.tsx` | Abre a página do endereço e lista todas em `#/` |";
+
+const SCREENS_ROW: &str = "| `Telas.fig` | Telas do projeto |";
+const LIBRARY_ROW: &str = "| `Biblioteca.ds.fig` | Base do Design System |";
+
+const CODE_GUIDE: &str = r##"
+## Páginas
+
+- Cada tela do app é um arquivo em `src/pages/`, com um `export default`.
+- Registre cada página nova em `src/routes.ts`: importe o arquivo de `@/pages/` e acrescente um item à lista, com `path`, `name` e `Page`, neste formato:
+
+```ts
+import Agenda from "@/pages/Agenda";
+
+export const routes: Route[] = [
+  { path: "/agenda", name: "Agenda", Page: Agenda },
+];
+```
+
+- Mantenha a declaração de `Route` que já está no arquivo. Escreva `path` e `name` como texto entre aspas, sem variáveis, funções, `...` nem `routes.push`: a página inicial e o seletor de telas do Figmify leem essa lista.
+- `src/App.tsx` abre a página do endereço depois de `#` e, sem endereço, mostra a lista. Ligue uma página a outra com `<a href="#/endereco">`.
+- Ao remover uma página, tire-a também de `src/routes.ts`.
+- Leve para `src/components/` o que se repete entre as páginas, como menu e cabeçalho.
+"##;
 
 const GUIDE: &str = r##"
 ## Páginas

@@ -84,7 +84,9 @@ export function creationStatus(step: CreationStep, mode: ProjectSource["mode"]):
 export type ProjectSource =
   | { mode: "blank"; preset: keyof typeof screenSizes }
   | { mode: "template"; template: ProjectTemplate }
-  | { mode: "figma"; path: string; origin?: DesignOrigin };
+  | { mode: "figma"; path: string; origin?: DesignOrigin }
+  /** Starts from code: the library of the Design System, without screens. */
+  | { mode: "code" };
 
 /** As the person wrote it. It becomes the credit in the README of the project. */
 export interface DesignOrigin {
