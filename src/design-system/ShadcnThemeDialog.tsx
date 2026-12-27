@@ -13,13 +13,17 @@ import { AlertTriangle, LayoutGrid, Moon, Palette, SlidersHorizontal, Star, Sun,
 import { api } from "../lib/tauri";
 import {
   buildThemeInput,
+  codeChoiceChanged,
   formatThemePreviewCss,
+  themeDestination,
+  themeSummary,
   type ShadcnThemeDraft,
 } from "../lib/shadcnTheme";
 import type {
   ApplyShadcnThemeResult,
   DesignSystemProfile,
   ThemeContext,
+  ThemeScope,
   WorkspaceSnapshot,
   ShadcnThemePreview,
 } from "../types";
@@ -28,6 +32,8 @@ interface ShadcnThemeDialogProps {
   open: boolean;
   onClose: () => void;
   activeDesignSystem: DesignSystemProfile | null;
+  /** The view on screen when the dialog opens decides it. The Canvas selection only counts in `frame`. */
+  scope: ThemeScope;
   docId?: string;
   frameId?: string;
   repoPath: string | null;
@@ -35,7 +41,7 @@ interface ShadcnThemeDialogProps {
   contextKey: string;
   documents: WorkspaceSnapshot["documents"];
   closeState: RefObject<"editing" | "applying" | null>;
-  onApplied: (res: ApplyShadcnThemeResult) => void;
+  onApplied: (res: ApplyShadcnThemeResult, scope: ThemeScope) => void;
   notify: (message: string) => void;
 }
 
@@ -99,18 +105,19 @@ function OpenThemeDialog(props: ShadcnThemeDialogProps) {
   useEffect(() => () => {
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
   }, [opener]);
-  // Capture the opening selection only. Catalog updates must not replace a draft.
-  const [{ docId, frameId }] = useState(() => ({ docId: props.docId, frameId: props.frameId }));
+  // Capture the opening view and selection only. Catalog updates must not replace a draft.
+  const [{ scope, docId, frameId }] = useState(() => props.scope === "library"
+    ? { scope: props.scope } : { scope: props.scope, docId: props.docId, frameId: props.frameId });
   useEffect(() => {
     let current = true;
-    api.getShadcnThemeContext(docId, frameId).then(
+    api.getShadcnThemeContext(scope, docId, frameId).then(
       (value) => { if (current) setContext(value); },
       (err) => { if (current) setError(String(err)); },
     );
     return () => {
       current = false;
     };
-  }, [docId, frameId]);
+  }, [scope, docId, frameId]);
 
   if (context) return <ThemeEditor {...props} context={context} />;
   return <ThemeModal close={onClose}>
@@ -125,6 +132,7 @@ function ThemeEditor({
   const editor = useThemeDraft(original);
   const { state, dispatch, setDraft } = editor;
   const { source: context, draft, mode, view, selection } = state;
+  const library = context.scope === "library";
   const [react, setReact] = useState(false);
   const [tab, setTab] = useState("Temas prontos");
   const advanced = tab === "Avançado";
@@ -169,7 +177,8 @@ function ThemeEditor({
   // Slider edits already supply the full color. Keep focus during their debounce only.
   const editingSlider = loadingPreview && sliderDraft === draft;
   const shown = view === "current" && !session.state && !densityError ? context : preview;
-  const dirty = !!session.state || editor.customized || selection.id !== "current" || draft.syncToCode || !!draft.activeColorMode;
+  const dirty = !!session.state || editor.customized || selection.id !== "current" ||
+    codeChoiceChanged(draft) || !!draft.activeColorMode;
   useLayoutEffect(() => {
     closeState.current = busy ? "applying" : dirty ? "editing" : null;
     return () => { closeState.current = null; };
@@ -219,7 +228,7 @@ function ThemeEditor({
   const refresh = async () => {
     const id = ++reqIdRef.current;
     try {
-      const next = await api.getShadcnThemeContext(context.docId ?? undefined, context.frameId ?? undefined);
+      const next = await api.getShadcnThemeContext(context.scope, context.docId ?? undefined, context.frameId ?? undefined);
       if (reqIdRef.current !== id) return;
       dispatch({ type: "refresh", source: next });
     } catch (err) {
@@ -249,9 +258,9 @@ function ThemeEditor({
     writing.current = true;
     setApplying(true);
     try {
-      const res = await api.applyShadcnTheme(themeInput, preview.reviewId);
+      const res = await api.applyShadcnTheme(themeInput, preview.reviewId, library);
       if (!mounted.current) return;
-      onApplied(res);
+      onApplied(res, context.scope);
       close();
     } catch (err) {
       dispatch({ type: "review" });
@@ -352,7 +361,7 @@ function ThemeEditor({
               </div>
               {preview && <div hidden={!advanced && !preview.codeReview && !state.reviewed}
                 ref={reviewPanel} tabIndex={-1}>
-                <ThemeReview preview={preview} canvasOnly={() => setDraft((d) => ({ ...d, syncToCode: false }))} />
+                <ThemeReview preview={preview} source={context} canvasOnly={() => setDraft((d) => ({ ...d, syncToCode: false }))} />
               </div>}
               {/* Validation and base mismatch */}
               {error && !densityError && (
@@ -429,17 +438,10 @@ function ThemeEditor({
         <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
           <div className="min-w-0 text-xs text-muted" role="status">
             <p className="font-semibold text-ink">
-              {editor.customized ? "Personalizado · " : ""}{selection.name} · {draft.syncToCode ? "Canvas e código" : "Somente no Canvas"}
+              {editor.customized ? "Personalizado · " : ""}{selection.name} · {themeDestination(draft)}
             </p>
             {preview ? <>
-              {preview.changes.length || preview.profileChanges.length || fileCount
-                ? <>
-                  {preview.changes.length} {preview.changes.length === 1 ? "alteração" : "alterações"} no Canvas
-                  {" · "}{preview.affectedFrames.length} {preview.affectedFrames.length === 1 ? "camada" : "camadas"}
-                  {" · "}{preview.profileChanges.length} no perfil
-                </>
-                : "Nenhuma alteração para aplicar"}
-              {fileCount > 0 && ` · ${fileCount} em disco · Desfazer no Canvas não reverte os arquivos.`}
+              {themeSummary(draft, preview)}
               {blocked && <span role="alert" className="text-warning"> · {preview.codeReview?.warnings[0]}</span>}
             </> : loadingPreview ? "Atualizando prévia…" : "Revise os ajustes antes de aplicar."}
           </div>

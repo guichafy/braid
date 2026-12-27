@@ -1,11 +1,14 @@
-import type { ShadcnThemePreview } from "../types";
+import type { ShadcnThemePreview, ThemeContext } from "../types";
 import { ThemeChanges } from "./ThemeStudio";
 
-export function ThemeReview({ preview, canvasOnly }: {
+export function ThemeReview({ preview, source, canvasOnly }: {
   preview: ShadcnThemePreview;
+  source: Pick<ThemeContext, "scope" | "targetDocId">;
   canvasOnly: () => void;
 }) {
   const review = preview.codeReview;
+  const library = source.scope === "library";
+  const place = !library ? "no Canvas" : source.targetDocId ? "na biblioteca" : "no perfil";
   return <div className="space-y-2">
     {review && <section aria-label="Revisão do código" className="space-y-2 rounded-lg border border-line bg-workspace p-3 text-xs text-body">
       <h3 className="font-semibold text-ink">
@@ -26,14 +29,17 @@ export function ThemeReview({ preview, canvasOnly }: {
       {review.compatible && !review.files.length && <p>Nenhum arquivo será alterado.</p>}
       {review.warnings.map((item) => <p key={item} className="text-warning">{item}</p>)}
       {!review.compatible && <>
-        <p>Você pode copiar o CSS ou desmarcar a sincronização para aplicar o tema no Canvas.</p>
+        <p>Você pode copiar o CSS ou desmarcar a sincronização para aplicar o tema {place}.</p>
         <button type="button" className="font-semibold text-accent underline" onClick={canvasOnly}>
-          Manter apenas no Canvas
+          Manter apenas {place}
         </button>
       </>}
     </section>}
     {preview.changes.some(({ token }) => /^--(size-control-|spacing-)/.test(token)) && (
-      <p className="text-xs text-muted">A densidade altera as medidas vinculadas ao estilo {preview.style} no Canvas. Desfaça no documento da biblioteca.</p>
+      <p className="text-xs text-muted">A densidade altera as medidas vinculadas ao estilo {preview.style} {place}. Desfaça no documento da biblioteca{library && ", em Designer"}.</p>
+    )}
+    {library && preview.changes.length > 0 && (
+      <p className="text-xs text-muted">Ao aplicar, o Figmify salva os arquivos .fig do projeto que só tiverem mudanças do tema. Os demais ficam para revisar em Designer.</p>
     )}
     <ThemeChanges preview={preview} />
   </div>;

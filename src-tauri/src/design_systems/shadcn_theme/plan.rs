@@ -277,6 +277,17 @@ fn contrast_dependencies<'a>(
 }
 
 impl ThemePlan {
+    pub(super) fn changed_documents(&self, ws: &WorkspaceState) -> Vec<usize> {
+        let same = |a: &ParsedFigDocument, b: &ParsedFigDocument| {
+            a.variables == b.variables
+                && a.variable_collections == b.variable_collections
+                && a.pages == b.pages
+        };
+        (0..ws.documents.len())
+            .filter(|&index| !same(&ws.documents[index], &self.documents[index]))
+            .collect()
+    }
+
     fn transactions(
         &mut self,
         ws: &WorkspaceState,
@@ -288,7 +299,7 @@ impl ThemePlan {
         let Some(target) = ctx
             .and_then(|c| c.target_doc_id.as_ref())
             .and_then(|id| ws.documents.iter().find(|d| &d.id == id))
-            .or_else(|| studio::target(ws).map(|i| &ws.documents[i]))
+            .or_else(|| studio::target(ws, input.scope).map(|i| &ws.documents[i]))
         else {
             return Ok(());
         };
@@ -406,12 +417,10 @@ impl ThemePlan {
             execute_in_workspace(&mut self.documents, &mut self.history, request)?;
         }
         let mut signature = Sha256::new();
-        for (before, after) in ws.documents.iter().zip(&self.documents) {
+        for index in self.changed_documents(ws) {
+            let (before, after) = (&ws.documents[index], &self.documents[index]);
             let changed_variables = before.variables != after.variables
                 || before.variable_collections != after.variable_collections;
-            if !changed_variables && before.pages == after.pages {
-                continue;
-            }
             // Gate on all changed documents, independent of which details are shown.
             self.resolved.preview.requires_review |= origin != Some(after.id.as_str());
             for (p, q) in before.pages.iter().zip(after.pages.iter()) {
@@ -817,7 +826,7 @@ pub(super) fn prepare_theme_as(
     let context = plan.resolved.context.as_ref();
     let target = context.and_then(|ctx| ctx.target_doc_id.as_ref())
         .and_then(|id| plan.documents.iter().find(|doc| &doc.id == id))
-        .or_else(|| studio::target(ws).map(|idx| &plan.documents[idx]));
+        .or_else(|| studio::target(ws, input.scope).map(|idx| &plan.documents[idx]));
     let preview = &mut plan.resolved.preview;
     // Formula results from the staged documents can change the final colors.
     preview.evaluate_contrast(contrast_dependencies(target, context.and_then(|ctx| ctx.theme_collection_id.as_deref())));
@@ -1397,7 +1406,7 @@ mod tests {
         .unwrap()
         .0;
         crate::figma::parser::resolve_cross_file_references(&mut ws.documents);
-        let ctx = theme_dialog_context(&ws, Some(&ws.documents[1].id), None).unwrap();
+        let ctx = theme_dialog_context(&ws, Some(&ws.documents[1].id), None, ThemeScope::Frame).unwrap();
         let metrics = serde_json::to_value(ctx).unwrap();
         assert_eq!(metrics["metrics"]["sizeControlMd"].as_f64(), Some(38.));
         let height = ws.documents[1]

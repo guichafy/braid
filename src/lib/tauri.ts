@@ -63,6 +63,7 @@ import type {
   SavedThemeCatalog,
   SavedThemeOperation,
   ThemeContext,
+  ThemeScope,
   ShadcnThemeInput,
   ShadcnThemePreview,
   ThemeImportKind,
@@ -262,15 +263,16 @@ export const api = {
   listSavedShadcnThemes: () => invoke<SavedThemeCatalog>("list_saved_shadcn_themes"),
   updateSavedShadcnThemes: (input: { revision: string; operation: SavedThemeOperation }) =>
     invoke<SavedThemeCatalog>("update_saved_shadcn_themes", input),
-  getShadcnThemeContext: (docId?: string, frameId?: string) =>
-    invoke<ThemeContext>("get_shadcn_theme_context", { docId, frameId }),
+  getShadcnThemeContext: (scope: ThemeScope, docId?: string, frameId?: string) =>
+    invoke<ThemeContext>("get_shadcn_theme_context", { scope, docId, frameId }),
   parseShadcnThemeImport: (input: { kind: ThemeImportKind; text: string }) =>
     invoke<ThemeImportResult>("parse_shadcn_theme_import", input),
   // Both calls return contrastPairs for the staged Canvas colors, including formula results.
   previewShadcnTheme: (input: ShadcnThemeInput) =>
     invoke<ShadcnThemePreview>("preview_shadcn_theme", { input }),
-  applyShadcnTheme: (input: ShadcnThemeInput, reviewId: string) =>
-    invokeWithWorkspace<ApplyShadcnThemeResult>("apply_shadcn_theme", { input, reviewId }),
+  // Saving the changed .fig files is not part of the input, which the Design MCP also receives.
+  applyShadcnTheme: (input: ShadcnThemeInput, reviewId: string, saveDocuments: boolean) =>
+    invokeWithWorkspace<ApplyShadcnThemeResult>("apply_shadcn_theme", { input, reviewId, saveDocuments }),
   applyVariableMode: (docId: string, nodeId: string, modeId: string) =>
     invokeWorkspace("apply_variable_mode", { docId, nodeId, modeId }),
   applyCollectionMode: (docId: string, nodeId: string, collectionId: string, modeId: string) =>

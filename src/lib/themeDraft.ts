@@ -249,7 +249,10 @@ export function reduceThemeDraft(state: ThemeDraftState, action: ThemeDraftActio
         ? { ...state.selection, values: { ...state.selection.values, source: action.source, base: action.source.base } }
         : fresh.gallery.find((entry) => entry.id === state.selection.id) ?? fresh.selection;
       const next = choose({ ...state, source: fresh.source, gallery: fresh.gallery }, selection, true);
-      return { ...next, draft: { ...next.draft, syncToCode: action.source.canSync && next.draft.syncToCode } };
+      // A choice that nobody made follows the project, which may have become compatible or not.
+      const chosen = state.draft.syncToCode !== draftFromContext(state.source).syncToCode;
+      const syncToCode = chosen ? action.source.canSync && next.draft.syncToCode : fresh.draft.syncToCode;
+      return { ...next, draft: { ...next.draft, syncToCode } };
     }
   }
 }

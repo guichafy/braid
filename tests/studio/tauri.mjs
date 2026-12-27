@@ -631,21 +631,26 @@ export function installTauri() {
     const darkTokens = themeColors(input, "dark");
     const contrastPairs = [...themeContrast(lightTokens, "light"), ...themeContrast(darkTokens, "dark")];
     const library = workspace.documents.find((doc) => doc.role === "design_system");
+    // Desenvolvedor names no frame. Its theme reaches the open screens only through a library.
+    const developer = input.scope === "library";
+    const screen = developer ? workspace.documents.find((doc) => doc.role === "screen") : null;
+    const target = developer ? { docId: screen?.id, frameId: screen?.pages[0].children[0].id } : input;
     const edits = (input.edits ?? []).filter((key) => !["iconLibrary", "siteMode", "metricOverrides"].includes(key));
     const resolved = { ...input, font: metrics.fontSans, radius: metrics.radiusControl + "px", replace: "Substituir tema", saved: input.saved?.style };
-    const changes = edits.map((token) => {
+    const reachable = developer && !library ? [] : edits.filter((token) => !developer || screen || !["style", "activeColorMode"].includes(token));
+    const changes = reachable.map((token) => {
       const isMode = token === "style" || token === "activeColorMode";
-      const docId = isMode ? input.docId : library?.id ?? input.docId;
+      const docId = isMode ? target.docId : library?.id ?? input.docId;
       return {
         docId, docName: workspace.documents.find((d) => d.id === docId)?.name,
         collectionId: "10:2", modeId: "10:21", variableId: isMode ? null : token,
-        frameId: isMode ? input.frameId : null, frameName: isMode ? "Login" : null,
+        frameId: isMode ? target.frameId : null, frameName: isMode ? "Login" : null,
         mode: "Style", token, before: null, after: String(resolved[token]), conversion: null, derived: false,
       };
     });
     const initial = themeMetrics({ style: input.style });
     for (const [key, value] of Object.entries(input.metricOverrides ?? {})) {
-      if (value === initial[key]) continue;
+      if (value === initial[key] || (developer && !library)) continue;
       const token = "--" + key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
       changes.push({
         docId: library?.id ?? input.docId, docName: library?.name, collectionId: "10:2", modeId: "10:21",
@@ -683,7 +688,11 @@ export function installTauri() {
       metrics, radius: metrics.radiusControl / 16 + "rem",
       lightTokens, darkTokens, contrastPairs,
       styleTokens,
-      changes, reviewId: "review-" + JSON.stringify([input, codeReview]), warnings: [], profileChanges: [],
+      changes, reviewId: "review-" + JSON.stringify([input, codeReview]), warnings: [],
+      profileChanges: developer && !library ? edits.filter((token) => token !== "style").map((token) => ({
+        docId: "", docName: "", collectionId: "", modeId: "", variableId: null, frameId: null, frameName: null,
+        mode: "Atual", token, before: null, after: String(resolved[token]), conversion: null, derived: false,
+      })) : [],
       requiresReview: input.syncToCode || edits.includes("replace") || changes.some((c) => c.docId !== input.docId),
       affectedFrames: changes.filter((c) => c.frameId),
       contrastWarnings: contrastPairs.filter((pair) => pair.grade === "fail")
@@ -970,6 +979,7 @@ export function installTauri() {
           const current = appliedThemes.get(workspace.documents)?.styles[style.toLowerCase()];
           const profile = workspace.designSystems.find((p) => p.id === workspace.activeDesignSystemId);
           return {
+            scope: args.scope, codeSyncReady: Boolean(repoPath) && !window.ambiguousThemeTarget,
             docId: args.docId ?? null, frameId: args.frameId ?? null,
             targetDocId: library?.id ?? args.docId ?? null, targetName: library?.name ?? null,
             themeCollectionId: theme?.id ?? null, styleCollectionId: styles?.id ?? null,
@@ -1033,6 +1043,18 @@ export function installTauri() {
             throw new Error("O tema mudou. Atualize a revisão antes de aplicar.");
           }
           (window.applyShadcnThemeRequests ??= []).push(args.input);
+          const savedDocuments = [];
+          const pendingDocuments = [];
+          if (args.saveDocuments) {
+            for (const id of new Set(preview.changes.map((change) => change.docId))) {
+              const doc = workspace.documents.find((item) => item.id === id);
+              if (doc.filePath && !workspace.history[id]?.dirty) savedDocuments.push(doc.name);
+              else {
+                pendingDocuments.push(doc.name);
+                workspace.history[id] = { ...workspace.history[id], dirty: true, canUndo: true };
+              }
+            }
+          }
           const { lightTokens, darkTokens, metrics, shadow, styleTokens } = preview;
           appliedThemes.set(workspace.documents, {
             lightTokens, darkTokens,
@@ -1051,6 +1073,7 @@ export function installTauri() {
             workspace: structuredClone({ ...workspace, targetRepoPath: repoPath }),
             preview,
             syncedFiles: preview.codeReview?.files.map(({ path }) => path) ?? [],
+            savedDocuments, pendingDocuments,
           };
         }
         case "open_fig_file":

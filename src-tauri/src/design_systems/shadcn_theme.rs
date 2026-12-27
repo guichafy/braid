@@ -21,11 +21,11 @@ use crate::figma::shadcn_kit::{
 use crate::figma::tokens::DesignToken;
 use crate::workspace::web_app::color::{Color, WHITE};
 use crate::workspace::web_app::scheme::SHADCN_SEMANTIC_DEFAULTS;
-use crate::workspace::WorkspaceState;
+use crate::workspace::{matches_disk, save_document, WorkspaceState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) mod base_library;
 mod current;
@@ -44,9 +44,21 @@ use plan::{prepare_theme, ThemePlan};
 pub use current::{theme_context, theme_dialog_context, ThemeContext, ThemeDialogContext};
 pub use studio::{RadiusSource, ThemeMetrics};
 
+/// Where the theme is edited. `Library` is the choice of a developer, who may never open the
+/// Canvas: the theme only starts from a Design System library, never from a frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeScope {
+    #[default]
+    Frame,
+    Library,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShadcnThemeInput {
+    #[serde(default)]
+    pub scope: ThemeScope,
     pub saved: Option<saved::SavedValues>,
     pub doc_id: Option<String>,
     pub frame_id: Option<String>,
@@ -337,7 +349,7 @@ fn local_component_base(repo: &Path) -> Option<&'static str> {
 
 fn resolve_theme(ws: &WorkspaceState, input: &ShadcnThemeInput) -> AppResult<ResolvedTheme> {
     let context = input.source_revision.as_ref().map(|_| {
-        theme_context(ws, input.doc_id.as_deref(), input.frame_id.as_deref())
+        current::context_in(ws, input.doc_id.as_deref(), input.frame_id.as_deref(), input.scope)
     }).transpose()?;
     resolve_with_context(ws, input, context)
 }
@@ -418,7 +430,7 @@ fn resolve_with_context(
 
     let doc = match &context {
         Some(ctx) => ws.documents.iter().find(|d| Some(&d.id) == ctx.target_doc_id.as_ref()),
-        None => studio::target(ws).map(|i| &ws.documents[i]),
+        None => studio::target(ws, input.scope).map(|i| &ws.documents[i]),
     };
     let styles = doc.and_then(|d| d.variable_collections.iter().find(|c| match &context {
         Some(ctx) => Some(&c.id) == ctx.style_collection_id.as_ref(),
@@ -625,11 +637,66 @@ pub fn apply_reviewed_theme(
     input: &ShadcnThemeInput,
     review_id: &str,
 ) -> AppResult<(ShadcnThemePreview, Vec<String>)> {
+    let plan = reviewed_plan(ws, input, review_id)?;
+    publish_theme(ws, plan)
+}
+
+fn reviewed_plan(
+    ws: &WorkspaceState,
+    input: &ShadcnThemeInput,
+    review_id: &str,
+) -> AppResult<ThemePlan> {
     let plan = prepare_theme(ws, input)?;
     if input.source_revision.is_none() || plan.resolved.preview.review_id != review_id {
         return Err(AppError::InvalidInput("O tema mudou. Atualize a revisão antes de aplicar.".into()));
     }
-    publish_theme(ws, plan)
+    Ok(plan)
+}
+
+/// The `.fig` files that a theme changed, by name.
+#[derive(Debug, Default)]
+pub struct ThemeFiles {
+    pub saved: Vec<String>,
+    /// Left for the person to review and save in Designer.
+    pub pending: Vec<String>,
+}
+
+/// Apply the theme and save the files that only have its changes. Someone who never opens the
+/// Canvas has no other moment to save them. The theme is already applied when a file cannot be
+/// saved, so that is not an error: the file stays pending.
+pub fn apply_and_save_theme(
+    ws: &mut WorkspaceState,
+    input: &ShadcnThemeInput,
+    review_id: &str,
+) -> AppResult<(ShadcnThemePreview, Vec<String>, ThemeFiles)> {
+    let plan = reviewed_plan(ws, input, review_id)?;
+    // Afterwards every changed document has pending changes, and no longer matches its file.
+    let changed: Vec<_> = plan
+        .changed_documents(ws)
+        .into_iter()
+        .map(|index| (index, savable_file(ws, index)))
+        .collect();
+    let (preview, synced) = publish_theme(ws, plan)?;
+    let mut files = ThemeFiles::default();
+    for (index, path) in changed {
+        let saved = path.is_some_and(|path| save_document(ws, index, &path, None).is_ok());
+        let list = if saved { &mut files.saved } else { &mut files.pending };
+        list.push(ws.documents[index].name.clone());
+    }
+    Ok((preview, synced, files))
+}
+
+/// The file of a document that can be saved without anyone asking for it: inside the project,
+/// without changes of the person and with the content that this session read or wrote.
+fn savable_file(ws: &WorkspaceState, index: usize) -> Option<PathBuf> {
+    let doc = &ws.documents[index];
+    if ws.history.by_doc.get(&doc.id).is_some_and(|history| history.dirty) {
+        return None;
+    }
+    let path = doc.file_path.as_deref()?;
+    scoped_entry(ws.target_repo_path.as_deref()?, path).ok()?;
+    let path = PathBuf::from(path);
+    matches_disk(ws, index, &path).then_some(path)
 }
 
 fn publish_theme(
@@ -1011,5 +1078,308 @@ mod tests {
         assert!(ws.history.get_or_create(&screen_id).dirty);
         assert!(!ws.history.get_or_create(&screen_id).undo_stack.is_empty());
         assert!(!ws.history.get_or_create(&screen_id).mutated_node_ids.is_empty());
+    }
+
+    fn developer_project() -> (tempfile::TempDir, WorkspaceState) {
+        let parent = tempfile::tempdir().unwrap();
+        let ws = ProjectRequest::Create {
+            parent: parent.path().into(),
+            name: "DeveloperTheme".into(),
+            profile_id: "shadcn-ui".into(),
+            source: Source::Blank {
+                preset: crate::workspace::project::Preset::Desktop,
+            },
+        }
+        .load(&crate::design_systems::DesignSystemStore::with_builtin_presets())
+        .unwrap();
+        (parent, ws)
+    }
+
+    fn library_input(ws: &WorkspaceState, edit: Value) -> ShadcnThemeInput {
+        let ctx = theme_dialog_context(ws, None, None, ThemeScope::Library).unwrap();
+        let ctx = serde_json::to_value(ctx).unwrap();
+        assert_eq!(ctx["scope"], "library");
+        let mut input = json!({"scope": "library", "sourceRevision": ctx["sourceRevision"]});
+        input.as_object_mut().unwrap().extend(edit.as_object().unwrap().clone());
+        input["edits"] = json!(edit.as_object().unwrap().keys().collect::<Vec<_>>());
+        serde_json::from_value(input).unwrap()
+    }
+
+    fn apply_and_save(ws: &mut WorkspaceState, edit: Value) -> ThemeFiles {
+        let input = library_input(ws, edit);
+        let review = preview_theme(ws, &input).unwrap().review_id;
+        apply_and_save_theme(ws, &input, &review).unwrap().2
+    }
+
+    fn position(ws: &WorkspaceState, role: DocumentRole) -> usize {
+        ws.documents.iter().position(|d| d.role == role).unwrap()
+    }
+
+    fn contents(ws: &WorkspaceState) -> Value {
+        json!(ws
+            .documents
+            .iter()
+            .map(|d| {
+                let history = ws.history.by_doc.get(&d.id);
+                (
+                    &d.variables,
+                    &d.variable_collections,
+                    &d.pages,
+                    history.map(|h| (h.dirty, h.undo_stack.len())),
+                )
+            })
+            .collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn library_scope_never_touches_a_screens_file() {
+        // A screens file can also have collections of its own, copied from Figma.
+        for own_collections in [false, true] {
+            let (_parent, mut ws) = developer_project();
+            let root = ws.target_repo_path.clone().unwrap();
+            let library = ws.documents.remove(position(&ws, DocumentRole::DesignSystem));
+            let screen = &mut ws.documents[0];
+            assert_eq!((screen.name.as_str(), &screen.role), ("Telas.fig", &DocumentRole::Screen));
+            if own_collections {
+                screen.variable_collections = library.variable_collections;
+                screen.variables = library.variables;
+            }
+            let (doc, frame) = (screen.id.clone(), screen.pages[0].children[0].id.clone());
+            let before = contents(&ws);
+            let css = std::fs::read_to_string(root.join("src/styles/theme.css")).unwrap();
+
+            // Even a frame sent by mistake must not bring the Canvas back.
+            let ctx = theme_dialog_context(&ws, Some(&doc), Some(&frame), ThemeScope::Library);
+            let ctx = serde_json::to_value(ctx.unwrap()).unwrap();
+            for key in ["docId", "frameId", "targetDocId", "themeCollectionId", "styleCollectionId"] {
+                assert_eq!(ctx[key], Value::Null, "{key}");
+            }
+            for (sync, color) in [(false, "#123456"), (true, "#654321")] {
+                let mut input = library_input(&ws, json!({
+                    "css": format!(":root {{ --primary: {color}; }}"),
+                    "style": "nova",
+                    "activeColorMode": "light",
+                }));
+                input.sync_to_code = sync;
+                input.doc_id = Some(doc.clone());
+                input.frame_id = Some(frame.clone());
+                let preview = preview_theme(&ws, &input).unwrap();
+                assert!(preview.changes.is_empty(), "{:?}", preview.changes);
+                assert!(preview.affected_frames.is_empty());
+                assert!(!preview.profile_changes.is_empty());
+                assert_eq!(contents(&ws), before);
+                let (_, synced, files) =
+                    apply_and_save_theme(&mut ws, &input, &preview.review_id).unwrap();
+                assert_eq!(contents(&ws), before);
+                assert!(files.saved.is_empty() && files.pending.is_empty(), "{files:?}");
+                let tokens = &ws.active_ds().reference_tokens;
+                let primary = tokens.iter().find(|t| t.css_var == "--primary").unwrap();
+                assert_eq!(primary.mode_values["Light"], color);
+                let written = std::fs::read_to_string(root.join("src/styles/theme.css")).unwrap();
+                assert_eq!(written != css, sync);
+                assert_eq!(synced.contains(&"src/styles/theme.css".to_owned()), sync);
+                assert_eq!(written.contains(&format!("--primary: {color};")), sync);
+            }
+        }
+    }
+
+    #[test]
+    fn the_library_reopens_with_the_style_of_the_code() {
+        let (_parent, mut ws) = developer_project();
+        let root = ws.target_repo_path.clone().unwrap();
+        let css = || std::fs::read_to_string(root.join("src/styles/theme.css")).unwrap();
+        let open = |ws: &WorkspaceState| {
+            serde_json::to_value(theme_dialog_context(ws, None, None, ThemeScope::Library).unwrap()).unwrap()
+        };
+        // The name that shadcn/ui used before the eight styles is not one of them.
+        assert_eq!(ws.detected_shadcn.as_ref().unwrap().style.as_deref(), Some("new-york"));
+        assert_eq!(open(&ws)["style"], "Vega");
+        for (edit, radius) in [
+            (json!({"style": "nova"}), "--radius: 0.5rem;"),
+            (json!({"style": "maia"}), "--radius: 0.875rem;"),
+            (json!({"accentTheme": "blue"}), "--radius: 0.875rem;"),
+        ] {
+            let mut input = library_input(&ws, edit);
+            input.sync_to_code = true;
+            let review = preview_theme(&ws, &input).unwrap().review_id;
+            apply_and_save_theme(&mut ws, &input, &review).unwrap();
+            ws.detected_shadcn = crate::design_systems::registry::detect_shadcn_components_json(&root);
+            assert!(css().contains(radius), "{}", css());
+        }
+        let ctx = open(&ws);
+        assert_eq!(ctx["style"], "Maia");
+        let library = &ws.documents[position(&ws, DocumentRole::DesignSystem)];
+        let styles = library.variable_collections.iter().find(|c| c.name == "Style").unwrap();
+        let maia = styles.modes.iter().find(|m| m.name == "Maia").unwrap();
+        assert_eq!(ctx["styleModeId"], maia.mode_id);
+        // The Canvas still starts from the frame, whatever the code says.
+        assert_eq!(theme_context(&ws, None, None).unwrap().style, "Vega");
+    }
+
+    #[test]
+    fn saves_only_clean_files_of_the_project() {
+        let disk = |ws: &WorkspaceState, index: usize| {
+            std::fs::read(ws.documents[index].file_path.as_ref().unwrap()).unwrap()
+        };
+        let dirty = |ws: &WorkspaceState, index: usize| {
+            ws.history.by_doc.get(&ws.documents[index].id).is_some_and(|h| h.dirty)
+        };
+        let (_parent, mut ws) = developer_project();
+        let library = position(&ws, DocumentRole::DesignSystem);
+        let screen = position(&ws, DocumentRole::Screen);
+        // The first change also recalculates the background of the screen, read with less precision.
+        let files = apply_and_save(&mut ws, json!({"css": ":root { --chart-1: #654321; }"}));
+        assert_eq!(files.saved, ["Biblioteca.ds.fig", "Telas.fig"]);
+        // From here on a chart color reaches no layer of a blank screen. A style changes its mode.
+        let screen_before = disk(&ws, screen);
+        let files = apply_and_save(&mut ws, json!({"css": ":root { --chart-1: #123456; }"}));
+        assert_eq!(files.saved, ["Biblioteca.ds.fig"]);
+        assert!(files.pending.is_empty(), "{files:?}");
+        assert!(!dirty(&ws, library));
+        assert!(disk(&ws, screen) == screen_before);
+        let (saved, _) = crate::figma::parser::parse_fig_file_with_archive(
+            Path::new(ws.documents[library].file_path.as_ref().unwrap()),
+            DocumentRole::DesignSystem,
+        )
+        .unwrap();
+        let chart = saved.variables.iter().find(|v| v.name == "color/chart-1").unwrap();
+        assert_eq!(chart.mode_values["10:11"], "#123456");
+        let files = apply_and_save(&mut ws, json!({"style": "nova"}));
+        assert_eq!(files.saved, ["Telas.fig"]);
+        assert!(!dirty(&ws, screen));
+        // Undo still works, and becomes the pending change of the person.
+        let id = ws.documents[screen].id.clone();
+        crate::editor::library::undo_in_workspace(&mut ws.documents, &mut ws.history, &id).unwrap();
+        assert!(dirty(&ws, screen));
+
+        for case in ["changed before", "outside", "link", "never saved"] {
+            let (_parent, mut ws) = developer_project();
+            let outside = tempfile::tempdir().unwrap();
+            let path = std::path::PathBuf::from(ws.documents[library].file_path.clone().unwrap());
+            let other = outside.path().join("Biblioteca.ds.fig");
+            match case {
+                "changed before" => {
+                    let id = ws.documents[library].id.clone();
+                    ws.history.get_or_create(&id).dirty = true;
+                }
+                "outside" => {
+                    std::fs::rename(&path, &other).unwrap();
+                    ws.documents[library].file_path = Some(other.to_string_lossy().into());
+                }
+                "link" => {
+                    #[cfg(unix)]
+                    {
+                        std::fs::rename(&path, &other).unwrap();
+                        std::os::unix::fs::symlink(&other, &path).unwrap();
+                    }
+                }
+                _ => ws.documents[library].file_path = None,
+            }
+            let bytes = |ws: &WorkspaceState| {
+                ws.documents[library].file_path.is_some().then(|| disk(ws, library))
+            };
+            let before = bytes(&ws);
+            let files = apply_and_save(&mut ws, json!({"css": ":root { --chart-1: #123456; }", "style": "nova"}));
+            assert_eq!(files.pending, ["Biblioteca.ds.fig"], "{case}");
+            assert_eq!(files.saved, ["Telas.fig"], "{case}");
+            assert!(bytes(&ws) == before, "{case}");
+            assert!(dirty(&ws, library), "{case}");
+            assert!(!dirty(&ws, screen), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_changed_on_disk_is_never_overwritten() {
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let color = |value: &str| json!({"css": format!(":root {{ --chart-1: {value}; }}")});
+        let (_parent, mut ws) = developer_project();
+        let library = position(&ws, DocumentRole::DesignSystem);
+        let path = std::path::PathBuf::from(ws.documents[library].file_path.clone().unwrap());
+        let original = std::fs::read(&path).unwrap();
+        // The saves of this session are not a change from outside, with or without a thumbnail.
+        assert_eq!(apply_and_save(&mut ws, color("#111111")).saved, ["Biblioteca.ds.fig", "Telas.fig"]);
+        assert_eq!(apply_and_save(&mut ws, color("#222222")).saved, ["Biblioteca.ds.fig"]);
+        crate::workspace::save_document(&mut ws, library, &path, Some(PNG)).unwrap();
+        assert_eq!(apply_and_save(&mut ws, color("#333333")).saved, ["Biblioteca.ds.fig"]);
+
+        // Another program, or git, brought back an earlier version of the same file.
+        for bytes in [original.as_slice(), b"not a figma file"] {
+            std::fs::write(&path, bytes).unwrap();
+            let files = apply_and_save(&mut ws, color("#444444"));
+            assert_eq!(files.pending, ["Biblioteca.ds.fig"]);
+            assert!(files.saved.is_empty());
+            assert!(std::fs::read(&path).unwrap() == bytes);
+            let id = ws.documents[library].id.clone();
+            crate::editor::library::undo_in_workspace(&mut ws.documents, &mut ws.history, &id).unwrap();
+            ws.history.get_or_create(&id).mark_saved();
+        }
+        // A deleted file does not come back without being asked for.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(apply_and_save(&mut ws, color("#555555")).pending, ["Biblioteca.ds.fig"]);
+        assert!(!path.exists());
+
+        // A library without a source file writes the variables that the theme creates in it.
+        let (_parent, mut ws) = developer_project();
+        let source = ws.documents[library].clone();
+        let mut fresh = create_blank_document("Nova.ds.fig".into(), DocumentRole::DesignSystem, None);
+        fresh.variable_collections = source.variable_collections;
+        fresh.variables = source.variables;
+        fresh.variable_collections.retain(|c| c.name == "Theme");
+        fresh.variables.retain(|v| fresh.variable_collections.iter().any(|c| c.id == v.collection_id));
+        ws.documents[library] = fresh;
+        let path = ws.target_repo_path.as_ref().unwrap().join("Nova.ds.fig");
+        crate::workspace::save_document(&mut ws, library, &path, None).unwrap();
+        for value in ["#111111", "#222222"] {
+            let mut edit = color(value);
+            edit["style"] = json!("nova");
+            edit["radius"] = json!("12px");
+            let files = apply_and_save(&mut ws, edit);
+            assert!(files.pending.is_empty(), "{files:?}");
+            assert_eq!(files.saved[0], "Nova.ds.fig");
+        }
+        assert_eq!(ws.documents[library].variable_collections.len(), 2);
+
+        // The same holds for a file that this session has only opened.
+        let (_parent, mut ws) = developer_project();
+        let path = std::path::PathBuf::from(ws.documents[library].file_path.clone().unwrap());
+        let mut edited = ws.documents[library].clone();
+        edited.pages[0].name = "Edited in another program".into();
+        let id = edited.pages[0].id.clone();
+        let bytes = crate::figma::roundtrip::serialize_document_to_fig_bytes(
+            &edited,
+            ws.raw_archives.get(&edited.id),
+            &[id].into(),
+            &Default::default(),
+        )
+        .unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(apply_and_save(&mut ws, color("#666666")).pending, ["Biblioteca.ds.fig"]);
+        assert!(std::fs::read(&path).unwrap() == bytes);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_save_does_not_undo_the_theme() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_parent, mut ws) = developer_project();
+        let root = ws.target_repo_path.clone().unwrap();
+        let library = position(&ws, DocumentRole::DesignSystem);
+        let path = ws.documents[library].file_path.clone().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let lock = |mode| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+        let input = library_input(&ws, json!({"css": ":root { --chart-1: #123456; }"}));
+        let review = preview_theme(&ws, &input).unwrap().review_id;
+        lock(0o555);
+        let result = apply_and_save_theme(&mut ws, &input, &review);
+        lock(0o755);
+        let (preview, _, files) = result.unwrap();
+        assert_eq!(files.pending, ["Biblioteca.ds.fig", "Telas.fig"]);
+        assert!(files.saved.is_empty());
+        assert!(!preview.changes.is_empty());
+        assert!(std::fs::read(&path).unwrap() == before);
+        let doc = &ws.documents[library];
+        assert!(ws.history.by_doc[&doc.id].dirty);
+        let ctx = theme_context(&ws, None, None).unwrap();
+        assert_eq!(ctx.light_tokens["--chart-1"], "#123456");
     }
 }

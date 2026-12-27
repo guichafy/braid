@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { Check, ChevronDown, CodeXml, Contrast, Copy, Import, Palette, RotateCcw, SlidersHorizontal, Type } from "lucide-react";
 import {
   SHADCN_ACCENT_THEMES, SHADCN_BASE_COLORS, SHADCN_ICON_LIBRARIES,
-  SHADCN_RADIUS_OPTIONS, SHADCN_STYLE_OPTIONS, type ShadcnColorSwatch, type ShadcnThemeDraft,
+  SHADCN_RADIUS_OPTIONS, SHADCN_STYLE_OPTIONS, codeChoiceChanged, type ShadcnColorSwatch, type ShadcnThemeDraft,
 } from "../lib/shadcnTheme";
 import type { ThemeField } from "../lib/themeDraft";
 import type { DensityMetric, ShadcnThemePreview } from "../types";
@@ -162,6 +162,8 @@ export function ThemeAdvanced({ editor, session, preview, lastPreview, colorRead
   const reset = (key: ThemeField, name: string) => key in edits && <Reset name={name} reset={() => dispatch({ type: "resetField", field: key })} />;
   const colors = useRef<HTMLDetailsElement>(null);
   const warnings = preview?.contrastWarnings ?? [];
+  // The modes come from the library. Without one there is nothing to choose in the screens.
+  const screenModes = draft.source.scope !== "library" || !!draft.source.targetDocId;
   const adjustedCell = useRef<string | null>(null);
   // The table unmounts while the engine recalculates. Follow the same cell
   // unless the user has already moved focus to another control.
@@ -175,13 +177,13 @@ export function ThemeAdvanced({ editor, session, preview, lastPreview, colorRead
   }, [preview, accessibility]);
   return <div className="space-y-2 text-xs text-body">
     <div className="flex items-center justify-between pb-1">
-      <label>Modo das telas{" "}
+      {screenModes && <label>Modo das telas{" "}
         <select className={field} value={draft.activeColorMode ?? ""}
           onChange={(e) => change({ activeColorMode: e.target.value as ShadcnThemeDraft["activeColorMode"] || undefined })}>
           <option value="">Manter cada tela</option><option value="light">Claro</option><option value="dark">Escuro</option>
         </select>
-      </label>
-      <button type="button" className={textButton} disabled={!editor.customized || !!session.state}
+      </label>}
+      <button type="button" className={textButton + " ml-auto"} disabled={!editor.customized || !!session.state}
         onClick={() => dispatch({ type: "resetTheme" })}>Restaurar tema</button>
     </div>
     <Appearance editor={editor} metrics={metrics} error={error} />
@@ -235,7 +237,7 @@ export function ThemeAdvanced({ editor, session, preview, lastPreview, colorRead
       </div>
       <ThemeImport kind={kind} session={session} incorporate={editor.setDraft} preview={preview} />
     </Group>
-    <Group name="Código" edited={!!edits.iconLibrary || draft.syncToCode} summary={draft.syncToCode ? "Sincronizar" : "Copiar CSS"}>
+    <Group name="Código" edited={!!edits.iconLibrary || codeChoiceChanged(draft)} summary={draft.syncToCode ? "Sincronizar" : "Copiar CSS"}>
       {draft.source.canSync && <>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={draft.syncToCode} onChange={(e) => change({ syncToCode: e.target.checked })} />

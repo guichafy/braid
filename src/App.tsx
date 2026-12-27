@@ -39,6 +39,7 @@ import { noticeDuration } from "./lib/notice";
 import { hideImageNotice, isImageNoticeHidden, unsavedDocuments } from "./lib/projects";
 import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/prototype";
 import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
+import { libraryThemeNotice } from "./lib/shadcnTheme";
 import { lastScreen, pickInitialSelection, rememberScreen, startFrame } from "./lib/startScreen";
 import { DesignStart } from "./projects/DesignStart";
 import { ProjectHome } from "./projects/ProjectHome";
@@ -2063,18 +2064,24 @@ export default function App() {
           documents={workspace.documents}
           onClose={() => setThemeScope(undefined)}
           activeDesignSystem={activeDesignSystem}
+          scope={activeTab === "code" ? "library" : "frame"}
           docId={selectedDoc?.id}
           frameId={rootFrame?.id}
           notify={notify}
-          onApplied={(res) => {
+          onApplied={(res, scope) => {
             setWorkspace(res.workspace);
             void refreshTokens();
+            const library = scope === "library";
             if (res.preview.codeReview?.compatible) {
               setTokensPendingCodeSync(false);
-            } else {
+            } else if (!library || res.preview.changes.length > 0) {
               const libDoc = res.workspace.documents.find((d) => d.role === "design_system");
               if (libDoc) setLastTokenEditedDocId(libDoc.id);
               setTokensPendingCodeSync(true);
+            }
+            if (library) {
+              notify(libraryThemeNotice(res));
+              return;
             }
             const synced =
               res.syncedFiles.length > 0

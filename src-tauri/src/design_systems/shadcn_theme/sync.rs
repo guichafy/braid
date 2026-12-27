@@ -505,7 +505,7 @@ fn describe_reference(change: &studio::ThemeChange) -> String {
 // Only a field in the reviewed delta may displace an existing value.
 fn merge_references(
     profile: &mut Value,
-    plan: &ThemePlan,
+    store: &DesignSystemStore,
     edits: &[studio::ThemeChange],
 ) -> AppResult<Vec<String>> {
     let mut changes = Vec::new();
@@ -513,8 +513,7 @@ fn merge_references(
         .as_array_mut()
         .ok_or_else(conflicting_profile)?;
     for change in edits {
-        let token = plan
-            .design_systems
+        let token = store
             .active()
             .reference_tokens
             .iter()
@@ -548,8 +547,12 @@ fn merge_references(
     Ok(changes)
 }
 
-fn profiles(sync: &mut CodeSyncPlan, ws: &WorkspaceState, plan: &ThemePlan) -> AppResult<()> {
-    let store = &plan.design_systems;
+fn profiles(
+    sync: &mut CodeSyncPlan,
+    ws: &WorkspaceState,
+    store: &DesignSystemStore,
+    changes: &[studio::ThemeChange],
+) -> AppResult<()> {
     let key = (Some(sync.root.clone()), store.active_id.clone());
     let mut edits = ws
         .pending_theme_references
@@ -574,7 +577,7 @@ fn profiles(sync: &mut CodeSyncPlan, ws: &WorkspaceState, plan: &ThemePlan) -> A
         }
         true
     });
-    combine_references(&mut edits, &plan.resolved.preview.profile_changes);
+    combine_references(&mut edits, changes);
     let Some(raw) = sync.originals[PROFILES_FILE].clone() else {
         let mut changes = vec!["Criar o arquivo de perfis com as referências do tema".into()];
         changes.extend(edits.iter().map(describe_reference));
@@ -633,7 +636,7 @@ fn profiles(sync: &mut CodeSyncPlan, ws: &WorkspaceState, plan: &ThemePlan) -> A
         .iter_mut()
         .find(|entry| entry["id"] == store.active_id)
         .ok_or_else(conflicting_profile)?;
-    let fields = merge_references(active, plan, &edits)?;
+    let fields = merge_references(active, store, &edits)?;
     if !fields.is_empty() {
         changes.push(format!(
             "Atualizar as referências do tema ({})",
@@ -647,7 +650,23 @@ fn profiles(sync: &mut CodeSyncPlan, ws: &WorkspaceState, plan: &ThemePlan) -> A
     sync.stage(PROFILES_FILE, serde_json::to_string_pretty(&next)?, changes)
 }
 
-pub(super) fn prepare_code_sync(ws: &WorkspaceState, plan: &ThemePlan) -> AppResult<CodeSyncPlan> {
+/// An app whose files Figmify recognizes, read before any of them is planned to change.
+struct VerifiedApp {
+    sync: CodeSyncPlan,
+    config: Value,
+    detected: registry::DetectedShadcnConfig,
+    css: String,
+}
+
+/// Whether the sync would accept this project as it is. It goes as far as the profiles, because
+/// a draft that starts with the sync chosen must not start blocked.
+pub(super) fn code_sync_ready(ws: &WorkspaceState) -> bool {
+    verify_app(ws)
+        .and_then(|mut app| profiles(&mut app.sync, ws, &ws.design_systems, &[]))
+        .is_ok()
+}
+
+fn verify_app(ws: &WorkspaceState) -> AppResult<VerifiedApp> {
     let root = ws
         .target_repo_path
         .clone()
@@ -666,7 +685,7 @@ pub(super) fn prepare_code_sync(ws: &WorkspaceState, plan: &ThemePlan) -> AppRes
         before_write: None,
     };
     sync.track(CONFIG, true)?;
-    let mut config = registry::parse_config(sync.originals[CONFIG].as_ref().unwrap().as_bytes())
+    let config = registry::parse_config(sync.originals[CONFIG].as_ref().unwrap().as_bytes())
         .ok_or_else(|| {
             AppError::InvalidInput("A configuração de components.json é inválida.".into())
         })?;
@@ -682,16 +701,21 @@ pub(super) fn prepare_code_sync(ws: &WorkspaceState, plan: &ThemePlan) -> AppRes
     for name in [STYLES, MAIN, HTML, PROJECT, THEME_FILE] {
         sync.track(name, true)?;
     }
-    let previous_css = verify_layout(&sync)?;
+    let css = verify_layout(&sync)?;
+    sync.track(PROFILES_FILE, false)?;
+    Ok(VerifiedApp { sync, config, detected, css })
+}
+
+pub(super) fn prepare_code_sync(ws: &WorkspaceState, plan: &ThemePlan) -> AppResult<CodeSyncPlan> {
+    let VerifiedApp { mut sync, mut config, detected, css: previous_css } = verify_app(ws)?;
     if plan.resolved.code_style.is_some() {
         // Local primitives take precedence over the base embedded in a preset.
         sync.track("src/components/ui/button.tsx", false)?;
         sync.track("package.json", false)?;
     }
-    sync.track(PROFILES_FILE, false)?;
-    profiles(&mut sync, ws, plan)?;
     let resolved = &plan.resolved;
     let preview = &resolved.preview;
+    profiles(&mut sync, ws, &plan.design_systems, &preview.profile_changes)?;
     sync.stage(
         THEME_FILE,
         preview.css_declarations.clone(),
@@ -944,6 +968,52 @@ mod tests {
         assert!(preview.code_review.is_none());
         apply_reviewed_theme(&mut ws, &input, &preview.review_id).unwrap();
         assert_ne!(state(&ws), before);
+    }
+
+    #[test]
+    fn sync_is_ready_only_in_a_verified_app() {
+        for profile in ["shadcn-ui", "shadcn-base-ui"] {
+            let (_parent, mut ws, _) = project(profile);
+            let root = ws.target_repo_path.clone().unwrap();
+            // A ready project must also accept the draft that the dialog opens with.
+            let check = |ws: &WorkspaceState, ready: bool, case: &str| {
+                let ctx = theme_dialog_context(ws, None, None, ThemeScope::Library).unwrap();
+                let ctx = serde_json::to_value(ctx).unwrap();
+                assert_eq!(ctx["codeSyncReady"], ready, "{case}");
+                let input = ShadcnThemeInput {
+                    scope: ThemeScope::Library,
+                    source_revision: ctx["sourceRevision"].as_str().map(String::from),
+                    sync_to_code: true,
+                    ..Default::default()
+                };
+                let review = preview_theme(ws, &input).unwrap().code_review.unwrap();
+                assert_eq!(review.compatible, ready, "{case}: {review:?}");
+            };
+            check(&ws, true, profile);
+            for (path, invalid) in [
+                (CONFIG, "broken"),
+                (CONFIG, r#"{"tailwind":{"css":"app/globals.css","cssVariables":true}}"#),
+                (STYLES, r#"@import "tailwindcss";"#),
+                (THEME_FILE, ":root { --user: 1; }"),
+                (THEME_FILE, "/* mine */ body { color: red; }"),
+                (PROFILES_FILE, "broken"),
+            ] {
+                let original = fs::read(root.join(path)).unwrap();
+                fs::write(root.join(path), invalid).unwrap();
+                check(&ws, false, path);
+                fs::write(root.join(path), original).unwrap();
+            }
+            check(&ws, true, "restored");
+            // The profile chosen in the window is not the one that the project saved.
+            let saved = ws.design_systems.active_id.clone();
+            let other = if saved == "shadcn-ui" { "shadcn-base-ui" } else { "shadcn-ui" };
+            if ws.design_systems.set_active(other).is_ok() {
+                check(&ws, false, "another profile");
+                ws.design_systems.set_active(&saved).unwrap();
+            }
+            ws.target_repo_path = None;
+            check(&ws, false, "without a repository");
+        }
     }
 
     #[test]

@@ -541,7 +541,11 @@ export interface OfficialThemePreset extends ThemeSample {
   values: ThemeImportResult;
 }
 
+/** Designer edits from the selected frame. Desenvolvedor only reaches a Design System library. */
+export type ThemeScope = "frame" | "library";
+
 export interface ThemeContext extends ThemeSample {
+  scope: ThemeScope;
   officialPresets: OfficialThemePreset[];
   styleMetrics: Record<string, ThemeMetrics>;
   gallery: ThemeSuggestion[];
@@ -561,7 +565,10 @@ export interface ThemeContext extends ThemeSample {
   shadow: number | null;
   detectedShadcn: DetectedShadcnConfig | null;
   base: "radix" | "base";
+  /** There is a repository. */
   canSync: boolean;
+  /** The repository was read and can receive the theme as it is. */
+  codeSyncReady: boolean;
   sourceRevision: string;
 }
 
@@ -601,6 +608,7 @@ export interface ThemeImportResult {
 }
 
 export interface ShadcnThemeInput {
+  scope?: ThemeScope;
   saved?: SavedThemeValues;
   metricOverrides?: MetricOverrides;
   radiusSource?: "current" | "style" | "custom";
@@ -691,6 +699,8 @@ export interface ApplyShadcnThemeResult {
   workspace: WorkspaceSnapshot;
   preview: ShadcnThemePreview;
   syncedFiles: string[];
+  savedDocuments: string[];
+  pendingDocuments: string[];
 }
 
 export interface TokenMappingEntry {

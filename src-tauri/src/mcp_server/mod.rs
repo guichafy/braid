@@ -1929,7 +1929,12 @@ fn execute_write(ws: &mut WorkspaceState, tool_name: &str, args: &Value) -> (Str
         }
 
         "apply_shadcn_theme" => {
-            let mut input: ShadcnThemeInput = match serde_json::from_value(args.clone()) {
+            // Only the interface chooses the library scope, for who never opens the Canvas.
+            let mut args = args.clone();
+            if let Some(args) = args.as_object_mut() {
+                args.remove("scope");
+            }
+            let mut input: ShadcnThemeInput = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return (format!("Invalid theme input: {e}"), false),
             };
