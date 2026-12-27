@@ -297,7 +297,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
       onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
         event.preventDefault();
-        escape();
+        if (!event.repeat) escape();
       }}>
       <header className="flex h-16 items-center justify-between gap-2 border-b border-line bg-panel px-4 sm:px-7">
         <FigmifyBrand />

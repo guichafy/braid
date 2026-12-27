@@ -41,6 +41,8 @@ export interface RunController {
   quietReason: string;
   // The app may still start or open on its own.
   settling: boolean;
+  // A request of the person took over before that ended, and has not opened the page or given up.
+  tookOver: boolean;
   run: (options?: { forceInstall?: boolean }) => void;
   view: () => void;
   // Uses a Vite that is already running and opens its app.
@@ -159,6 +161,10 @@ export function useRunProject(
   const [onlyInstalled, setOnlyInstalled] = useState(false);
   const request = useRef<Request | null>(null);
   const openIds = useRef(0);
+  // Set while `tookOver`, with the stops of the visit at that moment.
+  const [takeover, setTakeover] = useState<{ stops: number } | null>(null);
+  // The page that a request asked for and that is not on screen yet.
+  const [pageOnWay, setPageOnWay] = useState<number | null>(null);
   const prepared = useRef<ProjectOpening | null>(null);
   // The new project whose libraries need nothing else on their own.
   const [settledCreation, setSettledCreation] = useState<ProjectOpening | null>(null);
@@ -179,6 +185,8 @@ export function useRunProject(
     setChecked(null);
     setRefusal(null);
     setOpenRequest(null);
+    setTakeover(null);
+    setPageOnWay(null);
     setFailures(0);
     setUsed(false);
     setOnlyInstalled(false);
@@ -189,6 +197,8 @@ export function useRunProject(
     setQuiet({ opening, hasLeft, stage: "waiting", taken: false, acts, refusal: null });
     // The computer may have changed since the same project was open before.
     setChecked(null);
+    setTakeover(null);
+    setPageOnWay(null);
     dropQuietPage();
   } else if (quiet.hasLeft !== hasLeft) {
     // Another folder in the same opening. A start already under way was not meant for it.
@@ -200,6 +210,10 @@ export function useRunProject(
     setQuiet({ ...quiet, stage: "settling" });
   }
   const settling = quiet.stage === "settling";
+  // A request ends when it has no stage and no page to wait for, or when the server was stopped.
+  if (takeover && ((stage === "idle" && pageOnWay === null) || devServer.stops() !== takeover.stops)) {
+    setTakeover(null);
+  }
   useLayoutEffect(() => () => {
     request.current = null;
     asked.current = false;
@@ -247,6 +261,7 @@ export function useRunProject(
     };
     request.current = item;
     asked.current = true;
+    if (quiet.stage !== "over") setTakeover({ stops: item.stops });
     // From here on it is the person who runs the project, also when this is refused.
     automatic.current = null;
     setQuiet((start) => ({ ...start, stage: "over", taken: true }));
@@ -274,9 +289,9 @@ export function useRunProject(
     }
     // Decided now: the agent may have connected during the install.
     const { session, busy } = live.current.code;
-    setOpenRequest({
-      id: ++openIds.current, url, isolated: session.connected || busy, started: item.kind === "run", quiet: false,
-    });
+    const id = ++openIds.current;
+    setOpenRequest({ id, url, isolated: session.connected || busy, started: item.kind === "run", quiet: false });
+    setPageOnWay(id);
     live.current.showCode("browser");
   }
 
@@ -514,6 +529,7 @@ export function useRunProject(
   });
 
   const settled = useCallback((id: number) => {
+    setPageOnWay((page) => (page === id ? null : page));
     if (automatic.current?.openId !== id) return;
     automatic.current = null;
     setQuiet((start) => (start.stage === "settling" ? { ...start, stage: "over" } : start));
@@ -653,6 +669,7 @@ export function useRunProject(
     settled,
     quietReason,
     settling,
+    tookOver: takeover !== null,
     run,
     view,
     connect: (candidateId) => void connect(candidateId),

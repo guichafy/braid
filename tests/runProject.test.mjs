@@ -4,7 +4,7 @@ import {
   forgetScript, installSummary, lastScript, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
   quietStep, quietTarget, rememberScript, runCommands, runPhase, scriptCommands, visibleCommand, willInstall,
 } from "../src/agent/runProject.ts";
-import { forgetSharing, rememberSharing, savedSharing, sharesQuietly } from "../src/agent/browser.ts";
+import { forgetSharing, opensShared, rememberSharing, savedSharing, sharesQuietly } from "../src/agent/browser.ts";
 
 const target = (state = "ready", { trusted = true, installTrusted = true, packages = [] } = {}) => ({
   id: "root:dev", trusted,
@@ -320,4 +320,14 @@ test("a page opened without a click is shared only by a choice or in a project j
   assert.equal(sharesQuietly(null, true), true);
   assert.equal(sharesQuietly(true, false), true);
   assert.equal(sharesQuietly(false, true), false);
+});
+
+test("an unasked page is shared only with a local agent that has no session yet", () => {
+  const page = { saved: null, createdByFigmify: true, localAgent: true, connected: false };
+  assert.equal(opensShared(page), true);
+  assert.equal(opensShared({ ...page, localAgent: false }), false);
+  assert.equal(opensShared({ ...page, connected: true }), false);
+  assert.equal(opensShared({ ...page, saved: false }), false);
+  assert.equal(opensShared({ ...page, createdByFigmify: false }), false);
+  assert.equal(opensShared({ ...page, createdByFigmify: false, saved: true }), true);
 });

@@ -434,16 +434,13 @@ async function askInCode(page, text = "Ajuste o botão") {
 }
 const permit = (page) => button(page, "Permitir uma vez");
 async function createWithBusyAgent(page) {
-  // A local agent would share the page that is about to open, which holds its messages. A cloud one
-  // takes no local page, so it can be at work before the install.
-  await page.evaluate(async () => {
-    window.permissionRequests = [{ title: "Editar App.tsx?" }];
-    const { acpConfig } = await window.__TAURI_INTERNALS__.invoke("get_workspace_state", {});
-    acpConfig.args = ["acp", "--cloud"];
-  });
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
   const check = await holdAnswer(page, "project_environment");
   await create(page);
   await check.held();
+  // Sending waits for the page to be shared, unless a session is already connected.
+  await openDeveloper(page);
+  await button(page, "Conectar agente").click();
   await askInCode(page);
   await expect(permit(page)).toBeVisible();
   await check.release();
@@ -1375,6 +1372,12 @@ test("each step goes back to where the person came from", async ({ page }) => {
     await back();
     await expect(home).toBeFocused();
   }
+  // A key held down repeats, and only its first press goes back.
+  await chooseDesign(page, "Em branco");
+  for (let press = 0; press < 3; press++) await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(design).toBeFocused();
+  await button(page, "Projetos").click();
   // A second Esc in a row must not close the screen itself.
   await chooseDesign(page, "Em branco");
   await page.keyboard.press("Escape");
@@ -1602,12 +1605,115 @@ for (const shared of [true, false]) {
 test("a project entered while another was still opening is not held by it", async ({ page }) => {
   await page.evaluate(() => { window.installSteps = ["wait"]; });
   await createFromCode(page);
+  await run(page, "Instalando dependências…").click();
   await expectHeld(page);
-  // Shared, so that only the hold of the previous project could keep it waiting.
-  await sharing(page, blog);
+  // The next project is still being read, so it is settling too. It opens apart from the agent, and
+  // only what the previous one left behind could make it wait.
+  // It reopens in Desenvolvedor, so that it is settling from its first frame.
+  await page.evaluate((project) => {
+    localStorage.setItem("figmify.project-views", JSON.stringify([{ project, value: "developer" }]));
+  }, blog);
   await button(page, "Projetos").click();
+  const reading = await holdAnswer(page, "dev_server_state");
   await openFrom(page, blog);
+  await reading.held();
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
   await chat(page).fill(wish);
+  await expectSends(page);
+});
+
+// The person may run the project before it opened on its own. The message still waits for the page.
+for (const [when, label] of [["installs", "Instalando dependências…"], ["starts", "Iniciando o app…"]]) {
+  test(`a click while the new project ${when} keeps the message until the page opened`, async ({ page }) => {
+    await page.evaluate((waits) => {
+      window.installSteps = waits ? ["wait"] : [];
+      window.devServerStayStarting = true;
+    }, when === "installs");
+    const opening = await delay(page, "open_code_browser");
+    await createFromCode(page);
+    await run(page, label).click();
+    await expectHeld(page);
+    if (when === "installs") {
+      await finishInstall(page);
+      await expect(run(page, "Iniciando o app…")).toBeVisible();
+      await expectHeld(page);
+    }
+    await page.evaluate(() => window.emitDevServerUpdate({ status: "running", url: "http://localhost:5173/", port: 5173 }));
+    await opening.held();
+    await expectHeld(page);
+    await opening.release();
+    await expect(browser(page).getByRole("img")).toBeVisible();
+    await expectSends(page);
+    expect(await opened(page)).toMatchObject([{ share: true }]);
+  });
+}
+
+const menuAction = async (page, name) => {
+  await button(bar(page), "Mais opções do projeto").click();
+  await button(menu(page), name).click();
+};
+
+test("a click that fails releases the message", async ({ page }) => {
+  await createFromCode(page);
+  await run(page, "Instalando dependências…").click();
+  await expectHeld(page);
+  await finishInstall(page, { error: "Não foi possível baixar as bibliotecas." });
+  await expect(browser(page)).toContainText("Não foi possível baixar as bibliotecas.");
+  await expectSends(page);
+});
+
+test("a click that is cancelled releases the message", async ({ page }) => {
+  await createFromCode(page);
+  await run(page, "Instalando dependências…").click();
+  await expectHeld(page);
+  await menuAction(page, "Cancelar");
+  await expectSends(page);
+});
+
+test("stopping the server after a click releases the message", async ({ page }) => {
+  await page.evaluate(() => { window.installSteps = []; window.devServerStayStarting = true; });
+  await createFromCode(page);
+  await run(page, "Iniciando o app…").click();
+  await expectHeld(page);
+  await button(server(page), "Parar servidor local").click();
+  await expectSends(page);
+});
+
+test("closing what a click asked releases the message", async ({ page }) => {
+  await createFromCode(page);
+  await expect(run(page, "Instalando dependências…")).toBeVisible();
+  await page.evaluate((tools) => { window.projectEnvironment = tools; },
+    { node: tool("Node.js", false), manager: tool("npm", false), chrome: tool("Google Chrome", true) });
+  await run(page, "Instalando dependências…").click();
+  const question = page.getByRole("dialog", { name: "Falta instalar o Node.js" });
+  await button(question, "Fechar").click();
+  await expect(page.getByText(hold, { exact: true })).toHaveCount(0);
+  // The install that goes on still holds it, for its own reason.
+  await expect(page.getByText(installHold, { exact: true })).toBeVisible();
+  await finishInstall(page);
+  await expectSends(page);
+});
+
+test("running the project again after it opened does not hold the message", async ({ page }) => {
+  await page.evaluate(() => { window.installSteps = []; });
+  await createFromCode(page);
+  await expectAppOpenOnce(page);
+  await chat(page).fill(wish);
+  await page.evaluate(() => { window.devServerStayStarting = true; });
+  for (const again of [
+    () => menuAction(page, "Reiniciar"),
+    async () => {
+      await button(server(page), "Parar servidor local").click();
+      await run(page).click();
+    },
+  ]) {
+    await again();
+    await expect(run(page, "Iniciando o app…")).toBeVisible();
+    await expect(page.getByText(hold, { exact: true })).toHaveCount(0);
+    await expect(send(page)).toBeEnabled();
+    await page.evaluate(() => window.emitDevServerUpdate({ status: "running", url: "http://localhost:5173/", port: 5173 }));
+    await expect(run(page, "Ver app")).toBeVisible();
+  }
   await expectSends(page);
 });
 
