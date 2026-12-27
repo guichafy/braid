@@ -679,6 +679,14 @@ export interface ShadcnThemePreview {
   ignoredTokens: string[];
 }
 
+export interface AttachShadcnLibraryResult {
+  workspace: WorkspaceSnapshot;
+  /** Where the theme of the library came from. `null` when a library was already open. */
+  theme: "project" | "default" | "existing" | null;
+  /** Variables of the project that were not understood and kept the default. */
+  skipped: string[];
+}
+
 export interface ApplyShadcnThemeResult {
   workspace: WorkspaceSnapshot;
   preview: ShadcnThemePreview;

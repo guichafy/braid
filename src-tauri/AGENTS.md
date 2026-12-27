@@ -9,7 +9,7 @@ A raiz de `src-tauri/src/` mantém apenas a infraestrutura do crate:
 - [src/main.rs](src/main.rs) — entrada do binário (inclui modo `--acp-mock-agent` e servidor MCP stdio).
 - [src/lib.rs](src/lib.rs) — `ManagedAppState`, ciclo de vida Tauri, `generate_handler!` e coordenação de comandos (com testes de turno/cancelamento em [src/prompt_tests.rs](src/prompt_tests.rs)).
 - [src/error.rs](src/error.rs) — `AppError` e `AppResult<T>` serializados como texto para a interface.
-- [src/fs_atomic.rs](src/fs_atomic.rs) — `write_atomic` e `replace_file` (substituição via arquivo temporário + `persist`).
+- [src/fs_atomic.rs](src/fs_atomic.rs) — `write_atomic` e `replace_file` (substituição via arquivo temporário + `persist`) e `create_file` (cria o arquivo completo sem substituir o que existir).
 
 Fora de `src/`, [templates/web/](templates/web) guarda os arquivos do app que **Criar projeto** grava, embutidos no binário. As regras estão em [src/workspace/AGENTS.md](src/workspace/AGENTS.md).
 

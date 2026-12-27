@@ -11,6 +11,8 @@ import {
   Frame,
   Hand,
   Layers,
+  Library,
+  LoaderCircle,
   Maximize2,
   Minus,
   MousePointer2,
@@ -101,6 +103,9 @@ interface CanvasViewportProps {
   onCopyAsFigma: (nodeId: string) => void;
   onCreateNewDocument: () => void;
   onOpenFig: () => void;
+  /** Only when the open repository can receive the base of the Design System. */
+  onCreateBase?: () => void;
+  creatingBase?: boolean;
   onApplyVariableMode: (nodeId: string, modeId: string) => void;
   onApplyCollectionMode?: (
     nodeId: string,
@@ -170,6 +175,8 @@ export function CanvasViewport({
   onCopyAsFigma,
   onCreateNewDocument,
   onOpenFig,
+  onCreateBase,
+  creatingBase = false,
   onApplyVariableMode,
   onApplyCollectionMode,
   onOpenShadcnTheme,
@@ -1312,24 +1319,39 @@ export function CanvasViewport({
   };
 
   if (!rootFrame) {
+    // A document without a frame is another situation: the project already has a design.
+    const offersBase = Boolean(onCreateBase) && !docId;
+    const primary = "flex items-center gap-2 rounded-lg bg-action px-3.5 py-2 text-xs font-medium text-white hover:bg-action-hover aria-disabled:cursor-default aria-disabled:opacity-60";
+    const secondary = "flex items-center gap-2 rounded-lg border border-edge bg-panel px-3.5 py-2 text-xs font-medium text-body hover:bg-hover";
     return (
       <section className="figmify-canvas-grid flex flex-1 flex-col items-center justify-center p-8 text-center">
         <Layers className="h-10 w-10 text-muted" aria-hidden="true" />
         <h1 className="mt-3 text-base font-semibold text-body">
-          {docId ? "Nenhum frame selecionado" : "Comece sua primeira tela"}
+          {docId ? "Nenhum frame selecionado" : offersBase ? "Comece pelo Design System do projeto" : "Comece sua primeira tela"}
         </h1>
-        <p className="mt-1 max-w-sm text-sm leading-relaxed text-muted">
+        {offersBase && (
+          <>
+            <p className="mt-1 max-w-sm text-sm leading-relaxed text-muted">
+              A base traz os componentes do shadcn/ui com as cores do projeto, e o código não muda.
+            </p>
+            <button type="button" aria-disabled={creatingBase || undefined} onClick={onCreateBase} className={`mt-5 ${primary}`}>
+              {creatingBase
+                ? <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" />
+                : <Library size={15} aria-hidden="true" />}
+              {creatingBase ? "Criando a base do Design System…" : "Criar base do Design System"}
+            </button>
+          </>
+        )}
+        <p className={`max-w-sm text-sm leading-relaxed text-muted ${offersBase ? "mt-6" : "mt-1"}`}>
           {docId
             ? "Selecione um frame na barra lateral, crie uma tela ou cole uma seleção do Figma."
-            : "Abra um arquivo .fig, crie uma tela em branco ou cole uma seleção do Figma."}
+            : `${offersBase ? "Ou abra" : "Abra"} um arquivo .fig, crie uma tela em branco ou cole uma seleção do Figma.`}
         </p>
-        <div className="mt-5 flex items-center gap-2">
-          <button type="button" onClick={onCreateNewDocument}
-            className="flex items-center gap-2 rounded-lg bg-action px-3.5 py-2 text-xs font-medium text-white hover:bg-action-hover">
+        <div className={`flex items-center gap-2 ${offersBase ? "mt-3" : "mt-5"}`}>
+          <button type="button" onClick={onCreateNewDocument} className={offersBase ? secondary : primary}>
             <FilePlus2 size={15} aria-hidden="true" /> Criar tela em branco
           </button>
-          <button type="button" onClick={onOpenFig}
-            className="flex items-center gap-2 rounded-lg border border-edge bg-panel px-3.5 py-2 text-xs font-medium text-body hover:bg-hover">
+          <button type="button" onClick={onOpenFig} className={secondary}>
             <FolderOpen size={15} aria-hidden="true" /> Abrir .fig
           </button>
         </div>

@@ -27,7 +27,8 @@ use crate::design_systems::registry::load_shadcn_registry_source;
 use crate::design_systems::token_agent::{build_token_task_instructions, TokenTaskKind};
 use crate::design_systems::tokens_scanner::{scan_repository_tokens, RepoTokensScan};
 use crate::design_systems::{
-    shadcn_theme, CreateDesignSystemInput, DesignSystemStore, UpdateDesignSystemInput, UpdateDsTokenConfigInput,
+    shadcn_theme::{self, base_library::{self, BaseTheme}},
+    CreateDesignSystemInput, DesignSystemStore, UpdateDesignSystemInput, UpdateDsTokenConfigInput,
 };
 use crate::editor::components::{
     instantiate_symbol_in_doc, switch_instance_variant,
@@ -500,54 +501,42 @@ fn set_instance_property(
     Ok(ws.to_update())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachShadcnLibraryResult {
+    workspace: WorkspaceUpdate,
+    /// `None` when a library was already open.
+    theme: Option<BaseTheme>,
+    skipped: Vec<String>,
+}
+
 #[tauri::command]
 async fn attach_shadcn_library(
     state: State<'_, ManagedAppState>,
-) -> AppResult<WorkspaceUpdate> {
-    let repo_opt = {
-        let ws = state.workspace.lock();
-        if ws.documents.iter().any(|d| {
-            d.role == DocumentRole::DesignSystem
-                && d.variable_collections.iter().any(|c| c.name == "Theme")
-                && d.variable_collections.iter().any(|c| c.name == "Style")
-        }) {
-            return Ok(ws.to_update());
-        }
-        ws.target_repo_path.clone()
-    };
-
-    let (doc, archive) = tokio::task::spawn_blocking(move || -> AppResult<_> {
-        let bytes = figma::shadcn_kit::generate_shadcn_design_system_fig()?;
-        let mut disk_path: Option<String> = None;
-        if let Some(repo) = repo_opt {
-            if let Ok(target) = acp::files::scoped_entry(&repo, "Biblioteca.ds.fig") {
-                if !target.exists() {
-                    fs_atomic::write_atomic(&target, &bytes)?;
-                    disk_path = Some(target.to_string_lossy().into_owned());
-                }
+) -> AppResult<AttachShadcnLibraryResult> {
+    let state = state.workspace.clone();
+    tokio::task::spawn_blocking(move || {
+        let (root, profiles) = {
+            let ws = state.lock();
+            if base_library::is_open(&ws) {
+                return Ok(AttachShadcnLibraryResult { workspace: ws.to_update(), theme: None, skipped: Vec::new() });
             }
-        }
-        figma::parser::parse_fig_bytes_with_archive(
-            &bytes,
-            disk_path,
-            "Biblioteca.ds.fig".into(),
-            DocumentRole::DesignSystem,
-        )
+            (ws.target_repo_path.clone(), ws.design_systems.clone())
+        };
+        // The agent may have configured shadcn/ui after the project was opened.
+        let config = root.as_deref().and_then(design_systems::registry::detect_shadcn_components_json);
+        let library = base_library::create_base_library(root.as_deref(), config.as_ref(), &profiles)?;
+        let (theme, skipped) = (library.theme, library.skipped.clone());
+        let mut ws = state.lock();
+        let entered = library.enter(&mut ws, root.as_deref())?;
+        Ok(AttachShadcnLibraryResult {
+            workspace: ws.to_update(),
+            theme: entered.then_some(theme),
+            skipped: if entered { skipped } else { Vec::new() },
+        })
     })
     .await
-    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
-
-    let mut ws = state.workspace.lock();
-    if !ws.documents.iter().any(|d| {
-        d.role == DocumentRole::DesignSystem
-            && d.variable_collections.iter().any(|c| c.name == "Theme")
-            && d.variable_collections.iter().any(|c| c.name == "Style")
-    }) {
-        ws.raw_archives.insert(doc.id.clone(), archive);
-        ws.documents.insert(0, doc);
-        resolve_cross_file_references(&mut ws.documents);
-    }
-    Ok(ws.to_update())
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,4 +1,5 @@
 import type {
+  AttachShadcnLibraryResult,
   ComponentSetInfo,
   FigNode,
   ParsedFigDocument,
@@ -296,6 +297,31 @@ export function collectSwappableIcons(
 
 export function hasLibraryDocument(documents: ParsedFigDocument[]): boolean {
   return documents.some((doc) => doc.role === "design_system");
+}
+
+/** Figmify only has a library for the included profiles, the ones of `has_library` in the backend. */
+export function canAttachLibrary(profileId: string | undefined, documents: ParsedFigDocument[]): boolean {
+  return (profileId === "shadcn-ui" || profileId === "shadcn-base-ui") && !hasLibraryDocument(documents);
+}
+
+const LISTED_VARIABLES = 4;
+
+/** What the person reads after asking for the library, from the empty Canvas or from **Assets**. */
+export function libraryNotice(
+  inRepository: boolean,
+  { theme, skipped }: Pick<AttachShadcnLibraryResult, "theme" | "skipped">
+): string {
+  if (!theme) return "A biblioteca do Design System já está aberta.";
+  if (!inRepository) return "Biblioteca shadcn/ui adicionada ao projeto!";
+  if (theme === "existing") return "Esta pasta já tinha uma Biblioteca.ds.fig, e ela foi aberta.";
+  if (theme === "default") {
+    return "Base criada com o tema padrão do shadcn/ui, que difere do projeto. Não foi possível ler as cores dele.";
+  }
+  const created = "Base criada com o tema do projeto.";
+  if (!skipped.length) return created;
+  const more = skipped.length - LISTED_VARIABLES;
+  const names = skipped.slice(0, LISTED_VARIABLES).join(", ");
+  return `${created} Ficaram no padrão: ${names}${more > 0 ? ` e mais ${more}` : ""}.`;
 }
 
 export function resolveActiveCollectionModeId(

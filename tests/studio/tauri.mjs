@@ -927,9 +927,12 @@ export function installTauri() {
           return structuredClone({ ...workspace, targetRepoPath: repoPath });
         }
         case "attach_shadcn_library": {
-          (window.attachShadcnLibraryCalls ??= []).push(true);
+          (window.attachShadcnLibraryCalls ??= []).push(repoPath);
+          if (window.attachShadcnLibraryError) throw new Error(window.attachShadcnLibraryError);
           if (window.attachedShadcnLibrary) Object.assign(workspace, window.attachedShadcnLibrary);
-          return structuredClone({ ...workspace, targetRepoPath: repoPath });
+          return structuredClone({
+            theme: "project", skipped: [], ...window.attachedShadcnTheme, workspace: { ...workspace, targetRepoPath: repoPath },
+          });
         }
         case "list_saved_shadcn_themes":
         case "update_saved_shadcn_themes": {
