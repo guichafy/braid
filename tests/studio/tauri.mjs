@@ -1206,7 +1206,7 @@ export function installTauri() {
           const doc = window.prototypeDocument;
           if (!doc) break;
           // A test keeps the answers here. The document changes at once, and the window only learns
-          // about it when the test lets the answer go.
+          // about it when the test lets the answer go. It can mark the document of that answer.
           const held = window.heldEdits && new Promise((resolve) => window.heldEdits.push(resolve));
           if (window.refuseEdit?.(args.req)) {
             await held;
@@ -1234,7 +1234,7 @@ export function installTauri() {
             workspace: { ...workspace, targetRepoPath: path, documents: [structuredClone(doc)] },
             transaction: { outcome: { createdNodeIds, mutatedNodeIds: [], deletedNodeIds: [], primarySelectedId: createdNodeIds[0] ?? args.req.ops[0].nodeId } },
           };
-          await held;
+          (await held)?.(answer.workspace.documents[0]);
           return answer;
         }
         case "undo_document_edit": {
