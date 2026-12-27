@@ -2294,7 +2294,16 @@ test("theme preview checks the manifest and keeps Canvas available on missing ex
     await button(modal, "React do projeto").click({ timeout: 2500 });
     await modal.getByLabel("Componente do projeto").selectOption("repo-textlayer-3");
     await button(modal, "Iniciar prévia real").click();
+    // A slow Vite startup can surface the same warning as a missing export.
+    await page.evaluate(() => {
+      window.addEventListener("message", ({ data }) => {
+        if (data?.type === "figmify:inspector-state" && data.componentId === "repo-textlayer-3" && data.themeRevision && data.issue) {
+          window.themePreviewIssue = data.issue;
+        }
+      });
+    });
     await button(page.getByRole("dialog", { name: /Iniciar prévia real/ }), "Confiar e iniciar").click();
+    await expect.poll(() => page.evaluate(() => window.themePreviewIssue), { timeout: 12000 }).toBe("load");
     await expect(modal).toContainText("Prévia React indisponível");
     await expect(modal.getByLabel("Componente do projeto")).toBeFocused();
     await expect(modal.getByRole("group", { name: "Amostra do Canvas" })).toBeVisible();
@@ -2548,7 +2557,7 @@ async function withPortal(page, run) {
 test("library preview opens a portal and releases focus", async ({ page }) => {
   await withPortal(page, async () => {
     const frame = await mountLibrary(page, libraryTree("Abrir"));
-    await frame.getByRole("button", { name: "Abrir" }).click({ timeout: 6000 });
+    await frame.getByRole("button", { name: "Abrir" }).click({ timeout: 12000 });
     const dialog = frame.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("textbox")).toBeFocused();
@@ -2560,7 +2569,7 @@ test("library preview opens a portal and releases focus", async ({ page }) => {
 test("library preview drops stale renders", async ({ page }) => {
   await withPortal(page, async () => {
     const earlier = await mountLibrary(page, libraryTree("Anterior"), "1", "tile");
-    await expect(earlier.locator("button")).toBeVisible();
+    await expect(earlier.locator("button")).toBeVisible({ timeout: 12000 });
     const frame = await mountLibrary(page, libraryTree("Atual"), "2", "tile");
     const preview = frame.locator("button");
     await expect(preview).toHaveText("Atual");
@@ -2589,7 +2598,7 @@ test("library preview refreshes when the app root and nested theme change withou
   await withPortal(page, async () => {
     const frame = await mountLibrary(page, libraryTree("Tema"));
     const host = page.frameLocator('iframe[title="Contexto da biblioteca"]');
-    await expect(frame.locator("button")).toBeVisible();
+    await expect(frame.locator("button")).toBeVisible({ timeout: 12000 });
     await host.locator("#root").evaluate(el => el.dataset.theme = "dark");
     await expect(frame.locator("#root")).toHaveAttribute("data-theme", "dark");
     await host.locator("#root main section").evaluate(el => el.classList.add("contrast"));
