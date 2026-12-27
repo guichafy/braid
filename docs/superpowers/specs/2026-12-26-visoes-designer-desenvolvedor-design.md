@@ -1,7 +1,7 @@
 # Visões Designer e Desenvolvedor
 
 - **Data:** 26/12/2026
-- **Situação:** aprovada em 26/12/2026, ainda não implementada. A etapa 1 tem um [plano de implementação](../plans/2026-12-26-visoes-designer-desenvolvedor-etapa-1.md).
+- **Situação:** aprovada em 26/12/2026. A etapa 1 foi implementada em 27/12/2026, conforme o [plano](../plans/2026-12-26-visoes-designer-desenvolvedor-etapa-1.md), com [itens ainda não verificados](#o-que-falta-verificar-na-etapa-1). A etapa 2 não começou.
 - **Parte de:** a [nova personalização do tema shadcn](2026-12-26-tema-shadcn-design.md), já na `main`. Os trechos sobre tema abaixo consideram o que ela mudou.
 - **Posição:** primeira de quatro entregas. As próximas são [ajustar na tela, montar na tela e Figma como storybook](#próximas-entregas).
 
@@ -183,6 +183,18 @@ O diálogo **Tema shadcn** é o mesmo nas duas visões, com temas prontos, ajust
 3. Trocar de visão no meio de um pedido não o interrompe, e uma permissão pendente aparece nas duas.
 4. Em um projeto criado pelo Figmify, mudar o tema em Desenvolvedor atualiza o app e a biblioteca, sem deixar aviso de arquivo não salvo.
 5. Todas as funções atuais de Canvas & IR e Code continuam acessíveis em uma das visões.
+
+### O que falta verificar na etapa 1
+
+Os cinco itens acima foram conferidos no aplicativo real no macOS, pelo comportamento. O Mac estava com a tela bloqueada, então ficaram de fora:
+
+- a aparência da janela real em 1100×700 e 1440×900, clara e escura. O Studio cobre esses tamanhos no Chromium;
+- **Esc** e a composição de acentos com o teclado no WebKit;
+- o tempo para aplicar o tema com um `.fig` muito grande, que é comparado com o disco antes de ser salvo;
+- o VS Code aberto pelo próprio Figmify. O endereço que ele gera abriu o arquivo na linha certa em um VS Code com perfil isolado;
+- Cursor, Zed e WebStorm instalados.
+
+Os últimos ajustes da barra, das rotas e da origem dos elementos têm testes automáticos, mas não foram repetidos na janela real.
 
 ## Etapa 2: telas
 
