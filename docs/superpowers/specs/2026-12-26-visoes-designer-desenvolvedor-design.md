@@ -186,15 +186,16 @@ O diálogo **Tema shadcn** é o mesmo nas duas visões, com temas prontos, ajust
 
 ### O que falta verificar na etapa 1
 
-Os cinco itens acima foram conferidos no aplicativo real no macOS, pelo comportamento. O Mac estava com a tela bloqueada, então ficaram de fora:
+Os cinco itens acima foram conferidos no aplicativo real no macOS, pelo comportamento. Com o código final, foram repetidos a criação pelo código, a reabertura, um repositório não aprovado e a troca de tema. A permissão pendente nas duas visões e o acesso às funções antigas foram conferidos antes dos últimos ajustes, que têm testes automáticos.
+
+O Mac estava com a tela bloqueada, então ficaram de fora:
 
 - a aparência da janela real em 1100×700 e 1440×900, clara e escura. O Studio cobre esses tamanhos no Chromium;
 - **Esc** e a composição de acentos com o teclado no WebKit;
-- o tempo para aplicar o tema com um `.fig` muito grande, que é comparado com o disco antes de ser salvo;
 - o VS Code aberto pelo próprio Figmify. O endereço que ele gera abriu o arquivo na linha certa em um VS Code com perfil isolado;
 - Cursor, Zed e WebStorm instalados.
 
-Os últimos ajustes da barra, das rotas e da origem dos elementos têm testes automáticos, mas não foram repetidos na janela real.
+Também não foram repetidos no aplicativo real, embora tenham testes automáticos, os últimos ajustes da barra, das rotas, da origem dos elementos, de desfazer o tema e das edições de Grid e Auto Layout.
 
 ## Etapa 2: telas
 
