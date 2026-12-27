@@ -371,7 +371,8 @@
   const steps = onPage || path;
   let searching = true;
   let doubt = false;
-  for (const [index, fiber] of steps.slice(0, 40).entries()) {
+  // The content of a menu of Radix is 38 below the component of the app.
+  for (const [index, fiber] of steps.slice(0, 80).entries()) {
     if (searching) {
       sourceLocation = formatDebugSource(fiber._debugSource) || formatDebugSource(fiber._debugOwner?._debugSource);
       searching = !sourceLocation;
