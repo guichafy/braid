@@ -457,6 +457,15 @@ export function installTauri() {
   window.chatHistoryRequests = [];
   window.tokenConfigRequests = [];
   window.writtenGeneratedFiles = [];
+  const templatePreview = (name) => ({
+    frame: { ...blankDocument("/projects").pages[0].children[0], name }, images: {}, pageCount: 1,
+  });
+  const savedPreviews = new Map();
+  let templateSequence = 0;
+  window.templateStudio = {
+    draft: null, generation: null, prepared: [], discarded: [], responses: [], cancelled: 0,
+  };
+  const studio = window.templateStudio;
   window.frameFailures = 0;
   window.unexpectedCommands = [];
   window.editorRequests = [];
@@ -1342,9 +1351,66 @@ export function installTauri() {
         case "set_missing_fonts":
           window.missingFonts = args.families;
           return null;
-        case "preview_template":
-          return { frame: blankDocument("/projects").pages[0].children[0], images: {}, pageCount: 1 };
+        case "preview_template": {
+          const id = args.template.custom;
+          if (!id) return templatePreview("Tela");
+          const item = window.personalTemplates?.find(t => t.id === id && t.profileId === args.profileId);
+          if (!item) break;
+          return structuredClone(savedPreviews.get(id) ?? templatePreview(item.name));
+        }
         case "list_templates": return structuredClone(window.personalTemplates ?? []);
+        case "prepare_template": {
+          const { choice, input, onEvent } = args;
+          if (studio.generation || !["agent", "figma"].includes(input.origin)) break;
+          const id = `draft-${++templateSequence}`;
+          studio.prepared.push({ id, choice, input });
+          let name = "Tela importada";
+          if (input.origin === "agent") {
+            // Cancellation and delivery are independent: the backend may already have a result.
+            name = await new Promise(resolve => {
+              studio.generation = { emit: event => onEvent.onmessage(event), finish: resolve };
+            });
+            studio.generation = null;
+          }
+          const preview = templatePreview(name);
+          studio.draft = { id, choice, origin: input.origin, preview };
+          return structuredClone({ id, preview });
+        }
+        case "respond_template_permission":
+          if (!studio.generation) break;
+          studio.responses.push(structuredClone(args));
+          return;
+        case "cancel_template_generation":
+          if (!studio.generation) break;
+          studio.cancelled++;
+          return;
+        case "discard_template":
+          studio.discarded.push(args.draftId);
+          if (studio.draft?.id === args.draftId) studio.draft = null;
+          return;
+        case "save_template": {
+          const { draft } = studio;
+          const { choice, name, draftId } = args;
+          if (!draft || draft.id !== draftId || (draft.origin === "agent" && draft.choice.id !== choice.id)) break;
+          const profile = workspace.designSystems.find(p => p.id === choice.id);
+          const saved = window.personalTemplates?.find(t => t.id === choice.templateId && t.profileId === choice.id);
+          if (!profile && !saved) break;
+          const item = {
+            id: `personal-${templateSequence}`, name, origin: draft.origin, profileId: choice.id,
+            profileName: saved?.profileName ?? profile.name, brandColor: (saved ?? profile).brandColor,
+          };
+          (window.personalTemplates ??= []).push(item);
+          savedPreviews.set(item.id, draft.preview);
+          studio.draft = null;
+          return structuredClone(item);
+        }
+        case "remove_template": {
+          const index = window.personalTemplates?.findIndex(t => t.id === args.id) ?? -1;
+          if (index < 0) break;
+          window.personalTemplates.splice(index, 1);
+          savedPreviews.delete(args.id);
+          return;
+        }
         case "list_skills": return [];
         case "report_visual_issue":
           window.reportedVisualIssues.push(args.issue);

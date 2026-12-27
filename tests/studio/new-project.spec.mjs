@@ -1385,6 +1385,108 @@ test("each step goes back to where the person came from", async ({ page }) => {
   await expect(home).toBeVisible();
 });
 
+test("saves a personal template from Figma under the chosen profile and removes only that template", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.personalTemplates = [
+      { id: "mine", name: "Vitrine", origin: "agent", profileId: "loja", profileName: "Loja", brandColor: "#445566" },
+    ];
+    window.dialogPath = "/downloads/Carrinho.fig";
+  });
+  await page.reload();
+  const existing = page.getByRole("button", { name: /^Criar projeto com Vitrine/ });
+  await expect(existing).toBeVisible();
+  await button(page, "Criar template").click();
+  await button(page, "Arquivo Figma").click();
+  const profile = page.getByLabel("Design System", { exact: true });
+  await profile.selectOption("loja");
+  await button(page, "Arquivo do Figma Selecionar arquivo .fig").click();
+  await expect(page.getByTitle("Tela importada", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Nome do template")).toHaveValue("Carrinho");
+  expect(await page.evaluate(() => window.templateStudio.prepared)).toMatchObject([{
+    choice: { id: "loja", templateId: "mine" }, input: { origin: "figma", path: "/downloads/Carrinho.fig" },
+  }]);
+  await button(page, "Salvar template").click();
+  await expect(page.getByText(/Template salvo em/)).toBeVisible();
+  await expect(profile).toHaveValue("loja");
+  const templates = page.getByRole("combobox", { name: "Template", exact: true });
+  await expect(templates.locator("option:checked")).toHaveText("Carrinho");
+  await expect(page.getByTitle("Tela importada", { exact: true })).toBeVisible();
+  await profile.selectOption("shadcn");
+  await expect(templates.getByRole("option", { name: "Carrinho" })).toHaveCount(0);
+  await button(page, "Projetos").click();
+  const remove = button(page, "Excluir template Carrinho de Loja");
+  await remove.click();
+  await expect(remove).toBeEnabled();
+  expect(await read(page, "confirmRequests")).toMatchObject([{ title: "Excluir o template “Carrinho”?" }]);
+  await page.evaluate(() => { window.confirmAnswer = true; });
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await expect(existing).toBeVisible();
+  expect(await read(page, "personalTemplates")).toMatchObject([{ id: "mine" }]);
+});
+
+async function startTemplateAgent(page) {
+  await button(page, "Criar template").click();
+  await page.getByLabel("Nome do template").fill("Acesso");
+  await page.getByLabel("O que o agente deve criar?").fill("Crie um login");
+  await button(page, "Gerar prévia").click();
+  await expect.poll(() => page.evaluate(() => !!window.templateStudio.generation)).toBe(true);
+  await page.evaluate(() => window.templateStudio.generation.emit({ eventType: "connected" }));
+  await expect(page.getByText("Gerando a tela com shadcn/ui…")).toBeVisible();
+}
+
+test("routes each permission to the template agent before accepting its draft", async ({ page }) => {
+  await startTemplateAgent(page);
+  await page.evaluate(() => {
+    for (const id of ["layout", "texto"]) {
+      window.templateStudio.generation.emit({
+        eventType: "permission_request", session_id: "template", request_id: id, title: `Criar ${id}?`,
+        options: [
+          { optionId: `yes-${id}`, name: "Allow once", kind: "allow_once" },
+          { optionId: `no-${id}`, name: "Reject once", kind: "reject_once" },
+        ],
+      });
+    }
+  });
+  await button(page.getByText("Criar texto?").locator(".."), "Recusar").click();
+  await expect(page.getByText("Criar texto?")).toHaveCount(0);
+  await button(page, "Permitir uma vez").click();
+  await expect(page.getByText("O agente pede permissão")).toHaveCount(0);
+  expect(await page.evaluate(() => window.templateStudio.responses)).toEqual([
+    { requestId: "texto", optionId: "no-texto" }, { requestId: "layout", optionId: "yes-layout" },
+  ]);
+  expect(await read(page, "permissionResponses")).toEqual([]);
+  await page.evaluate(() => window.templateStudio.generation.finish("Login gerado"));
+  await expect(page.getByTitle("Login gerado")).toBeVisible();
+  await button(page, "Salvar template").click();
+  await expect(page.getByText(/Template salvo em/)).toBeVisible();
+  expect(await read(page, "personalTemplates")).toMatchObject([{ name: "Acesso", origin: "agent", profileId: "shadcn" }]);
+});
+
+test("discards a late template draft after cancellation without showing or saving it", async ({ page }) => {
+  await startTemplateAgent(page);
+  await button(page, "Interromper geração").click();
+  await expect.poll(() => page.evaluate(() => window.templateStudio.cancelled)).toBe(1);
+  await page.evaluate(() => {
+    const { generation } = window.templateStudio;
+    generation.emit({ eventType: "session_update", tool_title: "Resposta tardia" });
+    generation.finish("Rascunho tardio");
+  });
+  await expect(button(page, "Gerar prévia")).toBeEnabled();
+  const state = await page.evaluate(() => {
+    const { discarded, prepared, draft } = window.templateStudio;
+    return { discarded, expected: prepared[0].id, draft };
+  });
+  expect(state.discarded).toEqual([state.expected]);
+  expect(state.draft).toBeNull();
+  await expect(page.getByTitle("Rascunho tardio")).toHaveCount(0);
+  await expect(button(page, "Salvar template")).toHaveCount(0);
+  await button(page, "Cancelar").click();
+  await expect(heading(page, "Projetos")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Criar projeto com Acesso/ })).toHaveCount(0);
+  expect(await page.evaluate(() => window.personalTemplates ?? [])).toEqual([]);
+});
+
 test("a template of the person leads back to Projetos, unlike a builder opened from a form by design", async ({ page }) => {
   // The list is read when Projetos appears.
   await page.addInitScript(() => {
