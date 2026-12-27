@@ -1381,12 +1381,15 @@ export const Text = (props) => createElement("p", props);
 export const As = ({ as, ...props }) => createElement(as, props);
 export const Ignoring = ({ own, children, ...props }) =>
   own ? createElement("p", props, "Da biblioteca") : cloneElement(children, { ref: null });
+// As a tab of Radix, inside more components than the list of names has.
+export const Deep = ["One", "Two", "Three", "Four", "Five", "Six", "Seven"]
+  .reduce((Inner, displayName) => Object.assign((props) => createElement(Inner, props), { displayName }), "p");
 const Presence = ({ children }) => children({ present: true });
 export const Panel = (props) => createElement(Presence, null, () => createElement("section", props));
 "#;
     let home = r#"import { useState } from "react";
 import {
-  As, Choice, Framed, Ignoring, Labelled, Link, Marked, Panel, Renamed, Rendered, Slottable, Text, Titled, Trigger,
+  As, Choice, Deep, Framed, Ignoring, Labelled, Link, Marked, Panel, Renamed, Rendered, Slottable, Text, Titled, Trigger,
   Unwrapped,
 } from "some-library";
 import { Field } from "./Field";
@@ -1486,6 +1489,7 @@ export default function Home() {
       </Frame>
       <Labelled id="labelled" icon={<p className="flex" />}>Com ícone</Labelled>
       <Noted />
+      <Deep id="deep">Fundo</Deep>
       <Panel id="panel">Painel</Panel>
       <Group>
         Grupo
@@ -1549,17 +1553,20 @@ export function Noted() {
     let before = [
         "same", "other-before", "nested", "nested-before", "rendered-before", "without-ref",
         "slottable", "child-of-own", "child-of-ignoring", "unwrapped", "as",
-        "framed", "labelled", "panel",
+        "framed", "labelled", "deep", "panel",
     ];
     let mut expected: Vec<_> = before.map(|id| (id, place(id))).into();
     expected.push(("link-of-the-app", line_of("src/ui.tsx", ui, "link-of-the-app")));
     places(&mut page, expected).await;
+    let (x, y) = page.point("deep").await;
+    let names = page.chrome.inspect_element(x, y, 0, None).await.unwrap().unwrap().component_stack;
+    assert_eq!(names, ["One", "Two", "Three", "Four", "Five", "Six"]);
 
     page.value("window.nodes = document.querySelectorAll('main [id]'); nodes[0].click()").await;
     page.wait_for("document.getElementById('other-after')").await;
     // React kept every node, or this would say nothing about the elements that take a place.
-    assert_eq!(page.value("nodes.length === 24 && [...nodes].every((node) => node.isConnected)").await, true);
-    let mut expected: Vec<_> = ["same", "other-after", "nested", "nested-after", "rendered-after", "without-ref", "slottable", "unwrapped", "as", "framed", "panel"]
+    assert_eq!(page.value("nodes.length === 25 && [...nodes].every((node) => node.isConnected)").await, true);
+    let mut expected: Vec<_> = ["same", "other-after", "nested", "nested-after", "rendered-after", "without-ref", "slottable", "unwrapped", "as", "framed", "deep", "panel"]
         .map(|id| (id, place(id))).into();
     expected.extend([
         ("link-of-the-app", file("ui")),
