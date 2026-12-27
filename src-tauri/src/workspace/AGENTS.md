@@ -5,7 +5,7 @@ Gerencia o estado agregado do workspace aberto (documentos `.fig`, biblioteca `.
 ## Mapa do módulo
 
 - [baseline.rs](baseline.rs) — marco explícito por frame e comparação estrutural de design.
-- [mod.rs](mod.rs) — `WorkspaceState`, `WorkspaceSnapshot`, troca de repositório, snapshot MCP somente leitura, estado de histórico/modos, gravação de um `.fig` (`save_document`) e comparação com o disco (`matches_disk`). Mantém na memória as referências de tema pendentes por perfil e, quando não há repositório, as cópias e favoritos da sessão.
+- [mod.rs](mod.rs) — `WorkspaceState`, `WorkspaceSnapshot`, troca de repositório, snapshot MCP somente leitura, estado de histórico/modos, gravação de um `.fig` (`save_document`) e comparação com o disco (`matching_file`). Mantém na memória as referências de tema pendentes por perfil e, quando não há repositório, as cópias e favoritos da sessão.
 - [sync.rs](sync.rs) — respostas dos comandos com apenas o que mudou (`to_update`), numeradas por revisão.
 - [project.rs](project.rs) — abertura e criação de projetos (pasta de repositório com `.fig` na raiz e `.ds.fig` como biblioteca). A criação também grava o app de `web_app/` e avisa a interface em cada etapa (`Step`). Um projeto que começa pelo código (`Source::Code`) não tem `Telas.fig` e usa `web_app::render_code`.
 - [origin.rs](origin.rs) — valida e escreve no `README.md` do projeto o crédito do template (endereço, autor e licença informados pela pessoa).

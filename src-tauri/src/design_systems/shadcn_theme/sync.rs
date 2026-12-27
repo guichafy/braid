@@ -44,6 +44,8 @@ pub(crate) type PendingThemeReferences = HashMap<(Option<PathBuf>, String), Pend
 #[derive(Default)]
 pub(crate) struct PendingProfile {
     changes: Vec<studio::ThemeChange>,
+    /// A style chosen without a library and without the code, the two places that keep one.
+    style: Option<String>,
     // Undo receives only the library ID. Remember which screen supplied its inherited modes.
     frames: HashMap<String, (String, String)>,
 }
@@ -66,6 +68,11 @@ fn combine_references(pending: &mut Vec<studio::ThemeChange>, changes: &[studio:
     pending.retain(|change| change.before.as_ref() != Some(&change.after));
 }
 
+pub(super) fn pending_style(ws: &WorkspaceState) -> Option<&str> {
+    let key = (ws.target_repo_path.clone(), ws.design_systems.active_id.clone());
+    ws.pending_theme_references.get(&key)?.style.as_deref()
+}
+
 pub(super) fn record_publication(ws: &mut WorkspaceState, resolved: &ResolvedTheme) {
     let key = (ws.target_repo_path.clone(), ws.active_ds().id.clone());
     let preview = &resolved.preview;
@@ -73,7 +80,15 @@ pub(super) fn record_publication(ws: &mut WorkspaceState, resolved: &ResolvedThe
         ws.pending_theme_references.remove(&key);
     } else if !preview.profile_changes.is_empty() {
         let pending = ws.pending_theme_references.entry(key).or_default();
-        combine_references(&mut pending.changes, &preview.profile_changes);
+        let (style, references): (Vec<_>, Vec<_>) = preview
+            .profile_changes
+            .iter()
+            .cloned()
+            .partition(|change| change.token == plan::STYLE_CHOICE);
+        if let Some(change) = style.into_iter().next() {
+            pending.style = Some(change.after);
+        }
+        combine_references(&mut pending.changes, &references);
         if let Some(ctx) = &resolved.context {
             if let Some(target) = &ctx.target_doc_id {
                 if let (Some(doc), Some(frame)) = (&ctx.doc_id, &ctx.frame_id) {
@@ -119,7 +134,7 @@ fn follow_variables(
         edit.doc_id == doc.id && edit.mode == "Atual" && edit.before.is_none()
     }) {
         let Some(id) = &edit.variable_id else { continue };
-        let generated = plan::new_color_reference(&edit.token);
+        let generated = plan::new_reference(&edit.token);
         if !doc.variables.iter().any(|v| v.id == *id) {
             tokens.retain(|t| t.id != generated.id || t.css_var != edit.token);
         } else if !tokens.iter().any(|t| t.css_var == edit.token) {
@@ -135,16 +150,17 @@ fn follow_variables(
         };
         let mut modes = inherited.clone();
         modes.insert(edit.collection_id.clone(), edit.mode_id.clone());
+        let color = studio::style_value(&edit.token).is_none();
         let value = env.resolve_value(id, &modes, None).and_then(|value| {
-            if edit.token == "--radius" {
-                value.as_f64().map(|px| format!("{px}px"))
-            } else {
+            if color {
                 Color::parse(value.as_str()?).map(Color::to_hex)
+            } else {
+                plan::formatted(&value)
             }
         });
         if edit.mode == "Atual" {
             // The profile's default may have belonged to the opposite mode before this edit.
-            let reverted = edit.token != "--radius"
+            let reverted = color
                 && pending.iter().any(|other| {
                     other.token == edit.token
                         && other.mode != "Atual"
@@ -487,7 +503,7 @@ fn describe_reference(change: &studio::ThemeChange) -> String {
     let mode = match change.mode.as_str() {
         "Light" => "Claro",
         "Dark" => "Escuro",
-        _ => "Atual",
+        mode => mode,
     };
     let before = match change.before.as_deref() {
         Some(v)
@@ -1007,10 +1023,9 @@ mod tests {
             // The profile chosen in the window is not the one that the project saved.
             let saved = ws.design_systems.active_id.clone();
             let other = if saved == "shadcn-ui" { "shadcn-base-ui" } else { "shadcn-ui" };
-            if ws.design_systems.set_active(other).is_ok() {
-                check(&ws, false, "another profile");
-                ws.design_systems.set_active(&saved).unwrap();
-            }
+            ws.design_systems.set_active(other).unwrap();
+            check(&ws, false, "another profile");
+            ws.design_systems.set_active(&saved).unwrap();
             ws.target_repo_path = None;
             check(&ws, false, "without a repository");
         }

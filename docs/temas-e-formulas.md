@@ -63,15 +63,24 @@ Em **Desenvolvedor**, você pode mudar o tema sem abrir o Canvas. O tema ignora 
 - **Com uma biblioteca aberta:** o tema altera a biblioteca do Design System, por exemplo `Biblioteca.ds.fig`, e o código. O estilo de partida vem de `components.json`. As telas abertas que usam a biblioteca acompanham a mudança.
 - **Sem biblioteca aberta:** o tema altera o perfil e o código. Nenhum arquivo `.fig` muda. Se a sincronização estiver desmarcada, só o perfil em memória muda, e o rodapé avisa.
 
+Sem biblioteca, o perfil guarda também o raio, a fonte, as sombras e a densidade, com um valor por estilo. O diálogo reabre com o que você aplicou, e mudar uma cor não altera essas escolhas.
+
+- Ao trocar de estilo, seus ajustes acompanham a troca, a não ser que o novo estilo já tenha os próprios valores no perfil. As medidas que você não ajustou passam a ser as do novo estilo. Lyra fixa os cantos em 0 px.
+- Um tema pronto traz o próprio raio e a própria fonte.
+- A densidade fica no perfil e não aparece em `src/styles/theme.css`.
+- Sem sincronizar, as escolhas e o estilo ficam em memória enquanto o projeto estiver aberto. A próxima sincronização grava tudo no projeto.
+
+Em **Designer**, um tema aplicado sem biblioteca aberta também registra essas escolhas no perfil.
+
 A opção **Sincronizar com o código do projeto** já vem marcada quando o projeto passa na [verificação do destino](#sincronizar-com-o-código-do-projeto). Escolha **Revisar alterações** para conferir os arquivos antes de aplicar. A revisão pode aparecer mesmo sem ajustes quando o código ainda não tem os dois modos do tema. Fechar o diálogo sem ajustes não pede confirmação.
 
-Ao aplicar, o Figmify salva os arquivos `.fig` do projeto que mudaram só por causa do tema. O aviso diz o que foi salvo. Na primeira aplicação, um arquivo de telas também pode ser salvo sem diferença visível, porque o Figmify recalcula as cores vinculadas à biblioteca.
+Ao aplicar, o Figmify salva os arquivos `.fig` do projeto que mudaram só por causa do tema. O aviso diz o que foi salvo. Cada arquivo mantém a miniatura que já tinha. Na primeira aplicação, um arquivo de telas também pode ser salvo sem diferença visível, porque o Figmify recalcula as cores vinculadas à biblioteca.
 
 Um arquivo fica sem salvar, e o aviso mostra o nome dele, quando:
 
 - já tinha alterações não salvas antes do tema;
 - ainda não foi salvo na pasta do projeto ou chega a outra pasta por um link;
-- mudou no disco depois de aberto no Figmify;
+- mudou no disco depois de aberto no Figmify, inclusive durante a aplicação do tema;
 - não pôde ser gravado.
 
 O tema continua aplicado em todos esses casos. Abra **Designer** para revisar e salvar o arquivo. **Desfazer** em **Designer** recupera o desenho, sem reverter o arquivo `.fig` já salvo nem o código.

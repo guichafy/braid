@@ -1952,3 +1952,40 @@ test("without a library the theme says that only the profile or the code changes
   await openDesigner(page, "tokens");
   await expect(page.getByText(/Tokens alterados no Figma/)).toHaveCount(0);
 });
+
+test("without a library a choice that is not a color can be applied alone and is there next time", async ({ page }) => {
+  await page.evaluate(() => {
+    window.projectDocuments.documents = [];
+    window.projectDocuments.variableCollections = [];
+  });
+  const dialog = await openDeveloperTheme(page);
+  const choices = [
+    [/^Raio de borda$/, "1rem", (field) => field.selectOption("1rem"), "current"],
+    [/^Fonte$/, "Georgia", (field) => field.selectOption("Georgia"), ""],
+    [/^Altura média$/, "38", (field) => field.fill("38"), "38"],
+  ];
+  for (const [name, value, choose] of choices) {
+    await dialog.getByRole("tab", { name: "Avançado" }).click();
+    for (const title of ["Aparência", "Tipografia e efeitos", "Código"]) {
+      await dialog.locator("summary", { hasText: title }).click();
+    }
+    await dialog.getByLabel("Sincronizar com o código do projeto").uncheck();
+    await expect(dialog).toContainText("Nenhuma alteração para aplicar");
+    await expect(button(dialog, "Aplicar tema")).toBeDisabled();
+    const field = dialog.getByLabel(name);
+    await choose(field);
+    await expect(field).toHaveValue(value);
+    await expect(dialog).toContainText("1 alteração no perfil em memória · O código e os arquivos .fig continuam como estão.");
+    await button(dialog, "Aplicar tema").click();
+    await expect(page.getByText("Tema aplicado ao perfil em memória. O código e os arquivos .fig não mudaram.", { exact: true })).toBeVisible();
+    await button(page, "Tema").click();
+  }
+  await dialog.getByRole("tab", { name: "Avançado" }).click();
+  for (const title of ["Aparência", "Tipografia e efeitos"]) await dialog.locator("summary", { hasText: title }).click();
+  await expect(dialog).toContainText("Botão 16 px · Cartão 18 px · Etiqueta 14 px");
+  await expect(dialog).toContainText("Georgia");
+  for (const [name, , , reopened] of choices) await expect(dialog.getByLabel(name)).toHaveValue(reopened);
+  for (const name of [/^Raio de borda$/, /^Fonte$/]) {
+    await expect(dialog.getByLabel(name).getByRole("option", { name: "Atual do perfil" })).toHaveCount(1);
+  }
+});

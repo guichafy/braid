@@ -18,12 +18,14 @@ use crate::figma::shadcn_kit::{
     SHADCN_THEME_COLLECTION_ID,
     SHADCN_THEME_DARK_MODE_ID, SHADCN_THEME_LIGHT_MODE_ID,
 };
+use crate::design_systems::DesignSystemProfile;
 use crate::figma::tokens::DesignToken;
 use crate::workspace::web_app::color::{Color, WHITE};
 use crate::workspace::web_app::scheme::SHADCN_SEMANTIC_DEFAULTS;
-use crate::workspace::{matches_disk, save_document, WorkspaceState};
+use crate::workspace::{matching_file, save_document, WorkspaceState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -113,6 +115,10 @@ pub struct ShadcnThemePreview {
 
 struct ResolvedTheme {
     context: Option<ThemeContext>,
+    /// The kind of file that receives the theme, when there is one.
+    target: Option<DocumentRole>,
+    /// The values of the proposed style before the edits.
+    original: current::StyleValues,
     preview: ShadcnThemePreview,
     style_updates: BTreeMap<String, String>,
     density_updates: BTreeMap<&'static str, f64>,
@@ -437,7 +443,11 @@ fn resolve_with_context(
         None => c.name.eq_ignore_ascii_case("Style"),
     }));
     let modes = context.as_ref().map(|ctx| ctx.modes.clone()).unwrap_or_default();
-    let original = current::style_values(doc, styles, modes, &style);
+    let kept = |name: &str| {
+        let ctx = context.as_ref()?;
+        current::profile_style(ws.active_ds(), doc, &style, &ctx.style)(name)
+    };
+    let original = current::style_values(doc, styles, modes, &style, kept);
     let mut metrics = original.metrics.clone();
     let saved_metrics = input.saved.as_ref().filter(|s| s.style == style).map(|s| &s.metrics);
     let mut density = BTreeMap::new();
@@ -511,7 +521,8 @@ fn resolve_with_context(
         ),
         _ => None,
     };
-    let code_style = style_request.map(|_| format!("{effective_base}-{}", style.to_lowercase()));
+    let code_style = (style_request.is_some() || context.as_ref().is_some_and(|ctx| ctx.style_pending))
+        .then(|| format!("{effective_base}-{}", style.to_lowercase()));
 
     let reset_font = context.is_some() && input.edits.iter().any(|field| field == "font");
     let font = input.font.clone().or_else(|| {
@@ -563,7 +574,9 @@ fn resolve_with_context(
     Ok(ResolvedTheme {
         change_style,
         change_radius,
+        target: doc.map(|d| d.role.clone()),
         context,
+        original,
         preview,
         style_updates,
         density_updates,
@@ -671,24 +684,50 @@ pub fn apply_and_save_theme(
 ) -> AppResult<(ShadcnThemePreview, Vec<String>, ThemeFiles)> {
     let plan = reviewed_plan(ws, input, review_id)?;
     // Afterwards every changed document has pending changes, and no longer matches its file.
-    let changed: Vec<_> = plan
-        .changed_documents(ws)
-        .into_iter()
-        .map(|index| (index, savable_file(ws, index)))
-        .collect();
+    let changed = savable_files(ws, &plan);
     let (preview, synced) = publish_theme(ws, plan)?;
+    let files = save_files(ws, changed);
+    Ok((preview, synced, files))
+}
+
+/// A file as it was when the theme was applied.
+struct SavableFile {
+    path: PathBuf,
+    hash: [u8; 32],
+}
+
+/// The documents that the theme changes, with the files that can be saved.
+fn savable_files(ws: &WorkspaceState, plan: &ThemePlan) -> Vec<(usize, Option<SavableFile>)> {
+    let changed = plan.changed_documents(ws).into_iter();
+    changed.map(|index| (index, savable_file(ws, index))).collect()
+}
+
+fn save_files(ws: &mut WorkspaceState, changed: Vec<(usize, Option<SavableFile>)>) -> ThemeFiles {
     let mut files = ThemeFiles::default();
-    for (index, path) in changed {
-        let saved = path.is_some_and(|path| save_document(ws, index, &path, None).is_ok());
+    for (index, file) in changed {
+        let saved = file.is_some_and(|file| save_unchanged(ws, index, &file).is_some());
         let list = if saved { &mut files.saved } else { &mut files.pending };
         list.push(ws.documents[index].name.clone());
     }
-    Ok((preview, synced, files))
+    files
+}
+
+/// The code is written between the first check and this one. Meanwhile another program can change
+/// the file, or put a link in its place.
+fn save_unchanged(ws: &mut WorkspaceState, index: usize, file: &SavableFile) -> Option<()> {
+    scoped_entry(ws.target_repo_path.as_deref()?, file.path.to_str()?).ok()?;
+    if Sha256::digest(std::fs::read(&file.path).ok()?)[..] != file.hash {
+        return None;
+    }
+    // Without a picture, the save brings back the one of when the file was opened.
+    let thumbnail = ws.documents[index].thumbnail_data_uri.clone();
+    let png = thumbnail.as_deref().and_then(|uri| uri.strip_prefix("data:image/png;base64,"));
+    save_document(ws, index, &file.path, png).ok().map(drop)
 }
 
 /// The file of a document that can be saved without anyone asking for it: inside the project,
 /// without changes of the person and with the content that this session read or wrote.
-fn savable_file(ws: &WorkspaceState, index: usize) -> Option<PathBuf> {
+fn savable_file(ws: &WorkspaceState, index: usize) -> Option<SavableFile> {
     let doc = &ws.documents[index];
     if ws.history.by_doc.get(&doc.id).is_some_and(|history| history.dirty) {
         return None;
@@ -696,7 +735,8 @@ fn savable_file(ws: &WorkspaceState, index: usize) -> Option<PathBuf> {
     let path = doc.file_path.as_deref()?;
     scoped_entry(ws.target_repo_path.as_deref()?, path).ok()?;
     let path = PathBuf::from(path);
-    matches_disk(ws, index, &path).then_some(path)
+    let hash = matching_file(ws, index, &path)?;
+    Some(SavableFile { path, hash })
 }
 
 fn publish_theme(
@@ -1216,6 +1256,267 @@ mod tests {
         assert_eq!(theme_context(&ws, None, None).unwrap().style, "Vega");
     }
 
+    /// A project of code, with a file of screens at most.
+    fn project_without_a_library(screens: bool) -> (tempfile::TempDir, WorkspaceState) {
+        let (parent, mut ws) = developer_project();
+        ws.documents.retain(|d| screens && d.role == DocumentRole::Screen);
+        (parent, ws)
+    }
+
+    fn open_in(ws: &WorkspaceState, scope: ThemeScope) -> Value {
+        let screen = ws.documents.iter().find(|d| d.role == DocumentRole::Screen);
+        let ids = screen.map(|d| (d.id.as_str(), d.pages[0].children[0].id.as_str()));
+        let (doc, frame) = ids.unzip();
+        serde_json::to_value(theme_dialog_context(ws, doc, frame, scope).unwrap()).unwrap()
+    }
+
+    fn apply_in(ws: &mut WorkspaceState, scope: ThemeScope, edit: Value, sync: bool) -> ShadcnThemePreview {
+        let ctx = open_in(ws, scope);
+        let mut input = json!({
+            "scope": scope, "docId": ctx["docId"], "frameId": ctx["frameId"],
+            "sourceRevision": ctx["sourceRevision"], "syncToCode": sync,
+            "edits": edit.as_object().unwrap().keys().collect::<Vec<_>>(),
+        });
+        input.as_object_mut().unwrap().extend(edit.as_object().unwrap().clone());
+        let input: ShadcnThemeInput = serde_json::from_value(input).unwrap();
+        let review = preview_theme(ws, &input).unwrap().review_id;
+        let (preview, synced, _) = apply_and_save_theme(ws, &input, &review).unwrap();
+        if synced.iter().any(|path| path == "components.json") {
+            let root = ws.target_repo_path.as_deref().unwrap();
+            ws.detected_shadcn = crate::design_systems::registry::detect_shadcn_components_json(root);
+        }
+        preview
+    }
+
+    fn theme_css(ws: &WorkspaceState) -> String {
+        let root = ws.target_repo_path.as_ref().unwrap();
+        std::fs::read_to_string(root.join("src/styles/theme.css")).unwrap()
+    }
+
+    /// What the dialog shows of the four choices that are not a color.
+    fn shown(ctx: &Value) -> Value {
+        let metrics = &ctx["metrics"];
+        json!([
+            ctx["radius"], metrics["radiusCard"], metrics["radiusBadge"], ctx["font"], metrics["fontSans"],
+            ctx["shadow"], metrics["sizeControlMd"], metrics["spacingCard"],
+        ])
+    }
+
+    const CHOICES: [(&str, &str); 4] = [
+        (r#"{"radius": "1rem", "radiusSource": "custom"}"#, "--radius: 1rem;"),
+        (r#"{"font": "Georgia"}"#, "--font-sans: Georgia;"),
+        (r#"{"shadow": 2}"#, "--shadow-sm: 0 2px 6px rgb(0 0 0 / 18%);"),
+        (r#"{"metricOverrides": {"sizeControlMd": 38, "spacingCard": 20}}"#, ""),
+    ];
+
+    fn choice(index: usize) -> Value {
+        serde_json::from_str(CHOICES[index].0).unwrap()
+    }
+
+    #[test]
+    fn without_a_library_a_choice_survives_the_next_one() {
+        use ThemeScope::Library;
+        let color = |value: &str| json!({"css": format!(":root {{ --primary: {value}; }}")});
+        for screens in [false, true] {
+            for sync in [true, false] {
+                for index in 0..CHOICES.len() {
+                    let (_parent, mut ws) = project_without_a_library(screens);
+                    let case = format!("{} · screens {screens} · sync {sync}", CHOICES[index].0);
+                    let before = open_in(&ws, Library);
+                    let preview = apply_in(&mut ws, Library, choice(index), sync);
+                    assert!(preview.changes.is_empty(), "{case}");
+                    assert!(!preview.profile_changes.is_empty(), "{case}");
+                    let applied = open_in(&ws, Library);
+                    assert_ne!(shown(&applied), shown(&before), "{case}");
+                    assert_eq!(applied["metrics"], json!(preview.metrics), "{case}");
+                    assert_eq!(applied["shadow"], json!(preview.shadow), "{case}");
+
+                    apply_in(&mut ws, Library, color("#123456"), sync);
+                    assert_eq!(shown(&open_in(&ws, Library)), shown(&applied), "{case}");
+                    // What was only in memory reaches the code with the next sync.
+                    apply_in(&mut ws, Library, color("#654321"), true);
+                    let css = theme_css(&ws);
+                    assert!(css.contains(CHOICES[index].1), "{case}\n{css}");
+                    assert!(css.contains("--primary: #654321;"), "{case}\n{css}");
+                    assert_eq!(shown(&open_in(&ws, Library)), shown(&applied), "{case}");
+                }
+
+                // One after the other, none of them takes a previous one back.
+                let (_parent, mut ws) = project_without_a_library(screens);
+                for index in 0..CHOICES.len() {
+                    apply_in(&mut ws, Library, choice(index), sync);
+                }
+                apply_in(&mut ws, Library, color("#123456"), true);
+                let ctx = open_in(&ws, Library);
+                assert_eq!(shown(&ctx), json!(["1rem", 18., 14., "Georgia", "Georgia", 2, 38., 20.]));
+                let css = theme_css(&ws);
+                assert!(CHOICES.iter().all(|(_, line)| css.contains(line)), "{css}");
+
+                // The project has them after it is opened again.
+                let root = ws.target_repo_path.clone().unwrap();
+                let saved = std::fs::read_to_string(root.join(crate::design_systems::PROFILES_FILE)).unwrap();
+                ws.design_systems = serde_json::from_str(&saved).unwrap();
+                ws.pending_theme_references.clear();
+                assert_eq!(shown(&open_in(&ws, Library)), shown(&ctx));
+                let untouched = apply_in(&mut ws, Library, json!({}), true);
+                assert!(untouched.profile_changes.is_empty(), "{:?}", untouched.profile_changes);
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_library_a_style_keeps_the_choices_and_a_theme_replaces_them() {
+        use ThemeScope::Library;
+        for sync in [true, false] {
+            let (_parent, mut ws) = project_without_a_library(false);
+            for index in 0..CHOICES.len() {
+                apply_in(&mut ws, Library, choice(index), sync);
+            }
+            let chosen = shown(&open_in(&ws, Library));
+            let preview = apply_in(&mut ws, Library, json!({"style": "maia"}), sync);
+            assert!(!preview.profile_changes.is_empty());
+            let ctx = open_in(&ws, Library);
+            assert_eq!((&ctx["style"], shown(&ctx)), (&json!("Maia"), chosen), "sync {sync}");
+            // The measures that nobody chose are the ones of the style.
+            assert_eq!(ctx["metrics"]["spacingControlX"], 20.);
+
+            // A ready theme brings its own radius and font. The style after it brings its own again.
+            let theme = json!({"style": "luma", "radius": "", "radiusSource": "style", "font": null});
+            apply_in(&mut ws, Library, theme, sync);
+            let ctx = open_in(&ws, Library);
+            assert_eq!((&ctx["style"], &ctx["radius"], &ctx["font"]), (&json!("Luma"), &json!("0.75rem"), &json!("Inter")));
+            assert_eq!((&ctx["shadow"], &ctx["metrics"]["sizeControlMd"]), (&json!(2), &json!(38.)));
+            apply_in(&mut ws, Library, json!({"style": "lyra"}), sync);
+            let ctx = open_in(&ws, Library);
+            assert_eq!((&ctx["radius"], &ctx["font"]), (&json!("0rem"), &json!("JetBrains Mono")));
+
+            // The style reaches the code with the next sync, as the other choices do.
+            apply_in(&mut ws, Library, json!({"css": ":root { --primary: #123456; }"}), true);
+            assert_eq!(ws.detected_shadcn.as_ref().unwrap().style.as_deref(), Some("radix-lyra"));
+            assert!(ws.pending_theme_references.is_empty());
+            let untouched = apply_in(&mut ws, Library, json!({}), true);
+            assert!(untouched.profile_changes.is_empty(), "{:?}", untouched.profile_changes);
+            assert!(theme_css(&ws).contains("--font-sans: JetBrains Mono;"));
+        }
+
+        // The three heights go together. A height of 38 px is out of order among the ones of Nova.
+        let (_parent, mut ws) = project_without_a_library(false);
+        for edit in [choice(3), json!({"style": "nova"}), json!({"metricOverrides": {"sizeControlSm": 30}})] {
+            apply_in(&mut ws, Library, edit, false);
+        }
+        let metrics = &open_in(&ws, Library)["metrics"];
+        let heights = ["sizeControlSm", "sizeControlMd", "sizeControlLg"].map(|key| metrics[key].clone());
+        assert_eq!(json!(heights), json!([30., 38., 40.]));
+
+        // Going back to the style of the code leaves nothing for the code to receive.
+        let (_parent, mut ws) = project_without_a_library(false);
+        for style in ["maia", "vega"] {
+            apply_in(&mut ws, Library, json!({"style": style}), false);
+            assert_eq!(open_in(&ws, Library)["metrics"]["sizeControlMd"], if style == "maia" { 40. } else { 36. });
+        }
+        apply_in(&mut ws, Library, json!({"css": ":root { --primary: #123456; }"}), true);
+        let config = ws.target_repo_path.as_ref().unwrap().join("components.json");
+        assert!(std::fs::read_to_string(config).unwrap().contains("\"new-york\""));
+    }
+
+    #[test]
+    fn without_a_library_the_radius_of_the_profile_counts() {
+        let radius = |ws: &mut WorkspaceState, value: &str| {
+            let tokens = &mut ws.design_systems.active_mut().reference_tokens;
+            tokens.iter_mut().find(|t| t.css_var == "--radius").unwrap().value = value.into();
+        };
+        let (_parent, mut ws) = project_without_a_library(false);
+        for (value, shown) in [("12px", "0.75rem"), ("0.625rem", "0.625rem"), ("wide", "0.5rem")] {
+            radius(&mut ws, value);
+            assert_eq!(open_in(&ws, ThemeScope::Library)["radius"], shown);
+        }
+        // The modes of a file from Figma are not styles.
+        radius(&mut ws, "12px");
+        let mode = |ws: &mut WorkspaceState, name: &str, value: &str| {
+            let tokens = &mut ws.design_systems.active_mut().reference_tokens;
+            let token = tokens.iter_mut().find(|t| t.css_var == "--radius").unwrap();
+            token.mode_values = [(name.into(), value.into())].into();
+        };
+        mode(&mut ws, "Mode 1", "12px");
+        assert_eq!(open_in(&ws, ThemeScope::Library)["radius"], "0.75rem");
+        mode(&mut ws, "Vega", "10px");
+        assert_eq!(open_in(&ws, ThemeScope::Library)["radius"], "0.625rem");
+        ws.design_systems.active_mut().reference_tokens.iter_mut().for_each(|t| t.mode_values.clear());
+        // The one that the profile comes with is of its first style, not a choice for the others.
+        radius(&mut ws, "8px");
+        ws.detected_shadcn.as_mut().unwrap().style = Some("radix-maia".into());
+        assert_eq!(open_in(&ws, ThemeScope::Library)["radius"], "0.875rem");
+    }
+
+    #[test]
+    fn with_a_library_the_profile_does_not_receive_the_measures() {
+        let (_parent, mut ws) = developer_project();
+        let tokens = |ws: &WorkspaceState| -> Vec<String> {
+            ws.active_ds().reference_tokens.iter().map(|t| t.css_var.clone()).collect()
+        };
+        let before = tokens(&ws);
+        for index in 0..CHOICES.len() {
+            let preview = apply_in(&mut ws, ThemeScope::Library, choice(index), true);
+            let changed: Vec<_> = preview.profile_changes.iter().map(|c| (c.token.as_str(), c.mode.as_str())).collect();
+            assert_eq!(changed, if index == 0 { vec![("--radius", "Atual")] } else { vec![] });
+        }
+        assert_eq!(tokens(&ws), before);
+        assert_eq!(
+            shown(&open_in(&ws, ThemeScope::Library)),
+            json!(["1rem", 18., 14., "Georgia", "Georgia", 2, 38., 20.])
+        );
+    }
+
+    #[test]
+    fn without_a_library_the_profile_follows_what_an_agent_chose() {
+        let (_parent, mut ws) = project_without_a_library(true);
+        for index in 0..CHOICES.len() {
+            apply_in(&mut ws, ThemeScope::Library, choice(index), true);
+        }
+        // The tool of the agent has no revision, and never writes to the code.
+        let mut agent = |edit: Value| {
+            let input: ShadcnThemeInput = serde_json::from_value(edit).unwrap();
+            apply_theme_to_workspace(&mut ws, &input, false).unwrap();
+            shown(&open_in(&ws, ThemeScope::Library))
+        };
+        let color = agent(json!({"css": ":root { --primary: #123456; }"}));
+        assert_eq!(color, json!(["1rem", 18., 14., "Georgia", "Georgia", 2, 38., 20.]));
+        let chosen = agent(json!({"radius": "0.5rem", "font": "Inter", "metricOverrides": {"spacingCard": 28}}));
+        assert_eq!(chosen, json!(["0.5rem", 10., 6., "Inter", "Inter", 2, 38., 28.]));
+    }
+
+    #[test]
+    fn without_a_library_both_views_show_the_same_choices() {
+        use ThemeScope::{Frame, Library};
+        for (first, second) in [(Library, Frame), (Frame, Library)] {
+            let (_parent, mut ws) = project_without_a_library(true);
+            for index in 0..CHOICES.len() {
+                apply_in(&mut ws, first, choice(index), true);
+            }
+            let chosen = shown(&open_in(&ws, first));
+            assert_eq!(shown(&open_in(&ws, second)), chosen);
+            apply_in(&mut ws, second, json!({"css": ":root { --primary: #123456; }"}), true);
+            let css = theme_css(&ws);
+            assert!(CHOICES.iter().all(|(_, line)| css.contains(line)), "{css}");
+        }
+
+        // Undo in Designer takes the choice back in both, and Redo returns it.
+        let (_parent, mut ws) = project_without_a_library(true);
+        let id = ws.documents[0].id.clone();
+        for index in 0..CHOICES.len() {
+            let before = [Frame, Library].map(|scope| shown(&open_in(&ws, scope)));
+            apply_in(&mut ws, Frame, choice(index), false);
+            let after = [Frame, Library].map(|scope| shown(&open_in(&ws, scope)));
+            assert_ne!(after, before);
+            crate::editor::library::undo_in_workspace(&mut ws.documents, &mut ws.history, &id).unwrap();
+            reconcile_theme_history(&mut ws, &id);
+            assert_eq!([Frame, Library].map(|scope| shown(&open_in(&ws, scope))), before, "{}", CHOICES[index].0);
+            crate::editor::library::redo_in_workspace(&mut ws.documents, &mut ws.history, &id).unwrap();
+            reconcile_theme_history(&mut ws, &id);
+            assert_eq!([Frame, Library].map(|scope| shown(&open_in(&ws, scope))), after, "{}", CHOICES[index].0);
+        }
+    }
+
     #[test]
     fn saves_only_clean_files_of_the_project() {
         let disk = |ws: &WorkspaceState, index: usize| {
@@ -1288,9 +1589,79 @@ mod tests {
         }
     }
 
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_changes_while_the_theme_is_applied_is_never_overwritten() {
+        for case in ["written", "replaced by a link", "removed"] {
+            let (_parent, mut ws) = developer_project();
+            let library = position(&ws, DocumentRole::DesignSystem);
+            let path = PathBuf::from(ws.documents[library].file_path.clone().unwrap());
+            let outside = tempfile::tempdir().unwrap();
+            let other = outside.path().join("Biblioteca.ds.fig");
+            let original = std::fs::read(&path).unwrap();
+
+            let input = library_input(&ws, json!({"css": ":root { --chart-1: #123456; }"}));
+            let review = preview_theme(&ws, &input).unwrap().review_id;
+            let plan = reviewed_plan(&ws, &input, &review).unwrap();
+            let changed = savable_files(&ws, &plan);
+            assert!(changed.iter().all(|(_, file)| file.is_some()));
+            publish_theme(&mut ws, plan).unwrap();
+            match case {
+                "written" => std::fs::write(&path, b"another program").unwrap(),
+                "removed" => std::fs::remove_file(&path).unwrap(),
+                _ => {
+                    // The same content, so only the path tells them apart.
+                    std::fs::rename(&path, &other).unwrap();
+                    std::os::unix::fs::symlink(&other, &path).unwrap();
+                }
+            }
+            let files = save_files(&mut ws, changed);
+            assert_eq!(files.pending, ["Biblioteca.ds.fig"], "{case}");
+            assert_eq!(files.saved, ["Telas.fig"], "{case}");
+            assert!(ws.history.by_doc[&ws.documents[library].id].dirty, "{case}");
+            match case {
+                "written" => assert!(std::fs::read(&path).unwrap() == b"another program"),
+                "removed" => assert!(!path.exists()),
+                _ => {
+                    assert!(path.is_symlink());
+                    assert!(std::fs::read(&other).unwrap() == original);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_automatic_save_keeps_the_last_thumbnail() {
+        use base64::Engine as _;
+        use std::io::Read as _;
+        let picture = base64::engine::general_purpose::STANDARD.decode(PNG).unwrap();
+        let thumbnail = |path: &Path| {
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+            let mut bytes = Vec::new();
+            zip.by_name("thumbnail.png").unwrap().read_to_end(&mut bytes).unwrap();
+            bytes
+        };
+        for archive in [true, false] {
+            let (_parent, mut ws) = developer_project();
+            let library = position(&ws, DocumentRole::DesignSystem);
+            let path = PathBuf::from(ws.documents[library].file_path.clone().unwrap());
+            if !archive {
+                ws.raw_archives.remove(&ws.documents[library].id);
+            }
+            crate::workspace::save_document(&mut ws, library, &path, Some(PNG)).unwrap();
+            assert!(thumbnail(&path) == picture);
+            for color in ["#111111", "#222222"] {
+                let edit = json!({"css": format!(":root {{ --chart-1: {color}; }}")});
+                assert!(apply_and_save(&mut ws, edit).pending.is_empty(), "archive {archive}");
+                assert!(thumbnail(&path) == picture, "archive {archive}");
+            }
+        }
+    }
+
     #[test]
     fn a_file_that_changed_on_disk_is_never_overwritten() {
-        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
         let color = |value: &str| json!({"css": format!(":root {{ --chart-1: {value}; }}")});
         let (_parent, mut ws) = developer_project();
         let library = position(&ws, DocumentRole::DesignSystem);
@@ -1381,5 +1752,25 @@ mod tests {
         assert!(ws.history.by_doc[&doc.id].dirty);
         let ctx = theme_context(&ws, None, None).unwrap();
         assert_eq!(ctx.light_tokens["--chart-1"], "#123456");
+
+        // The code goes to folders that still accept it. Both results are told.
+        let (_parent, mut ws) = developer_project();
+        let root = ws.target_repo_path.clone().unwrap();
+        let path = ws.documents[library].file_path.clone().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let lock = |mode| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mut input = library_input(&ws, json!({"css": ":root { --chart-1: #123456; }"}));
+        input.sync_to_code = true;
+        let review = preview_theme(&ws, &input).unwrap().review_id;
+        lock(0o555);
+        let result = apply_and_save_theme(&mut ws, &input, &review);
+        lock(0o755);
+        let (_, synced, files) = result.unwrap();
+        assert_eq!(synced, [crate::design_systems::PROFILES_FILE, "src/styles/theme.css"]);
+        assert_eq!(files.pending, ["Biblioteca.ds.fig", "Telas.fig"]);
+        assert!(files.saved.is_empty());
+        assert!(theme_css(&ws).contains("--chart-1: #123456;"));
+        assert!(std::fs::read(&path).unwrap() == before);
+        assert!(ws.history.by_doc[&ws.documents[library].id].dirty);
     }
 }
