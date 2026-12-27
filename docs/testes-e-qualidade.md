@@ -16,7 +16,7 @@ A suíte roda sem Figma Desktop, arquivos privados ou credenciais de agentes. Os
 
 | Comando | Cobertura |
 | --- | --- |
-| `pnpm check:harness` | Integridade dos `AGENTS.md`, `CLAUDE.md`, skills em `.agents/skills/` (`.claude/skills`), `.agents/hooks.json`, scripts `pnpm`, paridade de comandos IPC e contagem de ferramentas MCP |
+| `pnpm check:harness` | Integridade dos `AGENTS.md`, `CLAUDE.md`, skills em `.agents/skills/` (`.claude/skills`), `.agents/hooks.json`, scripts `pnpm`, paridade de comandos IPC e contagem de ferramentas MCP de Canvas e Code. Falha se não reconhecer o catálogo Rust ou se a contagem documentada estiver desatualizada. |
 | `pnpm test` | Testes Node.js do frontend |
 | `pnpm test:agent` | Testes da conversa, da sessão ACP e do preview (Node.js 22.6+) |
 | `pnpm test:rust` | Rust e integrações com os arquivos de referência |
