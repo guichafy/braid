@@ -160,7 +160,7 @@ O editor abre só o arquivo, sem a linha, quando não há certeza sobre ela:
 - a página não traz o mapa entre o código em execução e o arquivo;
 - o React reaproveitou o lugar para outro elemento e não dá para confirmar a origem do atual. Costuma ser o caso do elemento que um componente retorna, depois que esse componente é atualizado na página.
 
-Na barra do elemento, o botão não aparece quando o arquivo de origem não está no projeto ou quando não dá para saber qual é. Isso pode ocorrer com o elemento retornado por uma função que o componente recebeu, depois que a página é atualizada. Com o servidor iniciado ou conectado pelo Figmify, o caminho parte da pasta em que ele roda, mesmo que seja uma subpasta do repositório.
+Na barra do elemento, o botão não aparece quando o arquivo de origem não está no projeto ou quando não dá para saber qual é. Depois que a página é atualizada, isso pode ocorrer com o elemento retornado por uma função que o componente recebeu e com o que entra no lugar de outro do mesmo tipo, como o conteúdo que substitui um aviso de carregamento. Com o servidor iniciado ou conectado pelo Figmify, o caminho parte da pasta em que ele roda, mesmo que seja uma subpasta do repositório.
 
 Se o editor não abrir, um aviso oferece **Copiar caminho**, com o caminho completo do arquivo e sem a linha. No Windows e no Linux, o sistema nem sempre informa que nenhum programa respondeu, e o aviso pode não aparecer. Um arquivo que foi excluído, está fora do projeto ou é protegido não abre: o aviso diz que ele não foi encontrado neste projeto.
 

@@ -1723,6 +1723,100 @@ export function Item({ ready }) {
 
 #[cfg(feature = "integration-inputs")]
 #[tokio::test]
+#[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
+async fn chrome_keeps_the_place_of_a_replaced_element_when_only_its_content_changes() {
+    const HOME: &str = "src/Home.tsx";
+    // React goes back to the older version of the element, with the owner that it had before.
+    let library = r#"import { cloneElement, createElement } from "react";
+export const Shown = ({ ready, shown }) => (ready ? shown : createElement("div"));
+export const Cloned = ({ ready, children }) =>
+  ready ? cloneElement(children, { title: "Dica" }) : createElement("div");
+"#;
+    let ui = r#"import { cloneElement, useState } from "react";
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  return <button className="counter" onClick={() => setCount(count + 1)}>{count}</button>;
+}
+
+export function Loaded({ ready, id, fallback, children }) {
+  return ready ? <div className="flex gap-2" role="status" id={id}>{children}</div> : fallback;
+}
+
+export function Content({ ready, content }) {
+  return ready ? content : <div />;
+}
+
+export function Titled({ ready, children }) {
+  return ready ? cloneElement(children, { title: "Dica" }) : <div />;
+}
+"#;
+    let home = r#"import { useState } from "react";
+import { Cloned, Shown } from "some-library";
+import { Content, Counter, Loaded, Titled } from "./ui";
+
+export default function Home() {
+  const [ready, setReady] = useState(false);
+  return (
+    <main>
+      <h1 onClick={() => setReady(true)}>Abrir</h1>
+      <Loaded id="loaded" ready={ready} fallback={<div />}>Pronto <Counter /></Loaded>
+      <Loaded id="loaded-class" ready={ready} fallback={<div className="flex" />}>Pronto <Counter /></Loaded>
+      <Loaded id="loaded-role" ready={ready} fallback={<div className="flex" role="status" />}>
+        Pronto <Counter />
+      </Loaded>
+      <Content ready={ready} content={
+        <div id="content">Pronto <Counter /></div>
+      } />
+      <Shown ready={ready} shown={
+        <div id="shown">Pronto <Counter /></div>
+      } />
+      <Titled ready={ready}>
+        <div id="titled">Pronto <Counter /></div>
+      </Titled>
+      <Cloned ready={ready}>
+        <div id="cloned">Pronto <Counter /></div>
+      </Cloned>
+    </main>
+  );
+}
+"#;
+    let mut page = ReactPage::open("", &[
+        ("node_modules/some-library/package.json", r#"{"name":"some-library","version":"1.0.0","type":"module","main":"index.js"}"#),
+        ("node_modules/some-library/index.js", library),
+        ("src/main.tsx", "import { StrictMode } from 'react';\nimport { createRoot } from 'react-dom/client';\nimport Home from './Home';\ncreateRoot(document.getElementById('root')!).render(<StrictMode><Home /></StrictMode>);"),
+        ("src/ui.tsx", ui),
+        (HOME, home),
+    ]).await;
+    let place = |id: &str| line_of(HOME, home, id);
+
+    page.wait_for("document.querySelector('h1')").await;
+    page.value("window.nodes = document.querySelectorAll('main > div'); document.querySelector('h1').click()").await;
+    page.wait_for("document.getElementById('cloned')").await;
+    assert_eq!(page.value("nodes.length === 7 && [...nodes].every((node) => node.isConnected)").await, true);
+    let mut expected = vec![
+        ("loaded", None),
+        ("loaded-class", None),
+        ("loaded-role", None),
+        ("content", place("content")),
+        ("shown", place("shown")),
+        ("titled", place("titled")),
+        ("cloned", place("cloned")),
+    ];
+    places(&mut page, expected.clone()).await;
+
+    // Nothing tells which of the two owners is the current one, and these depend on it.
+    expected[5].1 = None;
+    expected[6].1 = None;
+    for count in 1..=3 {
+        page.value("document.querySelectorAll('.counter').forEach((counter) => counter.click())").await;
+        page.wait_for(&format!("[...document.querySelectorAll('.counter')].every((counter) => counter.textContent === '{count}')")).await;
+        places(&mut page, expected.clone()).await;
+    }
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
 #[ignore = "Requer Google Chrome local e sockets loopback"]
 async fn chrome_capture_keeps_visible_flex_items_at_their_scrolled_positions() {
     let mut chrome = Browser::open(&preview_server().await, 640, 500).await.unwrap();

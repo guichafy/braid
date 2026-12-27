@@ -224,11 +224,11 @@
     return found;
   }
 
-  // The element that `fiber` shows, among the children that its parent received.
+  // The element that `fiber` shows, among the ones that its parent received.
   function elementOf(fiber, parent) {
     // The root keeps its element apart. A fragment and a portal are their own children.
     const held = parent.memoizedProps ?? parent.memoizedState?.element;
-    return [...elementsIn([held, held?.children])].find((item) => item.props === fiber.memoizedProps);
+    return [...elementsIn([held, held?.children, Object.values(held ?? {})])].find((item) => item.props === fiber.memoizedProps);
   }
 
   // The elements that `component` received and may have cloned into the one that `fiber` shows, as
@@ -332,6 +332,10 @@
     if (element) return { stack: element._debugStack };
     if (!fiber.alternate) return { stack: fiber._debugStack };
     if (!onPage || !component) return {};
+    // React only copies the owner when it creates the second version. When nothing but the content
+    // changes, it goes back to the other one, with the same props and maybe an older owner.
+    const other = fiber.alternate;
+    if (fiber.memoizedProps === other.memoizedProps && !sameFiber(fiber._debugOwner, other._debugOwner)) return {};
     // The component returned the element, and nothing in the page has it.
     const returned = sameFiber(fiber._debugOwner, component);
     const first = appFrames(fiber._debugStack.stack)[0];
