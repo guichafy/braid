@@ -1,6 +1,6 @@
 //! Build the review from isolated transactions, including propagation and calculated colors.
 use super::*;
-use crate::design_systems::DesignSystemStore;
+use crate::design_systems::{free_reference_id, DesignSystemStore};
 use crate::editor::modes::VariableEnv;
 use crate::editor::{color_formulas::ColorFormula, history::EditorHistoryStore};
 use crate::figma::parser::{
@@ -658,7 +658,7 @@ fn variable_changes(
     }
 }
 
-pub(super) fn new_reference(key: &str) -> DesignToken {
+pub(super) fn new_reference(key: &str, references: &[DesignToken]) -> DesignToken {
     let slug = key.trim_start_matches("--");
     let (name, collection, kind) = match studio::style_value(key) {
         Some(name) if name.starts_with("font/") || name.starts_with("shadow/") => {
@@ -668,7 +668,7 @@ pub(super) fn new_reference(key: &str) -> DesignToken {
         None => (format!("color/{slug}"), "Theme", "color"),
     };
     DesignToken::profile_token(
-        format!("shadcn-tok-{slug}"),
+        free_reference_id(&format!("shadcn-tok-{slug}"), references),
         name,
         key,
         collection,
@@ -732,7 +732,8 @@ fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
             .position(|t| t.css_var == *key);
         let index = existing.unwrap_or_else(|| {
             let index = profile.reference_tokens.len();
-            profile.reference_tokens.push(new_reference(key));
+            let token = new_reference(key, &profile.reference_tokens);
+            profile.reference_tokens.push(token);
             index
         });
         let token = &mut profile.reference_tokens[index];
@@ -792,7 +793,8 @@ fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
         }
         let previous = index.map(|i| profile.reference_tokens[i].value.clone());
         let index = index.unwrap_or_else(|| {
-            profile.reference_tokens.push(new_reference(&key));
+            let token = new_reference(&key, &profile.reference_tokens);
+            profile.reference_tokens.push(token);
             profile.reference_tokens.len() - 1
         });
         let token = &mut profile.reference_tokens[index];

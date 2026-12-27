@@ -383,7 +383,8 @@ mod tests {
     fn keep(ws: &mut WorkspaceState, key: &str, style: &str, value: &str) {
         let tokens = &mut ws.design_systems.active_mut().reference_tokens;
         let index = tokens.iter().position(|t| t.css_var == key).unwrap_or_else(|| {
-            tokens.push(super::super::plan::new_reference(key));
+            let token = super::super::plan::new_reference(key, tokens);
+            tokens.push(token);
             tokens.len() - 1
         });
         tokens[index].mode_values.insert(style.into(), value.into());

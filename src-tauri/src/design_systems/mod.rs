@@ -426,9 +426,14 @@ impl DesignSystemStore {
                     comp.id = format!("{id}-component-{index}");
                     rebase(&mut comp.import_path);
                 }
+                let mut references: Vec<DesignToken> = Vec::new();
+                for mut token in src.reference_tokens.clone() {
+                    token.id = free_reference_id(&token.id, &references);
+                    references.push(token);
+                }
                 (
                     cc,
-                    src.reference_tokens.clone(),
+                    references,
                     src.token_config.clone(),
                     components,
                     src.agent_toolkit.clone(),
@@ -628,6 +633,7 @@ impl DesignSystemStore {
                 tok.id = existing.id.clone();
                 *existing = tok;
             } else {
+                tok.id = free_reference_id(&tok.id, &active.reference_tokens);
                 active.reference_tokens.push(tok);
             }
             count += 1;
@@ -761,6 +767,19 @@ impl DesignSystemStore {
         }
         Ok(Some(loaded))
     }
+}
+
+/// The sync with the code finds a reference in the file by its id. One that receives a token from
+/// Figma keeps its id under another variable, and each `.fig` file numbers its variables on its own.
+fn free_reference_id(id: &str, references: &[DesignToken]) -> String {
+    let taken = |id: &str| references.iter().any(|token| token.id == id);
+    let mut free = id.to_owned();
+    let mut next = 2;
+    while taken(&free) {
+        free = format!("{id}-{next}");
+        next += 1;
+    }
+    free
 }
 
 /// Input and Textarea were first linked without `disabled`, so the library's disabled state reached
@@ -1785,6 +1804,37 @@ mod tests {
         let reloaded = DesignSystemStore::load_from_path(repo.path()).unwrap().unwrap();
         assert_eq!(reloaded.active().token_config.target_files, vec!["src/index.css"]);
         assert_eq!(reloaded.active().token_config.mappings[0].code_token, "--primary");
+    }
+
+    #[test]
+    fn new_references_never_repeat_an_id() {
+        let ids = |ds: &DesignSystemProfile| -> Vec<String> {
+            ds.reference_tokens.iter().map(|t| t.id.clone()).collect()
+        };
+        let mut store = DesignSystemStore::with_builtin_presets();
+        let before = ids(store.active());
+        // Each file numbers its variables on its own.
+        let variable = |name: &str| {
+            let css = crate::figma::tokens::normalize_css_var(name);
+            DesignToken::profile_token("10:7", name, css, "Brand", "color", "#123456", "Any.fig")
+        };
+        store.sync_reference_tokens_into_active(vec![variable("brand/one"), variable("brand/two")]);
+        store.sync_reference_tokens_into_active(vec![variable("brand/three"), variable("brand/one")]);
+        let after = ids(store.active());
+        assert_eq!(after[..before.len()], before);
+        assert_eq!(after[before.len()..], ["10:7", "10:7-2", "10:7-3"]);
+
+        // A profile from an earlier version keeps its ids. A copy of it is a new one.
+        let mut repeated = variable("brand/four");
+        repeated.id = "shadcn-tok-primary".into();
+        store.active_mut().reference_tokens.push(repeated);
+        let source = ids(store.active());
+        let input = CreateDesignSystemInput { clone_from_id: Some(store.active_id.clone()), ..new_profile() };
+        let created = store.create_profile(input).unwrap();
+        assert_eq!(ids(&created)[..source.len() - 1], source[..source.len() - 1]);
+        assert_eq!(ids(&created).last().unwrap(), "shadcn-tok-primary-2");
+        let original = store.profiles.iter().find(|p| p.id == "shadcn-ui").unwrap();
+        assert_eq!(ids(original), source);
     }
 
     #[test]

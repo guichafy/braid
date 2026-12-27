@@ -1627,6 +1627,176 @@ mod tests {
         }
     }
 
+    /// The profile receives the variables of the open files, as in **Tokens**, and is saved.
+    fn receive_figma_tokens(ws: &mut WorkspaceState) {
+        let ds = ws.active_ds();
+        let bundle = crate::figma::tokens::extract_design_tokens_with_config(
+            &ws.documents, &ds.reference_tokens, Some(&ds.token_config),
+        );
+        let variables = bundle.tokens.into_iter().filter(|t| t.source_kind == "figma_variable").collect();
+        ws.design_systems.sync_reference_tokens_into_active(variables);
+        ws.design_systems.save_to_path(ws.target_repo_path.as_ref().unwrap()).unwrap();
+        ws.pending_theme_references.clear();
+    }
+
+    fn saved_references(ws: &WorkspaceState) -> Vec<Value> {
+        let path = ws.target_repo_path.as_ref().unwrap().join(crate::design_systems::PROFILES_FILE);
+        let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut profiles = saved["profiles"].as_array().unwrap().iter();
+        let active = profiles.find(|p| p["id"] == saved["activeId"]).unwrap();
+        active["referenceTokens"].as_array().unwrap().clone()
+    }
+
+    fn saved_reference(ws: &WorkspaceState, css_var: &str) -> Value {
+        let found: Vec<_> = saved_references(ws).into_iter().filter(|v| v["cssVar"] == css_var).collect();
+        assert_eq!(found.len(), 1, "{css_var}");
+        found[0].clone()
+    }
+
+    /// The project as it is after someone closes and opens it.
+    fn reopen_profile(ws: &mut WorkspaceState) {
+        let root = ws.target_repo_path.clone().unwrap();
+        crate::workspace::Repository::load(root).unwrap().apply(ws);
+        assert!(ws.pending_theme_references.is_empty());
+    }
+
+    // The token that comes from the library, the one of the theme, two choices and what they save.
+    const RECEIVED: [(&str, &str, &str, [&str; 2], [&str; 2], &str); 2] = [
+        ("--radius-control", "--radius", "shadcn-tok-radius",
+            [r#"{"radius": "1rem", "radiusSource": "custom"}"#, r#"{"radius": "0.75rem", "radiusSource": "custom"}"#],
+            ["16px", "12px"], "Vega"),
+        ("--color-primary", "--primary", "shadcn-tok-primary",
+            [r##"{"css": ":root { --primary: #123456; }"}"##, r##"{"css": ":root { --primary: #654321; }"}"##],
+            ["#123456", "#654321"], "Light"),
+    ];
+
+    #[test]
+    fn a_choice_reaches_a_profile_that_received_the_tokens_of_the_library() {
+        use ThemeScope::Library;
+        for (received, chosen, id, edits, values, mode) in RECEIVED {
+            // The radius only goes to the profile without a library.
+            for with_library in [false, true].into_iter().filter(|open| !open || chosen != "--radius") {
+                for sync in [true, false] {
+                    let case = format!("{chosen} · library {with_library} · sync {sync}");
+                    let (_parent, mut ws) = developer_project();
+                    receive_figma_tokens(&mut ws);
+                    assert_eq!(saved_reference(&ws, received)["id"], id, "{case}");
+                    let kept = saved_reference(&ws, received);
+                    let before = saved_references(&ws).len();
+                    if !with_library {
+                        ws.documents.clear();
+                    }
+                    for (edit, value) in edits.iter().zip(values) {
+                        apply_in(&mut ws, Library, serde_json::from_str(edit).unwrap(), sync);
+                        if !sync {
+                            // What waited in memory reaches the code with the next choice.
+                            apply_in(&mut ws, Library, json!({"css": ":root { --ring: #AABBCC; }"}), true);
+                        }
+                        assert_eq!(saved_reference(&ws, chosen)["modeValues"][mode], value, "{case}");
+                        assert_eq!(saved_reference(&ws, received), kept, "{case}");
+                        let css = theme_css(&ws);
+                        let line = match chosen {
+                            "--radius" => format!("--radius: {}", if value == "16px" { "1rem;" } else { "0.75rem;" }),
+                            _ => format!("--primary: {value};"),
+                        };
+                        assert!(css.contains(&line), "{case}\n{css}");
+                        reopen_profile(&mut ws);
+                    }
+                    let references = saved_references(&ws);
+                    let ids: std::collections::HashSet<_> = references.iter().map(|v| v["id"].as_str().unwrap()).collect();
+                    assert_eq!(ids.len(), references.len(), "{case}");
+                    assert!(references.len() > before, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_with_a_repeated_id_syncs_again_and_still_refuses_a_conflict() {
+        use ThemeScope::Library;
+        for (received, chosen, id, edits, values, mode) in RECEIVED {
+            for sync in [true, false] {
+                let (_parent, mut ws) = developer_project();
+                receive_figma_tokens(&mut ws);
+                ws.documents.clear();
+                // The file as an earlier version left it, with data that this one does not know.
+                let path = ws.target_repo_path.as_ref().unwrap().join(crate::design_systems::PROFILES_FILE);
+                let edit_file = |change: &dyn Fn(&mut Vec<Value>)| {
+                    let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    let active = saved["activeId"].clone();
+                    let profile = saved["profiles"].as_array_mut().unwrap().iter_mut().find(|p| p["id"] == active).unwrap();
+                    change(profile["referenceTokens"].as_array_mut().unwrap());
+                    std::fs::write(&path, saved.to_string()).unwrap();
+                };
+                edit_file(&|tokens| {
+                    let mut token = serde_json::to_value(plan::new_reference(chosen, &[])).unwrap();
+                    assert_eq!(token["id"], id);
+                    token["value"] = json!(values[1]);
+                    token["modeValues"] = json!({mode: values[1]});
+                    token["extension"] = json!({"child": [1, 2]});
+                    tokens.iter_mut().find(|t| t["cssVar"] == received).unwrap()["extension"] = json!([3]);
+                    tokens.push(token);
+                });
+                reopen_profile(&mut ws);
+                let other = saved_reference(&ws, received);
+                assert_eq!(other["id"], id);
+                assert!(sync::code_sync_ready(&ws));
+
+                let edit = || serde_json::from_str::<Value>(edits[0]).unwrap();
+                apply_in(&mut ws, Library, edit(), sync);
+                if !sync {
+                    assert!(sync::code_sync_ready(&ws));
+                    apply_in(&mut ws, Library, json!({"css": ":root { --ring: #AABBCC; }"}), true);
+                }
+                let saved = saved_reference(&ws, chosen);
+                assert_eq!((&saved["id"], &saved["modeValues"][mode]), (&json!(id), &json!(values[0])));
+                assert_eq!(saved["extension"], json!({"child": [1, 2]}));
+                assert_eq!(saved_reference(&ws, received), other);
+
+                // The value changed in the file after the project was opened.
+                edit_file(&|tokens| {
+                    let token = tokens.iter_mut().find(|t| t["cssVar"] == chosen).unwrap();
+                    token["modeValues"][mode] = json!(if chosen == "--radius" { "3px" } else { "#ABCD00" });
+                });
+                let raw = std::fs::read(&path).unwrap();
+                let mut input = library_input(&ws, serde_json::from_str(edits[1]).unwrap());
+                input.sync_to_code = true;
+                let preview = preview_theme(&ws, &input).unwrap();
+                let review = serde_json::to_value(preview.code_review.unwrap()).unwrap();
+                assert_eq!(review["compatible"], false);
+                assert!(review["warnings"][0].as_str().unwrap().contains("Reabra o projeto"));
+                assert!(apply_reviewed_theme(&mut ws, &input, &preview.review_id).is_err());
+                assert_eq!(std::fs::read(&path).unwrap(), raw);
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_reference_never_takes_an_id_that_the_file_gave_to_another() {
+        let (_parent, mut ws) = developer_project();
+        ws.documents.clear();
+        let path = ws.target_repo_path.as_ref().unwrap().join(crate::design_systems::PROFILES_FILE);
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for profile in saved["profiles"].as_array_mut().unwrap() {
+            let tokens = profile["referenceTokens"].as_array_mut().unwrap();
+            let mut other = tokens[0].clone();
+            other["id"] = json!("shadcn-tok-font-sans");
+            other["cssVar"] = json!("--added-outside");
+            tokens.push(other);
+        }
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let mut input = library_input(&ws, choice(1));
+        input.sync_to_code = true;
+        let review = |ws: &WorkspaceState, input: &ShadcnThemeInput| {
+            serde_json::to_value(preview_theme(ws, input).unwrap().code_review.unwrap()).unwrap()
+        };
+        assert_eq!(review(&ws, &input)["compatible"], false);
+        reopen_profile(&mut ws);
+        apply_in(&mut ws, ThemeScope::Library, choice(1), true);
+        assert_eq!(saved_reference(&ws, "--font-sans")["id"], "shadcn-tok-font-sans-2");
+        assert_eq!(saved_reference(&ws, "--added-outside")["id"], "shadcn-tok-font-sans");
+    }
+
     #[test]
     fn saves_only_clean_files_of_the_project() {
         let disk = |ws: &WorkspaceState, index: usize| {
