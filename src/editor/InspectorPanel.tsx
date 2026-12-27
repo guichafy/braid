@@ -3,6 +3,7 @@ import { Code2, Component, Frame, Type } from "lucide-react";
 import { isComponentLike } from "../lib/figmaGeometry";
 import { CodeConnectCard } from "./CodeConnectCard";
 import { DesignEditorPanel } from "./DesignEditorPanel";
+import { useGridEdits } from "./GridEditor";
 import type { ImportImages } from "./ImagePicker";
 import type {
   CodeConnectRegistry,
@@ -82,6 +83,7 @@ export function InspectorPanel({
   onExportAsset,
 }: InspectorPanelProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const gridEdits = useGridEdits();
 
   const copyValue = async (key: string, text: string) => {
     try {
@@ -163,6 +165,7 @@ export function InspectorPanel({
             componentSets={componentSets}
             availableModes={availableModes}
             variableCollections={variableCollections}
+            gridEdits={gridEdits}
             onDispatchOps={onDispatchOps}
             onSwitchVariant={onSwitchVariant}
             onSetInstanceProperty={onSetInstanceProperty}

@@ -1205,6 +1205,13 @@ export function installTauri() {
           }
           const doc = window.prototypeDocument;
           if (!doc) break;
+          // A test keeps the answers here. The document changes at once, and the window only learns
+          // about it when the test lets the answer go.
+          const held = window.heldEdits && new Promise((resolve) => window.heldEdits.push(resolve));
+          if (window.refuseEdit?.(args.req)) {
+            await held;
+            throw new Error("Edição recusada");
+          }
           const find = (nodes, id) => nodes.reduce((hit, node) => hit ?? (node.id === id ? node : find(node.children, id)), null);
           const createdNodeIds = [];
           for (const op of args.req.ops) {
@@ -1223,10 +1230,12 @@ export function installTauri() {
               createdNodeIds.push(copy.id);
             } else throw new Error("Operação não simulada: " + op.op);
           }
-          return {
+          const answer = {
             workspace: { ...workspace, targetRepoPath: path, documents: [structuredClone(doc)] },
             transaction: { outcome: { createdNodeIds, mutatedNodeIds: [], deletedNodeIds: [], primarySelectedId: createdNodeIds[0] ?? args.req.ops[0].nodeId } },
           };
+          await held;
+          return answer;
         }
         case "undo_document_edit": {
           window.undoRedoRequests.push({ command, docId: args.docId });

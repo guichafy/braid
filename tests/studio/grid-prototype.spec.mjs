@@ -75,6 +75,160 @@ test("Grid inspector keeps track IDs and sends cell anchors and spans through ed
     .toMatchObject({ columnAnchor: initial[1].id, columnSpan: 2 });
 });
 
+const gridOf = (page, name) => page.evaluate((name) => {
+  const screen = window.prototypeDocument.pages[0].children[0];
+  return (screen.name === name ? screen : screen.children.find((node) => node.name === name)).grid;
+}, name);
+
+/** Keep the answers of the next edits. `answer` lets the oldest one go. */
+async function holdAnswers(page) {
+  await page.evaluate(() => { window.heldEdits = []; });
+}
+async function answer(page) {
+  await expect.poll(() => page.evaluate(() => window.heldEdits.length)).toBeGreaterThan(0);
+  await page.evaluate(() => { window.heldEdits.shift()(); });
+}
+const waiting = (page) => page.evaluate(() => window.heldEdits.length);
+
+test("Grid edits made before the previous answer add up", async ({ page }) => {
+  await layer(page, "Preferências").click();
+  await button(panel(page), "Grid").click();
+  const field = (name) => panel(page).getByLabel(name, { exact: true });
+  await expect(field("Colunas")).toHaveValue("1fr 1fr");
+  const { columns: [first, second] } = await gridOf(page, "Preferências");
+
+  await holdAnswers(page);
+  await field("Entre colunas").fill("24");
+  await field("Entre linhas").fill("8");
+  await field("Linhas").fill("40px hug");
+  await field("Linhas").press("Enter");
+  await field("Colunas").fill("80px 2fr hug");
+  await field("Colunas").press("Enter");
+  await field("Colunas").fill("80px 3fr hug");
+  await field("Colunas").press("Enter");
+  expect(await waiting(page)).toBe(5);
+  expect(await gridOf(page, "Preferências")).toMatchObject({
+    columnGap: 24, rowGap: 8, rows: [{ kind: "FIXED" }, { kind: "HUG" }], columns: [{ value: 80 }, { value: 3 }, { kind: "HUG" }],
+  });
+  const third = (await page.evaluate(() => window.editorRequests.at(-2).ops[0].patch.grid.columns[2])).id;
+  const shown = async () => {
+    await expect(field("Entre colunas")).toHaveValue("24");
+    await expect(field("Entre linhas")).toHaveValue("8");
+    await expect(field("Linhas")).toHaveValue("40px hug");
+    await expect(field("Colunas")).toHaveValue("80px 3fr hug");
+  };
+  await shown();
+  while (await waiting(page)) {
+    await answer(page);
+    await shown();
+  }
+  // The tracks keep the ids that the cells use, even the one that no answer had yet.
+  expect((await gridOf(page, "Preferências")).columns).toEqual([
+    { id: first.id, kind: "FIXED", value: 80 }, { id: second.id, kind: "FLEX", value: 3 }, { id: third, kind: "HUG", value: 1 },
+  ]);
+});
+
+test("Grid cell edits made before the previous answer add up", async ({ page }) => {
+  await layer(page, "Preferências").click();
+  await button(panel(page), "Grid").click();
+  await expect(panel(page).getByLabel("Colunas", { exact: true })).toHaveValue("1fr 1fr");
+  const { columns, rows } = await gridOf(page, "Preferências");
+  await layer(page, "Avisos").click();
+  // The label of a select also has the text of its options.
+  const field = (name) => panel(page).getByLabel(name);
+
+  await holdAnswers(page);
+  await field("Coluna inicial").selectOption(columns[1].id);
+  await field("Ocupar colunas").fill("2");
+  await field("Linha inicial").selectOption(rows[0].id);
+  await field("Ocupar linhas").fill("3");
+  expect(await waiting(page)).toBe(4);
+  expect(await gridOf(page, "Avisos")).toMatchObject({
+    columnAnchor: columns[1].id, columnSpan: 2, rowAnchor: rows[0].id, rowSpan: 3,
+  });
+  const shown = async () => {
+    await expect(field("Coluna inicial")).toHaveValue(columns[1].id);
+    await expect(field("Ocupar colunas")).toHaveValue("2");
+    await expect(field("Linha inicial")).toHaveValue(rows[0].id);
+    await expect(field("Ocupar linhas")).toHaveValue("3");
+  };
+  await shown();
+  while (await waiting(page)) {
+    await answer(page);
+    await shown();
+  }
+});
+
+test("a refused Grid edit gives the field back to the document", async ({ page }) => {
+  await layer(page, "Preferências").click();
+  await button(panel(page), "Grid").click();
+  const field = (name) => panel(page).getByLabel(name, { exact: true });
+  await expect(field("Entre colunas")).toHaveValue("12");
+
+  await holdAnswers(page);
+  await page.evaluate(() => { window.refuseEdit = () => true; });
+  await field("Entre colunas").fill("24");
+  await field("Colunas").fill("80px 2fr");
+  await field("Colunas").press("Enter");
+  await expect(field("Entre colunas")).toHaveValue("24");
+  await answer(page);
+  await expect(field("Entre colunas")).toHaveValue("12");
+  await expect(field("Colunas")).toHaveValue("80px 2fr");
+  await answer(page);
+  await expect(field("Colunas")).toHaveValue("1fr 1fr");
+  await expect(page.getByText(/Erro ao editar layout/)).toBeVisible();
+
+  // The next edit starts from the document, without the refused ones.
+  await page.evaluate(() => { window.refuseEdit = null; });
+  await field("Entre linhas").fill("8");
+  await answer(page);
+  await expect(field("Entre linhas")).toHaveValue("8");
+  expect(await gridOf(page, "Preferências")).toMatchObject({ columnGap: 12, rowGap: 8, columns: [{ value: 1 }, { value: 1 }] });
+});
+
+test("a Grid edit on its way stays with its layer, and the document wins afterwards", async ({ page }) => {
+  await layer(page, "Preferências").click();
+  await button(panel(page), "Grid").click();
+  const field = (name) => panel(page).getByLabel(name, { exact: true });
+  await expect(field("Colunas")).toHaveValue("1fr 1fr");
+
+  await holdAnswers(page);
+  await field("Entre colunas").fill("24");
+  await layer(page, "Avisos").click();
+  await field("Ocupar colunas").fill("2");
+  await layer(page, "Termos").click();
+  await expect(field("Ocupar colunas")).toHaveValue("1");
+  await field("Ocupar linhas").fill("3");
+  await layer(page, "Avisos").click();
+  await expect(field("Ocupar colunas")).toHaveValue("2");
+  await expect(field("Ocupar linhas")).toHaveValue("1");
+  await field("Ocupar linhas").fill("4");
+  await layer(page, "Preferências").click();
+  await expect(field("Entre colunas")).toHaveValue("24");
+  await field("Entre linhas").fill("8");
+  expect(await waiting(page)).toBe(5);
+  while (await waiting(page)) await answer(page);
+  expect(await gridOf(page, "Preferências")).toMatchObject({ columnGap: 24, rowGap: 8 });
+  expect(await gridOf(page, "Avisos")).toMatchObject({ columnSpan: 2, rowSpan: 4 });
+  expect(await gridOf(page, "Termos")).toMatchObject({ columnSpan: 1, rowSpan: 3 });
+  await expect(field("Entre linhas")).toHaveValue("8");
+
+  // The agent changes the grid while an edit is on its way, and again after the answer.
+  const outside = (change) => page.evaluate((change) => {
+    Object.assign(window.prototypeDocument.pages[0].children[0].grid, change);
+    window.emitWorkspaceUpdate({ documents: [structuredClone(window.prototypeDocument)] });
+  }, change);
+  await field("Entre colunas").fill("30");
+  await outside({ rowGap: 16 });
+  await expect(field("Entre linhas")).toHaveValue("16");
+  await expect(field("Entre colunas")).toHaveValue("30");
+  await answer(page);
+  await outside({ columnGap: 40, rowGap: 20, columns: [{ id: "9:1", kind: "FIXED", value: 64 }] });
+  await expect(field("Entre colunas")).toHaveValue("40");
+  await expect(field("Entre linhas")).toHaveValue("20");
+  await expect(field("Colunas")).toHaveValue("64px");
+});
+
 test("library controls use keyboard and local state alongside Kiwi actions and restart cleanly", async ({ page }) => {
   await openDesigner(page, "prototype");
   await layer(page, "Avisos").click();
