@@ -1,3 +1,4 @@
+import { withMarketplace } from "../agent/toolkit";
 import type { TextBox, Typography } from "./textLayout";
 import type { BrowserAction, BrowserFrame, InspectedElement, OpenBrowser } from "../agent/browser";
 import type { ConflictAction, DevServerSnapshot, EnvironmentReport } from "../agent/devServer";
@@ -32,6 +33,8 @@ import type {
   ComponentStylePlan,
   CreateDesignSystemInput,
   DesignToolkit,
+  MarketplaceItem,
+  MarketplacePreview,
   DetectedShadcnConfig,
   OwnRegistry,
   ShadcnAddOutcome,
@@ -355,10 +358,18 @@ export const api = {
   initShadcnProject: (confirmedInstall?: string) =>
     invokeWorkspace("init_shadcn_project", { confirmedInstall }),
   buildShadcnRegistry: () => invoke<OwnRegistry>("build_shadcn_registry"),
-  getDesignToolkit: () => invoke<DesignToolkit>("get_design_toolkit"),
+  previewMarketplaceSource: (input: string) => invoke<MarketplacePreview>("preview_marketplace_source", { input }),
+  changeMarketplaceSource: (source: string, add: boolean) =>
+    invoke<DesignToolkit>("change_marketplace_source", { source, add }).then(withMarketplace),
+  refreshMarketplace: () => invoke<{ toolkit: DesignToolkit; failed: string[] }>("refresh_marketplace")
+    .then(({ toolkit, failed }) => ({ toolkit: withMarketplace(toolkit), failed })),
+  setMarketplaceSources: (enabled: string[]) => invoke<DesignToolkit>("set_marketplace_sources", { enabled }).then(withMarketplace),
+  approveMarketplaceItem: ({ id, source, version }: MarketplaceItem) =>
+    invoke<DesignToolkit>("approve_marketplace_item", { id, source, version }).then(withMarketplace),
+  getDesignToolkit: () => invoke<DesignToolkit>("get_design_toolkit").then(withMarketplace),
   setDesignToolkit: (choice: { skills: string[]; servers: string[] } | null) =>
-    invoke<DesignToolkit>("set_design_toolkit", { choice }),
-  installDesignSkill: (id: string) => invoke<DesignToolkit>("install_design_skill", { id }),
+    invoke<DesignToolkit>("set_design_toolkit", { choice }).then(withMarketplace),
+  installDesignSkill: (id: string) => invoke<DesignToolkit>("install_design_skill", { id }).then(withMarketplace),
   importShadcnRegistry: (source: string) =>
     invokeWithWorkspace<ImportRegistryResponse>("import_shadcn_registry", { source }),
   saveDesignSystemsToRepo: () => invoke<string>("save_design_systems_to_repo"),
@@ -466,8 +477,8 @@ export const api = {
   acpInventory: (sessionId: string) => invoke<AgentInventory>("acp_inventory", { sessionId }),
   acpSetConfigOption: (mode: AgentMode, configId: string, value: string | boolean) =>
     invoke<AcpConfigOptionUpdate>("acp_set_config_option", { mode, configId, value }),
-  acpConnect: (mode: AgentMode, approveMcps?: string[]) =>
-    invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps }),
+  acpConnect: (mode: AgentMode, approveMcps?: string[], omitFigmify = false, omitDevtools = false) =>
+    invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps, omitFigmify, omitDevtools }),
   acpDisconnect: (mode: AgentMode) => invoke<void>("acp_disconnect", { mode }),
   acpSendPrompt: (
     mode: AgentMode,
@@ -477,6 +488,7 @@ export const api = {
     visualReference?: VisualReference,
     taskKind?: AgentTaskKind,
     historyContext?: string | null,
+    excludedResources?: string[],
   ) =>
     invoke<AgentResult>("acp_send_prompt", {
       mode,
@@ -486,6 +498,7 @@ export const api = {
       visualReference: visualReference ?? null,
       taskKind: taskKind ?? null,
       historyContext: historyContext ?? null,
+      ...(excludedResources?.length ? { excludedResources } : {}),
     }),
   acpCancelTurn: (mode: AgentMode) => invoke<void>("acp_cancel_turn", { mode }),
   acpRespondPermission: (mode: AgentMode, requestId: string, optionId: string | null) =>

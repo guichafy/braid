@@ -67,7 +67,7 @@ async fn ask_as(
     state: Arc<ManagedAppState>,
     emitter: EventEmitter,
 ) -> AppResult<Value> {
-    let prompt = send_prompt(&state, mode, "Crie um botão".into(), None, None, None, None, None, emitter);
+    let prompt = send_prompt(&state, mode, "Crie um botão".into(), None, None, None, None, None, vec![], emitter);
     timeout(Duration::from_secs(20), prompt).await.expect("the request never ended")
 }
 
@@ -113,7 +113,7 @@ async fn the_canvas_chat_analyzes_tokens_without_editing_and_refuses_to_configur
         let state = state.clone();
         let kind = Some(kind.to_string());
         async move {
-            send_prompt(&state, Mode::Design, "Analise os tokens".into(), None, None, None, kind, None, silent()).await
+            send_prompt(&state, Mode::Design, "Analise os tokens".into(), None, None, None, kind, None, vec![], silent()).await
         }
     };
 
@@ -310,7 +310,7 @@ async fn a_token_request_returns_what_the_agent_was_shown() {
     std::fs::write(repo.path().join("theme.css"), ":root { --brand: #FFFFFF; }").unwrap();
     let state = connected_as(Mode::Code, "answer-prompt", repo.path()).await;
     let kind = Some("tokens_suggest".into());
-    let answer = send_prompt(&state, Mode::Code, "Analise".into(), None, None, None, kind, None, silent()).await.unwrap();
+    let answer = send_prompt(&state, Mode::Code, "Analise".into(), None, None, None, kind, None, vec![], silent()).await.unwrap();
     assert_eq!(answer["tokenBaseline"]["targetFiles"], serde_json::json!(["theme.css"]));
     state.code.disconnect().await;
 }

@@ -33,9 +33,27 @@ fn is_protected(name: &str) -> bool {
 
 /// Folder of a skill from Figmify's own catalog. Agents and the interface never choose it: this is
 /// the only way into `.claude`, which stays protected for every path that they send.
-pub(crate) fn skill_entry(cwd: &Path, claude: bool, id: &'static str) -> Result<PathBuf, String> {
+pub(crate) fn skill_entry(cwd: &Path, claude: bool, id: &str) -> Result<PathBuf, String> {
+    skill_file_entry(cwd, claude, id, Path::new(""))
+}
+
+/// Check every nested directory when writing the bundled files of a new project.
+pub(crate) fn skill_file_entry(
+    cwd: &Path,
+    claude: bool,
+    id: &str,
+    relative: &Path,
+) -> Result<PathBuf, String> {
+    if id.is_empty() || id.len() > 80 || !id.as_bytes()[0].is_ascii_alphanumeric()
+        || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
+        return Err("Invalid skill name".into());
+    }
     let home = if claude { ".claude" } else { ".agents" };
-    entry(cwd, &format!("{home}/skills/{id}"), claude.then_some(home))
+    if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
+        return Err("Invalid skill path".into());
+    }
+    let file = relative.to_str().ok_or("Invalid skill path")?;
+    entry(cwd, &format!("{home}/skills/{id}/{file}"), claude.then_some(home))
 }
 
 /// Reject traversal, links (including dangling ones) and non-regular files. Checking only

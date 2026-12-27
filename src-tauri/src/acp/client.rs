@@ -320,12 +320,12 @@ fn is_auth_error(error: &Value, message: &str) -> bool {
 const FIGMIFY_STARTUP: &str = "mcp__figmify__startup";
 const DEVTOOLS_STARTUP: &str = "mcp__chrome-devtools__startup";
 
-fn is_mcp_startup_title(title: &str) -> bool {
+fn is_mcp_startup_title(title: &str, starting: &[String]) -> bool {
     matches!(title, FIGMIFY_STARTUP | DEVTOOLS_STARTUP)
         || title
             .strip_prefix("mcp__")
             .and_then(|title| title.strip_suffix("__startup"))
-            .is_some_and(crate::design_systems::toolkit::is_server)
+            .is_some_and(|name| starting.iter().any(|id| id == name))
 }
 
 #[derive(Default)]
@@ -412,6 +412,7 @@ struct State {
     // Devin sends commands and activated plugins before session/new resolves.
     early_updates: Vec<(String, Change)>,
     // Codex reports MCP startup failures as tool calls before session/new resolves.
+    starting_servers: Vec<String>,
     early_mcp_failures: Vec<(String, String)>,
     early_tool_titles: HashMap<(String, String), String>,
     last_rpc_error_code: Option<i64>,
@@ -920,6 +921,7 @@ impl Connection {
         if self.area == Mode::Code && !is_mock {
             let names = servers.design.iter().filter_map(|server| server["name"].as_str());
             design_mcps.extend(names.map(str::to_owned));
+            self.state.lock().starting_servers = design_mcps.clone();
             mcp_servers.extend(servers.design);
         }
 
@@ -1382,7 +1384,7 @@ impl Connection {
                     let tool_id = update["toolCallId"].as_str().map(str::to_owned);
                     let raw_title = update["title"].as_str().map(str::trim);
                     let resolved_title = match raw_title {
-                        Some(title) if is_mcp_startup_title(title) => {
+                        Some(title) if is_mcp_startup_title(title, &state.starting_servers) => {
                             if let Some(id) = tool_id.clone() {
                                 if state.early_tool_titles.len() < 64 {
                                     state

@@ -381,14 +381,20 @@ export function installTauri() {
     initBlocked: null, registry: null,
   };
   window.designToolkit = {
+    market: {
+      sources: [["shadcn-ui/ui", "shadcn/ui"], ["vercel-labs/agent-skills", "Vercel"],
+        ["anthropics/skills", "Anthropic"], ["modelcontextprotocol/servers", "Model Context Protocol"]]
+        .map(([id, name]) => ({ id, name, enabled: true })),
+      items: [],
+    },
     customized: false, installer: "skills@1.12.2",
-    skills: ["shadcn", "outra-skill"].map((id) => ({
-      id, summary: `Skill ${id}`, source: "example/repo", commit: "0123456789", docs: "https://example.org/docs",
+    skills: ["shadcn", "outra-skill", "web-design-guidelines"].map((id) => ({
+      id, summary: `Skill ${id}`, source: id === "shadcn" ? "shadcn-ui/ui" : "vercel-labs/agent-skills", commit: "0123456789", docs: "https://example.org/docs",
       audit: "https://example.org/audit", warning: id === "shadcn" ? "Alerta de auditoria" : null,
-      active: id === "shadcn", installed: "no",
+      active: id === "shadcn", installed: "no", offline: id === "shadcn", verified: false,
     })),
     servers: [["shadcn", "shadcn@4.24.1"], ["outro-mcp", "outro-mcp@1.0.0"]].map(([id, pkg]) => ({
-      id, package: pkg, summary: `MCP ${id}`, docs: "https://example.org/docs", warning: null, active: id === "shadcn",
+      id, source: id === "shadcn" ? "shadcn-ui/ui" : "modelcontextprotocol/servers", package: pkg, summary: `MCP ${id}`, docs: "https://example.org/docs", warning: null, active: id === "shadcn",
     })),
   };
   window.permissionRequests = [];
@@ -781,6 +787,9 @@ export function installTauri() {
           Object.assign(workspace, { documents: [], history: {} }, creating
             ? { documents: args.request.source.mode === "code" ? codeDocuments(repoPath, profileId) : [blankDocument(repoPath)],
               activeDesignSystemId: profileId } : window.projectDocuments);
+          if (creating && workspace.designSystems.some((ds) => ds.id === profileId && ds.spec === "shadcn-registry")) {
+            Object.assign(window.designToolkit.skills[0], { installed: "yes", verified: true });
+          }
           if (creating) (window.devServerPlans ??= {})[repoPath] ??= createdPlan(repoPath);
           openRepository(repoPath);
           return structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
@@ -1411,7 +1420,10 @@ export function installTauri() {
           savedPreviews.delete(args.id);
           return;
         }
-        case "list_skills": return [];
+        case "list_skills": return structuredClone(window.projectRules ?? []);
+        case "set_skill_enabled":
+          window.projectRules.find((rule) => rule.id === args.id).enabled = args.enabled;
+          return structuredClone(window.projectRules);
         case "report_visual_issue":
           window.reportedVisualIssues.push(args.issue);
           return [];
@@ -1655,12 +1667,58 @@ export function installTauri() {
         case "build_shadcn_registry":
           window.shadcnRequests.push(command);
           return { ...structuredClone(window.shadcnProject.registry), built: true };
+        case "preview_marketplace_source": {
+          const source = args.input.replace(/^https:\/\/github.com\//, "").toLowerCase();
+          const market = window.designToolkit.market;
+          if (market.sources.some((s) => s.id === source)) throw new Error("Esta fonte já está cadastrada neste projeto.");
+          const items = (window.marketplaceListings ?? []).filter((i) => i.source === source);
+          if (!items.length) throw new Error("Não foi possível localizar recursos compatíveis.");
+          window.sourcePreview = source;
+          return { source, skills: items.filter((i) => !i.server).map((i) => i.id),
+            servers: items.filter((i) => i.server).map((i) => i.npm + "@" + i.version) };
+        }
+        case "change_marketplace_source": {
+          const market = window.designToolkit.market;
+          const id = args.source;
+          if (args.add) {
+            if (window.sourcePreview !== id) throw new Error("Missing preview");
+            market.sources.push({ id, name: id.split("/")[1], enabled: true, custom: true });
+            market.items.push(...window.marketplaceListings.filter((i) => i.source === id));
+            window.sourcePreview = undefined;
+          } else {
+            market.sources = market.sources.filter((s) => s.id !== id);
+            market.items = market.items.filter((i) => i.source !== id || i.pinned);
+          }
+          return structuredClone(window.designToolkit);
+        }
+        case "set_marketplace_sources":
+          for (const source of window.designToolkit.market.sources) source.enabled = args.enabled.includes(source.id);
+          return structuredClone(window.designToolkit);
+        case "approve_marketplace_item": {
+          const market = window.designToolkit.market;
+          const item = market.items.find((i) => i.source === args.source && i.id === args.id && i.version === args.version);
+          if (!item || !market.sources.some((s) => s.enabled && s.id === args.source)) throw new Error("Unavailable");
+          Object.assign(item, { pinned: true, verified: !item.server });
+          return structuredClone(window.designToolkit);
+        }
+        case "refresh_marketplace": {
+          window.marketplaceRefreshes = (window.marketplaceRefreshes ?? 0) + 1;
+          if (window.marketplaceOffline) throw new Error("Offline");
+          const market = window.designToolkit.market;
+          const pins = market.items.filter((i) => i.pinned);
+          market.items = [...pins, ...(window.marketplaceListings ?? []).filter((i) =>
+            market.sources.some((s) => s.id === i.source && s.enabled) && !pins.some((p) => p.id === i.id))];
+          return { toolkit: structuredClone(window.designToolkit), failed: [] };
+        }
         case "get_design_toolkit":
           return structuredClone(window.designToolkit);
         case "set_design_toolkit": {
           window.shadcnRequests.push({ command, ...args });
           const toolkit = window.designToolkit;
           toolkit.customized = !!args.choice;
+          for (const item of toolkit.market.items) {
+            item.active = item.pinned && !!args.choice?.[item.server ? "servers" : "skills"].includes(item.id);
+          }
           for (const kind of ["skills", "servers"]) {
             for (const entry of toolkit[kind]) entry.active = (args.choice?.[kind] ?? ["shadcn"]).includes(entry.id);
           }
@@ -1668,11 +1726,16 @@ export function installTauri() {
         }
         case "install_design_skill":
           window.shadcnRequests.push({ command, ...args });
-          window.designToolkit.skills.find((skill) => skill.id === args.id).installed = "yes";
+          Object.assign(window.designToolkit.skills.find((skill) => skill.id === args.id), { installed: "yes", verified: true });
           return structuredClone(window.designToolkit);
         case "acp_connect":
           if (args.approveMcps) window.shadcnRequests.push({ mode, packages: args.approveMcps });
-          sessions.set(mode, { ...session(mode, true), designMcps: window.designToolkit.servers
+          const connected = session(mode, true);
+          if (mode === "code" && args.omitFigmify) connected.mcpLive = connected.mcpAttached = false;
+          if (mode === "code" && args.omitDevtools) connected.devtoolsAttached = false;
+          sessions.set(mode, { ...connected, designMcps: [...window.designToolkit.servers,
+            ...window.designToolkit.market.items.filter((i) => i.pinned && i.server)
+              .map((i) => ({ ...i, package: `@modelcontextprotocol/server-${i.id}@${i.version}` }))]
             .filter((server) => args.approveMcps?.includes(server.package)).map((server) => server.id) });
           return sessions.get(mode);
         case "acp_disconnect":

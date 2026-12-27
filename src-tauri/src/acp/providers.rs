@@ -348,6 +348,7 @@ pub(crate) fn design_servers(
     area: Mode,
     config: &AcpHarnessConfig,
     offered: &[&ServerSpec],
+    market: &[(String, String)],
 ) -> AppResult<Vec<serde_json::Value>> {
     if approvals.is_empty() {
         return Ok(Vec::new());
@@ -369,10 +370,15 @@ pub(crate) fn design_servers(
     })?;
     let mut servers = Vec::new();
     for package in approvals {
-        let server = offered.iter().find(|server| server.package == package).ok_or_else(refused)?;
-        let args: Vec<&str> = ["--yes", server.package].into_iter().chain(server.args.iter().copied()).collect();
+        let (name, extra) = if let Some(server) = offered.iter().find(|server| server.package == package) {
+            (server.id, server.args)
+        } else {
+            let (id, _) = market.iter().find(|(_, pinned)| pinned == package).ok_or_else(refused)?;
+            (id.as_str(), &[][..])
+        };
+        let args: Vec<&str> = ["--yes", package.as_str()].into_iter().chain(extra.iter().copied()).collect();
         servers.push(serde_json::json!({
-            "name": server.id, "command": path_to_string(npx.clone()), "args": args, "env": []
+            "name": name, "command": path_to_string(npx.clone()), "args": args, "env": []
         }));
     }
     Ok(servers)

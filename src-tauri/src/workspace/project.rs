@@ -6,8 +6,8 @@ use super::{
     web_app,
     Repository, WorkspaceState,
 };
-use crate::acp::files::scoped_entry;
-use crate::design_systems::{DesignSystemProfile, DesignSystemStore};
+use crate::acp::files::{scoped_entry, skill_file_entry};
+use crate::design_systems::{toolkit, DesignSystemProfile, DesignSystemStore};
 use crate::editor::{
     compose::{frame_ops, Layer},
     create_blank_document,
@@ -233,13 +233,14 @@ fn create(parent: &Path, name: &str, files: ProjectFiles, report: &dyn Fn(Step))
         serde_json::to_vec_pretty(&profiles)?,
     ));
     contents.extend(app.into_iter().map(|file| (file.path, file.bytes)));
-    write_project(&parent.join(name), contents, report)
+    write_project(&parent.join(name), contents, &toolkit::for_profile(profiles.active()).0, report)
 }
 
 /// Writes a new project folder and opens it. On failure nothing it wrote is left behind.
 fn write_project(
     target: &Path,
     files: impl IntoIterator<Item = (String, Vec<u8>)>,
+    skills: &[&toolkit::SkillSpec],
     report: &dyn Fn(Step),
 ) -> AppResult<WorkspaceState> {
     report(Step::Copying);
@@ -253,6 +254,15 @@ fn write_project(
         .into_iter()
         .try_for_each(|(path, bytes)| created.write(&path, &bytes))
         .and_then(|()| {
+            for skill in skills.iter().filter(|skill| skill.offline) {
+                let files = toolkit::official_files(skill)?;
+                for claude in [false, true] {
+                    for (path, bytes) in &files {
+                        let file = skill_file_entry(target, claude, skill.id, path).map_err(invalid)?;
+                        created.write_at(file, bytes)?;
+                    }
+                }
+            }
             report(Step::Opening);
             open(target)
         });
@@ -282,6 +292,10 @@ impl Created {
     /// protection here because `remove` deletes it.
     fn write(&mut self, relative: &str, bytes: &[u8]) -> AppResult<()> {
         let path = scoped_entry(&self.root, relative).map_err(invalid)?;
+        self.write_at(path, bytes)
+    }
+
+    fn write_at(&mut self, path: PathBuf, bytes: &[u8]) -> AppResult<()> {
         let missing: Vec<&Path> = path
             .ancestors()
             .skip(1)
@@ -525,6 +539,16 @@ mod tests {
             .load(&store)
             .unwrap();
             assert_eq!(ws.active_ds().id, profile.id);
+            for home in [".agents", ".claude"] {
+                let dir = ws.target_repo_path.as_ref().unwrap().join(home).join("skills/shadcn");
+                if !toolkit::active(&ws).0.iter().any(|skill| skill.id == "shadcn") {
+                    assert!(!dir.exists());
+                    continue;
+                }
+                for (relative, bytes) in toolkit::official_files(&toolkit::SKILLS[0]).unwrap() {
+                    assert_eq!(fs::read(dir.join(relative)).unwrap(), bytes);
+                }
+            }
             assert!(ws.documents.iter().any(|d| d.role == DocumentRole::DesignSystem));
             let screen = ws.documents.iter().find(|d| d.role == DocumentRole::Screen).unwrap();
             let frame = &screen.pages[0].children[0];
@@ -727,7 +751,7 @@ mod tests {
             (path.to_owned(), bytes)
         });
 
-        assert!(write_project(&target, files, &|_| ()).is_err());
+        assert!(write_project(&target, files, &[], &|_| ()).is_err());
 
         let mut left: Vec<_> = walkdir::WalkDir::new(&target)
             .min_depth(1)

@@ -8,6 +8,7 @@
 //!    (`radix-ui` -> `asChild`, `base-ui` -> `render` prop, `react-aria` -> `onPress`, `native` -> HTML5).
 
 pub(crate) mod guide;
+pub mod marketplace;
 mod npx;
 pub(crate) mod own_registry;
 pub mod registry;

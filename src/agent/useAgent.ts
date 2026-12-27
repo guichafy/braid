@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { autoMcps } from "./toolkit";
+import { isDevinCloud, isDevinSandbox } from "./providers";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread } from "../types";
 import { applyUpdate, buildHistoryContext, deriveChatTitle, NO_ANSWER, type Target, type Turn } from "./turn";
@@ -33,8 +35,11 @@ export function useAgent(
   repoPath: string | null,
   notify: (message: string) => void,
   onConfigChange?: (config: AcpHarnessConfig) => void,
+  config?: AcpHarnessConfig,
 ) {
   const [session, setSession] = useState(offline);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  useEffect(() => { setExcluded([]); }, [projectScope, sessionScope, session.sessionId, session.connected]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [logs, setLogs] = useState<Wire[]>([]);
@@ -211,10 +216,15 @@ export function useAgent(
     }
   }
 
-  async function connect(approveMcps?: string[]) {
+  async function connect(approveMcps?: string[], omit: string[] = []) {
     // The event channel can deliver newer session updates before invoke resolves.
     const revision = sessionRevision.current;
-    const info = await api.acpConnect(mode, approveMcps);
+    if (approveMcps === undefined && mode === "code" && config && !config.useMockAgent &&
+        !isDevinCloud(config) && !isDevinSandbox(config) && autoMcps(repoPath)) {
+      const toolkit = await api.getDesignToolkit();
+      approveMcps = toolkit.servers.filter((server) => server.active).map((server) => server.package);
+    }
+    const info = await api.acpConnect(mode, approveMcps, omit.includes("figmify"), omit.includes("chrome-devtools"));
     if (revision === sessionRevision.current) setSession(info);
   }
 
@@ -229,16 +239,17 @@ export function useAgent(
     }
   }
 
-  async function changeConnection(approveMcps?: string[]) {
+  async function changeConnection(approveMcps?: string[], omit?: string[]) {
     if (busy) return;
     setPhase("connecting");
     try {
       if (session.connected) {
         await api.acpDisconnect(mode);
+        setExcluded([]);
         sessionRevision.current++;
         setSession(offline);
       }
-      if (!session.connected || approveMcps) await connect(approveMcps);
+      if (!session.connected || approveMcps) await connect(approveMcps, omit);
     } catch (err) {
       notify(String(err));
     } finally {
@@ -368,6 +379,7 @@ export function useAgent(
         reference,
         taskKind,
         historyContext,
+        mode === "code" && excluded.length ? excluded : undefined,
       );
       setNeedsContext(false);
       const completedTurns = commitTurns((t) =>
@@ -441,9 +453,11 @@ export function useAgent(
     activeChatTitle,
     needsHistoryContext,
     respond,
+    excluded,
+    setExcluded,
     toggleConnection: () => changeConnection(),
     /** Reconnects with these MCP packages authorized for the new session. */
-    connectWith: (packages: string[]) => changeConnection(packages),
+    connectWith: (packages: string[], omit?: string[]) => changeConnection(packages, omit),
     setConfigOption,
     send,
     cancel,

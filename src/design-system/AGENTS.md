@@ -21,7 +21,7 @@ Telas e diálogos responsáveis por configurar Design Systems em 3 camadas, vinc
 - [ThemeImport.tsx](ThemeImport.tsx) — revisão temporária da importação de CSS ou preset, mesclagem e substituição do rascunho.
 - [ThemeCanvasPreview.tsx](ThemeCanvasPreview.tsx) — amostra do cartão, etiqueta, campo com foco e botões do Canvas com medidas do modo Style e cores do modo visualizado.
 - [ThemeReactPreview.tsx](ThemeReactPreview.tsx) — prévia opcional de um export TSX instalado com os providers do perfil. Usa um iframe próprio do Workbench e envia apenas variáveis CSS normalizadas ao documento descartável, com uma revisão por amostra. Fechar o modal preserva o servidor e as outras prévias.
-- [AgentToolkit.tsx](AgentToolkit.tsx) — skills e MCPs do perfil ativo: instalação confirmada, conexão por sessão e personalização do conjunto.
+- [AgentToolkit.tsx](AgentToolkit.tsx) e [ToolkitMarketplace.tsx](ToolkitMarketplace.tsx) — catálogo pesquisável, skills e MCPs do perfil ativo e do agente, verificações aprendidas, conexão automática por projeto e escolhas da sessão.
 - [MetricComparison.tsx](MetricComparison.tsx) — medidas de tipografia, espaçamentos e raios agrupadas por propriedade e declaração no TSX.
 - [ComponentStyleFix.tsx](ComponentStyleFix.tsx) — sugestão de variáveis CSS medidas na instância React, revisão da troca, aplicação direta no TSX e reversão do último ajuste.
 - [LinkedStylesReport.tsx](LinkedStylesReport.tsx) e [linkedStyles.ts](../lib/linkedStyles.ts) — relatório dos vínculos salvos na página e em montagens isoladas via Vite, detecção de declarações compartilhadas e revisão do lote por arquivo.

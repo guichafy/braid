@@ -1,15 +1,16 @@
 //! Skills and MCP servers that the Code agent uses with each Design System.
 //!
-//! The catalog lives in the code, with fixed versions and commits. A profile only names entries:
+//! Built-ins and locally approved resources use exact versions. A profile only names entries:
 //! `.figmify/design-systems.json` comes with the repository and must not decide what runs here.
 
 use super::shadcn_cli::{exclusive, refuse};
-use super::{npx, shadcn_cli, DesignSystemProfile};
+use super::{marketplace, npx, shadcn_cli, DesignSystemProfile};
 use crate::acp::files::skill_entry;
 use crate::dev_server::runner::candidate_bin_dirs;
 use crate::error::{AppError, AppResult};
 use crate::workspace::WorkspaceState;
 use crate::ManagedAppState;
+use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -28,10 +29,13 @@ const MAX_SKILL_BYTES: u64 = 4 * 1024 * 1024;
 pub struct SkillSpec {
     pub id: &'static str,
     pub summary: &'static str,
+    pub offline: bool,
     /// GitHub repository.
     pub source: &'static str,
     pub commit: &'static str,
     /// `digest` of the files that were read at that commit.
+    #[serde(skip)]
+    pub(super) path: &'static str,
     #[serde(skip)]
     hash: &'static str,
     pub docs: &'static str,
@@ -52,29 +56,81 @@ pub struct ServerSpec {
     pub warning: Option<&'static str>,
 }
 
-pub static SKILLS: [SkillSpec; 1] = [
+static SHADCN: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/marketplace/shadcn");
+
+pub static SKILLS: [SkillSpec; 3] = [
     SkillSpec {
         id: "shadcn",
         summary: "Busca, instala, corrige e compõe componentes shadcn/ui.",
+        offline: true,
         source: "shadcn-ui/ui",
         commit: "7d685c2bd1f478c9227ccf762c5724d98d15bbcd",
         hash: "a9a802cd4c02465d2c7595eef4e056934a3a25dc143acfa8f9c5fb3418f82567",
         docs: "https://ui.shadcn.com/docs/skills",
         audit: "https://skills.sh/shadcn-ui/ui/shadcn",
         warning: Some("No Claude Code, esta skill libera os comandos npx shadcn@latest sem pedir permissão e executa um deles ao ser carregada. Em 25/12/2026, o instalador exibia para ela um alerta crítico do Socket e risco médio no Snyk. Confira a auditoria antes de instalar."),
+        path: "skills/shadcn/SKILL.md",
+    },
+    SkillSpec {
+        id: "vercel-react-best-practices",
+        summary: "Revisa desempenho, carregamento e renderização de aplicações React e Next.js.",
+        offline: false,
+        source: "vercel-labs/agent-skills",
+        commit: "18e8440f8e9eebe072fe1617bf19af957e942a97",
+        hash: "753e8f54d058c608f78e6f2bf337d1a7f64401193971d767c47c013aa034f1cd",
+        docs: "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices",
+        audit: "https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices",
+        path: "skills/react-best-practices/SKILL.md",
+        warning: None,
+    },
+    SkillSpec {
+        id: "web-design-guidelines",
+        summary: "Revisa acessibilidade, navegação por teclado e experiência de uso de interfaces web.",
+        offline: false,
+        source: "vercel-labs/agent-skills",
+        commit: "18e8440f8e9eebe072fe1617bf19af957e942a97",
+        hash: "4ab724b345a8e226d851712306c40e701b2a36c004abac32cac4e8831114cfb7",
+        docs: "https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines",
+        audit: "https://skills.sh/vercel-labs/agent-skills/web-design-guidelines",
+        path: "skills/web-design-guidelines/SKILL.md",
+        warning: None,
     },
 ];
 
-pub static SERVERS: [ServerSpec; 1] = [
+pub static SERVERS: [ServerSpec; 3] = [
     ServerSpec {
         id: "shadcn",
         summary: "Consulta os registries do projeto, exemplos e comandos de instalação.",
         package: shadcn_cli::PACKAGE,
-        args: &["mcp"],
         docs: "https://ui.shadcn.com/docs/registry/mcp",
         warning: None,
+        args: &["mcp"],
+    },
+    ServerSpec {
+        id: "context7",
+        summary: "Busca documentação e exemplos de código para bibliotecas e frameworks.",
+        package: "@upstash/context7-mcp@4.9.20",
+        docs: "https://github.com/upstash/context7",
+        warning: Some("As consultas são enviadas ao Context7. Não inclua dados privados."),
+        args: &[],
+    },
+    ServerSpec {
+        id: "sequential-thinking",
+        summary: "Organiza a resolução de problemas em etapas que o agente pode revisar.",
+        package: "@modelcontextprotocol/server-sequential-thinking@2.2.2",
+        docs: "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking",
+        warning: None,
+        args: &[],
     },
 ];
+
+pub(super) fn offered_skills() -> impl Iterator<Item = &'static SkillSpec> {
+    SKILLS.iter()
+}
+
+pub(super) fn offered_servers() -> impl Iterator<Item = &'static ServerSpec> {
+    SERVERS.iter()
+}
 
 /// Entries chosen by the person for a profile, in place of those of its architecture.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,19 +149,41 @@ fn standard(ds: &DesignSystemProfile) -> ToolkitChoice {
     }
 }
 
-/// Entries of the active profile. Names that the catalog does not have are ignored.
+/// Bundle the exact reviewed upstream tree so project creation never depends on npm.
+pub(crate) fn official_files(skill: &SkillSpec) -> AppResult<Vec<(PathBuf, Vec<u8>)>> {
+    fn collect(dir: &Dir<'_>, files: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for file in dir.files() {
+            files.push((file.path().to_owned(), file.contents().to_vec()));
+        }
+        for child in dir.dirs() {
+            collect(child, files);
+        }
+    }
+    let mut files = Vec::new();
+    collect(&SHADCN, &mut files);
+    if !skill.offline || digest(&files) != skill.hash {
+        return refuse("A skill incluída não corresponde à versão oficial do catálogo.");
+    }
+    Ok(files)
+}
+
 pub(crate) fn active(ws: &WorkspaceState) -> (Vec<&'static SkillSpec>, Vec<&'static ServerSpec>) {
-    let ds = ws.active_ds();
+    for_profile(ws.active_ds())
+}
+
+/// Ignore names outside the catalog, including when creating a project from a template.
+pub(crate) fn for_profile(ds: &DesignSystemProfile) -> (Vec<&'static SkillSpec>, Vec<&'static ServerSpec>) {
     let choice = ds.agent_toolkit.clone().unwrap_or_else(|| standard(ds));
     let chosen = |ids: &[String], id: &str| ids.iter().any(|chosen| chosen == id);
     (
-        SKILLS.iter().filter(|skill| chosen(&choice.skills, skill.id)).collect(),
-        SERVERS.iter().filter(|server| chosen(&choice.servers, server.id)).collect(),
+        offered_skills().filter(|skill| chosen(&choice.skills, skill.id)).collect(),
+        offered_servers().filter(|server| chosen(&choice.servers, server.id)).collect(),
     )
 }
 
-pub(crate) fn is_server(name: &str) -> bool {
-    SERVERS.iter().any(|server| server.id == name)
+#[cfg(test)]
+fn is_server(name: &str) -> bool {
+    offered_servers().any(|server| server.id == name)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -136,6 +214,7 @@ pub struct SkillStatus {
     spec: &'static SkillSpec,
     active: bool,
     installed: Installed,
+    verified: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -143,6 +222,7 @@ pub struct SkillStatus {
 pub struct ServerStatus {
     #[serde(flatten)]
     spec: &'static ServerSpec,
+    source: &'static str,
     active: bool,
 }
 
@@ -150,6 +230,7 @@ pub struct ServerStatus {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Toolkit {
+    market: marketplace::Market,
     skills: Vec<SkillStatus>,
     servers: Vec<ServerStatus>,
     /// Whether the person chose the entries, instead of following the architecture.
@@ -157,49 +238,82 @@ pub struct Toolkit {
     installer: &'static str,
 }
 
-fn describe(ws: &WorkspaceState) -> Toolkit {
+fn is_verified(root: &Path, spec: &SkillSpec) -> bool {
+    verified(root, spec.id, spec.hash)
+}
+
+pub(super) fn verified(root: &Path, id: &str, hash: &str) -> bool {
+    [false, true].into_iter().all(|claude| {
+        let Ok(dir) = skill_entry(root, claude, id) else { return false };
+        read_skill(&dir).is_ok_and(|files| digest(&files) == hash)
+    })
+}
+
+fn choice(ws: &WorkspaceState) -> ToolkitChoice {
+    let ds = ws.active_ds();
+    ds.agent_toolkit.clone().unwrap_or_else(|| standard(ds))
+}
+
+pub(crate) fn market_servers(ws: &WorkspaceState) -> Vec<(String, String)> {
+    let choice = choice(ws);
+    marketplace::Store::for_repo(ws.target_repo_path.as_deref()).pins.into_iter()
+        .filter(|p| p.is_server() && choice.servers.contains(&p.id))
+        .map(|p| (p.id.clone(), p.package())).collect()
+}
+
+pub(super) fn describe(ws: &WorkspaceState) -> Toolkit {
     let (skills, servers) = active(ws);
     let repo = ws.target_repo_path.as_deref();
+    let store = marketplace::Store::for_repo(repo);
     Toolkit {
-        skills: SKILLS
-            .iter()
+        skills: offered_skills()
+            .filter(|spec| store.enabled(spec.source) || skills.iter().any(|s| s.id == spec.id))
             .map(|spec| SkillStatus {
                 spec,
                 active: skills.iter().any(|skill| skill.id == spec.id),
                 installed: installed(repo, spec.id),
+                verified: repo.is_some_and(|root| is_verified(root, spec)),
             })
             .collect(),
-        servers: SERVERS
-            .iter()
+        servers: offered_servers()
+            .filter(|spec| store.enabled(marketplace::server_source(spec.id)) || servers.iter().any(|s| s.id == spec.id))
             .map(|spec| ServerStatus {
+                source: marketplace::server_source(spec.id),
                 spec,
                 active: servers.iter().any(|server| server.id == spec.id),
             })
             .collect(),
+        market: store.view(&choice(ws), repo),
         customized: ws.active_ds().agent_toolkit.is_some(),
         installer: INSTALLER,
     }
 }
 
 /// Only names the set of the active profile: a project may keep the skills of an earlier one.
-pub(crate) fn guidance(ws: &WorkspaceState) -> String {
-    let (skills, _) = active(ws);
+pub(crate) fn guidance(ws: &WorkspaceState, excluded: &[String]) -> String {
+    let (mut skills, _) = active(ws);
+    skills.retain(|skill| !excluded.iter().any(|name| name == &format!("Skill {}", skill.id)));
+    let selected = choice(ws);
+    let store = marketplace::Store::for_repo(ws.target_repo_path.as_deref());
+    let extra: Vec<_> = store.pins.iter().filter(|p| !p.is_server() && selected.skills.contains(&p.id)
+        && !excluded.contains(&format!("Skill {}", p.id))).map(|p| p.id.as_str()).collect();
     let mut out = String::new();
-    if !skills.is_empty() {
-        let names: Vec<_> = skills.iter().map(|skill| skill.id).collect();
+    if !skills.is_empty() || !extra.is_empty() {
+        let names: Vec<_> = skills.iter().map(|skill| skill.id).chain(extra.iter().copied()).collect();
         out.push_str(&format!(
             "\nSkills do Design System ativo: {}. Use-as se estiverem disponíveis. ",
             names.join(", ")
         ));
     }
-    let (_, others): (Vec<_>, Vec<_>) = SKILLS
-        .iter()
+    let (_, others): (Vec<_>, Vec<_>) = offered_skills()
         .filter(|skill| installed(ws.target_repo_path.as_deref(), skill.id) != Installed::No)
         .partition(|skill| skills.iter().any(|active| active.id == skill.id));
-    if !others.is_empty() {
-        let names: Vec<_> = others.iter().map(|skill| skill.id).collect();
+    let names: Vec<_> = others.iter().map(|skill| skill.id)
+        .chain(store.pins.iter().filter(|p| !p.is_server() && !extra.contains(&p.id.as_str()))
+            .map(|p| p.id.as_str())).collect();
+    if !names.is_empty() {
         out.push_str(&format!(
-            "Estas skills do projeto são de outro Design System e não se aplicam: {}. ",
+            "Nesta sessão, estas skills do projeto não se aplicam: {}. ",
             names.join(", ")
         ));
     }
@@ -236,7 +350,7 @@ fn read_skill(folder: &Path) -> AppResult<Vec<(PathBuf, Vec<u8>)>> {
 }
 
 /// Covers every path and content. The installer also declares a hash, but only of its own word.
-fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
+pub(super) fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
     let mut named: Vec<_> = files
         .iter()
         .map(|(path, bytes)| (path.to_string_lossy().replace('\\', "/"), bytes))
@@ -253,6 +367,9 @@ fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
 /// The installer runs outside the project, and only what matches the catalog is copied into it.
 async fn install(dirs: &[PathBuf], repo: &Path, skill: &SkillSpec) -> AppResult<()> {
     let root = repo.canonicalize()?;
+    if skill.offline {
+        return install_files(&root, skill.id, &official_files(skill)?);
+    }
     let folder = npx::neutral_folder()?;
     let source = format!("{}#{}", skill.source, skill.commit);
     let args = ["add", &source, "--skill", skill.id, "--agent", "claude-code", "codex", "--copy", "--yes"];
@@ -270,16 +387,20 @@ async fn install(dirs: &[PathBuf], repo: &Path, skill: &SkillSpec) -> AppResult<
     if digest(&files) != skill.hash {
         return refuse("A skill baixada não corresponde à versão conferida pelo Figmify. Nada foi instalado.");
     }
+    install_files(&root, skill.id, &files)
+}
+
+pub(super) fn install_files(root: &Path, id: &str, files: &[(PathBuf, Vec<u8>)]) -> AppResult<()> {
     for claude in [false, true] {
         let home = if claude { ".claude" } else { ".agents" };
         // Also true when the folder is a link to the one that was just written.
-        if root.join(home).join("skills").join(skill.id).join("SKILL.md").is_file() {
+        if root.join(home).join("skills").join(id).join("SKILL.md").is_file() {
             continue;
         }
-        copy(&root, claude, skill.id, &files).map_err(|_| {
+        copy(root, claude, id, files).map_err(|_| {
             AppError::InvalidInput(format!(
                 "Não foi possível gravar em {home}/skills/{}. Confira se a pasta já existe ou é um link.",
-                skill.id
+                id
             ))
         })?;
     }
@@ -287,7 +408,7 @@ async fn install(dirs: &[PathBuf], repo: &Path, skill: &SkillSpec) -> AppResult<
 }
 
 /// Leaves either the whole skill or nothing, and never replaces a folder.
-fn copy(root: &Path, claude: bool, id: &'static str, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+fn copy(root: &Path, claude: bool, id: &str, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     let target = skill_entry(root, claude, id)?;
     let parent = target.parent().ok_or("Invalid repository path")?;
     if target.exists() {
@@ -318,8 +439,12 @@ pub async fn set_design_toolkit(
 ) -> AppResult<Toolkit> {
     let _turn = state.reserve_turn()?;
     if let Some(choice) = &choice {
-        let known = choice.skills.iter().all(|id| SKILLS.iter().any(|skill| skill.id == id))
-            && choice.servers.iter().all(|id| is_server(id));
+        let ws = state.workspace.lock();
+        let available = describe(&ws);
+        let known = choice.skills.iter().all(|id| available.skills.iter().any(|s| s.spec.id == id)
+            || available.market.contains_pin(id, false))
+            && choice.servers.iter().all(|id| available.servers.iter().any(|s| s.spec.id == id)
+                || available.market.contains_pin(id, true));
         if !known {
             return refuse("Escolha skills e MCPs do catálogo do Figmify.");
         }
@@ -340,11 +465,11 @@ pub async fn install_design_skill(id: String, state: State<'_, ManagedAppState>)
             .target_repo_path
             .clone()
             .ok_or_else(|| AppError::InvalidInput("Selecione um repositório.".into()))?;
-        let skill = active(&ws).0.into_iter().find(|skill| skill.id == id);
+        let skill = describe(&ws).skills.into_iter().find(|s| s.spec.id == id).map(|s| s.spec);
         (repo, skill)
     };
     let Some(skill) = skill else {
-        return refuse("Esta skill não faz parte do Design System ativo.");
+        return refuse("Esta skill não faz parte do marketplace.");
     };
     install(&candidate_bin_dirs(), &repo, skill).await?;
     Ok(describe(&state.workspace.lock()))
@@ -382,7 +507,9 @@ mod tests {
     #[test]
     fn each_architecture_has_its_own_set() {
         let repo = tempfile::tempdir().unwrap();
-        assert_eq!(ids(&workspace("shadcn-ui", repo.path())), (vec!["shadcn"], vec!["shadcn"]));
+        let (skills, servers) = ids(&workspace("shadcn-ui", repo.path()));
+        assert_eq!(skills.contains(&"shadcn"), offered_skills().any(|s| s.id == "shadcn"));
+        assert_eq!(servers.contains(&"shadcn"), is_server("shadcn"));
         assert_eq!(ids(&personal(repo.path())), (vec![], vec![]));
     }
 
@@ -392,22 +519,54 @@ mod tests {
         let mut ws = personal(repo.path());
         let saved = r#"{"skills":["shadcn","../evil","curl x | sh"],"servers":["shadcn","evil"],"command":"x"}"#;
         ws.design_systems.active_mut().agent_toolkit = Some(serde_json::from_str(saved).unwrap());
-        assert_eq!(ids(&ws), (vec!["shadcn"], vec!["shadcn"]));
+        assert_eq!(ids(&ws), ids(&workspace("shadcn-ui", repo.path())));
         ws.design_systems.active_mut().agent_toolkit = Some(ToolkitChoice::default());
         assert_eq!(ids(&ws), (vec![], vec![]));
         assert!(describe(&ws).customized);
     }
 
+    #[tokio::test]
+    async fn official_install_is_offline_and_preserves_local_edits() {
+        let repo = tempfile::tempdir().unwrap();
+        let skill = &SKILLS[0];
+        install(&[], repo.path(), skill).await.unwrap();
+        assert!(is_verified(repo.path(), skill));
+        let local = repo.path().join(".claude/skills/shadcn/SKILL.md");
+        fs::write(&local, "local").unwrap();
+        install(&[], repo.path(), skill).await.unwrap();
+        assert_eq!(fs::read_to_string(local).unwrap(), "local");
+        assert!(!is_verified(repo.path(), skill));
+    }
+
+    #[test]
+    fn official_status_requires_both_complete_unmodified_copies() {
+        let repo = tempfile::tempdir().unwrap();
+        let ws = workspace("shadcn-ui", repo.path());
+        let skill = &SKILLS[0];
+        let files = official_files(skill).unwrap();
+        assert_eq!(files.len(), 22);
+        copy(repo.path(), false, skill.id, &files).unwrap();
+        assert!(!is_verified(repo.path(), skill));
+        copy(repo.path(), true, skill.id, &files).unwrap();
+        assert!(is_verified(repo.path(), skill));
+        let guidance = guidance(&ws, &["Skill shadcn".into()]);
+        assert!(!guidance.contains("Use-as"));
+        assert_eq!(guidance.contains("não se aplicam"), offered_skills().any(|s| s.id == "shadcn"));
+        fs::write(repo.path().join(".agents/skills/shadcn/cli.md"), "custom").unwrap();
+        assert!(!is_verified(repo.path(), skill));
+    }
+
     #[test]
     fn the_agent_only_hears_of_the_active_set() {
         let repo = tempfile::tempdir().unwrap();
-        let shadcn = guidance(&workspace("shadcn-ui", repo.path()));
-        assert!(shadcn.contains("Skills do Design System ativo: shadcn."), "{shadcn}");
-        assert_eq!(guidance(&personal(repo.path())), "");
+        let shadcn = guidance(&workspace("shadcn-ui", repo.path()), &[]);
+        let enabled = offered_skills().any(|s| s.id == "shadcn");
+        assert_eq!(shadcn.contains("Skills do Design System ativo: shadcn."), enabled);
+        assert_eq!(guidance(&personal(repo.path()), &[]), "");
         write_skill(&repo.path().join(".agents/skills/shadcn"));
         let ws = personal(repo.path());
-        let text = guidance(&ws);
-        assert!(text.contains("não se aplicam: shadcn"), "{text}");
+        let text = guidance(&ws, &[]);
+        assert_eq!(text.contains("não se aplicam: shadcn"), enabled);
         assert_eq!(installed(ws.target_repo_path.as_deref(), "shadcn"), Installed::Partial);
     }
 
@@ -483,7 +642,7 @@ echo '{{"skills":{{"shadcn":{{"commit":"{commit}"}}}}}}' > skills-lock.json
             let repo = base.path().join("repo");
             fs::create_dir_all(&repo).unwrap();
             let reviewed: &'static str = digest(&[("SKILL.md".into(), b"skill".to_vec())]).leak();
-            let skill = SkillSpec { hash: reviewed, ..SKILLS[0].clone() };
+            let skill = SkillSpec { offline: false, hash: reviewed, ..SKILLS[0].clone() };
             let error = install(&installer(base.path(), "other"), &repo, &skill).await.unwrap_err();
             assert!(error.to_string().contains("Nada foi instalado"), "{error}");
             assert_eq!(fs::read_dir(&repo).unwrap().count(), 0);
