@@ -28,6 +28,8 @@ Em **Desenvolvedor → App**, o foco não vai para o campo de endereço quando h
 
 Em **Designer**, o chat fica na barra esquerda e é o mesmo nas sub-abas **Canvas**, **Protótipo** e, sob demanda, **Tokens**. Cada área tem a sua conversa: a de **Designer** não aparece em **Desenvolvedor**, e vice-versa.
 
+Nos dois chats, o espaçamento de um parágrafo e as bordas das linhas de tabela já exibidas se mantêm quando novos blocos ou linhas chegam durante a resposta.
+
 - Clique em **Histórico** ou no título da conversa para buscar por título, trecho ou seleção. A busca permanece no topo e a lista marca a conversa atual. O botão de balão com um sinal de mais inicia um **Novo chat**.
 - Os ícones de plugue, processador, terminal e livro controlam a conexão, a **Sessão ACP**, os **Eventos ACP** e as **Skills**. Use **Voltar à conversa** ou **Esc** para retomar o rascunho.
 - Clique no nome do agente no campo de escrita para configurar o provedor e as permissões. A varinha abre sugestões de pedido.

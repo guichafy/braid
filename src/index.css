@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./typeset.css";
 /* Files of the apps Figmify creates, with their own styles. */
 @source not "../src-tauri/templates";
 

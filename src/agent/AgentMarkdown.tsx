@@ -44,7 +44,7 @@ function InlineCodeBlock({
   const displayLang = language || "text";
 
   return (
-    <div className="agent-code-block">
+    <div className="agent-code-block not-typeset">
       <div className="agent-code-head">
         <span>{displayLang}</span>
         <button
@@ -99,13 +99,13 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, streaming, n
         <h6 className="agent-md-h3">{children}</h6>
       ),
       h4: ({ children }: { children?: React.ReactNode }) => (
-        <h6 className="agent-md-h3">{children}</h6>
+        <h6 className="agent-md-h4">{children}</h6>
       ),
       h5: ({ children }: { children?: React.ReactNode }) => (
-        <h6 className="agent-md-h3">{children}</h6>
+        <h6 className="agent-md-h4">{children}</h6>
       ),
       h6: ({ children }: { children?: React.ReactNode }) => (
-        <h6 className="agent-md-h3">{children}</h6>
+        <h6 className="agent-md-h4">{children}</h6>
       ),
       pre: ({ node, children }: { node?: HastLikeNode; children?: React.ReactNode }) => {
         const codeNode = node?.children?.find(
@@ -124,6 +124,11 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, streaming, n
           if (code) {
             return <InlineCodeBlock language={language} code={code} notify={notify} />;
           }
+          return (
+            <pre className="figmify-scroll">
+              <code>{code}</code>
+            </pre>
+          );
         }
         return <pre className="figmify-scroll">{children}</pre>;
       },
@@ -176,7 +181,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, streaming, n
   );
 
   return (
-    <div className="agent-md">
+    <div className="agent-md typeset typeset-chat">
       <Markdown remarkPlugins={streaming ? STREAMING : FINISHED} components={components}>
         {content}
       </Markdown>

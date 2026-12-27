@@ -508,6 +508,32 @@ fn shadcn_styles_define_every_standard_color() {
     }
 }
 
+// Font variables live in `@theme static` (not `@theme inline`) so unlayered `:root`
+// overrides in `theme.css` or stylesheets such as shadcn/typeset work without cycles.
+#[test]
+fn shadcn_styles_expose_font_tokens_for_theme_and_typeset() {
+    for id in ["shadcn-ui", "shadcn-base-ui"] {
+        let ds = builtin(id);
+        let dir = app(&ds);
+        let styles = std::fs::read_to_string(dir.path().join("src/styles/index.css")).unwrap();
+        assert!(styles.contains("@theme static {"), "{id}");
+        for token in ["--font-sans:", "--font-heading:", "--font-mono:"] {
+            assert!(styles.contains(token), "{id}: missing {token}");
+        }
+        assert!(styles.contains("font-sans"), "{id}: body should apply font-sans");
+
+        let scan = scan_repository_tokens(dir.path(), &ds, &[], &[]).unwrap();
+        for token in ["--font-sans", "--font-heading", "--font-mono"] {
+            assert!(
+                scan.repo_tokens
+                    .iter()
+                    .any(|entry| entry.name == token && entry.token_type == "typography"),
+                "{id}: scanner missed typography token {token}"
+            );
+        }
+    }
+}
+
 // The `dark:` utilities and the `.dark` tokens apply only below that class.
 #[test]
 fn dark_stacks_only_add_the_dark_class_to_the_page() {
