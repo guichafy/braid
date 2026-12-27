@@ -120,6 +120,11 @@ A `main` é o único tronco de integração. A [regra de proteção](https://git
 1. **Crie uma branch curta por mudança.** Com a árvore de trabalho limpa, execute `git fetch origin` e `git switch --no-track -c fix/figma-clipboard origin/main`. Adapte o nome ao escopo da tarefa. Se já estiver na branch da tarefa, continue nela.
 2. **Abra um PR pequeno para a `main`.** Rode as validações da área e, quando solicitado, publique a branch com `git push -u origin HEAD`. Descreva no PR a mudança, os testes executados e as pendências. Use rascunho enquanto o trabalho estiver incompleto.
 3. **Mantenha a branch atualizada.** Se a `main` avançar, execute `git fetch origin` e `git rebase origin/main` na branch da tarefa. Resolva conflitos e repita as validações. Se o rebase reescrever commits já publicados, confira se há trabalho remoto de terceiros antes de republicar. Use `git push --force-with-lease` somente na sua branch e com autorização para reescrever o histórico.
-4. **Confira os requisitos de merge.** A branch deve estar atualizada com a `main`, todas as conversas devem estar resolvidas e os três checks do GitHub Actions devem passar na versão atual do PR (`checks`, `template` e `semgrep`). A regra geral exige zero aprovações humanas.
+4. **Confira os requisitos de merge.** A branch deve estar atualizada com a `main`, todas as conversas devem estar resolvidas e os quatro checks obrigatórios do GitHub Actions (`checks`, `rust`, `template` e `semgrep`) devem passar no commit mais recente do PR. A regra geral exige zero aprovações humanas. Em caso de divergência, consulte a proteção vigente da `main` pela API do GitHub.
+
+   ```sh
+   gh api repos/guichafy/figmify/rules/branches/main --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'
+   ```
+
 5. **Integre com Rebase and merge.** É o único método habilitado no repositório. Merge commits e squash estão desativados. Quando a integração estiver autorizada e o PR estiver pronto, ative o **auto-merge** no próprio PR se ainda houver checks em andamento. O GitHub concluirá o rebase quando os requisitos forem atendidos. Se todos já estiverem satisfeitos, use **Rebase and merge** diretamente.
 6. **Confirme a conclusão.** Verifique se o PR aparece como `Merged`. O GitHub exclui automaticamente a branch remota de origem após o merge. Para a próxima mudança, crie outra branch a partir de `origin/main` atualizado.
