@@ -22,10 +22,9 @@ use crate::design_systems::DesignSystemProfile;
 use crate::figma::tokens::DesignToken;
 use crate::workspace::web_app::color::{Color, WHITE};
 use crate::workspace::web_app::scheme::SHADCN_SEMANTIC_DEFAULTS;
-use crate::workspace::{matching_file, save_document, WorkspaceState};
+use crate::workspace::{on_disk, save_document, OnDisk, WorkspaceState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -671,7 +670,25 @@ fn reviewed_plan(
 pub struct ThemeFiles {
     pub saved: Vec<String>,
     /// Left for the person to review and save in Designer.
-    pub pending: Vec<String>,
+    pub pending: Vec<PendingFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PendingFile {
+    pub name: String,
+    pub reason: PendingReason,
+}
+
+/// Why a theme did not save a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PendingReason {
+    /// The person has to choose between the two versions, even with unsaved changes.
+    ChangedOnDisk,
+    Unsaved,
+    /// Never saved, saved out of the project, behind a link or deleted.
+    NoFile,
+    NotWritten,
 }
 
 /// Apply the theme and save the files that only have its changes. Someone who never opens the
@@ -683,60 +700,65 @@ pub fn apply_and_save_theme(
     review_id: &str,
 ) -> AppResult<(ShadcnThemePreview, Vec<String>, ThemeFiles)> {
     let plan = reviewed_plan(ws, input, review_id)?;
-    // Afterwards every changed document has pending changes, and no longer matches its file.
+    // Afterwards every changed document has pending changes.
     let changed = savable_files(ws, &plan);
     let (preview, synced) = publish_theme(ws, plan)?;
     let files = save_files(ws, changed);
     Ok((preview, synced, files))
 }
 
-/// A file as it was when the theme was applied.
-struct SavableFile {
-    path: PathBuf,
-    hash: [u8; 32],
-}
-
 /// The documents that the theme changes, with the files that can be saved.
-fn savable_files(ws: &WorkspaceState, plan: &ThemePlan) -> Vec<(usize, Option<SavableFile>)> {
+fn savable_files(ws: &WorkspaceState, plan: &ThemePlan) -> Vec<(usize, Result<PathBuf, PendingReason>)> {
     let changed = plan.changed_documents(ws).into_iter();
     changed.map(|index| (index, savable_file(ws, index))).collect()
 }
 
-fn save_files(ws: &mut WorkspaceState, changed: Vec<(usize, Option<SavableFile>)>) -> ThemeFiles {
+fn save_files(
+    ws: &mut WorkspaceState,
+    changed: Vec<(usize, Result<PathBuf, PendingReason>)>,
+) -> ThemeFiles {
     let mut files = ThemeFiles::default();
     for (index, file) in changed {
-        let saved = file.is_some_and(|file| save_unchanged(ws, index, &file).is_some());
-        let list = if saved { &mut files.saved } else { &mut files.pending };
-        list.push(ws.documents[index].name.clone());
+        let saved = file.and_then(|path| save_unchanged(ws, index, &path));
+        let name = ws.documents[index].name.clone();
+        match saved {
+            Ok(()) => files.saved.push(name),
+            Err(reason) => files.pending.push(PendingFile { name, reason }),
+        }
     }
     files
 }
 
 /// The code is written between the first check and this one. Meanwhile another program can change
 /// the file, or put a link in its place.
-fn save_unchanged(ws: &mut WorkspaceState, index: usize, file: &SavableFile) -> Option<()> {
-    scoped_entry(ws.target_repo_path.as_deref()?, file.path.to_str()?).ok()?;
-    if Sha256::digest(std::fs::read(&file.path).ok()?)[..] != file.hash {
-        return None;
-    }
+fn save_unchanged(ws: &mut WorkspaceState, index: usize, path: &Path) -> Result<(), PendingReason> {
+    unchanged_file(ws, index)?;
     // Without a picture, the save brings back the one of when the file was opened.
     let thumbnail = ws.documents[index].thumbnail_data_uri.clone();
     let png = thumbnail.as_deref().and_then(|uri| uri.strip_prefix("data:image/png;base64,"));
-    save_document(ws, index, &file.path, png).ok().map(drop)
+    save_document(ws, index, path, png).map(drop).map_err(|_| PendingReason::NotWritten)
 }
 
-/// The file of a document that can be saved without anyone asking for it: inside the project,
-/// without changes of the person and with the content that this session read or wrote.
-fn savable_file(ws: &WorkspaceState, index: usize) -> Option<SavableFile> {
-    let doc = &ws.documents[index];
-    if ws.history.by_doc.get(&doc.id).is_some_and(|history| history.dirty) {
-        return None;
+/// The file of a document that can be saved without anyone asking for it: inside the project, with
+/// the content that this session read or wrote and without changes of the person.
+fn savable_file(ws: &WorkspaceState, index: usize) -> Result<PathBuf, PendingReason> {
+    let path = unchanged_file(ws, index)?;
+    let history = ws.history.by_doc.get(&ws.documents[index].id);
+    if history.is_some_and(|history| history.dirty) {
+        return Err(PendingReason::Unsaved);
     }
-    let path = doc.file_path.as_deref()?;
-    scoped_entry(ws.target_repo_path.as_deref()?, path).ok()?;
-    let path = PathBuf::from(path);
-    let hash = matching_file(ws, index, &path)?;
-    Some(SavableFile { path, hash })
+    Ok(path)
+}
+
+fn unchanged_file(ws: &WorkspaceState, index: usize) -> Result<PathBuf, PendingReason> {
+    let path = ws.documents[index].file_path.as_deref().ok_or(PendingReason::NoFile)?;
+    let root = ws.target_repo_path.as_deref().ok_or(PendingReason::NoFile)?;
+    scoped_entry(root, path).map_err(|_| PendingReason::NoFile)?;
+    match on_disk(ws, index, Path::new(path)) {
+        OnDisk::Unchanged => Ok(path.into()),
+        OnDisk::Changed => Err(PendingReason::ChangedOnDisk),
+        OnDisk::Missing => Err(PendingReason::NoFile),
+    }
 }
 
 fn publish_theme(
@@ -1149,6 +1171,10 @@ mod tests {
         let input = library_input(ws, edit);
         let review = preview_theme(ws, &input).unwrap().review_id;
         apply_and_save_theme(ws, &input, &review).unwrap().2
+    }
+
+    fn pending(reason: PendingReason) -> PendingFile {
+        PendingFile { name: "Biblioteca.ds.fig".into(), reason }
     }
 
     fn position(ws: &WorkspaceState, role: DocumentRole) -> usize {
@@ -2397,16 +2423,27 @@ mod tests {
         crate::editor::library::undo_in_workspace(&mut ws.documents, &mut ws.history, &id).unwrap();
         assert!(dirty(&ws, screen));
 
-        for case in ["changed before", "outside", "link", "never saved"] {
+        for (case, reason) in [
+            ("changed before", PendingReason::Unsaved),
+            ("changed before and on disk", PendingReason::ChangedOnDisk),
+            ("outside", PendingReason::NoFile),
+            ("link", PendingReason::NoFile),
+            ("deleted", PendingReason::NoFile),
+            ("never saved", PendingReason::NoFile),
+        ] {
             let (_parent, mut ws) = developer_project();
             let outside = tempfile::tempdir().unwrap();
             let path = std::path::PathBuf::from(ws.documents[library].file_path.clone().unwrap());
             let other = outside.path().join("Biblioteca.ds.fig");
             match case {
-                "changed before" => {
+                "changed before" | "changed before and on disk" => {
                     let id = ws.documents[library].id.clone();
                     ws.history.get_or_create(&id).dirty = true;
+                    if case.ends_with("on disk") {
+                        std::fs::write(&path, b"another program").unwrap();
+                    }
                 }
+                "deleted" => std::fs::remove_file(&path).unwrap(),
                 "outside" => {
                     std::fs::rename(&path, &other).unwrap();
                     ws.documents[library].file_path = Some(other.to_string_lossy().into());
@@ -2421,11 +2458,11 @@ mod tests {
                 _ => ws.documents[library].file_path = None,
             }
             let bytes = |ws: &WorkspaceState| {
-                ws.documents[library].file_path.is_some().then(|| disk(ws, library))
+                ws.documents[library].file_path.as_ref().and_then(|path| std::fs::read(path).ok())
             };
             let before = bytes(&ws);
             let files = apply_and_save(&mut ws, json!({"css": ":root { --chart-1: #123456; }", "style": "nova"}));
-            assert_eq!(files.pending, ["Biblioteca.ds.fig"], "{case}");
+            assert_eq!(files.pending, [pending(reason)], "{case}");
             assert_eq!(files.saved, ["Telas.fig"], "{case}");
             assert!(bytes(&ws) == before, "{case}");
             assert!(dirty(&ws, library), "{case}");
@@ -2438,7 +2475,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_that_changes_while_the_theme_is_applied_is_never_overwritten() {
-        for case in ["written", "replaced by a link", "removed"] {
+        for (case, reason) in [
+            ("written", PendingReason::ChangedOnDisk),
+            ("replaced by a link", PendingReason::NoFile),
+            ("removed", PendingReason::NoFile),
+        ] {
             let (_parent, mut ws) = developer_project();
             let library = position(&ws, DocumentRole::DesignSystem);
             let path = PathBuf::from(ws.documents[library].file_path.clone().unwrap());
@@ -2450,7 +2491,7 @@ mod tests {
             let review = preview_theme(&ws, &input).unwrap().review_id;
             let plan = reviewed_plan(&ws, &input, &review).unwrap();
             let changed = savable_files(&ws, &plan);
-            assert!(changed.iter().all(|(_, file)| file.is_some()));
+            assert!(changed.iter().all(|(_, file)| file.is_ok()));
             publish_theme(&mut ws, plan).unwrap();
             match case {
                 "written" => std::fs::write(&path, b"another program").unwrap(),
@@ -2462,7 +2503,7 @@ mod tests {
                 }
             }
             let files = save_files(&mut ws, changed);
-            assert_eq!(files.pending, ["Biblioteca.ds.fig"], "{case}");
+            assert_eq!(files.pending, [pending(reason)], "{case}");
             assert_eq!(files.saved, ["Telas.fig"], "{case}");
             assert!(ws.history.by_doc[&ws.documents[library].id].dirty, "{case}");
             match case {
@@ -2521,7 +2562,7 @@ mod tests {
         for bytes in [original.as_slice(), b"not a figma file"] {
             std::fs::write(&path, bytes).unwrap();
             let files = apply_and_save(&mut ws, color("#444444"));
-            assert_eq!(files.pending, ["Biblioteca.ds.fig"]);
+            assert_eq!(files.pending, [pending(PendingReason::ChangedOnDisk)]);
             assert!(files.saved.is_empty());
             assert!(std::fs::read(&path).unwrap() == bytes);
             let id = ws.documents[library].id.clone();
@@ -2530,7 +2571,7 @@ mod tests {
         }
         // A deleted file does not come back without being asked for.
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(apply_and_save(&mut ws, color("#555555")).pending, ["Biblioteca.ds.fig"]);
+        assert_eq!(apply_and_save(&mut ws, color("#555555")).pending, [pending(PendingReason::NoFile)]);
         assert!(!path.exists());
 
         // A library without a source file writes the variables that the theme creates in it.
@@ -2568,7 +2609,10 @@ mod tests {
         )
         .unwrap();
         std::fs::write(&path, &bytes).unwrap();
-        assert_eq!(apply_and_save(&mut ws, color("#666666")).pending, ["Biblioteca.ds.fig"]);
+        assert_eq!(
+            apply_and_save(&mut ws, color("#666666")).pending,
+            [pending(PendingReason::ChangedOnDisk)]
+        );
         assert!(std::fs::read(&path).unwrap() == bytes);
     }
 
@@ -2582,13 +2626,15 @@ mod tests {
         let path = ws.documents[library].file_path.clone().unwrap();
         let before = std::fs::read(&path).unwrap();
         let lock = |mode| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+        let not_written = ["Biblioteca.ds.fig", "Telas.fig"]
+            .map(|name| PendingFile { name: name.into(), reason: PendingReason::NotWritten });
         let input = library_input(&ws, json!({"css": ":root { --chart-1: #123456; }"}));
         let review = preview_theme(&ws, &input).unwrap().review_id;
         lock(0o555);
         let result = apply_and_save_theme(&mut ws, &input, &review);
         lock(0o755);
         let (preview, _, files) = result.unwrap();
-        assert_eq!(files.pending, ["Biblioteca.ds.fig", "Telas.fig"]);
+        assert_eq!(files.pending, not_written);
         assert!(files.saved.is_empty());
         assert!(!preview.changes.is_empty());
         assert!(std::fs::read(&path).unwrap() == before);
@@ -2611,7 +2657,7 @@ mod tests {
         lock(0o755);
         let (_, synced, files) = result.unwrap();
         assert_eq!(synced, [crate::design_systems::PROFILES_FILE, "src/styles/theme.css"]);
-        assert_eq!(files.pending, ["Biblioteca.ds.fig", "Telas.fig"]);
+        assert_eq!(files.pending, not_written);
         assert!(files.saved.is_empty());
         assert!(theme_css(&ws).contains("--chart-1: #123456;"));
         assert!(std::fs::read(&path).unwrap() == before);

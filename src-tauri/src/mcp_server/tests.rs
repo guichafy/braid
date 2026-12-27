@@ -145,7 +145,13 @@ fn mcp_saves_only_fig_files_inside_the_repository() {
     }
     args["path"] = json!("design/screen.fig");
     assert!(try_execute(&mut ws, "save_fig_document", &args).unwrap().1);
-    assert!(dir.path().join("design/screen.fig").is_file());
+    let path = dir.path().join("design/screen.fig");
+    assert!(path.is_file());
+    // The app does not ask later about a file that only this tool wrote.
+    use crate::workspace::{on_disk, OnDisk};
+    assert_eq!(on_disk(&ws, 1, &path), OnDisk::Unchanged);
+    std::fs::write(&path, b"another program").unwrap();
+    assert_eq!(on_disk(&ws, 1, &path), OnDisk::Changed);
 }
 
 #[tokio::test]

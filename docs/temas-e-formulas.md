@@ -76,14 +76,14 @@ A opção **Sincronizar com o código do projeto** já vem marcada quando o proj
 
 Ao aplicar, o Figmify salva os arquivos `.fig` do projeto que mudaram só por causa do tema. O aviso diz o que foi salvo. Cada arquivo mantém a miniatura que já tinha. Na primeira aplicação, um arquivo de telas também pode ser salvo sem diferença visível, porque o Figmify recalcula as cores vinculadas à biblioteca.
 
-Um arquivo fica sem salvar, e o aviso mostra o nome dele, quando:
+Um arquivo fica sem salvar, e o aviso mostra o nome dele e o motivo, quando:
 
+- mudou no disco depois que o Figmify o abriu ou salvou, inclusive durante a aplicação do tema;
 - já tinha alterações não salvas antes do tema;
-- ainda não foi salvo na pasta do projeto ou chega a outra pasta por um link;
-- mudou no disco depois de aberto no Figmify, inclusive durante a aplicação do tema;
+- não tem arquivo no projeto: ainda não foi salvo na pasta, chega a outra pasta por um link ou foi excluído;
 - não pôde ser gravado.
 
-O tema continua aplicado em todos esses casos. Abra **Designer** para revisar e salvar o arquivo. **Desfazer** em **Designer** recupera o desenho, sem reverter o arquivo `.fig` já salvo nem o código.
+O tema continua aplicado em todos esses casos. Abra **Designer** para revisar e salvar o arquivo. Se ele mudou no disco, **Salvar .fig** [pergunta antes de substituir](guia-de-uso.md#quando-um-fig-muda-no-disco) a versão mais nova. **Desfazer** em **Designer** recupera o desenho, sem reverter o arquivo `.fig` já salvo nem o código.
 
 **Desfazer** também devolve ao perfil o que ele guardava antes do tema: as cores, o raio, a fonte, as sombras e a densidade. Isso vale mesmo que o documento tenha outros valores. O estilo do código também volta e espera a próxima sincronização, ainda que você salve o perfil antes dela, como ao criar um vínculo no Code Connect. Essa espera dura enquanto o projeto está aberto: sincronize antes de fechá-lo. **Refazer** aplica o tema de novo. O que você mudou depois do tema continua como está. Se o tema desfeito já estava no projeto, a próxima sincronização grava o mesmo que gravaria sem ele e retira do perfil as referências que só o tema tinha criado. A revisão mostra cada uma como **Removido**. Com uma biblioteca aberta, as medidas do código continuam vindo dela. Se as telas têm um estilo próprio, o estilo de `components.json` só volta ao sincronizar em **Desenvolvedor**.
 

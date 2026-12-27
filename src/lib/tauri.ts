@@ -291,12 +291,9 @@ export const api = {
     invokeWorkspace("undo_document_edit", { docId }),
   redoDocumentEdit: (docId: string) =>
     invokeWorkspace("redo_document_edit", { docId }),
-  saveFigFile: (docId: string, path?: string | null, thumbnailPngBase64?: string | null) =>
-    invokeWithWorkspace<SaveFigResponse>("save_fig_file", {
-      docId,
-      path: path ?? null,
-      thumbnailPngBase64: thumbnailPngBase64 ?? null,
-    }),
+  /** `replaceChanged` is the answer of the person after a `null` result. */
+  saveFigFile: (docId: string, path: string, thumbnailPngBase64: string | null, replaceChanged: boolean) =>
+    invokeWithWorkspace<SaveFigResponse>("save_fig_file", { docId, path, thumbnailPngBase64, replaceChanged }),
   exportFigmaClipboard: (docId: string, nodeIds: string[]) =>
     invoke<FigmaClipboardExport>("export_figma_clipboard", { docId, nodeIds }),
   mcpActivity: () => invoke<McpSessionActivity>("mcp_activity"),

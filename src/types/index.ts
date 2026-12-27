@@ -695,12 +695,16 @@ export interface AttachShadcnLibraryResult {
   skipped: string[];
 }
 
+/** Why a theme did not save a file: it changed on disk, already had changes of the person, has no
+ *  file in the project or could not be written. */
+export type PendingReason = "changedOnDisk" | "unsaved" | "noFile" | "notWritten";
+
 export interface ApplyShadcnThemeResult {
   workspace: WorkspaceSnapshot;
   preview: ShadcnThemePreview;
   syncedFiles: string[];
   savedDocuments: string[];
-  pendingDocuments: string[];
+  pendingDocuments: { name: string; reason: PendingReason }[];
 }
 
 export interface TokenMappingEntry {
@@ -1396,7 +1400,8 @@ export interface SaveFigResult {
 }
 
 export interface SaveFigResponse {
-  result: SaveFigResult;
+  /** `null` when nothing was written: the file changed on disk, and the person has to choose. */
+  result: SaveFigResult | null;
   workspace: WorkspaceSnapshot;
   warning: string | null;
 }

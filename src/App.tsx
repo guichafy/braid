@@ -36,7 +36,7 @@ import { FileImagesNotice, PastedImagesNotice } from "./editor/MissingImagesNoti
 import { LayerTree, type CanvasSidebarTab } from "./editor/LayerTree";
 import { clipboardError, clipboardSource, figmaSelection, hasMissingImages, missingImageCount, unlinkedImageCount } from "./lib/figmaClipboard";
 import { noticeDuration } from "./lib/notice";
-import { hideImageNotice, isImageNoticeHidden, unsavedDocuments } from "./lib/projects";
+import { hideImageNotice, isImageNoticeHidden, pathName, unsavedDocuments } from "./lib/projects";
 import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/prototype";
 import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
 import { libraryThemeNotice } from "./lib/shadcnTheme";
@@ -50,6 +50,7 @@ import { DeveloperNav } from "./shell/DeveloperNav";
 import { RunProject } from "./shell/RunProject";
 import { SettingsDialog } from "./shell/SettingsDialog";
 import { useCodeEditor } from "./shell/EditorDialog";
+import { useReplaceFile } from "./shell/ReplaceFile";
 import { useProfileSwitch } from "./shell/SwitchProfile";
 import { ThemeSwitch } from "./shell/ThemeSwitch";
 import { FigmifyBrand, TopBar } from "./shell/TopBar";
@@ -931,17 +932,19 @@ export default function App() {
     [refreshTokens],
   );
 
-  const handleSaveFig = useCallback(async (saveAs = false) => {
-    if (!selectedDocId) return;
+  const replaceFile = useReplaceFile();
+  const askToReplace = replaceFile.ask;
+  const handleSaveFig = useCallback(async () => {
+    // An agent can open another document while the person answers.
     const currDoc = workspace?.documents.find((d) => d.id === selectedDocId);
     if (!currDoc) return;
+    const choosePath = () => {
+      const filename = currDoc.name.split(/[/\\]/).pop() || "Telas.fig";
+      return pickSaveFigDialog(projectPath ? `${projectPath}/${filename}` : filename);
+    };
     try {
-      let targetPath = saveAs ? null : currDoc.filePath;
-      if (!targetPath) {
-        const filename = currDoc.name.split(/[/\\]/).pop() || "Telas.fig";
-        targetPath = await pickSaveFigDialog(projectPath ? `${projectPath}/${filename}` : filename);
-        if (!targetPath) return;
-      }
+      let targetPath = currDoc.filePath || (await choosePath());
+      if (!targetPath) return;
       // Generate a real 400x240 rendered thumbnail.png to embed inside the .fig archive!
       let thumbB64: string | null = null;
       const thumbFrame = currDoc.pages.flatMap((p) => p.children)[0];
@@ -959,17 +962,29 @@ export default function App() {
           thumbB64 = null;
         }
       }
-      const res = await api.saveFigFile(selectedDocId, targetPath, thumbB64);
-      setWorkspace(res.workspace);
-      notify(
-        `Salvo em ${res.result.path} (${(res.result.bytesWritten / 1024).toFixed(1)} KB${
-          res.result.roundtripPreserved ? " · Round-Trip Kiwi + thumbnail.png" : " · thumbnail.png"
-        })${res.warning ? ` · ${res.warning}` : ""}`
-      );
+      let replaceChanged = false;
+      for (;;) {
+        const { result, workspace: saved, warning } =
+          await api.saveFigFile(currDoc.id, targetPath, thumbB64, replaceChanged);
+        setWorkspace(saved);
+        if (result) {
+          notify(
+            `Salvo em ${result.path} (${(result.bytesWritten / 1024).toFixed(1)} KB${
+              result.roundtripPreserved ? " · Round-Trip Kiwi + thumbnail.png" : " · thumbnail.png"
+            })${warning ? ` · ${warning}` : ""}`
+          );
+          return;
+        }
+        const answer = await askToReplace(pathName(targetPath));
+        if (answer === "cancel") return;
+        if (answer === "saveAs") targetPath = await choosePath();
+        if (!targetPath) return;
+        replaceChanged = answer === "replace";
+      }
     } catch (err) {
       notify(`Erro ao salvar .fig: ${String(err)}`);
     }
-  }, [projectPath, selectedDocId, workspace?.documents, notify]);
+  }, [projectPath, selectedDocId, workspace?.documents, notify, askToReplace]);
 
   const handleExportAsset = useCallback(
     async (node: FigNode, format: "png" | "svg" | "pdf", scale = 2) => {
@@ -2009,6 +2024,7 @@ export default function App() {
       )}
       {changes.dialog}
       {profileSwitch.dialog}
+      {replaceFile.dialog}
       {codeEditor.dialog}
 
       {workspace && designStart && !showProjects && designStart.path === projectPath && (
