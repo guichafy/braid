@@ -438,7 +438,7 @@ mod tests {
             )
             .unwrap();
             assert!(ws
-                .mark_document_saved(i, path.to_string_lossy().into_owned())
+                .mark_document_saved(i, path.to_string_lossy().into_owned(), [0; 32])
                 .is_none());
             check(&ws, i, name);
             ws.documents[i] = parse_fig_file(&path, DocumentRole::Screen).unwrap();
@@ -473,7 +473,7 @@ mod tests {
         let path = origin.path().join("Tela.fig");
         fs::write(&path, "saved").unwrap();
         assert!(ws
-            .mark_document_saved(1, path.to_string_lossy().into_owned())
+            .mark_document_saved(1, path.to_string_lossy().into_owned(), [0; 32])
             .is_none());
         assert!(diff(&ws, &doc, &frame).unwrap().is_none());
         open(&mut ws, origin.path());
@@ -506,7 +506,7 @@ mod tests {
         let path = experiment.path().join("Test.fig");
         fs::write(&path, "saved").unwrap();
         assert!(ws
-            .mark_document_saved(1, path.to_string_lossy().into_owned())
+            .mark_document_saved(1, path.to_string_lossy().into_owned(), [0; 32])
             .is_some());
         assert_eq!(fs::read(original).unwrap(), contents);
         assert_eq!(
@@ -529,7 +529,7 @@ mod tests {
         fs::write(&path, "preserved").unwrap();
         std::os::unix::fs::symlink(&path, root.join(saved_path(root, &path, &id))).unwrap();
         let path_str = path.to_string_lossy().into_owned();
-        assert!(ws.mark_document_saved(1, path_str.clone()).is_some());
+        assert!(ws.mark_document_saved(1, path_str.clone(), [0; 32]).is_some());
         assert_eq!(ws.documents[1].file_path, Some(path_str));
         assert_eq!(fs::read(&path).unwrap(), b"preserved");
     }

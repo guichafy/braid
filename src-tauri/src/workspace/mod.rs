@@ -28,14 +28,10 @@ use crate::editor::components::{list_component_sets, ComponentSetInfo};
 use crate::editor::history::{EditorHistoryStore, HistoryStatus};
 use crate::editor::modes::builtin_theme_modes;
 use crate::error::AppResult;
-use crate::figma::parser::{
-    parse_fig_bytes_with_archive, ParsedFigDocument, RawFigArchive, VariableMode,
-};
+use crate::figma::parser::{ParsedFigDocument, RawFigArchive, VariableMode};
 #[cfg(test)]
-use crate::figma::parser::{resolve_cross_file_references, DocumentRole};
-use crate::figma::roundtrip::{
-    save_document_to_fig_file_with_thumbnail, serialize_document_to_fig_bytes, SaveFigResult,
-};
+use crate::figma::parser::{parse_fig_bytes_with_archive, resolve_cross_file_references, DocumentRole};
+use crate::figma::roundtrip::{save_document_to_fig_file_with_thumbnail, SaveFigResult};
 use crate::figma::screens::tokens_in_use;
 use crate::figma::shared::Shared;
 use crate::figma::tokens::{extract_design_tokens_with_config, DesignToken, TokenExportBundle, EXPORT_HEADER};
@@ -90,6 +86,9 @@ pub struct WorkspaceState {
     pub documents: Vec<ParsedFigDocument>,
     /// Preserved original `.fig` Kiwi archives kept purely in Rust memory for lossless round-trip saves.
     pub raw_archives: HashMap<String, RawFigArchive>,
+    /// The hash of the last file that this session wrote for each document. Until then the file is
+    /// the one of its archive.
+    written_files: HashMap<String, [u8; 32]>,
     /// Open documents survive repository switches. Pending snapshots stay in their own projects.
     pub(crate) pending_baseline_roots: HashMap<String, std::collections::BTreeSet<PathBuf>>,
     /// Per-document Undo/Redo stack + dirty tracking + AI batch highlights.
@@ -214,46 +213,51 @@ pub(crate) fn save_document(
     if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
         doc.name = name.to_string();
     }
-    let warning = ws.mark_document_saved(index, path.to_string_lossy().into_owned());
+    let warning = ws.mark_document_saved(index, path.to_string_lossy().into_owned(), result.hash);
     Ok(SavedDocument { result, warning })
 }
 
-/// The hash of `path` while it still has a document without pending changes, as this session read
-/// or wrote it. Nothing remembers what was written, so compare with what the document would write
-/// now. Its thumbnail and the date in `meta.json` change at every save and say nothing about the
-/// content.
-pub(crate) fn matching_file(ws: &WorkspaceState, index: usize, path: &Path) -> Option<[u8; 32]> {
-    let doc = &ws.documents[index];
-    let read = |bytes: &[u8]| {
-        parse_fig_bytes_with_archive(bytes, None, String::new(), doc.role.clone())
-            .ok()
-            .map(|(_, archive)| archive)
+/// The file of a document, next to what this session last read or wrote in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnDisk {
+    Missing,
+    Unchanged,
+    /// Also a file that nobody can read or whose earlier content is unknown: something is there
+    /// and this session cannot tell what would be lost.
+    Changed,
+}
+
+pub(crate) fn on_disk(ws: &WorkspaceState, index: usize, path: &Path) -> OnDisk {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return OnDisk::Missing,
+        Err(_) => return OnDisk::Changed,
     };
-    let same = |a: &RawFigArchive, b: &RawFigArchive| {
-        let files = |archive: &RawFigArchive| -> std::collections::BTreeMap<String, Vec<u8>> {
-            archive
-                .extra_zip_files
-                .iter()
-                .filter(|(name, _)| name != "thumbnail.png" && name != "meta.json")
-                .cloned()
-                .collect()
-        };
-        a.raw_message == b.raw_message && files(a) == files(b)
-    };
-    let bytes = std::fs::read(path).ok()?;
-    let disk = read(&bytes)?;
-    let hash = Sha256::digest(&bytes).into();
-    let archive = ws.raw_archives.get(&doc.id);
-    let (mutated, deleted) = changed_ids(ws, doc);
-    // A file that was only opened. Writing it again also renumbers the order of its layers.
-    if mutated.is_empty() && deleted.is_empty() && archive.is_some_and(|raw| same(raw, &disk)) {
-        return Some(hash);
+    let id = &ws.documents[index].id;
+    let known = ws.written_files.get(id).or(ws.raw_archives.get(id).map(|archive| &archive.hash));
+    let hash: [u8; 32] = Sha256::digest(&bytes).into();
+    if known == Some(&hash) { OnDisk::Unchanged } else { OnDisk::Changed }
+}
+
+/// Save where the person asked. `None`, with nothing written, when that is the file of the document,
+/// it changed on disk and the person has not chosen to replace it.
+pub(crate) fn save_requested(
+    ws: &mut WorkspaceState,
+    index: usize,
+    path: &Path,
+    thumbnail: Option<&str>,
+    replace_changed: bool,
+) -> AppResult<Option<SavedDocument>> {
+    // The system dialog already asks before replacing another file.
+    let own = ws.documents[index].file_path.as_deref().is_some_and(|own| same_file(Path::new(own), path));
+    if own && !replace_changed && on_disk(ws, index, path) == OnDisk::Changed {
+        return Ok(None);
     }
-    serialize_document_to_fig_bytes(doc, archive, &mutated, &deleted)
-        .ok()
-        .and_then(|bytes| read(&bytes))
-        .filter(|written| same(written, &disk))
-        .map(|_| hash)
+    save_document(ws, index, path, thumbnail).map(Some)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
 impl WorkspaceState {
@@ -329,6 +333,7 @@ impl WorkspaceState {
             image_files: None,
             documents: Vec::new(),
             raw_archives: HashMap::new(),
+            written_files: HashMap::new(),
             pending_baseline_roots: HashMap::new(),
             history: EditorHistoryStore::default(),
             target_repo_path: None,
@@ -345,9 +350,22 @@ impl WorkspaceState {
         }
     }
 
-    pub(crate) fn mark_document_saved(&mut self, index: usize, path: String) -> Option<&'static str> {
+    /// Forget the file of a document that leaves the workspace.
+    pub(crate) fn forget_file(&mut self, doc_id: &str) {
+        self.raw_archives.remove(doc_id);
+        self.written_files.remove(doc_id);
+    }
+
+    /// `hash` is the one of the bytes that were written in `path`.
+    pub(crate) fn mark_document_saved(
+        &mut self,
+        index: usize,
+        path: String,
+        hash: [u8; 32],
+    ) -> Option<&'static str> {
         let doc = &mut self.documents[index];
         doc.file_path = Some(path.clone());
+        self.written_files.insert(doc.id.clone(), hash);
         self.history.get_or_create(&doc.id).mark_saved();
         // The .fig is already on disk. A failure in the separate baseline store is a warning.
         let roots = self.pending_baseline_roots.remove(&doc.id)?;
@@ -700,6 +718,107 @@ mod tests {
             .apply(&mut ws);
         assert_eq!(ws.active_ds().name, "First project");
         assert_eq!(ws.active_ds().code_connect.version, "first-only");
+    }
+
+    /// A project with a library and a screen, both as this session wrote and read them.
+    fn project_with_files() -> (tempfile::TempDir, WorkspaceState) {
+        let parent = tempfile::tempdir().unwrap();
+        let ws = project::ProjectRequest::Create {
+            parent: parent.path().into(),
+            name: "Files".into(),
+            profile_id: "shadcn-ui".into(),
+            source: project::Source::Blank { preset: project::Preset::Desktop },
+        }
+        .load(&DesignSystemStore::with_builtin_presets())
+        .unwrap();
+        (parent, ws)
+    }
+
+    fn own_path(ws: &WorkspaceState, index: usize) -> PathBuf {
+        PathBuf::from(ws.documents[index].file_path.as_ref().unwrap())
+    }
+
+    fn rename_layer(ws: &mut WorkspaceState, index: usize, name: &str) {
+        let doc = &mut ws.documents[index];
+        doc.pages[0].name = name.into();
+        let (id, page) = (doc.id.clone(), doc.pages[0].id.clone());
+        let history = ws.history.get_or_create(&id);
+        history.dirty = true;
+        history.mutated_node_ids.insert(page);
+    }
+
+    #[test]
+    fn a_document_knows_whether_its_file_changed_on_disk() {
+        let (_parent, mut ws) = project_with_files();
+        let index = 0;
+        let path = own_path(&ws, index);
+        let read = std::fs::read(&path).unwrap();
+        // After opening, and with edits that are still only in the memory.
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Unchanged);
+        rename_layer(&mut ws, index, "Edited");
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Unchanged);
+        std::fs::write(&path, b"another program").unwrap();
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Changed);
+
+        save_document(&mut ws, index, &path, None).unwrap();
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Unchanged);
+        rename_layer(&mut ws, index, "Edited again");
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Unchanged);
+        // An earlier version, even the one that this session had read, is not the last one.
+        std::fs::write(&path, &read).unwrap();
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Changed);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Missing);
+
+        // A document without a file, saved for the first time.
+        let blank = crate::editor::create_blank_document("Nova".into(), DocumentRole::Screen, None);
+        ws.documents.push(blank);
+        let index = ws.documents.len() - 1;
+        save_document(&mut ws, index, &path, None).unwrap();
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Unchanged);
+        // Its file is there, and nothing says what this session knows about it.
+        ws.documents[index].id = "unknown".into();
+        assert_eq!(on_disk(&ws, index, &path), OnDisk::Changed);
+    }
+
+    #[test]
+    fn replacing_a_file_that_changed_on_disk_needs_a_choice() {
+        let (parent, mut ws) = project_with_files();
+        let index = 0;
+        let path = own_path(&ws, index);
+        let id = ws.documents[index].id.clone();
+        for edited in [false, true] {
+            if edited {
+                rename_layer(&mut ws, index, "Edited");
+            }
+            std::fs::write(&path, b"newer").unwrap();
+            assert!(save_requested(&mut ws, index, &path, None, false).unwrap().is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+            assert_eq!(ws.history.by_doc.get(&id).is_some_and(|history| history.dirty), edited);
+            assert!(save_requested(&mut ws, index, &path, None, true).unwrap().is_some());
+            assert_eq!(on_disk(&ws, index, &path), OnDisk::Unchanged);
+            assert!(!ws.history.by_doc[&id].dirty);
+            assert!(save_requested(&mut ws, index, &path, None, false).unwrap().is_some());
+        }
+
+        // The same file by another way of writing its path.
+        std::fs::write(&path, b"newer").unwrap();
+        let other_way = path.parent().unwrap().join("..").join("Files").join(path.file_name().unwrap());
+        assert!(save_requested(&mut ws, index, &other_way, None, false).unwrap().is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+
+        // The system dialog already asked about another file.
+        let other = parent.path().join("Copy.fig");
+        std::fs::write(&other, b"someone else").unwrap();
+        assert!(save_requested(&mut ws, index, &other, None, false).unwrap().is_some());
+        assert_eq!(own_path(&ws, index), other);
+        assert_eq!(on_disk(&ws, index, &other), OnDisk::Unchanged);
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+
+        // A file that is gone has nothing to lose.
+        std::fs::remove_file(&other).unwrap();
+        assert!(save_requested(&mut ws, index, &other, None, false).unwrap().is_some());
+        assert!(other.exists());
     }
 
     #[test]

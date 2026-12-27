@@ -732,17 +732,27 @@ export function installTauri() {
           window.openedPages.push(args.url);
           return;
         case "plugin:dialog|open": return window.dialogPath ?? path;
-        case "plugin:dialog|save": return `${path}/saida`;
+        case "plugin:dialog|save": return window.savePath === undefined ? `${path}/saida` : window.savePath;
         case "save_fig_file": {
           const documents = window.prototypeDocument ? [window.prototypeDocument] : workspace.documents;
           const doc = documents.find((item) => item.id === args.docId);
           if (!doc || !args.path) throw new Error("Missing document or destination");
+          const snapshot = () => structuredClone({ ...workspace, documents, targetRepoPath: repoPath });
+          const { changed = [], locked = [] } = window.diskFiles ?? {};
+          // As in the app, only the file of the document is compared, and nothing is written.
+          if (doc.filePath === args.path && changed.includes(args.path) && !args.replaceChanged) {
+            return { result: null, workspace: snapshot(), warning: null };
+          }
+          if (locked.includes(args.path)) throw new Error("I/O error: Permission denied (os error 13)");
+          (window.savedFiles ??= []).push({ docId: args.docId, path: args.path });
+          if (window.diskFiles) window.diskFiles.changed = changed.filter((file) => file !== args.path);
           doc.filePath = args.path;
-          return structuredClone({
+          workspace.history[doc.id] = { ...workspace.history[doc.id], dirty: false };
+          return {
             result: { path: args.path, bytesWritten: 1024, roundtripPreserved: false },
-            workspace: { ...workspace, documents, targetRepoPath: repoPath },
+            workspace: snapshot(),
             warning: window.saveBaselineWarning ?? null,
-          });
+          };
         }
         case "list_swap_options": return [];
         case "export_asset_file":
@@ -1055,9 +1065,14 @@ export function installTauri() {
           if (args.saveDocuments) {
             for (const id of new Set(preview.changes.map((change) => change.docId))) {
               const doc = workspace.documents.find((item) => item.id === id);
-              if (doc.filePath && !workspace.history[id]?.dirty) savedDocuments.push(doc.name);
+              const { changed = [], missing = [], locked = [] } = window.diskFiles ?? {};
+              const reason = !doc.filePath?.startsWith(`${repoPath}/`) || missing.includes(doc.filePath) ? "noFile"
+                : changed.includes(doc.filePath) ? "changedOnDisk"
+                : workspace.history[id]?.dirty ? "unsaved"
+                : locked.includes(doc.filePath) ? "notWritten" : null;
+              if (!reason) savedDocuments.push(doc.name);
               else {
-                pendingDocuments.push(doc.name);
+                pendingDocuments.push({ name: doc.name, reason });
                 workspace.history[id] = { ...workspace.history[id], dirty: true, canUndo: true };
               }
             }

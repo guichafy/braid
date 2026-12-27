@@ -35,6 +35,16 @@ O Figmify pede confirmação antes de descartar alterações não salvas: ao tro
 
 Para que um arquivo ou uma colagem pequena não esgote a memória, o Figmify recusa `.fig` cujo conteúdo passe de 1 GiB descompactado no ZIP, de 512 MiB no bloco de dados (16 MiB no de schema) ou de cerca de 2 GiB em memória depois de decodificado. Um `figmify.connect.json` que seja um link simbólico também é recusado.
 
+### Quando um `.fig` muda no disco
+
+Um `git pull` ou outro programa pode trocar o `.fig` que está aberto. O Figmify não recarrega o arquivo sozinho. Ao clicar em **Salvar .fig**, ele compara o arquivo com o que abriu ou salvou por último. Se mudou, nada é gravado até você escolher:
+
+- **Salvar como…** grava o documento em outro arquivo, que passa a ser o dele, e mantém a versão mais nova onde está;
+- **Substituir** grava por cima da versão mais nova;
+- **Cancelar** deixa tudo como está. Para trabalhar na versão mais nova, abra o mesmo arquivo em **Abrir .fig**. As alterações do documento aberto são descartadas, com confirmação.
+
+Se o arquivo foi excluído, **Salvar .fig** o cria de novo, sem perguntar.
+
 ### Criar a base do Design System
 
 Em um repositório sem nenhum `.fig`, o Canvas oferece **Criar base do Design System** nos perfis incluídos shadcn/ui, em Radix UI ou Base UI. Antes do clique, nada é gravado. Ao clicar, o Figmify salva `Biblioteca.ds.fig` na raiz do projeto, com as cores e o raio do seu CSS e com a fonte, as sombras e a densidade que você escolheu em **Desenvolvedor**. Depois, abre a biblioteca no Canvas. O código não muda.

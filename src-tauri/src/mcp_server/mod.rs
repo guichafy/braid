@@ -43,6 +43,7 @@ use crate::workspace::WorkspaceState;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::future::Future;
 use std::io::{self, BufRead, BufReader, Write};
@@ -1728,9 +1729,10 @@ fn execute_write(ws: &mut WorkspaceState, tool_name: &str, args: &Value) -> (Str
                 path: dest.to_string_lossy().into_owned(),
                 bytes_written: bytes.len(),
                 roundtrip_preserved: archive.is_some(),
+                hash: Sha256::digest(&bytes).into(),
             };
             let mut response = json!(res);
-            if let Some(warning) = ws.mark_document_saved(idx, res.path) {
+            if let Some(warning) = ws.mark_document_saved(idx, res.path, res.hash) {
                 response["warning"] = json!(warning);
             }
             (response.to_string(), true)

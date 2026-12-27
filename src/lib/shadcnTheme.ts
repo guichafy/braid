@@ -1,5 +1,5 @@
 import { swatchCss, type Swatches, type ThemeLiterals } from "./themeStudio.ts";
-import type { ApplyShadcnThemeResult, ShadcnThemeInput, ShadcnThemePreview, ThemeContext, ThemeImportResult } from "../types/index.ts";
+import type { ApplyShadcnThemeResult, PendingReason, ShadcnThemeInput, ShadcnThemePreview, ThemeContext, ThemeImportResult } from "../types/index.ts";
 
 export interface ShadcnStyleOption {
   id: string;
@@ -147,14 +147,31 @@ export function themeSummary(
   return parts.join(" · ");
 }
 
+/** What happened to one file and to several, and what comes next when all have this reason. */
+const PENDING: Record<PendingReason, { one: string; many: string; next?: string }> = {
+  changedOnDisk: {
+    one: "mudou no disco e não foi salva", many: "mudaram no disco e não foram salvas", next: "Salvar .fig pergunta o que fazer",
+  },
+  unsaved: { one: "tem alterações não salvas", many: "têm alterações não salvas" },
+  noFile: { one: "não tem arquivo no projeto", many: "não têm arquivo no projeto", next: "use Salvar .fig" },
+  notWritten: { one: "não pôde ser salva", many: "não puderam ser salvas", next: "tente Salvar .fig" },
+};
+
 /** What the person reads after applying from the developer view, where the files are not at hand. */
 export function libraryThemeNotice(
   { savedDocuments: saved, pendingDocuments: pending, syncedFiles }:
     Pick<ApplyShadcnThemeResult, "savedDocuments" | "pendingDocuments" | "syncedFiles">,
 ): string {
   const list = (names: string[]) => new Intl.ListFormat("pt-BR").format(names);
-  if (pending.length) {
-    return `Tema aplicado. Revise em Designer: ${list(pending)} ${pending.length > 1 ? "têm" : "tem"} alterações não salvas.`;
+  const reasons = (Object.keys(PENDING) as PendingReason[]).filter((reason) => pending.some((file) => file.reason === reason));
+  if (reasons.length) {
+    const parts = reasons.map((reason) => {
+      const names = pending.filter((file) => file.reason === reason).map((file) => file.name);
+      return `${list(names)} ${names.length > 1 ? PENDING[reason].many : PENDING[reason].one}`;
+    });
+    const next = reasons.length === 1 && PENDING[reasons[0]].next;
+    return next ? `Tema aplicado. ${parts[0]}. Em Designer, ${next}.`
+      : `Tema aplicado. Revise em Designer: ${parts.join("; ")}.`;
   }
   if (saved.length) return `Tema aplicado. ${list(saved)} ${saved.length > 1 ? "foram salvas" : "foi salva"}.`;
   return syncedFiles.length ? "Tema aplicado ao código do projeto."

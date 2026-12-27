@@ -27,6 +27,7 @@ use flate2::write::DeflateEncoder;
 use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::path::Path;
@@ -49,6 +50,9 @@ pub struct SaveFigResult {
     pub path: String,
     pub bytes_written: usize,
     pub roundtrip_preserved: bool,
+    /// The bytes that were written, for the workspace only.
+    #[serde(skip)]
+    pub(crate) hash: [u8; 32],
 }
 
 /// Serialize `doc` to binary `.fig` ZIP bytes.
@@ -403,6 +407,7 @@ pub fn save_document_to_fig_file_with_thumbnail(
         path: path.to_string_lossy().into_owned(),
         bytes_written: bytes.len(),
         roundtrip_preserved: archive.is_some(),
+        hash: Sha256::digest(&bytes).into(),
     })
 }
 

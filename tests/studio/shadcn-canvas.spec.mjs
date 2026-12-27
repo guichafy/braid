@@ -1920,6 +1920,25 @@ test("a file that already had changes is left to review in Designer", async ({ p
   expect(message).not.toContain("Biblioteca.ds.fig");
 });
 
+for (const [name, files, text] of [
+  ["changed on disk", { changed: ["/projects/Loja/Biblioteca.ds.fig"] },
+    "Tema aplicado. Biblioteca.ds.fig mudou no disco e não foi salva. Em Designer, Salvar .fig pergunta o que fazer."],
+  ["is not in the project", { missing: ["/projects/Loja/Biblioteca.ds.fig"] },
+    "Tema aplicado. Biblioteca.ds.fig não tem arquivo no projeto. Em Designer, use Salvar .fig."],
+  ["could not be written", { locked: ["/projects/Loja/Biblioteca.ds.fig"] },
+    "Tema aplicado. Biblioteca.ds.fig não pôde ser salva. Em Designer, tente Salvar .fig."],
+]) {
+  test(`the notice says that a file ${name}`, async ({ page }) => {
+    await page.evaluate((value) => { window.diskFiles = value; }, files);
+    const dialog = await openDeveloperTheme(page);
+    await openAdvanced(dialog);
+    await button(dialog, "Verde").click();
+    await button(dialog, "Revisar alterações").click();
+    await button(dialog, "Aplicar tema").click();
+    await expect(page.getByText(text, { exact: true })).toBeVisible();
+  });
+}
+
 test("without a library the theme says that only the profile or the code changes", async ({ page }) => {
   await page.evaluate(() => {
     const project = window.projectDocuments;

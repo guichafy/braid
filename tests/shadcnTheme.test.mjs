@@ -484,20 +484,40 @@ test("the destination names what the theme reaches in the view that opened it", 
 
 test("the notice of a library theme says what was saved and what is left to review", async () => {
   const { libraryThemeNotice } = await import("../src/lib/shadcnTheme.ts");
-  const notice = (savedDocuments, pendingDocuments = [], syncedFiles = []) =>
-    libraryThemeNotice({ savedDocuments, pendingDocuments, syncedFiles });
+  const notice = (savedDocuments, pending = {}, syncedFiles = []) => libraryThemeNotice({
+    savedDocuments, syncedFiles,
+    pendingDocuments: Object.entries(pending).map(([name, reason]) => ({ name, reason })),
+  });
   assert.equal(notice(["Biblioteca.ds.fig"]), "Tema aplicado. Biblioteca.ds.fig foi salva.");
-  assert.equal(notice(["Biblioteca.ds.fig"], [], ["src/styles/theme.css"]), "Tema aplicado. Biblioteca.ds.fig foi salva.");
+  assert.equal(notice(["Biblioteca.ds.fig"], {}, ["src/styles/theme.css"]), "Tema aplicado. Biblioteca.ds.fig foi salva.");
   assert.equal(notice(["Biblioteca.ds.fig", "Telas.fig"]), "Tema aplicado. Biblioteca.ds.fig e Telas.fig foram salvas.");
-  assert.equal(notice(["Biblioteca.ds.fig"], ["Telas.fig"]),
+  assert.equal(notice(["Biblioteca.ds.fig"], { "Telas.fig": "unsaved" }),
     "Tema aplicado. Revise em Designer: Telas.fig tem alterações não salvas.");
-  // The code was written and the files could not be saved.
-  assert.equal(notice([], ["Biblioteca.ds.fig", "Telas.fig"], [".figmify/design-systems.json", "src/styles/theme.css"]),
-    "Tema aplicado. Revise em Designer: Biblioteca.ds.fig e Telas.fig têm alterações não salvas.");
-  assert.equal(notice([], ["A.fig", "B.fig"]), "Tema aplicado. Revise em Designer: A.fig e B.fig têm alterações não salvas.");
-  assert.equal(notice([], ["A.fig", "B.fig", "C.fig"]),
+  assert.equal(notice([], { "A.fig": "unsaved", "B.fig": "unsaved" }),
+    "Tema aplicado. Revise em Designer: A.fig e B.fig têm alterações não salvas.");
+  assert.equal(notice([], { "A.fig": "unsaved", "B.fig": "unsaved", "C.fig": "unsaved" }),
     "Tema aplicado. Revise em Designer: A.fig, B.fig e C.fig têm alterações não salvas.");
-  assert.equal(notice([], [], ["src/styles/theme.css"]), "Tema aplicado ao código do projeto.");
+
+  assert.equal(notice(["Telas.fig"], { "Biblioteca.ds.fig": "changedOnDisk" }),
+    "Tema aplicado. Biblioteca.ds.fig mudou no disco e não foi salva. Em Designer, Salvar .fig pergunta o que fazer.");
+  assert.equal(notice([], { "A.fig": "changedOnDisk", "B.fig": "changedOnDisk" }),
+    "Tema aplicado. A.fig e B.fig mudaram no disco e não foram salvas. Em Designer, Salvar .fig pergunta o que fazer.");
+  assert.equal(notice([], { "Biblioteca.ds.fig": "noFile" }),
+    "Tema aplicado. Biblioteca.ds.fig não tem arquivo no projeto. Em Designer, use Salvar .fig.");
+  // The code was written and the files could not be saved.
+  assert.equal(notice([], { "Biblioteca.ds.fig": "notWritten", "Telas.fig": "notWritten" }, ["src/styles/theme.css"]),
+    "Tema aplicado. Biblioteca.ds.fig e Telas.fig não puderam ser salvas. Em Designer, tente Salvar .fig.");
+
+  assert.equal(notice([], { "A.fig": "unsaved", "Biblioteca.ds.fig": "changedOnDisk", "B.fig": "unsaved" }),
+    "Tema aplicado. Revise em Designer: Biblioteca.ds.fig mudou no disco e não foi salva; A.fig e B.fig têm alterações não salvas.");
+  const { noticeDuration } = await import("../src/lib/notice.ts");
+  const every = notice([], { "Biblioteca.ds.fig": "changedOnDisk", "Telas.fig": "unsaved", "Outra.fig": "noFile", "Mais.fig": "notWritten" });
+  assert.equal(every, "Tema aplicado. Revise em Designer: Biblioteca.ds.fig mudou no disco e não foi salva; Telas.fig tem alterações não salvas; "
+    + "Outra.fig não tem arquivo no projeto; Mais.fig não pôde ser salva.");
+  // Long enough to be read to the end, at the pace that the notices use.
+  assert.ok(noticeDuration(every) >= every.length * 50, `${every.length} characters`);
+
+  assert.equal(notice([], {}, ["src/styles/theme.css"]), "Tema aplicado ao código do projeto.");
   assert.equal(notice([]), "Tema aplicado ao perfil em memória. O código e os arquivos .fig não mudaram.");
 });
 

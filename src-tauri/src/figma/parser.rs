@@ -15,6 +15,7 @@ use base64::Engine;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -612,6 +613,8 @@ pub struct ParsedFigDocument {
 pub struct RawFigArchive {
     /// A paste with an explicit source is self-contained. Session only, never serialized.
     pub(crate) file_only: bool,
+    /// The bytes that were read, to tell later whether another program changed the file.
+    pub(crate) hash: [u8; 32],
     pub magic: String,
     pub figma_version: u32,
     pub chunk1_is_zstd: bool,
@@ -801,6 +804,7 @@ fn parse_within(
         images,
         thumbnail_data_uri,
         extra_zip_files,
+        Sha256::digest(bytes).into(),
         limits,
     )
 }
@@ -874,6 +878,7 @@ fn parse_canvas_kiwi(
     images: HashMap<String, String>,
     thumbnail_data_uri: Option<String>,
     extra_zip_files: Vec<(String, Vec<u8>)>,
+    hash: [u8; 32],
     limits: Limits,
 ) -> AppResult<(ParsedFigDocument, RawFigArchive)> {
     if data.len() < 16 {
@@ -949,6 +954,7 @@ fn parse_canvas_kiwi(
     )?;
     let archive = RawFigArchive {
         file_only: false,
+        hash,
         magic,
         figma_version: version,
         chunk1_is_zstd,

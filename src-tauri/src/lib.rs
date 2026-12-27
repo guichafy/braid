@@ -55,7 +55,7 @@ use crate::figma::roundtrip::{
 use crate::figma::tokens::{extract_design_tokens_with_config, TokenExportBundle};
 use crate::mcp_server::{start_guarded_mcp_bridge, LiveBridgeEndpoint};
 use crate::storybook::ScannedComponent;
-use crate::workspace::{project, save_document, Repository, WorkspaceState};
+use crate::workspace::{project, save_requested, Repository, WorkspaceState};
 use crate::workspace::sync::WorkspaceUpdate;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -75,7 +75,8 @@ pub struct EditorDispatchResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveFigResponse {
-    pub result: SaveFigResult,
+    /// `None` when the file changed on disk and the person has to choose first.
+    pub result: Option<SaveFigResult>,
     pub workspace: WorkspaceUpdate,
     pub warning: Option<&'static str>,
 }
@@ -216,7 +217,7 @@ fn open_fig_file(
     {
         let old_id = ws.documents[pos].id.clone();
         state.reference_cache.discard_document(&old_id);
-        ws.raw_archives.remove(&old_id);
+        ws.forget_file(&old_id);
         ws.history.by_doc.remove(&old_id);
         ws.documents[pos] = parsed;
     } else {
@@ -349,7 +350,7 @@ fn remove_fig_document(
     let mut ws = state.workspace.lock();
     ws.documents.retain(|d| d.id != doc_id);
     state.reference_cache.discard_document(&doc_id);
-    ws.raw_archives.remove(&doc_id);
+    ws.forget_file(&doc_id);
     ws.pending_baseline_roots.remove(&doc_id);
     ws.history.by_doc.remove(&doc_id);
     resolve_cross_file_references(&mut ws.documents);
@@ -546,7 +547,7 @@ struct ApplyShadcnThemeResult {
     preview: shadcn_theme::ShadcnThemePreview,
     synced_files: Vec<String>,
     saved_documents: Vec<String>,
-    pending_documents: Vec<String>,
+    pending_documents: Vec<shadcn_theme::PendingFile>,
 }
 
 #[tauri::command]
@@ -777,6 +778,7 @@ fn save_fig_file(
     doc_id: String,
     path: Option<String>,
     thumbnail_png_base64: Option<String>,
+    replace_changed: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<SaveFigResponse> {
     let mut ws = state.workspace.lock();
@@ -792,18 +794,16 @@ fn save_fig_file(
             AppError::InvalidInput("Choose a destination .fig file path to save".into())
         })?;
 
-    let saved = save_document(
+    let saved = save_requested(
         &mut ws,
         doc_idx,
         &PathBuf::from(target_path),
         thumbnail_png_base64.as_deref(),
+        replace_changed,
     )?;
+    let (result, warning) = saved.map_or((None, None), |saved| (Some(saved.result), saved.warning));
 
-    Ok(SaveFigResponse {
-        result: saved.result,
-        workspace: ws.to_update(),
-        warning: saved.warning,
-    })
+    Ok(SaveFigResponse { result, workspace: ws.to_update(), warning })
 }
 
 #[tauri::command]

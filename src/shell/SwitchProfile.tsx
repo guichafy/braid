@@ -1,7 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { missingComponents } from "../lib/projects";
 import { api } from "../lib/tauri";
 import type { DesignSystemProfile } from "../types";
+import { QuestionDialog } from "./QuestionDialog";
 
 interface Question {
   text: string;
@@ -52,39 +53,16 @@ export function useProfileSwitch(projectScope: string) {
     }
   }
 
-  return { allow, keep, lacks, dialog: question && <SwitchDialog {...question} /> };
-}
-
-function SwitchDialog({ text, answer }: Question) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const title = useId();
-  useEffect(() => {
-    const before = document.activeElement;
-    dialog.current?.showModal();
-    // Leaving the page while open, the dialog does not return the focus on its own.
-    return () => { if (before instanceof HTMLElement) before.focus(); };
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className="figmify-dialog"
-      aria-labelledby={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        answer(false);
-      }}
-    >
-      <div className="space-y-4 p-6 text-[13px] leading-relaxed text-body">
-        <h2 id={title} className="text-base font-semibold text-ink">Trocar o Design System?</h2>
-        <p className="wrap-anywhere">{text}</p>
-      </div>
-      <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line px-6 py-4 text-[13px] font-medium">
-        <button type="button" className="rounded-lg px-4 py-2 hover:bg-hover" onClick={() => answer(false)}>Cancelar</button>
-        <button type="button" className="rounded-lg bg-action px-4 py-2 text-white hover:bg-action-hover"
-          onClick={() => answer(true)}>
-          Trocar mesmo assim
-        </button>
-      </div>
-    </dialog>
-  );
+  return {
+    allow, keep, lacks,
+    dialog: question && (
+      <QuestionDialog
+        title="Trocar o Design System?"
+        onCancel={() => question.answer(false)}
+        actions={[{ label: "Trocar mesmo assim", choose: () => question.answer(true) }]}
+      >
+        {question.text}
+      </QuestionDialog>
+    ),
+  };
 }
