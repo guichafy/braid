@@ -1383,7 +1383,7 @@ test("each step goes back to where the person came from", async ({ page }) => {
   await expect(home).toBeVisible();
 });
 
-test("a template of the person leads back to Projetos, unlike one saved from a form by design", async ({ page }) => {
+test("a template of the person leads back to Projetos, unlike a builder opened from a form by design", async ({ page }) => {
   // The list is read when Projetos appears.
   await page.addInitScript(() => {
     window.personalTemplates = [{ id: "mine", name: "Minha vitrine", origin: "figma", profileId: "shadcn", profileName: "shadcn/ui", brandColor: "#18181b" }];
@@ -1499,8 +1499,6 @@ const exits = [
       await expectHeld(page);
       await button(server(page), "Parar servidor local").click();
     },
-    reason: "Quando o app estiver rodando",
-    absent: true,
   },
   {
     name: "a project that could not be approved still releases the message",
@@ -1535,7 +1533,7 @@ const exits = [
   },
 ];
 
-for (const { name, setup, during, reason, absent, offersRun } of exits) {
+for (const { name, setup, during, reason, offersRun } of exits) {
   test(name, async ({ page }) => {
     await setup(page);
     // Held first, so that what is proven afterwards is the end of a hold.
@@ -1545,7 +1543,7 @@ for (const { name, setup, during, reason, absent, offersRun } of exits) {
     await expectHeld(page);
     await reading.release();
     await during?.(page);
-    if (!absent) await expect(browser(page)).toContainText(reason);
+    if (reason) await expect(browser(page)).toContainText(reason);
     if (offersRun) await expect(button(browser(page), "Rodar projeto")).toBeEnabled();
     await expectSends(page);
   });
