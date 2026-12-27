@@ -1,7 +1,7 @@
 //! Keep the CDP port and server executable on the native side. The UI identifies
 //! its own preview by an opaque ID so late requests cannot control a new project.
 use crate::acp::protocol::AcpHarnessConfig;
-use crate::browser::{inspect::InspectedElement, Browser, BrowserAction, BrowserFrame};
+use crate::browser::{inspect::{InspectedElement, Project}, Browser, BrowserAction, BrowserFrame};
 use crate::error::{AppError, AppResult};
 use crate::ManagedAppState;
 use serde::Serialize;
@@ -398,6 +398,14 @@ pub async fn inspect_code_browser_element(
         .target_repo_path
         .as_ref()
         .map(PathBuf::from);
+    let server = match &repo_root {
+        Some(root) => state.dev_server.active_server_context(root).await,
+        None => None,
+    };
+    let project = repo_root.as_deref().map(|root| Project {
+        root,
+        server: server.as_ref().and_then(|server| Some((server.port?, server.folder.as_deref()?))),
+    });
     let mut preview = state.preview.lock().await;
     let session = preview.as_mut().filter(|p| p.id == id).ok_or_else(|| {
         AppError::InvalidInput("Preview encerrado. Abra o site novamente.".into())
@@ -405,9 +413,9 @@ pub async fn inspect_code_browser_element(
     let (browser, depth) = (&mut session.browser, ancestor_depth.unwrap_or(0));
     // The line costs a read of the code, which the pointer passing over the page does not need.
     if chosen {
-        browser.pick_element(x, y, depth, repo_root.as_deref()).await
+        browser.pick_element(x, y, depth, project).await
     } else {
-        browser.inspect_element(x, y, depth, repo_root.as_deref()).await
+        browser.inspect_element(x, y, depth, project).await
     }
 }
 

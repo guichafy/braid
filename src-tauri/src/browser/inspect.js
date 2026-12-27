@@ -185,41 +185,103 @@
     return `${file}${line}${col}`.slice(0, 320);
   }
 
+  // React keeps two versions of each fiber, and a link may lead to either. Of a path up to the
+  // root, these are the versions on the page.
+  function fibersOnPage(path) {
+    let version = path.at(-1)?.stateNode?.current;
+    const found = [version];
+    for (const step of path.slice(0, -1).reverse()) {
+      version = version?.child;
+      while (version && version !== step && version !== step.alternate) version = version.sibling;
+      found.unshift(version);
+    }
+    return version ? found : null;
+  }
+
+  // The element that `fiber` shows, among the children that its parent received.
+  function elementOf(fiber, parent) {
+    let left = 10000;
+    const find = (item, depth) => {
+      if (!item || typeof item !== "object" || depth > 20 || left-- <= 0) return null;
+      if (Array.isArray(item)) {
+        for (const child of item) {
+          const found = find(child, depth + 1);
+          if (found) return found;
+        }
+        return null;
+      }
+      if (item.props === fiber.memoizedProps) return item;
+      return item.type === Symbol.for("react.fragment") ? find(item.props.children, depth + 1) : null;
+    };
+    // The root keeps its element apart. A fragment and a portal are their own children.
+    const held = parent?.memoizedProps ?? parent?.memoizedState?.element;
+    return find(held, 0) || find(held?.children, 0);
+  }
+
+  // The modules of the app in a stack, from where the element was created to the component.
+  function appFrames(stack) {
+    const frames = [];
+    for (const line of stack.split("\n")) {
+      // The address may have parentheses, as in `src/(app)/Home.tsx`.
+      const frame = /^\s*at (?:(.*) \()?(https?:\S+):(\d+):(\d+)\)?$/.exec(line);
+      if (!frame) continue;
+      const { origin, pathname } = new URL(frame[2]);
+      if (origin === location.origin && !pathname.includes("node_modules/") && /\.[jt]sx?$/.test(pathname)) {
+        frames.push({ name: frame[1] || "", url: frame[2], position: [Number(frame[3]), Number(frame[4])] });
+      }
+    }
+    return frames;
+  }
+
+  // Whether the component that shows the element now is the one that created the first.
+  function sameOwner(fiber, frames) {
+    const type = fiber._debugOwner?.type;
+    const last = frames.at(-1);
+    return last.url === frames[0].url && last.name.replace(/\.render$/, "") === (type?.render || type)?.name;
+  }
+
   const componentStack = [];
   let sourceLocation = null;
   // Where the code that the page runs created the element. It is not a position of the file.
   let served = null;
   let creation = null;
   let fiberHost = el;
-  let fiber = null;
+  const path = [];
   for (let hops = 0; fiberHost && fiberHost !== document.documentElement && hops < 6; hops++) {
     const key = Object.keys(fiberHost).find(
       (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"),
     );
     if (key) {
-      fiber = fiberHost[key];
+      for (let next = fiberHost[key]; next; next = next.return) path.push(next);
       break;
     }
     fiberHost = parent(fiberHost);
   }
 
-  for (let hops = 0; fiber && hops < 40; hops++, fiber = fiber.return) {
-    if (!sourceLocation) {
+  const onPage = fibersOnPage(path);
+  let searching = true;
+  for (const [index, fiber] of (onPage || path).slice(0, 40).entries()) {
+    if (searching) {
       sourceLocation = formatDebugSource(fiber._debugSource) || formatDebugSource(fiber._debugOwner?._debugSource);
+      searching = !sourceLocation;
     }
     // React 19 development builds retain a creation stack instead of _debugSource.
-    if (!sourceLocation && typeof fiber._debugStack?.stack === "string") {
-      for (const match of fiber._debugStack.stack.matchAll(/(https?:[^\s()]+):(\d+):(\d+)/g)) {
-        const url = new URL(match[1]);
-        if (url.origin === location.origin && !url.pathname.includes("node_modules/") && /\.[jt]sx?$/.test(url.pathname)) {
-          sourceLocation = url.pathname.slice(1);
-          try {
-            sourceLocation = decodeURIComponent(sourceLocation);
-          } catch {}
-          served = { url: match[1], line: Number(match[2]), column: Number(match[3]) };
-          creation = fiber._debugStack;
-          break;
+    if (searching && typeof fiber._debugStack?.stack === "string") {
+      // React gives the fiber to the next element of the same type, but keeps the stack of the first.
+      const element = onPage && elementOf(fiber, onPage[index + 1]);
+      const error = element?._debugStack || fiber._debugStack;
+      const frames = appFrames(error.stack);
+      if (frames.length) {
+        searching = false;
+        if (element || !fiber.alternate) {
+          served = frames[0];
+          creation = error;
+        } else if (sameOwner(fiber, frames)) {
+          served = { url: frames[0].url, position: null };
         }
+      } else if (error.stack.includes("UnknownOwner")) {
+        // React stops recording above ten thousand elements in a second.
+        searching = false;
       }
     }
     const name = extractComponentName(fiber.type);

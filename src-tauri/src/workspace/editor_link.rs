@@ -74,7 +74,7 @@ fn encode(path: &Path, keep_slashes: bool) -> String {
 }
 
 /// The real path of a file of the project. What it lacks, or keeps to itself, is missing alike.
-fn project_file(repo: &Path, relative: &str) -> AppResult<PathBuf> {
+pub(crate) fn project_file(repo: &Path, relative: &str) -> AppResult<PathBuf> {
     let missing = || AppError::ProjectFileMissing;
     if Path::new(relative).is_absolute() {
         return Err(missing());

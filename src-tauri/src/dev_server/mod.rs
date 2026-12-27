@@ -142,6 +142,9 @@ pub struct DevServerSnapshot {
 #[derive(Debug, Clone)]
 pub struct ActiveServerContext {
     pub url: String,
+    pub port: Option<u16>,
+    /// Where the script runs, which is not always the root of the repository.
+    pub folder: Option<PathBuf>,
     pub framework_label: String,
     pub script_name: String,
 }
@@ -178,6 +181,7 @@ struct InnerState {
     active_target_id: Option<String>,
     active_framework_label: Option<String>,
     active_script_name: Option<String>,
+    active_folder: Option<PathBuf>,
     url: Option<String>,
     port: Option<u16>,
     error: Option<String>,
@@ -205,6 +209,7 @@ impl Default for InnerState {
             active_target_id: None,
             active_framework_label: None,
             active_script_name: None,
+            active_folder: None,
             url: None,
             port: None,
             error: None,
@@ -279,6 +284,7 @@ impl InnerState {
         self.active_target_id = Some(target.id.clone());
         self.active_framework_label = Some(target.framework_label.to_owned());
         self.active_script_name = Some(target.script_name.clone());
+        self.active_folder = Some(target.working_dir.clone());
     }
 
     fn offer_vite(&mut self, mut tickets: Vec<conflict::Conflict>) {
@@ -320,6 +326,7 @@ impl InnerState {
         self.active_target_id = None;
         self.active_framework_label = None;
         self.active_script_name = None;
+        self.active_folder = None;
         self.url = None;
         self.port = None;
         self.error = None;
@@ -429,6 +436,8 @@ impl DevServerManager {
         }
         Some(ActiveServerContext {
             url: state.url.clone()?,
+            port: state.port,
+            folder: state.active_folder.clone(),
             framework_label: state
                 .active_framework_label
                 .clone()

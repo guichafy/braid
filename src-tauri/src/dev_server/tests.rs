@@ -433,6 +433,7 @@ async fn active_server_context_is_scoped_to_running_repository() {
         inner.repo_path = Some(first.path().canonicalize().unwrap());
         inner.status = super::DevServerStatus::Running;
         inner.url = Some("http://localhost:5173/".into());
+        inner.port = Some(5173);
         inner.active_framework_label = Some("Vite".into());
         inner.active_script_name = Some("dev".into());
     }
@@ -559,7 +560,8 @@ async fn releases_only_the_confirmed_vite_listener_in_the_same_project() {
             assert!(inner.snapshot().external);
             assert!(inner.process.is_none());
         }
-        assert_eq!(manager.active_server_context(&root).await.unwrap().url, url);
+        let context = manager.active_server_context(&root).await.unwrap();
+        assert_eq!((context.url, context.port, context.folder), (url.clone(), Some(port), Some(root.clone())));
         if changing_project {
             drop(manager.stop_for_repo_change(None, None).await);
         } else {
