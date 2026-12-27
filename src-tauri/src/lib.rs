@@ -893,7 +893,7 @@ async fn update_ds_token_config(
             "O projeto ou Design System mudou durante o salvamento dos tokens. Tente novamente.".into(),
         ));
     }
-    ws.pending_theme_references.clear();
+    shadcn_theme::profiles_saved(&mut ws);
     ws.design_systems = next_store;
     let active = ws.active_ds().clone();
     refresh_active_modes_for_design_system(&mut ws.documents, &active);
@@ -937,7 +937,7 @@ async fn sync_figma_tokens_to_ds(state: State<'_, ManagedAppState>) -> AppResult
             "O projeto ou Design System mudou durante a sincronização de tokens. Tente novamente.".into(),
         ));
     }
-    ws.pending_theme_references.clear();
+    shadcn_theme::profiles_saved(&mut ws);
     ws.design_systems = next_store;
     let active = ws.active_ds().clone();
     refresh_active_modes_for_design_system(&mut ws.documents, &active);
@@ -982,7 +982,7 @@ async fn unresolved_profile_imports(
 fn commit_design_systems(ws: &mut WorkspaceState, next: DesignSystemStore) -> AppResult<()> {
     if let Some(repo) = &ws.target_repo_path {
         next.save_to_path(repo)?;
-        ws.pending_theme_references.clear();
+        shadcn_theme::profiles_saved(ws);
     }
     ws.design_systems = next;
     Ok(())
@@ -1124,7 +1124,7 @@ fn save_design_systems_to_repo(state: State<'_, ManagedAppState>) -> AppResult<S
         )
     })?;
     let path = ws.design_systems.save_to_path(repo)?;
-    ws.pending_theme_references.clear();
+    shadcn_theme::profiles_saved(&mut ws);
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -1191,7 +1191,7 @@ fn save_code_connect_to_repo(state: State<'_, ManagedAppState>) -> AppResult<Str
     })?;
     ws.design_systems.save_to_path(repo)?;
     let saved = ws.active_ds().code_connect.save_to_repo(repo);
-    ws.pending_theme_references.clear();
+    shadcn_theme::profiles_saved(&mut ws);
     saved
 }
 

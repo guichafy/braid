@@ -40,7 +40,7 @@ mod project_css;
 pub(crate) mod saved;
 mod studio;
 mod sync;
-pub(crate) use sync::{reconcile_theme_history, PendingThemeReferences, ThemeStep};
+pub(crate) use sync::{profiles_saved, reconcile_theme_history, PendingThemeReferences, ThemeStep};
 use plan::{prepare_theme, ThemePlan};
 
 pub use current::{theme_context, theme_dialog_context, ThemeContext, ThemeDialogContext};
@@ -1634,9 +1634,14 @@ mod tests {
             &ws.documents, &ds.reference_tokens, Some(&ds.token_config),
         );
         let variables = bundle.tokens.into_iter().filter(|t| t.source_kind == "figma_variable").collect();
-        ws.design_systems.sync_reference_tokens_into_active(variables);
-        ws.design_systems.save_to_path(ws.target_repo_path.as_ref().unwrap()).unwrap();
-        ws.pending_theme_references.clear();
+        let mut next = ws.design_systems.clone();
+        next.sync_reference_tokens_into_active(variables);
+        crate::commit_design_systems(ws, next).unwrap();
+    }
+
+    /// Someone saves a link of a component, for example. The file receives the whole profile.
+    fn save_profile(ws: &mut WorkspaceState) {
+        crate::commit_design_systems(ws, ws.design_systems.clone()).unwrap();
     }
 
     fn saved_references(ws: &WorkspaceState) -> Vec<Value> {
@@ -1963,8 +1968,7 @@ mod tests {
                     apply_in(&mut ws, Frame, theme, sync);
                     let themed = references(&ws);
                     if !sync {
-                        ws.design_systems.save_to_path(ws.target_repo_path.as_ref().unwrap()).unwrap();
-                        ws.pending_theme_references.clear();
+                        save_profile(&mut ws);
                     }
                     assert_eq!(json!(saved_references(&ws)), themed, "{case}");
                     let code = theme_css(&ws);
@@ -2020,6 +2024,50 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{} failures\n{}", failures.len(), failures.join("\n"));
+    }
+
+    #[test]
+    fn saving_the_profile_keeps_the_style_that_waits_for_the_code() {
+        use ThemeScope::{Frame, Library};
+        let mut failures = Vec::new();
+        for place in PLACES {
+            let views = [Library, Frame];
+            let (_parent, mut control, ..) = designer_after_choices(place, true);
+            let expected = next_syncs(&mut control, views);
+            for sync in [true, false] {
+                for steps in ["undo", "undo, redo, undo"] {
+                    let (_parent, mut ws, id, chosen) = designer_after_choices(place, true);
+                    let theme = json!({"style": "nova", "radius": "0.75rem", "radiusSource": "custom", "font": "Arial"});
+                    apply_in(&mut ws, Frame, theme, sync);
+                    undo(&mut ws, &id);
+                    save_profile(&mut ws);
+                    if steps != "undo" {
+                        redo(&mut ws, &id);
+                        save_profile(&mut ws);
+                        undo(&mut ws, &id);
+                        save_profile(&mut ws);
+                    }
+                    let case = format!("{place} · sync {sync} · {steps}");
+                    if place != "library" && shown(&open_in(&ws, Library)) != chosen {
+                        failures.push(format!("shown · {case}"));
+                    }
+                    if next_syncs(&mut ws, views) != expected {
+                        failures.push(format!("code · {case}"));
+                    }
+                    assert!(ws.pending_theme_references.is_empty(), "{case}");
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{} failures\n{}", failures.len(), failures.join("\n"));
+
+        // The same holds for a style that nobody undid. Only one that differs from the code waits.
+        let (_parent, mut ws) = project_without_a_library(false);
+        for style in ["Maia", "Vega"] {
+            apply_in(&mut ws, Library, json!({"style": style.to_lowercase()}), false);
+            save_profile(&mut ws);
+            assert_eq!(open_in(&ws, Library)["style"], style);
+            assert_eq!(ws.pending_theme_references.is_empty(), style == "Vega");
+        }
     }
 
     #[test]
