@@ -59,6 +59,7 @@ import type {
   SaveFigResponse,
   ScannedComponent,
   ApplyShadcnThemeResult,
+  AttachShadcnLibraryResult,
   SavedThemeCatalog,
   SavedThemeOperation,
   ThemeContext,
@@ -256,7 +257,7 @@ export const api = {
     invokeWorkspace("switch_variant", { docId, nodeId, variantProps }),
   setInstanceProperty: (docId: string, nodeId: string, propName: string, value: unknown) =>
     invokeWorkspace("set_instance_property", { docId, nodeId, propName, value }),
-  attachShadcnLibrary: () => invokeWorkspace("attach_shadcn_library"),
+  attachShadcnLibrary: () => invokeWithWorkspace<AttachShadcnLibraryResult>("attach_shadcn_library"),
   // Official gallery samples and pasted codes share the same normalized import fields.
   listSavedShadcnThemes: () => invoke<SavedThemeCatalog>("list_saved_shadcn_themes"),
   updateSavedShadcnThemes: (input: { revision: string; operation: SavedThemeOperation }) =>

@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  canAttachLibrary,
   groupLibraryComponentSets,
   collectSwappableIcons,
   hasLibraryDocument,
+  libraryNotice,
 } from "../src/lib/shadcnAssets.ts";
 
 const sampleSets = [
@@ -218,4 +220,33 @@ test("collectSwappableIcons finds vector SYMBOL icons and respects preferredKeys
   assert.equal(preferred[0].name, "search");
   assert.equal(hasLibraryDocument(docs), true);
   assert.equal(hasLibraryDocument([{ ...docs[0], role: "screen" }]), false);
+});
+
+test("canAttachLibrary only accepts the included shadcn/ui profiles without an open library", () => {
+  const screens = [{ role: "screen" }];
+  assert.equal(canAttachLibrary("shadcn-ui", []), true);
+  assert.equal(canAttachLibrary("shadcn-base-ui", screens), true);
+  assert.equal(canAttachLibrary("shadcn-ui", [...screens, { role: "design_system" }]), false);
+  assert.equal(canAttachLibrary("acme", []), false);
+  assert.equal(canAttachLibrary(undefined, []), false);
+});
+
+test("libraryNotice says where the theme of the base came from", () => {
+  const notice = (theme, skipped = [], inRepository = true) => libraryNotice(inRepository, { theme, skipped });
+  assert.equal(notice("project"), "Base criada com o tema do projeto.");
+  assert.equal(notice("project", ["--ring"]), "Base criada com o tema do projeto. Ficaram no padrão: --ring.");
+  assert.equal(notice("default"), "Base criada com o tema padrão do shadcn/ui, que difere do projeto. Não foi possível ler as cores dele.");
+  assert.equal(notice("existing"), "Esta pasta já tinha uma Biblioteca.ds.fig, e ela foi aberta.");
+  assert.equal(notice(null), "A biblioteca do Design System já está aberta.");
+  assert.equal(notice(null, [], false), "A biblioteca do Design System já está aberta.");
+  // Without a repository there is no project to compare with.
+  assert.equal(notice("default", [], false), "Biblioteca shadcn/ui adicionada ao projeto!");
+});
+
+test("libraryNotice keeps a long list short", () => {
+  const names = ["--card", "--ring", "--muted", "--accent", "--border", "--input"];
+  const listed = (count) => libraryNotice(true, { theme: "project", skipped: names.slice(0, count) }).split(": ")[1];
+  assert.equal(listed(4), "--card, --ring, --muted, --accent.");
+  assert.equal(listed(5), "--card, --ring, --muted, --accent e mais 1.");
+  assert.equal(listed(6), "--card, --ring, --muted, --accent e mais 2.");
 });

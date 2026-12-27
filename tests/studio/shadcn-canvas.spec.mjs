@@ -1,5 +1,5 @@
 import themeSample from "./shadcn-metrics.json" with { type: "json" };
-import { test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, openDeveloper } from "./app.mjs";
+import { delay, test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, openDeveloper } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -340,9 +340,152 @@ test("offers the offline library and keeps Base UI when an existing project has 
   await button(page, "Adicionar biblioteca shadcn/ui").click();
   await expect(button(page, "Adicionar biblioteca shadcn/ui")).toBeHidden();
   await expect(button(page, "Inserir Button")).toBeVisible();
+  await expect(page.getByText("Base criada com o tema do projeto.")).toBeVisible();
   expect(await page.evaluate(() => window.attachShadcnLibraryCalls)).toHaveLength(1);
   await button(page, "Tema shadcn").first().click();
   await expect.poll(() => page.evaluate(() => window.previewShadcnThemeRequests?.at(-1)?.base)).toBe("base");
+});
+
+const createBase = "Criar base do Design System";
+const creatingBase = "Criando a base do Design System…";
+const selection = (page) => page.getByRole("region", { name: "Chat de Designer" }).getByRole("button", { name: /Seleção enviada ao agente/ });
+const attachCalls = (page) => page.evaluate(() => window.attachShadcnLibraryCalls ?? []);
+
+/** Opens a repository without the library, and the library is what the next answer adds. */
+async function openWithoutLibrary(page, { profile = "shadcn-ui", screens = false, answer = {} } = {}) {
+  await page.evaluate(async ({ profile, screens, answer }) => {
+    const { designSystems } = await window.__TAURI_INTERNALS__.invoke("get_workspace_state", {});
+    const { documents, ...library } = window.projectDocuments;
+    window.attachedShadcnTheme = answer;
+    window.attachedShadcnLibrary = {
+      ...library, documents: documents.filter((doc) => screens || doc.role === "design_system"),
+    };
+    window.projectDocuments = {
+      documents: documents.filter((doc) => screens && doc.role === "screen"),
+      designSystems: [{ ...designSystems[0], id: profile }],
+      activeDesignSystemId: profile,
+    };
+  }, { profile, screens, answer });
+  await button(page, "Abrir projeto").click();
+  await openDesigner(page, "canvas");
+}
+
+test("creates the base of the Design System in a repository without a .fig only after the click", async ({ page }) => {
+  await openWithoutLibrary(page);
+  await expect(page.getByText("A base traz os componentes do shadcn/ui com as cores do projeto, e o código não muda.")).toBeVisible();
+  await expect(button(page.getByRole("main"), "Abrir .fig")).toBeVisible();
+  await expect(button(page.getByRole("main"), "Criar tela em branco")).toBeVisible();
+  expect(await attachCalls(page)).toEqual([]);
+
+  await button(page, createBase).click();
+  await expect(page.getByText("Base criada com o tema do projeto.", { exact: true })).toBeVisible();
+  expect(await attachCalls(page)).toHaveLength(1);
+  // Designer shows the library, and Desenvolvedor does not send it to the agent by itself.
+  await expect(button(page, createBase)).toHaveCount(0);
+  await expect(selection(page)).toContainText("search");
+  await openDeveloper(page, "files");
+  await expect(page.getByRole("region", { name: "Chat de Desenvolvedor" }).getByRole("checkbox", { name: "Anexar" })).not.toBeChecked();
+});
+
+for (const [name, answer, notice] of [
+  ["partial", { skipped: ["--ring"] }, "Base criada com o tema do projeto. Ficaram no padrão: --ring."],
+  ["default", { theme: "default" }, "Base criada com o tema padrão do shadcn/ui, que difere do projeto. Não foi possível ler as cores dele."],
+  ["existing", { theme: "existing" }, "Esta pasta já tinha uma Biblioteca.ds.fig, e ela foi aberta."],
+  ["already open", { theme: null }, "A biblioteca do Design System já está aberta."],
+]) {
+  test(`both ways to the base give the same notice: ${name}`, async ({ page }) => {
+    await openWithoutLibrary(page, { answer });
+    await button(page, createBase).click();
+    await expect(page.getByText(notice, { exact: true })).toBeVisible();
+    await page.reload();
+    await openWithoutLibrary(page, { answer, screens: true });
+    await page.getByRole("tab", { name: "Assets" }).click();
+    await button(page, "Adicionar biblioteca shadcn/ui").click();
+    await expect(page.getByText(notice, { exact: true })).toBeVisible();
+  });
+}
+
+for (const [profile, offered] of [["shadcn-base-ui", 1], ["acme", 0]]) {
+  test(`${offered ? "offers" : "does not offer"} the base with the profile ${profile}`, async ({ page }) => {
+    await openWithoutLibrary(page, { profile });
+    await expect(page.getByRole("heading", { name: offered ? "Comece pelo Design System do projeto" : "Comece sua primeira tela" })).toBeVisible();
+    await expect(button(page.getByRole("main"), "Abrir .fig")).toBeVisible();
+    await expect(button(page.getByRole("main"), "Criar tela em branco")).toBeVisible();
+    await expect(button(page, createBase)).toHaveCount(offered);
+  });
+}
+
+test("a second click does not ask for another base while one is created", async ({ page }) => {
+  await openWithoutLibrary(page);
+  const answer = await holdAnswer(page, "attach_shadcn_library");
+  await button(page, createBase).dblclick();
+  await answer.held();
+  const waiting = button(page, creatingBase);
+  await expect(waiting).toHaveAttribute("aria-disabled", "true");
+  // `force` clicks a button that Playwright would wait for.
+  await waiting.click({ force: true });
+  await waiting.press("Enter");
+  await page.getByRole("tab", { name: "Assets" }).click();
+  await expect(waiting).toHaveCount(2);
+  for (const entry of await waiting.all()) await entry.click({ force: true });
+  expect(await attachCalls(page)).toHaveLength(1);
+  await answer.release();
+  await expect(page.getByText("Base criada com o tema do projeto.")).toBeVisible();
+  await expect(button(page, creatingBase)).toHaveCount(0);
+});
+
+test("a base that cannot be created adds nothing and can be asked for again", async ({ page }) => {
+  await openWithoutLibrary(page);
+  const reason = "Não foi possível criar a Biblioteca.ds.fig na pasta do projeto. Confira as permissões e o espaço em disco.";
+  await page.evaluate((reason) => { window.attachShadcnLibraryError = `Invalid input: ${reason}`; }, reason);
+  await button(page, createBase).click();
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await page.evaluate(() => { window.attachShadcnLibraryError = null; });
+  await button(page, createBase).click();
+  await expect(page.getByText("Base criada com o tema do projeto.")).toBeVisible();
+});
+
+test("the base of a project that was left does not reach the next one", async ({ page }) => {
+  await openWithoutLibrary(page);
+  for (const hold of [holdAnswer, delay]) {
+    const answer = await hold(page, "attach_shadcn_library");
+    await button(page, createBase).click();
+    await answer.held();
+    await button(page, "Projetos").click();
+    await page.evaluate((folder) => { window.dialogPath = folder; }, `/projects/${hold.name}`);
+    await button(page, "Abrir projeto").click();
+    await openDesigner(page, "canvas");
+    // The next project can have its own base meanwhile.
+    await expect(button(page, createBase)).toBeEnabled();
+    if (hold === delay) await page.evaluate(() => { window.attachShadcnLibraryError = "Invalid input: O projeto aberto mudou."; });
+    await answer.release();
+    await expect(button(page, createBase)).toBeVisible();
+    await expect(page.getByText(/^Base criada|O projeto aberto mudou/)).toHaveCount(0);
+  }
+});
+
+test("a base created after a design request shows its first frame, and the card keeps the open screen", async ({ page }) => {
+  const design = async () => {
+    await page.getByRole("tab", { name: "Chat" }).click();
+    const prompt = page.getByRole("region", { name: "Chat de Designer" }).getByRole("textbox", { name: "Pedido ao agente" });
+    await prompt.fill("Quais cores combinam?");
+    await prompt.press("Enter");
+    await expect(prompt).toHaveValue("");
+  };
+  await openWithoutLibrary(page);
+  await design();
+  await button(page, createBase).click();
+  await expect(selection(page)).toContainText("search");
+
+  await page.reload();
+  await openWithoutLibrary(page, { screens: true });
+  await design();
+  await expect(selection(page)).toContainText("Login");
+  await page.getByRole("tab", { name: "Assets" }).click();
+  await button(page, "Adicionar biblioteca shadcn/ui").click();
+  await expect(button(page, "Inserir Button")).toBeVisible();
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await expect(selection(page)).toContainText("Login");
 });
 
 test("instantiates real shadcn library Button from Assets, edits VARIANT/BOOLEAN/INSTANCE_SWAP/TEXT props, switches Theme+Style modes and applies tweakcn theme", async ({ page }) => {

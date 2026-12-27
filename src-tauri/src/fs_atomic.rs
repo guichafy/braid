@@ -22,14 +22,28 @@ pub(crate) fn replace_file(path: &Path, content: &[u8]) -> io::Result<()> {
     replace_with(path, |file| file.write_all(content))
 }
 
-fn replace_with(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+/// Creates the file, already complete. Whatever is at `path`, even a link, stays as it is and the
+/// error is `AlreadyExists`.
+pub(crate) fn create_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut temp = temporary_beside(path)?;
+    temp.write_all(content)?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(path)?;
+    Ok(())
+}
+
+fn temporary_beside(path: &Path) -> io::Result<tempfile::NamedTempFile> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let existing = std::fs::metadata(path).ok().map(|meta| meta.permissions());
     let mut builder = tempfile::Builder::new();
     // Temporary files start private; a new file should follow the umask like any other.
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
-    let mut temp = builder.tempfile_in(parent)?;
+    builder.tempfile_in(parent)
+}
+
+fn replace_with(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let existing = std::fs::metadata(path).ok().map(|meta| meta.permissions());
+    let mut temp = temporary_beside(path)?;
     if let Some(permissions) = existing {
         temp.as_file().set_permissions(permissions)?;
     }
@@ -84,10 +98,33 @@ mod tests {
         fs::write(&usual, b"x").unwrap();
         let path = dir.path().join("novo.fig");
 
+        let created = dir.path().join("criado.fig");
+
         write_atomic(&path, b"x").unwrap();
+        create_file(&created, b"x").unwrap();
 
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&path), mode(&usual));
+        assert_eq!((mode(&path), mode(&created)), (mode(&usual), mode(&usual)));
+    }
+
+    #[test]
+    fn creating_a_file_never_replaces_what_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Telas.fig");
+        fs::write(&path, b"original").unwrap();
+
+        assert_eq!(create_file(&path, b"novo").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("atalho.fig");
+            std::os::unix::fs::symlink(dir.path().join("fora.fig"), &link).unwrap();
+            assert_eq!(create_file(&link, b"novo").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            assert!(!dir.path().join("fora.fig").exists());
+        }
     }
 
     #[cfg(unix)]

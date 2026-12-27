@@ -10,7 +10,7 @@ import { ScreenQueueBar } from "./agent/ScreenQueueBar";
 import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
 import { buildInspectPrompt, forgetSharing, opensShared, savedSharing, type InspectedElement } from "./agent/browser";
-import { forgetScript } from "./agent/runProject";
+import { forgetScript, plainError } from "./agent/runProject";
 import { useDevServer } from "./agent/useDevServer";
 import { useRunProject } from "./agent/useRunProject";
 import { selectionSize } from "./agent/visualReview";
@@ -37,6 +37,7 @@ import { LayerTree, type CanvasSidebarTab } from "./editor/LayerTree";
 import { clipboardError, clipboardSource, figmaSelection, hasMissingImages, missingImageCount, unlinkedImageCount } from "./lib/figmaClipboard";
 import { hideImageNotice, isImageNoticeHidden, unsavedDocuments } from "./lib/projects";
 import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/prototype";
+import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
 import { lastScreen, pickInitialSelection, rememberScreen, startFrame } from "./lib/startScreen";
 import { DesignStart } from "./projects/DesignStart";
 import { ProjectHome } from "./projects/ProjectHome";
@@ -414,6 +415,10 @@ export default function App() {
   // Read when the window closes, so changes made meanwhile (by the agent, too) count.
   const latestWorkspace = useRef(workspace);
   latestWorkspace.current = workspace;
+  // The repository whose library is being created, `null` for the project without one.
+  const creatingLibrary = useRef<string | null>(undefined);
+  const [creatingLibraryIn, setCreatingLibraryIn] = useState<string | null>();
+  const isCreatingLibrary = creatingLibraryIn === (workspace?.targetRepoPath ?? null);
   useEffect(() => {
     let asking = false;
     const subscription = api.listenCloseRequested(async () => {
@@ -606,6 +611,9 @@ export default function App() {
     if (!selectedDoc || !selectedFrameId) return null;
     return findRootFrameForNode(selectedDoc, selectedFrameId);
   }, [selectedDoc, selectedFrameId]);
+
+  const latestRootFrame = useRef(rootFrame);
+  latestRootFrame.current = rootFrame;
 
   const screenFile = selectedDoc?.role === "design_system" ? null : selectedDoc?.filePath;
   const screenId = rootFrame?.id;
@@ -1070,13 +1078,34 @@ export default function App() {
   );
 
   const handleAttachShadcnLibrary = useCallback(async () => {
+    const repo = latestWorkspace.current?.targetRepoPath ?? null;
+    if (creatingLibrary.current === repo) return;
+    creatingLibrary.current = repo;
+    setCreatingLibraryIn(repo);
+    // Another project can be opened meanwhile. The answer is not about it.
+    const hasLeft = () => (latestWorkspace.current?.targetRepoPath ?? null) !== repo;
     try {
-      const snap = await api.attachShadcnLibrary();
+      const { workspace: snap, theme, skipped } = await api.attachShadcnLibrary();
+      if (hasLeft()) return;
+      // The frames of the library are not a screen that the agent just designed.
+      previousDocuments.current = snap.documents;
       setWorkspace(snap);
-      await refreshTokens();
-      notify("Biblioteca shadcn/ui adicionada ao projeto!");
+      const library = snap.documents.find((doc) => doc.role === "design_system");
+      if (library && !latestRootFrame.current) {
+        const frameId = startFrame(library)?.id ?? null;
+        setSelectedDocId(library.id);
+        setSelectedFrameId(frameId);
+        setSelectedNodeId(frameId);
+      }
+      notify(libraryNotice(repo !== null, { theme, skipped }));
+      void refreshTokens();
     } catch (err) {
-      notify(`Erro ao anexar biblioteca shadcn/ui: ${String(err)}`);
+      if (!hasLeft()) notify(plainError(err));
+    } finally {
+      if (creatingLibrary.current === repo) {
+        creatingLibrary.current = undefined;
+        setCreatingLibraryIn(undefined);
+      }
     }
   }, [refreshTokens, notify]);
 
@@ -1589,6 +1618,7 @@ export default function App() {
               void handleInstantiateComponent(sdoc, snode)
             }
             onAttachShadcnLibrary={() => void handleAttachShadcnLibrary()}
+            creatingLibrary={isCreatingLibrary}
             onDispatchOps={handleDispatchOps}
           />
           <CodeSidebar visible={showCodeChat} collapsed={codeChatCollapsed} onCollapsed={setChatCollapsed}>
@@ -1641,6 +1671,9 @@ export default function App() {
               onCopyAsFigma={(nid) => void handleCopyAsFigma(nid)}
               onCreateNewDocument={() => void handleCreateNewDocument("desktop")}
               onOpenFig={() => void handleOpenFig("screen")}
+              onCreateBase={workspace.targetRepoPath && canAttachLibrary(activeDesignSystem?.id, workspace.documents)
+                ? () => void handleAttachShadcnLibrary() : undefined}
+              creatingBase={isCreatingLibrary}
               onApplyVariableMode={(nid, mid) => void handleApplyVariableMode(nid, mid)}
               onApplyCollectionMode={(nid, cid, mid) =>
                 void handleApplyCollectionMode(nid, cid, mid)

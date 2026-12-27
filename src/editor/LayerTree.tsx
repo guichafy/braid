@@ -5,13 +5,14 @@ import {
   FilePlus2,
   GripVertical,
   Library,
+  LoaderCircle,
   Locate,
   MessageSquare,
   Plus,
   Search,
   Sparkles,
 } from "lucide-react";
-import { groupLibraryComponentSets, hasLibraryDocument, type LibraryAssetItem } from "../lib/shadcnAssets";
+import { canAttachLibrary, groupLibraryComponentSets, type LibraryAssetItem } from "../lib/shadcnAssets";
 import { findLayer } from "../lib/layerTree";
 import { LayersPanel, useLayerExpansion } from "./LayersPanel";
 import { SidebarDivider } from "./SidebarDivider";
@@ -54,6 +55,8 @@ interface LayerTreeProps {
   onCreateNewDocument: (preset: "desktop" | "mobile") => void;
   onInstantiateComponent?: (symbolDocId: string, symbolNodeId: string) => void;
   onAttachShadcnLibrary?: () => void;
+  /** The library was asked for and is not ready yet. */
+  creatingLibrary?: boolean;
   onDispatchOps: (
     label: string,
     ops: EditorOp[],
@@ -85,6 +88,7 @@ export function LayerTree({
   onCreateNewDocument,
   onInstantiateComponent,
   onAttachShadcnLibrary,
+  creatingLibrary = false,
   onDispatchOps,
 }: LayerTreeProps) {
   const sidebarTab = chatOnly ? "chat" : selectedTab;
@@ -120,9 +124,7 @@ export function LayerTree({
   );
   const libraryNames = new Set(componentSets.map((cs) => cs.setName.toLowerCase()));
   const showAttachShadcnCard =
-    (activeDesignSystem?.id === "shadcn-ui" || activeDesignSystem?.id === "shadcn-base-ui") &&
-    !hasLibraryDocument(documents) &&
-    Boolean(onAttachShadcnLibrary);
+    canAttachLibrary(activeDesignSystem?.id, documents) && Boolean(onAttachShadcnLibrary);
 
   // Build fallback draggable DS Assets suggestions for components not already in the open .ds.fig library
   const dsAssets = (() => {
@@ -358,11 +360,14 @@ export function LayerTree({
               </p>
               <button
                 type="button"
+                aria-disabled={creatingLibrary || undefined}
                 onClick={onAttachShadcnLibrary}
-                className="flex w-full items-center justify-center gap-1.5 rounded-md bg-action px-2.5 py-1.5 text-[10px] font-semibold text-white hover:bg-action-hover"
+                className="flex w-full items-center justify-center gap-1.5 rounded-md bg-action px-2.5 py-1.5 text-[10px] font-semibold text-white hover:bg-action-hover aria-disabled:cursor-default aria-disabled:opacity-60"
               >
-                <Library className="h-3 w-3" aria-hidden="true" />
-                Adicionar biblioteca shadcn/ui
+                {creatingLibrary
+                  ? <LoaderCircle className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
+                  : <Library className="h-3 w-3" aria-hidden="true" />}
+                {creatingLibrary ? "Criando a base do Design System…" : "Adicionar biblioteca shadcn/ui"}
               </button>
             </div>
           )}

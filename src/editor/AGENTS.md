@@ -5,7 +5,7 @@ Interface interativa da área **Designer**: manipulação direta no Canvas infin
 ## Mapa do módulo
 
 - [DesignChanges.tsx](DesignChanges.tsx) — comparação e atualização explícita do baseline de uma seleção.
-- [CanvasViewport.tsx](CanvasViewport.tsx) — viewport 2D infinito, cursores (`V`, `H`/Espaço, `M`/Alt redlines, `Z`), réguas (`Shift+R`), overlay de cobertura DS (`Shift+O`), gestos de arraste/redimensionamento e despacho de `EditorOp`.
+- [CanvasViewport.tsx](CanvasViewport.tsx) — viewport 2D infinito, cursores (`V`, `H`/Espaço, `M`/Alt redlines, `Z`), réguas (`Shift+R`), overlay de cobertura DS (`Shift+O`), gestos de arraste/redimensionamento e despacho de `EditorOp`. Sem frame aberto, mostra a área vazia, que oferece a base do Design System em um repositório sem `.fig`.
 - [DesignEditorPanel.tsx](DesignEditorPanel.tsx) — aba **Design** (geometria, preenchimentos, imagens, variantes, propriedades nativas via `InstancePropsEditor`, Variable Modes multi-coleção, gatilho **Tema shadcn**, Auto Layout e desvincular instância).
 - [InstancePropsEditor.tsx](InstancePropsEditor.tsx) — edição de propriedades `VARIANT`, `BOOLEAN`, `TEXT` e `INSTANCE_SWAP` (seletor pesquisável de ícones SVG) em instâncias de `ComponentSet`.
 - [CanvasToolbar.tsx](CanvasToolbar.tsx) — navegação entre **Canvas**, **Protótipo** e **Tokens**, controle do inspetor e indicador de cobertura do DS.
@@ -16,7 +16,7 @@ Interface interativa da área **Designer**: manipulação direta no Canvas infin
 - [MissingFontsDialog.tsx](MissingFontsDialog.tsx) — botão e lista das fontes do arquivo que faltam no computador. O comando `layout_canvas_text` informa as substituições a [../lib/fonts.ts](../lib/fonts.ts) e `set_missing_fonts` leva a lista à IR.
 - [MissingImagesNotice.tsx](MissingImagesNotice.tsx) — aviso de imagens ausentes. Em uma colagem, conta o documento inteiro e pede o `.fig` de origem. Em um arquivo aberto, considera só as camadas visíveis da página atual, leva a elas e pode ser dispensado.
 - [CodeConnectCard.tsx](CodeConnectCard.tsx) — cartão **Code Connect** da aba **Design**: componente vinculado à camada ou atalho para criar o vínculo.
-- [LayerTree.tsx](LayerTree.tsx) — sidebar esquerda unificada de **Designer** com alternância **Chat** | **Layers** | **Assets** (largura ajustável), criação de `.fig`, busca/filtro, aba **Assets** com `ComponentSet`s reais da biblioteca `.ds.fig` por categoria (arraste e `+`) e atalho para anexar `Biblioteca.ds.fig` shadcn/ui.
+- [LayerTree.tsx](LayerTree.tsx) — sidebar esquerda unificada de **Designer** com alternância **Chat** | **Layers** | **Assets** (largura ajustável), criação de `.fig`, busca/filtro, aba **Assets** com `ComponentSet`s reais da biblioteca `.ds.fig` por categoria (arraste e `+`) e atalho para criar ou abrir `Biblioteca.ds.fig` shadcn/ui, o mesmo comando da área vazia do Canvas.
 - [LayersPanel.tsx](LayersPanel.tsx) — aba **Layers**: lista de páginas por arquivo (vazias recolhidas, remoção segura de documentos), árvore da página ativa, revelação da seleção e cópia de página inteira para o Figma. A lógica pura fica em [../lib/layerTree.ts](../lib/layerTree.ts).
 - [SidebarDivider.tsx](SidebarDivider.tsx) — divisor de largura da sidebar (ponteiro e teclado).
 - [ImagePicker.tsx](ImagePicker.tsx) — leitura e validação de arquivos de imagem importados para preenchimentos.
