@@ -65,7 +65,103 @@ fn combine_references(pending: &mut Vec<studio::ThemeChange>, changes: &[studio:
             pending.push(change.clone());
         }
     }
-    pending.retain(|change| change.before.as_ref() != Some(&change.after));
+}
+
+fn reference_value<'a>(tokens: &'a [DesignToken], change: &studio::ThemeChange) -> Option<&'a String> {
+    let token = tokens.iter().find(|t| t.css_var == change.token)?;
+    if change.mode == "Atual" { Some(&token.value) } else { token.mode_values.get(&change.mode) }
+}
+
+fn set_reference(tokens: &mut Vec<DesignToken>, change: &studio::ThemeChange, value: Option<&String>) {
+    let index = tokens.iter().position(|t| t.css_var == change.token).unwrap_or_else(|| {
+        tokens.push(plan::new_reference(&change.token, tokens));
+        tokens.len() - 1
+    });
+    let token = &mut tokens[index];
+    match value {
+        Some(value) if change.mode == "Atual" => token.value.clone_from(value),
+        Some(value) => drop(token.mode_values.insert(change.mode.clone(), value.clone())),
+        // Another style of the same reference may have been chosen after the theme that created it.
+        None if change.mode == "Atual" && token.mode_values.is_empty() => drop(tokens.remove(index)),
+        None => drop(token.mode_values.remove(&change.mode)),
+    }
+}
+
+/// What a theme changed in the profile. The entry of the history keeps it, because the pending
+/// edits only know what the file has, and a sync or another save of the profile clears them.
+#[derive(Debug, Clone)]
+pub(crate) struct ThemeStep {
+    owner: (Option<PathBuf>, String),
+    changes: Vec<studio::ThemeChange>,
+    /// The pending edits before this theme.
+    earlier: Vec<studio::ThemeChange>,
+    /// The style that waited for the code before the theme, and the one of the theme.
+    style: Option<(String, String)>,
+    applied: bool,
+}
+
+impl ThemeStep {
+    pub(super) fn new(ws: &WorkspaceState, preview: &ShadcnThemePreview) -> Self {
+        let owner = (ws.target_repo_path.clone(), ws.design_systems.active_id.clone());
+        let pending = ws.pending_theme_references.get(&owner);
+        let changes = preview.profile_changes.clone();
+        let choice = changes.iter().find(|change| change.token == plan::STYLE_CHOICE);
+        let style = pending
+            .and_then(|p| p.style.as_ref())
+            .filter(|_| choice.is_some() || preview.code_review.is_some())
+            .or_else(|| choice?.before.as_ref())
+            .map(|before| (before.clone(), preview.style.clone()));
+        let earlier = pending.map(|p| p.changes.clone()).unwrap_or_default();
+        Self { owner, changes, earlier, style, applied: true }
+    }
+
+    /// The colors of the preset are nobody's choice, so they keep following the document.
+    fn from_preset(&self, token: &str) -> bool {
+        SHADCN_SEMANTIC_DEFAULTS.iter().filter(|(key, ..)| *key == token).any(|(_, light, dark)| {
+            self.changes.iter().filter(|change| change.token == token).all(|change| {
+                let preset = if change.mode == "Light" { light } else { dark };
+                change.before.as_ref().is_some_and(|v| v.eq_ignore_ascii_case(preset))
+            })
+        })
+    }
+
+    /// Follow the undo or the redo of the document. A value that changed after the theme stays.
+    fn turn(&mut self, pending: &mut PendingProfile, tokens: &mut Vec<DesignToken>, coded: Option<String>) {
+        self.applied = !self.applied;
+        let redo = self.applied;
+        let mut changes: Vec<_> = self
+            .changes
+            .iter()
+            .map(|c| if redo { (c, c.before.as_ref(), Some(&c.after)) } else { (c, Some(&c.after), c.before.as_ref()) })
+            .filter(|(change, from, _)| reference_value(tokens, change) == *from)
+            .collect();
+        // A reference can only leave after its modes.
+        changes.sort_by_key(|(change, ..)| change.mode == "Atual");
+        for (change, from, to) in changes {
+            set_reference(tokens, change, to);
+            let earlier = self.earlier.iter().find(|e| e.token == change.token && e.mode == change.mode);
+            let mut edit = match earlier {
+                _ if redo => change.clone(),
+                Some(earlier) => earlier.clone(),
+                None if self.from_preset(&change.token) => change.clone(),
+                // Without a variable, what the document has now does not replace the choice.
+                None => studio::ThemeChange {
+                    mode: change.mode.clone(),
+                    token: change.token.clone(),
+                    ..Default::default()
+                },
+            };
+            // Nothing pending means that the file already received the value that is leaving.
+            edit.before = from.cloned();
+            combine_references(&mut pending.changes, &[edit]);
+        }
+        if let Some((before, after)) = &self.style {
+            let (from, to) = if redo { (before, after) } else { (after, before) };
+            if pending.style.as_ref().or(coded.as_ref()) == Some(from) {
+                pending.style = Some(to.clone());
+            }
+        }
+    }
 }
 
 pub(super) fn pending_style(ws: &WorkspaceState) -> Option<&str> {
@@ -179,6 +275,22 @@ fn follow_variables(
 }
 
 pub(crate) fn reconcile_theme_history(ws: &mut WorkspaceState, doc_id: &str) {
+    let coded = ws.detected_shadcn.as_ref().and_then(|d| canonical_style(d.style.as_deref()).ok());
+    if let Some(state) = ws.history.by_doc.get_mut(doc_id) {
+        for (entries, applied) in [(&mut state.redo_stack, false), (&mut state.undo_stack, true)] {
+            for step in entries.iter_mut().filter_map(|entry| entry.theme_step.as_mut()) {
+                if step.applied == applied || step.owner.0 != ws.target_repo_path {
+                    continue;
+                }
+                let profiles = &mut ws.design_systems.profiles;
+                let Some(profile) = profiles.iter_mut().find(|p| p.id == step.owner.1) else {
+                    continue;
+                };
+                let pending = ws.pending_theme_references.entry(step.owner.clone()).or_default();
+                step.turn(pending, &mut profile.reference_tokens, coded.clone());
+            }
+        }
+    }
     let key = (ws.target_repo_path.clone(), ws.design_systems.active_id.clone());
     let Some(pending) = ws.pending_theme_references.get(&key) else {
         return;
@@ -514,7 +626,45 @@ fn describe_reference(change: &studio::ThemeChange) -> String {
         Some(_) => "Atual",
         None => "Novo",
     };
-    format!("{mode} · {} · {before} → {}", change.token, change.after)
+    let after = if change.after.is_empty() { "Removido" } else { &change.after };
+    format!("{mode} · {} · {before} → {after}", change.token)
+}
+
+/// Undo takes away what only the theme created, and the file may already have it.
+fn remove_reference(
+    references: &mut Vec<Value>,
+    store: &DesignSystemStore,
+    change: &studio::ThemeChange,
+    edits: &[studio::ThemeChange],
+) -> AppResult<bool> {
+    let Some(index) = references.iter().position(|v| v["cssVar"] == change.token) else {
+        return Ok(false);
+    };
+    let whole = change.mode == "Atual";
+    // The theme wrote the whole entry. A field that Figmify does not know came from someone else.
+    let entry = &references[index];
+    let known = serde_json::from_value::<DesignToken>(entry.clone()).is_ok_and(|token| json!(token) == *entry);
+    let modes = entry["modeValues"].as_object().into_iter().flatten();
+    let mut fields: Vec<_> = modes
+        .filter(|(mode, _)| whole || **mode == change.mode)
+        .map(|(mode, value)| (mode.as_str(), value))
+        .collect();
+    if whole {
+        fields.push(("Atual", &entry["value"]));
+    }
+    let undone = |(mode, value): &(&str, &Value)| {
+        let mut same = edits.iter().filter(|e| e.token == change.token && e.mode == *mode);
+        same.any(|e| value.as_str() == e.before.as_deref() && reference_value(&store.active().reference_tokens, e).is_none())
+    };
+    if (whole && !known) || !fields.iter().all(undone) {
+        return Err(conflicting_profile());
+    }
+    if whole {
+        references.remove(index);
+        return Ok(true);
+    }
+    let modes = references[index]["modeValues"].as_object_mut();
+    Ok(modes.is_some_and(|modes| modes.remove(&change.mode).is_some()))
 }
 
 // Work on the current JSON, including nested data unknown to this version of Figmify.
@@ -529,6 +679,12 @@ fn merge_references(
         .as_array_mut()
         .ok_or_else(conflicting_profile)?;
     for change in edits {
+        if reference_value(&store.active().reference_tokens, change).is_none() {
+            if remove_reference(references, store, change, edits)? {
+                changes.push(describe_reference(change));
+            }
+            continue;
+        }
         let token = store
             .active()
             .reference_tokens
@@ -576,24 +732,12 @@ fn profiles(
         .map(|pending| pending.changes.clone())
         .unwrap_or_default();
     edits.retain_mut(|edit| {
-        let Some(token) = store
-            .active()
-            .reference_tokens
-            .iter()
-            .find(|t| t.css_var == edit.token)
-        else {
-            return false;
-        };
-        if edit.mode == "Atual" {
-            edit.after.clone_from(&token.value);
-        } else if let Some(value) = token.mode_values.get(&edit.mode) {
-            edit.after.clone_from(value);
-        } else {
-            return false;
-        }
-        true
+        let value = reference_value(&store.active().reference_tokens, edit);
+        edit.after = value.cloned().unwrap_or_default();
+        value.is_some() || edit.before.is_some()
     });
     combine_references(&mut edits, changes);
+    edits.retain(|edit| edit.before.as_ref() != Some(&edit.after));
     let Some(raw) = sync.originals[PROFILES_FILE].clone() else {
         let mut changes = vec!["Criar o arquivo de perfis com as referências do tema".into()];
         changes.extend(edits.iter().map(describe_reference));

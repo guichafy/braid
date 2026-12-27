@@ -916,6 +916,12 @@ pub(super) fn prepare_theme_as(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    // The first document has the variables of the theme. Undoing there also undoes the profile.
+    let step = sync::ThemeStep::new(ws, preview);
+    let origin = plan.transactions.first().and_then(|t| plan.history.by_doc.get_mut(&t.doc_id));
+    if let Some(entry) = origin.and_then(|state| state.undo_stack.last_mut()) {
+        entry.theme_step = Some(step);
+    }
     Ok(plan)
 }
 
