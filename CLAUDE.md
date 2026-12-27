@@ -12,4 +12,4 @@ As instruções acima valem integralmente para sessões do **Claude Code** neste
 
 Siga o [fluxo trunk-based](AGENTS.md#fluxo-trunk-based). Crie uma branch de curta duração a partir de `origin/main` atualizado e abra um PR para a `main` protegida. Faça commit e push somente quando solicitado. Se a `main` avançar, atualize a branch da tarefa com rebase.
 
-Com autorização para integrar, use exclusivamente **Rebase and merge**. Se a CI estiver em andamento, ative o **auto-merge** no PR. A integração exige branch atualizada, conversas resolvidas e sucesso em `checks`, `template` e `semgrep`. Confirme o estado `Merged` antes de informar a conclusão. O GitHub exclui a branch remota de origem automaticamente.
+Com autorização para integrar, use exclusivamente **Rebase and merge**. Se a CI estiver em andamento, ative o **auto-merge** no PR. A integração exige branch atualizada, conversas resolvidas e sucesso em [todos os checks obrigatórios](AGENTS.md#fluxo-trunk-based) no commit mais recente do PR. Confirme o estado `Merged` antes de informar a conclusão. O GitHub exclui a branch remota de origem automaticamente.
