@@ -198,24 +198,74 @@
     return version ? found : null;
   }
 
+  const sameFiber = (one, other) => one === other || (!!other && one?.alternate === other);
+
+  // The elements in a value that a component received. With `inner`, also the ones inside them.
+  function elementsIn(value, inner) {
+    const found = new Set();
+    let left = 10000;
+    const visit = (item, depth) => {
+      if (!item || typeof item !== "object" || depth > 20 || left-- <= 0) return;
+      try {
+        if (Array.isArray(item)) {
+          for (const child of item) {
+            if (left <= 0) return;
+            visit(child, depth + 1);
+          }
+        } else if (typeof item.$$typeof === "symbol" && item.props) {
+          found.add(item);
+          if (inner || item.type === Symbol.for("react.fragment")) visit(item.props.children, depth + 1);
+        }
+      } catch {
+        // A prop may be an object that refuses to be read, as the window of another origin.
+      }
+    };
+    visit(value, 0);
+    return [...found];
+  }
+
   // The element that `fiber` shows, among the children that its parent received.
   function elementOf(fiber, parent) {
-    let left = 10000;
-    const find = (item, depth) => {
-      if (!item || typeof item !== "object" || depth > 20 || left-- <= 0) return null;
-      if (Array.isArray(item)) {
-        for (const child of item) {
-          const found = find(child, depth + 1);
-          if (found) return found;
-        }
-        return null;
-      }
-      if (item.props === fiber.memoizedProps) return item;
-      return item.type === Symbol.for("react.fragment") ? find(item.props.children, depth + 1) : null;
-    };
     // The root keeps its element apart. A fragment and a portal are their own children.
-    const held = parent?.memoizedProps ?? parent?.memoizedState?.element;
-    return find(held, 0) || find(held?.children, 0);
+    const held = parent.memoizedProps ?? parent.memoizedState?.element;
+    return elementsIn([held, held?.children]).find((item) => item.props === fiber.memoizedProps);
+  }
+
+  // The elements that `component` received and may have cloned into the one that `fiber` shows, as
+  // `asChild` and `render` do. cloneElement keeps the type and copies the props first, in the same
+  // order. It is `sure` when something in the props can only have come from that element.
+  function clonedInto(fiber, component) {
+    const held = component.memoizedProps ?? {};
+    const shown = fiber.memoizedProps ?? {};
+    const order = Object.keys(shown);
+    const inside = elementsIn(held.children, true);
+    const found = [];
+    for (const item of new Set([...inside, ...elementsIn(Object.values(held), true)])) {
+      const names = Object.keys(item.props);
+      if (item.type !== fiber.type && item.type !== fiber.elementType) continue;
+      if (names.some((name, index) => name !== order[index])) continue;
+      const { children } = item.props;
+      // Without children of its own, an element in another prop may get the ones of the component.
+      const kept = children === undefined
+        ? shown.children === (inside.includes(item) ? undefined : held.children)
+        : shown.children === children || (Array.isArray(shown.children) && shown.children.includes(children));
+      if (!kept && (children !== undefined || inside.includes(item))) continue;
+      // These are joined with the ones of the component, and prove nothing.
+      const values = names.filter((name) => !/^(children|ref|style|aria-describedby|on[A-Z].*)$/.test(name));
+      const same = values.filter((name) => name === "className"
+        ? String(shown.className ?? "").includes(item.props.className ?? "")
+        : Object.is(shown[name], item.props[name]));
+      const proof = !!children || same.some((name) => item.props[name]);
+      if (!proof && same.length < values.length) continue;
+      found.push({ item, sure: kept && proof && same.length === values.length });
+    }
+    return found;
+  }
+
+  // Whether these props have a function that may return an element.
+  function mayRender(props, type) {
+    return Object.entries(props ?? {}).some(([name, value]) =>
+      typeof value === "function" && value !== type && !/^(ref|className|style|on[A-Z].*)$/.test(name));
   }
 
   // The modules of the app in a stack, from where the element was created to the component.
@@ -233,11 +283,60 @@
     return frames;
   }
 
-  // Whether the component that shows the element now is the one that created the first.
-  function sameOwner(fiber, frames) {
-    const type = fiber._debugOwner?.type;
-    const last = frames.at(-1);
-    return last.url === frames[0].url && last.name.replace(/\.render$/, "") === (type?.render || type)?.name;
+  const moduleOf = (frame) => frame && new URL(frame.url).pathname;
+  const functionName = (type) => (type?.render ?? type)?.name;
+
+  // The module of the component that owns what the fiber at `index` shows, if it also created the
+  // first one. The stack only has a name, and another component may have the same. The first one
+  // came from a component above, and those are still there, as React would not keep the fiber.
+  function ownerModule(steps, index, known) {
+    const above = steps.slice(index + 1);
+    const owner = above.find((step) => sameFiber(step, steps[index]._debugOwner));
+    const frame = appFrames(steps[index]._debugStack?.stack ?? "").at(-1);
+    const name = frame?.name.replace(/\.render$/, "");
+    if (!owner || functionName(owner.type) !== name) return null;
+    const module = moduleOf(frame);
+    const clear = above.every(({ type }) =>
+      functionName(type) !== name || ((known.get(type) ?? module) === module) === (type === owner.type));
+    return clear ? { type: owner.type, module } : null;
+  }
+
+  // The module where the owner created the first element of the fiber at `index`, and still creates
+  // the current one. From the root, each component tells its module to the ones below.
+  function sameOwnerModule(steps, index) {
+    const known = new Map();
+    for (let step = steps.length - 1; step > index; step--) {
+      const found = ownerModule(steps, step, known);
+      if (found) known.set(found.type, found.module);
+    }
+    return ownerModule(steps, index, known)?.module;
+  }
+
+  // Where the element that the fiber at `index` shows was created: its stack, only a file, or
+  // nothing. React gives the fiber to the next element of the same type, but keeps the stack of
+  // the first.
+  function originOf(steps, index) {
+    const fiber = steps[index];
+    const component = steps[index + 1];
+    const element = onPage && component && elementOf(fiber, component);
+    if (element) return { stack: element._debugStack };
+    if (!fiber.alternate) return { stack: fiber._debugStack };
+    if (!onPage || !component) return {};
+    // The component returned the element, and nothing in the page has it.
+    const returned = sameFiber(fiber._debugOwner, component);
+    const first = appFrames(fiber._debugStack.stack)[0];
+    const cloned = clonedInto(fiber, component);
+    const owner = first && sameOwnerModule(steps, index);
+    // Once the component created one of its own, the current one may be so too.
+    if (cloned.length === 1 && cloned[0].sure && !(owner && returned)) return { stack: cloned[0].item._debugStack };
+    const modules = cloned.map(({ item }) => moduleOf(appFrames(item._debugStack?.stack ?? "")[0]));
+    if (first) {
+      const module = moduleOf(first);
+      const agree = modules.every((other) => other === module) && (!owner || owner === module);
+      return agree && (owner || cloned.length) ? { url: first.url } : {};
+    }
+    const own = returned && !modules.some(Boolean);
+    return own ? { stack: fiber._debugStack, doubt: mayRender(component.memoizedProps, fiber.type) } : {};
   }
 
   const componentStack = [];
@@ -259,29 +358,27 @@
   }
 
   const onPage = fibersOnPage(path);
+  const steps = onPage || path;
   let searching = true;
-  for (const [index, fiber] of (onPage || path).slice(0, 40).entries()) {
+  let doubt = false;
+  for (const [index, fiber] of steps.slice(0, 40).entries()) {
     if (searching) {
       sourceLocation = formatDebugSource(fiber._debugSource) || formatDebugSource(fiber._debugOwner?._debugSource);
       searching = !sourceLocation;
     }
     // React 19 development builds retain a creation stack instead of _debugSource.
     if (searching && typeof fiber._debugStack?.stack === "string") {
-      // React gives the fiber to the next element of the same type, but keeps the stack of the first.
-      const element = onPage && elementOf(fiber, onPage[index + 1]);
-      const error = element?._debugStack || fiber._debugStack;
-      const frames = appFrames(error.stack);
-      if (frames.length) {
-        searching = false;
-        if (element || !fiber.alternate) {
-          served = frames[0];
-          creation = error;
-        } else if (sameOwner(fiber, frames)) {
-          served = { url: frames[0].url, position: null };
-        }
-      } else if (error.stack.includes("UnknownOwner")) {
-        // React stops recording above ten thousand elements in a second.
-        searching = false;
+      const origin = originOf(steps, index);
+      const stack = origin.stack?.stack ?? "";
+      const frame = appFrames(stack)[0];
+      // An element of a library has the origin of the component of the app above it. React stops
+      // recording above ten thousand elements in a second.
+      searching = !!stack && !frame && !stack.includes("UnknownOwner");
+      doubt ||= !!origin.doubt;
+      // The library may show what a function of the app returned.
+      if (!searching && !(doubt && mayRender(fiber.memoizedProps))) {
+        served = frame ?? (origin.url ? { url: origin.url, position: null } : null);
+        creation = frame ? origin.stack : null;
       }
     }
     const name = extractComponentName(fiber.type);

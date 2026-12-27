@@ -1137,6 +1137,16 @@ impl ReactPage {
     }
 }
 
+/// Compares the places of all elements at once, so that a failure shows every wrong one.
+#[cfg(feature = "integration-inputs")]
+async fn places(page: &mut ReactPage, expected: Vec<(&str, Option<String>)>) {
+    let mut found = Vec::new();
+    for (id, _) in &expected {
+        found.push((*id, page.location(id).await));
+    }
+    assert_eq!(found, expected);
+}
+
 /// Where a file has an element, which is alone in its line.
 #[cfg(feature = "integration-inputs")]
 fn line_of(file: &str, text: &str, id: &str) -> Option<String> {
@@ -1298,13 +1308,6 @@ export default function Home() {
         ("src/(app)/Card.tsx", card),
     ]).await;
     let place = |id: &str| line_of(HOME, home, id);
-    async fn places(page: &mut ReactPage, expected: Vec<(&str, Option<String>)>) {
-        let mut found = Vec::new();
-        for (id, _) in &expected {
-            found.push((*id, page.location(id).await));
-        }
-        assert_eq!(found, expected);
-    }
 
     page.wait_for("document.getElementById('card')").await;
     let mut expected: Vec<_> = ["loading", "child-before", "first", "second", "boxed-before", "passed-before", "given", "library-before"]
@@ -1338,6 +1341,321 @@ export default function Home() {
     page.value("document.querySelector('main').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))").await;
     page.wait_for("document.getElementById('late')").await;
     places(&mut page, vec![("late", None)]).await;
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
+async fn chrome_keeps_the_place_of_an_element_that_a_component_cloned() {
+    const HOME: &str = "src/Home.tsx";
+    // `Slot` clones as the one of Radix does: the props of the child win, the classes and the
+    // handlers of both are joined, and there is always a `ref`, even when it is `null`.
+    let library = r#"import { cloneElement, createElement, forwardRef, memo } from "react";
+export const Slot = forwardRef(({ children, ...props }, forwarded) => {
+  const merged = { ...props, ...children.props };
+  for (const name of Object.keys(props)) {
+    const own = children.props[name];
+    if (/^on[A-Z]/.test(name) && own) merged[name] = (...args) => { own(...args); props[name](...args); };
+    if (name === "className") merged[name] = [props[name], own].filter(Boolean).join(" ");
+  }
+  merged.ref = forwarded || children.props.ref || null;
+  return cloneElement(children, merged);
+});
+export const Trigger = forwardRef(({ asChild, ...props }, ref) =>
+  createElement(asChild ? Slot : "button", { type: "button", onFocus() {}, ...props, ref }));
+export const Link = memo(({ to, ...props }) => createElement("a", { href: to, ...props }));
+// As in Base UI, where the element comes in `render` and the text in `children`.
+export const Rendered = ({ render, ...props }) =>
+  cloneElement(render, { ...props, ...render.props, className: `base ${render.props.className ?? ""}`, ref: null });
+export const Choice = ({ ready, first, second, ...props }) => cloneElement(ready ? second : first, { ...props, ref: null });
+export const Slottable = ({ children }) => children;
+export const Marked = ({ children: [mark, { props: { children } }] }) =>
+  cloneElement(children, { ref: null }, mark, children.props.children);
+export const Titled = ({ children }) => cloneElement(children, { title: "Dica" });
+export const Renamed = ({ id, children }) => cloneElement(children, { id, ref: null });
+export const Unwrapped = ({ children, ...props }) => createElement("p", props, children.props.children);
+export const Text = (props) => createElement("p", props);
+export const As = ({ as, ...props }) => createElement(as, props);
+export const Ignoring = ({ own, children, ...props }) =>
+  own ? createElement("p", props, "Da biblioteca") : cloneElement(children, { ref: null });
+const Presence = ({ children }) => children({ present: true });
+export const Panel = (props) => createElement(Presence, null, () => createElement("section", props));
+"#;
+    let home = r#"import { useState } from "react";
+import {
+  As, Choice, Ignoring, Link, Marked, Panel, Renamed, Rendered, Slottable, Text, Titled, Trigger, Unwrapped,
+} from "some-library";
+import { Field } from "./Field";
+import { Group } from "./Group";
+import { AppLink, Button, Noted, Own, Twin } from "./ui";
+
+// It refuses to be read, as the window of another origin.
+const closed = Proxy.revocable({}, {});
+closed.revoke();
+
+export default function Home() {
+  const [ready, setReady] = useState(false);
+  return (
+    <main onClick={() => setReady((now) => !now)}>
+      <Trigger asChild className="trigger">
+        <button id="same" className="mine" onFocus={() => {}}>Abrir</button>
+      </Trigger>
+      <Trigger asChild>
+        {ready ? (
+          <button id="other-after">Depois</button>
+        ) : (
+          <button id="other-before">Antes</button>
+        )}
+      </Trigger>
+      <Trigger asChild>
+        <Button asChild>
+          <Link id="nested" to="/nested">Aninhado</Link>
+        </Button>
+      </Trigger>
+      <Trigger asChild>
+        <Button asChild>
+          {ready ? (
+            <a id="nested-after" href="/after">Depois</a>
+          ) : (
+            <a id="nested-before" href="/before">Antes</a>
+          )}
+        </Button>
+      </Trigger>
+      <Trigger asChild>
+        <AppLink id="link-of-the-app" />
+      </Trigger>
+      <Rendered
+        render={
+          ready ? (
+            <a id="rendered-after" className="link" />
+          ) : (
+            <a id="rendered-before" className="link" />
+          )
+        }
+      >
+        Com render
+      </Rendered>
+      <Rendered id="bare" render={<a />}>Sem nada para comparar</Rendered>
+      <Choice
+        id="choice"
+        ready={ready}
+        first={<a className="option" />}
+        second={<a className="option" />}
+      >
+        Uma de duas iguais
+      </Choice>
+      <Marked>
+        {"• "}
+        <Slottable>
+          <a id="slottable" href="/slottable">Com marca</a>
+        </Slottable>
+      </Marked>
+      <Titled closed={closed.proxy}>
+        <p id="without-ref">Sem ref</p>
+      </Titled>
+      <Own ready={ready} id="own">
+        <p id="child-of-own">Do pai</p>
+      </Own>
+      <Ignoring own={ready} id="ignoring">
+        <p id="child-of-ignoring">Do pai</p>
+      </Ignoring>
+      <Renamed id="renamed">
+        <p id="original">Com outro id</p>
+      </Renamed>
+      <Unwrapped id="unwrapped">
+        <p>Só o texto</p>
+      </Unwrapped>
+      <As id="as" as={Text}>Texto</As>
+      <Twin id="twin">
+        <p className="twin" />
+      </Twin>
+      <Twin id="no-twin">
+        <p className="hidden" />
+      </Twin>
+      <Noted />
+      <Panel id="panel">Painel</Panel>
+      <Group>
+        Grupo
+        <Field />
+      </Group>
+    </main>
+  );
+}
+"#;
+    let ui = r#"import { cloneElement } from "react";
+import { Slot } from "some-library";
+import { note } from "./Field";
+
+export function Button({ asChild, ...props }) {
+  const Component = asChild ? Slot : "button";
+  return <Component data-slot="button" className="button" {...props} />;
+}
+
+export function AppLink(props) {
+  return (
+    <a id="link-of-the-app" {...props}>Do app</a>
+  );
+}
+
+export function Own({ ready, id, children }) {
+  return ready ? <p id={id}>Próprio</p> : cloneElement(children, { ref: null });
+}
+
+export function Twin({ id }) {
+  return (
+    <p className="twin" id={id} style={{ height: 20 }} />
+  );
+}
+
+export function Noted() {
+  return note();
+}
+"#;
+    // Fast Refresh gives the same name to the only function of each file.
+    let group = "import { forwardRef } from \"react\";\n\nexport const Group = forwardRef((props, ref) => <section id=\"group\" ref={ref} {...props} />);\n";
+    let field = "import { forwardRef } from \"react\";\n\nexport const Field = forwardRef((props, ref) => <p id=\"field\" ref={ref} {...props}>Campo</p>);\nexport const note = () => <p id=\"noted\">Nota</p>;\n";
+    let mut page = ReactPage::open("", &[
+        ("node_modules/some-library/package.json", r#"{"name":"some-library","version":"1.0.0","type":"module","main":"index.js"}"#),
+        ("node_modules/some-library/index.js", library),
+        ("src/main.tsx", "import { createRoot } from 'react-dom/client';\nimport Home from './Home';\ncreateRoot(document.getElementById('root')!).render(<Home />);"),
+        ("src/ui.tsx", ui),
+        ("src/Group.tsx", group),
+        ("src/Field.tsx", field),
+        (HOME, home),
+    ]).await;
+    let place = |id: &str| line_of(HOME, home, id);
+    let file = |name: &str| Some(format!("src/{name}.tsx"));
+
+    page.wait_for("document.getElementById('field')").await;
+    let before = [
+        "same", "other-before", "nested", "nested-before", "rendered-before", "without-ref",
+        "slottable", "child-of-own", "child-of-ignoring", "unwrapped", "as", "panel",
+    ];
+    let mut expected: Vec<_> = before.map(|id| (id, place(id))).into();
+    expected.push(("link-of-the-app", line_of("src/ui.tsx", ui, "link-of-the-app")));
+    places(&mut page, expected).await;
+
+    page.value("window.nodes = document.querySelectorAll('main [id]'); nodes[0].click()").await;
+    page.wait_for("document.getElementById('other-after')").await;
+    // React kept every node, or this would say nothing about the elements that take a place.
+    assert_eq!(page.value("nodes.length === 21 && [...nodes].every((node) => node.isConnected)").await, true);
+    let mut expected: Vec<_> = ["same", "other-after", "nested", "nested-after", "rendered-after", "without-ref", "slottable", "unwrapped", "as", "panel"]
+        .map(|id| (id, place(id))).into();
+    expected.extend([
+        ("link-of-the-app", file("ui")),
+        // Without props, with the same ones as another, or with one replaced, only the file is known.
+        ("bare", file("Home")),
+        ("choice", file("Home")),
+        ("renamed", file("Home")),
+        // Each one has the child of `Home` in its props, but shows another of the same type.
+        ("own", None),
+        ("ignoring", None),
+        ("twin", None),
+        ("no-twin", file("ui")),
+        // The component is in one file, and the function that it calls in another.
+        ("noted", None),
+        ("group", file("Group")),
+        ("field", file("Field")),
+    ]);
+    places(&mut page, expected).await;
+
+    page.value("nodes[0].click()").await;
+    page.wait_for("document.getElementById('other-before')").await;
+    let mut expected: Vec<_> = before.map(|id| (id, place(id))).into();
+    expected.push(("link-of-the-app", file("ui")));
+    places(&mut page, expected).await;
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
+async fn chrome_does_not_take_the_place_of_a_component_for_the_one_of_what_it_shows() {
+    const HOME: &str = "src/Home.tsx";
+    // Each one shows an element of its own first, so React keeps a stack without files of the app.
+    let library = r#"import { cloneElement, createContext, createElement, useContext } from "react";
+const own = (id) => createElement("p", { id }, "Da biblioteca");
+export const ByFunction = ({ ready, id, render }) => (ready ? render() : own(id));
+export const ByElement = ({ ready, id, shown }) => (ready ? shown : own(id));
+export const ByClone = ({ ready, id, shown }) => (ready ? cloneElement(shown, { ref: null }) : own(id));
+export const ByRenamed = ({ ready, id, shown }) => (ready ? cloneElement(shown, { id: "from-renamed", ref: null }) : own(id));
+export const Shown = createContext(null);
+export const ByContext = ({ ready, id }) => {
+  const shown = useContext(Shown);
+  return ready ? shown : own(id);
+};
+"#;
+    let home = r#"import { useState } from "react";
+import { ByClone, ByContext, ByElement, ByFunction, ByRenamed, Shown } from "some-library";
+import { Item } from "./a/Item";
+
+export default function Home() {
+  const [ready, setReady] = useState(false);
+  return (
+    <main onClick={() => setReady((now) => !now)}>
+      <ByFunction id="function-own" ready={ready} render={() => (
+        <p id="from-function">Do app</p>
+      )} />
+      <ByElement id="element-own" ready={ready} shown={
+        <p id="from-element">Do app</p>
+      } />
+      <ByClone id="clone-own" ready={ready} shown={
+        <p id="from-clone">Do app</p>
+      } />
+      <ByRenamed id="renamed-own" ready={ready} shown={<p id="original">Do app</p>} />
+      <Shown.Provider value={<p id="from-context">Do app</p>}>
+        <ByContext id="context-own" ready={ready} />
+      </Shown.Provider>
+      <Item ready={ready} />
+    </main>
+  );
+}
+"#;
+    let first = r#"import { Item as Other } from "../b/Item";
+
+export function Item({ ready }) {
+  return (
+    <Other ready={ready}>
+      <p id="item-a">Primeiro</p>
+    </Other>
+  );
+}
+"#;
+    let second = "export function Item({ ready, children }) {\n  return ready ? <p id=\"item-b\">Segundo</p> : children;\n}\n";
+    let mut page = ReactPage::open("", &[
+        ("node_modules/some-library/package.json", r#"{"name":"some-library","version":"1.0.0","type":"module","main":"index.js"}"#),
+        ("node_modules/some-library/index.js", library),
+        ("src/main.tsx", "import { createRoot } from 'react-dom/client';\nimport Home from './Home';\ncreateRoot(document.getElementById('root')!).render(<Home />);"),
+        ("src/a/Item.tsx", first),
+        ("src/b/Item.tsx", second),
+        (HOME, home),
+    ]).await;
+    let place = |id: &str| line_of(HOME, home, id);
+
+    page.wait_for("document.getElementById('item-a')").await;
+    let mut expected: Vec<_> = ["function-own", "element-own", "clone-own", "renamed-own", "context-own"]
+        .map(|id| (id, place(id))).into();
+    expected.push(("item-a", line_of("src/a/Item.tsx", first, "item-a")));
+    places(&mut page, expected.clone()).await;
+
+    page.value("window.nodes = document.querySelectorAll('p'); nodes[0].click()").await;
+    page.wait_for("document.getElementById('item-b')").await;
+    assert_eq!(page.value("nodes.length === 6 && [...nodes].every((node) => node.isConnected)").await, true);
+    places(&mut page, vec![
+        // Nothing in the page tells what the function returned.
+        ("from-function", None),
+        ("from-element", place("from-element")),
+        ("from-clone", place("from-clone")),
+        // The page has these, but not the proof that they are what the component shows.
+        ("from-renamed", None),
+        ("from-context", None),
+        // The first one came from the other `Item`.
+        ("item-b", None),
+    ]).await;
+
+    page.value("nodes[0].click()").await;
+    page.wait_for("document.getElementById('item-a')").await;
+    expected[0].1 = None;
+    places(&mut page, expected).await;
 }
 
 #[cfg(feature = "integration-inputs")]
