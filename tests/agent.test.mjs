@@ -752,3 +752,21 @@ test("a screen of the app is a hash address of its server", () => {
   assert.equal(screenName("http://localhost:5173/admin", routes, app), "/admin");
   assert.equal(screenName("http://localhost:3000/", routes, app), null);
 });
+
+test("the screen at `/` is the home page of the app", () => {
+  const app = "http://localhost:5173/loja/";
+  const home = { path: "/", name: "Catálogo", file: "src/pages/Catalogo.tsx" };
+  const routes = [{ path: "/agenda", name: "Agenda", file: null }, home, { path: "/", name: "Outra", file: null }];
+  // The last one is an anchor of the page.
+  for (const end of ["", "#", "#/", "#precos"]) {
+    assert.equal(currentRoute(app + end, routes, app), home, end);
+    assert.equal(screenName(app + end, routes, app), "Catálogo", end);
+  }
+  assert.equal(currentRoute(`${app}#/agenda`, routes, app), routes[0]);
+  for (const [page, name] of [
+    [`${app}#/pedidos/7`, "/pedidos/7"], ["http://localhost:5173/admin", "/admin"], ["http://localhost:3000/", null],
+  ]) {
+    assert.equal(currentRoute(page, routes, app), null, page);
+    assert.equal(screenName(page, routes, app), name, page);
+  }
+});
