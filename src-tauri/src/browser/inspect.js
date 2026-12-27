@@ -221,14 +221,14 @@
       }
     };
     visit(value, 0);
-    return [...found];
+    return found;
   }
 
   // The element that `fiber` shows, among the children that its parent received.
   function elementOf(fiber, parent) {
     // The root keeps its element apart. A fragment and a portal are their own children.
     const held = parent.memoizedProps ?? parent.memoizedState?.element;
-    return elementsIn([held, held?.children]).find((item) => item.props === fiber.memoizedProps);
+    return [...elementsIn([held, held?.children])].find((item) => item.props === fiber.memoizedProps);
   }
 
   // The elements that `component` received and may have cloned into the one that `fiber` shows, as
@@ -237,25 +237,29 @@
   function clonedInto(fiber, component) {
     const held = component.memoizedProps ?? {};
     const shown = fiber.memoizedProps ?? {};
+    const classesOf = ({ className }) => String(className ?? "").split(/\s+/).filter(Boolean);
     const order = Object.keys(shown);
-    const inside = elementsIn(held.children, true);
+    const inside = elementsIn(shown.children, true);
+    const passed = elementsIn(held.children, true);
     const found = [];
-    for (const item of new Set([...inside, ...elementsIn(Object.values(held), true)])) {
+    for (const item of new Set([...passed, ...elementsIn(Object.values(held), true)])) {
       const names = Object.keys(item.props);
-      if (item.type !== fiber.type && item.type !== fiber.elementType) continue;
+      // What the element has inside is not the element.
+      if (inside.has(item) || (item.type !== fiber.type && item.type !== fiber.elementType)) continue;
       if (names.some((name, index) => name !== order[index])) continue;
       const { children } = item.props;
       // Without children of its own, an element in another prop may get the ones of the component.
       const kept = children === undefined
-        ? shown.children === (inside.includes(item) ? undefined : held.children)
+        ? shown.children === (passed.has(item) ? undefined : held.children)
         : shown.children === children || (Array.isArray(shown.children) && shown.children.includes(children));
-      if (!kept && (children !== undefined || inside.includes(item))) continue;
-      // These are joined with the ones of the component, and prove nothing.
+      if (!kept && (children !== undefined || passed.has(item))) continue;
+      // These are joined with the ones of the component, and prove nothing. A class proves nothing
+      // either, as many elements share it, but the clone has all of them.
       const values = names.filter((name) => !/^(children|ref|style|aria-describedby|on[A-Z].*)$/.test(name));
       const same = values.filter((name) => name === "className"
-        ? String(shown.className ?? "").includes(item.props.className ?? "")
+        ? classesOf(item.props).every((one) => classesOf(shown).includes(one))
         : Object.is(shown[name], item.props[name]));
-      const proof = !!children || same.some((name) => item.props[name]);
+      const proof = !!children || same.some((name) => name !== "className" && item.props[name]);
       if (!proof && same.length < values.length) continue;
       found.push({ item, sure: kept && proof && same.length === values.length });
     }
