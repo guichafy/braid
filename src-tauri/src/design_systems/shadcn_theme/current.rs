@@ -1012,6 +1012,8 @@ mod tests {
         .unwrap();
         ws.documents = vec![document_with_palette_alias()];
         let id = ws.documents[0].id.clone();
+        let aliased = ws.documents[0].variables.clone();
+        let kept = json!(ws.active_ds().reference_tokens);
         let read = |ws: &WorkspaceState| theme_context(ws, Some(&id), Some("1:10")).unwrap();
         let mut input = ShadcnThemeInput {
             doc_id: Some(id.clone()),
@@ -1056,8 +1058,22 @@ mod tests {
                 ctx.dark_tokens["--primary"],
                 if redo { "#ABCDEF" } else { "#0000FF" }
             );
-            check(&ws.design_systems, &ctx);
+            if redo {
+                check(&ws.design_systems, &ctx);
+            } else {
+                // The profile had its own color, and not the one of the document.
+                assert_eq!(json!(ws.active_ds().reference_tokens), kept);
+            }
         }
+        // While the theme is there the profile follows its variables, also through a palette that
+        // the frame inherits. Here an edit gives the alias back to the variable.
+        redo_in_workspace(&mut ws.documents, &mut ws.history, &id).unwrap();
+        reconcile_theme_history(&mut ws, &id);
+        ws.documents[0].variables = aliased;
+        reconcile_theme_history(&mut ws, &id);
+        let blue = read(&ws);
+        assert_eq!(blue.dark_tokens["--primary"], "#0000FF");
+        check(&ws.design_systems, &blue);
         input.edits.clear();
         input.css = None;
         input.sync_to_code = true;
