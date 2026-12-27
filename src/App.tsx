@@ -17,6 +17,7 @@ import { selectionSize } from "./agent/visualReview";
 import { exportNodeToSvg, renderNodeToDataUrl } from "./canvas/exporter";
 import { CodeConnectView, type CodeConnectViewMode } from "./design-system/CodeConnectView";
 import { DesignSystemsDialog, type ProfileSwitch } from "./design-system/DesignSystemsDialog";
+import { setAutoMcps } from "./agent/toolkit";
 import { AgentToolkit } from "./design-system/AgentToolkit";
 import { ShadcnRegistries } from "./design-system/ShadcnRegistries";
 import { catalogSections, ComponentCatalogView, projectSection } from "./design-system/ComponentCatalogView";
@@ -220,6 +221,7 @@ export default function App() {
     workspace?.targetRepoPath ?? null,
     notify,
     handleAcpConfigChange,
+    workspace?.acpConfig,
   );
   const agentBusy = canvas.busy || code.busy;
   const inTokens = activeTab === "canvas" && canvasPage === "tokens";
@@ -766,6 +768,7 @@ export default function App() {
     const saved = !created && path ? savedView(path) : null;
     // These are read again after the person chooses for this project, so the old ones have to go.
     if (created && path) {
+      setAutoMcps(path, true);
       forgetScript(path);
       forgetSharing(path);
     }
@@ -1871,7 +1874,7 @@ export default function App() {
                 toolkit={activeDesignSystem && (
                   <AgentToolkit
                     profile={activeDesignSystem.name}
-                    hasRepo={!!workspace.targetRepoPath}
+                    repo={workspace.targetRepoPath}
                     config={workspace.acpConfig}
                     agent={code}
                     busy={agentBusy}

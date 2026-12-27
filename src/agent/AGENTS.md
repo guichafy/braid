@@ -14,6 +14,7 @@ Concentra a colaboração com o agente nas duas áreas (**Designer** e **Desenvo
 - [CodeHistory.tsx](CodeHistory.tsx) e [ViewportGrid.tsx](ViewportGrid.tsx) — confirmações para restaurar e alternar worktrees de Desenvolvedor e grade de prévias responsivas.
 - [PreviewModal.tsx](PreviewModal.tsx) e [visualReview.tsx](visualReview.tsx) — lightbox de referência DOM/SVG do Figma, capturas salvas e prévia HTML do simulador, além de `BrowserComparison` / `ComparisonDetails`.
 - [providers.ts](providers.ts) — registro puro espelhando `src-tauri/src/acp/providers.rs` (`PROVIDERS`, `resolveProvider`, `binaryMatchesProvider`, `presetConfig`, `agentDisplayName`, `canShareCodeBrowser`, `supportsLocalInventory`).
+- [toolkit.ts](toolkit.ts) — preferência de conexão automática por projeto e consolidação de skills e MCPs da sessão de Desenvolvedor.
 - [SessionPanel.tsx](SessionPanel.tsx) e [session.ts](session.ts) — inspeção de modelo, contexto, troca inline via `acp_set_config_option` (sem `mode`), skills e inventário local (**Devin CLI**, **Claude Code**, **Codex**).
 - [PermissionActions.tsx](PermissionActions.tsx) — cartões de permissão com expansão sob demanda de comandos longos e JS de `evaluate_script`.
 - [FastRefresh.tsx](FastRefresh.tsx) — banner e diálogo de aprovação do Fast Refresh (com reinício direto do servidor gerenciado).

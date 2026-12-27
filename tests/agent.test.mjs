@@ -1,4 +1,5 @@
 import test from "node:test";
+import { sessionResources } from "../src/agent/toolkit.ts";
 import assert from "node:assert/strict";
 import {
   buildInspectPrompt,
@@ -770,4 +771,25 @@ test("the screen at `/` is the home page of the app", () => {
     assert.equal(currentRoute(page, routes, app), null, page);
     assert.equal(screenName(page, routes, app), name, page);
   }
+});
+
+test("session resources merge origins and keep skills distinct from MCPs", () => {
+  const session = {
+    mcpAttached: true, mcpLive: true, devtoolsAttached: true, designMcps: ["shadcn"],
+    details: {
+      commands: [{ name: "$shadcn" }, { name: "help" }, { name: "/review", category: "skills" }],
+      plugins: [{ name: "ui", skills: ["review", "layout"] }],
+    },
+  };
+  const inventory = {
+    skills: [{ name: "Shadcn", provider: "agents" }],
+    servers: [{ name: "shadcn", enabled: true }, { name: "docs", enabled: false }],
+  };
+  const items = sessionResources(session, inventory);
+  assert.deepEqual(items.map(({ kind, name }) => kind + " " + name), [
+    "MCP chrome-devtools", "MCP docs", "MCP figmify", "MCP shadcn", "Skill layout", "Skill review", "Skill shadcn",
+  ]);
+  assert.deepEqual([...items[3].sources], ["Enviado pelo Figmify", "Habilitado no provedor"]);
+  assert.deepEqual([...items[5].sources], ["Anunciada pelo agente", "ui"]);
+  assert.deepEqual([...items[6].sources], ["Anunciada pelo agente", "agents"]);
 });

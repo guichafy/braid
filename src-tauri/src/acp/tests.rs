@@ -1405,26 +1405,31 @@ fn design_servers_require_an_explicit_pinned_local_code_request() {
     let mut cfg = provider_config(AgentProvider::Devin, "code");
     let offered: Vec<&ServerSpec> = SERVERS.iter().collect();
     let approve = |package: &str| vec![package.to_owned()];
-    assert!(design_servers(&[], Mode::Code, &cfg, &offered).unwrap().is_empty());
+    assert!(design_servers(&[], Mode::Code, &cfg, &offered, &[]).unwrap().is_empty());
     for server in &SERVERS {
         let package = approve(server.package);
         let name = server.package.rsplit_once('@').unwrap().0;
-        assert!(design_servers(&approve(&format!("{name}@latest")), Mode::Code, &cfg, &offered).is_err());
-        assert!(design_servers(&package, Mode::Design, &cfg, &offered).is_err());
-        assert!(design_servers(&package, Mode::Code, &cfg, &[]).is_err(), "outside the profile");
-        let started = design_servers(&package, Mode::Code, &cfg, &offered).unwrap();
+        assert!(design_servers(&approve(&format!("{name}@latest")), Mode::Code, &cfg, &offered, &[]).is_err());
+        assert!(design_servers(&package, Mode::Design, &cfg, &offered, &[]).is_err());
+        assert!(design_servers(&package, Mode::Code, &cfg, &[], &[]).is_err(), "outside the profile");
+        let started = design_servers(&package, Mode::Code, &cfg, &offered, &[]).unwrap();
         assert_eq!(started.len(), 1);
         assert_eq!(started[0]["name"], server.id);
         assert_eq!(started[0]["args"][1], server.package);
     }
+    let memory = approve("@modelcontextprotocol/server-memory@2.2.4");
+    let market = [("memory".into(), memory[0].clone())];
+    assert!(design_servers(&memory, Mode::Code, &cfg, &offered, &[]).is_err());
+    assert!(design_servers(&memory, Mode::Design, &cfg, &offered, &market).is_err());
+    assert_eq!(design_servers(&memory, Mode::Code, &cfg, &offered, &market).unwrap()[0]["name"], "memory");
     let package = approve(SERVERS[0].package);
     for flag in ["--cloud", "--sandbox"] {
         cfg.args = vec![flag.into()];
-        assert!(design_servers(&package, Mode::Code, &cfg, &offered).is_err());
+        assert!(design_servers(&package, Mode::Code, &cfg, &offered, &[]).is_err());
     }
     cfg.args.clear();
     cfg.use_mock_agent = true;
-    assert!(design_servers(&package, Mode::Code, &cfg, &offered).is_err());
+    assert!(design_servers(&package, Mode::Code, &cfg, &offered, &[]).is_err());
 }
 
 #[tokio::test]

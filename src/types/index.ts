@@ -1135,6 +1135,9 @@ export interface ShadcnProject {
 }
 
 export interface ToolkitSkill {
+  marketItem?: MarketplaceItem;
+  offline: boolean;
+  verified: boolean;
   id: string;
   summary: string;
   source: string;
@@ -1147,6 +1150,8 @@ export interface ToolkitSkill {
 }
 
 export interface ToolkitServer {
+  marketItem?: MarketplaceItem;
+  source: string;
   id: string;
   summary: string;
   package: string;
@@ -1155,7 +1160,30 @@ export interface ToolkitServer {
   active: boolean;
 }
 
+export interface MarketplacePreview {
+  source: string;
+  skills: string[];
+  servers: string[];
+}
+
+export interface MarketplaceItem {
+  npm?: string | null;
+  id: string;
+  source: string;
+  version: string;
+  folder: string;
+  summary: string;
+  active: boolean;
+  server: boolean;
+  verified: boolean;
+  pinned: boolean;
+}
+
 export interface DesignToolkit {
+  market: {
+    sources: { id: string; name: string; enabled: boolean; custom: boolean }[];
+    items: MarketplaceItem[];
+  };
   skills: ToolkitSkill[];
   servers: ToolkitServer[];
   customized: boolean;
