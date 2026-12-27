@@ -1786,3 +1786,169 @@ test("theme preview never starts Vite before consent and ignores a late project 
   await expect(page.locator("iframe")).toHaveCount(0);
   expect(await page.evaluate(() => window.workbenchPreviewRequests)).toEqual([]);
 });
+
+async function openDeveloperTheme(page) {
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page);
+  await button(page, "Tema").click();
+  const dialog = page.getByRole("dialog", { name: "Tema shadcn/ui" });
+  await expect(dialog.getByRole("status").first()).not.toContainText("Atualizando prévia");
+  return dialog;
+}
+
+test("opens and closes from the developer view without asking to discard", async ({ page }) => {
+  const dialog = await openDeveloperTheme(page);
+  await expect(dialog).toContainText("Tema atual · Biblioteca e código");
+  await button(dialog, "Cancelar").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await button(page, "Tema").click();
+  await openAdvanced(dialog);
+  const sync = dialog.getByLabel("Sincronizar com o código do projeto");
+  await expect(sync).toBeChecked();
+  await expect(dialog.getByRole("img", { name: "Com ajustes" })).toHaveCount(0);
+  await sync.uncheck();
+  await expect(dialog).toContainText("Tema atual · Somente na biblioteca");
+  await expect(dialog.getByRole("img", { name: "Com ajustes" })).toHaveCount(1);
+  await button(dialog, "Cancelar").click();
+  await button(page, "Continuar editando").click();
+  await sync.check();
+  await expect(dialog.getByRole("img", { name: "Com ajustes" })).toHaveCount(0);
+
+  // The window closes as well, with the untouched dialog still open.
+  await page.evaluate(() => window.requestClose());
+  expect(await page.evaluate(() => [window.windowDestroyed, window.confirmRequests])).toEqual([true, []]);
+  expect(await page.evaluate(() => window.applyShadcnThemeRequests ?? [])).toEqual([]);
+});
+
+test("applies to the code and the library with one review", async ({ page }) => {
+  const dialog = await openDeveloperTheme(page);
+  await dialog.getByRole("tab", { name: "Avançado" }).click();
+  await dialog.getByText("Cores", { exact: true }).click();
+  await button(dialog, "Azul").click();
+  await button(dialog, "Revisar alterações").click();
+  await expect(dialog.getByRole("region", { name: "Revisão do código" })).toContainText("src/styles/theme.css");
+  await expect(dialog).toContainText("Ao aplicar, o Figmify salva os arquivos .fig do projeto que só tiverem mudanças do tema.");
+  await expect(dialog).toContainText("1 alteração nos arquivos .fig · 0 camadas · 0 no perfil · 2 arquivos do código");
+  await expect(dialog).toContainText("Desfazer em Designer não reverte o código.");
+  expect(await page.evaluate(() => window.applyShadcnThemeRequests ?? [])).toEqual([]);
+  await button(dialog, "Aplicar tema").click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Tema aplicado. Biblioteca.ds.fig foi salva.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.applyShadcnThemeRequests)).toMatchObject([{ scope: "library", syncToCode: true, accentTheme: "blue" }]);
+
+  // The code already has these tokens, so nothing asks the person to export them.
+  await openDesigner(page, "tokens");
+  await expect(page.getByRole("heading", { name: /Exportação/ })).toBeVisible();
+  await expect(page.getByText(/Tokens alterados no Figma/)).toHaveCount(0);
+  await page.evaluate(() => window.requestClose());
+  expect(await page.evaluate(() => [window.windowDestroyed, window.confirmRequests])).toEqual([true, []]);
+});
+
+test("an incompatible repository opens with sync off", async ({ page }) => {
+  await page.evaluate(() => { window.ambiguousThemeTarget = true; });
+  const dialog = await openDeveloperTheme(page);
+  await expect(dialog).toContainText("Tema atual · Somente na biblioteca");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await openAdvanced(dialog);
+  const sync = dialog.getByLabel("Sincronizar com o código do projeto");
+  await expect(sync).not.toBeChecked();
+  await expect(dialog).not.toContainText("Sincronização indisponível");
+
+  // Asking for it explains the reason and offers the way back.
+  await button(dialog, "Verde").click();
+  await sync.check();
+  await expect(dialog).toContainText("Não foi possível confirmar a importação");
+  await expect(button(dialog, "Aplicar tema")).toBeDisabled();
+  await button(dialog, "Manter apenas na biblioteca").click();
+  await button(dialog, "Revisar alterações").click();
+  await button(dialog, "Aplicar tema").click();
+  await expect(page.getByText("Tema aplicado. Biblioteca.ds.fig foi salva.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.applyShadcnThemeRequests)).toMatchObject([{ syncToCode: false }]);
+  // The code still has the previous tokens.
+  await openDesigner(page, "tokens");
+  await expect(page.getByText(/Tokens alterados no Figma/)).toBeVisible();
+});
+
+test("the canvas selection does not leak into the developer theme", async ({ page }) => {
+  await button(page, "Abrir projeto").click();
+  await page.getByRole("tab", { name: "Layers" }).click();
+  await button(page.getByRole("complementary", { name: /Arquivos Figma/ }), "Login").click();
+  await openDeveloper(page);
+  await button(page, "Tema").click();
+  const dialog = page.getByRole("dialog", { name: "Tema shadcn/ui" });
+  await dialog.getByRole("tab", { name: "Avançado" }).click();
+  await dialog.getByText("Cores", { exact: true }).click();
+  await button(dialog, "Azul").click();
+  await expect.poll(() => page.evaluate(() => window.previewShadcnThemeRequests?.at(-1)?.accentTheme)).toBe("blue");
+  // A stale review reads the project again, still without the selection.
+  await page.evaluate(() => { window.staleTheme = true; });
+  await button(dialog, "Revisar alterações").click();
+  await button(dialog, "Aplicar tema").click();
+  await button(dialog, "Atualizar revisão").click();
+  await button(dialog, "Revisar alterações").click();
+  await button(dialog, "Aplicar tema").click();
+  await expect(dialog).toBeHidden();
+  const requests = await page.evaluate(() => JSON.parse(JSON.stringify({
+    contexts: window.shadcnThemeContextRequests, inputs: [...window.previewShadcnThemeRequests, ...window.applyShadcnThemeRequests],
+  })));
+  expect(requests.contexts).toEqual([{ scope: "library" }, { scope: "library" }]);
+  for (const input of requests.inputs) {
+    expect(input.scope).toBe("library");
+    expect(input).not.toHaveProperty("docId");
+    expect(input).not.toHaveProperty("frameId");
+  }
+
+  // Back in Designer the same dialog starts from the selected frame again, and saves nothing.
+  await openDesigner(page);
+  await button(page, "Tema shadcn").first().click();
+  await expect(dialog).toContainText("Tema atual · Somente no Canvas");
+  expect(await page.evaluate(() => window.shadcnThemeContextRequests.at(-1))).toEqual({ scope: "frame", docId: "doc-screen", frameId: "1:1" });
+});
+
+test("a file that already had changes is left to review in Designer", async ({ page }) => {
+  await page.evaluate(() => { window.projectDocuments.history = { "doc-screen": { dirty: true } }; });
+  const dialog = await openDeveloperTheme(page);
+  await button(dialog, "Nova").click();
+  await button(dialog, "Revisar alterações").click();
+  await button(dialog, "Aplicar tema").click();
+  await expect(page.getByText("Tema aplicado. Revise em Designer: Telas.fig tem alterações não salvas.", { exact: true })).toBeVisible();
+  await page.evaluate(() => window.requestClose());
+  expect(await page.evaluate(() => window.windowDestroyed)).toBe(false);
+  const [{ message }] = await page.evaluate(() => window.confirmRequests);
+  expect(message).toContain("Telas.fig");
+  expect(message).not.toContain("Biblioteca.ds.fig");
+});
+
+test("without a library the theme says that only the profile or the code changes", async ({ page }) => {
+  await page.evaluate(() => {
+    const project = window.projectDocuments;
+    project.documents = project.documents.filter((doc) => doc.role === "screen");
+    project.variableCollections = [];
+  });
+  const dialog = await openDeveloperTheme(page);
+  await expect(dialog).toContainText("Sem biblioteca · Perfil atual");
+  await expect(dialog).toContainText("Tema atual · Perfil e código");
+  await dialog.getByRole("tab", { name: "Avançado" }).click();
+  await expect(dialog.getByLabel("Modo das telas")).toHaveCount(0);
+  for (const title of ["Cores", "Código"]) await dialog.getByText(title, { exact: true }).click();
+  const sync = dialog.getByLabel("Sincronizar com o código do projeto");
+  await sync.uncheck();
+  await button(dialog, "Azul").click();
+  await expect(dialog).toContainText("Personalizado · Tema atual · Somente no perfil");
+  await expect(dialog).toContainText("1 alteração no perfil em memória · O código e os arquivos .fig continuam como estão.");
+  await button(dialog, "Aplicar tema").click();
+  await expect(page.getByText("Tema aplicado ao perfil em memória. O código e os arquivos .fig não mudaram.", { exact: true })).toBeVisible();
+
+  await button(page, "Tema").click();
+  await dialog.getByRole("tab", { name: "Avançado" }).click();
+  await dialog.getByText("Cores", { exact: true }).click();
+  await button(dialog, "Verde").click();
+  await button(dialog, "Revisar alterações").click();
+  await expect(dialog).toContainText("1 alteração no perfil · 2 arquivos do código");
+  await expect(dialog).not.toContainText("Ao aplicar, o Figmify salva");
+  await button(dialog, "Aplicar tema").click();
+  await expect(page.getByText("Tema aplicado ao código do projeto.", { exact: true })).toBeVisible();
+  await openDesigner(page, "tokens");
+  await expect(page.getByText(/Tokens alterados no Figma/)).toHaveCount(0);
+});

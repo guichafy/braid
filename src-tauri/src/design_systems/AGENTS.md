@@ -9,7 +9,7 @@ Gerencia perfis de Design System (embutidos e locais), persistência em `.figmif
 - [mod.rs](mod.rs) — modelagem em 3 camadas, `DesignSystemTokenConfig` / `TokenMappingEntry`, perfis incluídos (`shadcn-ui`, em Radix, e `shadcn-base-ui`, derivado dele), persistência, migração e contexto ACP.
 - [registry.rs](registry.rs) — detecção de `components.json` (incluindo `tailwind.css` e `cssVariables`) e importação de `registry.json` (incluindo registries privados).
 - [shadcn.rs](shadcn.rs) — diretório sob demanda, escolha, cadastro e remoção de registries em `components.json`, atualização do catálogo e contexto ACP/MCP sem endereços das origens.
-- [shadcn_theme.rs](shadcn_theme.rs) — motor de temas shadcn/ui. Usa o mesmo resultado para a prévia, o CSS e a aplicação. As alterações passam pelo histórico por documento. A sincronização com o código preserva a base instalada e exige revisão pela interface.
+- [shadcn_theme.rs](shadcn_theme.rs) — motor de temas shadcn/ui. Usa o mesmo resultado para a prévia, o CSS e a aplicação. As alterações passam pelo histórico por documento. A sincronização com o código preserva a base instalada e exige revisão pela interface. `ThemeScope::Library` (Desenvolvedor) ignora quadro e documento recebidos e só edita um Design System. `apply_and_save_theme` salva só os `.fig` do projeto que estavam limpos e iguais ao disco; o MCP usa sempre `Frame` e não salva.
 - [shadcn_cli.rs](shadcn_cli.rs) — único lugar que executa a CLI do shadcn (`PACKAGE` fixa a versão): busca paginada, detalhe de um item (`view`), revisão (`--dry-run`), instalação, `init` e `build`. Testes em [shadcn_cli/tests.rs](shadcn_cli/tests.rs), com `npx` falso.
 - [npx.rs](npx.rs) — execução de um pacote npm em pasta neutra, com `PATH` fora do repositório, limite de tempo e resposta "não" contínua às perguntas.
 - [own_registry.rs](own_registry.rs) — leitura do `registry.json` que o projeto publica, incluindo `include` e problemas.
@@ -23,7 +23,7 @@ Gerencia perfis de Design System (embutidos e locais), persistência em `.figmif
 - [shadcn_theme/presets.rs](shadcn_theme/presets.rs) e [presets.json](shadcn_theme/presets.json) — decodificação offline do Create e catálogo de origem verificada. Ao atualizar a versão da CLI, confira as tabelas e os exemplos de `shadcn/preset`.
 - [shadcn_theme/plan.rs](shadcn_theme/plan.rs) — transações por documento, diferenças de modos e variáveis, fórmulas, perfil e validação de `reviewId` antes de publicar o estado.
 - [shadcn_theme/saved.rs](shadcn_theme/saved.rs) — valida temas e favoritos por projeto, confere a revisão e grava o catálogo ou mantém a coleção na sessão.
-- [shadcn_theme/sync.rs](shadcn_theme/sync.rs) — valida o destino do projeto, monta a revisão dos arquivos e recupera gravações próprias se a sincronização explícita falhar.
+- [shadcn_theme/sync.rs](shadcn_theme/sync.rs) — valida o destino do projeto, informa se a sincronização pode vir marcada (`code_sync_ready`), monta a revisão dos arquivos e recupera gravações próprias se a sincronização explícita falhar.
 - [shadcn_theme/studio.rs](shadcn_theme/studio.rs) — ajustes de densidade, fonte, raio e sombra e análise dos onze pares de contraste por modo, com sugestões para texto.
 
 ## Invariantes críticos

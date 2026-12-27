@@ -1,5 +1,5 @@
 import { swatchCss, type Swatches, type ThemeLiterals } from "./themeStudio.ts";
-import type { ShadcnThemeInput, ShadcnThemePreview, ThemeContext, ThemeImportResult } from "../types/index.ts";
+import type { ApplyShadcnThemeResult, ShadcnThemeInput, ShadcnThemePreview, ThemeContext, ThemeImportResult } from "../types/index.ts";
 
 export interface ShadcnStyleOption {
   id: string;
@@ -102,8 +102,63 @@ export function draftFromContext(context: ThemeContext): ShadcnThemeDraft {
     radiusSource: "current",
     base: context.base,
     iconLibrary: context.detectedShadcn?.iconLibrary || "lucide",
-    syncToCode: false,
+    // From the Canvas the code is an extra. For a developer it is the reason to change the theme.
+    syncToCode: context.scope === "library" && context.codeSyncReady,
   };
+}
+
+/** Whether the choices about the code differ from the ones that the dialog opened with. */
+export function codeChoiceChanged(draft: ShadcnThemeDraft): boolean {
+  return draft.syncToCode !== draftFromContext(draft.source).syncToCode || (draft.syncToCode && !!draft.siteMode);
+}
+
+/** What the theme reaches, in the words of the view that opened the dialog. */
+export function themeDestination({ source, syncToCode }: Pick<ShadcnThemeDraft, "source" | "syncToCode">): string {
+  if (source.scope !== "library") return syncToCode ? "Canvas e código" : "Somente no Canvas";
+  if (source.targetDocId) return syncToCode ? "Biblioteca e código" : "Somente na biblioteca";
+  return syncToCode ? "Perfil e código" : "Somente no perfil";
+}
+
+/** What applying changes, and what Undo does not bring back. */
+export function themeSummary(
+  { source, syncToCode }: Pick<ShadcnThemeDraft, "source" | "syncToCode">,
+  { changes, affectedFrames, profileChanges, codeReview }:
+    Pick<ShadcnThemePreview, "changes" | "affectedFrames" | "profileChanges" | "codeReview">,
+): string {
+  const count = (total: number, one: string, many: string) => `${total} ${total === 1 ? one : many}`;
+  const files = codeReview?.files.length ?? 0;
+  if (!changes.length && !profileChanges.length && !files) return "Nenhuma alteração para aplicar";
+  const parts: string[] = [];
+  const library = source.scope === "library";
+  if (!library || source.targetDocId) {
+    parts.push(
+      `${count(changes.length, "alteração", "alterações")} ${library ? "nos arquivos .fig" : "no Canvas"}`,
+      count(affectedFrames.length, "camada", "camadas"),
+      `${profileChanges.length} no perfil`,
+    );
+    if (files) parts.push(...(library
+      ? [count(files, "arquivo do código", "arquivos do código"), "Desfazer em Designer não reverte o código."]
+      : [`${files} em disco`, "Desfazer no Canvas não reverte os arquivos."]));
+  } else {
+    parts.push(`${count(profileChanges.length, "alteração", "alterações")} no perfil${syncToCode ? "" : " em memória"}`);
+    if (files) parts.push(count(files, "arquivo do código", "arquivos do código"));
+    if (!syncToCode) parts.push("O código e os arquivos .fig continuam como estão.");
+  }
+  return parts.join(" · ");
+}
+
+/** What the person reads after applying from the developer view, where the files are not at hand. */
+export function libraryThemeNotice(
+  { savedDocuments: saved, pendingDocuments: pending, syncedFiles }:
+    Pick<ApplyShadcnThemeResult, "savedDocuments" | "pendingDocuments" | "syncedFiles">,
+): string {
+  const list = (names: string[]) => new Intl.ListFormat("pt-BR").format(names);
+  if (pending.length) {
+    return `Tema aplicado. Revise em Designer: ${list(pending)} ${pending.length > 1 ? "têm" : "tem"} alterações não salvas.`;
+  }
+  if (saved.length) return `Tema aplicado. ${list(saved)} ${saved.length > 1 ? "foram salvas" : "foi salva"}.`;
+  return syncedFiles.length ? "Tema aplicado ao código do projeto."
+    : "Tema aplicado ao perfil em memória. O código e os arquivos .fig não mudaram.";
 }
 
 export type ThemeImportStrategy = "merge" | "replace";
@@ -182,7 +237,8 @@ export function buildThemeInput(draft: ShadcnThemeDraft): ShadcnThemeInput {
   return {
     ...(draft.saved && { saved: draft.saved }),
     ...(metrics && { metricOverrides: draft.metricOverrides }),
-    ...(source && { sourceRevision: source.sourceRevision, docId: source.docId, frameId: source.frameId, edits }),
+    ...(source && { sourceRevision: source.sourceRevision, edits }),
+    ...(source && (source.scope === "library" ? { scope: source.scope } : { docId: source.docId, frameId: source.frameId })),
     ...(draft.syncToCode && draft.siteMode && { siteMode: draft.siteMode }),
     style: draft.style,
     baseColor: draft.baseColor,

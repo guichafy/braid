@@ -421,3 +421,100 @@ test("explicit style choices survive a matching frame until reset", async () => 
   const refreshed = reduceThemeDraft(appearance, { type: "refresh", source: { ...source, style: "Vega" } });
   assert.equal(buildThemeInput(refreshed.draft).style, "nova");
 });
+
+const libraryContext = (values = {}) => ({
+  scope: "library", codeSyncReady: true, canSync: true, sourceRevision: "1", docId: null, frameId: null,
+  targetDocId: "lib", targetName: "Biblioteca.ds.fig", style: "Vega", radius: "0.5rem", base: "radix", gallery: [], ...values,
+});
+
+test("the code sync starts chosen only for a library theme in an app that can receive it", async () => {
+  const { draftFromContext } = await import("../src/lib/shadcnTheme.ts");
+  for (const [scope, codeSyncReady, expected] of [
+    ["library", true, true], ["library", false, false], ["frame", true, false], ["frame", false, false],
+  ]) {
+    assert.equal(draftFromContext(libraryContext({ scope, codeSyncReady })).syncToCode, expected, `${scope} ${codeSyncReady}`);
+  }
+});
+
+test("a library theme never names a document or a frame", async () => {
+  const { draftFromContext } = await import("../src/lib/shadcnTheme.ts");
+  const selected = { docId: "screens", frameId: "1:2" };
+  const library = buildThemeInput(draftFromContext(libraryContext(selected)));
+  assert.equal(library.scope, "library");
+  assert.equal("docId" in library || "frameId" in library, false);
+  const frame = buildThemeInput(draftFromContext(libraryContext({ ...selected, scope: "frame" })));
+  assert.deepEqual([frame.docId, frame.frameId, frame.scope], ["screens", "1:2", undefined]);
+});
+
+test("only a choice about the code that differs from the opening counts as an edit", async () => {
+  const { codeChoiceChanged, draftFromContext } = await import("../src/lib/shadcnTheme.ts");
+  const developer = draftFromContext(libraryContext());
+  assert.equal(codeChoiceChanged(developer), false);
+  assert.equal(codeChoiceChanged({ ...developer, syncToCode: false }), true);
+  assert.equal(codeChoiceChanged({ ...developer, siteMode: "light" }), true);
+  // The mode of the site has no effect, and is not even shown, without the sync.
+  const designer = draftFromContext(libraryContext({ scope: "frame" }));
+  assert.equal(codeChoiceChanged({ ...designer, siteMode: "light" }), false);
+  assert.equal(codeChoiceChanged({ ...designer, syncToCode: true }), true);
+});
+
+test("refreshing the source keeps the choice of the person and updates an untouched one", async () => {
+  const { createThemeDraft, reduceThemeDraft } = await import("../src/lib/themeDraft.ts");
+  const refresh = (state, values) => reduceThemeDraft(state, { type: "refresh", source: libraryContext(values) }).draft.syncToCode;
+  const choose = (state, syncToCode) => reduceThemeDraft(state, { type: "editField", patch: { syncToCode } });
+  const ready = createThemeDraft(libraryContext());
+  assert.equal(refresh(ready, { codeSyncReady: false }), false);
+  assert.equal(refresh(choose(ready, false), {}), false);
+  const blocked = createThemeDraft(libraryContext({ codeSyncReady: false }));
+  assert.equal(refresh(blocked, {}), true);
+  assert.equal(refresh(choose(blocked, true), { codeSyncReady: false }), true);
+  assert.equal(refresh(choose(blocked, true), { codeSyncReady: false, canSync: false }), false);
+  const designer = createThemeDraft(libraryContext({ scope: "frame" }));
+  assert.equal(refresh(designer, { scope: "frame" }), false);
+  assert.equal(refresh(choose(designer, true), { scope: "frame" }), true);
+});
+
+test("the destination names what the theme reaches in the view that opened it", async () => {
+  const { draftFromContext, themeDestination } = await import("../src/lib/shadcnTheme.ts");
+  const text = (values, syncToCode) => themeDestination({ ...draftFromContext(libraryContext(values)), syncToCode });
+  assert.deepEqual([true, false].map((sync) => text({ scope: "frame" }, sync)), ["Canvas e código", "Somente no Canvas"]);
+  assert.deepEqual([true, false].map((sync) => text({}, sync)), ["Biblioteca e código", "Somente na biblioteca"]);
+  assert.deepEqual([true, false].map((sync) => text({ targetDocId: null }, sync)), ["Perfil e código", "Somente no perfil"]);
+});
+
+test("the notice of a library theme says what was saved and what is left to review", async () => {
+  const { libraryThemeNotice } = await import("../src/lib/shadcnTheme.ts");
+  const notice = (savedDocuments, pendingDocuments = [], syncedFiles = []) =>
+    libraryThemeNotice({ savedDocuments, pendingDocuments, syncedFiles });
+  assert.equal(notice(["Biblioteca.ds.fig"]), "Tema aplicado. Biblioteca.ds.fig foi salva.");
+  assert.equal(notice(["Biblioteca.ds.fig"], [], ["src/styles/theme.css"]), "Tema aplicado. Biblioteca.ds.fig foi salva.");
+  assert.equal(notice(["Biblioteca.ds.fig", "Telas.fig"]), "Tema aplicado. Biblioteca.ds.fig e Telas.fig foram salvas.");
+  assert.equal(notice(["Biblioteca.ds.fig"], ["Telas.fig"]),
+    "Tema aplicado. Revise em Designer: Telas.fig tem alterações não salvas.");
+  assert.equal(notice([], ["A.fig", "B.fig"]), "Tema aplicado. Revise em Designer: A.fig e B.fig têm alterações não salvas.");
+  assert.equal(notice([], ["A.fig", "B.fig", "C.fig"]),
+    "Tema aplicado. Revise em Designer: A.fig, B.fig e C.fig têm alterações não salvas.");
+  assert.equal(notice([], [], ["src/styles/theme.css"]), "Tema aplicado ao código do projeto.");
+  assert.equal(notice([]), "Tema aplicado ao perfil em memória. O código e os arquivos .fig não mudaram.");
+});
+
+test("the summary says plainly when only the profile, or only the code, changes", async () => {
+  const { draftFromContext, themeSummary } = await import("../src/lib/shadcnTheme.ts");
+  const text = (values, syncToCode, { changes = 0, layers = 0, profile = 0, files = 0 }) => {
+    const items = (length) => Array.from({ length }, () => ({}));
+    return themeSummary({ ...draftFromContext(libraryContext(values)), syncToCode }, {
+      changes: items(changes), affectedFrames: items(layers), profileChanges: items(profile),
+      codeReview: syncToCode ? { compatible: true, warnings: [], files: items(files) } : null,
+    });
+  };
+  const alone = { targetDocId: null };
+  assert.equal(text(alone, false, { profile: 1 }), "1 alteração no perfil em memória · O código e os arquivos .fig continuam como estão.");
+  assert.equal(text(alone, true, { profile: 2, files: 1 }), "2 alterações no perfil · 1 arquivo do código");
+  assert.equal(text(alone, false, {}), "Nenhuma alteração para aplicar");
+  assert.equal(text({}, false, { changes: 1, layers: 1, profile: 1 }), "1 alteração nos arquivos .fig · 1 camada · 1 no perfil");
+  assert.equal(text({}, true, { changes: 2, files: 3 }),
+    "2 alterações nos arquivos .fig · 0 camadas · 0 no perfil · 3 arquivos do código · Desfazer em Designer não reverte o código.");
+  assert.equal(text({ scope: "frame" }, false, { changes: 1, layers: 1 }), "1 alteração no Canvas · 1 camada · 0 no perfil");
+  assert.equal(text({ scope: "frame" }, true, { changes: 2, layers: 2, files: 3 }),
+    "2 alterações no Canvas · 2 camadas · 0 no perfil · 3 em disco · Desfazer no Canvas não reverte os arquivos.");
+});

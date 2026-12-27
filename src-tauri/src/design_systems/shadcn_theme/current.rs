@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeContext {
+    pub scope: ThemeScope,
     pub doc_id: Option<String>,
     pub frame_id: Option<String>,
     pub target_doc_id: Option<String>,
@@ -37,6 +38,9 @@ pub struct ThemeContext {
 pub struct ThemeDialogContext {
     #[serde(flatten)]
     context: ThemeContext,
+    /// Whether the code sync can start chosen. It reads files of the project, so it is only known
+    /// when the dialog opens, never in `ThemeContext`, which every preview builds again.
+    code_sync_ready: bool,
     metrics: ThemeMetrics,
     style_tokens: BTreeMap<String, String>,
     gallery: Vec<ThemeSuggestion>,
@@ -76,8 +80,9 @@ pub fn theme_dialog_context(
     ws: &WorkspaceState,
     doc_id: Option<&str>,
     frame_id: Option<&str>,
+    scope: ThemeScope,
 ) -> AppResult<ThemeDialogContext> {
-    let context = theme_context(ws, doc_id, frame_id)?;
+    let context = context_in(ws, doc_id, frame_id, scope)?;
     let resolve = |mut input: ShadcnThemeInput| {
         input.source_revision = Some(context.source_revision.clone());
         resolve_with_context(ws, &input, Some(context.clone()))
@@ -198,6 +203,7 @@ pub fn theme_dialog_context(
         })
         .collect();
     Ok(ThemeDialogContext {
+        code_sync_ready: sync::code_sync_ready(ws),
         style_metrics,
         context,
         metrics: initial.metrics,
@@ -327,7 +333,18 @@ pub fn theme_context(
     doc_id: Option<&str>,
     frame_id: Option<&str>,
 ) -> AppResult<ThemeContext> {
+    context_in(ws, doc_id, frame_id, ThemeScope::Frame)
+}
+
+pub(super) fn context_in(
+    ws: &WorkspaceState,
+    doc_id: Option<&str>,
+    frame_id: Option<&str>,
+    scope: ThemeScope,
+) -> AppResult<ThemeContext> {
     let missing = || AppError::InvalidInput("O quadro mudou. Reabra o tema no Canvas.".into());
+    let library = scope == ThemeScope::Library;
+    let (doc_id, frame_id) = if library { (None, None) } else { (doc_id, frame_id) };
     let selected = doc_id
         .map(|id| {
             ws.documents
@@ -351,6 +368,7 @@ pub fn theme_context(
     let target = ws
         .documents
         .iter()
+        .filter(|d| !library || d.role == DocumentRole::DesignSystem)
         .filter(|d| {
             collection(d, "Theme", &path).is_some() || collection(d, "Style", &path).is_some()
         })
@@ -370,7 +388,7 @@ pub fn theme_context(
             )
         })
         .or(selected)
-        .or_else(|| studio::target(ws).map(|idx| &ws.documents[idx]));
+        .or_else(|| studio::target(ws, scope).map(|idx| &ws.documents[idx]));
     let theme = target.and_then(|doc| collection(doc, "Theme", &path));
     let styles = target.and_then(|doc| collection(doc, "Style", &path));
     // Built-in appearance modes also work on documents without native collections.
@@ -382,8 +400,15 @@ pub fn theme_context(
     };
     let appearance = theme.unwrap_or(&builtin);
     let color_mode = active_mode(appearance, &path);
-    let style_mode = styles.and_then(|c| active_mode(c, &path));
     let detected = ws.detected_shadcn.as_ref();
+    // No frame says which style is in use. The code does: starting from the default mode of the
+    // library would give its radius and measures back to theme.css on the next change of color.
+    let coded_style = detected
+        .and_then(|d| d.style.as_deref())
+        .filter(|_| library)
+        .and_then(|name| canonical_style(Some(name)).ok())
+        .and_then(|name| styles?.modes.iter().find(|m| m.name.eq_ignore_ascii_case(&name)));
+    let style_mode = coded_style.or_else(|| styles.and_then(|c| active_mode(c, &path)));
     let style = style_mode.map(|m| m.name.clone()).unwrap_or_else(|| {
         canonical_style(detected.and_then(|d| d.style.as_deref())).unwrap_or_else(|_| "Vega".into())
     });
@@ -391,9 +416,12 @@ pub fn theme_context(
     let profile = |key: &str| ds.reference_tokens.iter().find(|t| t.css_var == key);
     // Limit ID lookup to this document, but keep the independent modes on every alias hop.
     let env = target.map(|doc| VariableEnv::from_documents(std::slice::from_ref(doc)));
-    let modes = target
+    let mut modes = target
         .map(|doc| collection_modes(doc, &path))
         .unwrap_or_default();
+    if let (Some(styles), Some(mode)) = (styles, coded_style) {
+        modes.insert(styles.id.clone(), mode.mode_id.clone());
+    }
     let variable = |col: &VariableCollection, name: &str, active: &HashMap<String, String>| {
         let var = plan::variable(target?, col, name)?;
         env.as_ref()?.resolve_value(&var.id, active, None)
@@ -447,6 +475,7 @@ pub fn theme_context(
         .windows(2)
         .any(|pair| pair[0].2 != pair[1].2 || pair[0].3 != pair[1].3);
     let mut context = ThemeContext {
+        scope,
         doc_id: doc_id
             .map(String::from)
             .or_else(|| path.first().map(|n| n.doc_id.clone())),
@@ -523,6 +552,10 @@ pub(super) fn edited_input(
         ));
     }
     let mut edited = input.clone();
+    if input.scope == ThemeScope::Library {
+        edited.doc_id = None;
+        edited.frame_id = None;
+    }
     macro_rules! field {
         ($field:ident, $name:literal) => {
             if !input.edits.iter().any(|edit| edit == $name) {
@@ -556,7 +589,7 @@ mod tests {
     #[test]
     fn gallery_samples_match_the_kit_and_pass_all_contrast_pairs() {
         let ws = WorkspaceState::empty();
-        let dialog = theme_dialog_context(&ws, None, None).unwrap();
+        let dialog = theme_dialog_context(&ws, None, None, ThemeScope::Frame).unwrap();
         let json = serde_json::to_value(&dialog).unwrap();
         assert_eq!(json["sourceRevision"], dialog.context.source_revision);
         assert_eq!(
@@ -642,7 +675,7 @@ mod tests {
     fn gallery_matches_preview_for_a_destructive_alias_of_the_accent() {
         let ws = with_light_alias("color/destructive", "color/primary");
         let before = ws.documents[0].variables.clone();
-        let dialog = theme_dialog_context(&ws, None, None).unwrap();
+        let dialog = theme_dialog_context(&ws, None, None, ThemeScope::Frame).unwrap();
         assert!(!dialog.gallery.iter().any(|item| item.style == "Vega"));
         assert!(dialog.gallery.iter().any(|item| item.style == "Nova"));
         for item in dialog.gallery {
@@ -672,7 +705,7 @@ mod tests {
             crate::figma::shadcn_kit::variables::build_collections_and_variables(&doc.id);
         ws.documents.push(doc);
         assert_eq!(
-            theme_dialog_context(&ws, None, None).unwrap().gallery.len(),
+            theme_dialog_context(&ws, None, None, ThemeScope::Frame).unwrap().gallery.len(),
             4
         );
         let error = ws.documents[0]
@@ -683,7 +716,7 @@ mod tests {
         error
             .mode_values
             .insert(SHADCN_THEME_LIGHT_MODE_ID.into(), json!("#777777"));
-        let dialog = theme_dialog_context(&ws, None, None).unwrap();
+        let dialog = theme_dialog_context(&ws, None, None, ThemeScope::Frame).unwrap();
         assert_eq!(dialog.context.light_tokens["--destructive"], "#777777");
         assert!(dialog.gallery.is_empty());
         assert!(dialog.official_presets.is_empty());

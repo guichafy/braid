@@ -27,18 +27,24 @@ use crate::editor::components::{list_component_sets, ComponentSetInfo};
 use crate::editor::history::{EditorHistoryStore, HistoryStatus};
 use crate::editor::modes::builtin_theme_modes;
 use crate::error::AppResult;
-use crate::figma::parser::{ParsedFigDocument, RawFigArchive, VariableMode};
+use crate::figma::parser::{
+    parse_fig_bytes_with_archive, ParsedFigDocument, RawFigArchive, VariableMode,
+};
 #[cfg(test)]
-use crate::figma::parser::{parse_fig_bytes_with_archive, resolve_cross_file_references, DocumentRole};
+use crate::figma::parser::{resolve_cross_file_references, DocumentRole};
+use crate::figma::roundtrip::{
+    save_document_to_fig_file_with_thumbnail, serialize_document_to_fig_bytes, SaveFigResult,
+};
 use crate::figma::screens::tokens_in_use;
+use crate::figma::shared::Shared;
 use crate::figma::tokens::{extract_design_tokens_with_config, DesignToken, TokenExportBundle, EXPORT_HEADER};
 use crate::mcp_server::persist_read_only_snapshot;
 use crate::storybook::{
     scan_repository_catalog, ComponentCatalog, ComponentLibraries, ScannedComponent,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,6 +170,86 @@ impl Repository {
             ws.active_ds_mut().code_connect = mappings;
         }
     }
+}
+
+pub(crate) struct SavedDocument {
+    pub result: SaveFigResult,
+    pub warning: Option<&'static str>,
+}
+
+fn changed_ids(
+    ws: &WorkspaceState,
+    doc: &ParsedFigDocument,
+) -> (Shared<HashSet<String>>, Shared<HashSet<String>>) {
+    ws.history
+        .by_doc
+        .get(&doc.id)
+        .map(|st| (st.mutated_node_ids.clone(), st.deleted_node_ids.clone()))
+        .unwrap_or_default()
+}
+
+/// Write a document in `path`, which becomes its file, and leave it without pending changes.
+pub(crate) fn save_document(
+    ws: &mut WorkspaceState,
+    index: usize,
+    path: &Path,
+    thumbnail: Option<&str>,
+) -> AppResult<SavedDocument> {
+    let doc = &ws.documents[index];
+    let (mutated, deleted) = changed_ids(ws, doc);
+    let result = save_document_to_fig_file_with_thumbnail(
+        doc,
+        path,
+        ws.raw_archives.get(&doc.id),
+        &mutated,
+        &deleted,
+        thumbnail,
+    )?;
+    let doc = &mut ws.documents[index];
+    if let Some(png) = thumbnail.map(str::trim).filter(|png| !png.is_empty()) {
+        doc.thumbnail_data_uri = Some(format!("data:image/png;base64,{png}"));
+    }
+    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        doc.name = name.to_string();
+    }
+    let warning = ws.mark_document_saved(index, path.to_string_lossy().into_owned());
+    Ok(SavedDocument { result, warning })
+}
+
+/// Whether `path` still has a document without pending changes, as this session read or wrote it.
+/// Nothing remembers what was written, so compare with what the document would write now. Its
+/// thumbnail and the date in `meta.json` change at every save and say nothing about the content.
+pub(crate) fn matches_disk(ws: &WorkspaceState, index: usize, path: &Path) -> bool {
+    let doc = &ws.documents[index];
+    let read = |bytes: &[u8]| {
+        parse_fig_bytes_with_archive(bytes, None, String::new(), doc.role.clone())
+            .ok()
+            .map(|(_, archive)| archive)
+    };
+    let same = |a: &RawFigArchive, b: &RawFigArchive| {
+        let files = |archive: &RawFigArchive| -> std::collections::BTreeMap<String, Vec<u8>> {
+            archive
+                .extra_zip_files
+                .iter()
+                .filter(|(name, _)| name != "thumbnail.png" && name != "meta.json")
+                .cloned()
+                .collect()
+        };
+        a.raw_message == b.raw_message && files(a) == files(b)
+    };
+    let Some(disk) = std::fs::read(path).ok().and_then(|bytes| read(&bytes)) else {
+        return false;
+    };
+    let archive = ws.raw_archives.get(&doc.id);
+    let (mutated, deleted) = changed_ids(ws, doc);
+    // A file that was only opened. Writing it again also renumbers the order of its layers.
+    if mutated.is_empty() && deleted.is_empty() && archive.is_some_and(|raw| same(raw, &disk)) {
+        return true;
+    }
+    serialize_document_to_fig_bytes(doc, archive, &mutated, &deleted)
+        .ok()
+        .and_then(|bytes| read(&bytes))
+        .is_some_and(|written| same(&written, &disk))
 }
 
 impl WorkspaceState {

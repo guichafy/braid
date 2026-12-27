@@ -50,13 +50,12 @@ use crate::figma::parser::{
     resolve_cross_file_references, DocumentRole,
 };
 use crate::figma::roundtrip::{
-    export_workspace_clipboard, save_document_to_fig_file_with_thumbnail,
-    FigmaClipboardExport, SaveFigResult,
+    export_workspace_clipboard, FigmaClipboardExport, SaveFigResult,
 };
 use crate::figma::tokens::{extract_design_tokens_with_config, TokenExportBundle};
 use crate::mcp_server::{start_guarded_mcp_bridge, LiveBridgeEndpoint};
 use crate::storybook::ScannedComponent;
-use crate::workspace::{project, Repository, WorkspaceState};
+use crate::workspace::{project, save_document, Repository, WorkspaceState};
 use crate::workspace::sync::WorkspaceUpdate;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -546,18 +545,21 @@ struct ApplyShadcnThemeResult {
     // Keep the reviewed contrast pairs and CSS literals together through publication.
     preview: shadcn_theme::ShadcnThemePreview,
     synced_files: Vec<String>,
+    saved_documents: Vec<String>,
+    pending_documents: Vec<String>,
 }
 
 #[tauri::command]
 async fn get_shadcn_theme_context(
     doc_id: Option<String>,
     frame_id: Option<String>,
+    scope: shadcn_theme::ThemeScope,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<shadcn_theme::ThemeDialogContext> {
     let ws = state.workspace.clone();
     tokio::task::spawn_blocking(move || {
         // Resolve both local and verified presets against the same snapshot as style measurements.
-        shadcn_theme::theme_dialog_context(&ws.lock(), doc_id.as_deref(), frame_id.as_deref())
+        shadcn_theme::theme_dialog_context(&ws.lock(), doc_id.as_deref(), frame_id.as_deref(), scope)
     })
     .await
     .map_err(|error| AppError::InvalidInput(error.to_string()))?
@@ -613,9 +615,10 @@ async fn preview_shadcn_theme(
 async fn apply_shadcn_theme(
     review_id: String,
     input: shadcn_theme::ShadcnThemeInput,
+    save_documents: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<ApplyShadcnThemeResult> {
-    let _turn = if input.sync_to_code {
+    let _turn = if input.sync_to_code || save_documents {
         Some(state.reserve_turn()?)
     } else {
         None
@@ -623,8 +626,13 @@ async fn apply_shadcn_theme(
     let workspace = state.workspace.clone();
     tokio::task::spawn_blocking(move || {
         let mut ws = workspace.lock();
-        let (preview, synced_files) =
-            shadcn_theme::apply_reviewed_theme(&mut ws, &input, &review_id)?;
+        let (preview, synced_files, documents) = if save_documents {
+            shadcn_theme::apply_and_save_theme(&mut ws, &input, &review_id)?
+        } else {
+            let (preview, synced_files) =
+                shadcn_theme::apply_reviewed_theme(&mut ws, &input, &review_id)?;
+            (preview, synced_files, Default::default())
+        };
         if synced_files.iter().any(|path| path == "components.json") {
             ws.detected_shadcn = ws.target_repo_path.as_deref()
                 .and_then(design_systems::registry::detect_shadcn_components_json);
@@ -633,6 +641,8 @@ async fn apply_shadcn_theme(
             workspace: ws.to_update(),
             preview,
             synced_files,
+            saved_documents: documents.saved,
+            pending_documents: documents.pending,
         })
     })
     .await
@@ -782,42 +792,17 @@ fn save_fig_file(
             AppError::InvalidInput("Choose a destination .fig file path to save".into())
         })?;
 
-    let archive = ws.raw_archives.get(&doc_id).cloned();
-    let (mutated, deleted) = ws
-        .history
-        .by_doc
-        .get(&doc_id)
-        .map(|st| (st.mutated_node_ids.clone(), st.deleted_node_ids.clone()))
-        .unwrap_or_default();
-
-    let res = save_document_to_fig_file_with_thumbnail(
-        &ws.documents[doc_idx],
-        &PathBuf::from(&target_path),
-        archive.as_ref(),
-        &mutated,
-        &deleted,
+    let saved = save_document(
+        &mut ws,
+        doc_idx,
+        &PathBuf::from(target_path),
         thumbnail_png_base64.as_deref(),
     )?;
 
-    if let Some(ref b64) = thumbnail_png_base64 {
-        if !b64.trim().is_empty() {
-            ws.documents[doc_idx].thumbnail_data_uri =
-                Some(format!("data:image/png;base64,{}", b64.trim()));
-        }
-    }
-
-    if let Some(stem) = PathBuf::from(&target_path)
-        .file_name()
-        .and_then(|s| s.to_str())
-    {
-        ws.documents[doc_idx].name = stem.to_string();
-    }
-    let warning = ws.mark_document_saved(doc_idx, target_path);
-
     Ok(SaveFigResponse {
-        result: res,
+        result: saved.result,
         workspace: ws.to_update(),
-        warning,
+        warning: saved.warning,
     })
 }
 

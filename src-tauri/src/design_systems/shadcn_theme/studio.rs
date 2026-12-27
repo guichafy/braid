@@ -279,15 +279,22 @@ impl ThemeMetrics {
     }
 }
 
-pub(super) fn target(ws: &WorkspaceState) -> Option<usize> {
-    ws.documents
-        .iter()
-        .position(|d| {
+pub(super) fn target(ws: &WorkspaceState, scope: ThemeScope) -> Option<usize> {
+    let library = |name: &str| {
+        ws.documents.iter().position(|d| {
             d.role == DocumentRole::DesignSystem
                 && d.variable_collections
                     .iter()
-                    .any(|c| c.name.eq_ignore_ascii_case("Theme"))
+                    .any(|c| c.name.eq_ignore_ascii_case(name))
         })
+    };
+    let themed = library("Theme");
+    if scope == ThemeScope::Library {
+        // Without a library the theme lives in the profile and in the code. A file of screens, or
+        // one without these collections, must not receive them from someone outside the Canvas.
+        return themed.or_else(|| library("Style"));
+    }
+    themed
         .or_else(|| {
             ws.documents
                 .iter()

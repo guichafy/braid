@@ -1115,6 +1115,57 @@ fn mcp_shadcn_theme_color_edits_preserve_missing_and_aliased_style_values() {
 }
 
 #[test]
+fn design_tool_cannot_save_documents() {
+    let parent = tempfile::tempdir().unwrap();
+    let mut ws = crate::workspace::project::ProjectRequest::Create {
+        parent: parent.path().into(),
+        name: "DesignTheme".into(),
+        profile_id: "shadcn-ui".into(),
+        source: crate::workspace::project::Source::Blank {
+            preset: crate::workspace::project::Preset::Desktop,
+        },
+    }
+    .load(&crate::design_systems::DesignSystemStore::with_builtin_presets())
+    .unwrap();
+    let root = ws.target_repo_path.clone().unwrap();
+    let on_disk = || {
+        ["Biblioteca.ds.fig", "Telas.fig", "src/styles/theme.css", "components.json"]
+            .map(|name| std::fs::read(root.join(name)).unwrap())
+    };
+    let before = on_disk();
+    let apply = |ws: &mut WorkspaceState, scope: Value, style: &str| {
+        let args = json!({
+            "scope": scope,
+            "style": style,
+            "saveDocuments": true,
+            "save_documents": true,
+            "syncToCode": true
+        });
+        let (response, changed) =
+            dispatch(ws, "apply_shadcn_theme", &args, Access::Canvas).unwrap();
+        assert!(changed, "{response}");
+        assert_eq!(serde_json::from_str::<Value>(&response).unwrap()["canvasOnly"], true);
+        assert!(!response.contains("savedDocuments"));
+        assert!(on_disk() == before);
+    };
+    for (scope, style) in [(json!("library"), "nova"), (json!("frame"), "maia"), (json!(7), "mira")] {
+        apply(&mut ws, scope, style);
+        assert!(ws.history.by_doc.values().any(|history| history.dirty));
+    }
+    // The Canvas tool keeps working on the open screens when there is no library.
+    ws.documents.retain(|doc| doc.role == DocumentRole::Screen);
+    assert!(ws.documents[0].variable_collections.is_empty());
+    apply(&mut ws, json!("library"), "nova");
+    assert!(ws.documents[0].variable_collections.iter().any(|c| c.name == "Style"));
+
+    let tools = schemas_for(Access::Canvas);
+    let tool = tools.as_array().unwrap().iter().find(|t| t["name"] == "apply_shadcn_theme").unwrap();
+    for name in ["scope", "saveDocuments", "save_documents"] {
+        assert!(tool["inputSchema"]["properties"].get(name).is_none());
+    }
+}
+
+#[test]
 fn mcp_enforces_canvas_only_theme_depth_128_limit_no_oneof_and_code_readonly_isolation() {
     let parent = tempfile::tempdir().unwrap();
     let store = crate::design_systems::DesignSystemStore::with_builtin_presets();
