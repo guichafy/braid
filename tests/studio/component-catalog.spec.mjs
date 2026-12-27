@@ -184,6 +184,32 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.unexpectedCommands)).toEqual([]);
 });
 
+test("scrolls a long linked catalog without moving the page or the static preview", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    const { componentCatalog, codeConnect } = window.projectDocuments;
+    for (let i = 0; i < 60; i++) {
+      const name = `Widget${i}`;
+      const importPath = `@/widgets/${name}`;
+      componentCatalog.localComponents.push({ ...componentCatalog.localComponents[0],
+        id: name, name, importPath, filePath: `src/widgets/${name}.tsx`, exportType: "named" });
+      codeConnect.entries.push({ ...codeConnect.entries[0], id: name, componentName: name, importPath, figmaNamePattern: name });
+    }
+  });
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  const preview = explorer(page).getByText("Prévia simulada", { exact: true });
+  await expect(preview).toBeInViewport();
+  const before = await preview.boundingBox();
+  const last = explorer(page).getByRole("button", { name: /Widget59.*Vinculado/ });
+  await expect(last).not.toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(page.viewportSize().height);
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await preview.boundingBox()).toEqual(before);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test("keeps Design System button preview unchanged after starting live preview, opens Props in a modal, and uses real-app React inspector for project components", async ({ page }) => {
   await page.evaluate(({ catalog, plan }) => {
     window.projectDocuments = { componentCatalog: catalog };
