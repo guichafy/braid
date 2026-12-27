@@ -35,6 +35,7 @@ async fn connected_with(
         visual_gate: visual_review::Gate::default(),
         canvas_write: Arc::new(AtomicBool::new(false)),
         turn: tokio::sync::Mutex::new(()),
+        page_opening: Default::default(),
         node_modules: Default::default(),
         mcp_bridge: Default::default(),
         code_bridge: Default::default(),
@@ -82,6 +83,26 @@ async fn until_editable(state: &ManagedAppState) {
 
 fn idle(state: &ManagedAppState) -> bool {
     !state.canvas_write.load(Ordering::Acquire) && state.turn.try_lock().is_ok()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_names_what_holds_the_turn() {
+    let repo = tempfile::tempdir().unwrap();
+    let state = connected("answer-prompt", repo.path()).await;
+    let opening = state.reserve_page_opening().unwrap();
+    assert!(matches!(state.reserve_turn(), Err(AppError::PageOpening)));
+    let error = ask(state.clone()).await.unwrap_err();
+    assert!(matches!(error, AppError::PageOpening), "{error}");
+    drop(opening);
+
+    // The page has opened, and now an agent holds the turn.
+    let turn = state.reserve_turn().unwrap();
+    let error = state.reserve_turn().unwrap_err();
+    assert_eq!(error.to_string(), "ACP protocol error: Aguarde a execução atual.");
+    assert!(matches!(state.reserve_page_opening(), Err(AppError::Acp(_))));
+    drop(turn);
+    assert!(state.reserve_page_opening().is_ok());
+    assert!(idle(&state));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -178,10 +178,7 @@ pub(crate) async fn prepare_template(
     state: State<'_, ManagedAppState>,
     studio: State<'_, Studio>,
 ) -> AppResult<DraftPreview> {
-    let _turn = state
-        .turn
-        .try_lock()
-        .map_err(|_| invalid("Aguarde o agente concluir a execução atual."))?;
+    let _turn = state.reserve_turn_or(|| invalid("Aguarde o agente concluir a execução atual."))?;
     let profile = choice.resolve(&state)?;
     let (origin, bytes) = match input {
         Input::Figma { path } => (

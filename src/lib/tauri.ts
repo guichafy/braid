@@ -106,6 +106,15 @@ const invokeWithWorkspace = async <T extends { workspace: WorkspaceSnapshot }>(c
   return { ...answer, workspace: await receive(answer.workspace) };
 };
 
+// While Chrome opens a page that the agent will see, the backend refuses to change the project. It
+// takes a moment and the person did not ask for it, so wait instead of showing the refusal.
+let sharedPageOpening: Promise<unknown> | null = null;
+
+async function afterSharedPage<T>(run: () => Promise<T>): Promise<T> {
+  await sharedPageOpening;
+  return run();
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -196,7 +205,7 @@ export const api = {
   startProject: (request: ProjectRequest, receive: (step: CreationStep) => void) => {
     const onStep = new Channel<CreationStep>();
     onStep.onmessage = receive;
-    return invokeWorkspace("start_project", { request, onStep });
+    return afterSharedPage(() => invokeWorkspace("start_project", { request, onStep }));
   },
   previewFigFile: (path: string) => invoke<FigPreview>("preview_fig_file", { path }),
   planDesignStart: (mappings: TokenMappingEntry[]) => invoke<DesignPlan | null>("plan_design_start", { mappings }),
@@ -273,7 +282,8 @@ export const api = {
     invoke<ShadcnThemePreview>("preview_shadcn_theme", { input }),
   // Saving the changed .fig files is not part of the input, which the Design MCP also receives.
   applyShadcnTheme: (input: ShadcnThemeInput, reviewId: string, saveDocuments: boolean) =>
-    invokeWithWorkspace<ApplyShadcnThemeResult>("apply_shadcn_theme", { input, reviewId, saveDocuments }),
+    afterSharedPage(() =>
+      invokeWithWorkspace<ApplyShadcnThemeResult>("apply_shadcn_theme", { input, reviewId, saveDocuments })),
   applyVariableMode: (docId: string, nodeId: string, modeId: string) =>
     invokeWorkspace("apply_variable_mode", { docId, nodeId, modeId }),
   applyCollectionMode: (docId: string, nodeId: string, collectionId: string, modeId: string) =>
@@ -316,7 +326,7 @@ export const api = {
     invokeWorkspace("update_ds_token_config", { input }),
   syncFigmaTokensToDs: () => invokeWorkspace("sync_figma_tokens_to_ds"),
   setActiveDesignSystem: (profileId: string) =>
-    invokeWorkspace("set_active_design_system", { profileId }),
+    afterSharedPage(() => invokeWorkspace("set_active_design_system", { profileId })),
   /** Imports that a project created by Figmify lacks. Empty for any other project. */
   unresolvedProfileImports: (profileId: string) =>
     invoke<string[]>("unresolved_profile_imports", { profileId }),
@@ -359,7 +369,7 @@ export const api = {
   switchCodeExperiment: (action: "start" | "apply" | "discard" | "discardWithoutReview", revision: string | null, fromOrigin: boolean) =>
     invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("switch_code_experiment", { action, revision, fromOrigin, confirmed: true }),
   setTargetRepository: (repoPath: string) =>
-    invokeWorkspace("set_target_repository", { repoPath }),
+    afterSharedPage(() => invokeWorkspace("set_target_repository", { repoPath })),
   inspectFastRefresh: () => invoke<FastRefreshPlan | null>("inspect_fast_refresh"),
   configureFastRefresh: (revision: string) => invoke<void>("configure_fast_refresh", { revision }),
   devServerState: (targetId: string | null) => invoke<DevServerSnapshot>("dev_server_state", { targetId }),
@@ -428,8 +438,11 @@ export const api = {
   removeSkill: (id: string) => invoke<ProjectSkill[]>("remove_skill", { id }),
   reportVisualIssue: (issue: VisualIssue) =>
     invoke<ProjectSkill[]>("report_visual_issue", { issue }),
-  openCodeBrowser: (url: string, width: number, height: number, share: boolean) =>
-    invoke<OpenBrowser>("open_code_browser", { url, width, height, share }),
+  openCodeBrowser: (url: string, width: number, height: number, share: boolean) => {
+    const opening = invoke<OpenBrowser>("open_code_browser", { url, width, height, share });
+    if (share) sharedPageOpening = opening.catch(() => {});
+    return opening;
+  },
   shareCodeBrowser: (id: string) => invoke<OpenBrowser>("share_code_browser", { id }),
   codeBrowserAction: (id: string, action: BrowserAction) =>
     invoke<BrowserFrame>("code_browser_action", { id, action }),

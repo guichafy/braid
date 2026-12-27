@@ -111,9 +111,7 @@ pub(crate) async fn set_external_mcp(
         return Ok(false);
     }
     let _turn = state
-        .turn
-        .try_lock()
-        .map_err(|_| AppError::InvalidInput("Aguarde o fim do turno atual.".into()))?;
+        .reserve_turn_or(|| AppError::InvalidInput("Aguarde o fim do turno atual.".into()))?;
     {
         let ws = state.workspace.lock();
         if ws.target_repo_path.is_none() {

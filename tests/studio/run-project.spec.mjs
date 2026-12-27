@@ -2414,6 +2414,22 @@ const rememberSharing = (page, project) => page.evaluate((path) => {
   localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project: path, value: true }]));
 }, project);
 
+test("choosing another project waits for the page that is opening for the agent", async ({ page }) => {
+  await rememberSharing(page, shop);
+  await open(page, plan(shop));
+  await page.evaluate(() => { window.openingGate = new Promise((resolve) => { window.finishOpening = resolve; }); });
+  await openDeveloper(page);
+  await expect(browser(page).getByLabel("Tamanho da página")).toBeDisabled();
+  await button(page, "Projetos").click();
+  await page.evaluate((value) => { window.dialogPath = value; }, blog);
+  await button(page, "Abrir projeto").click();
+  await expect(page.getByText("Abrindo projeto…").first()).toBeVisible();
+  await twoFrames(page);
+  expect(await read(page, "projectRequests")).toHaveLength(1);
+  await page.evaluate(() => window.finishOpening());
+  await expect(page.getByTitle(`Trocar repositório de código · ${blog}`)).toBeVisible();
+});
+
 // Another repository may be at the same path, so the approval and the sharing begin again.
 for (const place of ["Designer", "Desenvolvedor"]) {
   test(`confirming the commands again in ${place} opens the page apart until the person shares it`, async ({ page }) => {

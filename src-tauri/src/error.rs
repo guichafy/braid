@@ -27,6 +27,9 @@ pub enum AppError {
     #[error("Aguarde a instalação das dependências para enviar o pedido.")]
     InstallRunning,
 
+    #[error("O app está abrindo no navegador. Aguarde e tente de novo.")]
+    PageOpening,
+
     #[error("O arquivo não foi encontrado neste projeto.")]
     ProjectFileMissing,
 

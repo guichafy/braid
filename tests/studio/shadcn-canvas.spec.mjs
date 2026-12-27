@@ -1845,6 +1845,31 @@ test("applies to the code and the library with one review", async ({ page }) => 
   expect(await page.evaluate(() => [window.windowDestroyed, window.confirmRequests])).toEqual([true, []]);
 });
 
+test("applying waits for the page that is opening for the agent", async ({ page }) => {
+  await page.evaluate(() => {
+    localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project: "/projects/Loja", value: true }]));
+    window.openingGate = new Promise((resolve) => { window.finishOpening = resolve; });
+    window.devServerPlan = {
+      repoPath: "/projects/Loja", recommendedId: "root:dev", warnings: [],
+      targets: [{
+        id: "root:dev", name: "dev", framework: "vite", frameworkLabel: "Vite", packageManager: "npm", scriptName: "dev",
+        scriptCommand: "vite", lifecycleCommands: [], displayCommand: "npm run dev", cwdRelative: "", defaultPort: 5173,
+        revision: "script-1", trusted: true, dependenciesInstalled: true, portBlocked: false,
+        install: { state: "ready", packages: [], displayCommand: "npm install", trusted: true, created: true, revision: "install-1" },
+      }],
+    };
+  });
+  const dialog = await openDeveloperTheme(page);
+  await openAdvanced(dialog);
+  await button(dialog, "Verde").click();
+  await button(dialog, "Revisar alterações").click();
+  await button(dialog, "Aplicar tema").click();
+  await expect(button(dialog, "Aplicando…")).toBeDisabled();
+  expect(await page.evaluate(() => window.applyShadcnThemeRequests ?? [])).toEqual([]);
+  await page.evaluate(() => window.finishOpening());
+  await expect(page.getByText("Tema aplicado. Biblioteca.ds.fig foi salva.", { exact: true })).toBeVisible();
+});
+
 test("an incompatible repository opens with sync off", async ({ page }) => {
   await page.evaluate(() => { window.ambiguousThemeTarget = true; });
   const dialog = await openDeveloperTheme(page);

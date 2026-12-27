@@ -2126,4 +2126,32 @@ export function installTauri() {
       throw new Error("Comando inesperado: " + command);
     },
   };
+
+  // As in the backend, one thing at a time holds the turn: a request to an agent or Chrome while it
+  // opens a page that the agent sees. Everything that would change the project under it is refused.
+  let turnHolder = null;
+  const { invoke } = window.__TAURI_INTERNALS__;
+  const refusals = {
+    start_project: "Invalid input: Aguarde o agente antes de trocar de projeto.",
+    set_target_repository: "ACP protocol error: Aguarde a execução atual.",
+    set_active_design_system: "ACP protocol error: Aguarde a execução atual.",
+    apply_shadcn_theme: "ACP protocol error: Aguarde a execução atual.",
+    acp_send_prompt: "ACP protocol error: Já existe uma execução em andamento.",
+  };
+  window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+    const free = command === "apply_shadcn_theme" && !args.input.syncToCode && !args.saveDocuments;
+    if (turnHolder && refusals[command] && !free) {
+      throw turnHolder === "page" ? "O app está abrindo no navegador. Aguarde e tente de novo." : refusals[command];
+    }
+    const holds = command === "acp_send_prompt" ? "agent"
+      : command === "open_code_browser" && (args.share || browser?.share || sessions.get("code")?.devtoolsAttached) ? "page" : null;
+    if (!holds) return invoke(command, args);
+    turnHolder = holds;
+    try {
+      if (holds === "page") await window.openingGate;
+      return await invoke(command, args);
+    } finally {
+      turnHolder = null;
+    }
+  };
 }

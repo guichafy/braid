@@ -92,6 +92,8 @@ pub struct ManagedAppState {
     visual_gate: visual_review::Gate,
     canvas_write: Arc<AtomicBool>,
     turn: tokio::sync::Mutex<()>,
+    /// Whether the turn is only held while Chrome opens a page, which is not the work of an agent.
+    page_opening: AtomicBool,
     /// Held by whoever may change `node_modules`: an install, the Fast Refresh setup or a Code
     /// request to the agent.
     node_modules: Arc<tokio::sync::Mutex<()>>,
@@ -108,15 +110,41 @@ impl ManagedAppState {
     }
 
     fn reserve_turn(&self) -> AppResult<tokio::sync::MutexGuard<'_, ()>> {
-        self.turn
-            .try_lock()
-            .map_err(|_| AppError::Acp("Aguarde a execução atual.".into()))
+        self.reserve_turn_or(|| AppError::Acp("Aguarde a execução atual.".into()))
+    }
+
+    /// `busy` is the refusal when anything but the opening of a page holds the turn.
+    fn reserve_turn_or(
+        &self,
+        busy: impl FnOnce() -> AppError,
+    ) -> AppResult<tokio::sync::MutexGuard<'_, ()>> {
+        self.turn.try_lock().map_err(|_| {
+            if self.page_opening.load(Ordering::Acquire) { AppError::PageOpening } else { busy() }
+        })
+    }
+
+    fn reserve_page_opening(&self) -> AppResult<PageOpening<'_>> {
+        let turn = self.reserve_turn()?;
+        self.page_opening.store(true, Ordering::Release);
+        Ok(PageOpening { state: self, _turn: turn })
     }
 
     async fn reset_sessions(&self) {
         self.design.disconnect().await;
         self.code.disconnect().await;
         *self.preview.lock().await = None;
+    }
+}
+
+/// The turn while Chrome opens a page. However the opening ends, the next holder is another one.
+struct PageOpening<'a> {
+    state: &'a ManagedAppState,
+    _turn: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl Drop for PageOpening<'_> {
+    fn drop(&mut self) {
+        self.state.page_opening.store(false, Ordering::Release);
     }
 }
 
@@ -139,7 +167,7 @@ async fn start_project(
     app: AppHandle,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<WorkspaceUpdate> {
-    let _turn = state.turn.try_lock().map_err(|_| {
+    let _turn = state.reserve_turn_or(|| {
         AppError::InvalidInput("Aguarde o agente antes de trocar de projeto.".into())
     })?;
     let profiles = state.workspace.lock().design_systems.clone();
@@ -1549,9 +1577,7 @@ async fn send_prompt(
     emitter: EventEmitter,
 ) -> AppResult<Value> {
     let _turn = state
-        .turn
-        .try_lock()
-        .map_err(|_| AppError::Acp("Já existe uma execução em andamento.".into()))?;
+        .reserve_turn_or(|| AppError::Acp("Já existe uma execução em andamento.".into()))?;
     // Held until the turn ends. The Canvas chat never touches the project's files.
     let _node_modules = match mode {
         Mode::Design => None,
@@ -1943,6 +1969,7 @@ pub fn run() {
     let managed = ManagedAppState {
         canvas_write: canvas_write.clone(),
         turn: tokio::sync::Mutex::new(()),
+        page_opening: Default::default(),
         node_modules: Default::default(),
         workspace: workspace.clone(),
         design: AcpClientManager::default(),
@@ -2187,6 +2214,7 @@ mod acp_config_tests {
             visual_gate: visual_review::Gate::default(),
             canvas_write: Arc::new(AtomicBool::new(false)),
             turn: tokio::sync::Mutex::new(()),
+        page_opening: Default::default(),
             node_modules: Default::default(),
             mcp_bridge: Default::default(),
             code_bridge: Default::default(),
