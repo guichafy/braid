@@ -144,10 +144,10 @@ pub(crate) fn digest(files: &[PackageFile]) -> String   // name, bytes and the e
 
 Regras fixas:
 
-- Um plugin tem manifesto em `.claude-plugin/plugin.json`, `plugin.json` ou `.codex-plugin/plugin.json`, nesta ordem. `entry` é a entrada do marketplace. Itens vêm da união de manifesto, `entry` e pastas padrão, sem repetir.
+- Um plugin tem manifesto em `.claude-plugin/plugin.json`, `plugin.json` ou `.codex-plugin/plugin.json`, nesta ordem. `entry` é a entrada do marketplace. Itens vêm da união de manifesto, `entry` e pastas padrão, sem repetir. Uma entrada na raiz do marketplace que lista `skills` oferece só essas.
 - Uma skill avulsa tem `SKILL.md` na raiz. Um MCP avulso tem só `.mcp.json`, com um servidor.
-- Ids: `skill:<pasta>`, `mcp:<nome>`, `command:<nome>`, `agent:<nome>` e `hook:<Evento>:<8 dígitos do sha256 do JSON com matcher e hook>`. Um hook alterado vira outro item.
-- `unsupported` recebe os nomes legíveis: `LSP`, `Monitores`, `Temas`, `Executáveis`, `Estilos de resposta`.
+- Ids: `skill:<pasta>`, `mcp:<nome>`, `command:<nome>`, `agent:<nome>` e `hook:<Evento>:<32 dígitos do sha256 do JSON com matcher e hook>`. Um hook alterado vira outro item.
+- `unsupported` recebe os nomes legíveis: `LSP`, `Monitores`, `Temas`, `Executáveis`, `Estilos de resposta`, `Fluxos de trabalho`, `Configurações do plugin` e os campos desconhecidos do manifesto. Formas que os tipos não comportam, como comandos escritos no manifesto e MCPs com `headersHelper`, entram como `Comando <nome>` e `MCP <nome>`.
 - MCP chamado `figmify` ou `chrome-devtools` e MCP com transporte `sse` ou `ws` vão para `unsupported` como `MCP <nome>`.
 - `warnings` de uma skill cita `allowed-tools` que libera `Bash` e linhas com `` !`comando` ``.
 - `digest` é próprio dos pacotes. `toolkit::digest`, que fixa a skill do shadcn, não muda.
@@ -212,6 +212,7 @@ Regras fixas:
 - Sem arquivo gravado, `default_set` devolve o incluído no app. Gravado, vale o gravado, mesmo que o app traga uma versão nova.
 - Pastas: `files/<digest>/`, `defaults/<chave>.json` e `projects/<sha256 do caminho>.json`. Gravações por `write_private_atomic`. Arquivos entram por pasta temporária e `rename`.
 - Um JSON corrompido é erro, nunca um estado vazio.
+- `save_files` relê o que gravou e confere o digest, porque o macOS funde nomes que só diferem na normalização Unicode.
 
 - [ ] **Passo 1: testes que falham:**
 
@@ -305,6 +306,7 @@ Regras fixas:
 - Ficam os arquivos de apoio, com o bit de execução. Saem os itens desligados, os manifestos originais, `.mcp.json` e os tipos não usados. `hooks/hooks.json` é reescrito com os hooks ligados.
 - Em `shared`, `${CLAUDE_PLUGIN_ROOT}` no `SKILL.md` vira o caminho do plugin montado, porque só o Claude Code entende a variável.
 - Itens do pacote `Repository` usam a chave `repository` e o hash do próprio item. `acp_connect` acrescenta a `sent` o que `assemble` não vê: `repository/instructions:<arquivo>@<hash>` e `figmify/mcp:figmify@app`. O Chrome DevTools não entra, porque depende da prévia.
+- A cópia esvazia as pastas e os arquivos padrão do formato, inclusive `settings.json`, e repõe só os itens ligados. Nada que a revisão não listou pode sobrar em um lugar que o agente lê.
 - `plugin_data` é `data/<nome>/` na raiz do armazenamento.
 - `remove_stale` roda ao abrir o app, com 7 dias. Cada uso renova a data. Outra janela do app pode ter uma sessão aberta, então nada recente é apagado.
 
@@ -805,7 +807,7 @@ checkPackageUpdates(scope): { key: string; version: string }[]        // check_p
 
 - `review_package` baixa, grava em `files/` e devolve um `token` de uso único, guardado no backend e ligado a escopo, digest e origem. A interface nunca envia endereço nem conteúdo.
 - `approve_package` só aceita o digest revisado. Todos os itens vêm marcados, inclusive hooks, exceto MCP com o nome de outro ligado e MCP que pede chave.
-- `changed` lista os ids de hooks e MCPs novos ou diferentes em relação à versão aprovada. Aprovar uma atualização mantém desligado o que estava desligado.
+- `changed` lista os ids de hooks e MCPs novos ou diferentes em relação à versão aprovada, comparando o conteúdo e não só o id. Aprovar uma atualização mantém desligado o que estava desligado.
 - `NeedsKey`: um MCP cujo `env`, `headers` ou `args` cita uma variável sem valor padrão, fora `CLAUDE_PLUGIN_ROOT` e `CLAUDE_PLUGIN_DATA`. Até o PR 6, aparece como **Precisa de chave** e não é enviado.
 - Um MCP em `@latest` ou sem versão é fixado na publicada, conferida no npm. Se não houver versão exata, o item não é aprovado. `review_package` reescreve o servidor com a versão exata em `.mcp.json` **antes** de `save_files`, então o digest cobre o comando que roda. Um servidor declarado no manifesto vai para esse mesmo arquivo.
 

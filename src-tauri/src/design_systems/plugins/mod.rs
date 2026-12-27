@@ -1,0 +1,133 @@
+//! What an agent can receive from a plugin, a loose skill or a loose MCP server, all as one
+//! `Package`: a set of files with a digest and the items that a project can turn on.
+
+mod format;
+
+use crate::error::{AppError, AppResult};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+const MAX_FILES: usize = 300;
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+pub(crate) struct PackageFile {
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+    pub executable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PackageKind {
+    Plugin,
+    Skill,
+    Mcp,
+    /// Items found in the project, never named in a choice.
+    Repository,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ItemKind {
+    Skill,
+    Mcp,
+    Command,
+    Agent,
+    Hook,
+}
+
+/// Has no `Debug`, like every type that holds it: arguments, addresses, variables and headers may
+/// carry secrets.
+#[derive(Clone, PartialEq)]
+pub(crate) enum McpSpec {
+    Local {
+        command: String,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
+    Remote {
+        url: String,
+        headers: BTreeMap<String, String>,
+    },
+}
+
+/// Paths are relative to the package. An empty folder path is the package itself.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Content {
+    Folder(PathBuf),
+    File(PathBuf),
+    Hook {
+        event: String,
+        matcher: Option<String>,
+        hook: Value,
+    },
+    Mcp(McpSpec),
+}
+
+#[derive(Clone)]
+pub(crate) struct Item {
+    pub id: String,
+    pub kind: ItemKind,
+    pub name: String,
+    pub summary: String,
+    pub warnings: Vec<String>,
+    pub content: Content,
+}
+
+#[derive(Clone)]
+pub(crate) struct Package {
+    pub kind: PackageKind,
+    pub name: String,
+    pub summary: String,
+    pub version: Option<String>,
+    pub items: Vec<Item>,
+    /// Readable names of what the package has and Figmify does not deliver.
+    pub unsupported: Vec<String>,
+}
+
+impl Package {
+    pub fn key(&self) -> String {
+        match self.kind {
+            PackageKind::Plugin => format!("plugin:{}", self.name),
+            PackageKind::Skill => format!("skill:{}", self.name),
+            PackageKind::Mcp => format!("mcp:{}", self.name),
+            PackageKind::Repository => "repository".into(),
+        }
+    }
+}
+
+fn invalid(message: impl Into<String>) -> AppError {
+    AppError::InvalidInput(message.into())
+}
+
+/// Takes totals, so that a caller can stop before it reads a file that does not fit.
+fn check_limits(files: usize, bytes: u64) -> AppResult<()> {
+    if files > MAX_FILES || bytes > MAX_BYTES {
+        return Err(invalid(format!(
+            "O pacote passa do limite de {MAX_FILES} arquivos ou {} MiB.",
+            MAX_BYTES / (1024 * 1024)
+        )));
+    }
+    Ok(())
+}
+
+/// Checks the text instead of `Path::components`, which drops `.` and repeated separators.
+/// `:` covers Windows drives and alternate streams.
+fn is_safe_path(path: &str) -> bool {
+    path.split('/').all(|part| {
+        !matches!(part, "" | "." | "..")
+            && !part.contains(['\\', ':'])
+            && !part.contains(char::is_control)
+    })
+}
+
+/// Names become folder names and ids.
+fn is_valid_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && !name.starts_with(['.', '-'])
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
