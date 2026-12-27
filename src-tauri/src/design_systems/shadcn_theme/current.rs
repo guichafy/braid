@@ -392,6 +392,12 @@ pub(super) fn style_values(
     }
 }
 
+/// The style of the installed components. A project without a known one starts from the first.
+pub(super) fn code_style(ws: &WorkspaceState) -> String {
+    let detected = ws.detected_shadcn.as_ref().and_then(|d| d.style.as_deref());
+    canonical_style(detected).unwrap_or_else(|_| "Vega".into())
+}
+
 pub fn theme_context(
     ws: &WorkspaceState,
     doc_id: Option<&str>,
@@ -468,8 +474,7 @@ pub(super) fn context_in(
     // No frame says which style is in use. The code does: starting from the default mode of the
     // library would give its radius and measures back to theme.css on the next change of color.
     // A style that still waits for the code comes before the one that the code has.
-    let code_style =
-        canonical_style(detected.and_then(|d| d.style.as_deref())).unwrap_or_else(|_| "Vega".into());
+    let code_style = code_style(ws);
     let pending_style = sync::pending_style(ws).filter(|name| *name != code_style);
     let coded_style = pending_style
         .or_else(|| detected.and_then(|d| d.style.as_deref()))

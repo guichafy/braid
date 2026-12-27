@@ -1847,6 +1847,16 @@ mod tests {
 
     const PLACES: [&str; 3] = ["library", "screens", "own collections"];
 
+    /// What each of the next syncs writes into the code when it only has a color: the sheet and
+    /// the style. A project that never had the theme says what to expect of one that undid it.
+    fn next_syncs(ws: &mut WorkspaceState, views: [ThemeScope; 2]) -> Vec<(String, String)> {
+        let sync = |(view, value)| {
+            apply_in(ws, view, color(value), true);
+            (theme_css(ws), current::code_style(ws))
+        };
+        views.into_iter().zip(["#123456", "#654321"]).map(sync).collect()
+    }
+
     #[test]
     fn undo_gives_back_the_choice_that_the_profile_had() {
         use ThemeScope::{Frame, Library};
@@ -1974,6 +1984,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_syncs_after_an_undo_write_the_choices_into_the_code() {
+        use ThemeScope::{Frame, Library};
+        let mut failures = Vec::new();
+        for place in PLACES {
+            for views in [[Frame, Library], [Library, Frame]] {
+                let (_parent, mut control, ..) = designer_after_choices(place, true);
+                let expected = next_syncs(&mut control, views);
+                for sync in [true, false] {
+                    for style in ["vega", "nova"] {
+                        let (_parent, mut ws, id, _) = designer_after_choices(place, true);
+                        let theme = json!({"style": style, "radius": "0.75rem", "radiusSource": "custom", "font": "Arial"});
+                        apply_in(&mut ws, Frame, theme, sync);
+                        undo(&mut ws, &id);
+                        redo(&mut ws, &id);
+                        undo(&mut ws, &id);
+                        for (at, (now, then)) in next_syncs(&mut ws, views).iter().zip(&expected).enumerate() {
+                            let case = format!("{place} · {views:?} · sync {sync} · {style} · {at}");
+                            if now.0 != then.0 {
+                                let line = |css: &str| css.lines().find(|l| l.contains("--radius:")).unwrap_or_default().trim().to_owned();
+                                failures.push(format!("css · {case} · {} · {}", line(&now.0), line(&then.0)));
+                            }
+                            // A frame with its own style never changes the one of the code. The earlier
+                            // style waits there for the first sync of Desenvolvedor.
+                            let waits = sync && style == "nova" && place != "screens" && views[0] == Frame && at == 0;
+                            if now.1 != if waits { "Nova" } else { &then.1 } {
+                                failures.push(format!("style · {case} · {} · {}", now.1, then.1));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{} failures\n{}", failures.len(), failures.join("\n"));
     }
 
     #[test]
