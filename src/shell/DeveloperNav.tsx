@@ -15,11 +15,13 @@ const label = "sr-only min-[1350px]:not-sr-only";
 interface Props {
   page: CodePage;
   onPage: (page: CodePage) => void;
+  hasTheme: boolean;
+  /** `null` while the agent works. */
   onTheme: (() => void) | null;
 }
 
 /** The pages of the Developer view and its theme, in the top bar. */
-export function DeveloperNav({ page, onPage, onTheme }: Props) {
+export function DeveloperNav({ page, onPage, hasTheme, onTheme }: Props) {
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       <nav aria-label="Páginas do app" className="flex items-center gap-0.5">
@@ -37,8 +39,14 @@ export function DeveloperNav({ page, onPage, onTheme }: Props) {
           </button>
         ))}
       </nav>
-      {onTheme && (
-        <button type="button" title="Tema" onClick={onTheme} className={`${item} text-muted hover:bg-hover hover:text-ink`}>
+      {hasTheme && (
+        <button
+          type="button"
+          disabled={!onTheme}
+          title={onTheme ? "Tema" : "Aguarde o agente para mudar o tema"}
+          onClick={onTheme ?? undefined}
+          className={`${item} text-muted hover:bg-hover hover:text-ink`}
+        >
           <Palette size={15} aria-hidden="true" />
           <span className={label}>Tema</span>
         </button>

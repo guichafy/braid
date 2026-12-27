@@ -14,7 +14,7 @@ Depois de importar um `.fig`, você também pode pedir [todas as telas em sequê
 
 ### Painel do agente
 
-Em **Desenvolvedor**, o chat fica à esquerda de **App**, **Componentes** e **Arquivos**, as páginas escolhidas na barra superior. A visão abre em **App**; nos perfis shadcn, a barra superior também oferece **Tema**. Arraste a divisória para ajustar a largura sem deslocar as abas. Com foco na divisória, use as setas horizontais para ajustar, **Home** e **End** para ir aos limites e **Enter** ou clique duplo para restaurar. Na largura mínima da janela, o painel fica fixo em 350 px. A conversa ocupa toda a altura, com o campo de mensagem embaixo.
+Em **Desenvolvedor**, o chat fica à esquerda de **App**, **Componentes** e **Arquivos**, as páginas escolhidas na barra superior. A visão abre em **App**; nos perfis shadcn, a barra superior também oferece **Tema**, que espera o fim do pedido ao agente. Arraste a divisória para ajustar a largura sem deslocar as abas. Com foco na divisória, use as setas horizontais para ajustar, **Home** e **End** para ir aos limites e **Enter** ou clique duplo para restaurar. Na largura mínima da janela, o painel fica fixo em 350 px. A conversa ocupa toda a altura, com o campo de mensagem embaixo.
 
 **Recolher conversa**, no começo da barra do chat, dá a largura do painel ao **App** ou aos **Arquivos**; **Mostrar conversa** o traz de volta. Rascunho, anexos, posição da leitura e uma resposta em andamento continuam. O painel reabre sozinho quando chega um pedido de permissão, quando você usa **Enviar erros ao agente** ou quando um texto é preparado para este chat, como em **Pedir ao agente** ou **Enviar para o chat**. A escolha vale enquanto o projeto está aberto: ao entrar em um projeto, a conversa começa aberta.
 

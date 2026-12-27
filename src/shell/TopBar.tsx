@@ -56,7 +56,7 @@ export function FigmifyBrand() {
   );
 }
 
-const toolButton = "flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-body hover:bg-hover hover:text-ink";
+const toolButton = "flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap text-body hover:bg-hover hover:text-ink";
 
 export function TopBar({
   activeTab,
@@ -236,7 +236,7 @@ export function TopBar({
 
       {developerNav}
 
-      <div className="ml-auto flex shrink-0 items-center gap-1 xl:gap-1.5">
+      <div className="ml-auto flex items-center gap-1 xl:gap-1.5">
         {runProject}
         {activeTab === "canvas" && (
           <div className="flex items-center">
@@ -274,13 +274,14 @@ export function TopBar({
           className={`${toolButton} border border-line`}
           title={targetRepoPath ? `Trocar repositório de código · ${targetRepoPath}` : "Selecionar repositório do projeto"}
         >
-          <FolderGit2 size={15} aria-hidden="true" />
-          {/* The cut is on an inner element: not-sr-only would undo it on the same one. */}
-          <span className="sr-only min-[1350px]:not-sr-only">
+          <FolderGit2 size={15} className="shrink-0" aria-hidden="true" />
+          {/* The cut is on an inner element: not-sr-only would undo it on the same one. The column lets
+              the name give way, like the one of the profile, when the bar is full. */}
+          <span className="sr-only grid grid-cols-[minmax(0,max-content)] min-[1350px]:not-sr-only">
             <span className="block max-w-16 truncate min-[1400px]:max-w-28">{repoLabel}</span>
           </span>
         </button>
-        <span className="h-5 w-px bg-line xl:mx-1" aria-hidden="true" />
+        <span className="h-5 w-px shrink-0 bg-line xl:mx-1" aria-hidden="true" />
         <button type="button" className={toolButton} onClick={onCommands} aria-label="Paleta de comandos" title="Paleta de comandos (⌘K / Ctrl+K)">
           <Search size={15} aria-hidden="true" />
         </button>

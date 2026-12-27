@@ -1434,6 +1434,7 @@ export default function App() {
 
   const inProject = Boolean(projectPath) && !showProjects;
   const canEdit = inProject && inCanvasEditor && Boolean(selectedDocId) && !agentBusy;
+  const hasTheme = inProject && activeDesignSystem?.spec === "shadcn-registry";
   const canvasView = (page: CanvasPage) => {
     if (page === "tokens") setTokenFilter("");
     showView("designer", { canvasPage: page });
@@ -1455,7 +1456,7 @@ export default function App() {
     resume: showProjects && Boolean(projectPath) && (() => setShowProjects(false)),
     settings: !agentBusy && (() => setSettingsOpen(true)),
     systems: !agentBusy && (() => setDesignSystemsOpen(true)),
-    theme: inProject && !agentBusy && activeDesignSystem?.spec === "shadcn-registry" && (() => setThemeScope(projectScope)),
+    theme: hasTheme && !agentBusy && (() => setThemeScope(projectScope)),
     play: inProject && !!selectedDoc && !!selectedNode && (() => setPlayFrom(startingScreen(selectedDoc, selectedNode.id))),
     open: inProject && !agentBusy && (() => void handleOpenFig("screen")),
     library: inProject && !agentBusy && (() => void handleOpenFig("design_system")),
@@ -1506,7 +1507,7 @@ export default function App() {
           code={code}
           runProject={<RunProject controller={runner} devServer={devServer} notify={notify} />}
           developerNav={activeTab === "code" && (
-            <DeveloperNav page={codePage} onPage={codeView} onTheme={commands.theme || null} />
+            <DeveloperNav page={codePage} onPage={codeView} hasTheme={hasTheme} onTheme={commands.theme || null} />
           )}
           onOpenScreenFig={() => handleOpenFig("screen")}
           onOpenDsFig={() => handleOpenFig("design_system")}

@@ -173,6 +173,40 @@ test("a pending permission and a running agent show on the view switch from both
   await expect(viewButton(page, "developer").getByTitle("Em execução")).toHaveCount(0);
 });
 
+test("the theme stays in the bar of the app and waits for the agent", async ({ page }) => {
+  await page.evaluate(() => {
+    window.agentThinking = new Promise((resolve) => { window.finishTurn = resolve; });
+  });
+  await openDeveloper(page);
+  const theme = button(bar(page), "Tema");
+  // The pages of the app and the theme.
+  const width = () => theme.locator("..").evaluate((group) => group.getBoundingClientRect().width);
+  await expect(theme).toBeEnabled();
+  await expect(theme).toHaveAttribute("title", "Tema");
+  const before = await width();
+  await prompt(page).fill("Ajuste o app");
+  await prompt(page).press("Enter");
+  await expect(viewButton(page, "developer").getByTitle("Em execução")).toBeVisible();
+  await expect(theme).toBeDisabled();
+  await expect(theme).toHaveAttribute("title", "Aguarde o agente para mudar o tema");
+  expect(await width()).toBe(before);
+
+  await page.evaluate(() => window.finishTurn());
+  await expect(theme).toBeEnabled();
+  await theme.click();
+  await expect(page.getByRole("dialog", { name: /Tema/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Only a shadcn profile has a theme to change.
+  await page.evaluate(() => window.emitWorkspaceUpdate({
+    designSystems: [{ id: "marca", name: "Minha marca", brandColor: "#336699", spec: "npm-package", packageScope: "@marca/ui",
+      catalogComponents: [], codeConnect: { entries: [] }, referenceTokens: [] }],
+    activeDesignSystemId: "marca",
+  }));
+  await expect(button(bar(page), "Minha marca")).toBeVisible();
+  await expect(theme).toHaveCount(0);
+});
+
 test("the top bar fits in one line in the longest state", async ({ page }) => {
   const folder = "loja-virtual-de-calcados-e-acessorios-para-o-verao";
   await page.evaluate((folder) => {
