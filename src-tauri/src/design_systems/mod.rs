@@ -12,6 +12,8 @@ pub(crate) mod library_store;
 pub mod marketplace;
 mod npx;
 pub(crate) mod own_registry;
+#[allow(dead_code)]
+mod plugins;
 pub mod registry;
 pub(crate) mod registry_preview;
 pub mod shadcn;

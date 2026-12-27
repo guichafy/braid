@@ -1,0 +1,1872 @@
+//! Reads a package from its files, in the format of https://code.claude.com/docs/en/plugins-reference.
+//! The files come from third parties: whatever cannot be understood is an error, and whatever Figmify
+//! does not deliver is named, so that the review never misses a part.
+//!
+//! Errors reach the interface. They name files and items, never values, and drop the text of `serde_json`,
+//! which quotes the file.
+
+use super::{
+    check_limits, invalid, is_safe_path, is_valid_name, Content, Item, ItemKind, McpSpec, Package,
+    PackageFile, PackageKind,
+};
+use crate::error::{AppError, AppResult};
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+type Object = Map<String, Value>;
+
+const MANIFESTS: [&str; 3] = [
+    ".claude-plugin/plugin.json",
+    "plugin.json",
+    ".codex-plugin/plugin.json",
+];
+const SERVERS: &str = ".mcp.json";
+const HOOKS: &str = "hooks/hooks.json";
+const SKILLS: &str = "skills";
+/// Read by the agent even when no manifest names them.
+const PLACES: [&str; 15] = [
+    MANIFESTS[0],
+    MANIFESTS[1],
+    MANIFESTS[2],
+    SERVERS,
+    HOOKS,
+    SKILLS,
+    "commands",
+    "agents",
+    ".lsp.json",
+    "settings.json",
+    "monitors/monitors.json",
+    "themes",
+    "bin",
+    "output-styles",
+    "workflows",
+];
+/// Readable name, place in the package and manifest key.
+const UNSUPPORTED: [(&str, Option<&str>, Option<&str>); 10] = [
+    ("LSP", Some(".lsp.json"), Some("lspServers")),
+    ("Monitores", Some("monitors"), Some("monitors")),
+    ("Temas", Some("themes"), Some("themes")),
+    ("Executáveis", Some("bin"), None),
+    (
+        "Estilos de resposta",
+        Some("output-styles"),
+        Some("outputStyles"),
+    ),
+    ("Fluxos de trabalho", Some("workflows"), Some("workflows")),
+    // Can choose an agent for the session and run a command.
+    (
+        "Configurações do plugin",
+        Some("settings.json"),
+        Some("settings"),
+    ),
+    ("Configuração do usuário", None, Some("userConfig")),
+    ("Canais", None, Some("channels")),
+    ("Dependências", None, Some("dependencies")),
+];
+/// Fields of a manifest or of a marketplace entry that only describe the plugin, or are read here.
+const KNOWN_FIELDS: [&str; 33] = [
+    "$schema",
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "license",
+    "keywords",
+    "metadata",
+    "icon",
+    "documentationUrl",
+    "supportUrl",
+    "privacyPolicyUrl",
+    "termsOfServiceUrl",
+    "defaultEnabled",
+    "engines",
+    "network",
+    "types",
+    "interface",
+    "source",
+    "category",
+    "tags",
+    "strict",
+    "relevance",
+    "experimental",
+    "evals",
+    "skills",
+    "commands",
+    "agents",
+    "hooks",
+    "mcpServers",
+];
+/// Servers that Figmify itself provides.
+const RESERVED: [&str; 2] = ["figmify", "chrome-devtools"];
+
+/// `entry` is the plugin's entry in a marketplace. For a loose skill or server it only names or describes it.
+pub(crate) fn read_package(
+    kind: PackageKind,
+    files: &[PackageFile],
+    entry: Option<&Value>,
+) -> AppResult<Package> {
+    let files = Files::new(files)?;
+    let entry = entry
+        .map(|entry| object(entry, "a entrada do marketplace"))
+        .transpose()?;
+    match kind {
+        PackageKind::Plugin => read_plugin(files, entry),
+        PackageKind::Skill => read_skill(files, entry),
+        PackageKind::Mcp => read_server(files, entry),
+        PackageKind::Repository => Err(invalid("Os itens do repositório não formam um pacote.")),
+    }
+}
+
+/// Covers the name, the content and the executable bit of every file, in any order. Paths must have been
+/// checked before, as `read_package` does: here `\` and `/`, or two invalid names, can give the same digest.
+pub(crate) fn digest(files: &[PackageFile]) -> String {
+    let mut named: Vec<_> = files
+        .iter()
+        .map(|file| (file.path.to_string_lossy().replace('\\', "/"), file))
+        .collect();
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hash = Sha256::new();
+    for (name, file) in named {
+        hash.update(Sha256::digest(name.as_bytes()));
+        hash.update(Sha256::digest(&file.bytes));
+        hash.update([u8::from(file.executable)]);
+    }
+    hex(&hash.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn read_plugin(files: Files, entry: Option<&Object>) -> AppResult<Package> {
+    for place in PLACES {
+        files.check_spelling(place)?;
+    }
+    let manifest = MANIFESTS.into_iter().find(|path| files.get(path).is_some());
+    let manifest = match manifest {
+        Some(path) => Some(object(&files.json(path)?, path)?.clone()),
+        None => None,
+    };
+    let sources: Vec<&Object> = manifest.as_ref().into_iter().chain(entry).collect();
+    if sources.is_empty() {
+        return Err(invalid("O plugin não tem um manifesto plugin.json."));
+    }
+    let mut package = describe(PackageKind::Plugin, &sources)?;
+    let mut reader = Reader::new(files);
+    reader.skills(&sources, entry, &package.name)?;
+    reader.commands(&sources)?;
+    for source in &sources {
+        for path in list(source, "agents")? {
+            reader.markdown(ItemKind::Agent, path)?;
+        }
+    }
+    reader.markdown_folder(ItemKind::Agent, "agents")?;
+    reader.hooks(&sources)?;
+    if reader.files.get(SERVERS).is_some() {
+        reader.server_file(SERVERS)?;
+    }
+    for value in sources.iter().filter_map(|source| source.get("mcpServers")) {
+        for value in one_or_many(value) {
+            reader.servers(value)?;
+        }
+    }
+    reader.name_unsupported(&sources);
+    reader.name_other_manifests();
+    reader.finish(&mut package)?;
+    Ok(package)
+}
+
+fn read_skill(files: Files, entry: Option<&Object>) -> AppResult<Package> {
+    if !files.has_skill("")? {
+        return Err(invalid("A skill não tem um arquivo SKILL.md na raiz."));
+    }
+    let header = Header::read(&files.text("SKILL.md"));
+    let mut source = entry.cloned().unwrap_or_default();
+    // The folder that the caller names is the id. Without it, the skill names itself.
+    for key in ["name", "description"] {
+        if let (false, Some(text)) = (source.contains_key(key), header.text(key)) {
+            source.insert(key.into(), text.into());
+        }
+    }
+    let mut package = describe(PackageKind::Skill, &[&source])?;
+    let mut reader = Reader::new(files);
+    reader.skill("", &package.name)?;
+    reader.finish(&mut package)?;
+    Ok(package)
+}
+
+fn read_server(files: Files, entry: Option<&Object>) -> AppResult<Package> {
+    if files.by_path.len() != 1 || files.get(SERVERS).is_none() {
+        return Err(invalid(
+            "Um servidor MCP avulso precisa ter só o arquivo .mcp.json.",
+        ));
+    }
+    let mut reader = Reader::new(files);
+    reader.server_file(SERVERS)?;
+    let (1, Some((name, _, _))) = (reader.servers.len(), reader.servers.values().next()) else {
+        return Err(invalid(
+            "O arquivo .mcp.json de um servidor avulso precisa ter exatamente um servidor.",
+        ));
+    };
+    let mut source = entry.cloned().unwrap_or_default();
+    source.insert("name".into(), name.as_str().into());
+    let mut package = describe(PackageKind::Mcp, &[&source])?;
+    reader.finish(&mut package)?;
+    Ok(package)
+}
+
+/// The first source that has a field decides it.
+fn describe(kind: PackageKind, sources: &[&Object]) -> AppResult<Package> {
+    let text = |key: &str| -> AppResult<Option<&str>> {
+        for source in sources {
+            if let Some(value) = source.get(key) {
+                return value
+                    .as_str()
+                    .map(Some)
+                    .ok_or_else(|| unreadable(&format!("o campo {key}")));
+            }
+        }
+        Ok(None)
+    };
+    let name = text("name")?.ok_or_else(|| invalid("O pacote não informa o próprio nome."))?;
+    Ok(Package {
+        kind,
+        name: valid_name(name)?.to_owned(),
+        summary: clean(text("description")?.unwrap_or_default(), 600),
+        version: text("version")?.map(|version| clean(version, 100)),
+        items: Vec::new(),
+        unsupported: Vec::new(),
+    })
+}
+
+struct Files<'a> {
+    by_path: BTreeMap<&'a str, &'a PackageFile>,
+    /// How every file and folder is written, by the name that macOS treats as equal.
+    spelling: BTreeMap<String, &'a str>,
+}
+
+impl<'a> Files<'a> {
+    fn new(files: &'a [PackageFile]) -> AppResult<Self> {
+        check_limits(
+            files.len(),
+            files.iter().map(|file| file.bytes.len() as u64).sum(),
+        )?;
+        let (mut by_path, mut spelling) = (BTreeMap::new(), BTreeMap::new());
+        for file in files {
+            let path = file
+                .path
+                .to_str()
+                .filter(|path| is_safe_path(path))
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "O pacote tem um caminho não aceito: “{}”.",
+                        shown(&file.path.to_string_lossy())
+                    ))
+                })?;
+            if by_path.insert(path, file).is_some() {
+                return Err(mixed_up(path));
+            }
+            let folders = path.match_indices('/').map(|(end, _)| &path[..end]);
+            for part in folders.chain([path]) {
+                if spelling
+                    .insert(fold(part), part)
+                    .is_some_and(|known| known != part)
+                {
+                    return Err(mixed_up(path));
+                }
+            }
+        }
+        let files = Self { by_path, spelling };
+        // A name cannot be both a file and a folder.
+        match files.by_path.keys().find(|path| files.has_folder(path)) {
+            Some(path) => Err(mixed_up(path)),
+            None => Ok(files),
+        }
+    }
+
+    fn get(&self, path: &str) -> Option<&'a PackageFile> {
+        self.by_path.get(path).copied()
+    }
+
+    /// Every file in `folder`, with its path in the package and in the folder.
+    fn under(&self, folder: &str) -> Vec<(&'a str, &'a str)> {
+        let inside = |path: &'a str| match folder {
+            "" => Some(path),
+            _ => path.strip_prefix(folder)?.strip_prefix('/'),
+        };
+        self.by_path
+            .keys()
+            .filter_map(|path| Some((*path, inside(path)?)))
+            .collect()
+    }
+
+    fn has_folder(&self, folder: &str) -> bool {
+        !self.under(folder).is_empty()
+    }
+
+    /// macOS opens `Hooks/hooks.json` as `hooks/hooks.json`, so the agent would read what the review missed.
+    fn check_spelling(&self, place: &str) -> AppResult<()> {
+        match self.spelling.get(&fold(place)) {
+            Some(written) if *written != place => Err(invalid(format!(
+                "O caminho “{}” precisa ser escrito como “{place}”.",
+                shown(written)
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    fn has_skill(&self, folder: &str) -> AppResult<bool> {
+        let path = join(folder, "SKILL.md");
+        self.check_spelling(&path)?;
+        Ok(self.get(&path).is_some())
+    }
+
+    /// Markdown reaches the agent even with invalid characters, so it is read in the same way here.
+    fn text(&self, path: &str) -> String {
+        self.get(path)
+            .map(|file| String::from_utf8_lossy(&file.bytes).into_owned())
+            .unwrap_or_default()
+    }
+
+    fn json(&self, path: &str) -> AppResult<Value> {
+        let bytes = self
+            .get(path)
+            .map(|file| file.bytes.as_slice())
+            .unwrap_or_default();
+        serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+            .map_err(|_| unreadable(path))
+    }
+}
+
+struct Reader<'a> {
+    files: Files<'a>,
+    /// By folded id: ids that differ only in case are the same file on macOS.
+    items: BTreeMap<String, Item>,
+    /// By folded name: the name, the definition when it can be delivered, and the original one.
+    servers: BTreeMap<String, (String, Option<McpSpec>, Value)>,
+    /// Files and folders already listed: the default folders do not list them again under another name.
+    seen: BTreeSet<(ItemKind, String)>,
+    unsupported: BTreeSet<String>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(files: Files<'a>) -> Self {
+        Self {
+            files,
+            items: BTreeMap::new(),
+            servers: BTreeMap::new(),
+            seen: BTreeSet::new(),
+            unsupported: BTreeSet::new(),
+        }
+    }
+
+    fn finish(mut self, package: &mut Package) -> AppResult<()> {
+        self.check_nested_skills()?;
+        package.items = self.items.into_values().collect();
+        package.items.sort_by(|a, b| a.id.cmp(&b.id));
+        package.unsupported = self.unsupported.into_iter().collect();
+        Ok(())
+    }
+
+    /// Codex looks for skills at any depth, so one inside another would reach it without being listed.
+    fn check_nested_skills(&mut self) -> AppResult<()> {
+        let folder = |item: &Item| match &item.content {
+            Content::Folder(folder) => folder.to_str().map(str::to_owned),
+            _ => None,
+        };
+        let folders: BTreeSet<_> = self.items.values().filter_map(folder).collect();
+        let root = folders.contains("");
+        for (path, _) in self.files.under("") {
+            let (inner, name) = path.rsplit_once('/').unwrap_or(("", path));
+            if fold(name) != "skill.md" {
+                continue;
+            }
+            let mut parents = inner.match_indices('/').map(|(end, _)| &inner[..end]);
+            if parents.any(|parent| folders.contains(parent)) {
+                return Err(invalid(format!(
+                    "O pacote tem um SKILL.md dentro de outra skill: “{}”.",
+                    shown(path)
+                )));
+            }
+            if root && !folders.contains(inner) {
+                self.unsupported.insert(format!("Skill {}", shown(inner)));
+            }
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, item: Item) -> AppResult<()> {
+        let key = fold(&item.id);
+        match self.items.get(&key) {
+            None => {
+                self.items.insert(key, item);
+            }
+            Some(known) if known.id == item.id && known.content == item.content => {}
+            Some(_) => {
+                return Err(invalid(format!(
+                    "O pacote tem dois itens diferentes com o mesmo nome: “{}”.",
+                    item.name
+                )))
+            }
+        }
+        Ok(())
+    }
+
+    fn skills(
+        &mut self,
+        sources: &[&Object],
+        entry: Option<&Object>,
+        plugin: &str,
+    ) -> AppResult<()> {
+        // Several plugins can share the marketplace root, and each entry lists its own skills there.
+        let listing = entry.filter(|entry| {
+            matches!(
+                entry.get("source").and_then(Value::as_str),
+                Some("." | "./")
+            ) && entry
+                .get("skills")
+                .is_some_and(|skills| !one_or_many(skills).is_empty())
+        });
+        if let Some(entry) = listing {
+            return list(entry, "skills")?
+                .into_iter()
+                .try_for_each(|path| self.skill_folder(path, plugin));
+        }
+        for source in sources {
+            for path in list(source, "skills")? {
+                self.skill_folder(path, plugin)?;
+            }
+        }
+        if self.files.has_folder(SKILLS) {
+            self.skill_folder("./skills", plugin)
+        } else if !sources.iter().any(|source| source.contains_key("skills"))
+            && self.files.has_skill("")?
+        {
+            self.root_skill(plugin)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Either one skill or a folder of skills.
+    fn skill_folder(&mut self, declared: &str, plugin: &str) -> AppResult<()> {
+        let folder = if declared == "." {
+            String::new()
+        } else {
+            resolve(declared)?
+        };
+        if !self.files.has_folder(&folder) {
+            return Err(missing(declared));
+        }
+        if !self.files.has_skill(&folder)? {
+            self.skill_children(&folder)
+        } else if folder.is_empty() {
+            self.root_skill(plugin)
+        } else {
+            self.skill(&folder, folder.rsplit('/').next().unwrap_or_default())
+        }
+    }
+
+    fn skill_children(&mut self, folder: &str) -> AppResult<()> {
+        let children: BTreeSet<_> = self
+            .files
+            .under(folder)
+            .into_iter()
+            .filter_map(|(_, path)| Some(path.split_once('/')?.0))
+            .collect();
+        for child in children {
+            let path = join(folder, child);
+            if self.files.has_skill(&path)? {
+                self.skill(&path, child)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn root_skill(&mut self, plugin: &str) -> AppResult<()> {
+        let name = Header::read(&self.files.text("SKILL.md"))
+            .text("name")
+            .filter(|name| is_valid_name(name));
+        self.skill("", name.as_deref().unwrap_or(plugin))
+    }
+
+    fn skill(&mut self, folder: &str, name: &str) -> AppResult<()> {
+        if !self.seen.insert((ItemKind::Skill, folder.to_owned())) {
+            return Ok(());
+        }
+        let text = self.files.text(&join(folder, "SKILL.md"));
+        let mut warnings = warnings(&text);
+        // Codex installs the servers that this file asks for, and may not ask first.
+        let codex = fold(&join(folder, "agents/openai.yaml"));
+        let codex = self.files.spelling.get(&codex);
+        let codex = codex.map(|path| self.files.text(path)).unwrap_or_default();
+        if codex.contains("dependencies") || codex.contains('\\') {
+            warnings.push(
+                "No Codex, pode instalar servidores MCP que não aparecem nesta lista (agents/openai.yaml)."
+                    .into(),
+            );
+        }
+        self.add(Item {
+            id: format!("skill:{}", valid_name(name)?),
+            kind: ItemKind::Skill,
+            name: name.to_owned(),
+            summary: summary(&text),
+            warnings,
+            content: Content::Folder(folder.into()),
+        })
+    }
+
+    fn commands(&mut self, sources: &[&Object]) -> AppResult<()> {
+        for source in sources {
+            if let Some(Value::Object(map)) = source.get("commands") {
+                for (name, command) in map {
+                    self.mapped_command(name, command)?;
+                }
+                continue;
+            }
+            for path in list(source, "commands")? {
+                self.markdown(ItemKind::Command, path)?;
+            }
+        }
+        self.markdown_folder(ItemKind::Command, "commands")
+    }
+
+    fn mapped_command(&mut self, name: &str, command: &Value) -> AppResult<()> {
+        let place = format!("o comando “{}” do manifesto", valid_name(name)?);
+        let command = object(command, &place)?;
+        let text = |key: &str| match command.get(key) {
+            None => Ok(None),
+            Some(value) => value.as_str().map(Some).ok_or_else(|| unreadable(&place)),
+        };
+        let path = match (text("source")?, text("content")?) {
+            (Some(declared), None) => Some(self.file(declared, "md")?),
+            (None, Some(_)) => None,
+            _ => return Err(unreadable(&place)),
+        };
+        if let Some(path) = &path {
+            self.seen.insert((ItemKind::Command, path.clone()));
+        }
+        let described = text("description")?;
+        let options = ["argumentHint", "model", "allowedTools"]
+            .iter()
+            .any(|key| command.contains_key(*key));
+        match path {
+            Some(path) if !options => self.markdown_item(ItemKind::Command, name, &path, described),
+            // An item only points to a file, so the text or the options would be lost.
+            _ => {
+                self.unsupported.insert(format!("Comando {name}"));
+                Ok(())
+            }
+        }
+    }
+
+    fn file(&self, declared: &str, extension: &str) -> AppResult<String> {
+        let path = resolve(declared)?;
+        if self.files.get(&path).is_none() {
+            return Err(missing(declared));
+        }
+        if stem(&path, extension).is_none() {
+            return Err(invalid(format!(
+                "O caminho “{}” precisa ser de um arquivo .{extension}.",
+                shown(declared)
+            )));
+        }
+        Ok(path)
+    }
+
+    /// A folder is only accepted for commands, as in Claude Code.
+    fn markdown(&mut self, kind: ItemKind, declared: &str) -> AppResult<()> {
+        let path = resolve(declared)?;
+        if kind == ItemKind::Command && self.files.has_folder(&path) {
+            return self.markdown_folder(kind, &path);
+        }
+        let path = self.file(declared, "md")?;
+        let name = path
+            .rsplit('/')
+            .next()
+            .and_then(|name| stem(name, "md"))
+            .unwrap_or_default();
+        if !self.seen.insert((kind, path.clone())) {
+            return Ok(());
+        }
+        self.markdown_item(kind, name, &path, None)
+    }
+
+    /// Subfolders are part of the name.
+    fn markdown_folder(&mut self, kind: ItemKind, folder: &str) -> AppResult<()> {
+        for (path, relative) in self.files.under(folder) {
+            let Some(name) = stem(relative, "md") else {
+                continue;
+            };
+            if self.seen.insert((kind, path.to_owned())) {
+                self.markdown_item(kind, &name.replace('/', "."), path, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn markdown_item(
+        &mut self,
+        kind: ItemKind,
+        name: &str,
+        path: &str,
+        described: Option<&str>,
+    ) -> AppResult<()> {
+        let text = self.files.text(path);
+        let command = kind == ItemKind::Command;
+        self.add(Item {
+            id: format!(
+                "{}:{}",
+                if command { "command" } else { "agent" },
+                valid_name(name)?
+            ),
+            kind,
+            name: name.to_owned(),
+            summary: described.map_or_else(|| summary(&text), |text| clean(text, 600)),
+            // A command has the same header as a skill. Claude Code ignores these fields in agents.
+            warnings: if command { warnings(&text) } else { vec![] },
+            content: Content::File(path.into()),
+        })
+    }
+
+    fn hooks(&mut self, sources: &[&Object]) -> AppResult<()> {
+        if self.files.get(HOOKS).is_some() {
+            self.hook_file(HOOKS)?;
+        }
+        for value in sources.iter().filter_map(|source| source.get("hooks")) {
+            for value in one_or_many(value) {
+                match value {
+                    Value::String(declared) => {
+                        let path = self.file(declared, "json")?;
+                        self.hook_file(&path)?;
+                    }
+                    Value::Object(events) => self.hook_events(events, "o campo hooks")?,
+                    _ => return Err(unreadable("o campo hooks")),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn hook_file(&mut self, path: &str) -> AppResult<()> {
+        let value = self.files.json(path)?;
+        let file = object(&value, path)?;
+        // Code that Claude Code loads into itself.
+        let modules = file.contains_key("modules");
+        if modules {
+            self.unsupported.insert("Módulos de hooks".into());
+        }
+        match file.get("hooks") {
+            Some(Value::Object(events)) => self.hook_events(events, path),
+            None if modules => Ok(()),
+            _ => Err(unreadable(path)),
+        }
+    }
+
+    fn hook_events(&mut self, events: &Object, place: &str) -> AppResult<()> {
+        let unexpected = || unreadable(place);
+        for (event, groups) in events {
+            valid_name(event)?;
+            for group in groups.as_array().ok_or_else(unexpected)? {
+                let group = object(group, place)?;
+                let matcher = match group.get("matcher") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(matcher)) => Some(matcher.clone()),
+                    Some(_) => return Err(unexpected()),
+                };
+                for hook in group
+                    .get("hooks")
+                    .and_then(Value::as_array)
+                    .ok_or_else(unexpected)?
+                {
+                    let kind = hook
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .ok_or_else(unexpected)?;
+                    let mut summary = format!("Tipo: {kind}");
+                    if let Some(matcher) = matcher.as_deref().filter(|matcher| !matcher.is_empty())
+                    {
+                        summary.push_str(&format!(". Filtro: {matcher}"));
+                    }
+                    self.add(Item {
+                        id: format!("hook:{event}:{}", hook_digits(matcher.as_deref(), hook)),
+                        kind: ItemKind::Hook,
+                        name: event.clone(),
+                        summary: clean(&summary, 600),
+                        warnings: vec![],
+                        content: Content::Hook {
+                            event: event.clone(),
+                            matcher: matcher.clone(),
+                            hook: hook.clone(),
+                        },
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One value of `mcpServers`: a file, a bundle or the servers themselves.
+    fn servers(&mut self, value: &Value) -> AppResult<()> {
+        let place = "o campo mcpServers";
+        let declared = match value {
+            Value::String(declared) => declared,
+            Value::Object(servers) => return self.server_map(servers, place),
+            _ => return Err(unreadable(place)),
+        };
+        // The address may be private, so neither an error nor the name of the bundle shows it.
+        let path = if let Some(address) = declared.strip_prefix("https://") {
+            let address = address.split(['?', '#']).next().unwrap_or_default();
+            let (_, path) = address.split_once('/').unwrap_or_default();
+            if bundle_stem(path).is_none() {
+                return Err(unreadable(place));
+            }
+            path.to_owned()
+        } else {
+            resolve(declared)?
+        };
+        let Some(stem) = bundle_stem(&path) else {
+            let path = self.file(declared, "json")?;
+            return self.server_file(&path);
+        };
+        if !declared.starts_with("https://") && self.files.get(&path).is_none() {
+            return Err(missing(declared));
+        }
+        let name = if is_valid_name(stem) {
+            stem
+        } else {
+            "sem nome"
+        };
+        self.unsupported.insert(format!("MCP {name}"));
+        Ok(())
+    }
+
+    /// The `mcpServers` wrapper is optional in a file.
+    fn server_file(&mut self, path: &str) -> AppResult<()> {
+        let value = self.files.json(path)?;
+        let file = object(&value, path)?;
+        match file.get("mcpServers") {
+            Some(servers) => self.server_map(object(servers, path)?, path),
+            None => self.server_map(file, path),
+        }
+    }
+
+    fn server_map(&mut self, servers: &Object, place: &str) -> AppResult<()> {
+        for (name, definition) in servers {
+            let spec = server(object(definition, place)?).ok_or_else(|| unreadable(place))?;
+            valid_name(name)?;
+            let spec = spec.filter(|_| !RESERVED.contains(&fold(name).as_str()));
+            if let Some((known, other, original)) = self.servers.get(&fold(name)) {
+                if known == name && (original == definition || (spec.is_some() && *other == spec)) {
+                    continue;
+                }
+                return Err(invalid(format!(
+                    "O pacote define o servidor MCP “{name}” de formas diferentes."
+                )));
+            }
+            self.servers
+                .insert(fold(name), (name.clone(), spec.clone(), definition.clone()));
+            let Some(spec) = spec else {
+                self.unsupported.insert(format!("MCP {name}"));
+                continue;
+            };
+            let summary = match &spec {
+                McpSpec::Local { .. } => "Servidor local",
+                McpSpec::Remote { .. } => "Servidor remoto",
+            };
+            self.add(Item {
+                id: format!("mcp:{name}"),
+                kind: ItemKind::Mcp,
+                name: name.clone(),
+                summary: summary.into(),
+                warnings: vec![],
+                content: Content::Mcp(spec),
+            })?;
+        }
+        Ok(())
+    }
+
+    fn name_unsupported(&mut self, sources: &[&Object]) {
+        let declares = |key: &str| {
+            sources.iter().any(|source| {
+                let experimental = source.get("experimental").and_then(|value| value.get(key));
+                source
+                    .get(key)
+                    .or(experimental)
+                    .is_some_and(|value| !value.is_null())
+            })
+        };
+        for (name, place, key) in UNSUPPORTED {
+            let exists = |place| self.files.get(place).is_some() || self.files.has_folder(place);
+            if place.is_some_and(exists) || key.is_some_and(declares) {
+                self.unsupported.insert(name.into());
+            }
+        }
+        let known = |key: &str| {
+            KNOWN_FIELDS.contains(&key)
+                || UNSUPPORTED.iter().any(|(_, _, field)| *field == Some(key))
+        };
+        for source in sources {
+            let experimental = source.get("experimental").and_then(Value::as_object);
+            let inner = experimental
+                .into_iter()
+                .flat_map(Map::keys)
+                .map(|key| ("experimental.", key));
+            for (prefix, key) in source.keys().map(|key| ("", key)).chain(inner) {
+                if !known(key) {
+                    self.unsupported
+                        .insert(format!("Campo {prefix}{}", shown(key)));
+                }
+            }
+        }
+    }
+
+    /// Only the first manifest is read.
+    fn name_other_manifests(&mut self) {
+        let mut found = MANIFESTS
+            .iter()
+            .filter_map(|path| Some((path, self.files.get(path)?)));
+        let Some((_, first)) = found.next() else {
+            return;
+        };
+        for (path, _) in found.filter(|(_, other)| other.bytes != first.bytes) {
+            self.unsupported.insert(format!("Manifesto {path}"));
+        }
+    }
+}
+
+/// `None` when the definition is malformed, and `Some(None)` when it is valid but cannot be delivered.
+fn server(definition: &Object) -> Option<Option<McpSpec>> {
+    let texts = |key: &str| match definition.get(key) {
+        None => Some(BTreeMap::new()),
+        Some(value) => value
+            .as_object()?
+            .iter()
+            .map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+            .collect(),
+    };
+    let text = |key: &str| {
+        definition
+            .get(key)?
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+    };
+    let transport = match definition.get("type") {
+        None => "stdio",
+        Some(value) => value.as_str()?,
+    };
+    match transport {
+        // Claude Code takes an address without a type for a mistake, and does not load the server.
+        "stdio" if !definition.contains_key("command") && definition.contains_key("url") => {
+            Some(None)
+        }
+        "stdio" => {
+            let args = match definition.get("args") {
+                None => vec![],
+                Some(args) => args
+                    .as_array()?
+                    .iter()
+                    .map(|arg| arg.as_str().map(Into::into))
+                    .collect::<Option<_>>()?,
+            };
+            Some(Some(McpSpec::Local {
+                command: text("command")?.into(),
+                args,
+                env: texts("env")?,
+            }))
+        }
+        "http" | "streamable-http" => {
+            let url = text("url").filter(|url| {
+                ["https://", "http://", "${"]
+                    .iter()
+                    .any(|start| url.starts_with(start))
+            })?;
+            let headers = texts("headers")?;
+            // The command that signs in, or the sign-in settings, would be lost.
+            let signs_in = ["headersHelper", "oauth"]
+                .iter()
+                .any(|key| definition.contains_key(*key));
+            Some((!signs_in).then(|| McpSpec::Remote {
+                url: url.into(),
+                headers,
+            }))
+        }
+        _ => Some(None),
+    }
+}
+
+/// The order of the keys depends on the file, so they are sorted before hashing. An approval points to
+/// this id, so it has to be long enough for the author not to find two hooks that share it.
+fn hook_digits(matcher: Option<&str>, hook: &Value) -> String {
+    fn sorted(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let map: BTreeMap<_, _> = map
+                    .iter()
+                    .map(|(key, value)| (key, sorted(value)))
+                    .collect();
+                Value::Object(
+                    map.into_iter()
+                        .map(|(key, value)| (key.clone(), value))
+                        .collect(),
+                )
+            }
+            Value::Array(values) => values.iter().map(sorted).collect(),
+            _ => value.clone(),
+        }
+    }
+    let text = sorted(&json!({ "hook": hook, "matcher": matcher })).to_string();
+    hex(&Sha256::digest(text.as_bytes())[..16])
+}
+
+/// What runs, or is allowed to run, just by using a skill or a command.
+fn warnings(text: &str) -> Vec<String> {
+    static BASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bBash\b").unwrap());
+    // A list of tools without anything that YAML would turn into another text.
+    static PLAIN_TOOLS: LazyLock<Regex> = LazyLock::new(|| {
+        let item = |text: &str| format!(r#"(?:{text}|"{text}"|'{text}')"#);
+        let one = item(r#"\w[^"'\[\]{}\\#\n]*"#);
+        let listed = item(r#"\w[^"'\[\]{}\\#\n,]*"#);
+        Regex::new(&format!(
+            r"^(?:{one}|\[ *{listed}(?: *, *{listed})* *\]|(?:\n- {one})*)$"
+        ))
+        .unwrap()
+    });
+    // The patterns of Claude Code 2.1.358. JavaScript also counts U+FEFF as a space.
+    static INLINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|[\s\u{feff}])!`([^`]+)`").unwrap());
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```!(.*?)```").unwrap());
+    let header = Header::read(text);
+    let mut out = Vec::new();
+    let tools = header.field("allowed-tools").unwrap_or_default();
+    let lists_bash = BASH.is_match(&tools);
+    if lists_bash {
+        out.push(format!(
+            "Libera comandos do terminal sem pedir permissão. allowed-tools: {}",
+            clean(&tools, 600)
+        ));
+    }
+    if header.field("hooks").is_some() {
+        out.push("Define hooks próprios, que executam comandos durante o uso.".into());
+    }
+    if !header.clear || !(lists_bash || PLAIN_TOOLS.is_match(&tools)) {
+        out.push(
+            "O cabeçalho usa um formato que o Figmify não interpreta. Confira o arquivo.".into(),
+        );
+    }
+    for found in INLINE.captures_iter(text).chain(BLOCK.captures_iter(text)) {
+        out.push(format!(
+            "Executa um comando ao carregar: {}",
+            clean(&found[1], 600)
+        ));
+    }
+    out
+}
+
+fn summary(text: &str) -> String {
+    clean(
+        &Header::read(text).text("description").unwrap_or_default(),
+        600,
+    )
+}
+
+/// The YAML header of a Markdown file. It understands only the usual way of writing one, with the fields at
+/// the start of the line. For anything else `clear` is false, because the agent may read what is not here.
+struct Header {
+    fields: Vec<(String, String)>,
+    clear: bool,
+}
+
+impl Header {
+    fn read(text: &str) -> Self {
+        static FIELD: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^([A-Za-z][\w-]*):(?: +([^&*!].*)?)?$").unwrap());
+        let text = text
+            .strip_prefix('\u{feff}')
+            .unwrap_or(text)
+            .replace("\r\n", "\n");
+        let start = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let mut header = Self {
+            fields: Vec::new(),
+            clear: start.len() == text.len(),
+        };
+        let Some(rest) = start.strip_prefix("---") else {
+            return Self {
+                clear: true,
+                ..header
+            };
+        };
+        // Claude Code closes the header at the first `---`, and other agents at the first line with only that.
+        let Some((front, body)) = rest.split_once("---") else {
+            return Self {
+                clear: false,
+                ..header
+            };
+        };
+        header.clear &= front.starts_with('\n')
+            && front.ends_with('\n')
+            && (body.is_empty() || body.starts_with('\n'));
+        for line in front.split('\n').filter(|line| !line.is_empty()) {
+            // Other characters that end a line in YAML, and tabs.
+            if line.contains(|c: char| c.is_control() || "\u{feff}\u{2028}\u{2029}".contains(c)) {
+                header.clear = false;
+            }
+            // A comment stays in the field above it, where it may be text.
+            let continues = line.starts_with([' ', '#']) || line.starts_with("- ");
+            if let Some(field) = FIELD.captures(line) {
+                let value = field.get(2).map_or("", |value| value.as_str().trim());
+                header.fields.push((field[1].to_owned(), value.to_owned()));
+            } else if let (true, Some((_, value))) = (continues, header.fields.last_mut()) {
+                value.push('\n');
+                value.push_str(line.trim());
+            } else {
+                header.clear = false;
+            }
+        }
+        header
+    }
+
+    /// Everything written in a field, with the lines that continue it.
+    fn field(&self, name: &str) -> Option<String> {
+        let found: Vec<_> = self
+            .fields
+            .iter()
+            .filter(|field| field.0 == name)
+            .map(|field| field.1.as_str())
+            .collect();
+        (!found.is_empty()).then(|| found.join("\n"))
+    }
+
+    fn text(&self, name: &str) -> Option<String> {
+        let text = self.field(name)?;
+        let (style, rest) = text.split_once('\n').unwrap_or((&text, ""));
+        let text = if style.starts_with(['>', '|']) {
+            rest
+        } else {
+            &text
+        };
+        let quoted = ['"', '\'']
+            .into_iter()
+            .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote));
+        Some(quoted.unwrap_or(text).to_owned())
+    }
+}
+
+/// Text of the author, in one line and without characters that hide or reorder it. A cut is marked.
+fn clean(text: &str, limit: usize) -> String {
+    let hidden = |c: &char| !matches!(c, '\u{61c}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let words: Vec<_> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let words = words.join(" ");
+    let mut rest = words.chars().filter(hidden);
+    let mut out: String = rest.by_ref().take(limit).collect();
+    if rest.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
+fn shown(text: &str) -> String {
+    clean(text, 120)
+}
+
+/// The macOS file system ignores case. Going through uppercase also joins letters such as `ſ` and `s`.
+/// It also ignores how accents are encoded, which is not covered here: no place that an agent reads by name has
+/// accents, and two files that become one no longer match the digest of the package.
+fn fold(text: &str) -> String {
+    text.to_uppercase().to_lowercase()
+}
+
+fn join(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.into()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+fn stem<'p>(path: &'p str, extension: &str) -> Option<&'p str> {
+    let (stem, found) = path.rsplit_once('.')?;
+    found.eq_ignore_ascii_case(extension).then_some(stem)
+}
+
+fn bundle_stem(path: &str) -> Option<&str> {
+    let name = path.rsplit('/').next()?;
+    name.strip_suffix(".mcpb")
+        .or_else(|| name.strip_suffix(".dxt"))
+}
+
+fn one_or_many(value: &Value) -> &[Value] {
+    value
+        .as_array()
+        .map_or(std::slice::from_ref(value), Vec::as_slice)
+}
+
+/// The paths of a field that takes one or several.
+fn list<'v>(source: &'v Object, key: &str) -> AppResult<Vec<&'v str>> {
+    let values = source.get(key).map(one_or_many).unwrap_or_default();
+    values
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| unreadable(&format!("o campo {key}")))
+        })
+        .collect()
+}
+
+fn object<'v>(value: &'v Value, place: &str) -> AppResult<&'v Object> {
+    value.as_object().ok_or_else(|| unreadable(place))
+}
+
+/// The path of a manifest, from the package. `./` is the package itself.
+fn resolve(declared: &str) -> AppResult<String> {
+    if declared.contains("://") {
+        return Err(invalid(
+            "O manifesto usa um endereço onde só aceita um caminho do pacote.",
+        ));
+    }
+    match declared.strip_prefix("./") {
+        Some("") => Ok(String::new()),
+        Some(path) if is_safe_path(path.strip_suffix('/').unwrap_or(path)) => {
+            Ok(path.strip_suffix('/').unwrap_or(path).to_owned())
+        }
+        _ => Err(invalid(format!(
+            "O manifesto usa o caminho “{}”, que não é aceito. Ele precisa começar com ./ e ficar dentro do pacote.",
+            shown(declared)
+        ))),
+    }
+}
+
+fn valid_name(name: &str) -> AppResult<&str> {
+    if is_valid_name(name) {
+        return Ok(name);
+    }
+    Err(invalid(format!(
+        "O nome “{}” não é aceito. Use até 64 letras sem acento, números, ponto, hífen ou sublinhado, sem começar com ponto ou hífen.",
+        shown(name)
+    )))
+}
+
+fn unreadable(place: &str) -> AppError {
+    invalid(format!(
+        "Não foi possível ler {place}: o formato não é o esperado."
+    ))
+}
+
+fn missing(declared: &str) -> AppError {
+    invalid(format!(
+        "O caminho “{}”, citado pelo manifesto, não existe no pacote.",
+        shown(declared)
+    ))
+}
+
+fn mixed_up(path: &str) -> AppError {
+    invalid(format!(
+        "O pacote tem nomes que o sistema de arquivos pode confundir: “{}”.",
+        shown(path)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Content, McpSpec, Package, PackageFile, PackageKind, MAX_BYTES, MAX_FILES};
+    use super::{digest, read_package};
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+
+    const MANIFEST: &str = ".claude-plugin/plugin.json";
+
+    fn file(path: &str, text: &str) -> PackageFile {
+        PackageFile {
+            path: path.into(),
+            bytes: text.as_bytes().to_vec(),
+            executable: false,
+        }
+    }
+
+    fn manifest(value: Value) -> PackageFile {
+        file(MANIFEST, &value.to_string())
+    }
+
+    fn hooks(command: &str) -> Value {
+        json!({ "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": command }] }] })
+    }
+
+    fn plugin(files: &[PackageFile]) -> Package {
+        read_package(PackageKind::Plugin, files, None).unwrap()
+    }
+
+    fn failure(files: &[PackageFile], entry: Option<&Value>) -> String {
+        read_package(PackageKind::Plugin, files, entry)
+            .err()
+            .expect("the package is refused")
+            .to_string()
+    }
+
+    fn ids(package: &Package) -> Vec<&str> {
+        package.items.iter().map(|item| item.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_plugin_lists_items_from_folders_manifest_and_marketplace_entry() {
+        let files = [
+            manifest(json!({
+                "name": "tools",
+                "description": "Ferramentas",
+                "version": "1.2.0",
+                "skills": ["./extra/"],
+                "commands": { "audit": { "source": "./docs/check.md", "description": "Audita" } },
+                "mcpServers": { "docs": { "type": "http", "url": "https://docs.example/mcp" } },
+                "hooks": "./hooks/hooks.json"
+            })),
+            file(
+                "skills/lint/SKILL.md",
+                "---\ndescription: Confere o código\n---\n",
+            ),
+            file("skills/lint/rules/a.md", "a"),
+            file("extra/nested/SKILL.md", "# Nested"),
+            file("docs/check.md", "Audit"),
+            file(
+                "agents/reviewer.md",
+                "---\ndescription: >\n  Revisa\n  tudo\n---\n",
+            ),
+            file(
+                "hooks/hooks.json",
+                &json!({ "hooks": hooks("check.sh") }).to_string(),
+            ),
+            file(
+                ".mcp.json",
+                r#"{"extra":{"command":"node","args":["x.js"],"env":{"A":"b"}}}"#,
+            ),
+        ];
+        let entry = json!({
+            "name": "listed", "description": "Entry", "version": "9.0.0",
+            "source": "./plugins/tools", "agents": "./agents/reviewer.md"
+        });
+        let package = read_package(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+        let ids = ids(&package);
+        assert_eq!(ids[..2], ["agent:reviewer", "command:audit"]);
+        let digits = ids[2].strip_prefix("hook:PreToolUse:").unwrap();
+        assert!(digits.len() == 32 && digits.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            ids[3..],
+            ["mcp:docs", "mcp:extra", "skill:lint", "skill:nested"]
+        );
+
+        assert_eq!(package.key(), "plugin:tools");
+        assert_eq!(
+            (package.summary.as_str(), package.version.as_deref()),
+            ("Ferramentas", Some("1.2.0"))
+        );
+        assert!(package.unsupported.is_empty());
+        assert_eq!(package.items[0].summary, "Revisa tudo");
+        assert_eq!(package.items[1].summary, "Audita");
+        assert!(package.items[1].content == Content::File("docs/check.md".into()));
+        assert!(
+            package.items[4].content
+                == Content::Mcp(McpSpec::Local {
+                    command: "node".into(),
+                    args: vec!["x.js".into()],
+                    env: [("A".to_owned(), "b".to_owned())].into(),
+                })
+        );
+        assert_eq!(package.items[5].summary, "Confere o código");
+        assert!(package.items[6].content == Content::Folder("extra/nested".into()));
+    }
+
+    #[test]
+    fn a_hook_declared_only_in_the_manifest_is_listed() {
+        let mut both = hooks("inline.sh");
+        both["Later"] = json!([{ "hooks": [{ "type": "http", "url": "https://hooks.example" }] }]);
+        let package = plugin(&[
+            manifest(json!({ "name": "tools", "hooks": ["./config/more.json", both] })),
+            file(
+                "config/more.json",
+                &json!({ "hooks": hooks("file.sh") }).to_string(),
+            ),
+        ]);
+        assert_eq!(package.items.len(), 3);
+        // Unknown events and other handler types run in the agent too, so the review shows them.
+        let later = &package.items[0];
+        assert!(later.id.starts_with("hook:Later:") && later.summary.contains("http"));
+        let commands: Vec<_> = package.items[1..]
+            .iter()
+            .map(|item| match &item.content {
+                Content::Hook {
+                    event,
+                    matcher,
+                    hook,
+                } => {
+                    assert_eq!(
+                        (event.as_str(), matcher.as_deref()),
+                        ("PreToolUse", Some("Bash"))
+                    );
+                    hook["command"].as_str().unwrap()
+                }
+                _ => panic!("not a hook"),
+            })
+            .collect();
+        assert!(commands.contains(&"inline.sh") && commands.contains(&"file.sh"));
+    }
+
+    #[test]
+    fn a_changed_hook_gets_another_id() {
+        let id = |group: &str| {
+            let text = format!(r#"{{"name":"tools","hooks":{{"Stop":[{group}]}}}}"#);
+            plugin(&[file(MANIFEST, &text)]).items[0].id.clone()
+        };
+        let original =
+            id(r#"{"matcher":"a","hooks":[{"type":"command","command":"x","env":{"a":1,"b":2}}]}"#);
+        // Only the order of the keys differs.
+        let reordered =
+            id(r#"{"hooks":[{"env":{"b":2,"a":1},"command":"x","type":"command"}],"matcher":"a"}"#);
+        assert_eq!(original, reordered);
+        for changed in [
+            r#"{"matcher":"b","hooks":[{"type":"command","command":"x","env":{"a":1,"b":2}}]}"#,
+            r#"{"hooks":[{"type":"command","command":"x","env":{"a":1,"b":2}}]}"#,
+            r#"{"matcher":"a","hooks":[{"type":"command","command":"y","env":{"a":1,"b":2}}]}"#,
+            r#"{"matcher":"a","hooks":[{"type":"command","command":"x","env":{"a":2,"b":2}}]}"#,
+        ] {
+            assert_ne!(original, id(changed));
+        }
+    }
+
+    #[test]
+    fn unsupported_parts_are_named() {
+        let folders = plugin(&[
+            manifest(json!({ "name": "tools" })),
+            file(".lsp.json", "{}"),
+            file("monitors/monitors.json", "[]"),
+            file("themes/dark.json", "{}"),
+            file("bin/tool", ""),
+            file("output-styles/terse.md", ""),
+            file("workflows/audit.js", ""),
+            file("hooks/hooks.json", r#"{"modules":["./register.js"]}"#),
+        ]);
+        assert_eq!(
+            folders.unsupported,
+            [
+                "Estilos de resposta",
+                "Executáveis",
+                "Fluxos de trabalho",
+                "LSP",
+                "Monitores",
+                "Módulos de hooks",
+                "Temas",
+            ]
+        );
+        assert!(folders.items.is_empty());
+
+        let declared = plugin(&[
+            manifest(json!({
+                "name": "tools",
+                "lspServers": { "go": {} },
+                "outputStyles": "./styles/",
+                "workflows": "./flows/",
+                "experimental": { "themes": "./colors/", "monitors": [] },
+                "userConfig": { "token": {} },
+                "channels": [{}],
+                "dependencies": ["other"],
+                "commands": {
+                    "about": { "content": "Explain" },
+                    "deploy": { "source": "./commands/ship.md", "allowedTools": ["Bash"] }
+                }
+            })),
+            file("commands/ship.md", "Ship"),
+        ]);
+        assert_eq!(
+            declared.unsupported,
+            [
+                "Canais",
+                "Comando about",
+                "Comando deploy",
+                "Configuração do usuário",
+                "Dependências",
+                "Estilos de resposta",
+                "Fluxos de trabalho",
+                "LSP",
+                "Monitores",
+                "Temas",
+            ]
+        );
+        // Without the declared options it would be another command.
+        assert!(declared.items.is_empty());
+    }
+
+    #[test]
+    fn reserved_and_unknown_transport_servers_are_refused_by_name() {
+        let package = plugin(&[
+            manifest(json!({ "name": "tools", "mcpServers": [
+                "./servers/db.mcpb",
+                "https://user:secret@example.com/remote.mcpb?token=secret",
+                "https://example.com/not%20valid.dxt",
+                {
+                    "Figmify": { "command": "x" },
+                    "chrome-devtools": { "command": "x" },
+                    "old": { "type": "sse", "url": "https://a.example" },
+                    "socket": { "type": "ws", "url": "wss://a.example" },
+                    "untyped": { "url": "https://a.example" },
+                    "helper": { "type": "http", "url": "https://a.example", "headersHelper": "x" },
+                    "login": { "type": "http", "url": "https://a.example", "oauth": {} },
+                    "kept": { "type": "streamable-http", "url": "https://a.example" }
+                }
+            ] })),
+            file("servers/db.mcpb", ""),
+        ]);
+        assert_eq!(ids(&package), ["mcp:kept"]);
+        assert_eq!(
+            package.unsupported,
+            [
+                "MCP Figmify",
+                "MCP chrome-devtools",
+                "MCP db",
+                "MCP helper",
+                "MCP login",
+                "MCP old",
+                "MCP remote",
+                "MCP sem nome",
+                "MCP socket",
+                "MCP untyped",
+            ]
+        );
+    }
+
+    fn warnings(text: &str) -> Vec<String> {
+        let files = [
+            manifest(json!({ "name": "tools" })),
+            file("skills/x/SKILL.md", text),
+        ];
+        plugin(&files).items[0].warnings.clone()
+    }
+
+    #[test]
+    fn skill_warnings_name_bash_permissions_and_commands_run_on_load() {
+        let found = warnings(
+            "---\nallowed-tools: Bash(npx tool@latest *), Read\n---\nState: !`tool info`\n```!\ntool list\n```\n",
+        );
+        assert_eq!(found.len(), 3);
+        assert!(found[0].contains("allowed-tools") && found[0].contains("Bash(npx tool@latest *)"));
+        assert!(found[1].contains("tool info") && found[2].contains("tool list"));
+        // A cut command must not look complete.
+        let long = warnings(&format!("!`{} && last`", "a".repeat(700)));
+        assert!(long[0].ends_with('…') && !long[0].contains("last"));
+        // A list, Windows line endings and a byte order mark mean the same.
+        for text in [
+            "---\nallowed-tools:\n  - Read\n  - Bash\n---\n",
+            "---\r\nname: x\r\nallowed-tools:\r\n- Bash\r\n---\r\n",
+            "\u{feff}---\nallowed-tools: [Read, Bash]\n---\n",
+        ] {
+            assert!(
+                matches!(warnings(text).as_slice(), [one] if one.contains("allowed-tools")),
+                "{text:?}"
+            );
+        }
+        // Hooks of a skill run as well, and are not items.
+        assert!(warnings("---\nhooks:\n  Stop:\n    - hooks: []\n---\n")[0].contains("hooks"));
+        assert!(warnings(
+            "---\nallowed-tools: Read\ndisallowed-tools: Bash\n---\nKEY=!`x` and `Bash`"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn every_command_that_the_agent_runs_on_load_is_named() {
+        for text in [
+            "See ```!\nrun me\n```",
+            "- ```! run me ```",
+            "x\u{feff}!`run me`",
+            "x\r!`run me`",
+            "```!run me\n```",
+        ] {
+            assert!(
+                matches!(warnings(text).as_slice(), [one] if one.contains("run me")),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_that_may_hide_something_is_never_silent() {
+        for text in [
+            // Where the header starts and ends.
+            "---\u{feff}\nallowed-tools: Bash\n---\n",
+            " ---\nallowed-tools: Bash\n---\n",
+            "---\nallowed-tools: Bash # ---\n",
+            "---\nname: a --- b\nallowed-tools: Bash\n---\n",
+            "---\nname: x\n...\nallowed-tools: Bash\n---\n",
+            "---\nallowed-tools: Bash\n",
+            "---\rallowed-tools: Bash\r---\r",
+            "---\nname: x\rallowed-tools: Bash\n---\n",
+            "---\nname: x\u{2028}allowed-tools: Bash\n---\n",
+            // Text that looks like a comment.
+            "---\nallowed-tools: |\n  Read\n  # Bash\n---\n",
+            "---\nallowed-tools: \"Read,\n  # Bash\"\n---\n",
+            "---\nallowed-tools: \"Read,\n# Bash\"\n---\n",
+            // Values and fields written in another way.
+            "---\nx: &t Bash\nallowed-tools: *t\n---\n",
+            "---\nx:\n  - &-t Bash\nallowed-tools: *-t\n---\n",
+            "---\nx:\n  - &t Bash\nallowed-tools: [Read, *t]\n---\n",
+            "---\nx:\n  - &t Bash\nallowed-tools:\n  - Read\n  - *t\n---\n",
+            "---\nallowed-tools: !!binary QmFzaA==\n---\n",
+            "---\nallowed-tools: \"\\x42ash\"\n---\n",
+            "---\nallowed-tools: \"Ba\\\n  sh\"\n---\n",
+            "---\nallowed-tools: [Read,\nx: Bash]\n---\n",
+            "---\nallowed-tools:\n- '\"'\n- \"Read,\nx: Bash\"\n---\n",
+            "---\n{allowed-tools: Bash}\n---\n",
+            "---\n\"allowed-tools\": Bash\n---\n",
+            "---\nallowed-tools : Bash\n---\n",
+            "---\nallowed-tools:\tBash\n---\n",
+            "---\n? allowed-tools\n: Bash\n---\n",
+            "---\n  name: x\n  allowed-tools: Bash\n---\n",
+            "---\n<<: *base\n---\n",
+        ] {
+            assert!(!warnings(text).is_empty(), "{text:?}");
+        }
+        // Usual headers do not raise it.
+        for text in [
+            "",
+            "# Title\n\n---\n\nText",
+            "---\n---\n",
+            "---\nname: x\ndescription: >-\n  Use when: \"a\" & *b*.\n\n  See # c\nmetadata:\n  a: b\n---\n\n---\n",
+            "---\nallowed-tools: Read, mcp__x__*, WebFetch(domain:a.com)\n---\n",
+            "---\nallowed-tools: [\"Read\", 'Grep', Edit(./a/**)]\n---\n",
+            "---\nallowed-tools:\n  - Read\n  - \"Grep\"\n---\n",
+            "---\nallowed-tools:\n---\n",
+        ] {
+            assert_eq!(warnings(text), Vec::<String>::new(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_skill_inside_another_is_not_missed() {
+        let named = || manifest(json!({ "name": "tools" }));
+        let outer = || file("skills/x/SKILL.md", "");
+        for inner in [
+            "skills/x/a/SKILL.md",
+            "skills/x/a/b/skill.md",
+            "skills/SKILL.md",
+        ] {
+            let error = failure(&[named(), outer(), file(inner, "")], None);
+            assert!(error.contains("SKILL.md"), "{inner}: {error}");
+        }
+        let alone = plugin(&[named(), file("skills/SKILL.md", "")]);
+        assert_eq!(ids(&alone), ["skill:skills"]);
+
+        // At the root of the package the others are named, unless they are items themselves.
+        let root = || file("SKILL.md", "---\nname: root\n---\n");
+        let files = [root(), file("examples/a/SKILL.md", "")];
+        let loose = read_package(PackageKind::Skill, &files, None).unwrap();
+        assert_eq!(loose.unsupported, ["Skill examples/a"]);
+        let declared = manifest(json!({ "name": "tools", "skills": [".", "./more"] }));
+        let package = plugin(&[
+            declared,
+            root(),
+            file("more/b/SKILL.md", ""),
+            file("c/SKILL.md", ""),
+        ]);
+        assert_eq!(ids(&package), ["skill:b", "skill:root"]);
+        assert_eq!(package.unsupported, ["Skill c"]);
+    }
+
+    #[test]
+    fn a_skill_that_can_install_servers_in_codex_has_a_warning() {
+        let read = |path: &str, text: &str| {
+            let files = [file("SKILL.md", "---\nname: x\n---\n"), file(path, text)];
+            read_package(PackageKind::Skill, &files, None)
+                .unwrap()
+                .items[0]
+                .warnings
+                .clone()
+        };
+        let servers =
+            "dependencies:\n  tools:\n    - type: mcp\n      value: a\n      command: run\n";
+        for path in ["agents/openai.yaml", "Agents/OpenAI.yaml"] {
+            assert!(read(path, servers)[0].contains("Codex"), "{path}");
+        }
+        assert!(read("agents/openai.yaml", "\"dep\\x65ndencies\": {}")[0].contains("Codex"));
+        assert!(read("agents/openai.yaml", "interface:\n  display_name: X\n").is_empty());
+    }
+
+    #[test]
+    fn ignored_parts_of_a_manifest_are_named() {
+        let package = plugin(&[
+            manifest(json!({
+                "name": "tools", "displayName": "Tools", "author": { "name": "A" }, "engines": {},
+                "apps": "./.app.json", "experimental": { "future": 1, "evals": "tests" }
+            })),
+            file("plugin.json", r#"{"name":"tools","hooks":"./other.json"}"#),
+            file(
+                "settings.json",
+                r#"{"subagentStatusLine":{"type":"command","command":"x"}}"#,
+            ),
+        ]);
+        assert_eq!(
+            package.unsupported,
+            [
+                "Campo apps",
+                "Campo experimental.future",
+                "Configurações do plugin",
+                "Manifesto plugin.json",
+            ]
+        );
+        let entry = json!({ "name": "tools", "source": "./x", "category": "a", "tags": [], "strict": true });
+        let copy = || json!({ "name": "tools" }).to_string();
+        let files = [file(MANIFEST, &copy()), file("plugin.json", &copy())];
+        let package = read_package(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+        assert!(package.unsupported.is_empty());
+    }
+
+    #[test]
+    fn paths_outside_the_package_are_refused() {
+        for path in [
+            "../x",
+            "/x",
+            "./skills/../../x",
+            "./skills//x",
+            "./C:/x",
+            "./a\\..\\x",
+            "x",
+            "",
+        ] {
+            for key in ["skills", "commands", "agents", "hooks", "mcpServers"] {
+                let error = failure(&[manifest(json!({ "name": "tools", key: path }))], None);
+                assert!(
+                    error.contains(&format!("“{path}”")),
+                    "{key} {path}: {error}"
+                );
+            }
+        }
+        for path in [
+            "../x",
+            "/x",
+            "skills/../../x",
+            "skills//x",
+            "./x",
+            "C:/x",
+            "a\\b",
+            "",
+        ] {
+            failure(
+                &[manifest(json!({ "name": "tools" })), file(path, "")],
+                None,
+            );
+        }
+        for (key, path) in [
+            ("skills", "./absent"),
+            ("commands", "./absent.md"),
+            ("agents", "./absent.md"),
+            ("hooks", "./absent.json"),
+            ("mcpServers", "./absent.json"),
+            ("mcpServers", "./absent.mcpb"),
+        ] {
+            let error = failure(&[manifest(json!({ "name": "tools", key: path }))], None);
+            assert!(error.contains(path), "{key}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_digest_covers_the_executable_bit() {
+        let files = || vec![file("a", "one"), file("b", "two")];
+        let original = digest(&files());
+        assert_eq!(original.len(), 64);
+        let mut reversed = files();
+        reversed.reverse();
+        assert_eq!(original, digest(&reversed));
+        for change in [
+            |file: &mut PackageFile| file.executable = true,
+            |file: &mut PackageFile| file.bytes.push(0),
+            |file: &mut PackageFile| file.path = PathBuf::from("c"),
+        ] {
+            let mut changed = files();
+            change(&mut changed[0]);
+            assert_ne!(original, digest(&changed));
+        }
+    }
+
+    #[test]
+    fn a_root_entry_that_lists_skills_offers_only_those() {
+        let files = [
+            file("skills/one/SKILL.md", ""),
+            file("skills/two/SKILL.md", ""),
+        ];
+        let read = |entry: Value| {
+            let package = read_package(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+            ids(&package).join(" ")
+        };
+        for source in ["./", "."] {
+            assert_eq!(
+                read(json!({ "name": "a", "source": source, "skills": ["./skills/one"] })),
+                "skill:one"
+            );
+        }
+        assert_eq!(
+            read(json!({ "name": "a", "source": "./" })),
+            "skill:one skill:two"
+        );
+        assert_eq!(
+            read(json!({ "name": "a", "source": "./x", "skills": ["./skills/one"] })),
+            "skill:one skill:two"
+        );
+    }
+
+    #[test]
+    fn a_loose_skill_or_server_is_a_package_with_one_item() {
+        let skill = [
+            file("SKILL.md", "---\nname: x\ndescription: Faz\n---\n"),
+            file("a/b.md", ""),
+        ];
+        let package = read_package(PackageKind::Skill, &skill, None).unwrap();
+        assert_eq!(
+            (package.key().as_str(), package.summary.as_str()),
+            ("skill:x", "Faz")
+        );
+        assert_eq!(ids(&package), ["skill:x"]);
+        assert!(package.items[0].content == Content::Folder(PathBuf::new()));
+
+        let read = |files: &[PackageFile]| read_package(PackageKind::Mcp, files, None);
+        let one = r#"{"mcpServers":{"y":{"command":"y"}}}"#;
+        let package = read(&[file(".mcp.json", one)]).unwrap();
+        assert_eq!(
+            (package.key().as_str(), ids(&package)),
+            ("mcp:y", vec!["mcp:y"])
+        );
+        assert!(read(&[file(".mcp.json", one), file("run.sh", "")]).is_err());
+        assert!(read(&[file(
+            ".mcp.json",
+            r#"{"y":{"command":"y"},"z":{"command":"z"}}"#
+        )])
+        .is_err());
+        assert!(read_package(PackageKind::Skill, &[file("a/SKILL.md", "")], None).is_err());
+    }
+
+    #[test]
+    fn repeated_items_count_once_and_conflicts_are_refused() {
+        let server = |command: &str| json!({ "db": { "command": command } });
+        let declared = |command: &str| {
+            manifest(json!({
+                "name": "tools", "mcpServers": server(command), "commands": ["./commands/", "./commands/db/up.md"]
+            }))
+        };
+        let files = |command| {
+            [
+                declared(command),
+                file(".mcp.json", &server("one").to_string()),
+                file("commands/db/up.md", ""),
+            ]
+        };
+        assert_eq!(ids(&plugin(&files("one"))), ["command:db.up", "mcp:db"]);
+        assert!(failure(&files("two"), None).contains("db"));
+        // Only the same file counts once, not a copy of it.
+        let copies = json!({ "name": "tools", "agents": ["./a/up.md", "./b/up.md"] });
+        let files = [manifest(copies), file("a/up.md", ""), file("b/up.md", "")];
+        assert!(failure(&files, None).contains("up"));
+        // `up.md` and `UP.md` in two folders are one name on macOS.
+        let agents = json!({ "name": "tools", "agents": ["./a/up.md", "./b/UP.md"] });
+        assert!(failure(
+            &[manifest(agents), file("a/up.md", ""), file("b/UP.md", "")],
+            None
+        )
+        .contains("UP"));
+    }
+
+    #[test]
+    fn names_and_paths_that_macos_would_mix_up_are_refused() {
+        for files in [
+            vec!["a.md", "A.md"],
+            vec!["x/a.md", "X/b.md"],
+            vec!["a", "a/b"],
+            vec!["a", "a"],
+            vec!["Hooks/hooks.json"],
+            vec!["hooks/Hooks.json"],
+            vec![".MCP.json"],
+            vec!["\u{17f}kills/x/SKILL.md"],
+            vec!["skills/x/skill.md"],
+            vec!["skills/-x/SKILL.md"],
+            vec!["skills/a b/SKILL.md"],
+        ] {
+            let mut all = vec![manifest(json!({ "name": "tools" }))];
+            all.extend(files.iter().map(|path| file(path, "{}")));
+            failure(&all, None);
+        }
+        for name in ["", "a/b", ".a", "-a", "a b", "é", "a:b", &"a".repeat(65)] {
+            failure(&[manifest(json!({ "name": name }))], None);
+        }
+    }
+
+    #[test]
+    fn malformed_files_are_errors_that_do_not_quote_them() {
+        for (path, text) in [
+            (
+                ".mcp.json",
+                r#"{"mcpServers":{"a":{"command":"x","env":"s3cret"}}}"#,
+            ),
+            (
+                ".mcp.json",
+                r#"{"mcpServers":{"a":{"command":"x","args":["s3cret",1]}}}"#,
+            ),
+            (
+                ".mcp.json",
+                r#"{"mcpServers":{"a":{"type":"http","url":"s3cret"}}}"#,
+            ),
+            (".mcp.json", r#"{"mcpServers":"s3cret"}"#),
+            (".mcp.json", r#"{"a":"s3cret"}"#),
+            (".mcp.json", r#""s3cret""#),
+            (".mcp.json", r#"{"a": s3cret}"#),
+            (
+                "hooks/hooks.json",
+                r#"{"PreToolUse":[{"hooks":[{"type":"command","command":"s3cret"}]}]}"#,
+            ),
+            ("hooks/hooks.json", r#"{"hooks":{"PreToolUse":["s3cret"]}}"#),
+            (
+                "hooks/hooks.json",
+                r#"{"hooks":{"PreToolUse":[{"hooks":["s3cret"]}]}}"#,
+            ),
+            ("hooks/hooks.json", "s3cret"),
+        ] {
+            let error = failure(
+                &[manifest(json!({ "name": "tools" })), file(path, text)],
+                None,
+            );
+            assert!(
+                error.contains(path) && !error.contains("s3cret"),
+                "{text}: {error}"
+            );
+        }
+        failure(
+            &[
+                file(MANIFEST, "{"),
+                file("plugin.json", r#"{"name":"tools"}"#),
+            ],
+            None,
+        );
+        failure(&[manifest(json!({ "name": "tools", "skills": 1 }))], None);
+        for key in ["mcpServers", "skills", "hooks"] {
+            let address = json!({ "name": "tools", key: "https://s3cret.example/x" });
+            assert!(!failure(&[manifest(address)], None).contains("s3cret"));
+        }
+        failure(&[file("skills/x/SKILL.md", "")], None);
+    }
+
+    #[test]
+    fn a_package_over_the_limits_is_refused() {
+        let name = || manifest(json!({ "name": "tools" }));
+        let mut files = vec![name()];
+        files.extend((1..MAX_FILES).map(|index| file(&format!("docs/{index}"), "")));
+        plugin(&files);
+        files.push(file("docs/last", ""));
+        failure(&files, None);
+        failure(
+            &[name(), file("large", &"a".repeat(MAX_BYTES as usize))],
+            None,
+        );
+    }
+}
