@@ -106,7 +106,7 @@ Na primeira vez que **Desenvolvedor** aparece em cada abertura do projeto, o Fig
 - Node.js, gerenciador de pacotes e Google Chrome estão disponíveis;
 - existe um único script aprovado, ou você já rodou um deles antes.
 
-Fora disso, o centro mostra **Rodar projeto** e o motivo em uma linha. O início automático não aprova comandos, não instala, não abre diálogos nem a saída do servidor e não muda de visão. Se falhar, não tenta de novo. O pnpm 11 ou mais recente, porém, pode atualizar a pasta `node_modules` por conta própria ao rodar qualquer script, a menos que o projeto desative `verifyDepsBeforeRun`.
+Fora disso, o centro mostra **Rodar projeto** e o motivo em uma linha. O início automático não aprova comandos, não instala, não abre diálogos nem a saída do servidor e não muda de visão. Se falhar, não tenta de novo.
 
 - **Quando você age:** um clique em **Rodar projeto** assume o pedido, sem iniciar um segundo servidor. **Parar** vale até você abrir o projeto de novo. Trocar de projeto descarta o início. Se você voltar a **Designer** enquanto o app inicia, ele abre em **Desenvolvedor** sem trocar a visão.
 - **O que você escreve fica:** a página que abre sozinha não substitui um endereço que você está digitando nem uma página que você abriu.
