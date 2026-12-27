@@ -35,16 +35,16 @@ pub(crate) fn read_project_theme(root: &Path, config: &DetectedShadcnConfig) -> 
     let folder = path.parent()?.strip_prefix(&root).ok()?;
 
     let mut modes = Modes::default();
-    // Imports come before the rules of the file, which win. The ones that are missing are packages.
-    for imported in pieces(&css).into_iter().filter_map(imported_file).take(MAX_IMPORTS) {
+    // Imports come before the rules of the file. The ones that are missing are packages.
+    for (imported, layered) in pieces(&css).into_iter().filter_map(imported_file).take(MAX_IMPORTS) {
         let css = inside(folder, imported)
             .and_then(|path| scoped_entry(&root, path.to_str()?).ok())
             .and_then(|path| read_css(&path));
         if let Some(css) = css {
-            modes.read(&css);
+            modes.read(&css, layered);
         }
     }
-    modes.read(&css);
+    modes.read(&css, false);
     modes.into_theme()
 }
 
@@ -53,8 +53,9 @@ fn read_css(path: &Path) -> Option<String> {
     Some(without_comments(&css.trim_start_matches('\u{feff}').replace("\r\n", "\n")))
 }
 
-/// The relative `.css` file of an `@import` that always applies. Conditions work like `@media`.
-fn imported_file<'a>((statement, block): (&'a str, Option<&str>)) -> Option<&'a str> {
+/// The relative `.css` file of an `@import` that always applies, and whether it goes to `@layer base`.
+/// Conditions work like `@media`.
+fn imported_file<'a>((statement, block): (&'a str, Option<&str>)) -> Option<(&'a str, bool)> {
     let (rule, rest) = statement.split_at_checked("@import".len())?;
     if block.is_some() || !rule.eq_ignore_ascii_case("@import") {
         return None;
@@ -68,8 +69,12 @@ fn imported_file<'a>((statement, block): (&'a str, Option<&str>)) -> Option<&'a 
         }
     };
     let path = source.trim().trim_matches(['"', '\'']);
-    let applies = matches!(plain(conditions).as_str(), "" | "layer(base)");
-    (applies && path.ends_with(".css") && !path.contains(':')).then_some(path)
+    let layered = match plain(conditions).as_str() {
+        "" => false,
+        "layer(base)" => true,
+        _ => return None,
+    };
+    (path.ends_with(".css") && !path.contains(':')).then_some((path, layered))
 }
 
 /// `path` from `folder`, without `..`, which the scope of the repository refuses. `None` when it
@@ -87,67 +92,80 @@ fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
     Some(inside)
 }
 
-/// The variables each mode declares. The last declaration wins.
+/// How strong each rule is in a mode. Among rules of the same strength, the last one wins.
+const ROOT: u8 = 0;
+const DARK: u8 = 1;
+/// What an export of Figmify writes for the page as it is, over the colors of the design.
+const PAGE: u8 = 2;
+/// Any rule outside layers wins over all the ones in `@layer base`.
+const OUTSIDE_LAYERS: u8 = 3;
+
+/// The strength and the value of each variable.
+type Variables = HashMap<String, (u8, String)>;
+
+/// What `<html>` has in each mode. It matches `:root` in both, so a variable that only `.dark`
+/// changes also changes what `:root` derives from it.
 #[derive(Default)]
 struct Modes {
-    light: HashMap<String, String>,
-    dark: HashMap<String, String>,
+    light: Variables,
+    dark: Variables,
 }
 
 impl Modes {
-    fn read(&mut self, css: &str) {
+    fn read(&mut self, css: &str, layered: bool) {
         for (prelude, block) in pieces(css) {
             let Some(block) = block else { continue };
             if plain(prelude) == "@layer base" {
                 for (selectors, block) in pieces(block) {
-                    self.rule(selectors, block.unwrap_or_default());
+                    self.rule(selectors, block.unwrap_or_default(), true);
                 }
             } else {
-                self.rule(prelude, block);
+                self.rule(prelude, block, layered);
             }
         }
     }
 
-    fn rule(&mut self, selectors: &str, block: &str) {
-        let (mut light, mut dark) = (false, false);
+    fn rule(&mut self, selectors: &str, block: &str, layered: bool) {
+        let (mut light, mut dark) = (None, None);
         let mut depth = 0;
         // A comma inside `:not()` does not separate selectors.
         for selector in selectors.split(|c| {
             depth += i32::from(c == '(') - i32::from(c == ')');
             c == ',' && depth == 0
         }) {
-            match plain(selector).replace(['"', '\''], "").as_str() {
-                ":root" => light = true,
-                ".dark" | ":root.dark" | "[data-theme=dark]" => dark = true,
-                _ => {}
-            }
+            let matched = match plain(selector).replace(['"', '\''], "").as_str() {
+                ":root" => (Some(ROOT), Some(ROOT)),
+                ".dark" | ":root.dark" | "[data-theme=dark]" => (None, Some(DARK)),
+                ":root:not(.dark):not([data-theme])" => (Some(PAGE), None),
+                ":root.dark:not([data-theme])" => (None, Some(PAGE)),
+                _ => continue,
+            };
+            (light, dark) = (light.max(matched.0), dark.max(matched.1));
         }
-        if !light && !dark {
+        if light.is_none() && dark.is_none() {
             return;
         }
+        let layer = if layered { 0 } else { OUTSIDE_LAYERS };
         for (declaration, block) in pieces(block) {
             let Some((name, value)) = declaration.split_once(':') else { continue };
             if block.is_some() || !name.starts_with("--") {
                 continue;
             }
-            for (applies, mode) in [(light, &mut self.light), (dark, &mut self.dark)] {
-                if applies {
-                    mode.insert(name.trim_end().to_owned(), plain(value));
+            let name = name.trim_end();
+            for (strength, mode) in [(light, &mut self.light), (dark, &mut self.dark)] {
+                let Some(strength) = strength.map(|strength| strength + layer) else { continue };
+                if mode.get(name).is_none_or(|(current, _)| *current <= strength) {
+                    mode.insert(name.to_owned(), (strength, plain(value)));
                 }
             }
         }
     }
 
     fn into_theme(self) -> Option<ProjectTheme> {
-        // The page is dark with both rules on the same element, so a variable that only `.dark`
-        // changes also changes what `:root` derives from it.
-        let mut dark = self.light.clone();
-        dark.extend(self.dark);
-
         let mut css = String::new();
         let mut unread = Vec::new();
         let mut colors = 0;
-        for (selector, mode) in [(":root", &self.light), (".dark", &dark)] {
+        for (selector, mode) in [(":root", &self.light), (".dark", &self.dark)] {
             let _ = writeln!(css, "{selector} {{");
             for name in known_semantic_vars() {
                 if !mode.contains_key(name) {
@@ -169,8 +187,10 @@ impl Modes {
 
         let mut skipped: Vec<String> =
             known_semantic_vars().into_iter().filter(|name| unread.contains(name)).map(Into::into).collect();
-        let radius = resolve("--radius", &self.light).filter(|value| parse_radius_px(value).is_some());
-        if radius.is_none() && self.light.contains_key("--radius") {
+        // The base has one radius, and an export for a dark page may only have it there.
+        let mode = if self.light.contains_key("--radius") { &self.light } else { &self.dark };
+        let radius = resolve("--radius", mode).filter(|value| parse_radius_px(value).is_some());
+        if radius.is_none() && mode.contains_key("--radius") {
             skipped.push("--radius".into());
         }
         Some(ProjectTheme { css, radius, skipped })
@@ -178,8 +198,8 @@ impl Modes {
 }
 
 /// The value of `name` with every `var()` replaced.
-fn resolve(name: &str, variables: &HashMap<String, String>) -> Option<String> {
-    let mut value = variables.get(name)?.clone();
+fn resolve(name: &str, variables: &Variables) -> Option<String> {
+    let mut value = variables.get(name)?.1.clone();
     for step in 0..=MAX_STEPS {
         if value.len() > MAX_VALUE_BYTES {
             return None;
@@ -205,7 +225,7 @@ fn resolve(name: &str, variables: &HashMap<String, String>) -> Option<String> {
         let end = end?;
         let name = value[inside..comma.unwrap_or(end)].trim();
         let fallback = comma.map(|comma| value[comma + 1..end].trim());
-        let replacement = variables.get(name).map(String::as_str).or(fallback)?.to_owned();
+        let replacement = variables.get(name).map(|(_, value)| value.as_str()).or(fallback)?.to_owned();
         value.replace_range(start..=end, &replacement);
     }
     None
@@ -321,8 +341,9 @@ fn closed(css: &[u8], mut at: usize, ends: impl Fn(u8) -> bool) -> usize {
 mod tests {
     use super::*;
     use crate::design_systems::registry::detect_shadcn_components_json;
-    use crate::design_systems::DesignSystemStore;
+    use crate::design_systems::{DesignSystemProfile, DesignSystemStore};
     use crate::workspace::project::{ProjectRequest, Source};
+    use crate::workspace::web_app::THEME_FILE;
     use crate::workspace::web_app::color::Color;
     use std::fs;
 
@@ -390,7 +411,7 @@ mod tests {
             let root = ws.target_repo_path.as_deref().unwrap();
             let theme = read_project_theme(root, &detect_shadcn_components_json(root).unwrap()).unwrap();
             let primary = values(&theme, "--primary").map(|value| Color::parse(value.unwrap()).unwrap());
-            let written = fs::read_to_string(root.join(crate::workspace::web_app::THEME_FILE)).unwrap();
+            let written = fs::read_to_string(root.join(THEME_FILE)).unwrap();
             let expected = written.split_once("--primary: ").unwrap().1.split_once(';').unwrap().0;
             assert_eq!(primary, [Color::parse(expected).unwrap(); 2], "{profile_id}");
             assert!(theme.radius.is_some() && theme.skipped.is_empty(), "{:?}", theme.skipped);
@@ -468,6 +489,67 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_outside_layers_wins_over_layer_base() {
+        let check = |css: &str, colors: &str, primary: [&str; 2]| {
+            assert_eq!(values(&theme_of(css, colors).unwrap(), "--primary"), primary.map(Some), "{css} {colors}");
+        };
+        let layered = "@layer base { :root { --primary: #111111; } .dark { --primary: #222222; } }";
+        let root = ":root { --primary: #333333; }";
+        let dark = ".dark { --primary: #444444; }";
+        check(layered, "", ["#111111", "#222222"]);
+        check(&format!("{layered} {root}"), "", ["#333333"; 2]);
+        check(&format!("{root} {layered}"), "", ["#333333"; 2]);
+        check(&format!("{layered} {dark}"), "", ["#111111", "#444444"]);
+        check(&format!("{dark} {root} {layered}"), "", ["#333333", "#444444"]);
+
+        // The layer of the import decides, and not that its file comes first.
+        check(&format!("@import './cores.css'; {layered}"), root, ["#333333"; 2]);
+        check(&format!("@import './cores.css' layer(base); {root}"), dark, ["#333333"; 2]);
+        check(&format!("@import './cores.css' layer(base); {layered}"), root, ["#111111", "#222222"]);
+    }
+
+    /// An export has the colors of the design and, after them, the ones that are legible on the page.
+    #[test]
+    fn reads_the_colors_that_an_export_adjusted_for_the_page() {
+        for (background, illegible, page) in [("#FFFFFF", "#EEEEEE", 0), ("#101014", "#222222", 1)] {
+            let change = |profile: &mut DesignSystemProfile, name: &str, value: &str| {
+                let token = profile.reference_tokens.iter_mut().find(|token| token.css_var == name).unwrap();
+                token.value = value.into();
+                token.mode_values.clear();
+            };
+            let mut store = DesignSystemStore::with_builtin_presets();
+            change(store.profiles.iter_mut().find(|profile| profile.id == "shadcn-ui").unwrap(), "--background", background);
+            let parent = tempfile::tempdir().unwrap();
+            let mut ws = ProjectRequest::Create {
+                parent: parent.path().into(),
+                name: "app".into(),
+                profile_id: "shadcn-ui".into(),
+                source: Source::Code,
+            }.load(&store).unwrap();
+            // A repository without a design exports the colors of the profile.
+            ws.documents.clear();
+            change(ws.active_ds_mut(), "--muted-foreground", illegible);
+
+            let root = ws.target_repo_path.clone().unwrap();
+            let config = detect_shadcn_components_json(&root).unwrap();
+            let tokens = ws.design_tokens();
+            for (format, export) in [("css", tokens.css_variables), ("tailwind", tokens.tailwind_theme)] {
+                let export = ws.complete_export(export);
+                let adjusted = export.rsplit_once("\n  --muted-foreground: ").unwrap().1.split_once(';').unwrap().0;
+                assert_ne!(adjusted, illegible, "{format} {background}");
+                fs::write(root.join(THEME_FILE), &export).unwrap();
+                let theme = read_project_theme(&root, &config).unwrap();
+                let found = values(&theme, "--muted-foreground");
+                assert_eq!(found[page], Some(adjusted), "{format} {background}");
+                // The adjusted color is only for the page as it is, and the design has the other mode.
+                let other = (format == "css").then_some(illegible);
+                assert_eq!(found[1 - page], other, "{format} {background}");
+                assert_eq!(theme.radius.as_deref(), Some("8px"), "{format} {background}");
+            }
+        }
+    }
+
+    #[test]
     fn only_one_level_of_imports_is_read() {
         let theme = theme_of(
             "@import url('./cores.css'); @import './cores.css' print; :root { --card: #123456; }",
@@ -522,8 +604,13 @@ mod tests {
         };
         assert_eq!(values(&chain(8).unwrap(), "--primary"), [Some("#123456"); 2]);
         assert_eq!(chain(9), None);
-        let double = "var(--a) var(--a) ".repeat(5_000);
-        assert_eq!(theme_of(&format!(":root {{ --primary: var(--a); --a: {double}; }}"), ""), None);
+        // Both are colors. Only their size is different.
+        let opacity = |digits: usize| {
+            let digits = "5".repeat(digits);
+            theme_of(&format!(":root {{ --primary: var(--a); --a: rgb(18 52 86 / 0.{digits}); }}"), "")
+        };
+        assert!(opacity(900).is_some());
+        assert_eq!(opacity(MAX_VALUE_BYTES), None);
         let nested = "var(--a,".repeat(20_000);
         assert_eq!(theme_of(&format!(":root {{ --primary: {nested}; }}"), ""), None);
     }

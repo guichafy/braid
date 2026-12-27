@@ -445,6 +445,28 @@ test("a base that cannot be created adds nothing and can be asked for again", as
   await expect(page.getByText("Base criada com o tema do projeto.")).toBeVisible();
 });
 
+test("a long notice stays long enough to be read, and a repeated one starts over", async ({ page }) => {
+  await page.clock.install();
+  await page.reload();
+  await openWithoutLibrary(page);
+  // 98 characters, which is 5.88 seconds.
+  const reason = `Não foi possível criar a Biblioteca.ds.fig. ${"x".repeat(54)}`;
+  await page.evaluate((reason) => { window.attachShadcnLibraryError = reason; }, reason);
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  const notice = page.getByText(reason, { exact: true });
+  await button(page, createBase).click();
+  await expect(notice).toBeVisible();
+  await page.clock.fastForward(5_000);
+  await expect(notice).toBeVisible();
+  // The same text again: the time of the first one must not end the second.
+  await button(page, createBase).click();
+  await expect.poll(() => attachCalls(page)).toHaveLength(2);
+  await page.clock.fastForward(5_000);
+  await expect(notice).toBeVisible();
+  await page.clock.fastForward(1_000);
+  await expect(notice).toHaveCount(0);
+});
+
 test("the base of a project that was left does not reach the next one", async ({ page }) => {
   await openWithoutLibrary(page);
   for (const hold of [holdAnswer, delay]) {
