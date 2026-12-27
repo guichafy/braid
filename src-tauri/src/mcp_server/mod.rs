@@ -666,6 +666,7 @@ fn persist_snapshot(ws: &WorkspaceState, snapshot_path: &Path, read_only: bool) 
         // The active profile already carries its catalog. Keep scanned exports separate.
         component_catalog: ComponentCatalog {
             local_components: ws.repo_scanned_components.clone(),
+            discovery: ws.component_discovery.clone(),
             libraries: ws.component_libraries.clone(),
         },
         active_design_system: Some(agent_profile(active)),

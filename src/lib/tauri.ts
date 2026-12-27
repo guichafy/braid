@@ -40,6 +40,7 @@ import type {
   ShadcnAddOutcome,
   ShadcnAddPlan,
   ShadcnItemDetail,
+  ShadcnItem,
   ShadcnProject,
   ShadcnRegistry,
   ShadcnSearchPage,
@@ -62,6 +63,10 @@ import type {
   RepoTokensScan,
   SaveFigResponse,
   ScannedComponent,
+  ExportKey,
+  LibraryChoice,
+  LibraryState,
+  PreviewOffer, PreviewBounds, RegistrySession,
   ApplyShadcnThemeResult,
   AttachShadcnLibraryResult,
   SavedThemeCatalog,
@@ -272,6 +277,19 @@ export const api = {
   setInstanceProperty: (docId: string, nodeId: string, propName: string, value: unknown) =>
     invokeWorkspace("set_instance_property", { docId, nodeId, propName, value }),
   attachShadcnLibrary: () => invokeWithWorkspace<AttachShadcnLibraryResult>("attach_shadcn_library"),
+  prepareRegistryPreview: (scope: string, id: string, item: string) =>
+    invoke<PreviewOffer>("prepare_registry_preview", { scope, id, item }),
+  startRegistryPreview: (scope: string, id: string, revision: string, exportKey: string) =>
+    invoke<RegistrySession>("start_registry_preview", { scope, id, revision, exportKey }),
+  stopRegistryPreview: (scope: string, id: string) => invoke<void>("stop_registry_preview", { scope, id }),
+  updateRegistryPreview: (scope: string, id: string, sessionId: string, sequence: number, bounds: PreviewBounds,
+    tree: import("./componentExample").ExampleNode | null, generation: number) =>
+    invoke<void>("update_registry_preview", { scope, id, sessionId, sequence, bounds, tree, generation }),
+  libraryState: () => invoke<LibraryState>("library_state"),
+  saveLibrarySource: (scope: string, configRevision: string, source: string, items: ShadcnItem[] | null) =>
+    invoke<LibraryState>("save_library_source", { scope, configRevision, source, items }),
+  setLibraryChoice: (scope: string, key: ExportKey, choice: LibraryChoice | null) =>
+    invoke<LibraryState>("set_library_choice", { scope, key, choice }),
   // Official gallery samples and pasted codes share the same normalized import fields.
   listSavedShadcnThemes: () => invoke<SavedThemeCatalog>("list_saved_shadcn_themes"),
   updateSavedShadcnThemes: (input: { revision: string; operation: SavedThemeOperation }) =>

@@ -10,6 +10,7 @@ Unitários Node, E2E da UI (Playwright + IPC simulado) e casos Semgrep. Integra�
   - [app.mjs](studio/app.mjs) — serve `dist/` com CSP de `tauri.conf.json`, fixture `auto: true` contra violações e helpers.
   - [tauri.mjs](studio/tauri.mjs) — mock estrito de IPC (`window.unexpectedCommands`) e trava de turno único.
   - [live-react.mjs](studio/live-react.mjs) — Vite real via `workbench_runner.mjs` (`src-tauri/src/storybook/`).
+  - [component-catalog.spec.mjs](studio/component-catalog.spec.mjs) e [registry-preview.spec.mjs](studio/registry-preview.spec.mjs) — galeria, consentimento, cancelamento, integridade do projeto e montagem local após instalar. A [jornada nativa e a integração real](../docs/testes-e-qualidade.md#jornada-da-biblioteca) complementam o IPC simulado.
   - [shadcn-metrics.json](studio/shadcn-metrics.json) — métricas/cores em paridade com `style_metrics_follow_native_kit`.
   - [csp.spec.mjs](studio/csp.spec.mjs) — valida bloqueios reais da CSP.
   - *Fronteira:* Studio simula IPC; apps gerados reais rodam por [test-web-app.mjs](../scripts/test-web-app.mjs) (`pnpm test:template`).

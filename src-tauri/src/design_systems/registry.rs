@@ -16,6 +16,8 @@ use std::path::Path;
 pub struct DetectedShadcnConfig {
     pub style: Option<String>,
     pub ui_alias: String,
+    #[serde(default)]
+    pub components_alias: Option<String>,
     pub utils_alias: Option<String>,
     #[serde(default)]
     pub tailwind_css: Option<String>,
@@ -96,7 +98,7 @@ pub(super) fn project_config(val: &Value) -> DetectedShadcnConfig {
                     && !s.starts_with('/')
                     && !s.contains("..")
                     && s.bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"@#./_-".contains(&c))
+                        .all(|c| c.is_ascii_alphanumeric() || b"@#./_~-".contains(&c))
             })
             .map(str::to_owned)
     };
@@ -126,6 +128,7 @@ pub(super) fn project_config(val: &Value) -> DetectedShadcnConfig {
     DetectedShadcnConfig {
         style,
         ui_alias,
+        components_alias: field(&aliases["components"]),
         registries,
         base,
         utils_alias: field(&aliases["utils"]),

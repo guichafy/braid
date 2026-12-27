@@ -1,9 +1,12 @@
 //! Local React component catalog and static TSX discovery.
 
+mod discovery;
 mod libraries;
 pub(crate) mod monitor;
 pub mod preview;
 
+pub use discovery::ComponentDiscovery;
+pub(crate) use discovery::Role;
 pub use libraries::ComponentLibraries;
 
 use crate::acp::files::scoped_entry;
@@ -44,6 +47,139 @@ pub struct ComponentCatalog {
     pub local_components: Vec<ScannedComponent>,
     #[serde(default)]
     pub libraries: ComponentLibraries,
+    #[serde(default)]
+    pub discovery: ComponentDiscovery,
+}
+
+/// Parse embedded and resolved modules with the same export identity as the project scanner.
+pub(crate) fn component_exports(path: &str, source: &str) -> Vec<(String, &'static str)> {
+    discovery::discover_tsx(path, source)
+        .exports
+        .into_iter()
+        .filter(|export| export.react)
+        .map(|export| {
+            (
+                export.name,
+                if export.default { "default" } else { "named" },
+            )
+        })
+        .collect()
+}
+
+fn append_exports(
+    components: &mut Vec<ScannedComponent>,
+    rel_path: &str,
+    content: &str,
+    import_path: &str,
+    description: Option<String>,
+    preview: &str,
+) -> discovery::ModuleFacts {
+    static IFACE_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(
+        r"(?s)(?:export\s+)?(?:interface|type)\s+([A-Z][A-Za-z0-9_]*Props|Props)\s*(?:extends\s+[^{}]+|=\s*)?\{([^}]*)\}",
+    )
+    .unwrap()
+    });
+    static INLINE_PROPS_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?s)function\s+([A-Z][A-Za-z0-9_]*)\s*\(\s*\{[^}]*\}\s*:\s*\{([^}]*)\}")
+            .unwrap()
+    });
+    static PROP_LINE_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(
+            r"(?m)(?:^|[;,])\s*(?:readonly\s+)?([a-zA-Z_][a-zA-Z0-9_]*)(\?)?\s*:\s*([^;,\n]+)",
+        )
+        .unwrap()
+    });
+    static UNION_LIT_RE: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r#"['"]([^'"]+)['"]"#).unwrap());
+
+    // Parse any `*Props` / `Props` interfaces and inline parameter types in this file.
+    let mut props_by_name: HashMap<String, Vec<ComponentPropSpec>> = HashMap::new();
+    let parse_prop_body = |body: &str| -> Vec<ComponentPropSpec> {
+        let mut specs = Vec::new();
+        for pcap in PROP_LINE_RE.captures_iter(body) {
+            let pname = pcap[1].to_string();
+            let required = pcap.get(2).is_none();
+            let ptype = pcap[3].trim().trim_end_matches(',').to_string();
+            let options: Vec<String> = if ptype.contains('|') {
+                UNION_LIT_RE
+                    .captures_iter(&ptype)
+                    .map(|u| u[1].to_string())
+                    .collect()
+            } else {
+                vec![]
+            };
+            let default_value = options.first().cloned();
+            specs.push(ComponentPropSpec {
+                name: pname,
+                prop_type: ptype,
+                required,
+                options,
+                default_value,
+            });
+        }
+        specs
+    };
+    for cap in IFACE_RE.captures_iter(&content) {
+        let props_type_name = cap[1].to_string();
+        props_by_name.insert(props_type_name, parse_prop_body(&cap[2]));
+    }
+    for cap in INLINE_PROPS_RE.captures_iter(&content) {
+        let key = format!("{}Props", &cap[1]);
+        props_by_name
+            .entry(key)
+            .or_insert_with(|| parse_prop_body(&cap[2]));
+    }
+
+    let module = discovery::discover_tsx(rel_path, &content);
+    let single_react = module.exports.iter().filter(|export| export.react).count() == 1;
+    for export in &module.exports {
+        let comp_name = export.name.clone();
+        let export_type = if export.default { "default" } else { "named" }.to_owned();
+        let props_key = format!("{}Props", export.local);
+        let props = props_by_name
+            .get(&props_key)
+            .or_else(|| props_by_name.get(&format!("{comp_name}Props")))
+            .or_else(|| {
+                let unambiguous = module.exports.len() == 1 || (single_react && export.react);
+                unambiguous.then(|| props_by_name.get("Props")).flatten()
+            })
+            .cloned()
+            .unwrap_or_default();
+        components.push(ScannedComponent {
+            id: format!("repo-{}-{}", comp_name.to_lowercase(), components.len()),
+            name: comp_name,
+            file_path: rel_path.to_owned(),
+            import_path: import_path.to_owned(),
+            export_type,
+            description: description.clone(),
+            props,
+            source_preview: preview.to_owned(),
+        });
+    }
+    module
+}
+
+pub(crate) fn preview_directories(root: &Path) -> impl Fn(&str) -> Option<String> {
+    let inventory = discovery::Inventory::new(root);
+    move |alias| {
+        inventory
+            .preview_directory(alias)
+            .map(|dir| dir.trim_end_matches('/').to_owned())
+    }
+}
+
+/// In-memory counterpart of the repository scanner. No project files or providers enter the offer.
+pub(crate) fn preview_exports(
+    path: &str,
+    source: &str,
+    import: &str,
+) -> (Vec<ScannedComponent>, ComponentDiscovery) {
+    let mut components = Vec::new();
+    let mut discovery = ComponentDiscovery::default();
+    let module = append_exports(&mut components, path, source, import, None, "");
+    discovery::Inventory::default().add(path, None, module, &components, &mut discovery);
+    (components, discovery)
 }
 
 #[cfg(test)]
@@ -52,13 +188,30 @@ pub fn scan_repository_components(repo_dir: &Path) -> AppResult<Vec<ScannedCompo
 }
 
 fn ignored_entry(name: &str) -> bool {
-    matches!(name, "node_modules" | ".git" | ".worktrees" | ".figmify" | "dist" | "build"
-        | "target" | ".next" | "coverage" | "storybook-static" | "test-results" | "playwright-report")
+    matches!(
+        name,
+        "node_modules"
+            | ".git"
+            | ".worktrees"
+            | ".figmify"
+            | "dist"
+            | "build"
+            | "target"
+            | ".next"
+            | "coverage"
+            | "storybook-static"
+            | "test-results"
+            | "playwright-report"
+    )
 }
 
 fn source_extension(path: &str) -> Option<&str> {
     let (stem, extension) = path.rsplit_once('.')?;
-    if stem.ends_with(".stories") || stem.ends_with(".test") || stem.ends_with(".spec") || path.ends_with(".d.ts") {
+    if stem.ends_with(".stories")
+        || stem.ends_with(".test")
+        || stem.ends_with(".spec")
+        || path.ends_with(".d.ts")
+    {
         return None;
     }
     matches!(extension, "tsx" | "jsx" | "ts" | "js").then_some(extension)
@@ -73,23 +226,8 @@ pub fn scan_repository_catalog(repo_dir: &Path) -> AppResult<ComponentCatalog> {
         )));
     }
 
-    let fn_re =
-        Regex::new(r"(?m)export\s+(default\s+)?(?:function|const)\s+([A-Z][A-Za-z0-9_]*)\b")
-            .unwrap();
-    let iface_re = Regex::new(
-        r"(?s)(?:export\s+)?(?:interface|type)\s+([A-Z][A-Za-z0-9_]*Props|Props)\s*(?:extends\s+[^{}]+|=\s*)?\{([^}]*)\}",
-    )
-    .unwrap();
-    let inline_props_re = Regex::new(
-        r"(?s)export\s+(?:default\s+)?function\s+([A-Z][A-Za-z0-9_]*)\s*\(\s*\{[^}]*\}\s*:\s*\{([^}]*)\}",
-    )
-    .unwrap();
-    let prop_line_re = Regex::new(
-        r"(?m)(?:^|[;,])\s*(?:readonly\s+)?([a-zA-Z_][a-zA-Z0-9_]*)(\?)?\s*:\s*([^;,\n]+)",
-    )
-    .unwrap();
-    let union_lit_re = Regex::new(r#"['"]([^'"]+)['"]"#).unwrap();
-
+    let mut discovery = ComponentDiscovery::default();
+    let mut inventory = discovery::Inventory::new(repo_dir);
     let mut candidate_files = Vec::new();
     let mut other_sources = Vec::new();
     let mut libraries = libraries::LibraryScan::new(repo_dir);
@@ -100,8 +238,21 @@ pub fn scan_repository_catalog(repo_dir: &Path) -> AppResult<ComponentCatalog> {
         .max_depth(8)
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !ignored_entry(&e.file_name().to_string_lossy()))
-        .flatten()
     {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                discovery.partial = true;
+                if let Some(path) = error.path().and_then(|p| p.strip_prefix(repo_dir).ok()) {
+                    discovery.mark_inconclusive(path);
+                }
+                continue;
+            }
+        };
+        if entry.file_type().is_dir() && entry.depth() == 8 {
+            discovery
+                .mark_inconclusive(entry.path().strip_prefix(repo_dir).unwrap_or(entry.path()));
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -128,114 +279,79 @@ pub fn scan_repository_catalog(repo_dir: &Path) -> AppResult<ComponentCatalog> {
 
     let mut components = Vec::new();
 
-    for (abs_path, rel_path) in candidate_files.into_iter().take(250) {
-        let Ok(source) = scoped_entry(repo_dir, &rel_path) else {
+    candidate_files.sort();
+    for (abs_path, rel_path) in candidate_files.chunks(250).flatten() {
+        let Ok(source) = scoped_entry(repo_dir, rel_path) else {
+            discovery.mark_inconclusive(rel_path);
             continue;
         };
+        if !source
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= 1024 * 1024)
+        {
+            discovery.mark_inconclusive(rel_path);
+            continue;
+        }
         let Ok(content) = std::fs::read_to_string(source) else {
+            discovery.mark_inconclusive(rel_path);
             continue;
         };
 
-        libraries.inspect(&rel_path, &content);
-
-        // Parse any `*Props` / `Props` interfaces and inline parameter types in this file.
-        let mut props_by_name: HashMap<String, Vec<ComponentPropSpec>> = HashMap::new();
-        let parse_prop_body = |body: &str| -> Vec<ComponentPropSpec> {
-            let mut specs = Vec::new();
-            for pcap in prop_line_re.captures_iter(body) {
-                let pname = pcap[1].to_string();
-                let required = pcap.get(2).is_none();
-                let ptype = pcap[3].trim().trim_end_matches(',').to_string();
-                let options: Vec<String> = if ptype.contains('|') {
-                    union_lit_re
-                        .captures_iter(&ptype)
-                        .map(|u| u[1].to_string())
-                        .collect()
-                } else {
-                    vec![]
-                };
-                let default_value = options.first().cloned();
-                specs.push(ComponentPropSpec {
-                    name: pname,
-                    prop_type: ptype,
-                    required,
-                    options,
-                    default_value,
-                });
-            }
-            specs
-        };
-        for cap in iface_re.captures_iter(&content) {
-            let props_type_name = cap[1].to_string();
-            props_by_name.insert(props_type_name, parse_prop_body(&cap[2]));
-        }
-        for cap in inline_props_re.captures_iter(&content) {
-            let key = format!("{}Props", &cap[1]);
-            props_by_name
-                .entry(key)
-                .or_insert_with(|| parse_prop_body(&cap[2]));
-        }
+        libraries.inspect(rel_path, &content);
 
         // The closest package owns the source, even when it exports nothing.
-        let import_path = abs_path
+        let public = abs_path
             .ancestors()
             .skip(1)
             .find_map(|dir| {
-                packages
-                    .get(dir)
-                    .map(|cache| cache.get_or_init(|| package_exports(repo_dir, dir).unwrap_or_default()))
-            })
-            .and_then(|exports| exports.get(&abs_path).cloned())
-            .unwrap_or_else(|| derive_import_path(&rel_path));
-        let preview: String = content.lines().take(28).collect::<Vec<_>>().join("\n");
-
-        let exported_in_file: Vec<(String, String)> = fn_re
-            .captures_iter(&content)
-            .filter_map(|cap| {
-                let comp_name = cap[2].to_string();
-                if comp_name.ends_with("Props") || comp_name.ends_with("Context") {
-                    return None;
-                }
-                let export_type = if cap.get(1).is_some() {
-                    "default".to_string()
-                } else {
-                    "named".to_string()
-                };
-                Some((comp_name, export_type))
-            })
-            .collect();
-        let single_export = exported_in_file.len() == 1;
-
-        for (comp_name, export_type) in exported_in_file {
-            let props_key = format!("{}Props", comp_name);
-            let props = props_by_name
-                .remove(&props_key)
-                .or_else(|| {
-                    if single_export {
-                        props_by_name.remove("Props")
-                    } else {
-                        None
-                    }
+                packages.get(dir).map(|cache| {
+                    cache.get_or_init(|| package_exports(repo_dir, dir).unwrap_or_default())
                 })
-                .unwrap_or_default();
-            components.push(ScannedComponent {
-                id: format!("repo-{}-{}", comp_name.to_lowercase(), components.len()),
-                name: comp_name,
-                file_path: rel_path.clone(),
-                import_path: import_path.clone(),
-                export_type,
-                description: extract_leading_jsdoc(&content),
-                props,
-                source_preview: preview.clone(),
-            });
-        }
-    }
+            })
+            .and_then(|exports| exports.get(abs_path).cloned());
+        let import_path = public
+            .clone()
+            .or_else(|| {
+                let (alias, relative) = inventory.component_path(rel_path)?;
+                let module = relative.trim_end_matches(".tsx").trim_end_matches("/index");
+                Some(format!("{}/{module}", alias.trim_end_matches('/')))
+            })
+            .unwrap_or_else(|| derive_import_path(rel_path));
+        // Each export owns a copy, including when a generated module is a single long line.
+        let preview: String = content[..content.floor_char_boundary(4096)]
+            .lines()
+            .take(28)
+            .collect::<Vec<_>>()
+            .join("\n");
 
+        let description = extract_leading_jsdoc(&content).map(|mut text| {
+            text.truncate(text.floor_char_boundary(1024));
+            text
+        });
+        let module = append_exports(
+            &mut components,
+            rel_path,
+            &content,
+            &import_path,
+            description,
+            &preview,
+        );
+        let first = components.len() - module.exports.len();
+        inventory.add(
+            rel_path,
+            public,
+            module,
+            &components[first..],
+            &mut discovery,
+        );
+    }
+    inventory.resolve(&mut discovery);
     components.sort_by(|a, b| a.name.cmp(&b.name));
     for relative in other_sources {
         libraries.read(repo_dir, &relative);
     }
     Ok(ComponentCatalog {
+        discovery,
         local_components: components,
         libraries: libraries.result,
     })
@@ -345,6 +461,201 @@ fn extract_leading_jsdoc(content: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_resolves_configured_component_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        std::fs::write(
+            repo.join("tsconfig.json"),
+            r#"{"compilerOptions":{"paths":{"~/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("components.json"),
+            r#"{"aliases":{"ui":"~/controls","components":"~/custom"}}"#,
+        )
+        .unwrap();
+        for name in ["controls", "controls-old", "custom"] {
+            let folder = repo.join("src").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("Box.tsx"), "export const Box = () => <div/>").unwrap();
+        }
+        let catalog = scan_repository_catalog(repo).unwrap();
+        assert_eq!(catalog.local_components.len(), 3);
+        for c in &catalog.local_components {
+            let expected = match c.import_path.as_str() {
+                "~/controls/Box" => Some("~/controls"),
+                "~/custom/Box" => Some("~/custom"),
+                "@/controls-old/Box" => None,
+                _ => panic!("unexpected import"),
+            };
+            assert_eq!(
+                catalog.discovery.by_id[&c.id].component_alias.as_deref(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn discovery_limits_repeated_utf8_previews() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = format!("/** {} */", "🧩".repeat(5000));
+        for index in 0..200 {
+            source.push_str(&format!("export const Piece{index} = () => <div/>;"));
+        }
+        std::fs::write(dir.path().join("pieces.tsx"), &source).unwrap();
+        let entries = scan_repository_components(dir.path()).unwrap();
+        assert_eq!(entries.len(), 200);
+        for entry in entries {
+            assert!(entry.source_preview.len() <= 4096);
+            assert!(source.starts_with(&entry.source_preview));
+            assert!(entry.description.unwrap().len() <= 1024);
+        }
+    }
+
+    #[test]
+    fn discovery_counts_all_forwarded_aliases_but_not_the_barrel() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, source) in [
+            ("button.tsx", "export const Button = () => <button/>"),
+            (
+                "index.tsx",
+                "import { Button } from './button'; export { Button, Button as Action }",
+            ),
+            (
+                "a.tsx",
+                "import { Action } from './index'; const a = <Action/>",
+            ),
+            (
+                "b.tsx",
+                "import { Button } from './index'; const b = <Button/>",
+            ),
+        ] {
+            std::fs::write(dir.path().join(path), source).unwrap();
+        }
+        let catalog = scan_repository_catalog(dir.path()).unwrap();
+        assert_eq!(catalog.local_components.len(), 1);
+        let button = &catalog.local_components[0];
+        assert_eq!(catalog.discovery.by_id[&button.id].consumer_count, 2);
+    }
+
+    #[test]
+    fn discovery_preserves_generic_props_alongside_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("button.tsx"), "type Props = { label: string }; export function Button(p: Props) { return <button/> }; const Size = 1; export { Size }").unwrap();
+        let entries = scan_repository_components(dir.path()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].props[0].name, "label");
+        assert!(entries[1].props.is_empty());
+    }
+
+    #[test]
+    fn discovery_scans_all_batches_and_named_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        for i in 0..250 {
+            std::fs::write(
+                repo.join(format!("A{i}.tsx")),
+                format!("export default function A{i}() {{return <div/>}}"),
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            repo.join("package.json"),
+            r#"{"name":"@org/ui","exports":{"./avatar":"./Z.tsx"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("Z.tsx"),
+            r#"
+            const Avatar = React.forwardRef((props, ref) => <Primitive.Root ref={ref}/>)
+            const AvatarImage = memo(() => <Primitive.Image/>)
+            function AvatarFallback() { return <Primitive.Fallback/> }
+            type LabelProps = { text: string }
+            const Label = () => <label/>
+            export type { LabelProps }
+            export { Avatar, AvatarImage, AvatarFallback }
+            export { Label as LabelText }
+        "#,
+        )
+        .unwrap();
+        for path in ["ignored.test.tsx", "ignored.spec.tsx", "ignored.jsx"] {
+            std::fs::write(repo.join(path), "export const Ignored = () => <div/>").unwrap();
+        }
+        let catalog = scan_repository_catalog(repo).unwrap();
+        assert_eq!(catalog.local_components.len(), 254);
+        assert_eq!(catalog.local_components[0].export_type, "default");
+        let find = |name| {
+            catalog
+                .local_components
+                .iter()
+                .find(|c| c.name == name)
+                .unwrap()
+        };
+        let root = find("Avatar");
+        assert_eq!(root.import_path, "@org/ui/avatar");
+        assert_eq!(find("LabelText").props[0].name, "text");
+        assert!(!catalog.discovery.partial);
+        for name in ["AvatarImage", "AvatarFallback"] {
+            let facts = &catalog.discovery.by_id[&find(name).id];
+            assert!(facts.public_entry && facts.react);
+            assert_eq!(facts.parent_id.as_ref(), Some(&root.id));
+        }
+    }
+
+    #[test]
+    fn discovery_keeps_independent_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        std::fs::create_dir(repo.join("src")).unwrap();
+        std::fs::write(
+            repo.join("src/ui.tsx"),
+            "export const Action = () => <button/>; export const ActionLink = () => <a/>;",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src/index.tsx"),
+            "export { ActionLink as Link } from './ui'",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src/a.tsx"),
+            "import { Link as A, Link as B } from '@/index'; const x = <><A/><B/></>",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src/b.tsx"),
+            "import { ActionLink } from './ui'; const x = <ActionLink/>",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("tsconfig.json"),
+            r#"{"compilerOptions":{"paths":{"~ui/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src/d.tsx"),
+            "import { ActionLink } from '~ui/ui'; const x = <ActionLink/>",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src/c.tsx"),
+            "import type { ActionLink } from './ui'",
+        )
+        .unwrap();
+        let catalog = scan_repository_catalog(repo).unwrap();
+        assert_eq!(catalog.local_components.len(), 2);
+        let independent = &catalog.discovery.by_id[&catalog.local_components[1].id];
+        assert_eq!(independent.parent_id, None);
+        assert_eq!(independent.consumer_count, 3);
+        assert!(!catalog.discovery.partial);
+        std::fs::write(repo.join("bad.tsx"), [255]).unwrap();
+        assert!(scan_repository_catalog(repo).unwrap().discovery.partial);
+        std::fs::remove_file(repo.join("bad.tsx")).unwrap();
+        std::fs::create_dir_all(repo.join("a/b/c/d/e/f/g/h/i")).unwrap();
+        assert!(scan_repository_catalog(repo).unwrap().discovery.partial);
+    }
 
     #[test]
     fn workspace_components_use_public_exports_and_keep_their_export_style() {
@@ -470,7 +781,11 @@ mod tests {
         "#,
         )
         .unwrap();
-        std::fs::write(src.join("Checkout.stories.tsx"), "export const Story = () => null;").unwrap();
+        std::fs::write(
+            src.join("Checkout.stories.tsx"),
+            "export const Story = () => null;",
+        )
+        .unwrap();
         let components = scan_repository_components(repo.path()).unwrap();
         assert_eq!(components.len(), 2);
         let checkout = &components[0];
@@ -516,7 +831,10 @@ mod tests {
         assert_eq!(text_layer.props[1].prop_type, "number");
         assert!(!text_layer.props[2].required);
 
-        let stats = components.iter().find(|c| c.name == "StatsSection").unwrap();
+        let stats = components
+            .iter()
+            .find(|c| c.name == "StatsSection")
+            .unwrap();
         assert_eq!(stats.props.len(), 2);
         assert_eq!(stats.props[0].name, "title");
         assert_eq!(stats.props[1].prop_type, "boolean");

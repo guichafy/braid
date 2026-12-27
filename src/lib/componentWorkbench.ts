@@ -16,7 +16,6 @@ import type {
 export type WorkbenchComponentGroup = "design-system" | "project";
 export type WorkbenchViewportPreset = "desktop" | "tablet" | "mobile";
 export type WorkbenchInspectViewMode = "context" | "focus";
-export type WorkbenchPreviewKind = "live" | "simulated" | "unavailable";
 
 const APPEARANCE_PROPS = ["variant", "size", "tone", "color", "disabled", "severity",
   "checked", "orientation", "density", "active", "required"];
@@ -34,7 +33,7 @@ export function unwrittenDefaults(mappings: PropMapping[]) {
     codeProp !== "value" && defaultValue != null ? [[codeProp, defaultValue]] : []));
 }
 
-type RenderProps = Record<string, string | number | boolean>;
+export type RenderProps = Record<string, string | number | boolean>;
 
 // The isolated renderer receives data only. Leave optional defaults to React and
 // decline mappings that would need executable code, JSX or structured values.
@@ -127,33 +126,6 @@ export const VIEWPORT_WIDTH_BY_PRESET: Record<WorkbenchViewportPreset, number> =
 
 export function isRepoScannedComponent(comp: Pick<ScannedComponent, "id">): boolean {
   return comp.id.startsWith("repo-");
-}
-
-/**
- * Matches the 7 built-in generic primitives rendered by `DesignSystemPreview`.
- * Kept as a single source of truth so UI badges stay honest about simulated vs. real previews.
- */
-export function hasSimulatedPreview(componentName: string): boolean {
-  const lower = componentName.trim().toLowerCase();
-  if (!lower) return false;
-  return (
-    lower.includes("segmented") ||
-    lower.includes("button") ||
-    lower === "btn" ||
-    lower.includes("badge") ||
-    lower.includes("pill") ||
-    lower.includes("tag") ||
-    lower.includes("chip") ||
-    lower.includes("metric") ||
-    lower.includes("card") ||
-    lower.includes("kpi") ||
-    lower.includes("field") ||
-    lower.includes("input") ||
-    lower.includes("quickaction") ||
-    lower.includes("tile") ||
-    lower.includes("alert") ||
-    lower.includes("banner")
-  );
 }
 
 function normalizePath(value: string): string {
@@ -255,28 +227,6 @@ export function groupWorkbenchComponents(
     }
   }
   return { designSystem, project };
-}
-
-export function resolveWorkbenchPreviewKind(params: {
-  componentName: string;
-  componentGroup: WorkbenchComponentGroup;
-  isRepoComponent: boolean;
-  livePreviewReady: boolean;
-  preferLiveForDesignSystem?: boolean;
-}): WorkbenchPreviewKind {
-  const simulated = hasSimulatedPreview(params.componentName);
-  if (params.isRepoComponent && params.livePreviewReady) {
-    if (params.componentGroup === "project") {
-      return "live";
-    }
-    if (params.preferLiveForDesignSystem || !simulated) {
-      return "live";
-    }
-  }
-  if (simulated) {
-    return "simulated";
-  }
-  return "unavailable";
 }
 
 export function isLivePreviewRunning(

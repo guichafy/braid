@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { componentJsx, mappedProps, withImport } from "../src/lib/componentSnippet.ts";
+import { componentJsx, exampleJsx, mappedProps, withImport } from "../src/lib/componentSnippet.ts";
 import { findCodeConnectEntry } from "../src/lib/figmaGeometry.ts";
 
 test("JSX keeps disabled booleans and numbers distinct from string props", () => {
@@ -108,4 +108,10 @@ test("a variant uses the link of its set, unless the variant has its own", () =>
   assert.equal(findCodeConnectEntry(variant, registry).id, "whole");
   registry.entries.push(link("pinned", "Style=Text, Icon=On"));
   assert.equal(findCodeConnectEntry(variant, registry).id, "pinned");
+});
+
+test("example JSX never substitutes a homonym after the original module disappears", () => {
+  const tree = { exportKey: JSON.stringify(["a.tsx", "Card", "named"]), props: {}, children: [] };
+  const other = { name: "Card", filePath: "b.tsx", importPath: "@/b", exportType: "named" };
+  assert.throws(() => exampleJsx(tree, [other]), /Export/);
 });

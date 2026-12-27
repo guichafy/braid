@@ -62,8 +62,10 @@ fn relevant(root: &Path, event: &Event) -> bool {
             return false;
         }
         let name = rel.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if name == "package.json"
-            || rel == Path::new("components.json")
+        if matches!(
+            name,
+            "package.json" | "tsconfig.json" | "tsconfig.app.json" | "jsconfig.json"
+        ) || rel == Path::new("components.json")
             || source_extension(name).is_some()
         {
             return true;
@@ -101,6 +103,7 @@ fn apply(
 ) -> Option<Update> {
     if ws.target_repo_path.as_deref() != Some(root)
         || (ws.detected_shadcn == config
+            && ws.component_discovery == catalog.discovery
             && ws.component_libraries == catalog.libraries
             && ws.repo_scanned_components == catalog.local_components)
     {
@@ -173,6 +176,7 @@ mod tests {
             relevant(root, &event)
         };
         for file in [
+            "tsconfig.json",
             "components.json",
             "package.json",
             "pkg/package.json",
@@ -196,6 +200,29 @@ mod tests {
         ] {
             assert!(!write(file), "{file}");
         }
+    }
+
+    #[test]
+    fn discovery_monitor_replaces_same_length_catalog() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().canonicalize().unwrap();
+        let mut ws = WorkspaceState::empty_with(None, None);
+        ws.target_repo_path = Some(root.clone());
+        let mut update = |tag| {
+            fs::write(
+                root.join("Button.tsx"),
+                format!("{}export const Button = () => <{tag}/>", "\n".repeat(30)),
+            )
+            .unwrap();
+            let (config, catalog) = scan(&root).unwrap();
+            let updated = apply(&mut ws, &root, config, catalog).unwrap();
+            let discovery = updated.component_catalog.discovery;
+            assert_eq!(discovery.by_id.len(), 1);
+            discovery.by_id.into_values().next().unwrap()
+        };
+        let before = update("button");
+        let after = update("a");
+        assert_ne!(before.revision, after.revision);
     }
 
     #[tokio::test]

@@ -28,6 +28,38 @@ pub(crate) use theme::THEME_FILE;
 
 static TEMPLATES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/templates/web");
 
+/// Build the manifest from the same layers and precedence used by compose.
+pub(crate) fn template_components(base: &str) -> Option<&'static BTreeMap<String, String>> {
+    use std::sync::OnceLock;
+    static RADIX: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    static BASE: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    let (cache, stack) = match base {
+        "radix" => (&RADIX, "stacks/shadcn"),
+        "base" => (&BASE, "stacks/shadcn-base"),
+        _ => return None,
+    };
+    Some(cache.get_or_init(|| {
+        let mut modules = BTreeMap::new();
+        for layer in ["shared/shadcn", stack] {
+            let dir = TEMPLATES.get_dir(format!("{layer}/src/components/ui")).expect("template ui");
+            for file in dir.files() {
+                let Some(slug) = file.path().file_name().and_then(|s| s.to_str())
+                    .and_then(|name| name.strip_suffix(".tsx")) else { continue };
+                modules.insert(slug, file.contents_utf8().expect("UTF-8 template"));
+            }
+        }
+        let mut manifest = BTreeMap::new();
+        for (slug, source) in modules {
+            let path = format!("src/components/ui/{slug}.tsx");
+            for (name, kind) in crate::storybook::component_exports(&path, source) {
+                let key = serde_json::to_string(&[&path, &name, kind]).expect("string array");
+                manifest.insert(key, format!("@shadcn/{slug}"));
+            }
+        }
+        manifest
+    }))
+}
+
 type Files = BTreeMap<String, Vec<u8>>;
 
 pub(crate) struct WebFile {

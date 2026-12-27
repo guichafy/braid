@@ -6,7 +6,7 @@
 //! answers for the person and then looks for the files that it should have left.
 
 use super::own_registry::{self, OwnRegistry};
-use super::{npx, registry};
+use super::{library_store::{self, Evidence, Origin}, npx, registry};
 use crate::acp::files::scoped_entry;
 use crate::dev_server::runner::{candidate_bin_dirs, strip_ansi};
 use crate::dev_server::{chooses_packages, InstallStore, PendingInstall};
@@ -15,6 +15,7 @@ use crate::workspace::sync::WorkspaceUpdate;
 use crate::ManagedAppState;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -56,6 +57,9 @@ pub struct PlannedFile {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddPlan {
+    // The dry run covers writes even when no direct origin can be established.
+    #[serde(skip)]
+    before: BTreeMap<String, Option<String>>,
     pub command: String,
     pub files: Vec<PlannedFile>,
     pub dependencies: Vec<String>,
@@ -76,6 +80,8 @@ pub struct AddOutcome {
     pub created: Vec<String>,
     pub replaced: Vec<String>,
     pub kept: Vec<String>,
+    pub partial: bool,
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,6 +106,10 @@ pub struct SearchPage {
 
 #[derive(Debug, Serialize)]
 pub struct ItemFile {
+    #[serde(skip)]
+    pub(super) kind: String,
+    #[serde(skip)]
+    pub(super) target: Option<String>,
     pub path: String,
     pub content: String,
 }
@@ -107,6 +117,8 @@ pub struct ItemFile {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemDetail {
+    #[serde(skip)]
+    pub(super) preview_supported: bool,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -289,27 +301,80 @@ impl Cli {
         Ok(plan)
     }
 
+    // The dry run includes transitive dependencies. Resolve only requested items
+    // to identify direct writes, without relying on the preview runtime.
+    async fn review(&self, root: &Path, profile: &str, items: &[String]) -> AppResult<(AddPlan, Vec<DirectFile>)> {
+        let mut plan = self.plan(root, items).await?;
+        let mut details = Vec::new();
+        for id in items {
+            if !library_store::qualified_item(id) {
+                break;
+            }
+            let Ok(detail) = self.view(root, id).await else { break };
+            details.push(detail);
+        }
+        let mut direct = Vec::new();
+        if let Some(config) = registry::detect_shadcn_components_json(root) {
+            let directories = crate::storybook::preview_directories(root);
+            for item in &details {
+                if config.base.as_ref().is_some_and(|base| !item.bases.is_empty() && !item.bases.contains(&base.as_str())) {
+                    plan.other.push(format!("A base de {} é diferente da base do projeto.", item.id));
+                }
+                for file in &item.files {
+                    let Some(path) = destination(file, &config, &directories) else { continue };
+                    if let Some(entry) = plan.files.iter().find(|entry| entry.path == path) {
+                        direct.push(DirectFile {
+                            item: item.id.clone(),
+                            path,
+                            source: file.content.clone(),
+                            action: entry.action,
+                        });
+                    }
+                }
+            }
+        }
+        // An unresolved item may own the same path as another member of this batch.
+        if details.len() != items.len() {
+            direct.clear();
+            plan.other.push("Não foi possível confirmar a origem de todos os arquivos.".into());
+        }
+        let mut hash = Sha256::new();
+        hash.update(serde_json::to_vec(&(root, profile, &plan.revision, &plan.other, &direct))?);
+        for file in &plan.files {
+            if file.path.ends_with(".tsx") {
+                plan.before.insert(file.path.clone(), file_revision(root, &file.path));
+            }
+        }
+        hash.update(serde_json::to_vec(&plan.before)?);
+        plan.revision = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok((plan, direct))
+    }
+
+    async fn checked_review(&self, root: &Path, profile: &str, items: &[String], revision: &str) -> AppResult<(AddPlan, Vec<DirectFile>)> {
+        let (plan, direct) = self.review(root, profile, items).await?;
+        if plan.revision != revision {
+            return refuse(CHANGED);
+        }
+        Ok((plan, direct))
+    }
+
     /// The caller keeps the agent and the installs away from the project meanwhile. The CLI runs the
     /// package manager in the project, so `confirmed` follows the rule of any other install.
-    async fn add(
+    async fn apply(
         &self,
         root: &Path,
         items: &[String],
         overwrite: bool,
-        revision: &str,
+        plan: AddPlan,
         confirmed: Option<&str>,
     ) -> AppResult<AddPlan> {
-        let plan = self.plan(root, items).await?;
-        if plan.revision != revision {
-            return refuse(CHANGED);
-        }
         let held = if plan.dependencies.is_empty() { None } else { self.installs.allow(root, confirmed)? };
         self.run(root, &add_args(items, overwrite), CHANGE_LIMIT).await?;
         let missing: Vec<&str> = plan
             .files
             .iter()
             .map(|file| file.path.as_str())
-            .filter(|path| !root.join(path).is_file())
+            .filter(|path| !scoped_entry(root, path).is_ok_and(|file| file.is_file()))
             .chain(missing_packages(root, &plan.dependencies))
             .collect();
         if !missing.is_empty() {
@@ -475,10 +540,12 @@ fn short(value: &serde_json::Value) -> String {
     value.as_str().unwrap_or_default().chars().take(300).collect()
 }
 
-fn item_detail(id: &str, out: &str) -> AppResult<ItemDetail> {
+pub(super) fn item_detail(id: &str, out: &str) -> AppResult<ItemDetail> {
     let invalid = || AppError::InvalidInput("A CLI do shadcn devolveu o item em outro formato.".into());
     let root: serde_json::Value = serde_json::from_str(out).map_err(|_| invalid())?;
-    let item = root.get(0).filter(|item| item.is_object()).ok_or_else(invalid)?;
+    let item = root.get(0)
+        .filter(|item| item["name"].as_str() == id.rsplit('/').next())
+        .ok_or_else(invalid)?;
     let names = |field: &str| -> Vec<String> {
         let all = item[field].as_array().into_iter().flatten();
         all.filter_map(|name| Some(name.as_str()?.chars().take(200).collect())).collect()
@@ -489,13 +556,26 @@ fn item_detail(id: &str, out: &str) -> AppResult<ItemDetail> {
         .flatten()
         .filter_map(|file| {
             Some(ItemFile {
+                kind: file["type"].as_str().unwrap_or_default().to_owned(),
+                target: file["target"].as_str().map(str::to_owned),
                 path: file["path"].as_str()?.to_owned(),
                 content: file["content"].as_str().unwrap_or_default().to_owned(),
             })
         })
         .collect();
     let dependencies = names("dependencies");
+    let preview_supported = matches!(item["type"].as_str(), Some("registry:ui" | "registry:component" | "registry:hook" | "registry:lib"))
+        && item["files"].as_array().is_some_and(|all| all.len() == files.len())
+        && ["dependencies", "registryDependencies"].iter().all(|key| {
+            item[key].is_null() || item[key].as_array().is_some_and(|all| {
+                all.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 200))
+            })
+        })
+        && ["css", "cssVars", "tailwind", "envVars", "devDependencies", "scripts"].iter()
+            .all(|key| item[key].is_null() || item[key].as_array().is_some_and(Vec::is_empty)
+                || item[key].as_object().is_some_and(serde_json::Map::is_empty));
     Ok(ItemDetail {
+        preview_supported,
         id: id.to_owned(),
         title: short(&item["title"]),
         description: short(&item["description"]),
@@ -632,9 +712,63 @@ pub async fn search_shadcn_items(
     Cli::system()?.search(&configured(&state)?, source.as_deref(), &search).await
 }
 
+pub(super) async fn resolve_library_item(root: &Path, id: &str) -> AppResult<ItemDetail> {
+    Cli::system()?.view(root, id).await.map_err(|_| {
+        AppError::InvalidInput("Não foi possível resolver o item ou uma dependência no registry.".into())
+    })
+}
+
 #[tauri::command]
 pub async fn view_shadcn_item(id: String, state: State<'_, ManagedAppState>) -> AppResult<ItemDetail> {
     Cli::system()?.view(&configured(&state)?, &id).await
+}
+
+#[derive(Debug, Serialize)]
+struct DirectFile {
+    item: String,
+    path: String,
+    source: String,
+    action: FileAction,
+}
+
+fn file_revision(root: &Path, path: &str) -> Option<String> {
+    let bytes = std::fs::read(scoped_entry(root, path).ok()?).ok()?;
+    Some(library_store::digest(&bytes))
+}
+
+fn changed_paths(root: &Path, plan: &AddPlan) -> BTreeSet<String> {
+    plan.before.iter().filter_map(|(path, previous)| {
+        let current = file_revision(root, path)?;
+        (previous.as_ref() != Some(&current)).then(|| path.clone())
+    }).collect()
+}
+
+fn destination(file: &ItemFile, config: &registry::DetectedShadcnConfig, directories: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    if let Some(target) = &file.target {
+        let target = target.strip_prefix("./").unwrap_or(target);
+        return (target.ends_with(".tsx") && !target.contains("..")).then(|| target.to_owned());
+    }
+    let alias = match file.kind.as_str() {
+        "registry:ui" => &config.ui_alias,
+        "registry:component" => config.components_alias.as_deref().unwrap_or("@/components"),
+        _ => return None,
+    };
+    let filename = file.path.rsplit('/').next()?.strip_suffix(".tsx")?;
+    let folder = directories(alias).or_else(|| alias.strip_prefix("@/").map(|p| format!("src/{p}")))?;
+    Some(format!("{folder}/{filename}.tsx"))
+}
+
+fn install_evidence<'a>(changed_paths: &BTreeSet<String>, overwrite: bool, direct: &'a [DirectFile]) -> Vec<Evidence<'a>> {
+    direct.iter().map(|file| {
+        // A plan alone cannot prove an overwrite. A retained file requires exact source equality.
+        let written = file.action == FileAction::Create || (file.action == FileAction::Overwrite && overwrite);
+        let changed = written && changed_paths.contains(&file.path);
+        Evidence {
+            item: &file.item,
+            path: &file.path,
+            origin: if changed { Origin::Installed } else { Origin::Resolved(&file.source) },
+        }
+    }).collect()
 }
 
 #[tauri::command]
@@ -642,7 +776,10 @@ pub async fn plan_shadcn_add(
     items: Vec<String>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AddPlan> {
-    Cli::system()?.plan(&configured(&state)?, &items).await
+    let repo = configured(&state)?;
+    let profile = state.workspace.lock().active_ds().id.clone();
+    let (plan, _) = Cli::system()?.review(&repo, &profile, &items).await?;
+    Ok(plan)
 }
 
 #[tauri::command]
@@ -655,9 +792,40 @@ pub async fn add_shadcn_items(
 ) -> AppResult<AddOutcome> {
     let _exclusive = exclusive(&state).await?;
     let repo = configured(&state)?;
-    let plan = Cli::system()?
-        .add(&repo, &items, overwrite, &revision, confirmed_install.as_deref())
-        .await?;
+    let profile = state.workspace.lock().active_ds().id.clone();
+    let cli = Cli::system()?;
+    let (plan, direct) = cli.checked_review(&repo, &profile, &items, &revision).await?;
+    if configured(&state)? != repo || state.workspace.lock().active_ds().id != profile {
+        return refuse(CHANGED);
+    }
+    state.registry_preview.clear();
+    let reviewed = plan.clone();
+    let result = cli.apply(&repo, &items, overwrite, plan, confirmed_install.as_deref()).await;
+    let workspace = super::shadcn::rescan(&state, repo.clone()).await.map_err(|_| AppError::InvalidInput(
+        "Não foi possível reler o projeto. Confira as alterações no disco antes de repetir a instalação.".into()
+    ))?;
+    let success = result.is_ok();
+    let shared = state.workspace.clone();
+    let recorded = tokio::task::spawn_blocking(move || {
+        let changed = changed_paths(&repo, &reviewed);
+        let evidence = if success { install_evidence(&changed, overwrite, &direct) } else { Vec::new() };
+        let ws = shared.lock();
+        ws.target_repo_path.as_ref() == Some(&repo) && ws.active_ds().id == profile
+            && library_store::record_origins(&ws, &evidence, &changed).is_ok()
+    }).await.unwrap_or(false);
+    let plan = match result {
+        Ok(plan) => plan,
+        Err(error) => {
+            let message = match error {
+                AppError::InvalidInput(text) if text.starts_with("A CLI terminou sem concluir") => text,
+                _ => "Instalação não confirmada. Confira as alterações no projeto e revise os itens novamente.".into(),
+            };
+            return Ok(AddOutcome {
+                workspace, created: vec![], replaced: vec![], kept: vec![], partial: true,
+                warning: Some(message),
+            });
+        }
+    };
     let with = |action: FileAction| {
         let files = plan.files.iter().filter(|file| file.action == action);
         files.map(|file| file.path.clone()).collect::<Vec<_>>()
@@ -665,7 +833,9 @@ pub async fn add_shadcn_items(
     let existing = with(FileAction::Overwrite);
     let (replaced, kept) = if overwrite { (existing, Vec::new()) } else { (Vec::new(), existing) };
     Ok(AddOutcome {
-        workspace: super::shadcn::rescan(&state, repo).await?,
+        workspace,
+        partial: false,
+        warning: (!recorded).then(|| "Arquivos aplicados. Não foi possível registrar as origens. Não repita a instalação.".into()),
         created: with(FileAction::Create),
         replaced,
         kept,

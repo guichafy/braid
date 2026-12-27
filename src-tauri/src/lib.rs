@@ -87,6 +87,7 @@ pub struct ManagedAppState {
     code: AcpClientManager,
     dev_server: dev_server::DevServerManager,
     workbench_preview: storybook::preview::WorkbenchPreviewManager,
+    registry_preview: design_systems::registry_preview::RegistryPreviewManager,
     preview: code_browser::PreviewSlot,
     reference_cache: visual_review::ReferenceCache,
     visual_gate: visual_review::Gate,
@@ -130,6 +131,7 @@ impl ManagedAppState {
     }
 
     async fn reset_sessions(&self) {
+        self.registry_preview.clear();
         self.design.disconnect().await;
         self.code.disconnect().await;
         *self.preview.lock().await = None;
@@ -1993,6 +1995,7 @@ pub fn run() {
         code: AcpClientManager::default(),
         dev_server: dev_server::DevServerManager::default(),
         workbench_preview: storybook::preview::WorkbenchPreviewManager::default(),
+        registry_preview: design_systems::registry_preview::RegistryPreviewManager::default(),
         preview: preview.clone(),
         reference_cache: visual_review::ReferenceCache::default(),
         visual_gate: visual_gate.clone(),
@@ -2083,6 +2086,13 @@ pub fn run() {
             set_instance_property,
             attach_shadcn_library,
             get_shadcn_theme_context,
+            design_systems::registry_preview::prepare_registry_preview,
+            design_systems::registry_preview::start_registry_preview,
+            design_systems::registry_preview::update_registry_preview,
+            design_systems::registry_preview::stop_registry_preview,
+            design_systems::library_store::library_state,
+            design_systems::library_store::save_library_source,
+            design_systems::library_store::set_library_choice,
             list_saved_shadcn_themes,
             update_saved_shadcn_themes,
             parse_shadcn_theme_import,
@@ -2231,6 +2241,7 @@ mod acp_config_tests {
             code: AcpClientManager::default(),
             dev_server: dev_server::DevServerManager::default(),
             workbench_preview: storybook::preview::WorkbenchPreviewManager::default(),
+            registry_preview: design_systems::registry_preview::RegistryPreviewManager::default(),
             preview: code_browser::PreviewSlot::default(),
             reference_cache: visual_review::ReferenceCache::default(),
             visual_gate: visual_review::Gate::default(),

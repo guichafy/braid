@@ -856,7 +856,59 @@ export interface ComponentLibraries {
   byFile: Record<string, ComponentLibrary[]>;
 }
 
+export interface ExportFacts {
+  react: boolean;
+  publicEntry: boolean;
+  consumerCount: number;
+  componentAlias?: string;
+  role: "control" | "part" | "page" | "section" | "provider" | "unknown";
+  parentId: string | null;
+  revision: string;
+}
+
+export type ExportKey = string;
+export type LibraryChoice = "include" | "hide";
+
+export type LibraryItem = ShadcnItem & { parts?: string[]; destinations?: string[] };
+
+export interface PreviewOffer {
+  id: string;
+  revision: string;
+  dependencies: string[];
+  choices: import("../lib/componentLibrary").LocalGroup[];
+  base: "radix" | "base";
+  themeMode: "project" | "registry";
+}
+
+export interface RegistrySession {
+  sessionId: string;
+  revision: string;
+}
+
+export interface PreviewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SourceIndex {
+  source: string;
+  items: LibraryItem[];
+  updatedAt: number;
+  stale: boolean;
+}
+
+export interface LibraryState {
+  configRevision: string;
+  sources: SourceIndex[];
+  scope: string;
+  choices: Record<ExportKey, LibraryChoice>;
+  installs: Record<ExportKey, string>;
+}
+
 export interface ComponentCatalog {
+  discovery?: { partial: boolean; byId: Record<string, ExportFacts> };
   localComponents: ScannedComponent[];
   libraries?: ComponentLibraries;
 }
@@ -1047,6 +1099,7 @@ export type PrimitiveEngine =
 export interface DetectedShadcnConfig {
   style: string | null;
   uiAlias: string;
+  componentsAlias?: string | null;
   utilsAlias: string | null;
   tailwindCss?: string | null;
   cssVariables?: boolean | null;
@@ -1115,6 +1168,8 @@ export interface ShadcnAddOutcome {
   created: string[];
   replaced: string[];
   kept: string[];
+  partial: boolean;
+  warning: string | null;
 }
 
 export interface OwnRegistry {

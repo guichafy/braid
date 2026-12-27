@@ -153,6 +153,13 @@ mod process {
         Project { _dir: dir, cli: Cli { dirs: vec![bin], installs: InstallStore::at(base.join("data/installs.json")) }, base, root }
     }
 
+    impl Cli {
+        async fn add(&self, root: &Path, items: &[String], overwrite: bool, revision: &str, confirmed: Option<&str>) -> AppResult<AddPlan> {
+            let (plan, _) = self.checked_review(root, "test", items, revision).await?;
+            self.apply(root, items, overwrite, plan, confirmed).await
+        }
+    }
+
     impl Project {
         fn calls(&self) -> String {
             fs::read_to_string(self.base.join("calls")).unwrap_or_default()
@@ -160,7 +167,7 @@ mod process {
 
         async fn install(&self, overwrite: bool) -> AppResult<AddPlan> {
             let items = ["sidebar".to_owned(), "button".to_owned()];
-            let plan = self.cli.plan(&self.root, &items).await?;
+            let (plan, _) = self.cli.review(&self.root, "test", &items).await?;
             let confirmed = plan.pending_install.as_ref().map(|install| install.revision.as_str());
             self.cli.add(&self.root, &items, overwrite, &plan.revision, confirmed).await
         }
@@ -213,6 +220,52 @@ touch \"$root/src/components/ui/button.tsx\" \"$root/src/components/ui/sidebar.t
     }
 
     #[tokio::test]
+    async fn install_review_only_attributes_direct_files_and_binds_the_profile_and_local_content() {
+        let item = r#"echo '[{"name":"sidebar","registryDependencies":["button"],"files":[{"path":"ui/sidebar.tsx","type":"registry:ui","content":"export function Sidebar(){return <nav/>}"}]}]'"#;
+        let project = project(&format!("{DRY_RUN}{item}"));
+        let root = &project.root;
+        fs::write(root.join("components.json"), r#"{"aliases":{"ui":"@/components/ui"}}"#).unwrap();
+        let items = ["@team/sidebar".to_owned()];
+        let (plan, direct) = project.cli.review(root, "a", &items).await.unwrap();
+        let evidence = install_evidence(&changed_paths(root, &plan), true, &direct);
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0].path, "src/components/ui/sidebar.tsx");
+        assert_eq!(evidence[0].item, "@team/sidebar");
+        assert!(project.cli.checked_review(root, "b", &items, &plan.revision).await.is_err());
+        fs::create_dir_all(root.join("src/components/ui")).unwrap();
+        fs::write(root.join("src/components/ui/button.tsx"), "edited").unwrap();
+        assert!(project.cli.checked_review(root, "a", &items, &plan.revision).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn install_review_rejects_mismatched_identity_as_evidence() {
+        let item = r#"echo '[{"name":"different","files":[{"path":"ui/sidebar.tsx","type":"registry:ui","content":"export function Sidebar(){return <nav/>}"}]}]'"#;
+        let project = project(&format!("{DRY_RUN}{item}"));
+        let root = &project.root;
+        fs::write(root.join("components.json"), r#"{"aliases":{"ui":"@/components/ui"}}"#).unwrap();
+        let (_, direct) = project.cli.review(root, "a", &["@team/sidebar".into()]).await.unwrap();
+        assert!(direct.is_empty());
+    }
+
+    #[tokio::test]
+    async fn install_missing_batch_detail_invalidates_only_actual_writes() {
+        let item = r#"case "$args" in *"view @off/"*) exit 1;; esac
+echo '[{"name":"button","files":[{"path":"ui/button.tsx","type":"registry:ui","content":"remote"}]}]'"#;
+        let project = project(&format!("{DRY_RUN}{item}"));
+        let root = &project.root;
+        fs::write(root.join("components.json"), r#"{"aliases":{"ui":"@/components/ui"}}"#).unwrap();
+        fs::create_dir_all(root.join("src/components/ui")).unwrap();
+        let path = "src/components/ui/button.tsx";
+        fs::write(root.join(path), "old").unwrap();
+        let items = ["@team/button".into(), "@off/different".into()];
+        let (plan, direct) = project.cli.review(root, "a", &items).await.unwrap();
+        assert!(direct.is_empty());
+        assert!(changed_paths(root, &plan).is_empty());
+        fs::write(root.join(path), "new").unwrap();
+        assert_eq!(changed_paths(root, &plan), std::collections::BTreeSet::from([path.to_owned()]));
+    }
+
+    #[tokio::test]
     async fn existing_files_are_kept_unless_the_person_replaces_them() {
         // Like the CLI, asks twice and drops what was typed before each question.
         let ask = "for i in 1 2; do dd bs=65536 count=1 of=/dev/null 2>/dev/null; read answer || exit 0; echo \"$answer\" >> \"$base/answers\"; done\n";
@@ -244,7 +297,7 @@ touch \"$root/src/components/ui/button.tsx\" \"$root/src/components/ui/sidebar.t
     async fn nothing_is_installed_after_the_plan_or_the_project_changed() {
         let project = project(&format!("{DRY_RUN}{PACKAGES}{FILES}"));
         let items = ["sidebar".to_owned()];
-        let plan = project.cli.plan(&project.root, &items).await.unwrap();
+        let (plan, _) = project.cli.review(&project.root, "test", &items).await.unwrap();
         fs::write(project.root.join("components.json"), "{}").unwrap();
         let error = project.cli.add(&project.root, &items, true, &plan.revision, None).await.unwrap_err();
         assert!(error.to_string().contains(CHANGED), "{error}");
@@ -255,7 +308,7 @@ touch \"$root/src/components/ui/button.tsx\" \"$root/src/components/ui/sidebar.t
     async fn packages_need_the_same_consent_as_any_other_install() {
         let project = project(&format!("{DRY_RUN}{PACKAGES}{FILES}"));
         let items = ["sidebar".to_owned()];
-        let plan = project.cli.plan(&project.root, &items).await.unwrap();
+        let (plan, _) = project.cli.review(&project.root, "test", &items).await.unwrap();
         assert_eq!(plan.pending_install.unwrap().command, "npm install");
         let error = project.cli.add(&project.root, &items, true, &plan.revision, None).await.unwrap_err();
         assert!(error.to_string().contains("Confirme a instalação"), "{error}");
@@ -396,4 +449,31 @@ touch \"$root/src/components/ui/button.tsx\" \"$root/src/components/ui/sidebar.t
         fs::write(root.join("registry.json"), r#"{"name":"a","homepage":"b","items":[]}"#).unwrap();
         assert!(cli.build(root).await.unwrap().built);
     }
+}
+
+#[test]
+fn install_kept_file_preserves_owner() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    let path = "src/components/ui/button.tsx";
+    std::fs::create_dir_all(repo.join("src/components/ui")).unwrap();
+    std::fs::write(repo.join(path), "local").unwrap();
+    let direct = vec![DirectFile {
+        item: "@equipe/button".into(),
+        path: path.into(),
+        action: FileAction::Overwrite,
+        source: "remote".into(),
+    }];
+    let mut plan = AddPlan::default();
+    plan.before.insert(path.into(), file_revision(repo, path));
+    for overwrite in [false, true] {
+        let evidence = install_evidence(&changed_paths(repo, &plan), overwrite, &direct);
+        let owner = evidence.iter().find(|proof| matches!(proof.origin, Origin::Installed)).map(|proof| proof.item);
+        assert_ne!(owner, Some("@equipe/button"));
+        assert!(matches!(evidence[0].origin, Origin::Resolved("remote")));
+    }
+    std::fs::write(repo.join(path), "remote").unwrap();
+    let replaced = install_evidence(&changed_paths(repo, &plan), true, &direct);
+    assert!(matches!(replaced[0].origin, Origin::Installed));
+    assert_eq!(replaced.len(), 1);
 }

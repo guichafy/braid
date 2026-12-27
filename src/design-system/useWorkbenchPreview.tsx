@@ -171,8 +171,8 @@ export function useWorkbenchPreview(enabled: boolean, catalogRevision?: number |
             <p>
               A prévia real executa a aplicação completa (<code>{livePreview.plan.entryHtmlFile}</code>)
               com a configuração do Vite deste repositório em <code>127.0.0.1</code> e adiciona
-              um inspetor visual da árvore React. Em <strong>Analisar todos</strong> e <strong>React do projeto</strong>, o Vite também
-              executa os componentes isolados com as props mapeadas e os providers configurados.
+              um inspetor visual da árvore React. Em <strong>No projeto</strong>, <strong>Analisar todos</strong> e <strong>React do projeto</strong>, o Vite também
+              executa os componentes isolados com as propriedades e os providers configurados, inclusive nos cartões visíveis da biblioteca.
               Essa montagem pode executar efeitos do projeto. Confirme que você confia neste
               repositório antes da primeira execução.
             </p>

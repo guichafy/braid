@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Plus, Settings2 } from "lucide-react";
 import { api } from "../lib/tauri";
-import type { ComponentCatalog, DetectedShadcnConfig, ShadcnAddPlan, ShadcnProject, ShadcnRegistry } from "../types";
-import { PlanFiles, RegistryCatalog, styleImports } from "./RegistryCatalog";
+import type { ComponentCatalog, DetectedShadcnConfig, ShadcnAddOutcome, ShadcnProject, ShadcnRegistry } from "../types";
+import { RegistryCatalog } from "./RegistryCatalog";
 import { RegistryDirectory } from "./RegistryDirectory";
 import { RegistryProject } from "./RegistryProject";
-import { button, consent, primary, useAction } from "./registryUi";
+import { RegistryInstallReview } from "./RegistryInstallReview";
+import { button, primary, useAction } from "./registryUi";
 
 const official = "@shadcn";
 
@@ -16,16 +17,17 @@ interface Props {
   hasRepo: boolean;
   busy: boolean;
   onDraft: (text: string) => void;
+  onInstalled: (result: ShadcnAddOutcome) => boolean;
   onUpdate: (project: DetectedShadcnConfig | null, catalog?: ComponentCatalog) => void;
 }
 
-export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate }: Props) {
+export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate, onInstalled }: Props) {
   const [view, setView] = useState<View>({ page: "start" });
   const [listings, setListings] = useState<ShadcnRegistry[]>();
   const [chosen, setChosen] = useState<string[]>([]);
-  const [plan, setPlan] = useState<{ items: string[]; data: ShadcnAddPlan }>();
+  const [plan, setPlan] = useState<string[]>();
   const [installs, setInstalls] = useState(0);
-  const [overwrite, setOverwrite] = useState(false);
+  const [summary, setSummary] = useState("");
   const [removing, setRemoving] = useState<string>();
   const [cli, setCli] = useState<ShadcnProject>();
   const action = useAction();
@@ -33,7 +35,6 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate }: 
   // Reading registries is fine while the agent works. Changing the project is not.
   const disabled = busy || !!pending || !hasRepo;
   const source = view.page === "items" ? view.source : undefined;
-  const existing = plan?.data.files.filter((file) => file.action === "overwrite").length ?? 0;
 
   useEffect(() => {
     if (!hasRepo) return;
@@ -45,6 +46,7 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate }: 
 
   function show(next: View) {
     setPlan(undefined);
+    setSummary("");
     setRemoving(undefined);
     setView(next);
   }
@@ -61,22 +63,10 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate }: 
     return `${name} saiu do projeto. Os componentes instalados foram mantidos.`;
   });
 
-  const review = (items: string[]) => run("plan", async () => {
-    setPlan(undefined);
-    setOverwrite(false);
-    setPlan({ items, data: await api.planShadcnAdd(items) });
-  });
-
-  const install = () => plan && run("add", async () => {
-    const done = await api.addShadcnItems(plan.items, overwrite, plan.data.revision, plan.data.pendingInstall?.revision);
-    onUpdate(done.workspace.detectedShadcn, done.workspace.componentCatalog);
-    setPlan(undefined);
-    setChosen([]);
-    setInstalls((count) => count + 1);
-    const imports = styleImports(plan.data, project?.tailwindCss);
-    return `Instalação concluída. Arquivos criados: ${done.created.length}. Substituídos: ${done.replaced.length}. Mantidos: ${done.kept.length}.` +
-      (imports.length ? ` Falta acrescentar ${imports.join(" ")} em ${project?.tailwindCss ?? "sua folha de estilo principal"}.` : "");
-  });
+  function review(items: string[]) {
+    setSummary("");
+    setPlan(items);
+  }
 
   if (!hasRepo) return <p className="p-5 text-xs text-body">Selecione o repositório do projeto.</p>;
 
@@ -137,45 +127,30 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate }: 
         {chosen.length > 0 && !plan && (
           <div role="group" aria-label="Itens selecionados" className="flex flex-wrap items-center gap-2 border-b border-line p-3">
             <span className="min-w-0 flex-1 break-all font-mono">{chosen.join(" ")}</span>
-            <button className={primary} disabled={!!pending} onClick={() => void review(chosen)}>
-              {pending === "plan" ? "Analisando…" : `Revisar seleção (${chosen.length})`}
+            <button className={primary} disabled={disabled} onClick={() => review(chosen)}>
+              Revisar seleção ({chosen.length})
             </button>
             <button className={button} onClick={() => setChosen([])}>Limpar</button>
           </div>
         )}
 
-        {plan && (
-          <section aria-label="Revisão da instalação" className="figmify-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-5 leading-relaxed">
-            <h2 className="text-sm font-semibold text-ink">Revisão da instalação</h2>
-            <p><code className="break-all">{plan.data.command}</code></p>
-            <PlanFiles plan={plan.data} stylesheet={project.tailwindCss} />
-            {plan.data.dependencies.length > 0 && (
-              <p className="break-words">Pacotes: <span className="font-mono">{plan.data.dependencies.join(", ")}</span></p>
-            )}
-            {plan.data.other.map((line) => <p key={line} className="break-words">{line}</p>)}
-            {existing > 0 && (
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
-                Substituir os arquivos que já existem ({existing}). Desmarcado, eles são mantidos.
-              </label>
-            )}
-            <p className="text-muted">O código vem de terceiros e passa a fazer parte do projeto. Confira a origem antes de instalar.</p>
-            {consent(plan.data.pendingInstall)}
-            <div className="flex gap-2">
-              <button className={primary} disabled={disabled} onClick={() => void install()}>
-                {pending === "add" ? "Instalando…" : plan.data.pendingInstall ? "Confiar e instalar" : "Instalar no projeto"}
-              </button>
-              <button className={button} disabled={pending === "add"} onClick={() => setPlan(undefined)}>Cancelar</button>
-            </div>
-          </section>
-        )}
+        {summary && <p role="status" className="break-words p-3">{summary}</p>}
+        {plan && <RegistryInstallReview items={plan} busy={disabled} stylesheet={project.tailwindCss}
+          onCancel={() => setPlan(undefined)} onInstalled={(result, text, current) => {
+            if (!onInstalled(result)) return;
+            setSummary(text);
+            if (!result.partial) setChosen(ids => ids.filter(id => !plan.includes(id)));
+            if (!current) return;
+            setPlan(undefined);
+            setInstalls(count => count + 1);
+          }} />}
 
         {/* Hidden instead of removed: closing the review goes back to the same item. */}
         {source !== undefined && (
           <div className={plan ? "hidden" : "flex min-h-0 flex-1"}>
-            <RegistryCatalog key={String(source)} source={source} project={project} chosen={chosen} reviewing={!!pending} installs={installs}
+            <RegistryCatalog key={String(source)} source={source} project={project} chosen={chosen} reviewing={disabled} installs={installs}
               onChoose={(id, on) => setChosen((ids) => on ? [...ids, id] : ids.filter((other) => other !== id))}
-              onReview={(items) => void review(items)} onDraft={onDraft} />
+              onReview={review} onDraft={onDraft} />
           </div>
         )}
         {source === undefined && !plan && (
