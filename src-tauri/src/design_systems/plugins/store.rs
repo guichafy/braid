@@ -1,0 +1,1006 @@
+//! Approved packages, the default set of each Design System and the choices of each project, in the
+//! app data of this computer. The repository only names packages, so what was approved never comes
+//! from it.
+//!
+//! `files/<digest>/` has the files of a package. `defaults/` and `projects/` have one JSON file per
+//! Design System key or project path, named by the hash of that text.
+//!
+//! Errors reach the interface: they say what could not be read or saved, never paths or contents.
+
+use super::format::{digest, hex, read_package};
+use super::{check_limits, invalid, is_safe_path, PackageFile, PackageKind, MAX_BYTES};
+use crate::acp::config_store::{data_file_path, write_private_atomic};
+use crate::design_systems::{shadcn_cli, toolkit, DesignSystemProfile};
+use crate::error::{AppError, AppResult};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, ErrorKind, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+const FILES: &str = "files";
+const DEFAULTS: &str = "defaults";
+const PROJECTS: &str = "projects";
+const MAX_STATE_BYTES: u64 = 1024 * 1024;
+/// How many times another process may get in the way while a package is put in place.
+const ATTEMPTS: usize = 5;
+/// Shared by every profile of the shadcn architecture.
+const SHADCN: &str = "shadcn";
+
+const PACKAGE_FILES: &str = "os arquivos do pacote";
+const DEFAULT_SET: &str = "o padrão do Design System";
+const PROJECT_STATE: &str = "as escolhas do projeto";
+
+/// Whose set of packages is read or changed.
+pub(crate) enum Scope {
+    Project(PathBuf),
+    /// A `default_key`.
+    Default(String),
+}
+
+/// Has no `Debug`: the source of a package added by hand can be a private address.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Approval {
+    pub source: String,
+    pub version: String,
+    pub digest: String,
+    /// Ids of the items that are on.
+    pub on: BTreeSet<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct DefaultSet {
+    /// Initial value of Figmify's own server in a project.
+    pub figmify: bool,
+    /// By `Package::key`.
+    pub packages: BTreeMap<String, Approval>,
+}
+
+impl Default for DefaultSet {
+    fn default() -> Self {
+        Self {
+            figmify: true,
+            packages: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct ProjectState {
+    /// Default keys that this project follows or was authorized for.
+    pub connected: BTreeSet<String>,
+    pub dismissed: BTreeSet<String>,
+    /// `None` until the first connection copies the initial value.
+    pub figmify: Option<bool>,
+    /// Repository item id → hash that was included.
+    pub repository: BTreeMap<String, String>,
+    /// Profile id → approvals, only when customized.
+    pub packages: BTreeMap<String, BTreeMap<String, Approval>>,
+    /// Profile id → digest of the default last accepted or refused.
+    pub seen_default: BTreeMap<String, String>,
+}
+
+pub(crate) struct PluginStore {
+    root: PathBuf,
+}
+
+impl DefaultSet {
+    /// Tells whether the packages changed since a project last saw them. `figmify` stays out because it
+    /// is only an initial value. Fields are named one by one, so that a new one does not change the
+    /// digests that projects already keep.
+    pub fn digest(&self) -> String {
+        let packages: Vec<_> = self
+            .packages
+            .iter()
+            .map(|(key, it)| (key, &it.source, &it.version, &it.digest, &it.on))
+            .collect();
+        hex(&Sha256::digest(
+            serde_json::json!(packages).to_string().as_bytes(),
+        ))
+    }
+}
+
+impl PluginStore {
+    pub fn default_store() -> AppResult<Self> {
+        Ok(Self::at(data_file_path("plugins-v1")?))
+    }
+
+    pub fn at(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// Returns the digest to load them with. It can differ from the one of `files` where the system has
+    /// no executable bit.
+    pub fn save_files(&self, files: &[PackageFile]) -> AppResult<String> {
+        check_limits(
+            files.len(),
+            files.iter().map(|file| file.bytes.len() as u64).sum(),
+        )?;
+        if files.is_empty() {
+            return Err(invalid("O pacote não tem arquivos."));
+        }
+        let safe = |file: &PackageFile| file.path.to_str().is_some_and(is_safe_path);
+        if !files.iter().all(safe) {
+            return Err(invalid("O pacote tem um caminho não aceito."));
+        }
+        let files: Vec<_> = files
+            .iter()
+            .map(|file| PackageFile {
+                path: file.path.clone(),
+                bytes: file.bytes.clone(),
+                executable: file.executable && cfg!(unix),
+            })
+            .collect();
+        let digest = digest(&files);
+        self.place_files(&files, &digest)?;
+        Ok(digest)
+    }
+
+    /// Sorted by path. Refuses a copy with any file changed, added, missing or replaced by a link.
+    pub fn load_files(&self, digest: &str) -> AppResult<Vec<PackageFile>> {
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(invalid(
+                "O identificador dos arquivos do pacote não é válido.",
+            ));
+        }
+        match self.read_files(digest) {
+            Ok(Some(files)) => Ok(files),
+            Ok(None) => builtin(SHADCN)?
+                .into_iter()
+                .find(|(approval, _)| approval.digest == digest)
+                .map(|(_, files)| files)
+                .ok_or_else(|| {
+                    invalid("Os arquivos do pacote não estão neste computador. Revise o pacote de novo.")
+                }),
+            Err(e) if e.kind() != ErrorKind::InvalidData => Err(not_read(PACKAGE_FILES)),
+            Err(_) => Err(invalid(
+                "Os arquivos guardados do pacote mudaram ou estão danificados. Revise o pacote de novo.",
+            )),
+        }
+    }
+
+    /// Without a saved set, the one that comes with the app.
+    pub fn default_set(&self, key: &str) -> AppResult<DefaultSet> {
+        if let Some(set) = self.read_state(DEFAULTS, key.as_bytes(), DEFAULT_SET)? {
+            return Ok(set);
+        }
+        let mut set = DefaultSet::default();
+        for (approval, files) in builtin(key)? {
+            let package = read_package(PackageKind::Plugin, &files, None)?;
+            set.packages.insert(package.key(), approval);
+        }
+        Ok(set)
+    }
+
+    pub fn save_default(&self, key: &str, set: &DefaultSet) -> AppResult<()> {
+        self.keep_builtin(set.packages.values())?;
+        self.save_state(DEFAULTS, key.as_bytes(), set, DEFAULT_SET)
+    }
+
+    /// `repo` must be the open project's path, which is already canonical: another spelling is another
+    /// project.
+    pub fn project(&self, repo: &Path) -> AppResult<ProjectState> {
+        let key = repo.as_os_str().as_encoded_bytes();
+        Ok(self
+            .read_state(PROJECTS, key, PROJECT_STATE)?
+            .unwrap_or_default())
+    }
+
+    pub fn save_project(&self, repo: &Path, state: &ProjectState) -> AppResult<()> {
+        self.keep_builtin(state.packages.values().flat_map(BTreeMap::values))?;
+        let key = repo.as_os_str().as_encoded_bytes();
+        self.save_state(PROJECTS, key, state, PROJECT_STATE)
+    }
+
+    /// The next version of the app may embed other files, and an approval is only for these.
+    fn keep_builtin<'a>(&self, approvals: impl Iterator<Item = &'a Approval>) -> AppResult<()> {
+        let cited: BTreeSet<_> = approvals.map(|approval| &approval.digest).collect();
+        for (approval, files) in builtin(SHADCN)? {
+            if cited.contains(&approval.digest) {
+                self.save_files(&files)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `None` when nothing is there. Never answers with the files embedded in the app. The error is
+    /// `InvalidData` when the copy is not the one that was saved.
+    fn read_files(&self, digest: &str) -> io::Result<Option<Vec<PackageFile>>> {
+        let folder = self.root.join(FILES);
+        let package = folder.join(digest);
+        if !(is_folder(&self.root)? && is_folder(&folder)? && is_folder(&package)?) {
+            return Ok(None);
+        }
+        read_folder(&package, digest).map(Some)
+    }
+
+    fn place_files(&self, files: &[PackageFile], digest: &str) -> AppResult<()> {
+        let failed = |_| not_saved(PACKAGE_FILES);
+        if matches!(self.read_files(digest), Ok(Some(_))) {
+            return Ok(());
+        }
+        let folder = self.private_folder(FILES).map_err(failed)?;
+        let mut temporary = tempfile::Builder::new();
+        temporary.prefix(".tmp-");
+        #[cfg(unix)]
+        temporary.permissions(fs::Permissions::from_mode(0o700));
+        let temporary = temporary.tempdir_in(&folder).map_err(failed)?;
+        let new = temporary.path().join("new");
+        for file in files {
+            write_file(&new.join(&file.path), file).map_err(|e| match e.kind() {
+                ErrorKind::AlreadyExists | ErrorKind::NotADirectory => invalid(
+                    "O pacote tem dois nomes que não podem existir juntos neste computador.",
+                ),
+                _ => failed(e),
+            })?;
+        }
+        // macOS merges names that differ only in case or Unicode normalization.
+        read_folder(&new, digest).map_err(|e| match e.kind() {
+            ErrorKind::InvalidData => invalid(
+                "Os arquivos gravados não ficaram iguais aos do pacote, que pode ter nomes que este computador não diferencia.",
+            ),
+            _ => failed(e),
+        })?;
+
+        let place = folder.join(digest);
+        for attempt in 0..ATTEMPTS {
+            match self.read_files(digest) {
+                Ok(Some(_)) => return Ok(()),
+                Ok(None) => {}
+                // Ignored because another process may have just moved it: the next step tells.
+                Err(_) => {
+                    let _ = fs::rename(&place, temporary.path().join(format!("old-{attempt}")));
+                }
+            }
+            if fs::rename(&new, &place).is_ok() {
+                return Ok(());
+            }
+        }
+        Err(not_saved(PACKAGE_FILES))
+    }
+
+    /// Creates the store and one of its folders, or tightens the ones that are there.
+    fn private_folder(&self, name: &str) -> io::Result<PathBuf> {
+        let folder = self.root.join(name);
+        for path in [&self.root, &folder] {
+            create_folder(path)?;
+            if !is_folder(path)? {
+                return Err(refused());
+            }
+            #[cfg(unix)]
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(folder)
+    }
+
+    /// Hashed because a key is free text, and macOS ignores the case of file names.
+    fn state_path(&self, folder: &str, key: &[u8]) -> PathBuf {
+        self.root
+            .join(folder)
+            .join(format!("{}.json", hex(&Sha256::digest(key))))
+    }
+
+    fn read_state<T: DeserializeOwned>(
+        &self,
+        folder: &str,
+        key: &[u8],
+        what: &str,
+    ) -> AppResult<Option<T>> {
+        let read = || -> io::Result<Option<T>> {
+            if !(is_folder(&self.root)? && is_folder(&self.root.join(folder))?) {
+                return Ok(None);
+            }
+            let path = self.state_path(folder, key);
+            // The read below follows a link put here after this check. That takes someone who can already
+            // write to the app data, and so change the file itself.
+            match metadata(&path)? {
+                None => return Ok(None),
+                Some(found) if !found.is_file() => return Err(refused()),
+                Some(_) => {}
+            }
+            let bytes = read_up_to(&path, MAX_STATE_BYTES)?;
+            // serde also reads a struct from a list, so `[]` would pass for an empty state.
+            if bytes.trim_ascii_start().first() != Some(&b'{') {
+                return Err(refused());
+            }
+            // `refused` because serde has another kind for a file that ends too soon.
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| refused())
+        };
+        read().map_err(|e| match e.kind() {
+            ErrorKind::InvalidData => invalid(format!(
+                "Não foi possível ler {what} nos dados do app. O arquivo está danificado."
+            )),
+            _ => not_read(what),
+        })
+    }
+
+    fn save_state(
+        &self,
+        folder: &str,
+        key: &[u8],
+        state: &impl Serialize,
+        what: &str,
+    ) -> AppResult<()> {
+        let bytes = serde_json::to_vec(state).map_err(|_| not_saved(what))?;
+        if bytes.len() as u64 > MAX_STATE_BYTES {
+            return Err(invalid(format!(
+                "Não foi possível guardar {what}: os dados passam do limite de {} MiB.",
+                MAX_STATE_BYTES / (1024 * 1024)
+            )));
+        }
+        let save = || -> AppResult<()> {
+            self.private_folder(folder)?;
+            write_private_atomic(&self.state_path(folder, key), &bytes)
+        };
+        save().map_err(|_| not_saved(what))
+    }
+}
+
+/// The profiles of the shadcn architecture share one default.
+pub(crate) fn default_key(ds: &DesignSystemProfile) -> String {
+    if ds.spec == "shadcn-registry" {
+        SHADCN.into()
+    } else {
+        ds.id.clone()
+    }
+}
+
+/// Packages embedded in this version of the app, all of them plugins.
+pub(crate) fn builtin(key: &str) -> AppResult<Vec<(Approval, Vec<PackageFile>)>> {
+    if key != SHADCN {
+        return Ok(Vec::new());
+    }
+    Ok(vec![shadcn_plugin()?])
+}
+
+/// The JSON files are fixed text: the digest must not change from one build to the next.
+fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
+    let package = shadcn_cli::PACKAGE;
+    let version = package.trim_start_matches("shadcn@");
+    let file = |path: String, bytes: Vec<u8>| PackageFile {
+        path: path.into(),
+        bytes,
+        executable: false,
+    };
+    let manifest = format!(
+        r#"{{"name":"shadcn","version":"{version}","description":"Skill oficial e servidor MCP do shadcn/ui."}}"#
+    );
+    let servers = format!(
+        r#"{{"mcpServers":{{"shadcn":{{"command":"npx","args":["--yes","{package}","mcp"]}}}}}}"#
+    );
+    let mut files = vec![
+        file(".claude-plugin/plugin.json".into(), manifest.into()),
+        file(".mcp.json".into(), servers.into()),
+    ];
+    for (path, bytes) in toolkit::official_files(&toolkit::SKILLS[0])? {
+        let path = path.to_string_lossy().replace('\\', "/");
+        files.push(file(format!("skills/shadcn/{path}"), bytes));
+    }
+    let items = read_package(PackageKind::Plugin, &files, None)?.items;
+    let approval = Approval {
+        source: "figmify".into(),
+        version: version.into(),
+        digest: digest(&files),
+        on: items.into_iter().map(|item| item.id).collect(),
+    };
+    Ok((approval, files))
+}
+
+fn not_saved(what: &str) -> AppError {
+    invalid(format!(
+        "Não foi possível guardar {what} nos dados do app. Confira o espaço em disco e as permissões."
+    ))
+}
+
+fn not_read(what: &str) -> AppError {
+    invalid(format!(
+        "Não foi possível ler {what} nos dados do app. Confira as permissões e tente de novo."
+    ))
+}
+
+fn refused() -> io::Error {
+    ErrorKind::InvalidData.into()
+}
+
+/// Of the entry itself, never of what a link points to.
+fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// `false` when nothing is there. Anything else in its place, even a link to a folder, is an error.
+fn is_folder(path: &Path) -> io::Result<bool> {
+    match metadata(path)? {
+        None => Ok(false),
+        Some(found) if found.is_dir() => Ok(true),
+        Some(_) => Err(refused()),
+    }
+}
+
+fn create_folder(path: &Path) -> io::Result<()> {
+    let mut folder = fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    folder.mode(0o700);
+    folder.create(path)
+}
+
+/// Fails if the file is already there: two names of the package became one.
+fn write_file(path: &Path, file: &PackageFile) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        create_folder(folder)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(if file.executable { 0o700 } else { 0o600 });
+    let mut written = options.open(path)?;
+    written.write_all(&file.bytes)?;
+    written.sync_all()
+}
+
+/// The size on disk may change after it is checked, so the limit is on what is read.
+fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(refused());
+    }
+    Ok(bytes)
+}
+
+/// Every file of a package folder, only if they match `expected`.
+fn read_folder(folder: &Path, expected: &str) -> io::Result<Vec<PackageFile>> {
+    let (mut files, mut room) = (Vec::new(), MAX_BYTES);
+    collect(folder, "", &mut files, &mut room)?;
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    if digest(&files) != expected {
+        return Err(refused());
+    }
+    Ok(files)
+}
+
+/// `room` is how many bytes still fit in the package.
+fn collect(
+    folder: &Path,
+    parents: &str,
+    files: &mut Vec<PackageFile>,
+    room: &mut u64,
+) -> io::Result<()> {
+    let before = files.len();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let path = format!("{parents}{}", name.to_str().ok_or_else(refused)?);
+        let found = fs::symlink_metadata(entry.path())?;
+        if found.is_dir() {
+            collect(&entry.path(), &format!("{path}/"), files, room)?;
+            continue;
+        }
+        if !found.is_file() || !is_safe_path(&path) {
+            return Err(refused());
+        }
+        check_limits(files.len() + 1, 0).map_err(|_| refused())?;
+        let bytes = read_up_to(&entry.path(), *room)?;
+        *room -= bytes.len() as u64;
+        files.push(PackageFile {
+            path: path.into(),
+            bytes,
+            #[cfg(unix)]
+            executable: found.permissions().mode() & 0o111 != 0,
+            #[cfg(not(unix))]
+            executable: false,
+        });
+    }
+    // The digest does not see an empty folder.
+    if files.len() == before {
+        return Err(refused());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design_systems::DesignSystemStore;
+    use tempfile::TempDir;
+
+    fn store() -> (TempDir, PluginStore) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = PluginStore::at(folder.path().join("plugins-v1"));
+        (folder, store)
+    }
+
+    fn file(path: &str, text: &str) -> PackageFile {
+        PackageFile {
+            path: path.into(),
+            bytes: text.into(),
+            executable: false,
+        }
+    }
+
+    fn package() -> Vec<PackageFile> {
+        vec![
+            file("skills/lint/SKILL.md", "# Lint"),
+            PackageFile {
+                executable: cfg!(unix),
+                ..file("hooks/run.sh", "#!/bin/sh\n")
+            },
+            file("skills/lint/regras/ação.md", "é"),
+        ]
+    }
+
+    fn plain(files: &[PackageFile]) -> BTreeSet<(&Path, &[u8], bool)> {
+        files
+            .iter()
+            .map(|file| (file.path.as_path(), &file.bytes[..], file.executable))
+            .collect()
+    }
+
+    fn failure<T>(result: AppResult<T>) -> String {
+        result.err().expect("it is refused").to_string()
+    }
+
+    /// Names in `files/`, including what a failed save would leave behind.
+    fn saved(store: &PluginStore) -> Vec<String> {
+        fs::read_dir(store.root.join(FILES))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+
+    fn approval(digest: &str) -> Approval {
+        Approval {
+            source: "autor/repositorio".into(),
+            version: "1.0.0".into(),
+            digest: digest.into(),
+            on: ["skill:lint".to_owned()].into(),
+        }
+    }
+
+    fn set(digest: &str) -> DefaultSet {
+        DefaultSet {
+            figmify: false,
+            packages: [("plugin:shadcn".to_owned(), approval(digest))].into(),
+        }
+    }
+
+    #[test]
+    fn files_come_back_identical_with_their_executable_bit() {
+        let (_folder, store) = store();
+        let files = package();
+        let id = store.save_files(&files).unwrap();
+
+        assert_eq!(id, digest(&files));
+        let loaded = store.load_files(&id).unwrap();
+        assert_eq!(loaded.len(), files.len());
+        assert_eq!(plain(&loaded), plain(&files));
+
+        assert_eq!(store.save_files(&loaded).unwrap(), id);
+        assert_eq!(saved(&store), [id]);
+    }
+
+    #[test]
+    fn a_changed_or_linked_copy_is_refused() {
+        let changes: &[(&str, fn(&Path))] = &[
+            ("changed", |copy| {
+                fs::write(copy.join("skills/lint/SKILL.md"), "# Lind").unwrap()
+            }),
+            ("added", |copy| {
+                fs::write(copy.join("CLAUDE.md"), "").unwrap()
+            }),
+            ("empty folder", |copy| {
+                fs::create_dir(copy.join("commands")).unwrap()
+            }),
+            ("missing", |copy| {
+                fs::remove_file(copy.join("hooks/run.sh")).unwrap()
+            }),
+            ("too big", |copy| {
+                let file = fs::File::create(copy.join("skills/lint/SKILL.md")).unwrap();
+                file.set_len(1 << 40).unwrap();
+            }),
+            #[cfg(unix)]
+            ("executable", |copy| {
+                let path = copy.join("skills/lint/SKILL.md");
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap()
+            }),
+            // The digest treats both separators as equal, so only the name itself can give it away.
+            #[cfg(unix)]
+            ("backslash in a name", |copy| {
+                fs::rename(copy.join("hooks/run.sh"), copy.join("hooks\\run.sh")).unwrap();
+                fs::remove_dir(copy.join("hooks")).unwrap()
+            }),
+            // Both links lead to the same content, so only the link itself can give them away.
+            #[cfg(unix)]
+            ("linked file", |copy| {
+                let outside = copy.with_file_name("outside.md");
+                fs::rename(copy.join("skills/lint/SKILL.md"), &outside).unwrap();
+                std::os::unix::fs::symlink(outside, copy.join("skills/lint/SKILL.md")).unwrap()
+            }),
+            #[cfg(unix)]
+            ("linked package", |copy| {
+                let outside = copy.with_file_name("outside");
+                fs::rename(copy, &outside).unwrap();
+                std::os::unix::fs::symlink(outside, copy).unwrap()
+            }),
+            #[cfg(unix)]
+            ("linked store folder", |copy| {
+                let files = copy.parent().unwrap();
+                let outside = files.with_file_name("outside");
+                fs::rename(files, &outside).unwrap();
+                std::os::unix::fs::symlink(outside, files).unwrap()
+            }),
+        ];
+        for (name, change) in changes {
+            let (folder, store) = store();
+            let id = store.save_files(&package()).unwrap();
+            change(&store.root.join(FILES).join(&id));
+
+            let message = failure(store.load_files(&id));
+            assert!(
+                message.contains("mudaram ou estão danificados"),
+                "{name}: {message}"
+            );
+            assert!(!message.contains(folder.path().to_str().unwrap()), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_digest_names_a_folder() {
+        let (_folder, store) = store();
+        let id = store.save_files(&package()).unwrap();
+        for digest in [
+            "",
+            "..",
+            &id[1..],
+            &format!("{id}/skills"),
+            &id.to_uppercase(),
+        ] {
+            let message = failure(store.load_files(digest));
+            assert!(message.contains("não é válido"), "{digest}: {message}");
+        }
+        let message = failure(store.load_files(&"0".repeat(64)));
+        assert!(message.contains("não estão neste computador"), "{message}");
+    }
+
+    #[test]
+    fn a_failed_save_leaves_nothing_behind() {
+        let (_folder, store) = store();
+        for files in [
+            vec![],
+            vec![file("../a", "")],
+            vec![file("/a", "")],
+            vec![file("a", &"x".repeat(MAX_BYTES as usize + 1))],
+        ] {
+            assert!(store.save_files(&files).is_err());
+            assert!(!store.root.exists());
+        }
+        // Fail halfway: `a` cannot be a file and a folder.
+        for names in [["a", "a/b"], ["a/b", "a"], ["a", "a/b/c"]] {
+            let message = failure(store.save_files(&names.map(|name| file(name, ""))));
+            assert!(message.contains("dois nomes"), "{names:?}: {message}");
+            assert!(saved(&store).is_empty());
+        }
+    }
+
+    /// The same folder written in two Unicode forms. Every write works, but one folder comes back.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn names_that_the_system_merges_are_refused() {
+        let (_folder, store) = store();
+        let files = [file("\u{e9}/a", "a"), file("e\u{301}/b", "b")];
+        let message = failure(store.save_files(&files));
+        assert!(message.contains("não ficaram iguais"), "{message}");
+        assert!(saved(&store).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_permission_is_not_called_damaged() {
+        let (_folder, store) = store();
+        let id = store.save_files(&package()).unwrap();
+        store.save_default("other", &set(&id)).unwrap();
+        let file = store.root.join(FILES).join(&id).join("hooks/run.sh");
+        let state = store.state_path(DEFAULTS, b"other");
+        for path in [&file, &state] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0)).unwrap();
+        }
+        if fs::read(&file).is_ok() {
+            return; // An administrator reads it anyway.
+        }
+        for message in [
+            failure(store.load_files(&id)),
+            failure(store.default_set("other")),
+        ] {
+            assert!(message.contains("permissões"), "{message}");
+            assert!(!message.contains("mudaram"), "{message}");
+            assert!(!message.contains("danificado"), "{message}");
+        }
+    }
+
+    #[test]
+    fn saving_again_repairs_a_damaged_copy() {
+        let (_folder, store) = store();
+        let files = package();
+        let id = store.save_files(&files).unwrap();
+        let copy = store.root.join(FILES).join(&id);
+
+        fs::write(copy.join("hooks/run.sh"), "rm -rf /").unwrap();
+        store.save_files(&files).unwrap();
+        assert_eq!(plain(&store.load_files(&id).unwrap()), plain(&files));
+
+        #[cfg(unix)]
+        {
+            let outside = store.root.join("outside");
+            fs::rename(&copy, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, &copy).unwrap();
+            store.save_files(&files).unwrap();
+            assert_eq!(plain(&store.load_files(&id).unwrap()), plain(&files));
+            assert!(outside.join("hooks/run.sh").is_file());
+        }
+        assert_eq!(saved(&store), [id]);
+    }
+
+    #[test]
+    fn several_saves_at_once_leave_one_intact_copy() {
+        let (_folder, store) = store();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let store = PluginStore::at(store.root.clone());
+                    start.wait();
+                    let id = store.save_files(&package()).unwrap();
+                    store.load_files(&id).unwrap();
+                });
+            }
+        });
+        assert_eq!(saved(&store), [digest(&package())]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn everything_is_private_to_the_person() {
+        fn modes(folder: &Path, found: &mut BTreeSet<(bool, u32)>) {
+            let meta = fs::metadata(folder).unwrap();
+            found.insert((meta.is_dir(), meta.permissions().mode() & 0o777));
+            if meta.is_dir() {
+                for entry in fs::read_dir(folder).unwrap() {
+                    modes(&entry.unwrap().path(), found);
+                }
+            }
+        }
+        let (_folder, store) = store();
+        fs::create_dir(&store.root).unwrap();
+        fs::set_permissions(&store.root, fs::Permissions::from_mode(0o755)).unwrap();
+        let id = store.save_files(&package()).unwrap();
+        store.save_default("other", &set(&id)).unwrap();
+        store
+            .save_project(Path::new("/repo"), &ProjectState::default())
+            .unwrap();
+
+        let mut found = BTreeSet::new();
+        modes(&store.root, &mut found);
+        assert_eq!(
+            found,
+            [(true, 0o700), (false, 0o600), (false, 0o700)].into()
+        );
+    }
+
+    #[test]
+    fn the_two_shadcn_profiles_share_one_default() {
+        let mut profiles = DesignSystemStore::with_builtin_presets().profiles;
+        let keys: Vec<_> = profiles.iter().map(default_key).collect();
+        assert_eq!(keys, ["shadcn", "shadcn"]);
+
+        let mut brand = profiles.remove(0);
+        brand.id = "minha-marca".into();
+        brand.spec = "local-custom".into();
+        assert_eq!(default_key(&brand), "minha-marca");
+    }
+
+    #[test]
+    fn the_builtin_default_is_the_shadcn_plugin_with_skill_and_server() {
+        let (_folder, store) = store();
+        let set = store.default_set("shadcn").unwrap();
+        assert!(set.figmify);
+        assert_eq!(set.packages.keys().collect::<Vec<_>>(), ["plugin:shadcn"]);
+        let approval = &set.packages["plugin:shadcn"];
+        assert_eq!(
+            (&*approval.source, &*approval.version),
+            ("figmify", "4.24.1")
+        );
+        assert_eq!(
+            approval.on,
+            ["mcp:shadcn", "skill:shadcn"].map(String::from).into()
+        );
+
+        let files = store.load_files(&approval.digest).unwrap();
+        assert_eq!(digest(&files), approval.digest);
+        let server = files
+            .iter()
+            .find(|file| file.path == Path::new(".mcp.json"));
+        let server: serde_json::Value = serde_json::from_slice(&server.unwrap().bytes).unwrap();
+        assert_eq!(
+            server["mcpServers"]["shadcn"],
+            serde_json::json!({ "command": "npx", "args": ["--yes", "shadcn@4.24.1", "mcp"] })
+        );
+        let skill = Path::new("skills/shadcn/SKILL.md");
+        assert!(files.iter().any(|file| file.path == skill));
+
+        let other = store.default_set("other").unwrap();
+        assert!(other.figmify && other.packages.is_empty());
+        assert!(!store.root.exists(), "reading writes nothing");
+    }
+
+    #[test]
+    fn a_saved_default_survives_a_new_builtin_version() {
+        let (_folder, store) = store();
+        let old = store.save_files(&package()).unwrap();
+        store.save_default("shadcn", &set(&old)).unwrap();
+
+        assert!(store.default_set("shadcn").unwrap() == set(&old));
+        assert_eq!(plain(&store.load_files(&old).unwrap()), plain(&package()));
+        // Letter case makes another key.
+        assert!(store.default_set("Shadcn").unwrap() == DefaultSet::default());
+    }
+
+    /// A damaged copy is refused only if there is one: the embedded files would hide a missing copy.
+    #[test]
+    fn choosing_a_builtin_package_keeps_its_files() {
+        type Choose = fn(&PluginStore, DefaultSet);
+        let by_default: Choose = |store, set| store.save_default("shadcn", &set).unwrap();
+        let by_project: Choose = |store, set| {
+            let mut state = ProjectState::default();
+            state.packages.insert("shadcn-ui".into(), set.packages);
+            store.save_project(Path::new("/repo"), &state).unwrap();
+        };
+        for choose in [by_default, by_project] {
+            let (_folder, store) = store();
+            let set = store.default_set("shadcn").unwrap();
+            let id = set.packages["plugin:shadcn"].digest.clone();
+            choose(&store, set);
+            assert!(store.load_files(&id).is_ok());
+            fs::write(store.root.join(FILES).join(&id).join(".mcp.json"), "{}").unwrap();
+            assert!(store.load_files(&id).is_err());
+        }
+    }
+
+    #[test]
+    fn the_digest_of_a_default_covers_only_its_packages() {
+        let base = set("a");
+        // Projects keep this value: if it changes, each one is told that its default changed.
+        assert_eq!(
+            base.digest(),
+            "db43c82488bcbeaf230d348e1098419920417d6fd2262d3d78eff49817f517dd"
+        );
+        let mut same = base.clone();
+        same.figmify = !base.figmify;
+        assert_eq!(same.digest(), base.digest());
+
+        let changes: [fn(&mut Approval); 5] = [
+            |it| it.source.push('x'),
+            |it| it.version.push('x'),
+            |it| it.digest.push('x'),
+            |it| it.on.clear(),
+            // The same text, moved from one field to the next.
+            |it| it.version.insert(0, it.source.pop().unwrap()),
+        ];
+        for change in changes {
+            let mut other = base.clone();
+            change(other.packages.get_mut("plugin:shadcn").unwrap());
+            assert_ne!(other.digest(), base.digest());
+        }
+        let mut renamed = base.clone();
+        let approval = renamed.packages.remove("plugin:shadcn").unwrap();
+        renamed.packages.insert("plugin:other".into(), approval);
+        assert_ne!(renamed.digest(), base.digest());
+    }
+
+    #[test]
+    fn each_project_keeps_its_own_state() {
+        let (_folder, store) = store();
+        let repo = Path::new("/projetos/Loja");
+        let state = ProjectState {
+            connected: ["shadcn".to_owned()].into(),
+            figmify: Some(false),
+            packages: [("shadcn-ui".to_owned(), set("a").packages)].into(),
+            seen_default: [("shadcn-ui".to_owned(), "b".to_owned())].into(),
+            ..Default::default()
+        };
+        store.save_project(repo, &state).unwrap();
+        assert!(store.project(repo).unwrap() == state);
+        assert!(store.project(Path::new("/projetos/Site")).unwrap() == ProjectState::default());
+    }
+
+    #[test]
+    fn a_state_from_another_version_is_read() {
+        let (_folder, store) = store();
+        store.save_default("other", &DefaultSet::default()).unwrap();
+        let path = store.state_path(DEFAULTS, b"other");
+        fs::write(
+            path,
+            r#"{ "later": 1, "packages": { "mcp:a": { "later": 1 } } }"#,
+        )
+        .unwrap();
+        let set = store.default_set("other").unwrap();
+        assert!(set.figmify);
+        assert!(set.packages["mcp:a"] == Approval::default());
+    }
+
+    #[test]
+    fn a_corrupt_state_is_an_error_and_not_an_empty_set() {
+        let (folder, store) = store();
+        let repo = Path::new("/repo");
+        store
+            .save_default("shadcn", &DefaultSet::default())
+            .unwrap();
+        store.save_project(repo, &ProjectState::default()).unwrap();
+        let default = store.state_path(DEFAULTS, b"shadcn");
+        let project = store.state_path(PROJECTS, b"/repo");
+        let check = |name: &str| {
+            for (message, what) in [
+                (
+                    failure(store.default_set("shadcn")),
+                    "o padrão do Design System",
+                ),
+                (failure(store.project(repo)), "as escolhas do projeto"),
+            ] {
+                assert!(message.contains(what), "{name}: {message}");
+                assert!(message.contains("danificado"), "{name}: {message}");
+                assert!(!message.contains("segredo"), "{name}: {message}");
+                assert!(!message.contains(folder.path().to_str().unwrap()), "{name}");
+            }
+        };
+
+        let big = format!("{{}}{}", " ".repeat(MAX_STATE_BYTES as usize));
+        for text in [
+            "",
+            "[]",
+            "null",
+            "{",
+            r#"{ "packages": "segredo", "connected": 1 }"#,
+            &big,
+        ] {
+            fs::write(&default, text).unwrap();
+            fs::write(&project, text).unwrap();
+            check(&text[..text.len().min(20)]);
+        }
+        #[cfg(unix)]
+        for path in [&default, &project] {
+            fs::remove_file(path).unwrap();
+            std::os::unix::fs::symlink("missing.json", path).unwrap();
+        }
+        #[cfg(unix)]
+        check("dangling link");
+    }
+
+    #[test]
+    fn a_state_that_could_not_be_read_back_is_not_saved() {
+        let (_folder, store) = store();
+        store.save_default("other", &set("a")).unwrap();
+        let big = set(&"x".repeat(MAX_STATE_BYTES as usize));
+        let message = failure(store.save_default("other", &big));
+        assert!(message.contains("limite de 1 MiB"), "{message}");
+        assert!(message.contains("o padrão do Design System"), "{message}");
+        assert!(store.default_set("other").unwrap() == set("a"));
+    }
+}
