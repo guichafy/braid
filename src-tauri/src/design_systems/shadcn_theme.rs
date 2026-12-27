@@ -40,7 +40,7 @@ mod project_css;
 pub(crate) mod saved;
 mod studio;
 mod sync;
-pub(crate) use sync::{reconcile_theme_history, PendingThemeReferences};
+pub(crate) use sync::{reconcile_theme_history, PendingThemeReferences, ThemeStep};
 use plan::{prepare_theme, ThemePlan};
 
 pub use current::{theme_context, theme_dialog_context, ThemeContext, ThemeDialogContext};
@@ -1795,6 +1795,364 @@ mod tests {
         apply_in(&mut ws, ThemeScope::Library, choice(1), true);
         assert_eq!(saved_reference(&ws, "--font-sans")["id"], "shadcn-tok-font-sans-2");
         assert_eq!(saved_reference(&ws, "--added-outside")["id"], "shadcn-tok-font-sans");
+    }
+
+    fn undo(ws: &mut WorkspaceState, id: &str) {
+        crate::editor::library::undo_in_workspace(&mut ws.documents, &mut ws.history, id).unwrap();
+        reconcile_theme_history(ws, id);
+    }
+
+    fn redo(ws: &mut WorkspaceState, id: &str) {
+        crate::editor::library::redo_in_workspace(&mut ws.documents, &mut ws.history, id).unwrap();
+        reconcile_theme_history(ws, id);
+    }
+
+    fn references(ws: &WorkspaceState) -> Value {
+        json!(ws.active_ds().reference_tokens)
+    }
+
+    /// Only what the profile keeps of the styles.
+    fn measures(references: &Value) -> Vec<Value> {
+        let all = references.as_array().unwrap().iter();
+        all.filter(|v| studio::style_value(v["cssVar"].as_str().unwrap()).is_some()).cloned().collect()
+    }
+
+    fn color(value: &str) -> Value {
+        json!({"css": format!(":root {{ --primary: {value}; }}")})
+    }
+
+    /// The person made all the choices without a library. Then someone opens the file that receives
+    /// the themes of Designer, which has other values, and `edits` are applied to it.
+    fn designer_after_choices(place: &str, sync: bool) -> (tempfile::TempDir, WorkspaceState, String, Value) {
+        let (parent, mut ws) = developer_project();
+        let documents = std::mem::take(&mut ws.documents);
+        for index in 0..CHOICES.len() {
+            apply_in(&mut ws, ThemeScope::Library, choice(index), sync);
+        }
+        let chosen = shown(&open_in(&ws, ThemeScope::Library));
+        assert_eq!(chosen, json!(["1rem", 18., 14., "Georgia", "Georgia", 2, 38., 20.]));
+        ws.documents = documents;
+        let library = position(&ws, DocumentRole::DesignSystem);
+        let mut id = ws.documents[library].id.clone();
+        if place != "library" {
+            let library = ws.documents.remove(library);
+            id = ws.documents[0].id.clone();
+            if place == "own collections" {
+                ws.documents[0].variable_collections = library.variable_collections;
+                ws.documents[0].variables = library.variables;
+            }
+        }
+        (parent, ws, id, chosen)
+    }
+
+    const PLACES: [&str; 3] = ["library", "screens", "own collections"];
+
+    #[test]
+    fn undo_gives_back_the_choice_that_the_profile_had() {
+        use ThemeScope::{Frame, Library};
+        let mut failures = Vec::new();
+        for place in PLACES {
+            for sync in [true, false] {
+                for style in [None, Some("nova")] {
+                    for edit in [
+                        json!({"radius": "0.75rem", "radiusSource": "custom"}),
+                        json!({"font": "Arial"}),
+                        json!({"shadow": 3}),
+                        json!({"metricOverrides": {"sizeControlMd": 34, "spacingCard": 30}}),
+                        json!({"metricOverrides": {"sizeControlLg": 46}}),
+                        // The document stays as it is in the first two, and only the profile changes.
+                        json!({"radius": "0.5rem", "radiusSource": "custom", "font": "Arial"}),
+                    ] {
+                        let case = format!("{place} · sync {sync} · {style:?} · {edit}");
+                        let (_parent, mut ws, id, chosen) = designer_after_choices(place, sync);
+                        let kept = references(&ws);
+                        let mut theme = edit.clone();
+                        if let Some(style) = style {
+                            theme["style"] = json!(style);
+                        }
+                        apply_in(&mut ws, Frame, theme, false);
+                        let themed = references(&ws);
+                        assert_ne!(themed, kept, "{case}");
+                        for step in ["undo", "redo", "undo again"] {
+                            let expected = if step == "redo" { redo(&mut ws, &id); &themed } else { undo(&mut ws, &id); &kept };
+                            if references(&ws) != *expected {
+                                failures.push(format!("{step} · {case}"));
+                            }
+                        }
+
+                        // The next sync only has the color.
+                        apply_in(&mut ws, Frame, color("#123456"), true);
+                        if measures(&json!(saved_references(&ws))) != measures(&kept) {
+                            failures.push(format!("file · {case}"));
+                        }
+                        ws.documents.clear();
+                        reopen_profile(&mut ws);
+                        apply_in(&mut ws, Library, color("#654321"), true);
+                        let css = theme_css(&ws);
+                        if shown(&open_in(&ws, Library)) != chosen || !CHOICES.iter().all(|(_, line)| css.contains(line)) {
+                            failures.push(format!("code · {case}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{} failures\n{}", failures.len(), failures.join("\n"));
+    }
+
+    #[test]
+    fn undo_goes_back_one_theme_at_a_time() {
+        use ThemeScope::Frame;
+        for place in PLACES {
+            for sync in [true, false] {
+                let (_parent, mut ws, id, _) = designer_after_choices(place, sync);
+                let radius = |value: &str| json!({"radius": value, "radiusSource": "custom"});
+                let mut nova = radius("0.25rem");
+                nova["style"] = json!("nova");
+                let mut states = vec![references(&ws)];
+                // The second one goes back to the value of the first choice.
+                for edit in [radius("0.75rem"), radius("1rem"), color("#123456"), nova, json!({"font": "Arial"})] {
+                    apply_in(&mut ws, Frame, edit, false);
+                    states.push(references(&ws));
+                }
+                for _ in 0..2 {
+                    for (at, state) in states.iter().enumerate().rev().skip(1) {
+                        undo(&mut ws, &id);
+                        assert_eq!(measures(&references(&ws)), measures(state), "undo to {at} · {place} · sync {sync}");
+                    }
+                    for (at, state) in states.iter().enumerate().skip(1) {
+                        redo(&mut ws, &id);
+                        assert_eq!(references(&ws), *state, "redo to {at} · {place} · sync {sync}");
+                    }
+                }
+                // Another theme in the place of the ones that were undone.
+                for _ in 0..4 {
+                    undo(&mut ws, &id);
+                }
+                let before = references(&ws);
+                apply_in(&mut ws, Frame, json!({"shadow": 3}), false);
+                undo(&mut ws, &id);
+                assert_eq!(references(&ws), before, "{place} · sync {sync}");
+                undo(&mut ws, &id);
+                apply_in(&mut ws, Frame, color("#123456"), true);
+                assert_eq!(measures(&json!(saved_references(&ws))), measures(&states[0]), "{place} · sync {sync}");
+            }
+        }
+    }
+
+    #[test]
+    fn undo_gives_back_the_choice_after_the_profile_was_saved() {
+        use ThemeScope::Frame;
+        for place in PLACES {
+            // The theme reached the code, or another change saved the whole profile.
+            for sync in [true, false] {
+                for style in ["vega", "nova"] {
+                    let case = format!("{place} · sync {sync} · {style}");
+                    let (_parent, mut ws, id, _) = designer_after_choices(place, true);
+                    let kept = references(&ws);
+                    let theme = json!({"style": style, "radius": "0.75rem", "radiusSource": "custom", "font": "Arial"});
+                    apply_in(&mut ws, Frame, theme, sync);
+                    let themed = references(&ws);
+                    if !sync {
+                        ws.design_systems.save_to_path(ws.target_repo_path.as_ref().unwrap()).unwrap();
+                        ws.pending_theme_references.clear();
+                    }
+                    assert_eq!(json!(saved_references(&ws)), themed, "{case}");
+                    let code = theme_css(&ws);
+                    undo(&mut ws, &id);
+                    assert_eq!(references(&ws), kept, "{case}");
+                    redo(&mut ws, &id);
+                    assert_eq!(references(&ws), themed, "{case}");
+                    undo(&mut ws, &id);
+                    // The files stay as they were until someone syncs again.
+                    assert_eq!((theme_css(&ws), json!(saved_references(&ws))), (code, themed), "{case}");
+                    apply_in(&mut ws, Frame, color("#123456"), true);
+                    assert_eq!(measures(&json!(saved_references(&ws))), measures(&kept), "{case}");
+                    assert_eq!(json!(saved_references(&ws)), references(&ws), "{case}");
+                    // The same style again finds nothing that changed outside.
+                    apply_in(&mut ws, Frame, json!({"style": style, "font": "Arial"}), true);
+                    assert_eq!(json!(saved_references(&ws)), references(&ws), "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn undo_keeps_what_was_chosen_after_the_theme() {
+        use ThemeScope::{Frame, Library};
+        for place in ["screens", "own collections"] {
+            let (_parent, mut ws, id, _) = designer_after_choices(place, false);
+            apply_in(&mut ws, Frame, json!({"radius": "0.75rem", "radiusSource": "custom", "font": "Arial"}), false);
+            apply_in(&mut ws, Library, json!({"radius": "0.25rem", "radiusSource": "custom"}), false);
+            let later = references(&ws);
+            undo(&mut ws, &id);
+            let now = references(&ws);
+            let find = |all: &Value, name: &str| {
+                all.as_array().unwrap().iter().find(|v| v["cssVar"] == name).unwrap().clone()
+            };
+            assert_eq!(find(&now, "--radius"), find(&later, "--radius"), "{place}");
+            assert_eq!(find(&now, "--font-sans")["modeValues"]["Vega"], "Georgia", "{place}");
+        }
+    }
+
+    #[test]
+    fn undo_gives_back_the_colors_that_the_person_chose() {
+        use ThemeScope::{Frame, Library};
+        // The other mode has the color of the preset when the person chose only one.
+        for css in [
+            ":root { --primary: #AA0000; } .dark { --primary: #00AA00; }",
+            ":root { --primary: #AA0000; }",
+            ".dark { --primary: #00AA00; }",
+        ] {
+            for sync in [true, false] {
+                let case = format!("{css} · sync {sync}");
+                let (_parent, mut ws) = developer_project();
+                let documents = std::mem::take(&mut ws.documents);
+                apply_in(&mut ws, Library, json!({"css": css}), sync);
+                ws.documents = documents;
+                let id = ws.documents[position(&ws, DocumentRole::DesignSystem)].id.clone();
+                let kept = references(&ws);
+                let theme = json!({"css": ":root { --primary: #123456; } .dark { --primary: #654321; }"});
+                apply_in(&mut ws, Frame, theme, false);
+                let themed = references(&ws);
+                undo(&mut ws, &id);
+                assert_eq!(references(&ws), kept, "{case}");
+                redo(&mut ws, &id);
+                assert_eq!(references(&ws), themed, "{case}");
+                undo(&mut ws, &id);
+                apply_in(&mut ws, Frame, json!({"css": ":root { --ring: #AABBCC; }"}), true);
+                let find = |all: &[Value]| all.iter().find(|v| v["cssVar"] == "--primary").unwrap().clone();
+                assert_eq!(find(&saved_references(&ws)), find(kept.as_array().unwrap()), "{case}");
+            }
+        }
+
+        // A reference that only the theme created leaves with it, and comes back with the same id.
+        let (_parent, mut ws) = developer_project();
+        receive_figma_tokens(&mut ws);
+        let id = ws.documents[position(&ws, DocumentRole::DesignSystem)].id.clone();
+        for sync in [false, true] {
+            let kept = references(&ws);
+            apply_in(&mut ws, Frame, color("#123456"), sync);
+            let themed = references(&ws);
+            assert_eq!(themed.as_array().unwrap().last().unwrap()["id"], "shadcn-tok-primary-2");
+            undo(&mut ws, &id);
+            assert_eq!(references(&ws), kept, "sync {sync}");
+            redo(&mut ws, &id);
+            assert_eq!(references(&ws), themed, "sync {sync}");
+            undo(&mut ws, &id);
+            apply_in(&mut ws, Frame, json!({"activeColorMode": "light"}), true);
+            assert_eq!(json!(saved_references(&ws)), kept, "sync {sync}");
+        }
+    }
+
+    #[test]
+    fn undo_gives_back_the_style_that_waits_for_the_code() {
+        use ThemeScope::{Frame, Library};
+        let (_parent, mut ws) = project_without_a_library(true);
+        let id = ws.documents[0].id.clone();
+        apply_in(&mut ws, Library, json!({"style": "maia"}), false);
+        assert_eq!(open_in(&ws, Library)["style"], "Maia");
+        apply_in(&mut ws, Frame, json!({"style": "nova", "font": "Arial"}), false);
+        let style = |ws: &WorkspaceState| [Frame, Library].map(|scope| open_in(ws, scope)["style"].clone());
+        let themed = style(&ws);
+        for _ in 0..2 {
+            undo(&mut ws, &id);
+            assert_eq!(style(&ws), ["Maia", "Maia"]);
+            redo(&mut ws, &id);
+            assert_eq!(style(&ws), themed);
+        }
+        undo(&mut ws, &id);
+        apply_in(&mut ws, Library, color("#123456"), true);
+        assert_eq!(ws.detected_shadcn.as_ref().unwrap().style.as_deref(), Some("radix-maia"));
+
+        // Another style that the code received after the theme is the last choice.
+        for (later, expected) in [("nova", "Maia"), ("luma", "Luma")] {
+            let (_parent, mut ws) = project_without_a_library(true);
+            let id = ws.documents[0].id.clone();
+            apply_in(&mut ws, Library, json!({"style": "maia"}), false);
+            apply_in(&mut ws, Frame, json!({"style": "nova", "font": "Arial"}), false);
+            apply_in(&mut ws, Library, json!({"style": later}), true);
+            undo(&mut ws, &id);
+            assert_eq!(open_in(&ws, Library)["style"], expected, "{later}");
+        }
+    }
+
+    #[test]
+    fn undo_only_takes_away_what_the_theme_created() {
+        use ThemeScope::{Frame, Library};
+        let radius = |value: &str| json!({"style": "vega", "radius": value, "radiusSource": "custom", "font": "Arial"});
+        let names = |all: &Value| -> Vec<Value> { all.as_array().unwrap().iter().map(|v| v["cssVar"].clone()).collect() };
+        for sync in [true, false] {
+            let (_parent, mut ws) = project_without_a_library(true);
+            let id = ws.documents[0].id.clone();
+            let kept = references(&ws);
+            assert!(!names(&kept).contains(&json!("--font-sans")));
+            apply_in(&mut ws, Frame, radius("0.75rem"), sync);
+            assert!(names(&references(&ws)).contains(&json!("--font-sans")));
+            undo(&mut ws, &id);
+            assert_eq!(references(&ws), kept, "sync {sync}");
+            let review = apply_in(&mut ws, Library, color("#123456"), true).code_review;
+            let review = serde_json::to_string(&review).unwrap();
+            assert_eq!(review.contains("--font-sans · Atual → Removido"), sync, "{review}");
+            assert_eq!(names(&json!(saved_references(&ws))), names(&kept), "sync {sync}");
+            // The same theme again finds nothing that changed outside.
+            apply_in(&mut ws, Library, radius("0.25rem"), true);
+            assert_eq!(json!(saved_references(&ws)), references(&ws), "sync {sync}");
+        }
+
+        // A style chosen later is in the reference that the theme created.
+        let (_parent, mut ws) = project_without_a_library(true);
+        let id = ws.documents[0].id.clone();
+        apply_in(&mut ws, Frame, radius("0.75rem"), true);
+        apply_in(&mut ws, Library, json!({"style": "nova", "font": "Arial"}), true);
+        undo(&mut ws, &id);
+        apply_in(&mut ws, Library, color("#123456"), true);
+        assert_eq!(saved_reference(&ws, "--font-sans")["modeValues"], json!({"Nova": "Arial"}));
+
+        // And what someone else wrote in it is never deleted, even a field that Figmify does not know.
+        for (field, value) in [("modeValues", json!({"Vega": "Arial", "Nova": "Georgia"})), ("note", json!("Marca"))] {
+            let (_parent, mut ws) = project_without_a_library(true);
+            let id = ws.documents[0].id.clone();
+            apply_in(&mut ws, Frame, radius("0.75rem"), true);
+            undo(&mut ws, &id);
+            let path = ws.target_repo_path.as_ref().unwrap().join(crate::design_systems::PROFILES_FILE);
+            let mut outside: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let mut profiles = outside["profiles"].as_array_mut().unwrap().iter_mut();
+            let tokens = &mut profiles.find(|p| p["id"] == "shadcn-ui").unwrap()["referenceTokens"];
+            let font = tokens.as_array_mut().unwrap().iter_mut().find(|v| v["cssVar"] == "--font-sans").unwrap();
+            assert_eq!(font["modeValues"], json!({"Vega": "Arial"}));
+            font[field] = value;
+            let raw = outside.to_string();
+            std::fs::write(&path, &raw).unwrap();
+            let ctx = open_in(&ws, Library);
+            let input: ShadcnThemeInput = serde_json::from_value(json!({
+                "scope": Library, "sourceRevision": ctx["sourceRevision"], "syncToCode": true,
+                "edits": ["css"], "css": ":root { --primary: #123456; }",
+            })).unwrap();
+            let review = serde_json::to_value(preview_theme(&ws, &input).unwrap().code_review).unwrap();
+            assert_eq!(review["compatible"], false, "{field}");
+            assert!(review["warnings"][0].as_str().unwrap().contains("Reabra o projeto"), "{review}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), raw, "{field}");
+        }
+    }
+
+    #[test]
+    fn undo_reaches_the_profile_that_received_the_theme() {
+        let (_parent, mut ws, id, _) = designer_after_choices("library", true);
+        let kept = references(&ws);
+        apply_in(&mut ws, ThemeScope::Frame, json!({"radius": "0.75rem", "radiusSource": "custom"}), false);
+        let themed = references(&ws);
+        ws.design_systems.set_active("shadcn-base-ui").unwrap();
+        let other = references(&ws);
+        undo(&mut ws, &id);
+        assert_eq!(references(&ws), other);
+        ws.design_systems.set_active("shadcn-ui").unwrap();
+        assert_eq!(references(&ws), kept);
+        redo(&mut ws, &id);
+        assert_eq!(references(&ws), themed);
+        // The history of another project says nothing about this profile.
+        ws.target_repo_path = None;
+        undo(&mut ws, &id);
+        assert_eq!(references(&ws), themed);
     }
 
     #[test]

@@ -32,6 +32,8 @@ pub struct HistoryEntry {
     pub after_collections: Option<Vec<VariableCollection>>,
     pub before_ids: ChangedIds,
     pub after_ids: ChangedIds,
+    /// What a theme changed outside the document, in the profile. The snapshots do not have it.
+    pub(crate) theme_step: Option<crate::design_systems::shadcn_theme::ThemeStep>,
     /// How many library changes the snapshots already include.
     seen_library_changes: usize,
     seen_variable_changes: usize,
@@ -178,6 +180,7 @@ impl DocumentEditState {
             after_collections,
             before_ids,
             after_ids,
+            theme_step: None,
             seen_library_changes: self.library_changes.len(),
             seen_variable_changes: self.variable_changes.len(),
         });
