@@ -1262,6 +1262,27 @@ test("the screen on display opens in the editor, and only when its file is known
   await expect(editorButton(appPage(page))).toHaveCount(0);
 });
 
+test("a screen at the address of the home page takes its place, with its name and its file", async ({ page }) => {
+  await useEditor(page, "cursor");
+  await running(page, [...appRoutes, { path: "/", name: "Catálogo", file: "src/pages/Catalogo.tsx" }]);
+  await openPage(page);
+  // The app opened at an address without `#`.
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Catálogo");
+  await editorButton(appPage(page)).click();
+  await expect.poll(() => opened(page)).toEqual([{ editor: "cursor", path: "src/pages/Catalogo.tsx" }]);
+  await picker(page).click();
+  await expect(screens(page).getByRole("menuitem")).toHaveText([
+    "Catálogo/", "Sign In/sign-in", "Agenda/agenda", "Digitar endereço",
+  ]);
+  await expect(screenItem(page, "Catálogo")).toHaveAttribute("aria-current", "page");
+  await screenItem(page, "Agenda").click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Agenda");
+  await picker(page).click();
+  await screenItem(page, "Catálogo").click();
+  await expect(picker(page)).toHaveAccessibleName("Tela do app: Catálogo");
+  await expect(editorButton(appPage(page))).toBeVisible();
+});
+
 test("the button of the screen takes no line of its own in the bar", async ({ page }) => {
   await running(page);
   await openPage(page);

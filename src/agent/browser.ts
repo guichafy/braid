@@ -269,12 +269,18 @@ export function routeUrl(appUrl: string, path: string): string {
   return url.href;
 }
 
-/** The route on screen, or `null` for the home page, an unlisted page or another server. */
+/** Whether the page is the one at `/`, with or without `#`. An anchor, such as `#precos`, is not another page. */
+function isHome(pageUrl: string, appUrl: string): boolean {
+  const { hash, pathname } = new URL(pageUrl);
+  return hash.startsWith("#/") ? hash === "#/" : pathname === new URL(appUrl).pathname;
+}
+
+/** The route on screen, or `null` for a page that is not in the list or not of the app. */
 export function currentRoute(pageUrl: string, routes: AppRoute[], appUrl: string): AppRoute | null {
   if (!sameOrigin(pageUrl, appUrl)) return null;
-  const { hash } = new URL(pageUrl);
+  const hash = isHome(pageUrl, appUrl) ? "#/" : new URL(pageUrl).hash;
   // Compared once both went through the same encoding.
-  return routes.find((route) => route.path !== "/" && new URL(routeUrl(appUrl, route.path)).hash === hash) ?? null;
+  return routes.find((route) => new URL(routeUrl(appUrl, route.path)).hash === hash) ?? null;
 }
 
 /** What to call the page on screen, or `null` when it is not of the app. */
@@ -282,9 +288,9 @@ export function screenName(pageUrl: string, routes: AppRoute[], appUrl: string):
   if (!sameOrigin(pageUrl, appUrl)) return null;
   const route = currentRoute(pageUrl, routes, appUrl);
   if (route) return route.name;
+  if (isHome(pageUrl, appUrl)) return "Página inicial";
   const { hash, pathname } = new URL(pageUrl);
-  if (hash.startsWith("#/") && hash !== "#/") return readable(hash.slice(1));
-  return hash !== "#/" && pathname !== new URL(appUrl).pathname ? readable(pathname) : "Página inicial";
+  return readable(hash.startsWith("#/") ? hash.slice(1) : pathname);
 }
 
 function readable(path: string): string {

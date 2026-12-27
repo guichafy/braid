@@ -93,6 +93,8 @@ export function ScreenPicker({
     else all[next]?.focus();
   }
 
+  // The app opens the first route of an address, also when an agent lists it twice.
+  const home = routes.find((route) => route.path === HOME.path) ?? HOME;
   const item = "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-xs text-body hover:bg-surface focus:bg-surface focus:text-ink focus:outline-none aria-[current]:text-accent";
 
   return (
@@ -122,7 +124,7 @@ export function ScreenPicker({
           aria-label="Telas do app"
           className="absolute top-full left-0 z-50 mt-1 max-h-[60vh] w-full max-w-96 min-w-80 overflow-y-auto rounded-xl border border-line bg-panel p-1.5 shadow-popover"
         >
-          {[HOME, ...routes.filter((route) => route.path !== HOME.path)].map((route, index) => (
+          {[home, ...routes.filter((route) => route.path !== HOME.path)].map((route, index) => (
             // An agent may list an address twice.
             <button
               key={`${index}:${route.path}`}
