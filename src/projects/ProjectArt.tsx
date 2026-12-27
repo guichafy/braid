@@ -1,8 +1,50 @@
-import { ArrowDownToLine, MousePointer2, Plus } from "lucide-react";
+import { ArrowDownToLine, ArrowUp, MousePointer2, Plus } from "lucide-react";
 import type { ProjectSource } from "../lib/projects";
 
-/** Miniatures of the three starting points, drawn at the same scale. */
-export function ProjectArt({ mode }: { mode: ProjectSource["mode"] }) {
+/** Miniatures of the ways to begin, drawn at the same scale. `design` leads to the last three. */
+export function ProjectArt({ mode }: { mode: ProjectSource["mode"] | "design" }) {
+  if (mode === "code") {
+    return (
+      <div className="project-art bg-accent/7" aria-hidden="true">
+        <div className="relative mr-6 mb-3 h-[92px] w-[146px] overflow-hidden rounded-lg border border-accent/25 bg-panel shadow-control">
+          <div className="flex h-[17px] items-center gap-[3px] border-b border-accent/15 pl-2">
+            {[1, 2, 3].map(n => <span key={n} className="size-1 rounded-full bg-accent/40" />)}
+          </div>
+          <div className="space-y-[7px] px-3 pt-2.5">
+            {[[0, 44, 62], [10, 30, 40], [10, 62, 24], [20, 36, 30], [0, 28, 0]].map(([indent, first, second], line) => (
+              <div key={line} className="flex h-1 gap-1" style={{ marginLeft: indent }}>
+                <span className="rounded bg-accent/65" style={{ width: first }} />
+                <span className="rounded bg-accent/20" style={{ width: second }} />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="absolute top-1/2 left-1/2 flex w-[104px] translate-y-3 items-center gap-1.5 rounded-full border border-accent/25 bg-panel py-1.5 pr-1.5 pl-3 shadow-popover">
+          <span className="h-1 flex-1 rounded bg-accent/30" />
+          <span className="grid size-5 place-items-center rounded-full bg-action text-white"><ArrowUp size={12} strokeWidth={2.6} /></span>
+        </div>
+      </div>
+    );
+  }
+  if (mode === "design") {
+    return (
+      <div className="project-art figmify-canvas-grid" aria-hidden="true">
+        <div className="relative flex items-end gap-3">
+          <div className="h-[92px] w-[96px] rounded-md border-[1.5px] border-accent bg-panel p-2 shadow-control">
+            <div className="mb-2 h-1.5 w-10 rounded-sm bg-accent/60" />
+            <div className="h-9 rounded bg-component/20" />
+            <div className="mt-2 h-3 w-12 rounded bg-action" />
+          </div>
+          <div className="h-[72px] w-[42px] rounded-md border border-accent/30 bg-panel p-1.5 shadow-control">
+            <div className="h-6 rounded bg-success/25" />
+            <div className="mt-1.5 h-1 rounded bg-accent/30" />
+            <div className="mt-1 h-1 w-5 rounded bg-accent/30" />
+          </div>
+          <MousePointer2 className="absolute -right-4 -bottom-4 rotate-6 fill-accent text-panel drop-shadow-sm" size={36} strokeWidth={1.6} />
+        </div>
+      </div>
+    );
+  }
   if (mode === "blank") {
     return (
       <div className="project-art figmify-canvas-grid" aria-hidden="true">

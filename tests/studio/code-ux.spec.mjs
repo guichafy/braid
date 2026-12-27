@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDeveloper, openDesigner, viewButton } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDeveloper, openDesigner, viewButton, chooseDesign } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -525,7 +525,7 @@ test("entering another project starts with the conversation open", async ({ page
   await openDeveloper(page);
   await collapse(page).click();
   await button(page, "Projetos").click();
-  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await chooseDesign(page, "Em branco");
   await page.getByLabel("Nome do projeto").fill("Vitrine");
   await createIn(page, "/projects");
   await openDeveloper(page);
@@ -583,7 +583,7 @@ test("the next project does not inherit an unticked attachment", async ({ page }
   // The blank screen was never saved.
   await page.evaluate(() => { window.confirmAnswer = true; });
   await button(page, "Projetos").click();
-  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await chooseDesign(page, "Em branco");
   await page.getByLabel("Nome do projeto").fill("Vitrine");
   await createIn(page, "/projects");
   await openDeveloper(page);

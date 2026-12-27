@@ -1,4 +1,4 @@
-import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton, chooseDesign } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -35,7 +35,7 @@ test.afterEach(async ({ page }) => {
 });
 
 async function create(page) {
-  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await chooseDesign(page, "Em branco");
   await page.getByLabel("Nome do projeto").fill("Vitrine");
   await page.getByLabel("Local da nova pasta").click();
   await button(page, "Criar projeto").click();
@@ -43,7 +43,7 @@ async function create(page) {
 }
 
 test("the form says what will be created before it is", async ({ page }) => {
-  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await chooseDesign(page, "Em branco");
   const form = page.locator("form", { hasText: "Nome do projeto" });
   await expect(form).toContainText("O Figmify cria um app React e instala as dependências. A instalação usa a internet.");
   const details = form.locator("details");
@@ -56,7 +56,7 @@ test("the form says what will be created before it is", async ({ page }) => {
 });
 
 test("the file and the folder are announced with what was chosen", async ({ page }) => {
-  await page.getByRole("button", { name: /^Importar do Figma/ }).click();
+  await chooseDesign(page, "Importar do Figma");
   const file = page.getByRole("button", { name: /^Arquivo do Figma/ });
   const folder = page.getByRole("button", { name: /^Local da nova pasta/ });
   await expect(file).toHaveAccessibleName("Arquivo do Figma Selecionar arquivo .fig");
@@ -78,7 +78,7 @@ test("the form follows the stack of the chosen Design System", async ({ page }) 
       { ...base, id: "minha-marca", name: "Minha marca", isBuiltin: false, spec: "npm-package" },
     );
   });
-  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await chooseDesign(page, "Em branco");
   await page.getByText("Ver detalhes").click();
   const tools = page.getByRole("list", { name: "Tecnologias" }).getByRole("listitem");
   const systems = page.getByLabel("Design System", { exact: true });
@@ -434,7 +434,13 @@ async function askInCode(page, text = "Ajuste o botão") {
 }
 const permit = (page) => button(page, "Permitir uma vez");
 async function createWithBusyAgent(page) {
-  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar App.tsx?" }]; });
+  // A local agent would share the page that is about to open, which holds its messages. A cloud one
+  // takes no local page, so it can be at work before the install.
+  await page.evaluate(async () => {
+    window.permissionRequests = [{ title: "Editar App.tsx?" }];
+    const { acpConfig } = await window.__TAURI_INTERNALS__.invoke("get_workspace_state", {});
+    acpConfig.args = ["acp", "--cloud"];
+  });
   const check = await holdAnswer(page, "project_environment");
   await create(page);
   await check.held();
@@ -451,13 +457,14 @@ test("the background install waits for an agent that is connecting", async ({ pa
   const connection = await holdAnswer(page, "acp_connect");
   await create(page);
   await check.held();
-  await askInCode(page);
+  // Sending waits for the app to open, but the person may still connect.
+  await openDeveloper(page);
+  await button(page, "Conectar agente").click();
   await connection.held();
   await check.release();
   await twoFrames(page);
   expect(await commands(page)).toEqual([]);
   await connection.release();
-  await expect(page.getByRole("log")).toContainText("Resposta de code");
   await expect(run(page, "Instalando dependências…")).toBeVisible();
   await finishInstall(page);
   // Desenvolvedor is on screen, so the app starts after it, apart from the session.
@@ -1147,7 +1154,7 @@ test("a chosen .fig shows its thumbnail and size before anything is created", as
     };
     window.dialogPath = "/downloads/Material Dashboard (Community).fig";
   });
-  await page.getByRole("button", { name: /^Importar do Figma/ }).click();
+  await chooseDesign(page, "Importar do Figma");
   const file = page.getByRole("button", { name: /^Arquivo do Figma/ });
   await file.click();
   await expect(page.getByRole("img", { name: "Miniatura de Material Dashboard (Community).fig" })).toBeVisible();
@@ -1177,7 +1184,7 @@ test("the creation says which step it is in", async ({ page }) => {
     window.creationStep = "copying";
     window.creationGate = new Promise((resolve) => { window.finishCreation = resolve; });
   });
-  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await chooseDesign(page, "Em branco");
   await page.getByLabel("Nome do projeto").fill("Vitrine");
   await page.getByLabel("Local da nova pasta").click();
   await button(page, "Criar projeto").click();
@@ -1189,7 +1196,7 @@ test("the creation says which step it is in", async ({ page }) => {
 });
 
 test("who only has the link of a template reaches the file and leaves the credit in the project", async ({ page }) => {
-  await page.getByRole("button", { name: /^Importar do Figma/ }).click();
+  await chooseDesign(page, "Importar do Figma");
   const link = page.getByLabel("Link da Community");
   await expect(button(page, "Abrir")).toBeDisabled();
   await link.fill("https://www.figma.com/design/abc");
@@ -1283,3 +1290,350 @@ test("a created project whose install fails starts nothing in Desenvolvedor", as
   expect(await commands(page)).toEqual(["install_dependencies"]);
   expect(await opened(page)).toEqual([]);
 });
+
+// Starting from code.
+
+const wish = "Uma loja com catálogo, carrinho e pagamento.";
+const hold = "O app está abrindo. Seu pedido já pode ser escrito.";
+const installHold = "Aguarde a instalação das dependências.";
+const chat = (page) => page.getByRole("textbox", { name: "Pedido ao agente" });
+const send = (page) => page.getByRole("button", { name: "Enviar pedido", exact: true });
+const heading = (page, name) => page.getByRole("heading", { level: 1, name, exact: true });
+const prompts = async (page) => (await read(page, "prompts")).map(({ prompt, attachFrameNodeId }) => ({ prompt, attachFrameNodeId }));
+const wishField = (page) => page.getByLabel("O que você quer criar?");
+const card = (page, name) => page.getByRole("button", { name: new RegExp(`^${name}`) });
+
+async function fillFromCode(page, text = wish) {
+  await card(page, "Começar pelo código").click();
+  await page.getByLabel("Nome do projeto").fill("Vitrine");
+  await page.getByLabel("Local da nova pasta").click();
+  await wishField(page).fill(text);
+}
+
+async function createFromCode(page, text) {
+  await fillFromCode(page, text);
+  await button(page, "Criar projeto").click();
+  await expect(page.getByTitle(`Trocar repositório de código · ${vitrine}`)).toBeVisible();
+}
+
+async function expectHeld(page, reason = hold) {
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await expect(send(page)).toBeDisabled();
+  await chat(page).press("Enter");
+  await twoFrames(page);
+  expect(await read(page, "prompts")).toEqual([]);
+}
+
+/** Sends what is in the field, which has to reach the agent. */
+async function expectSends(page, text = wish) {
+  await expect(chat(page)).toHaveValue(text);
+  await expect(page.getByText(hold, { exact: true })).toHaveCount(0);
+  await send(page).click();
+  await expect.poll(() => prompts(page)).toEqual([{ prompt: text, attachFrameNodeId: null }]);
+}
+
+test("asks where to begin", async ({ page }) => {
+  await expect(card(page, "Começar pelo código")).toContainText("peça as telas ao agente");
+  await expect(card(page, "Começar pelo design")).toContainText("Canvas");
+  await expect(card(page, "Em branco")).toHaveCount(0);
+
+  await card(page, "Começar pelo design").click();
+  await expect(heading(page, "Começar pelo design")).toBeFocused();
+  await expect(card(page, "Em branco")).toContainText("Comece com uma tela vazia no tamanho que escolher.");
+  await expect(card(page, "Usar template")).toContainText("Escolha uma tela pronta para o seu Design System.");
+  await expect(card(page, "Importar do Figma")).toContainText("Escolha um arquivo .fig para editar uma cópia no novo projeto.");
+
+  for (const [option, title] of [["Em branco", "Projeto em branco"], ["Usar template", "Criar com template"], ["Importar do Figma", "Importar do Figma"]]) {
+    await card(page, option).click();
+    await expect(heading(page, title)).toBeFocused();
+    await button(page, "Começar pelo design").click();
+    await expect(heading(page, "Começar pelo design")).toBeFocused();
+  }
+});
+
+test("each step goes back to where the person came from", async ({ page }) => {
+  const home = heading(page, "Projetos");
+  const design = heading(page, "Começar pelo design");
+  for (const back of [
+    () => button(page, "Começar pelo design").click(),
+    () => button(page, "Cancelar").click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await chooseDesign(page, "Em branco");
+    await back();
+    await expect(design).toBeFocused();
+    await button(page, "Projetos").click();
+    await expect(home).toBeFocused();
+  }
+  for (const back of [
+    () => button(page, "Projetos").click(),
+    () => button(page, "Cancelar").click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await card(page, "Começar pelo código").click();
+    await expect(heading(page, "Começar pelo código")).toBeFocused();
+    await back();
+    await expect(home).toBeFocused();
+  }
+  // A second Esc in a row must not close the screen itself.
+  await chooseDesign(page, "Em branco");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(home).toBeVisible();
+});
+
+test("a template of the person leads back to Projetos, unlike one saved from a form by design", async ({ page }) => {
+  // The list is read when Projetos appears.
+  await page.addInitScript(() => {
+    window.personalTemplates = [{ id: "mine", name: "Minha vitrine", origin: "figma", profileId: "shadcn", profileName: "shadcn/ui", brandColor: "#18181b" }];
+  });
+  await page.reload();
+  const home = heading(page, "Projetos");
+  const fromList = () => page.getByRole("button", { name: /^Criar projeto com Minha vitrine/ }).click();
+  await chooseDesign(page, "Usar template");
+  await button(page, "Começar pelo design").click();
+  await button(page, "Projetos").click();
+  for (const back of [
+    () => button(page, "Projetos").click(),
+    () => button(page, "Cancelar").click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await fromList();
+    await expect(heading(page, "Criar com template")).toBeFocused();
+    await back();
+    await expect(home).toBeFocused();
+  }
+  // The builder opened from the form keeps the way the person had come.
+  await chooseDesign(page, "Usar template");
+  await button(page.locator("form"), "Criar template").click();
+  await button(page, "Criar com template").click();
+  await button(page, "Cancelar").click();
+  await expect(heading(page, "Começar pelo design")).toBeFocused();
+});
+
+test("the form from code asks what to create, and says where the text goes", async ({ page }) => {
+  await card(page, "Começar pelo código").click();
+  const form = page.locator("form", { hasText: "Nome do projeto" });
+  await expect(page.getByLabel("Nome do projeto")).toBeVisible();
+  await expect(page.getByLabel("Local da nova pasta")).toBeVisible();
+  await expect(page.getByLabel("Design System", { exact: true })).toBeVisible();
+  await expect(wishField(page)).toHaveAccessibleName(/opcional/i);
+  await expect(wishField(page)).toHaveAccessibleDescription(/chat do agente/);
+  await expect(form).toContainText("O Figmify cria um app React e instala as dependências.");
+  expect(await commands(page)).toEqual([]);
+});
+
+test("a project from code opens the app with the draft ready", async ({ page }) => {
+  // Every point where the request would be refused, or would start the conversation without the page.
+  await page.evaluate(() => { window.installSteps = ["wait"]; window.devServerStayStarting = true; });
+  const reading = await holdAnswer(page, "dev_server_state");
+  await createFromCode(page);
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(chat(page)).toHaveValue(wish);
+  await reading.held();
+  await expectHeld(page);
+  const opening = await delay(page, "open_code_browser");
+  await reading.release();
+  await expect(run(page, "Instalando dependências…")).toBeVisible();
+  await expect(page.getByText(installHold)).toHaveCount(0);
+  await expectHeld(page);
+  await finishInstall(page);
+  await expect(run(page, "Iniciando o app…")).toBeVisible();
+  await expectHeld(page);
+  await page.evaluate(() => window.emitDevServerUpdate({ status: "running", url: "http://localhost:5173/", port: 5173 }));
+  await opening.held();
+  await expectHeld(page);
+  // Only sending waits: the text can be changed meanwhile.
+  await chat(page).fill(`${wish} Sem login.`);
+  await opening.release();
+  await expectAppOpenOnce(page);
+  expect(await commands(page)).toEqual(["install_dependencies", "start_dev_server"]);
+  expect(await opened(page)).toMatchObject([{ share: true }]);
+  await openDesigner(page);
+  await openDeveloper(page);
+  await expectSends(page, `${wish} Sem login.`);
+});
+
+const tool = (name, ok) => ({ name, ok, version: null, required: null, helpUrl: "https://nodejs.org/pt-br/download" });
+
+/** Each way the quiet opening gives up, with what the center says then. */
+const exits = [
+  {
+    name: "a missing tool keeps the draft and releases the message",
+    setup: (page) => page.evaluate((tools) => { window.projectEnvironment = tools; },
+      { node: tool("Node.js", false), manager: tool("npm", false), chrome: tool("Google Chrome", true) }),
+    reason: "Para rodar projetos, instale o Node.js 22.12 ou mais recente.",
+  },
+  {
+    name: "a missing Chrome releases the message",
+    setup: (page) => page.evaluate((tools) => { window.projectEnvironment = tools; window.installSteps = []; },
+      { node: tool("Node.js", true), manager: tool("npm", true), chrome: tool("Google Chrome", false) }),
+    reason: "Instale o Google Chrome para ver o app aqui.",
+  },
+  {
+    name: "an install that fails releases the message",
+    setup: (page) => page.evaluate(() => { window.installSteps = [{ error: "Não foi possível baixar as bibliotecas." }]; }),
+    reason: "Não foi possível baixar as bibliotecas.",
+  },
+  {
+    name: "a start that is refused releases the message",
+    setup: (page) => page.evaluate(() => { window.installSteps = []; window.devServerStartError = "Invalid input: A porta 5173 está ocupada."; }),
+    reason: "A porta 5173 está ocupada.",
+  },
+  {
+    name: "a server that ends while starting releases the message",
+    setup: (page) => page.evaluate(() => { window.installSteps = []; window.devServerStayStarting = true; }),
+    during: async (page) => {
+      await expect(run(page, "Iniciando o app…")).toBeVisible();
+      await expectHeld(page);
+      await page.evaluate(() => window.emitDevServerUpdate({ status: "error", error: "O Vite encerrou." }));
+    },
+    reason: "O Vite encerrou.",
+  },
+  {
+    name: "a server stopped by the person releases the message",
+    setup: (page) => page.evaluate(() => { window.installSteps = []; window.devServerStayStarting = true; }),
+    during: async (page) => {
+      await expect(run(page, "Iniciando o app…")).toBeVisible();
+      await expectHeld(page);
+      await button(server(page), "Parar servidor local").click();
+    },
+    reason: "Quando o app estiver rodando",
+    absent: true,
+  },
+  {
+    name: "a project that could not be approved still releases the message",
+    setup: (page) => page.evaluate(([folder, value]) => { window.devServerPlans = { [folder]: value }; }, [vitrine, plan(vitrine, "missing")]),
+    reason: "Os comandos deste projeto ainda não foram aprovados.",
+    offersRun: true,
+  },
+  {
+    name: "a project that cannot be read still releases the message",
+    setup: (page) => page.evaluate(() => {
+      const tauri = window.__TAURI_INTERNALS__;
+      const invoke = tauri.invoke;
+      tauri.invoke = async (command, ...args) => {
+        if (command === "dev_server_state") throw new Error("Invalid input: Não foi possível ler o package.json.");
+        return invoke(command, ...args);
+      };
+    }),
+    reason: "Não foi possível ler",
+  },
+  {
+    name: "a page that cannot be opened releases the message",
+    setup: (page) => page.evaluate(() => {
+      window.installSteps = [];
+      const tauri = window.__TAURI_INTERNALS__;
+      const invoke = tauri.invoke;
+      tauri.invoke = async (command, ...args) => {
+        if (command === "open_code_browser") throw new Error("Invalid input: O Chrome não respondeu.");
+        return invoke(command, ...args);
+      };
+    }),
+    reason: "O Chrome não respondeu.",
+  },
+];
+
+for (const { name, setup, during, reason, absent, offersRun } of exits) {
+  test(name, async ({ page }) => {
+    await setup(page);
+    // Held first, so that what is proven afterwards is the end of a hold.
+    const reading = await holdAnswer(page, "dev_server_state");
+    await createFromCode(page);
+    await reading.held();
+    await expectHeld(page);
+    await reading.release();
+    await during?.(page);
+    if (!absent) await expect(browser(page)).toContainText(reason);
+    if (offersRun) await expect(button(browser(page), "Rodar projeto")).toBeEnabled();
+    await expectSends(page);
+  });
+}
+
+test("an empty description still creates the project", async ({ page }) => {
+  await createFromCode(page, "  \n ");
+  expect((await read(page, "projectRequests")).at(-1).source).toEqual({ mode: "code" });
+  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(chat(page)).toHaveValue("");
+});
+
+test("what was written for the agent stays out of a project from design", async ({ page }) => {
+  await fillFromCode(page);
+  await button(page, "Cancelar").click();
+  await chooseDesign(page, "Em branco");
+  await button(page, "Criar projeto").click();
+  await expect(page.getByTitle(`Trocar repositório de código · ${vitrine}`)).toBeVisible();
+  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await openDeveloper(page);
+  await expect(chat(page)).toHaveValue("");
+});
+
+test("a project from design still waits for the install before sending", async ({ page }) => {
+  await create(page);
+  await openDeveloper(page);
+  await chat(page).fill(wish);
+  await expectHeld(page, installHold);
+});
+
+const sharing = (page, path) => page.evaluate((project) => {
+  localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project, value: true }]));
+}, path);
+
+for (const shared of [true, false]) {
+  test(`an existing project ${shared ? "waits for its shared page" : "that opens apart does not wait"}`, async ({ page }) => {
+    if (shared) await sharing(page, blog);
+    const opening = await delay(page, "open_code_browser");
+    const approved = plan(blog);
+    Object.assign(approved.targets[0], { trusted: true });
+    await page.evaluate(([folder, value]) => {
+      window.dialogPath = folder;
+      window.devServerPlans = { [folder]: value };
+      window.projectDocuments = { documents: [] };
+    }, [blog, approved]);
+    await button(page, "Abrir projeto").click();
+    await opening.held();
+    await chat(page).fill(wish);
+    if (shared) await expectHeld(page);
+    else await expectSends(page);
+    await opening.release();
+    if (shared) await expectSends(page);
+  });
+}
+
+test("a project entered while another was still opening is not held by it", async ({ page }) => {
+  await page.evaluate(() => { window.installSteps = ["wait"]; });
+  await createFromCode(page);
+  await expectHeld(page);
+  // Shared, so that only the hold of the previous project could keep it waiting.
+  await sharing(page, blog);
+  await button(page, "Projetos").click();
+  await openFrom(page, blog);
+  await chat(page).fill(wish);
+  await expectSends(page);
+});
+
+/** Both views of a project from code, whose documents have no page at all. */
+for (const [profile, documents] of [["shadcn-ui", 1], ["shadcn", 0]]) {
+  test(`a project from code with ${documents ? "only an empty library" : "no document"} opens in both views`, async ({ page }) => {
+    const errors = [];
+    page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+    await page.evaluate(async (id) => {
+      const state = await window.__TAURI_INTERNALS__.invoke("get_workspace_state", {});
+      state.designSystems[0].id = id;
+    }, profile);
+    await page.evaluate(() => { window.installSteps = []; });
+    await createFromCode(page);
+    await expectAppOpenOnce(page);
+    expect(await page.evaluate(async () => (await window.__TAURI_INTERNALS__.invoke("get_workspace_state", {})).documents.length)).toBe(documents);
+    await openDesigner(page, "canvas");
+    await twoFrames(page);
+    await openDesigner(page, "tokens");
+    await openDesigner(page, "canvas");
+    await openDeveloper(page, "files");
+    await openDeveloper(page, "components");
+    await openDeveloper(page, "app");
+    await expect(chat(page)).toHaveValue(wish);
+    expect(errors).toEqual([]);
+  });
+}

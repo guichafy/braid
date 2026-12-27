@@ -96,6 +96,12 @@ export async function openDeveloperStopped(page, place) {
   if (place) await openDeveloper(page, place);
 }
 
+/** Opens the form of one of the three starting points by design, from **Projetos**. */
+export async function chooseDesign(page, option) {
+  await page.getByRole("button", { name: /^Começar pelo design/ }).click();
+  await page.getByRole("button", { name: new RegExp(`^${option}`) }).click();
+}
+
 // Computes the next answer of `command` right away, but only delivers it when the returned
 // `release` is called. `held` waits until the interface has asked for it.
 export async function holdAnswer(page, command) {

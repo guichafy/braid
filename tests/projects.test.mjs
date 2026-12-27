@@ -149,3 +149,12 @@ test("the size and the step are written for a person", () => {
   assert.equal(creationStatus("reading", "figma"), "Lendo o arquivo do Figma… Etapa 1 de 4");
   assert.equal(creationStatus("opening", "blank"), "Abrindo as telas… Etapa 4 de 4");
 });
+
+test("a project from code never speaks of screens while it is created", () => {
+  assert.deepEqual(["reading", "app", "copying", "opening"].map((step) => creationStatus(step, "code")), [
+    "Preparando o projeto… Etapa 1 de 4",
+    "Montando o app React… Etapa 2 de 4",
+    "Copiando os arquivos para a pasta… Etapa 3 de 4",
+    "Abrindo o projeto… Etapa 4 de 4",
+  ]);
+});

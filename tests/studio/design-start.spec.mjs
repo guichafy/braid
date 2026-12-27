@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp } from "./app.mjs";
+import { test, expect, delay, holdAnswer, origin, serveApp, chooseDesign } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -41,7 +41,7 @@ test.afterEach(async ({ page }) => {
 });
 
 async function importDesign(page) {
-  await page.getByRole("button", { name: /^Importar do Figma/ }).click();
+  await chooseDesign(page, "Importar do Figma");
   await page.evaluate(() => { window.dialogPath = "/downloads/Painel.fig"; });
   await page.getByRole("button", { name: /^Arquivo do Figma/ }).click();
   await page.evaluate(() => { window.dialogPath = "/projects"; });
@@ -80,7 +80,7 @@ test("skipping writes nothing, and other projects are not asked", async ({ page 
 
   await page.evaluate(() => { window.designStartRequests = []; });
   await button(page, "Projetos").click();
-  await page.getByRole("button", { name: /^Em branco/ }).click();
+  await chooseDesign(page, "Em branco");
   await page.getByLabel("Nome do projeto").fill("Vitrine");
   await page.getByLabel("Local da nova pasta").click();
   await button(page, "Criar projeto").click();
@@ -240,4 +240,17 @@ test("the choices fit in the smallest window", async ({ page }) => {
   await expect(button(dialog(page), "Aplicar ao app")).toBeInViewport();
   await implement(page).scrollIntoViewIfNeeded();
   await expect(implement(page)).toBeInViewport();
+});
+
+test("the screens wait for the app that is opening to be shared with the agent", async ({ page }) => {
+  const opening = await delay(page, "open_code_browser");
+  await importDesign(page);
+  await dialog(page).getByLabel(/^Implementar as páginas marcadas/).check();
+  await button(dialog(page), "Aplicar ao app").click();
+  await opening.held();
+  // Sent now, the request would be refused while Chrome opens.
+  await expect(queue(page)).toContainText("Aguardando o app abrir");
+  expect(await read(page, "prompts")).toEqual([]);
+  await opening.release();
+  await expect.poll(async () => (await read(page, "prompts")).length).toBeGreaterThan(0);
 });

@@ -22,13 +22,26 @@ import { ProjectArt } from "./ProjectArt";
 import "./ProjectHome.css";
 
 type Mode = ProjectSource["mode"];
+/** What the dialog shows besides Projetos: a form, or the choice between the ways to begin by design. */
+type Step = Mode | "design" | null;
 type Preset = keyof typeof screenSizes;
 
-const modes = [
+const beginnings = [
+  { step: "code", title: "Começar pelo código", hint: "Diga o que quer criar e peça as telas ao agente." },
+  { step: "design", title: "Começar pelo design", hint: "Desenhe no Canvas, use um template ou importe do Figma." },
+] as const;
+const designModes = [
   { mode: "blank", title: "Em branco", hint: "Comece com uma tela vazia no tamanho que escolher." },
   { mode: "template", title: "Usar template", hint: "Escolha uma tela pronta para o seu Design System." },
   { mode: "figma", title: "Importar do Figma", hint: "Escolha um arquivo .fig para editar uma cópia no novo projeto." },
 ] as const;
+const titles: Record<Exclude<Step, null>, string> = {
+  design: "Começar pelo design",
+  code: "Começar pelo código",
+  blank: "Projeto em branco",
+  template: "Criar com template",
+  figma: "Importar do Figma",
+};
 const devices = { desktop: Monitor, tablet: Tablet, mobile: Smartphone };
 
 interface Props {
@@ -38,6 +51,43 @@ interface Props {
   onStarted: (workspace: WorkspaceSnapshot, start: ProjectStart) => void;
   onSettings: () => void;
   onManageProfiles: () => void;
+}
+
+function OptionCard({ art, title, hint, onClick }: { art: Mode | "design"; title: string; hint: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="group overflow-hidden rounded-xl border border-line bg-panel text-left transition-colors hover:border-accent focus-visible:border-accent">
+      <ProjectArt mode={art} />
+      <span className="block px-5 py-4">
+        <span className="flex items-center justify-between gap-2 text-base font-semibold tracking-tight group-hover:text-accent">
+          {title}<ChevronRight size={16} className="text-muted group-hover:text-accent" aria-hidden="true" />
+        </span>
+        <span className="mt-1 block text-[13px] leading-5 text-muted">{hint}</span>
+      </span>
+    </button>
+  );
+}
+
+/** What happens after **Criar projeto**, in place of a screen that does not exist yet. */
+function CodeSteps({ library }: { library: boolean }) {
+  const steps = [
+    `O Figmify cria um app React ${library ? "com a biblioteca do Design System, " : ""}ainda sem telas.`,
+    "O projeto abre em Desenvolvedor. Com Node.js e Google Chrome instalados, o app aparece depois da instalação.",
+    "Você envia o pedido no chat, e o agente cria as telas no app.",
+  ];
+  return (
+    <section aria-labelledby="code-steps-title" className="w-full max-w-[340px] text-left">
+      <h2 id="code-steps-title" className="text-sm font-semibold text-ink">O que acontece depois</h2>
+      <ol className="mt-3 space-y-3">
+        {steps.map((step, index) => (
+          <li key={step} className="flex gap-3 rounded-lg border border-line bg-panel px-3 py-2.5 text-[13px] leading-5 text-body">
+            <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full bg-selected text-xs font-semibold text-accent">{index + 1}</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 function ProjectPreview({ profile, template }: { profile: ProfileOption; template: ProjectTemplate }) {
@@ -63,7 +113,11 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [recents, setRecents] = useState(recentProjects);
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [step, setStep] = useState<Step>(null);
+  // Whether the form on screen was reached through the choice by design, and goes back to it.
+  const [viaDesign, setViaDesign] = useState(false);
+  const mode = step === "design" ? null : step;
+  const [description, setDescription] = useState("");
   const [name, setName] = useState("");
   const [parent, setParent] = useState("");
   const [figmaPath, setFigmaPath] = useState("");
@@ -109,17 +163,31 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
   useLayoutEffect(() => {
     dialog.current?.scrollTo(0, 0);
     heading.current?.focus({ preventScroll: true });
-  }, [mode, building]);
+  }, [step, building]);
 
   useLayoutEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
 
-  function navigate(next: Mode | null) {
+  function navigate(next: Step) {
     setError("");
     setSaved("");
     setBuilding(false);
-    setMode(next);
+    setStep(next);
+  }
+
+  function openForm(next: Mode, throughDesign: boolean) {
+    setViaDesign(throughDesign);
+    navigate(next);
+  }
+
+  const previous: Step = viaDesign && step !== "design" && step !== "code" ? "design" : null;
+
+  function escape() {
+    if (busy) return;
+    if (building) navigate(step);
+    else if (step) navigate(previous);
+    else if (currentPath) onResume();
   }
 
   function buildTemplate() {
@@ -128,8 +196,8 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
     setBuilding(true);
   }
 
-  function selectTemplate(item: PersonalTemplate) {
-    navigate("template");
+  function selectTemplate(item: PersonalTemplate, throughDesign: boolean) {
+    openForm("template", throughDesign);
     setSelection(item.profileId);
     setTemplate(item.id);
   }
@@ -159,7 +227,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
     }
   }
 
-  async function start(request: ProjectRequest) {
+  async function start(request: ProjectRequest, draft?: string) {
     const unsaved = unsavedDocuments(workspace);
     if (unsaved.length && !await confirm(
       `Há arquivos sem salvar no projeto atual. Se continuar, as alterações serão perdidas.\n\n${unsaved.map(d => d.name).join("\n")}`,
@@ -170,7 +238,8 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
     });
     if (next.targetRepoPath) saveRecents([next.targetRepoPath, ...recents]);
     const created = request.kind === "create";
-    onStarted(next, { created, origin: created ? "design" : "open", imported: created && request.source.mode === "figma" });
+    const from = !created ? "open" : request.source.mode === "code" ? "code" : "design";
+    onStarted(next, { created, origin: from, imported: created && request.source.mode === "figma", draft });
   }
 
   function openProject(recent?: string) {
@@ -204,10 +273,12 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
     if (!parent) return setError("Escolha onde criar a pasta do projeto.");
     const source: ProjectSource = mode === "template" ? { mode, template: activeTemplate.value }
       : mode === "figma" ? { mode, path: figmaPath, ...(url && { origin: { title: suggestedName(figmaPath), url, author, license } }) }
+      : mode === "code" ? { mode }
       : { mode, preset };
+    const draft = mode === "code" ? description.trim() || undefined : undefined;
     void run("Criando projeto…", () => start({
       kind: "create", name: name.trim(), parent, profileId: profile.id, source,
-    }));
+    }, draft));
   }
 
   const status = (
@@ -220,10 +291,13 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
     <dialog ref={dialog} className="project-home figmify-scroll" aria-labelledby="projects-title"
       onCancel={event => {
         event.preventDefault();
-        if (busy) return;
-        if (building) navigate(mode);
-        else if (mode) navigate(null);
-        else if (currentPath) onResume();
+        escape();
+      }}
+      // Chrome closes a dialog on the second Esc in a row, whatever `cancel` answers.
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        escape();
       }}>
       <header className="flex h-16 items-center justify-between gap-2 border-b border-line bg-panel px-4 sm:px-7">
         <FigmifyBrand />
@@ -244,20 +318,20 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
         <fieldset disabled={!!busy && !building} className="min-w-0">
           {building ? (
             <>
-              <button type="button" className={secondary + " -ml-3"} disabled={!!busy} onClick={() => navigate(mode)}>
-                <ArrowLeft size={16} aria-hidden="true" />{mode ? "Criar com template" : "Projetos"}
+              <button type="button" className={secondary + " -ml-3"} disabled={!!busy} onClick={() => navigate(step)}>
+                <ArrowLeft size={16} aria-hidden="true" />{step ? titles[step] : "Projetos"}
               </button>
               <h1 ref={heading} tabIndex={-1} id="projects-title" className="mt-3 text-[28px] font-semibold tracking-[-0.035em]">Criar template</h1>
               <TemplateBuilder workspace={workspace} profiles={profiles} initialProfileId={profile.id} busy={busy} run={run}
                 onSettings={onSettings} onManageProfiles={onManageProfiles} onError={setError}
-                onCancel={() => navigate(mode)}
+                onCancel={() => navigate(step)}
                 onSaved={item => {
                   setLibrary(items => [...items, item].sort((a, b) => a.name.localeCompare(b.name)));
-                  selectTemplate(item);
+                  selectTemplate(item, !!step && viaDesign);
                   setSaved(item.id);
                 }} />
             </>
-          ) : !mode ? (
+          ) : !step ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
@@ -270,18 +344,10 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
               </div>
               <section className="mt-10" aria-labelledby="create-title">
                 <h2 id="create-title" className="mb-3 text-base font-semibold tracking-tight">Criar projeto</h2>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  {modes.map(option => (
-                    <button key={option.mode} type="button" onClick={() => navigate(option.mode)}
-                      className="group overflow-hidden rounded-xl border border-line bg-panel text-left transition-colors hover:border-accent focus-visible:border-accent">
-                      <ProjectArt mode={option.mode} />
-                      <span className="block px-5 py-4">
-                        <span className="flex items-center justify-between gap-2 text-base font-semibold tracking-tight group-hover:text-accent">
-                          {option.title}<ChevronRight size={16} className="text-muted group-hover:text-accent" aria-hidden="true" />
-                        </span>
-                        <span className="mt-1 block text-[13px] leading-5 text-muted">{option.hint}</span>
-                      </span>
-                    </button>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {beginnings.map(option => (
+                    <OptionCard key={option.step} art={option.step} title={option.title} hint={option.hint}
+                      onClick={() => option.step === "code" ? openForm("code", false) : navigate("design")} />
                   ))}
                 </div>
               </section>
@@ -299,7 +365,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
                     {library.map(item => (
                       <div key={item.id} className="flex items-center gap-2 border-b border-line py-1">
                         <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-hover"
-                          onClick={() => selectTemplate(item)} aria-label={`Criar projeto com ${item.name} · ${item.profileName} · ${item.origin === "agent" ? "Agente de código" : "Arquivo Figma"}`}>
+                          onClick={() => selectTemplate(item, false)} aria-label={`Criar projeto com ${item.name} · ${item.profileName} · ${item.origin === "agent" ? "Agente de código" : "Arquivo Figma"}`}>
                           {item.origin === "agent" ? <Bot size={18} aria-label="Agente de código" className="shrink-0 text-component" />
                             : <FileUp size={17} aria-label="Arquivo Figma" className="shrink-0 text-component" />}
                           <span className="flex-1 truncate font-medium">{item.name}</span>
@@ -347,12 +413,23 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
           ) : (
             <>
               <button className="-ml-3 flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-muted hover:bg-hover hover:text-ink"
-                type="button" onClick={() => navigate(null)}>
-                <ArrowLeft size={16} aria-hidden="true" /> Projetos
+                type="button" onClick={() => navigate(previous)}>
+                <ArrowLeft size={16} aria-hidden="true" /> {previous ? titles[previous] : "Projetos"}
               </button>
               <h1 ref={heading} tabIndex={-1} id="projects-title" className="mt-3 text-[28px] font-semibold tracking-[-0.035em]">
-                {mode === "blank" ? "Projeto em branco" : mode === "template" ? "Criar com template" : "Importar do Figma"}
+                {titles[step]}
               </h1>
+              {!mode ? (
+                <>
+                  <p className="mt-1 text-sm text-muted">Escolha como criar o primeiro desenho.</p>
+                  <div className="mt-6 grid gap-4 sm:grid-cols-3">
+                    {designModes.map(option => (
+                      <OptionCard key={option.mode} art={option.mode} title={option.title} hint={option.hint}
+                        onClick={() => openForm(option.mode, true)} />
+                    ))}
+                  </div>
+                </>
+              ) : <>
               {saved && saved === activeTemplate.id && (
                 <p role="status" className="mt-2 text-sm text-body">Template salvo em <strong>Meus templates</strong>. Crie o projeto agora ou volte a Projetos para usá-lo depois.</p>
               )}
@@ -387,6 +464,19 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
                   <DesignSystemSelect profile={profile} profiles={profiles} hasProject={!!currentPath}
                     onSelect={id => { setSelection(id); setTemplate(""); setSaved(""); }}
                     onManage={() => { setSelection(null); setTemplate(""); setSaved(""); onManageProfiles(); }} />
+                  {mode === "code" && (
+                    <div>
+                      <label className={label} htmlFor="project-request">
+                        O que você quer criar? <span className="font-normal text-muted">(opcional)</span>
+                      </label>
+                      <textarea id="project-request" className="project-field" rows={4} aria-describedby="project-request-help"
+                        placeholder="Ex. Uma loja com catálogo, carrinho e pagamento." value={description}
+                        onChange={e => setDescription(e.target.value)} />
+                      <p id="project-request-help" className="mt-1.5 text-xs text-muted">
+                        O texto fica no chat do agente, para você revisar e enviar quando o app abrir.
+                      </p>
+                    </div>
+                  )}
                   {mode === "blank" && (
                     <fieldset>
                       <legend className={label}>Tamanho da tela</legend>
@@ -427,13 +517,14 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
                   )}
                   <div className="flex items-center gap-2 pt-1">
                     <button type="submit" className={primary}>Criar projeto</button>
-                    {!busy && <button type="button" className={secondary} onClick={() => navigate(null)}>Cancelar</button>}
+                    {!busy && <button type="button" className={secondary} onClick={() => navigate(previous)}>Cancelar</button>}
                     {busy && status}
                   </div>
                   <AppDetails profile={mode === "template" && activeTemplate.personal ? null
                     : workspace.designSystems.find(p => p.id === profile.id) ?? null} />
                 </div>
                 <div className={previewPanel}>
+                  {mode === "code" && <CodeSteps library={!!shadcnLibrary(profile)} />}
                   {mode === "template" && <ProjectPreview profile={profile} template={activeTemplate.value} />}
                   {mode === "blank" && <>
                     <div className="rounded-sm bg-[#0f121a] shadow-control"
@@ -449,6 +540,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
                   </>}
                 </div>
               </form>
+              </>}
             </>
           )}
         </fieldset>

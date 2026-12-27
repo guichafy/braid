@@ -39,7 +39,7 @@ Construído com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **Tailwin
 3. **Implementação (`Desenvolvedor`):** clique em **Implementar** para levar a seleção, o Design System e os vínculos do **Code Connect** para a sessão isolada de código.
 4. **Validação e entrega:** confira o app no **App**, use **Comparar com Figma** ou **Inspecionar e corrigir** para refinar o visual e use **Salvar .fig** ou **Copiar p/ Figma** quando concluir.
 
-> **Testar sem credenciais:** ative **Usar simulador local** em **Configurar agente** e crie um projeto com **Usar template → shadcn/ui → Checkout**.
+> **Testar sem credenciais:** ative **Usar simulador local** em **Configurar agente** e crie um projeto com **Começar pelo design → Usar template → shadcn/ui → Checkout**.
 
 ## Como executar
 

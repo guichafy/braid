@@ -1285,7 +1285,9 @@ export function installTauri() {
         case "set_missing_fonts":
           window.missingFonts = args.families;
           return null;
-        case "list_templates":
+        case "preview_template":
+          return { frame: blankDocument("/projects").pages[0].children[0], images: {}, pageCount: 1 };
+        case "list_templates": return structuredClone(window.personalTemplates ?? []);
         case "list_skills": return [];
         case "report_visual_issue":
           window.reportedVisualIssues.push(args.issue);

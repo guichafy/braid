@@ -71,11 +71,13 @@ export function fileSize(bytes: number): string {
 export type CreationStep = "reading" | "app" | "copying" | "opening";
 
 export function creationStatus(step: CreationStep, mode: ProjectSource["mode"]): string {
+  // A project from code is born without screens.
+  const code = mode === "code";
   const steps: Record<CreationStep, string> = {
-    reading: mode === "figma" ? "Lendo o arquivo do Figma…" : "Preparando a tela…",
+    reading: mode === "figma" ? "Lendo o arquivo do Figma…" : code ? "Preparando o projeto…" : "Preparando a tela…",
     app: "Montando o app React…",
     copying: "Copiando os arquivos para a pasta…",
-    opening: "Abrindo as telas…",
+    opening: code ? "Abrindo o projeto…" : "Abrindo as telas…",
   };
   const names = Object.keys(steps);
   return `${steps[step]} Etapa ${names.indexOf(step) + 1} de ${names.length}`;
