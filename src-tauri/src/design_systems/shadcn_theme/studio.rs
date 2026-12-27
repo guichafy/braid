@@ -303,6 +303,77 @@ pub(super) fn target(ws: &WorkspaceState, scope: ThemeScope) -> Option<usize> {
         .or_else(|| (!ws.documents.is_empty()).then_some(0))
 }
 
+pub(super) const STYLE_VALUES: [&str; 14] = [
+    "radius/control",
+    "radius/card",
+    "radius/badge",
+    "spacing/control-x",
+    "spacing/control-y",
+    "spacing/card",
+    "spacing/gap",
+    "size/control-sm",
+    "size/control-md",
+    "size/control-lg",
+    "font/sans",
+    "shadow/sm",
+    "shadow/md",
+    "shadow/lg",
+];
+
+pub(super) fn css_name(style_value: &str) -> String {
+    match style_value {
+        "radius/control" => "--radius".into(),
+        name => format!("--{}", name.replace('/', "-")),
+    }
+}
+
+/// The variable of the Style collection that a token of the theme stands for. Colors have none.
+pub(super) fn style_value(token: &str) -> Option<&'static str> {
+    STYLE_VALUES.into_iter().find(|name| css_name(name) == token)
+}
+
+/// Whether a profile has this value for a style. A radius from another file can have other modes.
+pub(super) fn has_styles(token: &DesignToken) -> bool {
+    token.mode_values.keys().any(|mode| SHADCN_STYLES.contains(&mode.as_str()))
+}
+
+/// The three radii, the three shadows and the three heights are one choice each. A height out of
+/// order among the ones of another style would block the next change of density.
+pub(super) fn chosen_together(a: &str, b: &str) -> bool {
+    let both = |group: &str| a.starts_with(group) && b.starts_with(group);
+    a == b || both("radius/") || both("shadow/") || both("size/")
+}
+
+/// What a profile keeps of the appearance, with the text of each value.
+pub(super) fn style_texts(metrics: &ThemeMetrics, shadow: Option<u8>) -> Vec<(&'static str, String)> {
+    let mut texts: Vec<_> = metrics
+        .measurements()
+        .into_iter()
+        .map(|(name, px)| (name, format!("{px}px")))
+        .collect();
+    texts.push(("font/sans", metrics.font_sans.clone()));
+    let shadows = ShadcnThemeInput { shadow, ..Default::default() };
+    for (token, value) in style_tokens(&shadows).unwrap_or_default() {
+        texts.extend(style_value(&token).map(|name| (name, value)));
+    }
+    texts
+}
+
+/// The reverse of `style_texts`. A value that the dialog could not have written is ignored.
+pub(super) fn read_style_text(name: &str, text: &str) -> Option<Value> {
+    if name == "font/sans" {
+        return supported_font(text).then(|| json!(text));
+    }
+    if name.starts_with("shadow/") {
+        return Some(json!(text));
+    }
+    let number = |unit: &str| text.trim().strip_suffix(unit)?.trim().parse::<f64>().ok();
+    number("px")
+        .or_else(|| number("rem").map(|rem| rem * 16.))
+        .filter(|px| px.is_finite() && *px >= 0.)
+        .map(|px| json!(px))
+}
+
 pub(super) fn supported_font(font: &str) -> bool {
     matches!(
         font,

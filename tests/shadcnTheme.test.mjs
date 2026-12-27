@@ -491,6 +491,9 @@ test("the notice of a library theme says what was saved and what is left to revi
   assert.equal(notice(["Biblioteca.ds.fig", "Telas.fig"]), "Tema aplicado. Biblioteca.ds.fig e Telas.fig foram salvas.");
   assert.equal(notice(["Biblioteca.ds.fig"], ["Telas.fig"]),
     "Tema aplicado. Revise em Designer: Telas.fig tem alterações não salvas.");
+  // The code was written and the files could not be saved.
+  assert.equal(notice([], ["Biblioteca.ds.fig", "Telas.fig"], [".figmify/design-systems.json", "src/styles/theme.css"]),
+    "Tema aplicado. Revise em Designer: Biblioteca.ds.fig e Telas.fig têm alterações não salvas.");
   assert.equal(notice([], ["A.fig", "B.fig"]), "Tema aplicado. Revise em Designer: A.fig e B.fig têm alterações não salvas.");
   assert.equal(notice([], ["A.fig", "B.fig", "C.fig"]),
     "Tema aplicado. Revise em Designer: A.fig, B.fig e C.fig têm alterações não salvas.");

@@ -648,13 +648,22 @@ export function installTauri() {
         mode: "Style", token, before: null, after: String(resolved[token]), conversion: null, derived: false,
       };
     });
+    // Without a library the profile keeps every choice. The style goes to the code when it can.
+    const kept = { docId: "", docName: "", collectionId: "", modeId: "", variableId: null };
+    const profileChanges = !developer || library ? [] : edits.filter((token) => token !== "style" || !input.syncToCode)
+      .map((token) => ({
+        ...kept, frameId: null, frameName: null, mode: "Atual", token: token === "style" ? "Estilo" : token,
+        before: null, after: String(resolved[token]), conversion: null, derived: false,
+      }));
     const initial = themeMetrics({ style: input.style });
     for (const [key, value] of Object.entries(input.metricOverrides ?? {})) {
-      if (value === initial[key] || (developer && !library)) continue;
+      if (value === initial[key]) continue;
       const token = "--" + key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
-      changes.push({
-        docId: library?.id ?? input.docId, docName: library?.name, collectionId: "10:2", modeId: "10:21",
-        variableId: token, frameId: null, frameName: null, mode: input.style, token,
+      (developer && !library ? profileChanges : changes).push({
+        ...(developer && !library ? kept : {
+          docId: library?.id ?? input.docId, docName: library?.name, collectionId: "10:2", modeId: "10:21", variableId: token,
+        }),
+        frameId: null, frameName: null, mode: input.style, token,
         before: initial[key] + "px", after: value + "px", conversion: null, derived: false,
       });
     }
@@ -689,10 +698,7 @@ export function installTauri() {
       lightTokens, darkTokens, contrastPairs,
       styleTokens,
       changes, reviewId: "review-" + JSON.stringify([input, codeReview]), warnings: [],
-      profileChanges: developer && !library ? edits.filter((token) => token !== "style").map((token) => ({
-        docId: "", docName: "", collectionId: "", modeId: "", variableId: null, frameId: null, frameName: null,
-        mode: "Atual", token, before: null, after: String(resolved[token]), conversion: null, derived: false,
-      })) : [],
+      profileChanges,
       requiresReview: input.syncToCode || edits.includes("replace") || changes.some((c) => c.docId !== input.docId),
       affectedFrames: changes.filter((c) => c.frameId),
       contrastWarnings: contrastPairs.filter((pair) => pair.grade === "fail")

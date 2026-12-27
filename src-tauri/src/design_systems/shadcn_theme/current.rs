@@ -31,6 +31,9 @@ pub struct ThemeContext {
     pub source_revision: String,
     #[serde(skip)]
     pub(super) modes: HashMap<String, String>,
+    /// The style was applied without the code, which still has to receive it.
+    #[serde(skip)]
+    pub(super) style_pending: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -198,7 +201,8 @@ pub fn theme_dialog_context(
     let style_metrics = SHADCN_STYLES
         .into_iter()
         .map(|name| {
-            let values = style_values(doc, styles, context.modes.clone(), name);
+            let kept = profile_style(ws.active_ds(), doc, name, &context.style);
+            let values = style_values(doc, styles, context.modes.clone(), name, kept);
             (name.to_ascii_lowercase(), values.metrics)
         })
         .collect();
@@ -286,18 +290,77 @@ pub(super) struct StyleValues {
     pub shadow: Option<u8>,
 }
 
+/// Without a library the profile keeps the choices about the appearance, as it does with the
+/// colors, one per style. Without any document to keep them, a choice made in the `current` style
+/// also holds in the ones that the profile says nothing about.
+pub(super) fn profile_style<'a>(
+    ds: &'a DesignSystemProfile,
+    target: Option<&ParsedFigDocument>,
+    style: &'a str,
+    current: &'a str,
+) -> impl Fn(&str) -> Option<Value> + 'a {
+    let library = target.is_some_and(|doc| doc.role == DocumentRole::DesignSystem);
+    let alone = target.is_none();
+    let kept = move |name: &str| {
+        // Lyra has square corners, whatever was chosen.
+        if library || (name.starts_with("radius/") && style.eq_ignore_ascii_case("Lyra")) {
+            return None;
+        }
+        let find = |name: &str| {
+            let css = studio::css_name(name);
+            ds.reference_tokens.iter().find(|token| token.css_var == css)
+        };
+        let token = find(name)?;
+        if let Some(text) = token.mode_values.get(style) {
+            return studio::read_style_text(name, text);
+        }
+        // A value without styles is of the whole profile.
+        let general = !studio::has_styles(token);
+        let from = if general { "Vega" } else { current };
+        let read = |name: &str| {
+            let token = find(name)?;
+            let text = if general { Some(&token.value) } else { token.mode_values.get(from) };
+            studio::read_style_text(name, text?)
+        };
+        // What the style already gives is not a choice. That is the case of the radius that every
+        // profile comes with.
+        let kit = studio::style_texts(&ThemeMetrics::resolve(from, |_| None), None);
+        let given = |name: &str| {
+            let same = |value: &Value| kit.iter().any(|(kit, text)| {
+                *kit == name && studio::read_style_text(name, text).as_ref() == Some(value)
+            });
+            read(name).is_none_or(|value| same(&value))
+        };
+        let mut group = studio::STYLE_VALUES.iter().filter(|other| studio::chosen_together(name, other));
+        let chosen = group.any(|name| !given(name));
+        read(name).filter(|_| chosen && (general || alone))
+    };
+    move |name| {
+        kept(name).or_else(|| {
+            // A profile that only has a radius says nothing about the other two.
+            let mut metrics = ThemeMetrics::resolve(style, |_| None);
+            let radius = name.starts_with("radius/").then(|| kept("radius/control")).flatten()?;
+            metrics.set_radius(radius.as_f64()?);
+            let (_, _, px) = metrics.radii().into_iter().find(|(_, radius, _)| *radius == name)?;
+            Some(json!(px))
+        })
+    }
+}
+
+/// The values of a style in the document, then the `kept` ones and then the ones of the kit.
 pub(super) fn style_values(
     doc: Option<&ParsedFigDocument>,
     styles: Option<&VariableCollection>,
     mut modes: HashMap<String, String>,
     style: &str,
+    kept: impl Fn(&str) -> Option<Value>,
 ) -> StyleValues {
     let env = doc.map(|d| VariableEnv::from_documents(std::slice::from_ref(d)));
     let mode = styles.and_then(|c| c.modes.iter().find(|m| m.name.eq_ignore_ascii_case(style)));
     if let (Some(c), Some(m)) = (styles, mode) {
         modes.insert(c.id.clone(), m.mode_id.clone());
     }
-    let metric = |name: &str| {
+    let own = |name: &str| {
         let (collection, mode) = (styles?, mode?);
         let var = plan::variable(doc?, collection, name)?;
         // A partial Style collection must not inherit another style's default.
@@ -310,6 +373,7 @@ pub(super) fn style_values(
         }
         env.as_ref()?.resolve_value(&var.id, &modes, None)
     };
+    let metric = |name: &str| own(name).or_else(|| kept(name));
     let shadow = metric("shadow/sm")
         .as_ref()
         .and_then(Value::as_str)
@@ -409,9 +473,11 @@ pub(super) fn context_in(
         .and_then(|name| canonical_style(Some(name)).ok())
         .and_then(|name| styles?.modes.iter().find(|m| m.name.eq_ignore_ascii_case(&name)));
     let style_mode = coded_style.or_else(|| styles.and_then(|c| active_mode(c, &path)));
-    let style = style_mode.map(|m| m.name.clone()).unwrap_or_else(|| {
-        canonical_style(detected.and_then(|d| d.style.as_deref())).unwrap_or_else(|_| "Vega".into())
-    });
+    let code_style =
+        canonical_style(detected.and_then(|d| d.style.as_deref())).unwrap_or_else(|_| "Vega".into());
+    let pending_style = sync::pending_style(ws).filter(|name| style_mode.is_none() && *name != code_style);
+    let style_pending = pending_style.is_some();
+    let style = style_mode.map(|m| m.name.as_str()).or(pending_style).unwrap_or(&code_style).to_owned();
     let ds = ws.active_ds();
     let profile = |key: &str| ds.reference_tokens.iter().find(|t| t.css_var == key);
     // Limit ID lookup to this document, but keep the independent modes on every alias hop.
@@ -448,7 +514,8 @@ pub(super) fn context_in(
             })
             .collect()
     };
-    let initial = style_values(target, styles, modes.clone(), &style);
+    let kept = profile_style(ds, target, &style, &style);
+    let initial = style_values(target, styles, modes.clone(), &style, kept);
     let mut frames = Vec::new();
     for doc in ws
         .documents
@@ -495,6 +562,7 @@ pub(super) fn context_in(
         font: Some(initial.metrics.font_sans),
         shadow: initial.shadow,
         modes: modes.clone(),
+        style_pending,
         light_tokens: colors("Light"),
         dark_tokens: colors("Dark"),
         detected_shadcn: detected.cloned(),

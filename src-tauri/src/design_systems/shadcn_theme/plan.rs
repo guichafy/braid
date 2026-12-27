@@ -86,7 +86,7 @@ pub(super) fn variable<'a>(
     doc.variables.get(index)
 }
 
-fn formatted(value: &Value) -> Option<String> {
+pub(super) fn formatted(value: &Value) -> Option<String> {
     value
         .as_f64()
         .map(|v| format!("{v}px"))
@@ -439,7 +439,7 @@ impl ThemePlan {
                     &after.variables,
                 ))?)?);
                 variable_changes(&mut self.resolved, before, after);
-                review_style_aliases(&mut self.resolved, after);
+                review_style_aliases(&mut self.resolved, after, self.design_systems.active());
             }
             let preview = &mut self.resolved.preview;
             if !preview.changes.iter().any(|c| c.doc_id == after.id)
@@ -492,7 +492,11 @@ fn review_layers(
 
 // An alias can change its effective value without changing any bytes of its variable.
 // Re-read the proposed mode after all transactions, before validating or signing it.
-fn review_style_aliases(resolved: &mut ResolvedTheme, after: &ParsedFigDocument) {
+fn review_style_aliases(
+    resolved: &mut ResolvedTheme,
+    after: &ParsedFigDocument,
+    ds: &DesignSystemProfile,
+) {
     let context = resolved.context.as_ref();
     if context
         .and_then(|c| c.target_doc_id.as_ref())
@@ -511,8 +515,11 @@ fn review_style_aliases(resolved: &mut ResolvedTheme, after: &ParsedFigDocument)
         return;
     };
     let modes = context.map(|ctx| ctx.modes.clone()).unwrap_or_default();
+    let kept = |name: &str| {
+        current::profile_style(ds, Some(after), &preview.style, &context?.style)(name)
+    };
     let mut final_metrics =
-        current::style_values(Some(after), Some(styles), modes, &preview.style).metrics;
+        current::style_values(Some(after), Some(styles), modes, &preview.style, kept).metrics;
     if preview.style.eq_ignore_ascii_case("Lyra") {
         final_metrics.set_radius(0.);
     }
@@ -528,12 +535,9 @@ fn review_style_aliases(resolved: &mut ResolvedTheme, after: &ParsedFigDocument)
         let Some(var) = variable(after, styles, name) else {
             continue;
         };
-        let token = if name == "radius/control" {
+        if name == "radius/control" {
             preview.radius = Some(format!("{}rem", next / 16.));
-            "--radius".into()
-        } else {
-            format!("--{}", name.replace('/', "-"))
-        };
+        }
         preview.changes.push(ThemeChange {
             doc_id: after.id.clone(),
             doc_name: after.name.clone(),
@@ -541,7 +545,7 @@ fn review_style_aliases(resolved: &mut ResolvedTheme, after: &ParsedFigDocument)
             mode_id: selected.mode_id.clone(),
             variable_id: Some(var.id.clone()),
             mode: selected.name.clone(),
-            token,
+            token: studio::css_name(name),
             before: Some(format!("{previous}px")),
             after: format!("{next}px"),
             derived: true,
@@ -654,18 +658,28 @@ fn variable_changes(
     }
 }
 
-pub(super) fn new_color_reference(key: &str) -> DesignToken {
+pub(super) fn new_reference(key: &str) -> DesignToken {
     let slug = key.trim_start_matches("--");
+    let (name, collection, kind) = match studio::style_value(key) {
+        Some(name) if name.starts_with("font/") || name.starts_with("shadow/") => {
+            (name.into(), "Style", "string")
+        }
+        Some(name) => (name.into(), "Style", "dimension"),
+        None => (format!("color/{slug}"), "Theme", "color"),
+    };
     DesignToken::profile_token(
         format!("shadcn-tok-{slug}"),
-        format!("color/{slug}"),
+        name,
         key,
-        "Theme",
-        "color",
+        collection,
+        kind,
         String::new(),
         "Tema shadcn",
     )
 }
+
+/// The entry of the review for a style that only this session knows. It is not a token.
+pub(super) const STYLE_CHOICE: &str = "Estilo";
 
 fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
     let profile = plan.design_systems.active_mut();
@@ -678,9 +692,9 @@ fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
         .unwrap_or("dark");
     let mut record = |key: &str, mode: &str, before: Option<String>, value: &str| {
         if before.as_deref() != Some(value) {
-            let source_mode = match (key, mode) {
-                ("--radius", _) => preview.style.as_str(),
-                (_, "Atual") => active,
+            let source_mode = match mode {
+                _ if studio::style_value(key).is_some() => preview.style.as_str(),
+                "Atual" => active,
                 _ => mode,
             };
             let source = preview.changes.iter().find(|entry| {
@@ -718,7 +732,7 @@ fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
             .position(|t| t.css_var == *key);
         let index = existing.unwrap_or_else(|| {
             let index = profile.reference_tokens.len();
-            profile.reference_tokens.push(new_color_reference(key));
+            profile.reference_tokens.push(new_reference(key));
             index
         });
         let token = &mut profile.reference_tokens[index];
@@ -744,7 +758,53 @@ fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
             token.value.clone_from(value);
         }
     }
-    if plan.resolved.change_radius
+    // With a library, `Style` keeps these values. Without one, `profile_style` reads them back.
+    if plan.resolved.target != Some(DocumentRole::DesignSystem) {
+        let style = &preview.style;
+        let alone = plan.resolved.target.is_none();
+        let original = &plan.resolved.original;
+        let original = studio::style_texts(&original.metrics, original.shadow);
+        let values = studio::style_texts(&preview.metrics, preview.shadow);
+        let chosen: Vec<_> = values
+            .iter()
+            .filter(|value| match (ctx, value.0) {
+                (Some(_), _) => !original.contains(value),
+                // Without a context the original values are not the ones of the project.
+                (None, name) if name.starts_with("radius/") => plan.resolved.change_radius,
+                (None, name) => {
+                    plan.resolved.style_updates.contains_key(&studio::css_name(name))
+                        || plan.resolved.density_updates.contains_key(name)
+                }
+            })
+            .map(|(name, _)| *name)
+            .collect();
+        for (name, value) in values {
+            let key = studio::css_name(name);
+            let index = profile.reference_tokens.iter().position(|t| t.css_var == key);
+            // The next style starts from the choices of this one, so they need to be there.
+            let carried = alone
+                && ctx.is_some()
+                && plan.resolved.change_style
+                && index.is_some_and(|i| studio::has_styles(&profile.reference_tokens[i]));
+            if !carried && !chosen.iter().any(|other| studio::chosen_together(name, other)) {
+                continue;
+            }
+            let previous = index.map(|i| profile.reference_tokens[i].value.clone());
+            let index = index.unwrap_or_else(|| {
+                profile.reference_tokens.push(new_reference(&key));
+                profile.reference_tokens.len() - 1
+            });
+            let token = &mut profile.reference_tokens[index];
+            record(&key, "Atual", previous, &value);
+            let previous = token.mode_values.insert(style.clone(), value.clone());
+            record(&key, style, previous, &value);
+            token.value = value;
+        }
+        // Nothing else keeps a style that the code did not receive.
+        if let Some(ctx) = ctx.filter(|ctx| alone && !input.sync_to_code && ctx.style != *style) {
+            record(STYLE_CHOICE, "Atual", Some(ctx.style.clone()), style);
+        }
+    } else if plan.resolved.change_radius
         && (ctx.is_none() || preview.changes.iter().any(|v| v.token == "--radius"))
     {
         if let Some(token) = profile

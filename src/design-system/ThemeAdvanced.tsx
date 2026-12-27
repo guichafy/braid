@@ -44,6 +44,10 @@ const measures = [
   ["spacingControlX", "Horizontal"], ["spacingControlY", "Vertical"], ["spacingCard", "Cartão"], ["spacingGap", "Entre itens"],
 ] as const;
 
+/** The option that keeps what the project has. Without a library a developer's theme is in the profile. */
+const currentValue = ({ source }: ShadcnThemeDraft) =>
+  source.scope === "library" && !source.targetDocId ? "Atual do perfil" : "Atual da biblioteca";
+
 function Appearance({ editor, metrics, error }: {
   editor: Editor; metrics: ShadcnThemePreview["metrics"]; error?: string;
 }) {
@@ -85,7 +89,7 @@ function Appearance({ editor, metrics, error }: {
           dispatch({ type: "editField", patch: radius === "current" || radius === "style"
             ? { radiusSource: radius } : { radiusSource: "custom", radius } });
         }}>
-        <option value="current">{draft.saved?.style.toLowerCase() === draft.style ? "Da cópia" : "Atual da biblioteca"}</option>
+        <option value="current">{draft.saved?.style.toLowerCase() === draft.style ? "Da cópia" : currentValue(draft)}</option>
         <option value="style">Do estilo</option>
         {draft.radiusSource === "custom" && !SHADCN_RADIUS_OPTIONS.some((r) => r.value === draft.radius) &&
           <option value={draft.radius}>{draft.radius}</option>}
@@ -193,14 +197,14 @@ export function ThemeAdvanced({ editor, session, preview, lastPreview, colorRead
         <div className="flex items-center gap-1">
           <label>Fonte <select aria-label="Fonte" className={field} value={draft.font ?? ""}
             onChange={(e) => change({ font: e.target.value || undefined })}>
-            <option value="">Atual da biblioteca</option><option value="style">Do estilo</option>
+            <option value="">{currentValue(draft)}</option><option value="style">Do estilo</option>
             {["Inter", "JetBrains Mono", "Arial", "Georgia", "system-ui"].map((font) => <option key={font}>{font}</option>)}
           </select></label>{reset("font", "fonte")}
         </div>
         <div className="flex items-center gap-1">
           <label>Sombras <select aria-label="Sombras" className={field} value={draft.shadow ?? ""}
             onChange={(e) => change({ shadow: e.target.value ? Number(e.target.value) : undefined })}>
-            <option value="">Atual da biblioteca</option><option value="0">Sem sombra</option>
+            <option value="">{currentValue(draft)}</option><option value="0">Sem sombra</option>
             <option value="1">Suaves</option><option value="3">Médias</option><option value="6">Fortes</option>
           </select></label>{reset("shadow", "sombras")}
         </div>

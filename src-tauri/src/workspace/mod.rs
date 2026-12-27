@@ -43,6 +43,7 @@ use crate::storybook::{
     scan_repository_catalog, ComponentCatalog, ComponentLibraries, ScannedComponent,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -216,10 +217,11 @@ pub(crate) fn save_document(
     Ok(SavedDocument { result, warning })
 }
 
-/// Whether `path` still has a document without pending changes, as this session read or wrote it.
-/// Nothing remembers what was written, so compare with what the document would write now. Its
-/// thumbnail and the date in `meta.json` change at every save and say nothing about the content.
-pub(crate) fn matches_disk(ws: &WorkspaceState, index: usize, path: &Path) -> bool {
+/// The hash of `path` while it still has a document without pending changes, as this session read
+/// or wrote it. Nothing remembers what was written, so compare with what the document would write
+/// now. Its thumbnail and the date in `meta.json` change at every save and say nothing about the
+/// content.
+pub(crate) fn matching_file(ws: &WorkspaceState, index: usize, path: &Path) -> Option<[u8; 32]> {
     let doc = &ws.documents[index];
     let read = |bytes: &[u8]| {
         parse_fig_bytes_with_archive(bytes, None, String::new(), doc.role.clone())
@@ -237,19 +239,20 @@ pub(crate) fn matches_disk(ws: &WorkspaceState, index: usize, path: &Path) -> bo
         };
         a.raw_message == b.raw_message && files(a) == files(b)
     };
-    let Some(disk) = std::fs::read(path).ok().and_then(|bytes| read(&bytes)) else {
-        return false;
-    };
+    let bytes = std::fs::read(path).ok()?;
+    let disk = read(&bytes)?;
+    let hash = Sha256::digest(&bytes).into();
     let archive = ws.raw_archives.get(&doc.id);
     let (mutated, deleted) = changed_ids(ws, doc);
     // A file that was only opened. Writing it again also renumbers the order of its layers.
     if mutated.is_empty() && deleted.is_empty() && archive.is_some_and(|raw| same(raw, &disk)) {
-        return true;
+        return Some(hash);
     }
     serialize_document_to_fig_bytes(doc, archive, &mutated, &deleted)
         .ok()
         .and_then(|bytes| read(&bytes))
-        .is_some_and(|written| same(&written, &disk))
+        .filter(|written| same(written, &disk))
+        .map(|_| hash)
 }
 
 impl WorkspaceState {
