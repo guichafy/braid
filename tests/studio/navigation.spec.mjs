@@ -269,7 +269,10 @@ test("the top bar fits in one line in the longest state", async ({ page }) => {
         const name = bar(page).getByText(folder, { exact: true });
         await expect(name).toHaveCSS("text-overflow", "ellipsis");
         await expect(name).toHaveCSS("white-space", "nowrap");
-        expect((await name.boundingBox()).width).toBeLessThan(150);
+        const { width: shown } = await name.boundingBox();
+        expect(shown).toBeLessThan(150);
+        // Enough for some letters before the ellipsis.
+        expect(shown, `folder at ${width}px`).toBeGreaterThanOrEqual(40);
       }
       expect((await button(bar(page), "shadcn/ui").boundingBox()).width).toBeGreaterThan(70);
     }

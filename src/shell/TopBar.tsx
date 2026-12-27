@@ -222,7 +222,7 @@ export function TopBar({
               onClick={() => onSelectTab(id)}
               className="group relative flex items-center gap-1.5 px-2 text-xs font-medium whitespace-nowrap text-muted hover:text-ink aria-[current=page]:text-accent min-[1400px]:px-2.5 xl:text-[13px]"
             >
-              <Icon className="hidden size-4 min-[1350px]:block" strokeWidth={1.8} aria-hidden="true" />
+              <Icon className="hidden size-4 min-[1400px]:block" strokeWidth={1.8} aria-hidden="true" />
               {label}
               {pending ? <span className="text-warning">· Permissão</span> :
                 agent && (agent.busy || agent.session.connected) && (
@@ -276,8 +276,10 @@ export function TopBar({
         >
           <FolderGit2 size={15} className="shrink-0" aria-hidden="true" />
           {/* The cut is on an inner element: not-sr-only would undo it on the same one. The column lets
-              the name give way, like the one of the profile, when the bar is full. */}
-          <span className="sr-only grid grid-cols-[minmax(0,max-content)] min-[1350px]:not-sr-only">
+              the name give way, like the one of the profile, when the bar is full, down to some letters.
+              The limit is lower for a short name, where it would leave a gap. */}
+          <span className="sr-only grid min-[1350px]:not-sr-only"
+            style={{ gridTemplateColumns: `minmax(min(${repoLabel.length / 2}ch, 2.5rem), max-content)` }}>
             <span className="block max-w-16 truncate min-[1400px]:max-w-28">{repoLabel}</span>
           </span>
         </button>
