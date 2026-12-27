@@ -35,6 +35,7 @@ import { InspectorPanel } from "./editor/InspectorPanel";
 import { FileImagesNotice, PastedImagesNotice } from "./editor/MissingImagesNotice";
 import { LayerTree, type CanvasSidebarTab } from "./editor/LayerTree";
 import { clipboardError, clipboardSource, figmaSelection, hasMissingImages, missingImageCount, unlinkedImageCount } from "./lib/figmaClipboard";
+import { findNodeWithParent, resolveSelection } from "./lib/layerTree";
 import { noticeDuration } from "./lib/notice";
 import { hideImageNotice, isImageNoticeHidden, pathName, unsavedDocuments } from "./lib/projects";
 import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/prototype";
@@ -84,28 +85,10 @@ import type {
   WorkspaceSnapshot,
 } from "./types";
 
-function findNodeInTree(node: FigNode, id: string): FigNode | null {
-  if (node.id === id) return node;
-  for (const child of node.children) {
-    const found = findNodeInTree(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-function findParentInTree(node: FigNode, childId: string): FigNode | null {
-  for (const child of node.children) {
-    if (child.id === childId) return node;
-    const found = findParentInTree(child, childId);
-    if (found) return found;
-  }
-  return null;
-}
-
 function findRootFrameForNode(doc: ParsedFigDocument, nodeId: string): FigNode | null {
   for (const page of doc.pages) {
     for (const frame of page.children) {
-      if (findNodeInTree(frame, nodeId)) {
+      if (findNodeWithParent(frame, nodeId)) {
         return frame;
       }
     }
@@ -650,10 +633,10 @@ export default function App() {
     }
   }, [workspace, hasDesigned, rootFrame]);
 
-  const selectedNode = useMemo(() => {
-    if (!rootFrame || !selectedNodeId) return rootFrame;
-    return findNodeInTree(rootFrame, selectedNodeId) ?? rootFrame;
-  }, [rootFrame, selectedNodeId]);
+  const { node: selectedNode, parent: selectedParent } = useMemo(
+    () => resolveSelection(rootFrame, selectedNodeId),
+    [rootFrame, selectedNodeId],
+  );
 
   const activeDesignSystem = useMemo(
     () =>
@@ -1194,7 +1177,7 @@ export default function App() {
         const exp = await pending;
         const ids = new Set(nodeIds);
         const roots = typeof selection === "string"
-          ? doc.pages.map(page => findNodeInTree(page, selection)).filter((n): n is FigNode => !!n)
+          ? doc.pages.map(page => findNodeWithParent(page, selection)?.node).filter((n): n is FigNode => !!n)
           : doc.pages.flatMap(page => page.children.filter(child => ids.has(child.id)));
         if (hasMissingImages({ pages: roots, images: doc.images })) {
           notify("Faltam imagens na seleção copiada. Use o .fig de origem e copie novamente.");
@@ -1726,11 +1709,7 @@ export default function App() {
               documents={workspace?.documents ?? []}
               selectedNode={selectedNode}
               isRootFrame={!!selectedNode && selectedNode.id === rootFrame?.id}
-              parentHasAutoLayout={
-                !!selectedNode &&
-                !!rootFrame &&
-                !!findParentInTree(rootFrame, selectedNode.id)?.autoLayout
-              }
+              parentHasAutoLayout={!!selectedParent?.autoLayout}
               tokens={tokensBundle?.tokens ?? activeDesignSystem?.referenceTokens ?? []}
               componentSets={workspace.componentSets ?? []}
               availableModes={workspace.availableModes ?? []}

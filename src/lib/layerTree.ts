@@ -20,6 +20,24 @@ export function nodeMatchesQuery(node: FigNode, query: string): boolean {
   return node.children.some((child) => nodeMatchesQuery(child, query));
 }
 
+export function findNodeWithParent(
+  node: FigNode,
+  id: string,
+  parent: FigNode | null = null,
+): { node: FigNode; parent: FigNode | null } | null {
+  if (node.id === id) return { node, parent };
+  for (const child of node.children) {
+    const found = findNodeWithParent(child, id, node);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function resolveSelection(frame: FigNode | null, id: string | null) {
+  const found = frame && id ? findNodeWithParent(frame, id) : null;
+  return found ?? { node: frame, parent: null };
+}
+
 function pathTo(nodes: readonly FigNode[], nodeId: string): string[] | null {
   for (const node of nodes) {
     if (node.id === nodeId) return [];
