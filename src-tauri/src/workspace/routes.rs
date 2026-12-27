@@ -1,5 +1,6 @@
 //! The pages of the app, as `src/routes.ts` lists them. The file is only parsed, never run, and
 //! agents rewrite it: anything that is not a plain list reads as no list at all.
+use super::editor_link::project_file;
 use crate::acp::files::scoped_entry;
 use crate::error::{AppError, AppResult};
 use crate::ManagedAppState;
@@ -19,7 +20,8 @@ pub(crate) struct AppRoute {
     pub file: Option<String>,
 }
 
-/// `None` when the file is not a plain list this can read.
+/// `None` when the file is not a plain list this can read. `file` has the path as the import gives it,
+/// which `page_file` looks for in the project.
 pub(crate) fn read_routes(source: &str) -> Option<Vec<AppRoute>> {
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()).ok()?;
@@ -100,16 +102,15 @@ fn named(node: Node) -> Vec<Node> {
     children.collect()
 }
 
-/// The local names that an import takes from a file in `src/pages/`, each with that file. An import
-/// with a namespace gives none.
+/// The local names that an import takes from a page in `src/pages/`, each with the path of the page. An
+/// import with a namespace gives none.
 fn page_imports<'a>(statement: Node, source: &'a str) -> Option<Vec<(&'a str, String)>> {
     let from = literal(statement.child_by_field_name("source")?, source)?;
     let page = from.strip_prefix("@/pages/").or_else(|| from.strip_prefix("./pages/"))?;
     if page.contains('\\') || page.split('/').any(|part| matches!(part, "" | "." | "..")) {
         return None;
     }
-    let extension = if page.ends_with(".tsx") { "" } else { ".tsx" };
-    let file = format!("src/pages/{page}{extension}");
+    let file = format!("src/pages/{page}");
     let clause = named(statement).into_iter().find(|child| child.kind() == "import_clause")?;
     let mut locals = Vec::new();
     for child in named(clause) {
@@ -160,6 +161,12 @@ fn unescape(sequence: &str) -> Option<char> {
     })
 }
 
+/// The file of an imported page, when the project has one that can open. In the order of Vite.
+fn page_file(repo: &Path, page: &str) -> Option<String> {
+    let files = [page.to_owned(), format!("{page}.tsx"), format!("{page}/index.tsx")];
+    files.into_iter().find(|file| project_file(repo, file).is_ok())
+}
+
 fn read_from(repo: &Path) -> Option<Vec<AppRoute>> {
     let path = scoped_entry(repo, FILE).ok()?;
     if !path.is_file() {
@@ -170,7 +177,11 @@ fn read_from(repo: &Path) -> Option<Vec<AppRoute>> {
     if source.len() as u64 > MAX_BYTES {
         return None;
     }
-    read_routes(&source)
+    let mut routes = read_routes(&source)?;
+    for route in &mut routes {
+        route.file = route.file.take().and_then(|page| page_file(repo, &page));
+    }
+    Some(routes)
 }
 
 #[tauri::command]
@@ -193,13 +204,27 @@ mod tests {
         AppRoute { path: path.into(), name: name.into(), file: file.map(str::to_owned) }
     }
 
+    /// The list of a project that has these files.
+    fn read_with(files: &[&str], source: &str) -> Option<Vec<AppRoute>> {
+        let temp = tempfile::tempdir().unwrap();
+        // As when the person chooses the folder.
+        let repo = temp.path().canonicalize().unwrap();
+        for file in files.iter().chain(&[FILE]) {
+            let path = repo.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, if *file == FILE { source } else { "" }).unwrap();
+        }
+        read_from(&repo)
+    }
+
     #[test]
     fn reads_what_the_template_writes() {
         let ds = DesignSystemStore::default().active().clone();
         let files = render_with("Loja", &ds, &pages_for(["Sign In", "A \"b\" \\ é"])).unwrap();
-        let file = files.iter().find(|file| file.path == "src/routes.ts").unwrap();
+        let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+        let list = files.iter().find(|file| file.path == FILE).unwrap();
         assert_eq!(
-            read_routes(std::str::from_utf8(&file.bytes).unwrap()),
+            read_with(&paths, std::str::from_utf8(&list.bytes).unwrap()),
             Some(vec![
                 route("/sign-in", "Sign In", Some("src/pages/SignIn.tsx")),
                 route("/a-b-e", "A \"b\" \\ é", Some("src/pages/ABE.tsx")),
@@ -216,7 +241,7 @@ mod tests {
     fn reads_a_list_an_agent_rewrote() {
         let source = "import Agenda from '@/pages/agenda/Agenda';\nimport { Home } from \"@/components/Home\";\n\nexport const routes = [\n  // the calendar\n  { 'path': '/agenda', name: 'Agenda d\\'hoje \\u00e9', Page: Agenda },\n  { path: \"/inicio\", name: \"Início\", Page: Home },\n] satisfies Route[];\n";
         assert_eq!(
-            read_routes(source),
+            read_with(&["src/pages/agenda/Agenda.tsx", "src/components/Home.tsx"], source),
             Some(vec![
                 route("/agenda", "Agenda d'hoje é", Some("src/pages/agenda/Agenda.tsx")),
                 route("/inicio", "Início", None),
@@ -226,6 +251,12 @@ mod tests {
 
     #[test]
     fn finds_the_file_of_every_way_to_import_a_page() {
+        // The files outside `src/pages/` are what the refused paths lead to.
+        let files = [
+            "src/pages/Carrinho.tsx", "src/pages/Compra.tsx", "src/pages/loja/Carrinho.tsx",
+            "src/pages/loja/index.tsx", "src/pages/ajuda.tsx", "src/pages/ajuda/index.tsx", "src/pages/Antiga.jsx",
+            "src/components/Carrinho.tsx", "src/Carrinho.tsx", "Carrinho.tsx", "pages/Carrinho.tsx",
+        ];
         for (import, file) in [
             ("import Carrinho from \"@/pages/Carrinho\";", Some("src/pages/Carrinho.tsx")),
             ("import { Carrinho } from \"@/pages/Carrinho\";", Some("src/pages/Carrinho.tsx")),
@@ -235,6 +266,13 @@ mod tests {
             ("import Carrinho, { Outra } from \"@/pages/Compra\";", Some("src/pages/Compra.tsx")),
             ("import Carrinho from \"./pages/Carrinho\";", Some("src/pages/Carrinho.tsx")),
             ("import { Carrinho } from './pages/loja/Carrinho.tsx';", Some("src/pages/loja/Carrinho.tsx")),
+            ("import { Carrinho } from \"@/pages/loja\";", Some("src/pages/loja/index.tsx")),
+            // As in Vite, the file comes before the folder.
+            ("import Carrinho from \"@/pages/ajuda\";", Some("src/pages/ajuda.tsx")),
+            ("import Carrinho from \"./pages/Antiga.jsx\";", Some("src/pages/Antiga.jsx")),
+            ("import Carrinho from \"./pages/Carrinho.jsx\";", None),
+            ("import Carrinho from \"./pages/Carrinho.js\";", None),
+            ("import Carrinho from \"@/pages/Futura\";", None),
             // The name of the page in its own file is not the one in this list.
             ("import { Carrinho as Outra } from \"@/pages/Carrinho\";", None),
             ("import * as Carrinho from \"@/pages/Carrinho\";", None),
@@ -251,7 +289,7 @@ mod tests {
             ("const Carrinho = lazy(() => import(\"@/pages/Carrinho\"));", None),
         ] {
             let source = format!("{import}\nexport const routes = [{{ path: \"/\", name: \"Carrinho\", Page: Carrinho }}];");
-            assert_eq!(read_routes(&source), Some(vec![route("/", "Carrinho", file)]), "{import}");
+            assert_eq!(read_with(&files, &source), Some(vec![route("/", "Carrinho", file)]), "{import}");
         }
     }
 
@@ -260,7 +298,7 @@ mod tests {
         let source = "import Loja, { Carrinho, Resumo as Page } from \"./pages/Loja\";\nexport const routes = [\n  { path: \"/loja\", name: \"Loja\", Page: Loja },\n  { path: \"/carrinho\", name: \"Carrinho\", Page: Carrinho },\n  { path: \"/resumo\", name: \"Resumo\", Page },\n];";
         let file = Some("src/pages/Loja.tsx");
         assert_eq!(
-            read_routes(source),
+            read_with(&["src/pages/Loja.tsx"], source),
             Some(vec![route("/loja", "Loja", file), route("/carrinho", "Carrinho", file), route("/resumo", "Resumo", file)])
         );
     }
