@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, openDeveloperStopped, viewButton } from "./app.mjs";
+import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, openDeveloperStopped, viewSelect } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -25,7 +25,7 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(installTauri);
   await page.goto(origin);
   await button(page, "Abrir projeto").click();
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
 });
 
 test.afterEach(async ({ page }) => {
@@ -34,12 +34,16 @@ test.afterEach(async ({ page }) => {
 });
 
 test("opens an empty project on Canvas with the design chat and two project areas", async ({ page }) => {
-  await expect(areas(page).getByRole("button")).toHaveText(["Designer", "Desenvolvedor"]);
+  await expect(viewSelect(page).getByRole("option")).toHaveText(["Designer", "Desenvolvedor"]);
   await expect(button(page, "Criar tela em branco")).toBeInViewport();
   await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("region", { name: "Chat de Designer" })).toBeVisible();
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await review(page, "canvas");
+  await viewSelect(page).focus();
+  await page.keyboard.type("desen");
+  await expect(viewSelect(page)).toHaveValue("code");
+  await expect(pages(page)).toBeVisible();
   await openDeveloper(page, "components");
   await expect(page.getByRole("heading", { name: "Catálogo", exact: true })).toBeVisible();
   await openDesigner(page, "tokens");
@@ -157,20 +161,20 @@ test("a pending permission and a running agent show on the view switch from both
   await prompt(page).press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
   for (const view of ["developer", "designer"]) {
-    await viewButton(page, view).click();
-    await expect(viewButton(page, "developer")).toContainText("· Permissão");
-    await expect(viewButton(page, "designer")).not.toContainText("· Permissão");
+    await (view === "developer" ? openDeveloper(page) : openDesigner(page));
+    await expect(viewSelect(page).locator('option[value="code"]')).toContainText("· Permissão");
+    await expect(viewSelect(page).locator('option[value="canvas"]')).not.toContainText("· Permissão");
   }
   await openDeveloper(page);
   await button(page, "Permitir uma vez").click();
-  await expect(viewButton(page, "developer")).not.toContainText("· Permissão");
+  await expect(viewSelect(page).locator('option[value="code"]')).not.toContainText("· Permissão");
   for (const view of ["developer", "designer"]) {
-    await viewButton(page, view).click();
-    await expect(viewButton(page, "developer").getByTitle("Em execução")).toBeVisible();
-    await expect(viewButton(page, "designer").getByTitle("Em execução")).toHaveCount(0);
+    await (view === "developer" ? openDeveloper(page) : openDesigner(page));
+    await expect(viewSelect(page)).toHaveAttribute("title", "Desenvolvedor · Em execução");
+    await expect(areas(page).getByTitle("Designer · Em execução")).toHaveCount(0);
   }
   await page.evaluate(() => window.finishTurn());
-  await expect(viewButton(page, "developer").getByTitle("Em execução")).toHaveCount(0);
+  await expect(viewSelect(page)).not.toHaveAttribute("title", "Desenvolvedor · Em execução");
 });
 
 test("the theme stays in the bar of the app and waits for the agent", async ({ page }) => {
@@ -186,7 +190,7 @@ test("the theme stays in the bar of the app and waits for the agent", async ({ p
   const before = await width();
   await prompt(page).fill("Ajuste o app");
   await prompt(page).press("Enter");
-  await expect(viewButton(page, "developer").getByTitle("Em execução")).toBeVisible();
+  await expect(viewSelect(page)).toHaveAttribute("title", "Desenvolvedor · Em execução");
   await expect(theme).toBeDisabled();
   await expect(theme).toHaveAttribute("title", "Aguarde o agente para mudar o tema");
   expect(await width()).toBe(before);
@@ -230,10 +234,10 @@ test("the top bar fits in one line in the longest state", async ({ page }) => {
   for (const width of widths) {
     await page.setViewportSize({ width, height: 700 });
     for (const view of ["developer", "designer"]) {
-      await viewButton(page, view).click();
+      await (view === "developer" ? openDeveloper(page) : openDesigner(page));
       await twoFrames(page);
       const layout = await bar(page).evaluate((header) => {
-        const controls = [...header.querySelectorAll("button")].map((node) => ({ node, box: node.getBoundingClientRect() }))
+        const controls = [...header.querySelectorAll("button, select")].map((node) => ({ node, box: node.getBoundingClientRect() }))
           .filter(({ box }) => box.width > 0);
         const problems = [];
         if (header.scrollWidth > header.clientWidth) problems.push(`overflow ${header.scrollWidth}`);
@@ -280,8 +284,6 @@ test("the top bar fits in one line in the longest state", async ({ page }) => {
 });
 
 test("keeps drafts, ACP sessions and streamed responses separate", async ({ page }) => {
-  const canvas = viewButton(page, "designer");
-  const code = viewButton(page, "developer");
   const input = prompt(page);
   const log = page.getByRole("log");
   const model = page.getByRole("button", { name: /modelo-/ });
@@ -291,23 +293,23 @@ test("keeps drafts, ACP sessions and streamed responses separate", async ({ page
   await page.getByRole("tab", { name: "Chat" }).click();
   await expect(input).toHaveValue("Crie um login");
 
-  await code.click();
+  await openDeveloper(page);
   await expect(input).toHaveValue("");
   await input.fill("Revise os imports");
-  await canvas.click();
+  await openDesigner(page);
   await expect(input).toHaveValue("Crie um login");
   await input.press("Enter");
   await expect(log).toContainText("Resposta de design");
   await expect(model).toContainText("modelo-design");
 
-  await code.click();
+  await openDeveloper(page);
   await expect(input).toHaveValue("Revise os imports");
   await expect(model).toHaveCount(0);
   await expect(log).not.toContainText("Resposta de design");
   await button(page, "Enviar pedido").click();
   await expect(log).toContainText("Resposta de code");
   await expect(model).toContainText("modelo-code");
-  await canvas.click();
+  await openDesigner(page);
   await expect(log).toContainText("Resposta de design");
   await expect(log).not.toContainText("Resposta de code");
   await expect(model).toContainText("modelo-design");
@@ -371,7 +373,7 @@ test("Code measures an attached selection at 1x and keeps the comparison out of 
   await page.evaluate(() => { window.nestedStrokes = true; });
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
@@ -414,7 +416,7 @@ test("Code measures an attached selection at 1x and keeps the comparison out of 
 test("Code chat shows the saved Chrome capture inline and opens it in a lightbox modal", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
@@ -453,7 +455,7 @@ test("Code chat shows the saved Chrome capture inline and opens it in a lightbox
 test("manual comparison stays in App with comparison mode controls and never stretches a mismatch into a score", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("Tamanho da página").selectOption("mobile");
@@ -506,7 +508,7 @@ test("manual and agent comparisons share the Figma reference across themes until
   await button(page, "Criar tela em branco").click();
   const initial = await setImage("red");
   await button(page, "Implementar").click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "App local" });
   await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
@@ -540,7 +542,7 @@ test("manual and agent comparisons share the Figma reference across themes until
 test("a suspended comparison keeps the live page updating and lets the user retry", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await button(page, "Implementar").click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await openDeveloper(page, "app");
   const browser = page.getByRole("region", { name: "App local" });
   const compare = button(browser, "Comparar com Figma");
@@ -691,7 +693,7 @@ test("browses repository files and opens Vínculos in Designer", async ({ page }
   await review(page, "files");
 
   await openDesigner(page, "links");
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(page.getByRole("searchbox", { name: /Buscar componentes/ })).toBeVisible();
   await review(page, "connect");
   await openDeveloper(page, "files");
@@ -820,7 +822,7 @@ test("routes a pending permission to its original chat and blocks simultaneous p
   await openDeveloper(page);
   await prompt(page).fill("Verifique o projeto");
   await expect(button(page, "Enviar pedido")).toBeDisabled();
-  await expect(viewButton(page, "designer")).toContainText("Permissão");
+  await expect(viewSelect(page).locator('option[value="canvas"]')).toContainText("Permissão");
   await openDesigner(page);
   await button(page, "Permitir uma vez").click();
   await expect(page.getByRole("log")).toContainText("Resposta de design");
@@ -1170,7 +1172,7 @@ test("blocks manual Figma comparison on an isolated browser while Canvas agent i
   await expect(button(browser, "Compartilhar com o agente")).toBeDisabled();
   await expect(button(browser, "Fechar preview local")).toBeEnabled();
 
-  await expect(viewButton(page, "designer")).toContainText("Permissão");
+  await expect(viewSelect(page).locator('option[value="canvas"]')).toContainText("Permissão");
   await openDesigner(page);
   await button(page, "Permitir uma vez").click();
   await expect(page.getByRole("log")).toContainText("Resposta de design");
@@ -1351,7 +1353,7 @@ async function openFolder(page, path) {
 }
 
 const shop = "/projects/Loja";
-const current = (page, view) => expect(viewButton(page, view)).toHaveAttribute("aria-current", "page");
+const current = (page, view) => expect(viewSelect(page)).toHaveValue(view === "designer" ? "canvas" : "code");
 
 // A folder that only has the library of the Design System, and an app to run.
 async function openApp(page, path) {

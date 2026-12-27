@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { withReactPreview } from "./live-react.mjs";
-import { test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, openDeveloper, viewSelect } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -411,7 +411,7 @@ test("Vínculos sits beside Tokens and shows nothing of the Code tools", async (
     .toHaveText(["Canvas", "Protótipo", "Tokens", "Vínculos"]);
   await page.keyboard.press("ControlOrMeta+7");
   await expect(linksTab(page)).toHaveAttribute("aria-current", "page");
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(page.getByRole("textbox", { name: "Nome ou padrão no Figma" })).toHaveValue("Button/Primary");
   await expect(tools(page)).toBeHidden();
   await expect(page.getByRole("region", { name: "App local", exact: true })).toBeHidden();
@@ -429,7 +429,7 @@ test("asking to create a component in Vínculos prepares the request in Code, no
   await button(page, "Novo").click();
   await page.getByLabel("Nome ou padrão no Figma").fill("AlertBanner");
   await button(page, "Criar no código").click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   const request = page.getByRole("textbox", { name: "Pedido ao agente" });
   await expect(request).toHaveValue(/AlertBanner/);
   await openDesigner(page, "canvas");
@@ -964,7 +964,7 @@ test("links a React component to a Figma layer and opens each one from the other
   await list.getByRole("button", { name: /^MetricCard/ }).click();
   await button(page, "Vincular ao Figma").click();
 
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(linksTab(page)).toHaveAttribute("aria-current", "page");
   const name = page.getByRole("textbox", { name: "Nome ou padrão no Figma" });
   await expect(name).toHaveValue("");
@@ -974,7 +974,7 @@ test("links a React component to a Figma layer and opens each one from the other
 
   await button(page, "Ver componente").click();
   await expect(page.getByRole("heading", { name: "<MetricCard />" })).toBeVisible();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await expect(button(sections(page), "No projeto")).toHaveAttribute("aria-pressed", "true");
   await openDesigner(page, "links");
   await page.getByRole("button", { name: /^Button\/Primary/ }).click();

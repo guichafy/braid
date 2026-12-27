@@ -1,4 +1,4 @@
-import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, openDeveloperStopped, viewButton } from "./app.mjs";
+import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, openDeveloperStopped, viewSelect } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -98,7 +98,7 @@ async function keepAgentBusy(page) {
 const freeAgent = (page) => button(page, "Permitir uma vez").click();
 
 async function expectAppOpen(page, url = appUrl) {
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await expect(button(tools(page), "App")).toHaveAttribute("aria-current", "page");
   await expect(browser(page).getByRole("img")).toBeVisible();
   await expect(browser(page).getByLabel("URL do servidor local")).toHaveValue(url);
@@ -121,7 +121,7 @@ test("runs a created project from Canvas without questions and opens it once in 
   const working = run(page, "Instalando dependências…");
   await expect(working).toBeVisible();
   await expect(announcement(page)).toHaveText("Instalando dependências…");
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   expect(await opened(page)).toEqual([]);
 
   await finishInstall(page);
@@ -618,7 +618,7 @@ for (const back of [false, true]) {
     await update(page, { status: "running", url: appUrl, port: 5173, activeTargetId: "root:dev" });
     await expect(run(page, "Ver app")).toBeVisible();
     await twoFrames(page);
-    await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+    await expect(viewSelect(page)).toHaveValue("canvas");
     expect(await opened(page)).toEqual([]);
   });
 }
@@ -634,7 +634,7 @@ for (const command of ["project_environment", "run_project", "dev_server_state"]
     await page.evaluate(() => { window.devServerRequests = []; });
     await late.release();
     await expect(run(page)).toBeEnabled();
-    await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+    await expect(viewSelect(page)).toHaveValue("canvas");
     expect(await requests(page)).toEqual([]);
     expect(await opened(page)).toEqual([]);
   });
@@ -1040,7 +1040,7 @@ test("the question about Chrome closes when the app stops", async ({ page }) => 
 
 test("the button only exists with something to run", async ({ page }) => {
   await button(page, "Abrir projeto").click();
-  await expect(viewButton(page, "developer")).toBeVisible();
+  await expect(viewSelect(page)).toBeVisible();
   await expect(run(page)).toHaveCount(0);
   await expect(bar(page).getByRole("status")).toHaveCount(0);
   await page.evaluate((value) => {
@@ -1061,7 +1061,7 @@ test("an external Vite leads to the current choice", async ({ page }) => {
   await run(page).click();
   await button(page.getByRole("dialog"), "Confiar e rodar").click();
   await expect(output(page)).toContainText("127.0.0.1:5174");
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await button(output(page), "Fechar saída do servidor").click();
   await openDesigner(page);
   await run(page).click();
@@ -1257,7 +1257,7 @@ test("restarts and stops from the menu without opening the app again", async ({ 
   await button(menu(page), "Parar").click();
   await expect(run(page)).toBeFocused();
   await twoFrames(page);
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   expect(await opened(page)).toHaveLength(1);
 });
 
@@ -1412,7 +1412,7 @@ test("fits the narrowest window with its longest text and long names", async ({ 
     expect(await bar(page).evaluate((el) => {
       // Measured by their buttons, which could overflow a group that shrank. The open card is below.
       const [left, nav, right] = [...el.children].map((group) => {
-        const items = [...group.querySelectorAll("button")].map((item) => item.getBoundingClientRect())
+        const items = [...group.querySelectorAll("button, select")].map((item) => item.getBoundingClientRect())
           .filter(({ bottom }) => bottom <= el.getBoundingClientRect().bottom);
         return { from: Math.min(...items.map((item) => item.left)), to: Math.max(...items.map((item) => item.right)) };
       });
@@ -1877,7 +1877,7 @@ for (const [command, moment] of [
     await openProject(page, blog);
     await answer.release();
     await expectQuiet(page);
-    await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+    await expect(viewSelect(page)).toHaveValue("canvas");
     expect(await environments(page)).toEqual(checks);
     expect(await requests(page)).toEqual(starts);
     expect(await opened(page)).toEqual(pages);
@@ -1899,7 +1899,7 @@ test("switching to designer lets the app open behind", async ({ page }) => {
   await start.release();
   await expect.poll(() => opened(page)).toHaveLength(1);
   await expectQuiet(page);
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await openDeveloper(page);
   await expectAppOpen(page);
   expect(await opened(page)).toHaveLength(1);

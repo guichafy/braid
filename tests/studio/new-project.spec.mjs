@@ -1,9 +1,8 @@
-import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewButton, chooseDesign } from "./app.mjs";
+import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewSelect, chooseDesign } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const bar = (page) => page.getByRole("banner");
-const areas = (page) => page.getByRole("navigation", { name: "Visões do projeto" });
 const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Designer" });
 const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
 const server = (page) => page.getByRole("group", { name: "Servidor local" });
@@ -112,7 +111,7 @@ async function open(page, path) {
 }
 
 async function expectAppOpenOnce(page) {
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await expect(browser(page).getByRole("img")).toBeVisible();
   await expect(run(page, "Ver app")).toBeVisible();
   await twoFrames(page);
@@ -121,7 +120,7 @@ async function expectAppOpenOnce(page) {
 
 async function expectNothingOpened(page) {
   await twoFrames(page);
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(failure(page)).toHaveCount(0);
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   expect(await opened(page)).toEqual([]);
@@ -594,7 +593,7 @@ async function expectNothingRan(page) {
 
 test("a web repository without a design opens in App and runs nothing", async ({ page }) => {
   await openFrom(page, blog);
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await expect(codeTool(page, "App")).toHaveAttribute("aria-current", "page");
   await expect(button(browser(page), "Rodar projeto")).toBeVisible();
   await expect(browser(page)).toContainText("Clique em Rodar projeto para instalar o que falta e abrir o app aqui.");
@@ -605,13 +604,13 @@ test("a web repository without a design opens in App and runs nothing", async ({
   await expectNothingRan(page);
 
   // Leaving is respected, and only another opening decides again.
-  await viewButton(page, "designer").click();
+  await openDesigner(page);
   await page.evaluate(() => window.emitDevServerUpdate({ logs: [{ id: 1, stream: "system", text: "Olá" }] }));
   await twoFrames(page);
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await button(page, "Projetos").click();
   await openFrom(page, "/projects/Site");
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
 });
 
 test("a clone without its dependencies opens its app after one confirmation in App", async ({ page }) => {
@@ -639,7 +638,7 @@ for (const [left, place] of [["App", "app"], ["Componentes", "components"]]) {
     await openDeveloper(page, place);
     await button(page, "Projetos").click();
     await openFrom(page, "/projects/Site");
-    await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+    await expect(viewSelect(page)).toHaveValue("code");
     await expect(codeTool(page, "App")).toHaveAttribute("aria-current", "page");
     await expectNothingRan(page);
   });
@@ -649,7 +648,7 @@ test("a repository with a design opens on Canvas", async ({ page }) => {
   await openFrom(page, blog, { design: true });
   await expect(run(page)).toBeVisible();
   await expectNothingRan(page);
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
 });
 
 test("a folder without an app opens on Canvas and App says what to do", async ({ page }) => {
@@ -665,10 +664,10 @@ test("a folder without an app opens on Canvas and App says what to do", async ({
   await expectNothingRan(page);
 
   // An app that appears later changes the text, not the place where the person is.
-  await viewButton(page, "designer").click();
+  await openDesigner(page);
   await page.evaluate((value) => { window.devServerPlan = value; window.emitDevServerUpdate({}); }, plan(blog));
   await expect(run(page)).toBeVisible();
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await openDeveloper(page);
   await expect(page.getByText(noApp)).toHaveCount(0);
 });
@@ -691,13 +690,13 @@ for (const back of [false, true]) {
     await read();
     await expect(run(page)).toBeVisible();
     await twoFrames(page);
-    if (back) await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+    if (back) await expect(viewSelect(page)).toHaveValue("canvas");
     else await expect(canvasTools(page).getByRole("button", { name: "Vínculos" })).toHaveAttribute("aria-current", "page");
   });
 }
 
 for (const [name, click] of [
-  ["Designer", (page) => viewButton(page, "designer").click()],
+  ["Designer", (page) => openDesigner(page)],
   ["Canvas", (page) => canvasTools(page).getByRole("button", { name: "Canvas", exact: true }).click()],
 ]) {
   test(`choosing ${name}, already on screen, before the project is read prevents the jump`, async ({ page }) => {
@@ -707,7 +706,7 @@ for (const [name, click] of [
     await read();
     await expect(run(page)).toBeVisible();
     await twoFrames(page);
-    await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+    await expect(viewSelect(page)).toHaveValue("canvas");
   });
 }
 
@@ -718,7 +717,7 @@ test("going back to the projects before the project was read does not move eithe
   await read();
   await button(page, "Voltar ao editor").click();
   await expect(run(page)).toBeVisible();
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
 });
 
 for (const [name, start, stays] of [
@@ -741,7 +740,7 @@ for (const [name, start, stays] of [
     await expect(page.locator("header").getByText("Rodar projeto")).toBeVisible();
     await twoFrames(page);
     await stays(place);
-    await expect(areas(page).locator("[aria-current=page]")).toHaveText("Designer");
+    await expect(viewSelect(page)).toHaveValue("canvas");
   });
 }
 
@@ -939,14 +938,14 @@ test("the manager stays as it was when the switch is cancelled", async ({ page }
   await tokens.click();
   await button(question(page), "Cancelar").click();
   await expect(tokens).toBeVisible();
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   expect(await active(page)).toBe("shadcn");
   expect(await read(page, "designSystemRequests")).toEqual([]);
 
   await tokens.click();
   await button(question(page), "Trocar mesmo assim").click();
   await expect(manager(page)).toHaveCount(0);
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(button(canvasTools(page), "Tokens")).toHaveAttribute("aria-current", "page");
   await expect(profileButton(page)).toContainText("Material 3");
 });
@@ -1432,7 +1431,7 @@ test("a project from code opens the app with the draft ready", async ({ page }) 
   await page.evaluate(() => { window.installSteps = ["wait"]; window.devServerStayStarting = true; });
   const reading = await holdAnswer(page, "dev_server_state");
   await createFromCode(page);
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await expect(chat(page)).toHaveValue(wish);
   await reading.held();
   await expectHeld(page);
@@ -1555,7 +1554,7 @@ for (const { name, setup, during, reason, offersRun } of exits) {
 test("an empty description still creates the project", async ({ page }) => {
   await createFromCode(page, "  \n ");
   expect((await read(page, "projectRequests")).at(-1).source).toEqual({ mode: "code" });
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await expect(chat(page)).toHaveValue("");
 });
 
@@ -1565,7 +1564,7 @@ test("what was written for the agent stays out of a project from design", async 
   await chooseDesign(page, "Em branco");
   await button(page, "Criar projeto").click();
   await expect(page.getByTitle(`Trocar repositório de código · ${vitrine}`)).toBeVisible();
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await openDeveloper(page);
   await expect(chat(page)).toHaveValue("");
 });
@@ -1617,7 +1616,7 @@ test("a project entered while another was still opening is not held by it", asyn
   const reading = await holdAnswer(page, "dev_server_state");
   await openFrom(page, blog);
   await reading.held();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await chat(page).fill(wish);
   await expectSends(page);
 });

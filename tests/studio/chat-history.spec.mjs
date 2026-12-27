@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner, openDeveloper, viewButton } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, openDeveloper, viewSelect } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -17,7 +17,7 @@ test.afterEach(async ({ page }) => {
 
 test("separates Designer and Developer chat histories, supports rename/delete, and injects summary on reopen", async ({ page }) => {
   await button(page, "Abrir projeto").click();
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
 
   const canvasChat = page.getByRole("region", { name: "Chat de Designer" });
   const canvasLog = canvasChat.getByRole("log");
@@ -195,7 +195,7 @@ test("shows persisted recent chats on welcome screen per area and locks switchin
 test("keeps agent tools in one row and restores the draft after inspecting a session", async ({ page }) => {
   await button(page, "Abrir projeto").click();
   for (const area of ["Designer", "Desenvolvedor"]) {
-    await viewButton(page, area === "Desenvolvedor" ? "developer" : "designer").click();
+    await (area === "Desenvolvedor" ? openDeveloper(page) : openDesigner(page));
     const chat = page.getByRole("region", { name: area === "Desenvolvedor" ? "Chat de Desenvolvedor" : "Chat de Designer" });
     const history = chat.getByTitle(`Histórico de chats de ${area}`);
     const session = button(chat, "Sessão ACP");
@@ -311,7 +311,7 @@ test("unifies Canvas left sidebar with Chat, Layers, Assets and keeps one chat p
   await openDesigner(page, "tokens");
   await canvasChat.getByTitle("Sugestões de pedido").click();
   await canvasChat.getByRole("button", { name: "Configurar tokens no repositório (em Desenvolvedor)" }).click();
-  await expect(viewButton(page, "developer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("code");
   await expect(prompt(page)).toHaveValue(/Configure os tokens do Figma/);
   await expect(codeChat).toContainText("Modo Tokens · Configurar no repositório");
 });

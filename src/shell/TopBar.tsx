@@ -2,18 +2,15 @@ import { commands } from "../lib/commands";
 import { useRef, useState, type ReactNode } from "react";
 import logo from "../assets/figmify.svg";
 import {
-  CodeXml,
   Check,
   ChevronDown,
   ClipboardPaste,
   FolderGit2,
   FolderOpen,
-  Frame,
   Library,
   Plus,
   Settings,
   Search,
-  type LucideIcon,
 } from "lucide-react";
 import { designSystemOptions, shadcnLibrary } from "../lib/designSystems";
 import { ThemeSwitch } from "./ThemeSwitch";
@@ -42,10 +39,12 @@ interface TopBarProps {
   onOpenSettings: () => void;
 }
 
-const NAV_ITEMS: { id: StudioTab; label: string; icon: LucideIcon }[] = [
-  { id: "canvas", label: "Designer", icon: Frame },
-  { id: "code", label: "Desenvolvedor", icon: CodeXml },
-];
+function agentStatus(agent: AgentController) {
+  if (agent.permissions.length) return "Permissão";
+  if (agent.busy) return "Em execução";
+  if (agent.session.connected) return "Agente conectado";
+  return "";
+}
 
 export function FigmifyBrand() {
   return (
@@ -79,6 +78,13 @@ export function TopBar({
   onOpenSettings,
 }: TopBarProps) {
   const { options } = designSystemOptions(designSystems, activeDesignSystem?.id ?? "");
+  const views = [
+    { id: "canvas", label: "Designer", status: agentStatus(canvas) },
+    { id: "code", label: "Desenvolvedor", status: agentStatus(code) },
+  ] as const;
+  const activity = views.find((view) => view.status === "Permissão")
+    ?? views.find((view) => view.status === "Em execução")
+    ?? views.find((view) => view.id === activeTab && view.status);
   const agentBusy = canvas.busy || code.busy;
   const [dsMenuOpen, setDsMenuOpen] = useState(false);
 
@@ -209,29 +215,30 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Beside the left group, which keeps its width: the main button changes its text while a project runs. */}
-      <nav aria-label="Visões do projeto" className="flex h-full shrink-0 items-stretch gap-1 min-[1400px]:gap-2">
-        {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-          const agent = id === "canvas" ? canvas : id === "code" ? code : null;
-          const pending = !!agent?.permissions.length;
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-current={activeTab === id ? "page" : undefined}
-              onClick={() => onSelectTab(id)}
-              className="group relative flex items-center gap-1.5 px-2 text-xs font-medium whitespace-nowrap text-muted hover:text-ink aria-[current=page]:text-accent min-[1400px]:px-2.5 xl:text-[13px]"
-            >
-              <Icon className="hidden size-4 min-[1400px]:block" strokeWidth={1.8} aria-hidden="true" />
-              {label}
-              {pending ? <span className="text-warning">· Permissão</span> :
-                agent && (agent.busy || agent.session.connected) && (
-                  <span title={agent.busy ? "Em execução" : "Agente conectado"} className={`size-1.5 rounded-full ${agent.busy ? "motion-safe:animate-pulse bg-accent" : "bg-success"}`} />
-                )}
-              <span className="absolute inset-x-1 bottom-0 h-0.5 rounded-t bg-transparent group-hover:bg-edge group-aria-[current=page]:bg-accent" />
-            </button>
-          );
-        })}
+      <nav aria-label="Visões do projeto" className="relative flex h-8 w-36 shrink-0 items-center rounded-lg border border-line bg-selected px-3 text-xs font-medium text-accent hover:border-accent/50 focus-within:outline-2 focus-within:outline-accent">
+        <span aria-hidden="true">{activeTab === "canvas" ? "Designer" : "Desenvolvedor"}</span>
+        <select
+          aria-label="Área do projeto"
+          aria-describedby={activity ? "view-activity" : undefined}
+          title={activity ? `${activity.label} · ${activity.status}` : "Área do projeto"}
+          value={activeTab}
+          onChange={(event) => onSelectTab(event.currentTarget.value as StudioTab)}
+          className="absolute inset-0 size-full opacity-0"
+        >
+          {views.map(({ id, label, status }) => (
+            <option key={id} value={id} className="bg-panel text-body">
+              {label}{status && ` · ${status}`}
+            </option>
+          ))}
+        </select>
+        {activity && (
+          <span id="view-activity"
+            className={`pointer-events-none absolute right-6 size-2 rounded-full ${activity.status === "Permissão" ? "bg-warning" :
+              activity.status === "Em execução" ? "motion-safe:animate-pulse bg-accent" : "bg-success"}`}>
+            <span className="sr-only">{activity.label} · {activity.status}</span>
+          </span>
+        )}
+        <ChevronDown className="pointer-events-none absolute right-2 size-3.5 text-accent" aria-hidden="true" />
       </nav>
 
       {developerNav}

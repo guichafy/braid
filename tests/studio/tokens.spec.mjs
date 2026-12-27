@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner, viewButton } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, viewSelect } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const canvasTools = (page) => page.getByRole("navigation", { name: "Ferramentas de Designer" });
@@ -84,7 +84,7 @@ test("scans repository tokens, requests agent ACP suggestion side-by-side in Tok
   await expect(dsDialog).toContainText("Tokens do Design System");
   await button(dsDialog, "Gerenciar tokens com o agente").click();
   await expect(dsDialog).toBeHidden();
-  await expect(viewButton(page, "designer")).toHaveAttribute("aria-current", "page");
+  await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(button(canvasTools(page), "Tokens")).toHaveAttribute("aria-current", "page");
 
   // Advanced manual configuration starts hidden for a cleaner experience
