@@ -2,7 +2,7 @@
 
 Registro de contexto, erros evitados e direção arquitetural adotada em dezembro de 2026 para o Workbench da aba **Storybook**.
 
-> Registro histórico. A integração externa foi removida. Consulte o [guia atual dos componentes em Code](guia-de-uso.md#componentes-react-no-code-connect).
+> Registro histórico. A integração externa foi removida. Consulte o [guia atual dos componentes em Code](guia-de-uso.md#componentes-react-do-projeto).
 
 ## A confusão original
 
