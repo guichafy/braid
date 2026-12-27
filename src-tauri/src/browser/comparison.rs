@@ -26,8 +26,8 @@ impl Browser {
             "returnByValue":true
         });
         let mut restore = Restore {
-            requests: self.requests.clone(),
-            session: self.session.clone(),
+            requests: self.page.requests.clone(),
+            session: self.page.session.clone(),
             params: Some(params.clone()),
         };
         let result = async {
