@@ -801,8 +801,11 @@ fn profile_changes(plan: &mut ThemePlan, input: &ShadcnThemeInput) {
         record(&key, style, previous, &value);
         token.value = value;
     }
-    // Nothing else keeps a style that the code did not receive.
-    if let Some(ctx) = ctx.filter(|ctx| alone && !input.sync_to_code && ctx.style != *style) {
+    // Nothing else keeps a style that the code did not receive. One that already waits for the code
+    // can also change while a library is open.
+    if let Some(ctx) = ctx.filter(|ctx| {
+        (alone || ctx.style_pending) && !input.sync_to_code && ctx.style != *style
+    }) {
         record(STYLE_CHOICE, "Atual", Some(ctx.style.clone()), style);
     }
     if library

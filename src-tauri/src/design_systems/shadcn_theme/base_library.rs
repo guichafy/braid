@@ -1,10 +1,18 @@
 //! Creates `Biblioteca.ds.fig` for a project that never had a design, with the colors and the radius
-//! that its CSS already has. The code of the project is only read.
+//! that its CSS already has, and the choices of Desenvolvedor that only its profile keeps. The code
+//! of the project is only read.
+use super::current::{profile_style, style_values};
 use super::project_css::{read_project_theme, ProjectTheme};
-use super::{apply_theme_to_workspace_as, theme_context, RadiusSource, ShadcnThemeInput};
+use super::studio::{read_style_text, style_texts};
+use super::{
+    apply_theme_to_workspace_as, canonical_style, parse_radius_px, theme_context, RadiusSource, ShadcnThemeInput,
+};
 use crate::acp::files::scoped_entry;
 use crate::design_systems::registry::DetectedShadcnConfig;
-use crate::design_systems::DesignSystemStore;
+use crate::design_systems::{DesignSystemProfile, DesignSystemStore};
+use crate::editor::library::execute_in_workspace;
+use crate::editor::ops::{EditorOp, VariableUpdate};
+use crate::editor::TransactionRequest;
 use crate::error::{AppError, AppResult};
 use crate::figma::image_recovery::supply_from_opened_fig;
 use crate::figma::parser::{
@@ -40,34 +48,34 @@ pub(crate) struct BaseLibrary {
 }
 
 /// Writes the base in `root`, or opens the one that the folder already has. Without a repository the
-/// library stays in memory, with the default theme.
+/// library stays in memory, with the default colors.
 pub(crate) fn create_base_library(
     root: Option<&Path>,
     config: Option<&DetectedShadcnConfig>,
     profiles: &DesignSystemStore,
 ) -> AppResult<BaseLibrary> {
-    let Some(root) = root else {
-        let (document, archive) = parse(&generate_shadcn_design_system_fig()?, None)?;
-        return Ok(BaseLibrary { document, archive, theme: BaseTheme::Default, skipped: Vec::new() });
-    };
-    if let Some(library) = existing(root)? {
+    if let Some(library) = root.map(existing).transpose()?.flatten() {
         return Ok(library);
     }
-    let project = config.and_then(|config| read_project_theme(root, config));
-    let mut bytes = generate_shadcn_design_system_fig()?;
-    if let Some(theme) = &project {
-        bytes = themed(&bytes, theme, profiles)?;
-    }
+    let project = root.zip(config).and_then(|(root, config)| read_project_theme(root, config));
+    let style = canonical_style(config.and_then(|config| config.style.as_deref())).unwrap_or_else(|_| "Vega".into());
+    let (bytes, own_radius) = themed(generate_shadcn_design_system_fig()?, project.as_ref(), &style, profiles)?;
+    let Some(root) = root else {
+        let (document, archive) = parse(&bytes, None)?;
+        return Ok(BaseLibrary { document, archive, theme: BaseTheme::Default, skipped: Vec::new() });
+    };
     let path = scoped_entry(root, FILE).map_err(|_| linked())?;
     // Reading the final bytes first means that a base with a problem never reaches the folder.
     let (document, archive) = parse(&bytes, Some(&path))?;
     if let Some(library) = write(root, &path, &bytes)? {
         return Ok(library);
     }
-    let (theme, skipped) = match project {
+    let (theme, mut skipped) = match project {
         Some(theme) => (BaseTheme::Project, theme.skipped),
         None => (BaseTheme::Default, Vec::new()),
     };
+    // Not in the default anymore, although the CSS was not understood.
+    skipped.retain(|name| !own_radius || name != "--radius");
     Ok(BaseLibrary { document, archive, theme, skipped })
 }
 
@@ -100,27 +108,94 @@ fn parse(bytes: &[u8], path: Option<&Path>) -> AppResult<(ParsedFigDocument, Raw
 }
 
 /// Applies the theme in a workspace that has only the library, so the history and the profiles of
-/// the open project know nothing about it.
-fn themed(bytes: &[u8], theme: &ProjectTheme, profiles: &DesignSystemStore) -> AppResult<Vec<u8>> {
-    let (document, archive) = parse(bytes, None)?;
+/// the open project know nothing about it. Also tells whether the profile gave a radius.
+fn themed(
+    bytes: Vec<u8>,
+    theme: Option<&ProjectTheme>,
+    style: &str,
+    profiles: &DesignSystemStore,
+) -> AppResult<(Vec<u8>, bool)> {
+    let (document, archive) = parse(&bytes, None)?;
     let mut ws = WorkspaceState::empty_with(None, None);
     ws.design_systems = profiles.clone();
     ws.documents = vec![document];
-    let mut input = ShadcnThemeInput {
-        source_revision: Some(theme_context(&ws, None, None)?.source_revision),
-        edits: vec!["css".into()],
-        css: Some(theme.css.clone()),
-        ..Default::default()
-    };
-    if let Some(radius) = &theme.radius {
-        input.edits.push("radius".into());
-        input.radius = Some(radius.clone());
-        input.radius_source = Some(RadiusSource::Custom);
+    if let Some(theme) = theme {
+        let mut input = ShadcnThemeInput {
+            source_revision: Some(theme_context(&ws, None, None)?.source_revision),
+            edits: vec!["css".into()],
+            css: Some(theme.css.clone()),
+            ..Default::default()
+        };
+        if let Some(radius) = &theme.radius {
+            input.edits.push("radius".into());
+            input.radius = Some(radius.clone());
+            input.radius_source = Some(RadiusSource::Custom);
+        }
+        apply_theme_to_workspace_as(&mut ws, &input, false, None, "user")?;
     }
-    apply_theme_to_workspace_as(&mut ws, &input, false, None, "user")?;
+    let page_radius = theme.and_then(|theme| parse_radius_px(theme.radius.as_deref()?)).map(|(_, px)| px);
+    let updates = kept_choices(&ws.documents[0], profiles.active(), style, page_radius);
+    if theme.is_none() && updates.is_empty() {
+        return Ok((bytes, false));
+    }
+    let own_radius = page_radius.is_none() && updates.iter().any(|update| update.variable_name == "radius/control");
+    if !updates.is_empty() {
+        let request = TransactionRequest {
+            doc_id: ws.documents[0].id.clone(),
+            ops: vec![EditorOp::UpdateDocumentVariables { updates, create_missing: true }],
+            label: "Tema shadcn".into(),
+            source: "user".into(),
+            coalesce_key: None,
+        };
+        execute_in_workspace(&mut ws.documents, &mut ws.history, &request)?;
+    }
     let document = &ws.documents[0];
     let changes = ws.history.by_doc.get(&document.id).cloned().unwrap_or_default();
-    serialize_document_to_fig_bytes(document, Some(&archive), &changes.mutated_node_ids, &changes.deleted_node_ids)
+    let bytes = serialize_document_to_fig_bytes(
+        document, Some(&archive), &changes.mutated_node_ids, &changes.deleted_node_ids,
+    )?;
+    Ok((bytes, own_radius))
+}
+
+/// What the profile keeps of each style and the library does not have yet, read as the dialog does
+/// without a library. The radius of the page wins over the one of the profile where the page shows.
+fn kept_choices(
+    library: &ParsedFigDocument,
+    profile: &DesignSystemProfile,
+    code_style: &str,
+    page_radius: Option<f64>,
+) -> Vec<VariableUpdate> {
+    let Some(styles) = library.variable_collections.iter().find(|c| c.name == "Style") else {
+        return Vec::new();
+    };
+    let mut updates = Vec::new();
+    for mode in &styles.modes {
+        let kept = profile_style(profile, None, &mode.name, &mode.name);
+        let mut values = style_values(None, None, Default::default(), &mode.name, &kept);
+        let radius = kept("radius/control").and_then(|px| px.as_f64());
+        // The page is in the style of the code, and a new screen starts in the default mode. The CSS
+        // only has the radius of the controls. The profile completes it while they agree.
+        let page = page_radius.filter(|_| mode.name == code_style || mode.mode_id == styles.default_mode_id);
+        if let Some(page) = page.filter(|page| radius != Some(*page)) {
+            values.metrics.set_radius(page);
+        }
+        let current = style_values(Some(library), Some(styles), Default::default(), &mode.name, |_| None);
+        let current = style_texts(&current.metrics, current.shadow);
+        for value in style_texts(&values.metrics, values.shadow) {
+            let (name, text) = &value;
+            if current.contains(&value) || (name.starts_with("radius/") && radius.is_none()) {
+                continue;
+            }
+            let Some(value) = read_style_text(name, text) else { continue };
+            updates.push(VariableUpdate {
+                collection_name: styles.id.clone(),
+                variable_name: (*name).into(),
+                value_type: if value.is_number() { "FLOAT" } else { "STRING" }.into(),
+                mode_values: [(mode.mode_id.clone(), value)].into(),
+            });
+        }
+    }
+    updates
 }
 
 /// Whether the workspace already has a shadcn/ui library.
@@ -164,7 +239,10 @@ fn invalid(message: &str) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    use super::super::current::style_values;
+    use super::super::studio;
     use super::*;
+    use crate::figma::shadcn_kit::SHADCN_STYLES;
     use crate::editor::components::list_component_sets;
     use crate::editor::create_blank_document;
     use crate::figma::parser::FigNode;
@@ -281,6 +359,117 @@ mod tests {
             let context = theme_context(&open(dir.path()), None, None).unwrap();
             assert_eq!(context.dark_tokens["--border"], border);
             assert_eq!(context.radius, "0.625rem");
+        }
+    }
+
+    /// What the library has in a style, as the dialog reads it.
+    fn style_of(doc: &ParsedFigDocument, style: &str) -> serde_json::Value {
+        let styles = doc.variable_collections.iter().find(|c| c.name == "Style");
+        let values = style_values(Some(doc), styles, Default::default(), style, |_| None);
+        json!([values.metrics, values.shadow])
+    }
+
+    fn keep(ws: &mut WorkspaceState, key: &str, style: &str, value: &str) {
+        let tokens = &mut ws.design_systems.active_mut().reference_tokens;
+        let index = tokens.iter().position(|t| t.css_var == key).unwrap_or_else(|| {
+            tokens.push(super::super::plan::new_reference(key));
+            tokens.len() - 1
+        });
+        tokens[index].mode_values.insert(style.into(), value.into());
+    }
+
+    #[test]
+    fn the_base_has_the_choices_that_the_profile_keeps() {
+        let none = "@import 'tailwindcss';";
+        let partial = ":root { --primary: #123456; --radius: calc(1rem - 2px); }";
+        // The radius of the page wins in the style of the code and in the first one of the Canvas.
+        for (css, theme, radii) in [
+            (CSS, BaseTheme::Project, [4., 6., 2.]),
+            (partial, BaseTheme::Project, [16., 18., 14.]),
+            (none, BaseTheme::Default, [16., 18., 14.]),
+        ] {
+            let dir = repository(css);
+            let config = dir.path().join("components.json");
+            fs::write(&config, fs::read_to_string(&config).unwrap().replace("new-york", "radix-maia")).unwrap();
+            let before = files(dir.path());
+            let mut ws = open(dir.path());
+            for style in ["Vega", "Maia"] {
+                for (key, value) in [("--radius", "16px"), ("--radius-card", "18px"), ("--radius-badge", "14px"), ("--font-sans", "Georgia")] {
+                    keep(&mut ws, key, style, value);
+                }
+            }
+            let shadows = ShadcnThemeInput { shadow: Some(2), ..Default::default() };
+            for (key, value) in studio::style_tokens(&shadows).unwrap() {
+                keep(&mut ws, &key, "Maia", &value);
+            }
+            for (key, value) in [("--size-control-sm", "36px"), ("--size-control-md", "38px"), ("--size-control-lg", "44px"), ("--spacing-card", "20px")] {
+                keep(&mut ws, key, "Maia", value);
+            }
+            for (key, value) in [("--radius", "12px"), ("--radius-card", "14px"), ("--radius-badge", "10px")] {
+                keep(&mut ws, key, "Nova", value);
+            }
+            // A value that the dialog could not have written is ignored.
+            keep(&mut ws, "--font-sans", "Nova", "url(x)");
+
+            let library = create(&ws).unwrap();
+            assert_eq!((library.theme, library.skipped.len()), (theme, 0), "{css}");
+            let mut after = files(dir.path());
+            assert!(after.remove(Path::new(FILE)).is_some());
+            assert_eq!(after, before);
+
+            let doc = &open(dir.path()).documents[0];
+            let kit = parse(&generate_shadcn_design_system_fig().unwrap(), None).unwrap().0;
+            for name in SHADCN_STYLES {
+                let mut expected = style_of(&kit, name);
+                if ["Vega", "Maia"].contains(&name) {
+                    for (key, px) in ["radiusControl", "radiusCard", "radiusBadge"].into_iter().zip(radii) {
+                        expected[0][key] = json!(px);
+                    }
+                    expected[0]["fontSans"] = json!("Georgia");
+                }
+                if name == "Nova" {
+                    expected[0]["radiusControl"] = json!(12.);
+                    expected[0]["radiusCard"] = json!(14.);
+                    expected[0]["radiusBadge"] = json!(10.);
+                }
+                if name == "Maia" {
+                    expected[0]["sizeControlMd"] = json!(38.);
+                    expected[0]["spacingCard"] = json!(20.);
+                    expected[1] = json!(2);
+                }
+                assert_eq!(style_of(doc, name), expected, "{name} · {css}");
+            }
+        }
+
+        // The same without a folder, where the profile is only in memory.
+        let mut ws = WorkspaceState::empty_with(None, None);
+        keep(&mut ws, "--font-sans", "Vega", "Georgia");
+        let library = create(&ws).unwrap();
+        assert_eq!((library.theme, &style_of(&library.document, "Vega")[0]["fontSans"]), (BaseTheme::Default, &json!("Georgia")));
+    }
+
+    #[test]
+    fn a_profile_without_choices_gives_the_same_base() {
+        let kit = parse(&generate_shadcn_design_system_fig().unwrap(), None).unwrap().0;
+        for (css, radii) in [(CSS, Some([4., 6., 2.])), ("@import 'tailwindcss';", None)] {
+            for style in ["new-york", "radix-nova", "radix-lyra"] {
+                let dir = repository(css);
+                let config = dir.path().join("components.json");
+                fs::write(&config, fs::read_to_string(&config).unwrap().replace("new-york", style)).unwrap();
+                let library = create(&open(dir.path())).unwrap();
+                assert_eq!(library.document.variable_collections, kit.variable_collections);
+                assert_eq!(library.document.variables.len(), kit.variables.len());
+                let styles = kit.variable_collections.iter().find(|c| c.name == "Style").unwrap();
+                for var in kit.variables.iter().filter(|v| v.collection_id == styles.id) {
+                    let mut expected = var.mode_values.clone();
+                    let radius = ["radius/control", "radius/card", "radius/badge"].iter().position(|name| var.name == *name);
+                    if let (Some(index), Some(radii)) = (radius, radii) {
+                        expected.insert("10:21".into(), json!(radii[index]));
+                    }
+                    let own = library.document.variables.iter().find(|v| v.id == var.id).unwrap();
+                    assert_eq!(own.mode_values, expected, "{} · {style}", var.name);
+                }
+            }
         }
     }
 

@@ -1468,6 +1468,74 @@ mod tests {
     }
 
     #[test]
+    fn the_base_library_keeps_the_choices_made_without_it() {
+        use ThemeScope::Library;
+        let ready = json!({"style": "luma", "radius": "", "radiusSource": "style", "font": "Georgia"});
+        for (first, choices, sync) in [
+            (json!({"style": "vega"}), 0..4, true),
+            (json!({"style": "maia"}), 0..4, true),
+            // A ready theme has a card and a badge of its own, that the CSS does not tell.
+            (ready, 2..4, true),
+            // The radius of the page wins over one that never reached it.
+            (json!({}), 1..4, false),
+        ] {
+            let (_parent, mut ws) = project_without_a_library(false);
+            let root = ws.target_repo_path.clone().unwrap();
+            std::fs::remove_file(root.join("Biblioteca.ds.fig")).unwrap();
+            apply_in(&mut ws, Library, choice(0), sync);
+            apply_in(&mut ws, Library, first.clone(), sync);
+            for index in choices.clone() {
+                apply_in(&mut ws, Library, choice(index), sync);
+            }
+            let mut chosen = shown(&open_in(&ws, Library));
+            if !sync {
+                (chosen[0], chosen[1], chosen[2]) = (json!("0.5rem"), json!(10.), json!(6.));
+            }
+            let css = theme_css(&ws);
+            let config = ws.detected_shadcn.clone();
+            let base = base_library::create_base_library(Some(&root), config.as_ref(), &ws.design_systems).unwrap();
+            assert!(base.enter(&mut ws, Some(&root)).unwrap());
+            assert_eq!(theme_css(&ws), css);
+            assert_eq!(shown(&open_in(&ws, Library)), chosen, "{first}");
+
+            apply_in(&mut ws, Library, json!({"css": ":root { --primary: #123456; }"}), true);
+            let css = theme_css(&ws);
+            for index in choices {
+                assert!(css.contains(CHOICES[index].1), "{first}\n{css}");
+            }
+            assert!(css.contains("--font-sans: Georgia;") && css.contains("--primary: #123456;"), "{first}\n{css}");
+            assert_eq!(shown(&open_in(&ws, Library)), chosen, "{first}");
+        }
+
+        // A style that waits for the code keeps waiting, with its choices, and can still change.
+        for next in [None, Some("nova"), Some("vega")] {
+            let (_parent, mut ws) = project_without_a_library(false);
+            let root = ws.target_repo_path.clone().unwrap();
+            std::fs::remove_file(root.join("Biblioteca.ds.fig")).unwrap();
+            apply_in(&mut ws, Library, json!({"style": "maia"}), false);
+            for index in 0..4 {
+                apply_in(&mut ws, Library, choice(index), false);
+            }
+            let chosen = shown(&open_in(&ws, Library));
+            let config = ws.detected_shadcn.clone();
+            let base = base_library::create_base_library(Some(&root), config.as_ref(), &ws.design_systems).unwrap();
+            assert!(base.enter(&mut ws, Some(&root)).unwrap());
+            let ctx = open_in(&ws, Library);
+            assert_eq!((&ctx["style"], shown(&ctx)), (&json!("Maia"), chosen.clone()));
+            if let Some(next) = next {
+                apply_in(&mut ws, Library, json!({"style": next}), false);
+            }
+            let style = ["Maia", "Nova", "Vega"][["nova", "vega"].iter().position(|name| next == Some(name)).map_or(0, |i| i + 1)];
+            assert_eq!(open_in(&ws, Library)["style"], style);
+            apply_in(&mut ws, Library, json!({"css": ":root { --primary: #123456; }"}), true);
+            assert_eq!(open_in(&ws, Library)["style"], style);
+            let code = ws.detected_shadcn.as_ref().unwrap().style.clone().unwrap();
+            assert_eq!(code, if style == "Vega" { "new-york".into() } else { format!("radix-{}", style.to_lowercase()) });
+            assert_eq!(theme_css(&ws).contains("--font-sans: Georgia;"), next.is_none());
+        }
+    }
+
+    #[test]
     fn a_library_updates_what_the_profile_already_keeps() {
         use ThemeScope::Library;
         let (_parent, mut ws) = developer_project();

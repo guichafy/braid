@@ -467,15 +467,17 @@ pub(super) fn context_in(
     let detected = ws.detected_shadcn.as_ref();
     // No frame says which style is in use. The code does: starting from the default mode of the
     // library would give its radius and measures back to theme.css on the next change of color.
-    let coded_style = detected
-        .and_then(|d| d.style.as_deref())
+    // A style that still waits for the code comes before the one that the code has.
+    let code_style =
+        canonical_style(detected.and_then(|d| d.style.as_deref())).unwrap_or_else(|_| "Vega".into());
+    let pending_style = sync::pending_style(ws).filter(|name| *name != code_style);
+    let coded_style = pending_style
+        .or_else(|| detected.and_then(|d| d.style.as_deref()))
         .filter(|_| library)
         .and_then(|name| canonical_style(Some(name)).ok())
         .and_then(|name| styles?.modes.iter().find(|m| m.name.eq_ignore_ascii_case(&name)));
     let style_mode = coded_style.or_else(|| styles.and_then(|c| active_mode(c, &path)));
-    let code_style =
-        canonical_style(detected.and_then(|d| d.style.as_deref())).unwrap_or_else(|_| "Vega".into());
-    let pending_style = sync::pending_style(ws).filter(|name| style_mode.is_none() && *name != code_style);
+    let pending_style = pending_style.filter(|name| style_mode.is_none_or(|m| library && m.name == *name));
     let style_pending = pending_style.is_some();
     let style = style_mode.map(|m| m.name.as_str()).or(pending_style).unwrap_or(&code_style).to_owned();
     let ds = ws.active_ds();
