@@ -310,9 +310,12 @@ pub(crate) fn resolve_manager_in(
 
 /// Every package manager process must start from here. Corepack reads `.corepack.env` from the
 /// project, which could make the trusted `pnpm` or `yarn` run a program stored in the repository.
+/// Since version 11, `pnpm run` installs what is out of date before the script, but packages may
+/// only be installed by the install command that the person approved.
 pub(crate) fn manager_command(binary: &Path) -> Command {
     let mut cmd = Command::new(binary);
-    cmd.env("COREPACK_ENV_FILE", "0");
+    cmd.env("COREPACK_ENV_FILE", "0")
+        .env("pnpm_config_verify_deps_before_run", "false");
     cmd
 }
 

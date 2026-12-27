@@ -22,6 +22,65 @@ async fn package_managers_ignore_the_corepack_file_of_the_project() {
     assert!(output.lines().any(|line| line == "COREPACK_ENV_FILE=0"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn package_managers_do_not_install_before_a_script() {
+    let env = std::path::Path::new("/usr/bin/env");
+    let output = super::runner::manager_command(env).output().await.unwrap();
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert!(output.lines().any(|line| line == "pnpm_config_verify_deps_before_run=false"));
+}
+
+/// Without a network: the registry does not exist and both packages are folders of the project.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires pnpm"]
+async fn pnpm_installs_only_with_the_install_command() {
+    use super::runner::{candidate_bin_dirs, resolve_manager_in, spawn_manager, spawn_resolved};
+
+    let manifest = |dependencies| json!({
+        "scripts": { "dev": "pnpm run nested", "nested": "echo ran" },
+        "dependencies": dependencies
+    });
+    let repo = repo_with(manifest(json!({ "one": "link:./one" })));
+    let root = repo.path().canonicalize().unwrap();
+    for name in ["one", "two"] {
+        fs::create_dir(root.join(name)).unwrap();
+        let package = json!({ "name": name, "version": "1.0.0" });
+        fs::write(root.join(name).join("package.json"), package.to_string()).unwrap();
+    }
+    fs::write(root.join(".npmrc"), "registry=http://127.0.0.1:1/\n").unwrap();
+    fs::write(root.join("pnpm-workspace.yaml"), "storeDir: .store\n").unwrap();
+
+    let pnpm = || resolve_manager_in(&candidate_bin_dirs(), PackageManager::Pnpm, &root).unwrap();
+    let finish = |(child, _): (tokio::process::Child, Option<u32>)| async move {
+        let limit = std::time::Duration::from_secs(60);
+        let output = tokio::time::timeout(limit, child.wait_with_output()).await.unwrap().unwrap();
+        let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(output.status.success(), "{printed}{}", String::from_utf8_lossy(&output.stderr));
+        printed
+    };
+    let install = || {
+        let target = inspect_with_store(&root, None).unwrap().unwrap().targets.remove(0);
+        spawn_manager(pnpm(), PackageManager::Pnpm, &target.install.args, &root).unwrap()
+    };
+    let installed = |name: &str| root.join("node_modules").join(name).exists();
+
+    finish(install()).await;
+    assert!(installed("one"));
+
+    let changed = manifest(json!({ "one": "link:./one", "two": "link:./two" }));
+    fs::write(root.join("package.json"), changed.to_string()).unwrap();
+    let lock = fs::read(root.join("pnpm-lock.yaml")).unwrap();
+    let printed = finish(spawn_resolved(pnpm(), PackageManager::Pnpm, "dev", &root).unwrap()).await;
+    assert!(printed.lines().any(|line| line == "ran"), "{printed}");
+    assert!(!installed("two"));
+    assert_eq!(fs::read(root.join("pnpm-lock.yaml")).unwrap(), lock);
+
+    finish(install()).await;
+    assert!(installed("two"));
+}
+
 #[test]
 fn detects_vite_next_astro_and_package_managers() {
     let cases = [
