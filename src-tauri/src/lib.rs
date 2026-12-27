@@ -2214,7 +2214,7 @@ mod acp_config_tests {
             visual_gate: visual_review::Gate::default(),
             canvas_write: Arc::new(AtomicBool::new(false)),
             turn: tokio::sync::Mutex::new(()),
-        page_opening: Default::default(),
+            page_opening: Default::default(),
             node_modules: Default::default(),
             mcp_bridge: Default::default(),
             code_bridge: Default::default(),
