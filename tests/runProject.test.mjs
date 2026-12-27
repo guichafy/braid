@@ -4,7 +4,7 @@ import {
   forgetScript, installSummary, lastScript, missingTools, needsApproval, nodeNote, phaseAnnouncement, phaseLabel, plainError,
   quietStep, quietTarget, rememberScript, runCommands, runPhase, scriptCommands, visibleCommand, willInstall,
 } from "../src/agent/runProject.ts";
-import { forgetSharing, opensShared, rememberSharing, savedSharing, sharesQuietly } from "../src/agent/browser.ts";
+import { endSharing, forgetSharing, opensShared, rememberSharing, savedSharing, sharesQuietly } from "../src/agent/browser.ts";
 
 const target = (state = "ready", { trusted = true, installTrusted = true, packages = [] } = {}) => ({
   id: "root:dev", trusted,
@@ -309,6 +309,10 @@ test("remembers the last script and the sharing of each project", (t) => {
   forgetSharing("/loja");
   assert.deepEqual([lastScript("/loja"), savedSharing("/loja")], [null, null]);
   assert.deepEqual([lastScript("/blog"), savedSharing("/blog")], ["root:dev", true]);
+  // Without a choice a click shares the page, so ending it is not the same as forgetting it.
+  endSharing("/loja");
+  endSharing("/blog");
+  assert.deepEqual([savedSharing("/loja"), savedSharing("/blog")], [null, false]);
   data.set("figmify.project-scripts", '[{"project":"/loja","value":true}]');
   data.set("figmify.browser-sharing", '[{"project":"/loja","value":"sim"}]');
   assert.equal(lastScript("/loja"), null);

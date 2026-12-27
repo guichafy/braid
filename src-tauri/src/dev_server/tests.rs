@@ -257,6 +257,80 @@ fn trust_survives_dependency_updates_but_invalidates_on_script_change() {
     assert!(!after_edit.targets[0].trusted);
 }
 
+/// The approval is for a folder, and neither the path nor the script tells it from another one.
+#[test]
+fn another_folder_at_an_approved_path_is_not_trusted() {
+    let parent = tempfile::tempdir().unwrap();
+    let store = TrustStore::at(parent.path().join("trust.json"));
+    let root = parent.path().canonicalize().unwrap().join("loja");
+    let fill = |folder: &std::path::Path| {
+        fs::create_dir(folder).unwrap();
+        write_json(folder, "package.json", json!({ "scripts": { "dev": "vite" } }));
+    };
+    let target = || inspect_with_store(&root, Some(&store)).unwrap().unwrap().targets.remove(0);
+    let approve = || {
+        let target = target();
+        store.record_trust(&root, &target.id, &target.trust_fingerprint).unwrap();
+    };
+    fill(&root);
+    approve();
+    assert!(target().trusted);
+
+    // What is inside does not count, as after a `git pull`.
+    fs::write(root.join("vite.config.ts"), "export default {};").unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::remove_file(root.join("package.json")).unwrap();
+    write_json(&root, "package.json", json!({ "scripts": { "dev": "vite" }, "private": true }));
+    assert!(target().trusted);
+
+    let print = target().trust_fingerprint;
+    // Some systems give the number of a deleted folder to the next one, and count time in steps.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::remove_dir_all(&root).unwrap();
+    fill(&root);
+    assert_eq!(target().trust_fingerprint, print);
+    assert!(!target().trusted);
+
+    approve();
+    assert!(target().trusted);
+    let other = root.with_file_name("outra");
+    fill(&other);
+    fs::rename(&root, root.with_file_name("antiga")).unwrap();
+    fs::rename(&other, &root).unwrap();
+    assert!(!target().trusted);
+
+    // The approved folder is still the same one when it comes back.
+    fs::rename(&root, &other).unwrap();
+    fs::rename(root.with_file_name("antiga"), &root).unwrap();
+    assert!(target().trusted);
+}
+
+/// Older versions did not keep it, and nothing tells which folder they approved.
+#[test]
+fn an_approval_that_does_not_name_a_folder_is_not_trusted() {
+    let repo = repo_with(json!({ "scripts": { "dev": "vite" } }));
+    let root = repo.path().canonicalize().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let ledger = data.path().join("trust.json");
+    let store = TrustStore::at(ledger.clone());
+    let target = || inspect_with_store(&root, Some(&store)).unwrap().unwrap().targets.remove(0);
+    let approve = || {
+        let target = target();
+        store.record_trust(&root, &target.id, &target.trust_fingerprint).unwrap();
+    };
+    approve();
+    assert!(target().trusted);
+
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
+    for entry in saved["entries"].as_object_mut().unwrap().values_mut() {
+        assert!(entry.as_object_mut().unwrap().remove("folder").is_some());
+    }
+    fs::write(&ledger, saved.to_string()).unwrap();
+    assert!(!target().trusted);
+    approve();
+    assert!(target().trusted);
+}
+
 #[test]
 fn hooks_of_the_script_require_approval_and_are_listed_in_order() {
     let trust_dir = tempfile::tempdir().unwrap();
