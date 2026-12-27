@@ -85,7 +85,7 @@ Um arquivo fica sem salvar, e o aviso mostra o nome dele, quando:
 
 O tema continua aplicado em todos esses casos. Abra **Designer** para revisar e salvar o arquivo. **Desfazer** em **Designer** recupera o desenho, sem reverter o arquivo `.fig` já salvo nem o código.
 
-**Desfazer** também devolve ao perfil o que ele guardava antes do tema: as cores que você escolheu, o raio, a fonte, as sombras, a densidade e o estilo que ainda esperava a sincronização. **Refazer** aplica o tema de novo. O que você mudou depois do tema continua como está. Se o tema desfeito já estava no projeto, a próxima sincronização grava essas escolhas e retira do perfil as referências que só o tema tinha criado. A revisão mostra cada uma como **Removido**.
+**Desfazer** também devolve ao perfil o que ele guardava antes do tema: as cores que você escolheu, o raio, a fonte, as sombras e a densidade. O estilo do código também volta, mesmo que ainda esperasse a sincronização. **Refazer** aplica o tema de novo. O que você mudou depois do tema continua como está. Se o tema desfeito já estava no projeto, a próxima sincronização grava o mesmo que gravaria sem ele e retira do perfil as referências que só o tema tinha criado. A revisão mostra cada uma como **Removido**. Com uma biblioteca aberta, as medidas do código continuam vindo dela. Se as telas têm um estilo próprio, o estilo de `components.json` só volta ao sincronizar em **Desenvolvedor**.
 
 ## Conferir o contraste
 

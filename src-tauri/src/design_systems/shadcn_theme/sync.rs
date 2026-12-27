@@ -95,22 +95,21 @@ pub(crate) struct ThemeStep {
     changes: Vec<studio::ThemeChange>,
     /// The pending edits before this theme.
     earlier: Vec<studio::ThemeChange>,
-    /// The style that waited for the code before the theme, and the one of the theme.
+    /// The style of the code before the theme, even if it still waited there, and the one of the theme.
     style: Option<(String, String)>,
     applied: bool,
 }
 
 impl ThemeStep {
-    pub(super) fn new(ws: &WorkspaceState, preview: &ShadcnThemePreview) -> Self {
+    pub(super) fn new(ws: &WorkspaceState, resolved: &ResolvedTheme) -> Self {
         let owner = (ws.target_repo_path.clone(), ws.design_systems.active_id.clone());
         let pending = ws.pending_theme_references.get(&owner);
+        let preview = &resolved.preview;
         let changes = preview.profile_changes.clone();
-        let choice = changes.iter().find(|change| change.token == plan::STYLE_CHOICE);
-        let style = pending
-            .and_then(|p| p.style.as_ref())
-            .filter(|_| choice.is_some() || preview.code_review.is_some())
-            .or_else(|| choice?.before.as_ref())
-            .map(|before| (before.clone(), preview.style.clone()));
+        let waits = changes.iter().any(|change| change.token == plan::STYLE_CHOICE);
+        let synced = preview.code_review.is_some() && resolved.code_style.is_some();
+        let before = pending.and_then(|p| p.style.clone()).unwrap_or_else(|| current::code_style(ws));
+        let style = (waits || synced).then(|| (before, preview.style.clone()));
         let earlier = pending.map(|p| p.changes.clone()).unwrap_or_default();
         Self { owner, changes, earlier, style, applied: true }
     }
@@ -126,7 +125,7 @@ impl ThemeStep {
     }
 
     /// Follow the undo or the redo of the document. A value that changed after the theme stays.
-    fn turn(&mut self, pending: &mut PendingProfile, tokens: &mut Vec<DesignToken>, coded: Option<String>) {
+    fn turn(&mut self, pending: &mut PendingProfile, tokens: &mut Vec<DesignToken>, coded: &String) {
         self.applied = !self.applied;
         let redo = self.applied;
         let mut changes: Vec<_> = self
@@ -157,7 +156,7 @@ impl ThemeStep {
         }
         if let Some((before, after)) = &self.style {
             let (from, to) = if redo { (before, after) } else { (after, before) };
-            if pending.style.as_ref().or(coded.as_ref()) == Some(from) {
+            if pending.style.as_ref().unwrap_or(coded) == from {
                 pending.style = Some(to.clone());
             }
         }
@@ -173,7 +172,11 @@ pub(super) fn record_publication(ws: &mut WorkspaceState, resolved: &ResolvedThe
     let key = (ws.target_repo_path.clone(), ws.active_ds().id.clone());
     let preview = &resolved.preview;
     if preview.code_review.is_some() {
-        ws.pending_theme_references.remove(&key);
+        // A frame with its own style syncs without writing the one that waits for the code.
+        let style = ws.pending_theme_references.remove(&key).and_then(|pending| pending.style);
+        if let Some(style) = style.filter(|style| resolved.code_style.is_none() && *style != current::code_style(ws)) {
+            ws.pending_theme_references.entry(key).or_default().style = Some(style);
+        }
     } else if !preview.profile_changes.is_empty() {
         let pending = ws.pending_theme_references.entry(key).or_default();
         let (style, references): (Vec<_>, Vec<_>) = preview
@@ -275,7 +278,7 @@ fn follow_variables(
 }
 
 pub(crate) fn reconcile_theme_history(ws: &mut WorkspaceState, doc_id: &str) {
-    let coded = ws.detected_shadcn.as_ref().and_then(|d| canonical_style(d.style.as_deref()).ok());
+    let coded = current::code_style(ws);
     if let Some(state) = ws.history.by_doc.get_mut(doc_id) {
         for (entries, applied) in [(&mut state.redo_stack, false), (&mut state.undo_stack, true)] {
             for step in entries.iter_mut().filter_map(|entry| entry.theme_step.as_mut()) {
@@ -287,7 +290,7 @@ pub(crate) fn reconcile_theme_history(ws: &mut WorkspaceState, doc_id: &str) {
                     continue;
                 };
                 let pending = ws.pending_theme_references.entry(step.owner.clone()).or_default();
-                step.turn(pending, &mut profile.reference_tokens, coded.clone());
+                step.turn(pending, &mut profile.reference_tokens, &coded);
             }
         }
     }
