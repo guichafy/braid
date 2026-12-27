@@ -427,6 +427,7 @@ pub(crate) async fn switch_code_experiment(
         .dev_server
         .stop_for_repo_change(Some(&next), Some(&app))
         .await;
+    state.registry_preview.clear();
     let _preview = state
         .workbench_preview
         .stop_for_repo_change(Some(&next), Some(&app))

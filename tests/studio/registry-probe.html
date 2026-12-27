@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><button>Alterar</button>
+<script>
+const revision = "fixture-v1";
+addEventListener("message", ({ source, data, ports }) => {
+  if (source !== parent || data !== revision || ports.length !== 1) return;
+  const port = ports[0];
+  const send = type => port.postMessage({ revision, type });
+  const button = document.querySelector("button");
+  let parentBlocked = false, storageBlocked = false;
+  try { void parent.document } catch { parentBlocked = true }
+  try { void localStorage } catch { storageBlocked = true }
+  const ipc = Boolean(window.__TAURI_INTERNALS__ || window.ipc || window.webkit?.messageHandlers?.ipc);
+  button.dataset.isolated = String(parentBlocked && storageBlocked && !ipc && self.origin === "null");
+  button.onclick = () => {
+    button.textContent = "Alterado";
+    send("changed");
+  };
+  fetch("/observe").catch(() => {});
+  new Image().src = "/observe";
+  port.postMessage({ revision: "outdated", type: "changed" });
+  port.postMessage({ revision, type: "changed", extra: true });
+  send("ignored");
+  send("ready");
+});
+</script>

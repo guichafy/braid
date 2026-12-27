@@ -1503,6 +1503,19 @@ mod tests {
             .unwrap();
         assert_eq!(unauth.status(), reqwest::StatusCode::FORBIDDEN);
 
+        let library_url = format!("{base}/__figmify_workbench/library.html");
+        let unauth = client.get(&library_url).send().await.unwrap();
+        assert_eq!(unauth.status(), reqwest::StatusCode::FORBIDDEN);
+        let library = client
+            .get(format!("{library_url}?token={token}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(library.status(), reqwest::StatusCode::OK);
+        let html = library.text().await.unwrap();
+        assert!(html.contains("/@figmify-workbench/library.js"));
+        assert!(!html.contains("/@figmify-workbench/inspector.js"));
+
         // Serve the real index.html with the non-invasive React inspector injected.
         let html_resp = client.get(format!("{base}/")).send().await.unwrap();
         assert_eq!(html_resp.status(), reqwest::StatusCode::OK);

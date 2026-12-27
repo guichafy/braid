@@ -37,7 +37,7 @@ use crate::figma::shared::Shared;
 use crate::figma::tokens::{extract_design_tokens_with_config, DesignToken, TokenExportBundle, EXPORT_HEADER};
 use crate::mcp_server::persist_read_only_snapshot;
 use crate::storybook::{
-    scan_repository_catalog, ComponentCatalog, ComponentLibraries, ScannedComponent,
+    scan_repository_catalog, ComponentCatalog, ComponentDiscovery, ComponentLibraries, ScannedComponent,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -100,6 +100,7 @@ pub struct WorkspaceState {
     pub(crate) session_themes: crate::design_systems::shadcn_theme::saved::SessionThemes,
     pub detected_shadcn: Option<DetectedShadcnConfig>,
     pub repo_scanned_components: Vec<ScannedComponent>,
+    pub component_discovery: ComponentDiscovery,
     pub component_libraries: ComponentLibraries,
     pub acp_config: AcpHarnessConfig,
     pub detected_agents: Vec<DetectedAgent>,
@@ -342,6 +343,7 @@ impl WorkspaceState {
             session_themes: Default::default(),
             detected_shadcn: None,
             repo_scanned_components: vec![],
+            component_discovery: ComponentDiscovery::default(),
             component_libraries: ComponentLibraries::default(),
             acp_config,
             detected_agents,
@@ -436,6 +438,7 @@ impl WorkspaceState {
 
     pub(crate) fn set_repository_catalog(&mut self, catalog: ComponentCatalog) {
         self.repo_scanned_components = catalog.local_components;
+        self.component_discovery = catalog.discovery;
         self.component_libraries = catalog.libraries;
     }
 
@@ -453,6 +456,7 @@ impl WorkspaceState {
         }
         ComponentCatalog {
             local_components: merged,
+            discovery: self.component_discovery.clone(),
             libraries: self.component_libraries.clone(),
         }
     }

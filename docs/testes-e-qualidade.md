@@ -47,6 +47,35 @@ Os [testes de projeto novo](../tests/studio/new-project.spec.mjs) cobrem, també
 
 Os [testes dos primeiros passos de um design importado](../tests/studio/design-start.spec.mjs) cobrem a escolha de páginas e cores, pular sem gravar, a recusa quando um arquivo mudou e a sequência de telas no agente: espera pela instalação, parada, falha e continuação. As regras da sequência têm [testes próprios](../tests/designStart.test.mjs). Em Rust, `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib design_start` confere os arquivos gravados nas três bases.
 
+### Inventário da biblioteca de componentes
+
+Os [testes da biblioteca](../tests/componentLibrary.test.mjs) verificam o agrupamento de partes, os critérios de inclusão e a preservação do catálogo bruto para vínculos. As escolhas usam o caminho, o nome e o tipo de exportação. O teste `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib library_store` confere a gravação nos dados locais do aplicativo, o isolamento por perfil e a restauração da detecção automática.
+
+### Isolamento da prévia externa de componentes
+
+Entre os testes de `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib registry_preview`, o servidor de loopback exclusivo de teste serve apenas um [controle sintético](../tests/studio/registry-probe.html), confere a revisão, rejeita requisições com cookies, valida a rota de uso único e encerra o servidor. O [teste do Studio](../tests/studio/registry-preview.spec.mjs) usa o mesmo documento e a política de conteúdo do host com transporte simulado. Em Chromium, nos dois tamanhos de janela, o controle respondeu ao clique, as mensagens inválidas foram descartadas e o observador não recebeu as solicitações de imagem e de dados. Execute esse teste junto de `csp.spec.mjs` após `pnpm build`.
+
+**Limite confirmado no macOS 26.6.2, Apple Silicon.** Em 27/12/2026, com `pnpm tauri:dev`, uma instrumentação temporária carregou o controle no WKWebView do aplicativo. Com `sandbox="allow-scripts"`, o controle respondeu, o navegador bloqueou o DOM pai e o armazenamento local e o observador não recebeu solicitações de imagem ou de dados. Contudo, o controle detectou uma interface de IPC e conseguiu navegar o próprio iframe até outra rota do observador. A prova não chamou comandos nem tentou ler o repositório. Não há garantia de isolamento de arquivos. A instrumentação foi removida.
+
+**Superfície independente, macOS 26 com Apple Silicon.** O WebView do aplicativo continua proibido para a execução externa. A prévia usa outra WKWebView, sem a ponte Tauri, em uma área delimitada da janela. O documento fica em memória em um iframe opaco com CSP, dentro de uma página fixa. As regras de conteúdo e navegação, o armazenamento efêmero e o modo de bloqueio do WebKit são configurados antes da carga. A sessão não fornece endereço ao Studio. Em outras plataformas, inclusive macOS Intel, a prévia fica indisponível.
+
+Para repetir a prova com Xcode e uma sessão gráfica, execute `cargo test --manifest-path src-tauri/Cargo.toml --locked --features integration-inputs --lib registry_preview_native_surface -- --ignored`. Em 27/12/2026, no macOS 26.6.2 arm64, o [teste AppKit](../src-tauri/src/design_systems/registry_preview/proof.m) executou o controle próprio em uma janela com duas WKWebViews. O botão respondeu à atualização pelo canal dedicado. O controle não detectou IPC, WebRTC, WebTransport ou dispositivos de mídia, ficou sem acesso ao DOM pai, ao armazenamento local e ao arquivo sintético temporário. O teste releu o cookie sintético na outra WKWebView, confirmou nome, domínio e valor e verificou que ele estava ausente na prévia. O observador local não recebeu conexões ao solicitar imagem e dados na rota simulada do cliente Vite nem ao tentar navegar o próprio iframe. A prova conferiu também o posicionamento, a ocultação, a remoção automática após um erro tardio sem novo envio e o encerramento normal de uma segunda sessão. A cobertura se limita a esses casos e não usa dados do usuário ou código de terceiros.
+
+Os ambientes [Radix UI](../src-tauri/src/design_systems/registry_preview/runtime/radix/package.json) e [Base UI](../src-tauri/src/design_systems/registry_preview/runtime/base/package.json) fixam React e React DOM 19.3.1, class-variance-authority 0.7.1, clsx 2.1.1, lucide-react 1.96.0, tailwind-merge 3.7.3, react-day-picker 10.0.3 e date-fns 4.4.0. Cada base acrescenta seu pacote, radix-ui 1.9.1 ou @base-ui/react 1.10.0. O empacotador fornece o utilitário `cn`. A confirmação mostra o conjunto disponível, mesmo quando o item usa só uma parte. A prévia aceita até 16 itens, 48 arquivos, 512 KiB por arquivo e 2.000.000 de bytes de código no total. O npm usa arquivos de travamento próprios, sem executar scripts de instalação. O código do item só roda na superfície nativa após autorização.
+
+### Jornada da biblioteca
+
+```bash
+pnpm build
+pnpm exec playwright test --config tests/studio/playwright.config.mjs -g "library journey|registry preview|library gallery|library registry|library install|library actions"
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib registry_preview_stops_on_context_change
+cargo test --manifest-path src-tauri/Cargo.toml --locked --features integration-inputs --lib registry_preview_real_calendar -- --ignored --nocapture
+```
+
+- No [Studio](../tests/studio/component-catalog.spec.mjs), `library journey discovers previews and installs without duplicates` simula a ponte IPC e usa o runner Vite real. Compara a árvore do projeto descartável antes e depois das prévias e da revisão, exige encerramento das duas sessões e verifica o TSX após a instalação simulada e uma edição em disco. Ao voltar, exige um só cartão Calendar. A suíte cobre ainda foco e rolagem, vínculo de parte oculta, exemplo com filhos, falha de um cartão, origem offline e conflitos de instalação.
+- Em Unix, o teste de cancelamento acompanha os processos de instalação e seus filhos, a remoção do diretório temporário e a integridade do projeto. O último comando é opcional e requer rede, Node.js e npm. Confira que um teste foi executado. Ele consulta `@shadcn/calendar` e `@shadcn/button` nas duas bases, prepara o pacote real e compara todos os arquivos do diretório descartável, inclusive CSS, manifesto e lockfile. Não executa o componente nem instala no projeto.
+- No desktop, use `pnpm tauri:dev` com dois apps descartáveis, um por base, sem componentes na rota inicial. Busque **AvatarFallback**, edite as iniciais e o tamanho, compare prévia e JSX e salve uma mudança externa no TSX. Inclua e oculte um export próprio em **Gerenciar** e confira a escolha ao reabrir. Pare o Workbench antes de comparar os arquivos para evitar mudanças do cache do Vite. Atualize os registries, prepare e autorize o Calendar, encerre, autorize novamente e revise a instalação. Confira que o projeto continua intacto. Confirme a instalação, verifique o arquivo gravado, o número de cartões e a montagem pelo Vite. Registre separadamente a plataforma e os resultados do Studio, do empacotador e da janela real.
+
 ### Comandos Rust opcionais
 
 ```bash

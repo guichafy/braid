@@ -20,7 +20,7 @@
 - [Desempenho do Canvas](desempenho-canvas.md) — histórico compartilhado, atualizações incrementais e medições com 10 mil camadas.
 - [AGENTS.md](../AGENTS.md) — índice do harness de engenharia, regras globais, mapa de `AGENTS.md` por módulo e catálogo de skills em `.agents/skills/`.
 - [product-decisions.md](product-decisions.md) — decisões permanentes de produto e invariantes comportamentais que devem ser preservadas em evoluções futuras.
-- [storybook-workbench-preview.md](storybook-workbench-preview.md) — memória do projeto sobre a separação Design System vs. componentes do app e a adoção da prévia real via Vite no Workbench.
+- [storybook-workbench-preview.md](storybook-workbench-preview.md) — histórico do Workbench e orientações para o inspetor de **Vínculos**. Para usar a galeria, consulte a [biblioteca de componentes](guia-de-uso.md#componentes-react-do-projeto).
 - [analise-tecnica-2026-12-21.md](analise-tecnica-2026-12-21.md) — análise técnica de dívidas, riscos e lacunas de teste priorizadas.
 
 ## Especificações e planos

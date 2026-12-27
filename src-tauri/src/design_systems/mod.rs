@@ -8,10 +8,12 @@
 //!    (`radix-ui` -> `asChild`, `base-ui` -> `render` prop, `react-aria` -> `onPress`, `native` -> HTML5).
 
 pub(crate) mod guide;
+pub(crate) mod library_store;
 pub mod marketplace;
 mod npx;
 pub(crate) mod own_registry;
 pub mod registry;
+pub(crate) mod registry_preview;
 pub mod shadcn;
 pub mod shadcn_cli;
 pub mod shadcn_theme;

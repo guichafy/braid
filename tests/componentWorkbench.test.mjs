@@ -7,9 +7,7 @@ import {
   classifyWorkbenchComponent,
   computeInspectorTransform,
   groupWorkbenchComponents,
-  hasSimulatedPreview,
   isolatedProps,
-  resolveWorkbenchPreviewKind,
 } from "../src/lib/componentWorkbench.ts";
 
 test("converts only mapped primitive values and leaves optional defaults to React", () => {
@@ -115,67 +113,6 @@ test("keeps App.tsx in project group even when profile packageScope is broad", (
   const broadProfile = { ...acmeProfile, packageScope: "@", catalogComponents: [] };
   const app = makeComp({ id: "repo-app-0", name: "App", filePath: "src/App.tsx", importPath: "@/App" });
   assert.equal(classifyWorkbenchComponent(app, broadProfile), "project");
-});
-
-test("identifies simulated primitives accurately and resolves preview priority", () => {
-  assert.equal(hasSimulatedPreview("Button"), true);
-  assert.equal(hasSimulatedPreview("StatusBadge"), true);
-  assert.equal(hasSimulatedPreview("MetricCard"), true);
-  assert.equal(hasSimulatedPreview("TextField"), true);
-  assert.equal(hasSimulatedPreview("ChristmasScene"), false);
-  assert.equal(hasSimulatedPreview("BenefitsSection"), false);
-  assert.equal(hasSimulatedPreview("StatsSection"), false);
-  assert.equal(hasSimulatedPreview("TextLayer"), false);
-  assert.equal(hasSimulatedPreview("App"), false);
-
-  assert.equal(
-    resolveWorkbenchPreviewKind({
-      componentName: "ChristmasScene",
-      componentGroup: "project",
-      isRepoComponent: true,
-      livePreviewReady: false,
-    }),
-    "unavailable",
-  );
-  assert.equal(
-    resolveWorkbenchPreviewKind({
-      componentName: "ChristmasScene",
-      componentGroup: "project",
-      isRepoComponent: true,
-      livePreviewReady: true,
-    }),
-    "live",
-  );
-  // Starting real preview for project components must NOT alter DS Button preview by default.
-  assert.equal(
-    resolveWorkbenchPreviewKind({
-      componentName: "Button",
-      componentGroup: "design-system",
-      isRepoComponent: true,
-      livePreviewReady: true,
-      preferLiveForDesignSystem: false,
-    }),
-    "simulated",
-  );
-  assert.equal(
-    resolveWorkbenchPreviewKind({
-      componentName: "Button",
-      componentGroup: "design-system",
-      isRepoComponent: true,
-      livePreviewReady: true,
-      preferLiveForDesignSystem: true,
-    }),
-    "live",
-  );
-  assert.equal(
-    resolveWorkbenchPreviewKind({
-      componentName: "MetricCard",
-      componentGroup: "design-system",
-      isRepoComponent: false,
-      livePreviewReady: true,
-    }),
-    "simulated",
-  );
 });
 
 test("builds root app URL and computes stable context/focus transforms without iframe reflow", () => {

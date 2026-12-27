@@ -1,0 +1,8 @@
+{
+  "name": "figmify-preview-tools",
+  "private": true,
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "tailwindcss": "4.3.5"
+  }
+}

@@ -161,7 +161,7 @@ function ItemDetail({ id, project, chosen, reviewing, onChoose, onReview }: Deta
         {detail?.description && <p className="break-words">{detail.description}</p>}
       </header>
       <div className="flex flex-wrap gap-2">
-        <button className={primary} disabled={reviewing} onClick={onReview}>{reviewing ? "Analisando…" : "Revisar instalação"}</button>
+        <button className={primary} disabled={reviewing} onClick={onReview}>Revisar instalação</button>
         <button className={button} onClick={() => onChoose(!chosen)}>{chosen ? "Tirar da seleção" : "Selecionar"}</button>
       </div>
       {errors.detail && <p role="alert" className="break-words text-danger">{errors.detail}</p>}

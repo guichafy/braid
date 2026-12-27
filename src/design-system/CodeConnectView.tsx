@@ -30,7 +30,7 @@ import { LinkedStylesReport } from "./LinkedStylesReport";
 import { isolatedProps, isRepoScannedComponent, unwrittenDefaults, type IsolatedExample } from "../lib/componentWorkbench";
 import { StyleChangeStatus } from "./ComponentStyleFix";
 import { useConnectPreview } from "./useConnectPreview";
-import { ComponentExplorer } from "./ComponentExplorer";
+import { ComponentExplorer, linkedLocation, type LibraryLocation } from "./ComponentExplorer";
 import type { Part } from "./ComponentTemplates";
 import { FigmaMiniPreview } from "../editor/FigmaMiniPreview";
 import type {
@@ -42,6 +42,8 @@ import type {
   ParsedFigDocument,
   PropMapping,
   ScannedComponent,
+  DetectedShadcnConfig,
+  ShadcnAddOutcome,
   ComponentCatalog,
 } from "../types";
 
@@ -71,8 +73,13 @@ interface CodeConnectViewProps extends ColorActions {
   onCodeChanged: () => void;
   view: CodeConnectViewMode;
   onView: (view: CodeConnectViewMode) => void;
-  exploredId: string | null;
-  onExplore: (componentId: string) => void;
+  location: LibraryLocation;
+  onNavigate: (next: LibraryLocation) => void;
+  config: DetectedShadcnConfig | null;
+  agentBusy: boolean;
+  installRevision: number;
+  onInstalled: (result: ShadcnAddOutcome) => boolean;
+  repoPath: string | null;
   onAddToTemplate: (part: Part) => void;
   onUseInAgent: (text: string) => void;
   /** The link being edited, kept by the parent while this view is closed. */
@@ -137,8 +144,7 @@ export function CodeConnectView({
   onCodeChanged,
   view,
   onView,
-  exploredId,
-  onExplore,
+  location, onNavigate, config, repoPath, agentBusy, installRevision, onInstalled,
   onAddToTemplate,
   onUseInAgent,
   unsavedEntry,
@@ -756,9 +762,13 @@ export function CodeConnectView({
             </span>
             {matchedScannedComp && (
               <button type="button"
-                onClick={() => { onExplore(matchedScannedComp.id); onView("react"); }}
+                onClick={() => {
+                  if (!isRepoScannedComponent(matchedScannedComp)) return onOpenComponentCode(matchedScannedComp);
+                  onNavigate(linkedLocation(location, matchedScannedComp, componentCatalog, activeDesignSystem, config));
+                  onView("react");
+                }}
                 className="shrink-0 rounded-md border border-line bg-panel px-2 py-1 text-[11px] font-medium text-accent hover:border-accent">
-                Ver componente
+                {isRepoScannedComponent(matchedScannedComp) ? "Ver componente" : "Abrir código"}
               </button>
             )}
           </div>
@@ -1269,19 +1279,24 @@ export function CodeConnectView({
     </section>
     {colorActions.active && view === "react" && (
       <ComponentExplorer
+        agentBusy={agentBusy}
+        installRevision={installRevision}
+        onInstalled={onInstalled}
         catalog={componentCatalog}
         activeDesignSystem={activeDesignSystem}
         links={registry.entries}
         linkTarget={linkTarget}
-        selectedId={exploredId}
-        onSelect={onExplore}
+        location={location}
+        onNavigate={onNavigate}
+        config={config}
+        contextKey={contextKey}
+        repoPath={repoPath}
         onLink={linkComponent}
         onOpenLink={openLink}
         onAddToTemplate={onAddToTemplate}
         onUseInAgent={onUseInAgent}
         onOpenComponentCode={onOpenComponentCode}
         onSelectRepo={onSelectRepo}
-        sidebarHeader={<h1 className="text-xs font-semibold text-body">Componentes React</h1>}
       />
     )}
     </div>

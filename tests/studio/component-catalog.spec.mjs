@@ -1,6 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { withReactPreview } from "./live-react.mjs";
+import { mountLibrary, projectFiles, withReactPreview } from "./live-react.mjs";
 import { test, expect, holdAnswer, origin, readPixels, serveApp, openDesigner, openDeveloper, viewSelect } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
@@ -62,7 +62,7 @@ const sampleCatalog = () => ({
       sourcePreview: "export function TextLayer({ text }) { return <span>{text}</span>; }",
     },
     {
-      id: "sample-metric-card",
+      id: "repo-metric-card",
       name: "MetricCard",
       filePath: "src/components/ui/MetricCard.tsx",
       importPath: "@/components/ui/MetricCard",
@@ -184,179 +184,308 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.unexpectedCommands)).toEqual([]);
 });
 
-test("scrolls a long linked catalog without moving the page or the static preview", async ({ page }) => {
+async function manyCards(page) {
+  await setupColorProject(page);
+  await page.evaluate(plan => {
+    window.workbenchPreviewPlan = plan;
+    const { localComponents } = window.projectDocuments.componentCatalog;
+    for (let i = 0; i < 60; i++) {
+      const name = `Widget${i}`;
+      localComponents.push({ ...localComponents[1], props: [], id: "repo-" + name, name,
+        importPath: `@/widgets/${name}`, filePath: `src/widgets/${name}.tsx` });
+    }
+  }, samplePreviewPlan());
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+}
+
+test("library gallery returns to the same card", async ({ page }) => {
+  await manyCards(page);
+  const grid = explorer(page).getByRole("list", { name: "Galeria de componentes" });
+  await expect(grid).toBeVisible();
+  const search = explorer(page).getByRole("searchbox");
+  await search.fill("widget");
+  const card = grid.getByRole("button", { name: /^Widget59 / });
+  await expect(card).not.toBeInViewport();
+  await card.scrollIntoViewIfNeeded();
+  const previousTop = await grid.evaluate(el => el.scrollTop);
+  expect(previousTop).toBeGreaterThan(0);
+  await card.press("Enter");
+  await button(page, "Voltar à galeria").click();
+  await expect(card).toBeFocused();
+  expect(await grid.evaluate(el => el.scrollTop)).toBe(previousTop);
+  await expect(search).toHaveValue("widget");
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(page.viewportSize().height);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(explorer(page).getByText("Prévia simulada")).toHaveCount(0);
+});
+
+test("library gallery groups hidden linked parts", async ({ page }) => {
   await setupColorProject(page);
   await page.evaluate(() => {
     const { componentCatalog, codeConnect } = window.projectDocuments;
-    for (let i = 0; i < 60; i++) {
-      const name = `Widget${i}`;
-      const importPath = `@/widgets/${name}`;
-      componentCatalog.localComponents.push({ ...componentCatalog.localComponents[0],
-        id: name, name, importPath, filePath: `src/widgets/${name}.tsx`, exportType: "named" });
-      codeConnect.entries.push({ ...codeConnect.entries[0], id: name, componentName: name, importPath, figmaNamePattern: name });
+    const importPath = "@/components/ui/avatar";
+    for (const name of ["Avatar", "AvatarFallback"]) {
+      componentCatalog.localComponents.push({ ...componentCatalog.localComponents[1], id: "repo-" + name,
+        name, importPath, filePath: "src/components/ui/avatar.tsx", props: name === "Avatar"
+          ? [{ name: "size", propType: "enum", required: false, options: ["sm", "lg"], defaultValue: null }] : [] });
     }
+    Object.assign(codeConnect.entries[0], { componentName: "AvatarFallback", importPath });
   });
   await button(page, "Abrir projeto").click();
   await explore(page);
-  const preview = explorer(page).getByText("Prévia simulada", { exact: true });
-  await expect(preview).toBeInViewport();
-  const before = await preview.boundingBox();
-  const last = explorer(page).getByRole("button", { name: /Widget59.*Vinculado/ });
-  await expect(last).not.toBeInViewport();
-  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(page.viewportSize().height);
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toBeInViewport({ ratio: 1 });
-  expect(await preview.boundingBox()).toEqual(before);
-  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const search = explorer(page).getByRole("searchbox");
+  await search.fill("AvatarFallback");
+  const avatar = explorer(page).getByRole("button", { name: /^Avatar / });
+  await expect(avatar).toHaveCount(1);
+  await expect(explorer(page).getByRole("button", { name: /^AvatarFallback/ })).toHaveCount(0);
+  await avatar.click();
+  await explorer(page).getByLabel("Tamanho").selectOption("lg");
+  await explorer(page).getByLabel("Iniciais").fill("BR");
+  await button(page, "Ver JSX").click();
+  await expect(explorer(page).getByRole("tabpanel")).toContainText('<Avatar size="lg">');
+  await expect(explorer(page).getByRole("tabpanel")).toContainText("<AvatarFallback>BR</AvatarFallback>");
+  await componentAction(page, "Adicionar ao template");
+  const confirm = page.getByRole("dialog", { name: "Adicionar à composição" });
+  await expect(confirm).toContainText("filhos configurados");
+  await expect(button(confirm, "Copiar JSX completo")).toBeEnabled();
+  await button(confirm, "Cancelar").click();
+  await button(page, "Voltar à galeria").click();
+  await button(page, "Gerenciar").click();
+  await page.getByRole("combobox", { name: /Exibição de Avatar/ }).selectOption("hide");
+  await button(page.getByRole("dialog"), "Fechar").click();
+  await expect(avatar).toHaveCount(0);
+  await openDesigner(page, "links");
+  await button(page, "Ver componente").click();
+  const partsTab = explorer(page).getByRole("tab", { name: /Partes/ });
+  await expect(partsTab).toHaveAttribute("aria-selected", "true");
+  await expect(button(explorer(page), "AvatarFallback")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(explorer(page), "Button/Primary")).toBeVisible();
 });
 
-test("keeps Design System button preview unchanged after starting live preview, opens Props in a modal, and uses real-app React inspector for project components", async ({ page }) => {
+test("library gallery keeps the edited example across a rescan only for the same export and profile", async ({ page }) => {
+  const catalog = sampleCatalog();
+  const item = catalog.localComponents[1];
+  catalog.localComponents.push({ ...item, id: "repo-badge", name: "Badge",
+    importPath: "@/components/ui/badge", filePath: "src/components/ui/badge.tsx" });
+  await page.evaluate(componentCatalog => { window.projectDocuments = { componentCatalog }; }, catalog);
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  await galleryCard(page, "Button").click();
+  const content = explorer(page).getByLabel("Conteúdo");
+  await content.fill("Comprar");
+  await button(page, "Ver JSX").click();
+  const jsx = explorer(page).getByRole("tabpanel", { name: "JSX" }).locator("pre");
+  await expect(jsx).toContainText("<Button>Comprar</Button>");
+  const index = await holdAnswer(page, "library_state");
+  item.id = "repo-button-99";
+  await page.evaluate(componentCatalog => window.emitCatalogUpdate({ componentCatalog }), catalog);
+  await index.held();
+  await index.release();
+  await expect(jsx).toContainText("<Button>Comprar</Button>");
+  await button(page, "Voltar à galeria").click();
+  await galleryCard(page, "Badge").click();
+  await expect(content).toHaveValue("");
+  await content.fill("Promoção");
+  await page.evaluate(() => window.emitWorkspaceUpdate({ activeDesignSystemId: "shadcn-base-ui" }));
+  await galleryCard(page, "Badge").click();
+  await expect(content).toHaveValue("");
+});
+
+test("library gallery limits concurrent mounts", async ({ page }) => {
+  await manyCards(page);
+  const tiles = page.locator('iframe[title="Miniatura do componente"]');
+  await button(explorer(page), "Iniciar prévia").first().click();
+  await button(page.getByRole("dialog"), "Confiar e iniciar").click();
+  // The fixture never answers a render request. All attached documents are still starting.
+  await expect(tiles.first()).toBeAttached();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  const peakStarts = await tiles.count();
+  expect(peakStarts).toBeLessThanOrEqual(4);
+  const first = explorer(page).getByRole("listitem").first().locator("iframe");
+  await expect(first).toHaveCount(1);
+  await galleryCard(page, "Widget59").scrollIntoViewIfNeeded();
+  await expect(first).toHaveCount(0);
+  await expect(tiles.first()).toBeAttached();
+  await explorer(page).getByRole("searchbox").fill("inexistente");
+  await expect(tiles).toHaveCount(0);
+  const activeAfterExit = await tiles.count();
+  expect(activeAfterExit).toBe(0);
+  await button(page, "Limpar filtros").click();
+  await expect(galleryCard(page, "Button")).toBeVisible();
+});
+
+const galleryCard = (page, name) => explorer(page).getByRole("button", { name: new RegExp("^" + name + " ") });
+async function componentAction(page, name) {
+  await button(explorer(page), "Mais ações").click();
+  await button(explorer(page), name).click();
+}
+
+async function setupNestedExamples(page) {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    const { componentCatalog, codeConnect } = window.projectDocuments;
+    for (const name of ["Avatar", "AvatarImage", "AvatarFallback", "Tooltip", "TooltipProvider", "TooltipTrigger", "TooltipContent"]) {
+      const file = name.startsWith("Avatar") ? "avatar" : "tooltip";
+      componentCatalog.localComponents.push({ ...componentCatalog.localComponents[1], id: "repo-" + name,
+        name, importPath: "@/components/ui/" + file, filePath: "src/components/ui/" + file + ".tsx",
+        props: name === "Tooltip" ? [{ name: "delayDuration", propType: "number", required: false, options: [], defaultValue: null }] : [] });
+    }
+    Object.assign(codeConnect.entries[0], { componentName: "AvatarImage", importPath: "@/components/ui/avatar" });
+  });
+  await button(page, "Abrir projeto").click();
+}
+
+test("library actions preserve nested root props and part text in compositions", async ({ page }) => {
+  await setupNestedExamples(page);
+  await explore(page);
+  const add = async () => {
+    await componentAction(page, "Adicionar ao template");
+    await button(page.getByRole("dialog", { name: "Adicionar à composição" }), "Adicionar").click();
+  };
+  await galleryCard(page, "Tooltip").click();
+  await explorer(page).getByLabel("delayDuration").fill("370");
+  await add();
+  await button(page, "Voltar à galeria").click();
+  await galleryCard(page, "Avatar").click();
+  await explorer(page).getByLabel("Iniciais").fill("BR");
+  await explorer(page).getByRole("tab", { name: /Partes/ }).click();
+  await button(explorer(page), "AvatarFallback").click();
+  await add();
+  await button(sections(page), "Composições").click();
+  const jsx = page.getByRole("region", { name: "Composição do template" }).locator("pre");
+  await expect(jsx).toContainText("<Tooltip delayDuration={370} />");
+  await expect(jsx).toContainText("<AvatarFallback>BR</AvatarFallback>");
+});
+
+test("library actions request the linked part even when the example omits it", async ({ page }) => {
+  await setupNestedExamples(page);
+  await openDesigner(page, "links");
+  await button(page, "Ver componente").click();
+  await expect(button(explorer(page), "AvatarImage")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Usar no código").click();
+  const request = page.getByRole("textbox", { name: "Pedido ao agente" });
+  await expect(request).toHaveValue(/Implemente a seleção com AvatarImage de @\/components\/ui\/avatar/);
+  await expect(request).toHaveValue(/<AvatarFallback>LM<\/AvatarFallback>/);
+});
+
+test("library actions explain an incomplete example before adding the export", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    window.projectDocuments.componentCatalog.localComponents[1].props.push({
+      name: "onPress", propType: "() => void", required: true, options: [], defaultValue: null,
+    });
+  });
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  await galleryCard(page, "Button").click();
+  await expect(explorer(page).getByRole("tab", { name: /Partes/ })).toHaveCount(0);
+  await componentAction(page, "Adicionar ao template");
+  const confirm = page.getByRole("dialog", { name: "Adicionar à composição" });
+  await expect(confirm).toContainText("onPress");
+  await expect(confirm).toContainText("sem valores");
+  await button(confirm, "Cancelar").click();
+});
+
+test("library gallery runs local exports without the app route and restores values", async ({ page }) => {
+  const catalog = sampleCatalog();
   await page.evaluate(({ catalog, plan }) => {
     window.projectDocuments = { componentCatalog: catalog };
     window.workbenchPreviewPlan = plan;
-  }, { catalog: sampleCatalog(), plan: samplePreviewPlan() });
-
-  await button(page, "Abrir projeto").click();
-  await explore(page);
-
-  // Simplified screen removes bottom Props and JSX/source cards.
-  await expect(page.getByText("JSX e código-fonte")).toHaveCount(0);
-
-  const dsList = page.getByRole("list", { name: /Design System/ });
-  const projectList = page.getByRole("list", { name: /Componentes do projeto/ });
-
-  await expect(dsList).toContainText("Button");
-  await expect(dsList).toContainText("MetricCard");
-  await expect(dsList).not.toContainText("ChristmasScene");
-  await expect(projectList).toContainText("App");
-  await expect(projectList).toContainText("ChristmasScene");
-  await expect(projectList).toContainText("TextLayer");
-
-  // Repo Button shows its Design System preview initially.
-  await expect(page.getByText("Prévia simulada", { exact: true })).toBeVisible();
-
-  // Start real preview on ChristmasScene (project component).
-  await projectList.getByRole("button", { name: /ChristmasScene/ }).click();
-  await expect(page.getByText("Sem prévia estática")).toBeVisible();
-
-  await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
-  const dialog = page.getByRole("dialog", { name: /Iniciar prévia real com inspetor React/ });
-  await expect(dialog).toContainText("/projects/Loja");
-  await button(dialog, "Cancelar").click();
-  await expect(dialog).toBeHidden();
-  expect(await page.evaluate(() => window.workbenchPreviewRequests)).toEqual([]);
-
-  await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
-  await button(dialog, "Confiar e iniciar").click();
-  await expect(dialog).toBeHidden();
-
-  await expect(page.getByText("Prévia real (App + Inspetor React)")).toBeVisible();
-  await expect(page.getByText("510 × 216 px")).toBeVisible();
-  await expect(
-    page.frameLocator('iframe[title="Prévia real do app: ChristmasScene"]').getByText("App real montado"),
-  ).toBeVisible();
-
-  // Selecting Button under Design System MUST preserve its Design System preview (not switch to full app)!
-  await dsList.getByRole("button", { name: /Button/ }).click();
-  await expect(page.getByText("Prévia simulada", { exact: true })).toBeVisible();
-  // Opt-in toggle lets user inspect Button in the running app only if requested.
-  const dsToggle = page.getByRole("group", { name: "Prévia do Design System" });
-  await expect(button(dsToggle, "Design System")).toHaveAttribute("aria-pressed", "true");
-  await button(dsToggle, "No app").click();
-  await expect(page.getByText("Prévia real (App + Inspetor React)")).toBeVisible();
-  await button(dsToggle, "Design System").click();
-  await expect(page.getByText("Prévia simulada", { exact: true })).toBeVisible();
-
-  // Multi-instance TextLayer shows live DOM props inside the Props modal!
-  await projectList.getByRole("button", { name: /TextLayer/ }).click();
-  const instanceGroup = page.getByRole("group", { name: "Instância no DOM" });
-  await expect(instanceGroup).toContainText("1 / 2");
-  await button(page, "Props do componente").click();
-  const propsDialog = page.getByRole("dialog", { name: /Props · <TextLayer \/>/ });
-  await expect(propsDialog).toBeVisible();
-  await expect(propsDialog).toContainText("Props em execução no DOM");
-  await expect(propsDialog).toContainText('"Ofertas"');
-  await button(propsDialog, "Fechar").click();
-  await expect(propsDialog).toBeHidden();
-
-  // Switch to instance #2 and verify updated runtime props in modal.
-  await instanceGroup.getByRole("button", { name: "Próxima instância" }).click();
-  await expect(instanceGroup).toContainText("2 / 2");
-  await button(page, "Props do componente").click();
-  await expect(propsDialog).toContainText('"Kits"');
-  await button(propsDialog, "Fechar").click();
-
-  // Element picker mode selects Button in live view when clicked inside iframe.
-  await page.getByRole("button", { name: "Inspecionar", exact: true }).click();
-  await page
-    .frameLocator('iframe[title="Prévia real do app: TextLayer"]')
-    .locator("#cta")
-    .click();
-  await expect(page.getByRole("heading", { name: "<Button />" })).toBeVisible();
-  await expect(page.getByText("Prévia real (App + Inspetor React)")).toBeVisible();
-
-  // Stopping and restarting remembers trust without re-prompting.
-  await button(page, "Parar prévia").click();
-  await projectList.getByRole("button", { name: /ChristmasScene/ }).click();
-  await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("Prévia real · :54321")).toBeVisible();
+  }, { catalog, plan: samplePreviewPlan() });
+  await withReactPreview(page, catalog, async () => {
+    await button(page, "Abrir projeto").click();
+    await explore(page);
+    await expect(galleryCard(page, "Button")).toBeVisible();
+    await expect(galleryCard(page, "Chip")).toHaveCount(0);
+    await expect(galleryCard(page, "ChristmasScene")).toHaveCount(0);
+    await expect(galleryCard(page, "App")).toHaveCount(0);
+    const start = button(explorer(page), "Iniciar prévia").first();
+    await start.click();
+    const dialog = page.getByRole("dialog", { name: /Iniciar prévia real com inspetor React/ });
+    await expect(dialog).toContainText("/projects/Loja");
+    await button(dialog, "Cancelar").click();
+    await expect(dialog).toBeHidden();
+    expect(await page.evaluate(() => window.workbenchPreviewRequests)).toEqual([]);
+    await start.click();
+    await button(dialog, "Confiar e iniciar").click();
+    const tile = explorer(page).getByRole("listitem").filter({ hasText: "Button" });
+    await expect(tile.frameLocator("iframe").getByText("Continuar")).toBeVisible({ timeout: 12000 });
+    await expect(tile.locator("iframe")).toHaveAttribute("inert", "");
+    await expect(explorer(page)).toContainText("O export não está disponível");
+    await galleryCard(page, "Button").click();
+    const detail = page.frameLocator('iframe[title="Prévia do componente"]');
+    await explorer(page).getByLabel("Conteúdo").fill("Comprar");
+    await expect(detail.getByText("Comprar")).toBeVisible();
+    await button(page, "Ver JSX").click();
+    await expect(explorer(page).getByRole("tabpanel").locator("pre")).toContainText("<Button>Comprar</Button>");
+    await button(page, "Restaurar valores").click();
+    await expect(detail.getByText("Continuar")).toBeVisible();
+    await expect(explorer(page).getByText("Prévia simulada")).toHaveCount(0);
+    await button(page, "Parar prévia").click();
+    await expect(page.locator('iframe[title="Contexto da biblioteca"]')).toHaveCount(0);
+    await button(page, "Saída").click();
+    await expect(page.getByRole("region", { name: "Saída da prévia real" })).toContainText("encerrada");
+    await start.click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(detail.getByText("Continuar")).toBeVisible();
+    await button(page, "Parar prévia").click();
+  }, { library: true, themeButton: true });
 });
 
-test("opens repository component code and node_modules dependency code directly in Desenvolvedor → Arquivos", async ({ page }) => {
-  await page.evaluate((catalog) => {
-    window.projectDocuments = { componentCatalog: catalog };
-  }, sampleCatalog());
-
-  await button(page, "Abrir projeto").click();
-  await explore(page);
-
-  // 1. Repository component jumps to Desenvolvedor → Arquivos and displays the file.
-  const projectList = page.getByRole("list", { name: /Componentes do projeto/ });
-  await projectList.getByRole("button", { name: /ChristmasScene/ }).click();
-  await button(page, "Abrir código").click();
-
-  await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Conteúdo do arquivo" })).toContainText(
-    "export function ChristmasScene()",
-  );
-
-  // 2. Dependency component (@mui/material Chip) jumps to Desenvolvedor → Arquivos and shows node_modules code!
-  await openDeveloper(page);
-  await explore(page);
-  const dsList = page.getByRole("list", { name: /Design System/ });
-  await dsList.getByRole("button", { name: /Chip/ }).click();
-  await button(page, "Abrir código").click();
-
-  await expect(page.getByText("Dependência · node_modules")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Conteúdo do arquivo" })).toContainText(
-    "export declare function Chip()",
-  );
+test("library gallery keeps filters and safe diagnostics when Vite fails", async ({ page }) => {
+  await manyCards(page);
+  await explorer(page).getByRole("combobox", { name: "Origem" }).selectOption("Projeto");
+  await explorer(page).getByRole("button", { name: /^Locais/ }).click();
+  await page.evaluate(() => window.emitWorkbenchPreviewUpdate({
+    status: "error", logs: [{ id: 1, stream: "stderr", text: "Raw runner output" }],
+  }));
+  await expect(explorer(page).getByRole("alert")).toContainText("Falha ao iniciar");
+  await button(explorer(page), "Saída").click();
+  await expect(explorer(page)).not.toContainText("Raw runner output");
+  await expect(explorer(page).getByRole("combobox", { name: "Origem" })).toHaveValue("Projeto");
+  await expect(explorer(page).getByRole("button", { name: /^Locais/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(explorer(page).getByText("Prévia simulada")).toHaveCount(0);
 });
 
-test("previews a card that takes only children without inventing a value", async ({ page }) => {
-  await page.evaluate((catalog) => {
-    window.projectDocuments = { componentCatalog: catalog };
-  }, {
-    localComponents: [
-      {
-        id: "profile-mui-card",
-        name: "Card",
-        filePath: "",
-        importPath: "@mui/material/Card",
-        exportType: "default",
-        description: null,
-        props: [
-          { name: "children", propType: "ReactNode", required: true, options: [], defaultValue: "Pedidos no mês" },
-        ],
-        sourcePreview: "",
-      },
-    ],
+test("library gallery explains unsupported projects and removed exports", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => { window.workbenchPreviewUnsupported = "Projeto sem Vite."; });
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  await galleryCard(page, "Button").click();
+  await expect(explorer(page)).toContainText("Projeto sem Vite.");
+  await expect(button(explorer(page), "Iniciar prévia")).toHaveCount(0);
+  await page.evaluate(() => {
+    const catalog = window.projectDocuments.componentCatalog;
+    catalog.localComponents[1].id = "repo-button-99";
+    window.emitCatalogUpdate({ componentCatalog: catalog });
   });
+  await expect(explorer(page).getByRole("heading")).toHaveText("Button");
+  await page.evaluate(() => {
+    const catalog = window.projectDocuments.componentCatalog;
+    catalog.localComponents.splice(1, 1);
+    window.emitCatalogUpdate({ componentCatalog: catalog });
+  });
+  await expect(explorer(page)).toContainText("não está mais na biblioteca");
+});
+
+test("opens repository component code and node_modules dependency code in Desenvolvedor → Arquivos", async ({ page }) => {
+  await setupColorProject(page);
   await button(page, "Abrir projeto").click();
   await explore(page);
-  await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /Card/ }).click();
-  await expect(page.getByRole("article")).toHaveText("Pedidos no mês");
+  await button(page, "Gerenciar").click();
+  await page.getByRole("combobox", { name: /Exibição de ChristmasScene/ }).selectOption("include");
+  await button(page.getByRole("dialog"), "Fechar").click();
+  await galleryCard(page, "ChristmasScene").click();
+  await componentAction(page, "Abrir código");
+  await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conteúdo do arquivo" })).toContainText("export function ChristmasScene()");
+  await openDesigner(page, "links");
+  await page.getByLabel("Selecionar componente do Design System").selectOption("profile-mui-chip");
+  await button(page, "Abrir código").click();
+  await expect(page.getByText("Dependência · node_modules")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conteúdo do arquivo" })).toContainText("export declare function Chip()");
 });
 
 test("saves a composition with edited props and restores its imports from the catalog", async ({ page }) => {
@@ -365,9 +494,10 @@ test("saves a composition with edited props and restores its imports from the ca
   }, sampleCatalog());
   await button(page, "Abrir projeto").click();
   await explore(page);
-  await button(page, "Adicionar ao template").click();
+  await galleryCard(page, "Button").click();
+  await componentAction(page, "Adicionar ao template");
   // Adding stays with the components.
-  await expect(page.getByRole("heading", { name: "<Button />" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Button" })).toBeVisible();
   await expect(page.getByText(/Button adicionado ao template/)).toBeVisible();
   await button(sections(page), "Composições").click();
   await page.getByLabel("Nome do template").fill("Ofertas");
@@ -379,7 +509,7 @@ test("saves a composition with edited props and restores its imports from the ca
   await button(sections(page), "Composições").click();
   await expect(page.getByLabel("Nome do template")).toHaveValue("Ofertas");
 
-  await page.getByLabel("Componente do template").selectOption("sample-metric-card");
+  await page.getByLabel("Componente do template").selectOption("repo-metric-card");
   await button(page, "Adicionar").click();
   await button(page, "Subir MetricCard").click();
   await button(page, "Salvar template").click();
@@ -466,8 +596,8 @@ test("a pending Canvas permission leads from Vínculos to the Canvas chat withou
 
   // Linking from Componentes lands on the chat too, and the link waits there.
   await explore(page);
-  await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /^MetricCard/ }).click();
-  await button(page, "Vincular ao Figma").click();
+  await galleryCard(page, "MetricCard").click();
+  await componentAction(page, "Vincular ao Figma");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
   await button(page, "Permitir uma vez").click();
   await openDesigner(page, "links");
@@ -583,8 +713,7 @@ test("promises to remember the approval only when the configuration can be check
     await button(page, "Abrir projeto").click();
     await openDeveloper(page);
     await explore(page);
-    await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
-    await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
+    await button(explorer(page), "Iniciar prévia").first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("o servidor da prévia é encerrado automaticamente");
     await expect(dialog.getByText("O Figmify lembra esta aprovação")).toHaveCount(approvalLasts ? 1 : 0);
@@ -598,8 +727,7 @@ test("a refused start shows the current plan, which can then be confirmed", asyn
   }, { catalog: sampleCatalog(), plan: samplePreviewPlan() });
   await button(page, "Abrir projeto").click();
   await explore(page);
-  await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
-  const start = page.getByRole("button", { name: "Iniciar prévia real" }).first();
+  const start = button(explorer(page), "Iniciar prévia").first();
   const dialog = page.getByRole("dialog");
   const change = (patch) => page.evaluate((value) => {
     window.workbenchPreviewPlan = { ...window.workbenchPreviewPlan, ...value };
@@ -616,34 +744,35 @@ test("a refused start shows the current plan, which can then be confirmed", asyn
   await change({ trusted: true });
   await openDeveloper(page, "files");
   await explore(page);
-  await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
   await change({ revision: "rev-wb-4", trusted: false });
   await start.click();
   await expect(dialog.getByRole("alert")).toContainText("A configuração do projeto mudou.");
   await button(dialog, "Confiar e iniciar").click();
-  await expect(page.getByText("Prévia real (App + Inspetor React)")).toBeVisible();
+  await expect(button(explorer(page), "Parar prévia")).toBeVisible();
   expect((await page.evaluate(() => window.workbenchPreviewRequests)).map(({ revision, trust }) => [revision, trust]))
     .toEqual([["rev-wb-2", true], ["rev-wb-3", false], ["rev-wb-4", true]]);
 });
 
-test("counts only the instances of each component, whatever file created them", async ({ page }) => {
+test("counts only the instances of each linked component, whatever file created them", async ({ page }) => {
   const catalog = sampleCatalog();
   const listed = catalog.localComponents.find((item) => item.name === "Button");
   catalog.localComponents.push({ ...listed, id: "repo-other", filePath: "Other.tsx", importPath: "@/Other" });
+  await setupColorProject(page);
   await page.evaluate(({ catalog, plan }) => {
-    window.projectDocuments = { componentCatalog: catalog };
+    window.projectDocuments.componentCatalog = catalog;
     window.workbenchPreviewPlan = plan;
   }, { catalog, plan: samplePreviewPlan() });
   await withReactPreview(page, catalog, async () => {
     await button(page, "Abrir projeto").click();
-    await openDeveloper(page);
-    await explore(page);
-    await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
-    await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
+    await openDesigner(page, "links");
+    await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
-    const item = (path) => page.getByRole("listitem").filter({ hasText: path });
-    await expect(item("@/components/ui/Button")).toContainText("×2", { timeout: 12000 });
-    await expect(item("@/Other")).toContainText("×1");
+    const instances = page.getByLabel("Instância React");
+    await expect(instances.locator("option")).toHaveCount(3, { timeout: 12000 });
+    await instances.selectOption("1");
+    await expect(instances).toHaveValue("1");
+    await page.getByLabel("Selecionar componente do Design System").selectOption("repo-other");
+    await expect(instances.locator("option")).toHaveCount(2);
   });
 });
 
@@ -944,8 +1073,8 @@ test("follows a mapping started on Canvas after linking with a Canvas permission
   await request.press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
   await explore(page);
-  await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /^MetricCard/ }).click();
-  await button(page, "Vincular ao Figma").click();
+  await galleryCard(page, "MetricCard").click();
+  await componentAction(page, "Vincular ao Figma");
   await page.getByRole("tab", { name: /^Layers/ }).click();
   await page.getByText("Date/Range", { exact: true }).first().click();
   await button(page.getByRole("region", { name: "Code Connect da camada" }), "+ Mapear no Code Connect").click();
@@ -958,11 +1087,11 @@ test("links a React component to a Figma layer and opens each one from the other
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
   await explore(page);
-  const list = page.getByRole("list", { name: /Design System/ });
+  const list = explorer(page);
   await expect(list.getByRole("button", { name: /^Button/ })).toContainText("Vinculado");
   await expect(list.getByRole("button", { name: /^MetricCard/ })).not.toContainText("Vinculado");
   await list.getByRole("button", { name: /^MetricCard/ }).click();
-  await button(page, "Vincular ao Figma").click();
+  await componentAction(page, "Vincular ao Figma");
 
   await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(linksTab(page)).toHaveAttribute("aria-current", "page");
@@ -973,13 +1102,12 @@ test("links a React component to a Figma layer and opens each one from the other
   await button(page, "Salvar vínculo").click();
 
   await button(page, "Ver componente").click();
-  await expect(page.getByRole("heading", { name: "<MetricCard />" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "MetricCard" })).toBeVisible();
   await expect(viewSelect(page)).toHaveValue("code");
   await expect(button(sections(page), "No projeto")).toHaveAttribute("aria-pressed", "true");
   await openDesigner(page, "links");
   await page.getByRole("button", { name: /^Button\/Primary/ }).click();
   await explore(page);
-  await list.getByRole("button", { name: /^MetricCard/ }).click();
   await button(page.getByRole("group", { name: "Vínculos do componente" }), "Card/Metric").click();
   await expect(linksTab(page)).toHaveAttribute("aria-current", "page");
   await expect(name).toHaveValue("Card/Metric");
@@ -992,21 +1120,20 @@ test("keeps an unsaved link across both views and asks before replacing it", asy
   const notes = page.getByRole("textbox", { name: "Notas de uso para o agente" });
   await notes.fill("Em edição");
   await explore(page);
-  await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /^MetricCard/ }).click();
-  await button(page, "Adicionar ao template").click();
+  await galleryCard(page, "MetricCard").click();
+  await componentAction(page, "Adicionar ao template");
   // Adding keeps the component on screen, for more to be added.
-  await expect(page.getByRole("heading", { name: "<MetricCard />" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "MetricCard" })).toBeVisible();
 
   page.once("dialog", (dialog) => dialog.dismiss());
-  await button(page, "Vincular ao Figma").click();
+  await componentAction(page, "Vincular ao Figma");
   await expect(explorer(page)).toBeVisible();
   await openDesigner(page, "links");
   await expect(notes).toHaveValue("Em edição");
 
   await explore(page);
-  await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /^MetricCard/ }).click();
   page.once("dialog", (dialog) => dialog.accept());
-  await button(page, "Vincular ao Figma").click();
+  await componentAction(page, "Vincular ao Figma");
   await expect(page.getByRole("textbox", { name: "Componente React" })).toHaveValue("MetricCard");
   await expect(notes).toHaveValue("");
 });
@@ -1024,7 +1151,8 @@ test("keeps an unsaved link while the person visits Composições, the chat and 
   };
 
   await explore(page);
-  await button(page, "Adicionar ao template").click();
+  await galleryCard(page, "Button").click();
+  await componentAction(page, "Adicionar ao template");
   await button(sections(page), "Composições").click();
   await button(page, "Ver componentes").click();
   await unchanged();
@@ -1033,7 +1161,7 @@ test("keeps an unsaved link while the person visits Composições, the chat and 
   await expect(button(tools(page), "App")).toHaveAttribute("aria-current", "page");
   await unchanged();
 
-  await button(page, "Abrir código").click();
+  await componentAction(page, "Abrir código");
   await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeVisible();
   await unchanged();
 
@@ -1055,8 +1183,8 @@ test("fills the Figma layer that was waiting for a component", async ({ page }) 
   await openDesigner(page, "links");
   await page.getByRole("button", { name: /^Badge\/New/ }).click();
   await explore(page);
-  await page.getByRole("list", { name: /Design System/ }).getByRole("button", { name: /^MetricCard/ }).click();
-  await button(page, "Vincular a “Badge/New”").click();
+  await galleryCard(page, "MetricCard").click();
+  await componentAction(page, "Vincular a “Badge/New”");
   await expect(page.getByRole("textbox", { name: "Nome ou padrão no Figma" })).toHaveValue("Badge/New");
   await expect(page.getByRole("textbox", { name: "Componente React" })).toHaveValue("MetricCard");
 });
@@ -1076,11 +1204,11 @@ test("starting the preview from the components does not open a hidden comparison
   await page.evaluate((plan) => { window.workbenchPreviewPlan = plan; }, samplePreviewPlan());
   await button(page, "Abrir projeto").click();
   await explore(page);
-  await page.getByRole("list", { name: /Componentes do projeto/ }).getByRole("button", { name: /ChristmasScene/ }).click();
-  await page.getByRole("button", { name: "Iniciar prévia real" }).first().click();
+  await button(explorer(page), "Iniciar prévia").first().click();
   await button(page.getByRole("dialog"), "Confiar e iniciar").click();
-  await expect(page.getByText("Prévia real (App + Inspetor React)")).toBeVisible();
-  await expect(page.locator('iframe[title^="Prévia real do app:"]')).toHaveCount(1);
+  await expect(button(explorer(page), "Parar prévia")).toBeVisible();
+  await expect(page.locator('iframe[title^="Prévia real do app:"]')).toHaveCount(0);
+  await expect(page.locator('iframe[title="Contexto da biblioteca"]')).toHaveCount(1);
 });
 
 test("applies a suggested DS token to the real Vite component and undoes the change", async ({ page }) => {
@@ -2393,4 +2521,447 @@ test("custom marketplace previews a repository before trusting it and allows rem
   await expect.poll(async () => (await requests(page)).at(-1)).toEqual({
     mode: "code", packages: ["shadcn@4.24.1", "@team/tools-mcp@1.2.3"],
   });
+});
+
+function libraryTree(children) {
+  return { exportKey: JSON.stringify(["Portal.tsx", "Portal", "named"]), props: {}, children: [children] };
+}
+
+async function withPortal(page, run) {
+  await button(page, "Abrir projeto").click();
+  const catalog = sampleCatalog();
+  await withReactPreview(page, catalog, async (_, other, _lazy, _select, updateManifest) => {
+    await writeFile(join(dirname(other), "Portal.tsx"), `
+      import React from "react";
+      import { createPortal } from "react-dom";
+      export function Portal({ children }) {
+        const [open, setOpen] = React.useState(false);
+        return <><button onClick={() => setOpen(true)}>{children}</button>
+          {open && createPortal(<div role="dialog"><input autoFocus /></div>, document.body)}</>;
+      }
+    `);
+    await updateManifest([{ id: "repo-portal", name: "Portal", filePath: "Portal.tsx", exportType: "named", props: [] }]);
+    await run();
+  }, { library: true });
+}
+
+test("library preview opens a portal and releases focus", async ({ page }) => {
+  await withPortal(page, async () => {
+    const frame = await mountLibrary(page, libraryTree("Abrir"));
+    await frame.getByRole("button", { name: "Abrir" }).click({ timeout: 6000 });
+    const dialog = frame.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("textbox")).toBeFocused();
+    await page.evaluate(() => window.renderLibrary(null));
+    await expect(dialog).toHaveCount(0);
+  });
+});
+
+test("library preview drops stale renders", async ({ page }) => {
+  await withPortal(page, async () => {
+    const earlier = await mountLibrary(page, libraryTree("Anterior"), "1", "tile");
+    await expect(earlier.locator("button")).toBeVisible();
+    const frame = await mountLibrary(page, libraryTree("Atual"), "2", "tile");
+    const preview = frame.locator("button");
+    await expect(preview).toHaveText("Atual");
+    await expect(preview).toBeVisible();
+    await expect(frame.locator("body")).toHaveAttribute("inert", "");
+
+    // The message comes from the active document, so only the revision distinguishes it.
+    async function deliver(revision) {
+      await page.evaluate(async ({ revision, exportKey }) => {
+        const source = document.querySelector('iframe[title="Miniatura do componente"]').contentWindow;
+        window.dispatchEvent(new MessageEvent("message", {
+          source, origin: new URL(window.workbenchPreviewBaseUrl).origin,
+          data: { type: "figmify:library-result", revision, exportKey, token: window.workbenchPreviewToken, issue: "load" },
+        }));
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      }, { revision, exportKey: libraryTree("Atual").exportKey });
+    }
+    await deliver("1");
+    await expect(preview).toHaveText("Atual");
+    await deliver("2");
+    await expect(page.getByText("Confira o módulo e suas dependências.")).toBeVisible();
+  });
+});
+
+test("library preview refreshes when the app root and nested theme change without a source update", async ({ page }) => {
+  await withPortal(page, async () => {
+    const frame = await mountLibrary(page, libraryTree("Tema"));
+    const host = page.frameLocator('iframe[title="Contexto da biblioteca"]');
+    await expect(frame.locator("button")).toBeVisible();
+    await host.locator("#root").evaluate(el => el.dataset.theme = "dark");
+    await expect(frame.locator("#root")).toHaveAttribute("data-theme", "dark");
+    await host.locator("#root main section").evaluate(el => el.classList.add("contrast"));
+    await expect(frame.locator("section.contrast button")).toHaveText("Tema");
+  });
+});
+
+test("library registry stays offline until refresh", async ({ page }) => {
+  await shadcnProject(page);
+  await page.evaluate(() => {
+    window.shadcnPages = ({ source }) => ({ items: [
+      { id: source + "/calendar", kind: "ui", description: "Calendário da equipe." },
+      { id: source + "/demo", kind: "block", description: "" },
+    ] });
+  });
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  const region = explorer(page);
+  await region.getByRole("searchbox").fill("calendar");
+  const searchCalls = await requests(page);
+  expect(searchCalls).toHaveLength(0);
+  const refresh = button(region, "Atualizar registries");
+  await expect(refresh).toBeVisible();
+  await refresh.click();
+  const calendar = region.getByRole("button", { name: /^Calendar @studio Disponível/ });
+  await expect(calendar).toBeInViewport();
+  expect(await region.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  expect(await requests(page)).toEqual([searchOf("@shadcn"), searchOf("@studio")]);
+  await calendar.click();
+  await expect(region.getByText("Calendário da equipe.")).toBeVisible();
+  await button(region, "Voltar à galeria").click();
+  await page.evaluate(() => { window.shadcnPages = ({ source }) => ({ failed: [source] }); });
+  await refresh.click();
+  await expect(region.getByRole("alert")).toContainText("@studio");
+  await expect(calendar).toBeVisible();
+  await region.getByRole("searchbox").clear();
+  await expect(region.getByRole("button", { name: /^Demo / })).toHaveCount(0);
+});
+
+test("library registry cancels in-flight pages and keeps local browsing without configuration", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    window.projectDocuments.detectedShadcn = { uiAlias: "@/ui", registries: ["@studio"], base: "base" };
+    window.shadcnPages = () => ({ items: [{ id: "calendar", kind: "ui", description: "" }] });
+  });
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  const region = explorer(page);
+  const gate = await holdAnswer(page, "search_shadcn_items");
+  await button(region, "Atualizar registries").click();
+  await gate.held();
+  await button(region, "Cancelar").click();
+  await gate.release();
+  expect(await requests(page)).toEqual([searchOf("@shadcn")]);
+  await expect(region.getByRole("button", { name: /^Calendar / })).toHaveCount(0);
+  await page.evaluate(() => window.emitCatalogUpdate({ detectedShadcn: null }));
+  await expect(button(region, "Atualizar registries")).toHaveCount(0);
+  await expect(region).toContainText("configure o shadcn na aba Registries");
+  await galleryCard(page, "Button").click();
+  await expect(region.getByRole("heading")).toHaveText("Button");
+});
+
+async function openInstall(page, slug = "bundle") {
+  await shadcnProject(page);
+  await page.evaluate(slug => {
+    window.shadcnPages = ({ source }) => ({ items: [{ id: source + "/" + slug, kind: "ui", description: "" }] });
+    const local = (name, file = slug) => ({ id: "repo-" + name, name, filePath: "src/components/ui/" + file + ".tsx",
+      exportType: "named", importPath: "@/components/ui/" + file, props: [], sourcePreview: "" });
+    const choices = ["DatePicker", "Calendar"].map(name => {
+      const root = local(name);
+      return { key: JSON.stringify([root.filePath, name, "named"]), root, parts: [], visible: true, reason: "" };
+    });
+    window.previewOffer = { choices };
+    const ipc = window.__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    window.appliedUpdates = [];
+    ipc.invoke = async (command, args, ...rest) => {
+      const result = await invoke(command, args, ...rest);
+      if (command === "plan_shadcn_add" && slug !== "button") {
+        result.files = [{ path: choices[0].root.filePath, action: "create" }];
+      }
+      if (command === "add_shadcn_items") {
+        result.workspace.componentCatalog.localComponents = slug === "button" ? [local("Button")] : choices.map(c => c.root);
+        if (slug !== "button") result.created = [choices[0].root.filePath];
+        Object.assign(result, window.installFailure);
+        window.installResult = result;
+      }
+      if (command === "library_state" && window.installResult && !window.swapping) {
+        window.appliedUpdates.push(command);
+        if (slug !== "button" && !window.installFailure) result.installs = Object.fromEntries(choices.map(c => [c.key, "@studio/" + slug]));
+      }
+      return result;
+    };
+  }, slug);
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  const region = explorer(page);
+  await button(region, "Atualizar registries").click();
+  await region.getByRole("button", { name: /^Disponíveis/ }).click();
+  await region.getByRole("button", { name: /@studio Disponível/ }).click();
+  return region;
+}
+
+test("library install keeps a conflicting local button", async ({ page }) => {
+  const region = await openInstall(page, "button");
+  await button(region, "Revisar instalação").click();
+  await expect(region.getByRole("checkbox")).not.toBeChecked();
+  await button(region, "Instalar no projeto").click();
+  await expect(region.getByText(/Mantidos: 1/)).toBeVisible();
+  const result = await page.evaluate(() => window.installResult);
+  expect(result.kept).toContain("src/components/ui/button.tsx");
+  expect(await page.evaluate(() => window.previewCalls ?? [])).toHaveLength(0);
+  await expect(region.getByText("Disponível", { exact: true })).toBeVisible();
+});
+
+test("library install selects the chosen export", async ({ page }) => {
+  const region = await openInstall(page);
+  await button(region, "Preparar prévia").click();
+  await region.getByRole("combobox").selectOption({ index: 2 });
+  await button(region, "Autorizar prévia").click();
+  await expect(region.getByLabel("Prévia externa")).toBeVisible();
+  await button(region, "Revisar instalação").click();
+  await expect(region.getByLabel("Prévia externa")).toHaveCount(0);
+  await button(region, "Instalar no projeto").click();
+  const heading = region.getByRole("heading", { level: 1 });
+  const installedBadge = region.getByText("Instalado", { exact: true });
+  await expect(heading).toHaveText("Calendar");
+  await expect(installedBadge).toBeVisible();
+  expect(await page.evaluate(() => window.previewCalls.at(-1).command)).toBe("stop_registry_preview");
+  await button(region, "Voltar à galeria").click();
+  await expect(region.getByRole("button", { name: /^Disponíveis/ })).toHaveAttribute("aria-pressed", "true");
+  await button(region, "Ver instalados").click();
+  await expect(region.getByRole("button", { name: /@studio Instalado/ })).toHaveCount(2);
+  expect((await requests(page)).filter(r => r.command === "search_shadcn_items")).toHaveLength(2);
+});
+
+test("library install ignores another profile", async ({ page }) => {
+  const region = await openInstall(page);
+  const gate = await holdAnswer(page, "add_shadcn_items");
+  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar no projeto").click();
+  await gate.held();
+  await page.evaluate(() => {
+    window.swapping = true;
+    window.emitWorkspaceUpdate({ activeDesignSystemId: "shadcn-base-ui" });
+  });
+  await expect(region.getByRole("searchbox")).toBeVisible();
+  await page.evaluate(() => { window.swapping = false; });
+  await gate.release();
+  const appliedUpdates = await page.evaluate(() => window.appliedUpdates);
+  expect(appliedUpdates).toHaveLength(0);
+  await expect(region.getByRole("button", { name: /^Calendar / })).toHaveCount(0);
+});
+
+test("library install declines packages then chooses between installed roots without preview", async ({ page }) => {
+  const region = await openInstall(page);
+  await page.evaluate(() => { window.pendingInstall = { command: "pnpm add", revision: "i1" }; });
+  await button(region, "Revisar instalação").click();
+  await expect(button(region, "Confiar e instalar")).toBeVisible();
+  await button(region, "Cancelar").click();
+  expect((await requests(page)).some(r => r.command === "add_shadcn_items")).toBe(false);
+  await button(region, "Revisar instalação").click();
+  await button(region, "Confiar e instalar").click();
+  await region.getByRole("button", { name: /^DatePicker/ }).click();
+  await expect(region.getByRole("heading", { level: 1 })).toHaveText("DatePicker");
+  expect(await page.evaluate(() => window.previewCalls ?? [])).toHaveLength(0);
+});
+
+test("library install reports incomplete changes without claiming ownership or retrying", async ({ page }) => {
+  const region = await openInstall(page);
+  await page.evaluate(() => {
+    window.previewError = "O item exige uma dependência fora do conjunto verificado.";
+    window.installFailure = { partial: true, warning: "Instalação não confirmada." };
+  });
+  await button(region, "Preparar prévia").click();
+  await expect(region.getByRole("alert")).toContainText("dependência");
+  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar no projeto").click();
+  await expect(region.getByRole("alert")).toContainText("Instalação não confirmada");
+  await expect(region.getByText("Disponível", { exact: true })).toBeVisible();
+  await button(region, "Voltar à galeria").click();
+  await region.getByRole("button", { name: /^Locais/ }).click();
+  await expect(region.getByRole("button", { name: /^DatePicker / })).toBeVisible();
+  expect((await requests(page)).filter(r => r.command === "add_shadcn_items")).toHaveLength(1);
+});
+
+test("shadcn applies a delayed install after navigating to configuration", async ({ page }) => {
+  await shadcnProject(page);
+  await openRegistries(page);
+  await registry(page, "@studio").click();
+  await page.getByLabel("Selecionar @studio/menu").check();
+  await button(page, "Revisar seleção (1)").click();
+  await page.evaluate(() => {
+    const ipc = window.__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = async (command, ...rest) => {
+      const result = await invoke(command, ...rest);
+      if (command === "add_shadcn_items") {
+        result.warning = "Arquivos aplicados. Não foi possível registrar as origens.";
+        result.workspace.componentCatalog.localComponents = [{
+          id: "repo-Menu", name: "Menu", filePath: "src/components/ui/menu.tsx",
+          exportType: "named", importPath: "@/components/ui/menu", props: [], sourcePreview: "",
+        }];
+      }
+      return result;
+    };
+  });
+  const gate = await holdAnswer(page, "add_shadcn_items");
+  await button(page, "Instalar no projeto").click();
+  await gate.held();
+  await button(page, "Configuração").click();
+  await expect(page.getByRole("region", { name: "Revisão da instalação" })).toHaveCount(0);
+  await gate.release();
+  await expect(page.getByText(/Arquivos aplicados/)).toBeVisible();
+  await expect(button(page, "Configuração")).toHaveAttribute("aria-pressed", "true");
+  await button(sections(page), "No projeto").click();
+  await expect(explorer(page).getByRole("button", { name: /^Menu Projeto Local/ })).toBeVisible();
+});
+
+test("shadcn refreshes library ownership after switching tabs during a delayed overwrite with identical keys", async ({ page }) => {
+  await shadcnProject(page);
+  await page.evaluate(() => {
+    const component = {
+      id: "repo-Button", name: "Button", filePath: "src/components/ui/button.tsx",
+      exportType: "named", importPath: "@/components/ui/button", props: [], sourcePreview: "",
+    };
+    window.projectDocuments.componentCatalog = { localComponents: [component], libraries: { declared: [], byFile: {} } };
+    window.shadcnPages = () => ({ total: 1, items: [{ id: "@studio/button", kind: "ui", description: "" }] });
+    window.owner = "@shadcn/button";
+    const ipc = window.__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = async (command, ...rest) => {
+      const result = await invoke(command, ...rest);
+      if (command === "library_state") {
+        result.installs[JSON.stringify([component.filePath, component.name, component.exportType])] = window.owner;
+      }
+      return result;
+    };
+  });
+  await openRegistries(page);
+  await registry(page, "@studio").click();
+  await page.getByLabel("Selecionar @studio/button").check();
+  await button(page, "Revisar seleção (1)").click();
+  await page.getByLabel(/Substituir os arquivos/).check();
+  const gate = await holdAnswer(page, "add_shadcn_items");
+  await button(page, "Instalar no projeto").click();
+  await gate.held();
+  await button(sections(page), "No projeto").click();
+  const old = explorer(page).getByRole("button", { name: /^Button @shadcn Instalado/ });
+  await expect(old).toBeVisible();
+  await page.evaluate(() => { window.owner = "@studio/button"; });
+  await gate.release();
+  await expect(explorer(page).getByRole("button", { name: /^Button @studio Instalado/ })).toBeVisible();
+  await expect(old).toHaveCount(0);
+  expect((await requests(page)).filter(r => r.command === "search_shadcn_items")).toHaveLength(1);
+});
+
+test("library journey discovers previews and installs without duplicates", async ({ page }) => {
+  const catalog = sampleCatalog();
+  const calendar = { ...catalog.localComponents[1], id: "repo-calendar", name: "Calendar",
+    filePath: "src/controls/calendar.tsx", importPath: "~/controls/calendar", props: [], sourcePreview: "" };
+  await withReactPreview(page, catalog, async (_, other, _lazy, _select, updateManifest) => {
+    const project = dirname(other);
+    const file = join(project, calendar.filePath);
+    await writeFile(join(project, "index.css"), ":root { --radius: 13px }");
+    await writeFile(join(project, "package-lock.json"), '{"lockfileVersion":3}');
+    const beforePreview = await projectFiles(project);
+    // Only the reviewed IPC action can materialize the fixture. The Workbench reads this TSX from disk.
+    await page.exposeFunction("installCalendar", async () => {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, 'export function Calendar() { return <strong>Calendário do disco</strong>; }');
+      await updateManifest([...catalog.localComponents, calendar]);
+    });
+    await page.evaluate(({ catalog, calendar, plan }) => {
+      window.projectDocuments = {
+        componentCatalog: catalog, detectedShadcn: { uiAlias: "~/controls", registries: [], base: "radix" },
+      };
+      window.workbenchPreviewPlan = plan;
+      const key = JSON.stringify([calendar.filePath, calendar.name, calendar.exportType]);
+      window.previewOffer = { choices: [{ key, root: calendar, parts: [], visible: true, reason: "" }] };
+      window.shadcnPages = () => ({ items: [{ id: "@shadcn/calendar", kind: "ui", description: "" }] });
+      const ipc = window.__TAURI_INTERNALS__;
+      const invoke = ipc.invoke;
+      let installed = false;
+      ipc.invoke = async (command, ...args) => {
+        const result = await invoke(command, ...args);
+        if (command === "plan_shadcn_add") result.files = [{ path: calendar.filePath, action: "create" }];
+        if (command === "add_shadcn_items") {
+          await window.installCalendar();
+          installed = true;
+          result.workspace.componentCatalog.localComponents.push(calendar);
+          result.created = [calendar.filePath];
+        }
+        if (command === "library_state" && installed) result.installs[key] = "@shadcn/calendar";
+        return result;
+      };
+    }, { catalog, calendar, plan: samplePreviewPlan() });
+    await button(page, "Abrir projeto").click();
+    await explore(page);
+    const region = explorer(page);
+    const calendarCards = region.getByRole("button", { name: /^Calendar / });
+    await region.getByRole("searchbox").fill("calendar");
+    await expect(region.getByText("Nenhum componente encontrado.")).toBeVisible();
+    await button(region, "Atualizar registries").click();
+    await calendarCards.press("Enter");
+    await button(region, "Preparar prévia").click();
+    await button(region, "Autorizar prévia").click();
+    await expect(region.getByLabel("Prévia externa")).toBeVisible();
+    const generation = () => page.evaluate(() => window.previewCalls.findLast(call => call.tree)?.generation);
+    await expect.poll(generation).toBe(0);
+    await button(region, "Restaurar valores").click();
+    await expect.poll(generation).toBe(1);
+    await button(region, "Encerrar prévia").click();
+    await button(region, "Preparar prévia").click();
+    await button(region, "Autorizar prévia").click();
+    await button(region, "Encerrar prévia").waitFor();
+    await button(region, "Revisar instalação").click();
+    await expect(region.getByRole("region", { name: "Revisão da instalação" })).toContainText(calendar.filePath);
+    const calls = await page.evaluate(() => window.previewCalls.filter(c => /^(start|stop)_/.test(c.command)));
+    expect(calls.map(c => c.command)).toEqual(["start_registry_preview", "stop_registry_preview",
+      "start_registry_preview", "stop_registry_preview"]);
+    expect(calls[1].id).toBe(calls[0].id);
+    expect(calls[3].id).toBe(calls[2].id);
+    expect(calls[2].id).not.toBe(calls[0].id);
+    const afterPreview = await projectFiles(project);
+    expect(afterPreview).toEqual(beforePreview);
+    await button(region, "Instalar no projeto").click();
+    await expect(region.getByRole("heading", { level: 1 })).toHaveText("Calendar");
+    await expect(region.getByText("Instalado", { exact: true })).toBeVisible();
+    await button(region, "Ver JSX").click();
+    await expect(region.getByRole("tabpanel")).toContainText('from "~/controls/calendar"');
+    await button(region, "Iniciar prévia").click();
+    await button(page.getByRole("dialog"), "Confiar e iniciar").click();
+    const detail = region.frameLocator('iframe[title="Prévia do componente"]');
+    await expect(detail.getByText("Calendário do disco")).toBeVisible({ timeout: 12000 });
+    await writeFile(file, 'export function Calendar() { return <strong>Alterado no TSX</strong>; }');
+    await expect(detail.getByText("Alterado no TSX")).toBeVisible({ timeout: 12000 });
+    await button(region, "Parar prévia").click();
+    await button(region, "Voltar à galeria").click();
+    await expect(calendarCards).toHaveCount(1);
+    await expect(calendarCards).toHaveAccessibleName("Calendar @shadcn Instalado");
+    expect((await requests(page)).map(c => c.command)).toEqual(["search_shadcn_items", "plan_shadcn_add", "add_shadcn_items"]);
+  }, { library: true });
+});
+
+test("library preview reports component failures with a valid provider neutrally", async ({ page }) => {
+  await button(page, "Abrir projeto").click();
+  const catalog = sampleCatalog();
+  for (const name of ["Lazy", "ThemeProvider"]) catalog.localComponents.push({
+    id: "repo-" + name, name, filePath: "Lazy.tsx", exportType: name === "Lazy" ? "default" : "named", props: [],
+  });
+  await withReactPreview(page, catalog, async () => {
+    const key = JSON.stringify(["Lazy.tsx", "ThemeProvider", "named"]);
+    const tree = { exportKey: JSON.stringify(["Lazy.tsx", "Lazy", "default"]), props: {}, children: [] };
+    await mountLibrary(page, tree, "1", "detail", {
+      providers: [{ key, componentId: "repo-ThemeProvider", props: { theme: "dark" } }],
+    });
+    await expect(page.getByText(/Não foi possível montar o componente/)).toBeVisible({ timeout: 8000 });
+  }, { library: true });
+});
+
+test("library detail shows the actual fields of a standalone Avatar", async ({ page }) => {
+  const catalog = sampleCatalog();
+  catalog.localComponents.push({ ...catalog.localComponents[1], id: "repo-avatar", name: "Avatar",
+    filePath: "src/components/Avatar.tsx", importPath: "@/components/Avatar",
+    props: [{ name: "src", propType: "string", options: [], required: true, defaultValue: null }] });
+  await page.evaluate(componentCatalog => { window.projectDocuments = { componentCatalog }; }, catalog);
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  await galleryCard(page, "Avatar").click();
+  await expect(explorer(page).getByLabel("Iniciais")).toHaveCount(0);
+  await explorer(page).getByLabel("src *").fill("picture.png");
+  await button(explorer(page), "Ver JSX").click();
+  await expect(explorer(page).getByRole("tabpanel")).toContainText('<Avatar src="picture.png" />');
 });

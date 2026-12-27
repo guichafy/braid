@@ -15,6 +15,7 @@ import { useDevServer } from "./agent/useDevServer";
 import { useRunProject } from "./agent/useRunProject";
 import { selectionSize } from "./agent/visualReview";
 import { exportNodeToSvg, renderNodeToDataUrl } from "./canvas/exporter";
+import { initialLocation, type LibraryLocation } from "./design-system/ComponentExplorer";
 import { CodeConnectView, type CodeConnectViewMode } from "./design-system/CodeConnectView";
 import { DesignSystemsDialog, type ProfileSwitch } from "./design-system/DesignSystemsDialog";
 import { setAutoMcps } from "./agent/toolkit";
@@ -84,6 +85,7 @@ import type {
   UpdateDsTokenConfigInput,
   VisualIssue,
   WorkspaceSnapshot,
+  ShadcnAddOutcome,
 } from "./types";
 
 function findRootFrameForNode(doc: ParsedFigDocument, nodeId: string): FigNode | null {
@@ -99,7 +101,8 @@ function findRootFrameForNode(doc: ParsedFigDocument, nodeId: string): FigNode |
 
 interface ComponentState {
   key: string;
-  exploredId: string | null;
+  installRevision: number;
+  location: LibraryLocation;
   section: string | null;
   templateName: string;
   parts: Part[];
@@ -107,7 +110,7 @@ interface ComponentState {
 }
 
 const freshComponentState = (key: string): ComponentState =>
-  ({ key, exploredId: null, section: null, templateName: "", parts: [], unsavedLink: null });
+  ({ key, installRevision: 0, location: initialLocation, section: null, templateName: "", parts: [], unsavedLink: null });
 
 export interface ProjectStart {
   created: boolean;
@@ -649,6 +652,18 @@ export default function App() {
       null,
     [workspace]
   );
+  function applyInstallation({ workspace: update }: ShadcnAddOutcome) {
+    const active = latestWorkspace.current;
+    if (!active || active.targetRepoPath !== update.targetRepoPath || active.activeDesignSystemId !== update.activeDesignSystemId ||
+      catalogKey !== JSON.stringify([update.targetRepoPath, update.activeDesignSystemId])) return false;
+    // Overwrites may change only ownership, even while a different subtab is mounted.
+    patchComponents(current => ({ installRevision: current.installRevision + 1 }));
+    setWorkspace(current => current && current.targetRepoPath === update.targetRepoPath &&
+      current.activeDesignSystemId === update.activeDesignSystemId
+      ? { ...current, detectedShadcn: update.detectedShadcn, componentCatalog: update.componentCatalog }
+      : current);
+    return true;
+  }
   const componentsSection = catalogSections(components.section, {
     registries: activeDesignSystem?.spec === "shadcn-registry",
     toolkit: !!activeDesignSystem,
@@ -1860,12 +1875,13 @@ export default function App() {
                 catalog={workspace.componentCatalog}
                 registries={activeDesignSystem?.spec === "shadcn-registry" && (
                   <ShadcnRegistries
+                    onInstalled={applyInstallation}
                     project={workspace.detectedShadcn}
                     hasRepo={!!workspace.targetRepoPath}
                     busy={agentBusy}
                     onDraft={(text) => prepareCodePrompt(text, { attach: false })}
                     onUpdate={(detectedShadcn, componentCatalog) => setWorkspace((current) =>
-                      current && current.targetRepoPath === workspace.targetRepoPath
+                      current && current.targetRepoPath === workspace.targetRepoPath && current.activeDesignSystemId === workspace.activeDesignSystemId
                         ? { ...current, detectedShadcn, componentCatalog: componentCatalog ?? current.componentCatalog }
                         : current
                     )}
@@ -1933,8 +1949,13 @@ export default function App() {
                   onUnsavedEntry={(unsavedLink) => patchComponents(() => ({ unsavedLink }))}
                   view={connectView ?? "figma"}
                   onView={(view) => view === "figma" ? openMappings() : openProjectComponents()}
-                  exploredId={components.exploredId}
-                  onExplore={(exploredId) => patchComponents(() => ({ exploredId }))}
+                  location={components.location}
+                  installRevision={components.installRevision}
+                  config={workspace.detectedShadcn}
+                  agentBusy={agentBusy}
+                  onInstalled={applyInstallation}
+                  repoPath={workspace.targetRepoPath}
+                  onNavigate={(location) => patchComponents(() => ({ location }))}
                   onUseInAgent={requestImplementation}
                   onAddToTemplate={(part: Part) => {
                     patchComponents((current) => ({ parts: [...current.parts, part] }));

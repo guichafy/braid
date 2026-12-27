@@ -60,6 +60,9 @@ async function loadVite(rootDir) {
   }
 }
 
+const LIBRARY_HTML = "/__figmify_workbench/library.html";
+const LIBRARY_URL = "/@figmify-workbench/library.js";
+const LIBRARY_ID = "\0figmify-workbench:library.js";
 const ISOLATED_HTML = "/__figmify_workbench/isolated.html";
 const ISOLATED_URL = "/@figmify-workbench/isolated.js";
 const ISOLATED_ID = "\0figmify-workbench:isolated.js";
@@ -307,10 +310,33 @@ function readComponentStyles(root, plan) {
   };
 }
 
+// Use exactly the same wrappers and values for copying and detecting a theme change.
+function themeShells(source) {
+  const shells = [];
+  let el = source.querySelector("#root, #app, #__next, [data-reactroot]");
+  while (el && shells.length < 5) {
+    shells.push(el);
+    el = el.firstElementChild;
+    if (el?.nextElementSibling || !el?.matches("div, main, section")) break;
+  }
+  return shells;
+}
+
+function themeValues(el) {
+  return {
+    tag: el.localName,
+    attributes: Array.from(el.attributes)
+      .filter(attr => /^(class|id|dir|lang|data-.*(theme|mode|scheme).*|data-(dark|light))$/.test(attr.name))
+      .map(attr => [attr.name, attr.value]),
+    styles: Array.from(el.style)
+      .filter(name => /^(--|font|color|line-height|letter-spacing)/.test(name))
+      .map(name => [name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]),
+  };
+}
+
 // These functions run in the disposable Vite document. Copy styles, never the
 // application DOM, React roots, event handlers or entry point.
-async function copyProjectTheme() {
-  const source = window.parent.document;
+async function copyProjectTheme(source = window.parent.document) {
   const pending = [];
   for (const sheet of [...source.styleSheets, ...(source.adoptedStyleSheets || [])]) {
     if (sheet.disabled) continue;
@@ -330,29 +356,15 @@ async function copyProjectTheme() {
     document.head.append(node);
   }
   function theme(from, to) {
-    for (const attr of from.attributes) {
-      if (/^(class|id|dir|lang|data-.*(theme|mode|scheme).*|data-(dark|light))$/.test(attr.name)) {
-        to.setAttribute(attr.name, attr.value);
-      }
-    }
-    for (const name of from.style) {
-      if (/^(--|font|color|line-height|letter-spacing)/.test(name)) {
-        to.style.setProperty(name, from.style.getPropertyValue(name), from.style.getPropertyPriority(name));
-      }
-    }
+    const { attributes, styles } = themeValues(from);
+    for (const [name, value] of attributes) to.setAttribute(name, value);
+    for (const [name, value, priority] of styles) to.style.setProperty(name, value, priority);
   }
   theme(source.documentElement, document.documentElement);
   theme(source.body, document.body);
-  const app = source.querySelector("#root, #app, #__next, [data-reactroot]");
+  const shells = themeShells(source);
   let mount = document.body;
-  if (app) {
-    const shells = [app];
-    // A single theme wrapper around the app is common with CSS variable providers.
-    let child = app.firstElementChild;
-    while (child && !child.nextElementSibling && child.matches("div, main, section") && shells.length < 5) {
-      shells.push(child);
-      child = child.firstElementChild;
-    }
+  if (shells.length) {
     for (const wrapper of shells) {
       const next = document.createElement(wrapper.localName);
       theme(wrapper, next);
@@ -647,6 +659,115 @@ async function renderIsolated(job, React, createRoot) {
   });
 }
 
+// Each document has its own React and DOM realm so libraries can use focus and portals.
+// Only the shared app frame loads the route and supplies the project theme.
+async function renderLibrary(job, React, createRoot, finish) {
+  let issue = "load";
+  try {
+    const host = window.parent.frames[job.hostIndex];
+    const response = await fetch(CONFIG.basePrefix + "/__figmify_workbench/manifest.json?token=" +
+      encodeURIComponent(job.token), { cache: "no-store" });
+    if (!response.ok) throw new Error();
+    const { components } = await response.json();
+    const byKey = new Map(components.map(item => [exportKey(item), item]));
+    const mount = await copyProjectTheme(host.document);
+    Object.assign(mount.style, { display: "flex", alignItems: "center", justifyContent: "center",
+      minHeight: "100dvh", padding: "12px", boxSizing: "border-box" });
+    Object.assign(document.body.style, { margin: "0", padding: "0" });
+    if (job.mode === "tile") {
+      document.body.inert = true;
+      HTMLElement.prototype.focus = () => {};
+      document.documentElement.style.overflow = "hidden";
+    }
+    const entries = new Map();
+    function validate(node) {
+      const item = byKey.get(node.exportKey);
+      if (!item?.modulePath?.endsWith(".tsx")) throw new Error();
+      entries.set(node.exportKey, moduleEntry(item));
+      for (const child of node.children) if (typeof child !== "string") validate(child);
+    }
+    issue = "export";
+    validate(job.tree);
+    const loaded = new Map();
+    for (const [key, entry] of entries) {
+      issue = "load";
+      const module = await import(/* @vite-ignore */ entry.path);
+      issue = "export";
+      if (!module[entry.exportName]) throw new Error();
+      loaded.set(key, module[entry.exportName]);
+    }
+    function element(node) {
+      return typeof node === "string" ? node :
+        React.createElement(loaded.get(node.exportKey), node.props, ...node.children.map(element));
+    }
+    function Target({ children }) { return children; }
+    let tree = React.createElement(Target, null, element(job.tree));
+    issue = "provider";
+    const providers = resolveProviders(new Map(components.map(item => [item.id, item])), job.context);
+    for (const entry of providers.reverse()) {
+      const module = await import(/* @vite-ignore */ entry.path);
+      if (!module[entry.exportName]) throw new Error();
+      tree = React.createElement(module[entry.exportName], entry.props, tree);
+    }
+    issue = "render";
+    const fail = () => finish("render");
+    class Boundary extends React.Component {
+      state = { failed: false };
+      static getDerivedStateFromError() { return { failed: true }; }
+      componentDidCatch() { fail(); }
+      render() { return this.state.failed ? null : this.props.children; }
+    }
+    // A provider may defer its children. Wait for actual output, including portals.
+    const root = createRoot(mount, { onCaughtError: fail, onUncaughtError: fail });
+    let timer;
+    const check = () => {
+      const stack = [root._internalRoot?.current];
+      while (stack.length) {
+        const fiber = stack.pop();
+        if (!fiber) continue;
+        if (fiber.type === Target && collectHostMetrics(fiber).rect) return finish(null);
+        if (fiber.child) stack.push(fiber.child);
+        if (fiber.sibling) stack.push(fiber.sibling);
+      }
+      timer = setTimeout(check, 100);
+    };
+    window.addEventListener("pagehide", () => { clearTimeout(timer); root.unmount(); }, { once: true });
+    root.render(React.createElement(Boundary, null, tree));
+    timer = setTimeout(check, 60);
+  } catch {
+    finish(issue);
+  }
+}
+
+function buildLibrarySource(basePrefix) {
+  return `
+import React from "react";
+import { createRoot } from "react-dom/client";
+const CONFIG = ${JSON.stringify({ basePrefix })};
+${themeShells.toString()}
+${themeValues.toString()}
+${copyProjectTheme.toString()}
+${moduleEntry.toString()}
+${resolveProviders.toString()}
+${collectHostMetrics.toString()}
+${renderLibrary.toString()}
+${exportKey.toString()}
+${isAllowedOrigin.toString()}
+const token = new URL(location.href).searchParams.get("token");
+history.replaceState(null, "", location.pathname);
+function receive(event) {
+  const job = event.data;
+  if (event.source !== parent || !isAllowedOrigin(event.origin) || !token ||
+      job?.type !== "figmify:library-render" || token !== job.token) return;
+  window.removeEventListener("message", receive);
+  const finish = issue => parent.postMessage({ type: "figmify:library-result", token, issue,
+    revision: job.revision, exportKey: job.tree.exportKey }, event.origin);
+  void renderLibrary(job, React, createRoot, finish);
+}
+window.addEventListener("message", receive);
+`;
+}
+
 function buildIsolatedSource() {
   return `
 import React from "react";
@@ -656,6 +777,8 @@ ${readComponentMetrics.toString()}
 ${readComponentStyles.toString()}
 ${readLinkedStyles.toString()}
 ${collectHostMetrics.toString()}
+${themeShells.toString()}
+${themeValues.toString()}
 ${copyProjectTheme.toString()}
 ${applyThemePreview.toString()}
 ${composeExample.toString()}
@@ -733,8 +856,7 @@ function clearPreview() {
 
 function themeSignature() {
   return JSON.stringify([
-    [document.documentElement, document.body].map((el) =>
-      Array.from(el.attributes, (attr) => attr.name + "=" + attr.value).filter((value) => !value.startsWith("style=cursor"))),
+    [document.documentElement, document.body, ...themeShells(document)].map(themeValues),
     document.styleSheets.length, document.adoptedStyleSheets?.length,
   ]);
 }
@@ -875,6 +997,19 @@ async function measureLinks(data) {
   notifyParent({ type: "figmify:linked-results", requestId: data.requestId, results });
 }
 
+function exportKey(comp) {
+  return JSON.stringify([comp.filePath, comp.name, comp.exportType]);
+}
+
+function isAllowedOrigin(origin) {
+  return (
+    origin === "tauri://localhost" ||
+    origin === "http://tauri.localhost" ||
+    origin === "https://tauri.localhost" ||
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+  );
+}
+
 function buildInspectorSource(basePrefix) {
   const configJson = JSON.stringify({ basePrefix, isolatedHtml: ISOLATED_HTML });
   return `// Figmify Live React Component Inspector (React DevTools-style Fiber overlay).
@@ -913,14 +1048,7 @@ function readAndCleanToken() {
 
 const TOKEN = readAndCleanToken();
 
-function isAllowedOrigin(origin) {
-  return (
-    origin === "tauri://localhost" ||
-    origin === "http://tauri.localhost" ||
-    origin === "https://tauri.localhost" ||
-    /^https?:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?$/i.test(origin)
-  );
-}
+${isAllowedOrigin.toString()}
 
 function notifyParent(payload) {
   try {
@@ -1154,9 +1282,7 @@ let rescanTimer = 0;
 let lastScrolledKey = "";
 let lastActiveIndex = 0;
 
-function exportKey(comp) {
-  return JSON.stringify([comp.filePath, comp.name, comp.exportType]);
-}
+${exportKey.toString()}
 
 function indexManifest(components) {
   state.manifestLoaded = true;
@@ -1280,6 +1406,8 @@ let sourceRevision = 0;
 let sourceTimer = 0;
 ${dropPreviewBox.toString()}
 ${clearPreview.toString()}
+${themeShells.toString()}
+${themeValues.toString()}
 ${themeSignature.toString()}
 ${syncPreview.toString()}
 let activeScan;
@@ -1543,7 +1671,16 @@ window.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || data.token !== TOKEN) return;
 
-  if (data.type === "figmify:measure-links" && state.comparison && Array.isArray(data.queries)) {
+  if (data.type === "figmify:library-watch" && !state.watching) {
+    state.watching = true;
+    let signature = sourceRevision + themeSignature();
+    setInterval(() => {
+      const next = sourceRevision + themeSignature();
+      if (next === signature) return;
+      signature = next;
+      window.parent.postMessage({ type: "figmify:library-refresh", token: TOKEN }, event.origin);
+    }, 300);
+  } else if (data.type === "figmify:measure-links" && state.comparison && Array.isArray(data.queries)) {
     void measureLinks(data);
   } else if (data.type === "figmify:cancel-links" && activeScan?.requestId === data.requestId) {
     activeScan?.controller.abort();
@@ -1687,6 +1824,7 @@ function figmifyInspectorPlugin() {
     },
     resolveId(id) {
       const clean = id.split("?")[0];
+      if (clean === LIBRARY_URL || clean === LIBRARY_ID) return LIBRARY_ID;
       if (clean === ISOLATED_URL || clean === ISOLATED_ID) return ISOLATED_ID;
       if (clean === INSPECTOR_URL || clean === INSPECTOR_ID || clean.endsWith(INSPECTOR_URL)) {
         return INSPECTOR_ID;
@@ -1694,6 +1832,7 @@ function figmifyInspectorPlugin() {
       return null;
     },
     load(id) {
+      if (id === LIBRARY_ID) return buildLibrarySource(basePrefix);
       if (id === ISOLATED_ID) return buildIsolatedSource();
       if (id === INSPECTOR_ID) {
         return buildInspectorSource(basePrefix);
@@ -1701,7 +1840,7 @@ function figmifyInspectorPlugin() {
       return null;
     },
     transformIndexHtml(_html, ctx) {
-      if (ctx.path.endsWith(ISOLATED_HTML)) return [];
+      if (ctx.path.endsWith(ISOLATED_HTML) || ctx.path.endsWith(LIBRARY_HTML)) return [];
       return [
         {
           tag: "script",
@@ -1719,15 +1858,16 @@ function figmifyInspectorPlugin() {
       server.middlewares.use(async (req, res, next) => {
         try {
           const url = new URL(req.url || "/", "http://127.0.0.1");
-          if (url.pathname === basePrefix + ISOLATED_HTML) {
-            if (!tokenMatches(req.headers["x-figmify-token"])) {
+          const library = url.pathname === basePrefix + LIBRARY_HTML;
+          if (library || url.pathname === basePrefix + ISOLATED_HTML) {
+            if (!tokenMatches(library ? url.searchParams.get("token") : req.headers["x-figmify-token"])) {
               res.statusCode = 403;
               res.end("Forbidden");
               return;
             }
             // Let the project's Vite plugins install their own React Refresh preamble.
-            const html = await server.transformIndexHtml(ISOLATED_HTML,
-              `<!doctype html><html><head></head><body><script type="module" src="${ISOLATED_URL}"></script></body></html>`);
+            const html = await server.transformIndexHtml(library ? LIBRARY_HTML : ISOLATED_HTML,
+              `<!doctype html><html><head></head><body><script type="module" src="${library ? LIBRARY_URL : ISOLATED_URL}"></script></body></html>`);
             res.setHeader("Content-Type", "text/html; charset=utf-8");
             res.setHeader("Cache-Control", "no-store");
             res.end(html);
@@ -1809,7 +1949,11 @@ function componentPackages() {
   } catch {
     return [];
   }
-  const found = new Set();
+  // Both templates import these through @/lib/utils. A route with no controls never imports
+  // that helper, so Vite would reload every frame just as the first tile becomes interactive.
+  const found = new Set(["clsx", "tailwind-merge"].filter(name =>
+    Object.hasOwn(declared, name) && !/^(workspace|file|link):/.test(declared[name]) &&
+    [projectRoot, repoRoot].some(root => fs.existsSync(path.join(root, "node_modules", name)))));
   for (const { modulePath = "" } of readManifest().components || []) {
     let source;
     try {

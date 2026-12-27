@@ -5,6 +5,7 @@ export function installTauri() {
   const path = "/projects/Loja";
   let repoPath = path;
   const savedCatalogs = new Map();
+  const libraries = new Map();
   const codeConnect = { version: "1.0", framework: "react", styling: "tailwind", entries: window.codeConnectEntries ?? [] };
   const defaultTokenConfig = {
     format: "shadcn-css-vars",
@@ -978,6 +979,55 @@ export function installTauri() {
             theme: "project", skipped: [], ...window.attachedShadcnTheme, workspace: { ...workspace, targetRepoPath: repoPath },
           });
         }
+        case "prepare_registry_preview": {
+          (window.previewCalls ??= []).push({ command, ...args });
+          if (window.previewError) throw new Error(window.previewError);
+          const library = libraries.get(JSON.stringify([repoPath, workspace.activeDesignSystemId]));
+          const item = library?.sources.flatMap(source => source.items).find(entry => entry.id === args.item);
+          if (item) item.parts = ["Badge", "BadgeIcon"];
+          const root = { id: "badge", name: "Badge", importPath: "@/components/ui/badge",
+            filePath: "src/components/ui/badge.tsx", exportType: "named", description: null, props: [], sourcePreview: "" };
+          const key = JSON.stringify([root.filePath, root.name, root.exportType]);
+          return { id: args.id, revision: "fixture", dependencies: ["react"], base: workspace.detectedShadcn.base,
+            choices: [{ key, root, parts: [], visible: true, reason: "" }], themeMode: "registry", ...window.previewOffer };
+        }
+        case "start_registry_preview":
+          window.previewCalls.push({ command, ...args });
+          if (window.previewStartError) throw new Error(window.previewStartError);
+          return { sessionId: crypto.randomUUID(), revision: args.revision };
+        case "update_registry_preview":
+        case "stop_registry_preview":
+          (window.previewCalls ??= []).push({ command, ...args });
+          return;
+        case "library_state":
+        case "save_library_source":
+        case "set_library_choice": {
+          const context = JSON.stringify([repoPath, workspace.activeDesignSystemId]);
+          if (!libraries.has(context)) libraries.set(context, { scope: crypto.randomUUID(), choices: {}, installs: {}, sources: [] });
+          const library = libraries.get(context);
+          const config = workspace.detectedShadcn;
+          const active = config ? ["@shadcn", ...config.registries] : [];
+          library.configRevision = config ? JSON.stringify(config) : "";
+          library.sources = library.sources.filter(s => active.includes(s.source));
+          if (command === "save_library_source") {
+            const { scope, configRevision, source, items } = args;
+            if (scope !== library.scope || configRevision !== library.configRevision || !active.includes(source))
+              throw new Error("O projeto ou a configuração mudou.");
+            const old = library.sources.find(s => s.source === source);
+            library.sources = library.sources.filter(s => s.source !== source);
+            library.sources.push({ source, items: items ?? old?.items ?? [], stale: items === null,
+              updatedAt: items === null ? old?.updatedAt ?? 0 : Date.now() });
+          }
+          if (command === "set_library_choice") {
+            const { scope, key, choice } = args;
+            const current = workspace.componentCatalog.localComponents.some(c => c.id.startsWith("repo-")
+              && JSON.stringify([c.filePath, c.name, c.exportType]) === key);
+            if (library.scope !== scope || !current) throw new Error("O componente ou o projeto mudou.");
+            if (choice === null) delete library.choices[key];
+            else library.choices[key] = choice;
+          }
+          return structuredClone(library);
+        }
         case "list_saved_shadcn_themes":
         case "update_saved_shadcn_themes": {
           if (!savedCatalogs.has(repoPath)) savedCatalogs.set(repoPath, {
@@ -1656,6 +1706,7 @@ export function installTauri() {
           if (window.shadcnAddError) throw new Error(window.shadcnAddError);
           return {
             workspace: structuredClone({ ...workspace, targetRepoPath: path }),
+            partial: false, warning: null,
             created: ["src/components/login-form.tsx"],
             replaced: args.overwrite ? ["src/components/ui/button.tsx"] : [],
             kept: args.overwrite ? [] : ["src/components/ui/button.tsx"],

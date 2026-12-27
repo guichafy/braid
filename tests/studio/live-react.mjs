@@ -1,11 +1,20 @@
 // Exercise the production Vite runner and React DOM inspector, mocking only Tauri.
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-export async function withReactPreview(page, catalog, run, { themeButton = false } = {}) {
+export async function projectFiles(root) {
+  const files = new Map();
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    files.set(relative(root, path), entry.isDirectory() ? null : createHash("sha256").update(await readFile(path)).digest("hex"));
+  }
+  return files;
+}
+
+export async function withReactPreview(page, catalog, run, { themeButton = false, library = false } = {}) {
   // Resolve Vite and React from the existing workspace, with a disposable app root.
   const temp = await mkdtemp(resolve(".figmify-react-test-"));
   const dir = join(temp, "app");
@@ -32,7 +41,7 @@ export async function withReactPreview(page, catalog, run, { themeButton = false
     await writeFile(join(dir, "package.json"), '{"type":"module","private":true}');
     await writeFile(join(dir, "vite.config.mjs"), `
       import react from "@vitejs/plugin-react";
-      export default { plugins: [react()], base: "${lazy.length ? "/studio/" : "/"}" };
+      export default { plugins: [react()], cacheDir: "../vite-cache", base: "${lazy.length ? "/studio/" : "/"}" };
     `);
     await writeFile(join(dir, "index.html"), `<!doctype html><div id="root"></div><script type="module" src="/main.tsx"></script>`);
     // `Note` and `Plain` are not in the catalog, but React says that Other.tsx created them.
@@ -155,7 +164,7 @@ export async function withReactPreview(page, catalog, run, { themeButton = false
       window.renderButtons = (show) => root.render(<><Other />{show && <>
         <Button variant="secondary" /><Button variant="primary" />
       </>}</>);
-      window.renderButtons(true);
+      ${library ? 'root.render(<main><section>Sem controles</section></main>);' : 'window.renderButtons(true);'}
       // Written as most code is: no prop for the default look.
       window.renderDefaultButton = () => root.render(<Button />);
       ${checkbox ? 'window.renderCheckbox = (on) => root.render(<div style={{ display: "flex" }}><Checkbox defaultChecked={on} /></div>);' : ""}
@@ -189,4 +198,21 @@ export async function withReactPreview(page, catalog, run, { themeButton = false
     }
     await rm(temp, { recursive: true, force: true });
   }
+}
+
+// Mount the production consumer under the Studio CSP without depending on gallery navigation.
+let harness;
+export async function mountLibrary(page, tree, revision = "1", mode = "detail", context = { providers: [] }) {
+  if (!await page.evaluate(() => !!window.renderLibrary)) {
+    const { build } = await import("vite");
+    harness ??= await build({
+      configFile: false, logLevel: "error", esbuild: { jsx: "automatic" },
+      build: { write: false, rollupOptions: { input: resolve("tests/studio/library-harness.jsx") } },
+    });
+    const url = new URL("/library-harness.js", page.url()).href;
+    await page.route(url, route => route.fulfill({ contentType: "application/javascript", body: harness.output[0].code }));
+    await page.addScriptTag({ type: "module", url });
+  }
+  await page.evaluate(props => window.renderLibrary(props), { tree, revision, mode, context });
+  return page.frameLocator(mode === "tile" ? 'iframe[title="Miniatura do componente"]' : 'iframe[title="Prévia do componente"]');
 }

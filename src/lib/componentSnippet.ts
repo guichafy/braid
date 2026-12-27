@@ -1,4 +1,6 @@
-import type { PropMapping } from "../types";
+import type { PropMapping, ScannedComponent } from "../types";
+import type { ExampleNode } from "./componentExample.ts";
+import { providerKey } from "./previewContext.ts";
 
 // Keep the code copied from Code Connect and the component catalog consistent with their controls.
 export function componentJsx(
@@ -75,4 +77,29 @@ export function mappedProps(
     if (resolved != null) props[mapping.codeProp] = String(resolved);
   }
   return props;
+}
+
+export function exampleJsx(tree: ExampleNode, exports: ScannedComponent[]): string {
+  const entries = new Map(exports.map(item => [providerKey(item), item]));
+  const imports = new Set<string>();
+  function render(node: ExampleNode, indent: string): string {
+    const entry = entries.get(node.exportKey);
+    if (!entry || !/^[A-Z][\w$]*$/.test(entry.name)) throw new Error("Export ausente no catálogo.");
+    imports.add(componentImport(entry));
+    const attrs = Object.entries(node.props).map(([name, value]) => {
+      if (typeof value === "boolean" && value) return name;
+      const literal = JSON.stringify(value);
+      return name + "=" + (typeof value === "string" && !/["&\\\n\r]/.test(value) ? literal : "{" + literal + "}");
+    });
+    const tag = [entry.name, ...attrs].join(" ");
+    if (!node.children.length) return indent + "<" + tag + " />";
+    const children = node.children.map(child => typeof child === "string"
+      ? /[<>&{}\n\r]|^\s|\s$/.test(child) ? "{" + JSON.stringify(child) + "}" : child
+      : render(child, indent + "  "));
+    const body = node.children.every(child => typeof child === "string") ? children.join("")
+      : "\n" + children.join("\n") + "\n" + indent;
+    return indent + "<" + tag + ">" + body + "</" + entry.name + ">";
+  }
+  const jsx = render(tree, "");
+  return [...imports].filter(Boolean).join("\n") + "\n\n" + jsx;
 }
