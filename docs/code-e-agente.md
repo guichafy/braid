@@ -148,11 +148,19 @@ A lista precisa ser literal: `export const routes` com um array de objetos cujos
 
 - na barra do **App**, ao lado do seletor de tela, quando o Figmify conhece o arquivo da tela aberta;
 - na barra do arquivo aberto em **Arquivos**, inclusive quando o conteúdo não pode ser exibido ali;
-- na barra do elemento escolhido em **Inspecionar e corrigir**, quando a origem dele é conhecida. Neste caso, o editor abre na linha do elemento.
+- na barra do elemento escolhido em **Inspecionar e corrigir**, quando a origem dele é um arquivo do projeto. Neste caso, o editor abre na linha do elemento, se ela puder ser confirmada.
 
 No primeiro uso, escolha entre **VS Code**, **Cursor**, **Zed** e **WebStorm**. O arquivo abre em seguida. O Figmify não verifica quais editores estão instalados. A escolha vale para todos os projetos neste computador e pode mudar em **Configurações → Editor de código**, sem salvar a configuração do agente. **Cancelar** não abre nem guarda nada. O botão continua disponível durante um pedido ao agente.
 
-A linha é a do arquivo como está no disco agora, mesmo que ele tenha mudado depois que a página criou o elemento. Se a própria linha foi editada, ou se a página não traz a origem do código, o editor abre só o arquivo. A linha exige um app React servido pelo Vite. Em um componente de interface, como o **Button** do shadcn/ui, ela aponta para o arquivo do componente, onde o elemento da página é criado. Para abrir o arquivo da tela, use **Subir ao pai** ou o botão ao lado do seletor.
+A linha é a do arquivo como está no disco agora, mesmo que ele tenha mudado depois que a página criou o elemento. Com o React 19, ela exige um app servido pelo Vite. Em um componente de interface, como o **Button** do shadcn/ui, ela aponta para o arquivo do componente, onde o elemento da página é criado. Para abrir o arquivo da tela, use **Subir ao pai** ou o botão ao lado do seletor.
+
+O editor abre só o arquivo, sem a linha, quando não há certeza sobre ela:
+
+- a própria linha foi editada e a página ainda não mostra a mudança;
+- a página não traz o mapa entre o código em execução e o arquivo;
+- o React reaproveitou o lugar para outro elemento e não dá para confirmar a origem do atual. Costuma ser o caso do elemento que um componente retorna, depois que esse componente é atualizado na página.
+
+Na barra do elemento, o botão não aparece quando o arquivo de origem não está no projeto ou quando não dá para saber qual é. Com o servidor iniciado ou conectado pelo Figmify, o caminho parte da pasta em que ele roda, mesmo que seja uma subpasta do repositório.
 
 Se o editor não abrir, um aviso oferece **Copiar caminho**, com o caminho completo do arquivo e sem a linha. No Windows e no Linux, o sistema nem sempre informa que nenhum programa respondeu, e o aviso pode não aparecer. Um arquivo que foi excluído, está fora do projeto ou é protegido não abre: o aviso diz que ele não foi encontrado neste projeto.
 

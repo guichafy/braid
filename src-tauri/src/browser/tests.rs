@@ -910,6 +910,46 @@ fn inspect_point_validation_and_source_location_sanitization_protect_boundaries(
     assert_eq!(inspect::sanitize_source_location(None, Some(repo)), None);
 }
 
+#[test]
+fn a_module_of_the_page_is_a_file_of_the_project_or_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let outside = folder.path().canonicalize().unwrap();
+    let repo = outside.join("Meu projeto");
+    let web = repo.join("apps/web");
+    for file in [
+        "src/App.tsx", "src/Root.tsx", "apps/web/src/App.tsx", "apps/web/src/C#.tsx", "apps/web/src/50%.tsx",
+        "apps/web/src/(app)/Página inicial.tsx", "packages/ui/Button.tsx", "../Outside.tsx",
+    ] {
+        let path = repo.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    let project = inspect::Project { root: &repo, server: Some((5173, &web)) };
+    let encoded = |path: &std::path::Path| reqwest::Url::from_file_path(path).unwrap().path().to_owned();
+    for (path, expected) in [
+        ("/src/App.tsx?t=123", Some("apps/web/src/App.tsx")),
+        ("/src/C%23.tsx", Some("apps/web/src/C#.tsx")),
+        ("/src/50%25.tsx", Some("apps/web/src/50%.tsx")),
+        ("/src/(app)/P%C3%A1gina%20inicial.tsx", Some("apps/web/src/(app)/Página inicial.tsx")),
+        (&format!("/@fs{}", encoded(&repo.join("packages/ui/Button.tsx"))), Some("packages/ui/Button.tsx")),
+        (&format!("/@fs{}", encoded(&outside.join("Outside.tsx"))), None),
+        ("/@fs/", None),
+        // It is in the root, which is not what the server serves.
+        ("/src/Root.tsx", None),
+        ("/src/Missing.tsx", None),
+        ("/src", None),
+        ("/", None),
+        ("/..%2F..%2F..%2FOutside.tsx", None),
+        ("/src%2F..%2Fsrc%2FApp.tsx", None),
+    ] {
+        assert_eq!(project.file(&format!("http://localhost:5173{path}")).as_deref(), expected, "{path}");
+    }
+    // Another server, of which nothing is known.
+    assert_eq!(project.file("http://localhost:4000/src/App.tsx").as_deref(), Some("src/App.tsx"));
+    let project = inspect::Project { root: &repo, server: None };
+    assert_eq!(project.file("http://localhost:5173/src/App.tsx").as_deref(), Some("src/App.tsx"));
+}
+
 #[cfg(feature = "integration-inputs")]
 #[tokio::test]
 #[ignore = "Requer Google Chrome local e sockets loopback"]
@@ -1037,6 +1077,73 @@ async fn chrome_picker_crosses_frames_and_shadow_and_restores_motion_without_lea
     assert!(!log.contains("private-data"));
 }
 
+/// A React app that Vite serves from a folder of a repository of its own, open in Chrome.
+#[cfg(feature = "integration-inputs")]
+struct ReactPage {
+    repo: std::path::PathBuf,
+    app: std::path::PathBuf,
+    port: u16,
+    chrome: Browser,
+    vite: tokio::process::Child,
+    _folder: tempfile::TempDir,
+}
+
+#[cfg(feature = "integration-inputs")]
+impl ReactPage {
+    async fn open(app: &str, files: &[(&str, &str)]) -> Self {
+        let repository = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        // Inside this repository, so that the app finds its packages.
+        let folder = tempfile::Builder::new().prefix(".figmify-react-test-").tempdir_in(repository).unwrap();
+        let repo = folder.path().canonicalize().unwrap();
+        let app = repo.join(app);
+        for (name, text) in [
+            ("package.json", r#"{"type":"module","private":true}"#),
+            ("vite.config.mjs", "import react from '@vitejs/plugin-react';\nexport default { plugins: [react()] };"),
+            ("index.html", "<!doctype html><style>*{margin:0}</style><div id=root></div><script type=module src=/src/main.tsx></script>"),
+        ].iter().chain(files) {
+            let path = app.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let (vite, port) = crate::dev_server::tests::temporary_vite(&app).await;
+        let chrome = Browser::open(&format!("http://127.0.0.1:{port}/"), 800, 600).await.unwrap();
+        Self { repo, app, port, chrome, vite, _folder: folder }
+    }
+
+    async fn value(&mut self, expression: &str) -> Value {
+        let call = json!({"expression":expression,"returnByValue":true});
+        self.chrome.call("Runtime.evaluate", call).await.unwrap()["result"]["value"].take()
+    }
+
+    async fn wait_for(&mut self, condition: &str) {
+        for _ in 0..200 {
+            if self.value(&format!("!!({condition})")).await == true { return; }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{condition}");
+    }
+
+    async fn point(&mut self, id: &str) -> (f64, f64) {
+        let rect = self.value(&format!("(({{x, y}}) => [x + 2, y + 2])(document.getElementById('{id}').getBoundingClientRect())")).await;
+        (rect[0].as_f64().unwrap(), rect[1].as_f64().unwrap())
+    }
+
+    async fn location(&mut self, id: &str) -> Option<String> {
+        let (x, y) = self.point(id).await;
+        let project = inspect::Project { root: &self.repo, server: Some((self.port, &self.app)) };
+        let element = self.chrome.pick_element(x, y, 0, Some(project)).await.unwrap().unwrap();
+        assert_eq!(element.id.as_deref(), Some(id));
+        element.source_location
+    }
+}
+
+/// Where a file has an element, which is alone in its line.
+#[cfg(feature = "integration-inputs")]
+fn line_of(file: &str, text: &str, id: &str) -> Option<String> {
+    let (line, content) = text.lines().enumerate().find(|(_, line)| line.contains(&format!("id=\"{id}\""))).unwrap();
+    Some(format!("{file}:{}:{}", line + 1, content.find('<').unwrap() + 1))
+}
+
 #[cfg(feature = "integration-inputs")]
 #[tokio::test]
 #[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
@@ -1075,79 +1182,162 @@ export default function Home() {
   );
 }
 "#;
-    let project = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-    // Inside this repository, so that the app finds its packages.
-    let folder = tempfile::Builder::new().prefix(".figmify-react-test-").tempdir_in(project).unwrap();
-    let root = folder.path().canonicalize().unwrap();
-    std::fs::create_dir(root.join("src")).unwrap();
-    for (name, text) in [
-        ("package.json", r#"{"type":"module","private":true}"#),
-        ("vite.config.mjs", "import react from '@vitejs/plugin-react';\nexport default { plugins: [react()] };"),
-        ("index.html", "<!doctype html><div id=root></div><script type=module src=/src/main.tsx></script>"),
+    let mut page = ReactPage::open("", &[
         ("src/main.tsx", "import { createRoot } from 'react-dom/client';\nimport Home from './Página inicial';\ncreateRoot(document.getElementById('root')!).render(<Home />);"),
         (FILE, source),
-    ] {
-        std::fs::write(root.join(name), text).unwrap();
-    }
-    let (_vite, port) = crate::dev_server::tests::temporary_vite(&root).await;
-    let mut chrome = Browser::open(&format!("http://127.0.0.1:{port}/"), 800, 600).await.unwrap();
-
-    async fn value(chrome: &mut Browser, expression: String) -> Value {
-        chrome.call("Runtime.evaluate", json!({"expression":expression,"returnByValue":true})).await.unwrap()["result"]["value"].take()
-    }
-    async fn wait_for(chrome: &mut Browser, condition: &str) {
-        for _ in 0..200 {
-            if value(chrome, format!("!!({condition})")).await == true { return; }
-            sleep(Duration::from_millis(50)).await;
-        }
-        panic!("{condition}");
-    }
-    async fn point(chrome: &mut Browser, id: &str) -> (f64, f64) {
-        let rect = value(chrome, format!("(({{x, y}}) => [x + 2, y + 2])(document.getElementById('{id}').getBoundingClientRect())")).await;
-        (rect[0].as_f64().unwrap(), rect[1].as_f64().unwrap())
-    }
-    async fn location(chrome: &mut Browser, root: &std::path::Path, id: &str) -> String {
-        let (x, y) = point(chrome, id).await;
-        let element = chrome.pick_element(x, y, 0, Some(root)).await.unwrap().unwrap();
-        assert_eq!(element.id.as_deref(), Some(id));
-        element.source_location.unwrap()
-    }
-    // Where the file has the element now.
-    let expected = |text: &str, id: &str| {
-        let (line, content) = text.lines().enumerate().find(|(_, line)| line.contains(&format!("id=\"{id}\""))).unwrap();
-        format!("{FILE}:{}:{}", line + 1, content.find(['<']).unwrap() + 1)
-    };
-
-    wait_for(&mut chrome, "document.getElementById('near-end')").await;
+    ]).await;
+    page.wait_for("document.getElementById('near-end')").await;
     for id in ["near-top", "repeated", "near-end"] {
-        assert_eq!(location(&mut chrome, &root, id).await, expected(source, id));
+        assert_eq!(page.location(id).await, line_of(FILE, source, id));
     }
     // Passing over the page does not ask Chrome for the code, and says nothing about the line.
-    let (x, y) = point(&mut chrome, "near-end").await;
-    let hovered = chrome.inspect_element(x, y, 0, Some(&root)).await.unwrap().unwrap();
+    let (x, y) = page.point("near-end").await;
+    let project = inspect::Project { root: &page.repo, server: None };
+    let hovered = page.chrome.inspect_element(x, y, 0, Some(project)).await.unwrap().unwrap();
     assert_eq!(hovered.source_location.as_deref(), Some(FILE));
 
-    // Fast Refresh keeps the element and the position of the code that created it.
-    value(&mut chrome, "window.samePage = true".into()).await;
+    page.value("window.samePage = true").await;
     let edited = source
         .replace("/** What a panel needs. */", "/**\n * What a panel needs.\n */")
         .replace("        <li>Item {count}</li>\n", "        <li>Item {count}</li>\n        <li>Item {count}</li>\n")
         .replace("    </main>", "      <p id=\"added\">Novo</p>\n    </main>");
-    std::fs::write(root.join(FILE), &edited).unwrap();
-    wait_for(&mut chrome, "document.getElementById('added')").await;
-    assert_eq!(value(&mut chrome, "window.samePage".into()).await, true);
-    for id in ["near-top", "repeated", "near-end", "added"] {
-        assert_ne!(expected(&edited, id), if id == "added" { String::new() } else { expected(source, id) });
-        assert_eq!(location(&mut chrome, &root, id).await, expected(&edited, id));
+    std::fs::write(page.repo.join(FILE), &edited).unwrap();
+    page.wait_for("document.getElementById('added')").await;
+    assert_eq!(page.value("window.samePage").await, true);
+    for id in ["repeated", "near-end", "added"] {
+        assert_eq!(page.location(id).await, line_of(FILE, &edited, id));
     }
-    // The line of the element itself changed, so only the file is certain.
-    std::fs::write(root.join(FILE), edited.replace(">Fim<", ">Fim da página<")).unwrap();
-    wait_for(&mut chrome, "document.getElementById('near-end').textContent === 'Fim da página'").await;
-    assert_eq!(location(&mut chrome, &root, "near-end").await, FILE);
+    // Fast Refresh renders the panel again, and nothing in the page has the element that it returned.
+    assert_eq!(page.location("near-top").await.as_deref(), Some(FILE));
+
+    // From here the page does not follow the file.
+    page.vite.kill().await.unwrap();
+    std::fs::write(page.repo.join(FILE), edited.replace("import {", "// A line more.\nimport {").replace(">Fim<", ">Fim da página<")).unwrap();
+    assert_eq!(page.location("near-end").await.as_deref(), Some(FILE));
+    let shifted = std::fs::read_to_string(page.repo.join(FILE)).unwrap();
+    assert_eq!(page.location("added").await, line_of(FILE, &shifted, "added"));
 
     // The code was read without leaving the page exposed to its own `debugger`.
-    let running = timeout(Duration::from_secs(2), value(&mut chrome, "(() => { debugger; return 1 })()".into())).await;
+    let running = timeout(Duration::from_secs(2), page.value("(() => { debugger; return 1 })()")).await;
     assert_eq!(running.unwrap(), 1);
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
+async fn chrome_never_gives_the_place_of_another_element_that_react_replaced() {
+    const HOME: &str = "apps/web/src/Home.tsx";
+    const CARD: &str = "apps/web/src/(app)/Card.tsx";
+    // In each pair, React keeps the same node and only changes what it shows.
+    let home = r#"import { useState } from "react";
+import { Trigger } from "some-library";
+import { Card } from "./(app)/Card";
+import { Box, Gate, Slot } from "./Box";
+
+function Status({ ready }: { ready: boolean }) {
+  if (!ready) return <p id="loading">Carregando</p>;
+  return <p id="content">Pronto</p>;
+}
+
+export default function Home() {
+  const [ready, setReady] = useState(false);
+  const [many, setMany] = useState(false);
+  const rows = [
+    <li id="first">Um</li>,
+    <li id="second">Dois</li>,
+  ];
+  return (
+    <main onClick={() => setReady((now) => !now)} onKeyDown={() => setMany(true)}>
+      <Status ready={ready} />
+      {ready ? (
+        <p id="child-after">Depois</p>
+      ) : (
+        <p id="child-before">Antes</p>
+      )}
+      <ul>{ready ? [...rows].reverse() : rows}</ul>
+      <Box>
+        {ready ? (
+          <p id="boxed-after">Depois</p>
+        ) : (
+          <p id="boxed-before">Antes</p>
+        )}
+      </Box>
+      <Gate>
+        {ready ? (
+          <p id="passed-after">Depois</p>
+        ) : (
+          <p id="passed-before">Antes</p>
+        )}
+      </Gate>
+      <Slot>
+        {ready ? null : (
+          <p id="given">Dado</p>
+        )}
+      </Slot>
+      {ready ? (
+        <Trigger id="library-after">Depois</Trigger>
+      ) : (
+        <Trigger id="library-before">Antes</Trigger>
+      )}
+      <Card />
+      {many && Array.from({ length: 10001 }, (_, index) => <i key={index} hidden />)}
+      {many && <p id="late">Tarde</p>}
+    </main>
+  );
+}
+"#;
+    let card = "export function Card() {\n  return (\n    <p id=\"card\">Cartão</p>\n  );\n}\n";
+    let mut page = ReactPage::open("apps/web", &[
+        // Another file, at the address that the page has for its own.
+        ("../../src/Home.tsx", home),
+        ("node_modules/some-library/package.json", r#"{"name":"some-library","version":"1.0.0","type":"module","main":"index.js"}"#),
+        ("node_modules/some-library/index.js", "import { createElement } from 'react';\nexport const Trigger = (props) => createElement('p', props);"),
+        ("src/main.tsx", "import { createRoot } from 'react-dom/client';\nimport Home from './Home';\ncreateRoot(document.getElementById('root')!).render(<Home />);"),
+        ("src/Box.tsx", "import type { ReactNode } from 'react';\ntype Props = { children: ReactNode };\nexport function Box({ children }: Props) {\n  return <section>{children}</section>;\n}\nexport function Gate({ children }: Props) {\n  return children;\n}\nexport function Slot({ children }: Props) {\n  return children ?? <p id=\"own\">Próprio</p>;\n}\n"),
+        ("src/Home.tsx", home),
+        ("src/(app)/Card.tsx", card),
+    ]).await;
+    let place = |id: &str| line_of(HOME, home, id);
+    async fn places(page: &mut ReactPage, expected: Vec<(&str, Option<String>)>) {
+        let mut found = Vec::new();
+        for (id, _) in &expected {
+            found.push((*id, page.location(id).await));
+        }
+        assert_eq!(found, expected);
+    }
+
+    page.wait_for("document.getElementById('card')").await;
+    let mut expected: Vec<_> = ["loading", "child-before", "first", "second", "boxed-before", "passed-before", "given", "library-before"]
+        .map(|id| (id, place(id))).into();
+    expected.push(("card", line_of(CARD, card, "card")));
+    places(&mut page, expected).await;
+
+    page.value("window.nodes = document.querySelectorAll('p, li'); nodes[0].click()").await;
+    page.wait_for("document.getElementById('content')").await;
+    assert_eq!(page.value("nodes.length === 9 && [...nodes].every((node) => node.isConnected)").await, true);
+    let mut expected: Vec<_> = ["child-after", "first", "second", "boxed-after", "passed-after", "library-after"]
+        .map(|id| (id, place(id))).into();
+    expected.extend([
+        // What a component returned is not in the page, and the file is of the same component.
+        ("content", Some(HOME.into())),
+        ("card", Some(CARD.into())),
+        // The first one came from `Home` and this one from `Slot`, in another file.
+        ("own", None),
+    ]);
+    places(&mut page, expected).await;
+
+    // Back to the first ones, which are now in the other version that React keeps of each fiber.
+    page.value("nodes[0].click()").await;
+    page.wait_for("document.getElementById('loading')").await;
+    let mut expected: Vec<_> = ["child-before", "first", "second", "boxed-before", "passed-before", "given", "library-before"]
+        .map(|id| (id, place(id))).into();
+    expected.push(("loading", Some(HOME.into())));
+    places(&mut page, expected).await;
+
+    // React does not record where it creates more than ten thousand elements in a second.
+    page.value("document.querySelector('main').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))").await;
+    page.wait_for("document.getElementById('late')").await;
+    places(&mut page, vec![("late", None)]).await;
 }
 
 #[cfg(feature = "integration-inputs")]

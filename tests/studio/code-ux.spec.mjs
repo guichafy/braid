@@ -1288,7 +1288,9 @@ test("the inspected element opens at its line, and the question does not lose it
   // The line costs a read of the code, so passing over the page does not ask for it.
   expect((await page.evaluate(() => window.inspectedPoints)).every(({ chosen }) => chosen === false)).toBe(true);
   await preview.click();
-  await expect(app.getByText("src/components/PrimaryButton.tsx:42:7", { exact: true })).toBeVisible();
+  // The bar may cut both.
+  await expect(app.getByText("src/components/PrimaryButton.tsx:42:7", { exact: true })).toHaveAttribute("title", "src/components/PrimaryButton.tsx:42:7");
+  await expect(app.getByText("PrimaryButton · button#checkout-cta", { exact: true })).toHaveAttribute("title", "PrimaryButton · button#checkout-cta");
 
   await editorButton(app).click();
   await expect(editorQuestion(page)).toBeVisible();
@@ -1385,6 +1387,48 @@ test("an editor that does not open is named, and the path can be copied", async 
   await page.evaluate(() => { window.editorFailure = null; });
   await editorButton(file).click();
   await expect(page.getByText("O arquivo não foi encontrado neste projeto.", { exact: true })).toHaveCount(0);
+});
+
+test("neither the question nor the notice of the editor follows to the next project", async ({ page }) => {
+  await page.evaluate(() => {
+    window.dialogPath = "/projects/Vitrine";
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    tauri.invoke = async (name, ...args) => {
+      const answer = await invoke(name, ...args);
+      if (name === "set_target_repository") await new Promise((resolve) => { window.finishSwitch = resolve; });
+      return answer;
+    };
+  });
+  const switching = () => page.evaluate(() => typeof window.finishSwitch === "function");
+  const next = async (path) => {
+    await page.evaluate(() => { window.finishSwitch(); window.finishSwitch = null; });
+    await expect(page.locator(`button[title="Trocar repositório de código · ${path}"]`)).toBeVisible();
+  };
+  const file = await openCard(page);
+  const repository = page.locator('button[title^="Trocar repositório de código"]');
+
+  // The dialog covers the window, so the project is already on its way when it opens.
+  await repository.click();
+  await expect.poll(switching).toBe(true);
+  await editorButton(file).click();
+  await expect(editorQuestion(page)).toBeVisible();
+  await next("/projects/Vitrine");
+  await expect(editorQuestion(page)).toHaveCount(0);
+  expect([await opened(page), await savedEditor(page)]).toEqual([[], null]);
+
+  await page.evaluate(() => { window.editorFailure = "Launcher failed"; window.dialogPath = "/projects/Loja"; });
+  await button(page, "src").click();
+  await button(page, "Card.tsx").click();
+  await editorButton(file).click();
+  await button(editorQuestion(page), "Zed").click();
+  const failure = page.getByText("Não foi possível abrir o Zed.", { exact: true });
+  await expect(failure).toBeVisible();
+  await repository.click();
+  await expect.poll(switching).toBe(true);
+  await expect(failure).toBeVisible();
+  await next("/projects/Loja");
+  await expect(failure).toHaveCount(0);
 });
 
 test("a file opens in the editor while the agent works", async ({ page }) => {

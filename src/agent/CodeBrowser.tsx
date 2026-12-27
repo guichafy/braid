@@ -215,7 +215,8 @@ export function CodeBrowser({
   const screen = routes && appUrl && pageUrl ? screenName(pageUrl, routes, appUrl) : null;
   const picking = screen !== null && !typing && !focused && !edited;
   const openRoute = picking ? currentRoute(pageUrl!, routes!, appUrl!) : null;
-  const selectedSource = selectedElement?.sourceLocation ? parseSourceLocation(selectedElement.sourceLocation) : null;
+  // Without a repository there is no project to have the file.
+  const selectedSource = repoPath && selectedElement?.sourceLocation ? parseSourceLocation(selectedElement.sourceLocation) : null;
 
   const readRoutes = useCallback(() => {
     const read = ++routeRead.current;
@@ -977,9 +978,9 @@ export function CodeBrowser({
                 {selectedElement ? (
                   <>
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" role="status">
-                      <strong className="truncate text-ink">{formatElementLabel(selectedElement)}</strong>
+                      <strong className="truncate text-ink" title={formatElementLabel(selectedElement)}>{formatElementLabel(selectedElement)}</strong>
                       {selectedElement.sourceLocation && (
-                        <code className="truncate rounded bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
+                        <code title={selectedElement.sourceLocation} className="truncate rounded bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
                           {selectedElement.sourceLocation}
                         </code>
                       )}
