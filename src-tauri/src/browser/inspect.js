@@ -328,7 +328,11 @@
   function originOf(steps, index) {
     const fiber = steps[index];
     const component = steps[index + 1];
-    const element = onPage && component && elementOf(fiber, component);
+    // `memo` without a function to compare keeps the props of the previous element when the ones of
+    // the current element are equal, so they do not tell which of the two is on the page.
+    const { type, elementType } = fiber;
+    const mayKeepProps = fiber.alternate && type !== elementType && elementType?.$$typeof === Symbol.for("react.memo");
+    const element = onPage && component && !mayKeepProps && elementOf(fiber, component);
     if (element) return { stack: element._debugStack };
     if (!fiber.alternate) return { stack: fiber._debugStack };
     if (!onPage || !component) return {};

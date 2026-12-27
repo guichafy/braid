@@ -1724,6 +1724,129 @@ export function Item({ ready }) {
 #[cfg(feature = "integration-inputs")]
 #[tokio::test]
 #[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
+async fn chrome_does_not_give_a_memo_component_the_line_of_an_equal_element() {
+    const HOME: &str = "src/Home.tsx";
+    // When the next element has equal props, `memo` keeps the ones of the previous element. The
+    // state is below `Home`, so the elements that it created stay the same.
+    let library = r#"import { createElement, memo, useEffect, useState } from "react";
+export const useFlip = () => {
+  const [on, set] = useState(false);
+  useEffect(() => {
+    const flip = () => set((now) => !now);
+    addEventListener("flip", flip);
+    return () => removeEventListener("flip", flip);
+  }, []);
+  return on;
+};
+const show = ({ id }) => createElement("p", { id }, "Ícone");
+export const Icon = memo(function Icon(props) { return show(props); });
+export const Compared = memo(function Compared(props) { return show(props); }, (one, other) => one.id === other.id);
+export const Switch = ({ before, after }) => (useFlip() ? after : before);
+export const Placeholder = ({ children }) => (useFlip() ? createElement(Icon, { id: "library-own" }) : children);
+"#;
+    let ui = r#"import { Icon, useFlip } from "some-library";
+
+export function State() {
+  return <output>{useFlip() ? "on" : "off"}</output>;
+}
+
+export function Direct({ before, after }) {
+  return useFlip() ? after : before;
+}
+
+export function Own({ fallback }) {
+  return useFlip() ? <Icon id="own" /> : fallback;
+}
+
+export function OwnChild({ children }) {
+  return useFlip() ? <Icon id="own-child" /> : children;
+}
+
+export function Renamed() {
+  return <Icon id="renamed" className={useFlip() ? "on" : "off"} />;
+}
+"#;
+    let home = r#"import { Compared, Icon, Placeholder, Switch } from "some-library";
+import { Direct, Own, OwnChild, Renamed, State } from "./ui";
+
+export default function Home() {
+  return (
+    <main>
+      <State />
+      <Icon id="alone" />
+      <Direct
+        before={<Icon id="direct" />}
+        after={<Icon id="direct" />}
+      />
+      <Switch
+        before={<Icon id="switch" />}
+        after={<Icon id="switch" />}
+      />
+      <Direct
+        before={<Compared id="compared" />}
+        after={<Compared id="compared" />}
+      />
+      <Own fallback={<Icon id="own" />} />
+      <OwnChild>
+        <Icon id="own-child" />
+      </OwnChild>
+      <Placeholder>
+        <Icon id="library-own" />
+      </Placeholder>
+      <Renamed />
+    </main>
+  );
+}
+"#;
+    let mut page = ReactPage::open("", &[
+        ("node_modules/some-library/package.json", r#"{"name":"some-library","version":"1.0.0","type":"module","main":"index.js"}"#),
+        ("node_modules/some-library/index.js", library),
+        ("src/main.tsx", "import { createRoot } from 'react-dom/client';\nimport Home from './Home';\ncreateRoot(document.getElementById('root')!).render(<Home />);"),
+        ("src/ui.tsx", ui),
+        (HOME, home),
+    ]).await;
+    let place = |text: &str| {
+        let (line, content) = home.lines().enumerate().find(|(_, line)| line.contains(text)).unwrap();
+        Some(format!("{HOME}:{}:{}", line + 1, content.rfind('<').unwrap() + 1))
+    };
+
+    page.wait_for("document.querySelector('output')").await;
+    places(&mut page, vec![
+        ("alone", place("id=\"alone\"")),
+        ("direct", place("before={<Icon id=\"direct\"")),
+        ("switch", place("before={<Icon id=\"switch\"")),
+        ("compared", place("before={<Compared")),
+        ("own", place("<Own fallback")),
+        ("own-child", place("id=\"own-child\"")),
+        ("library-own", place("id=\"library-own\"")),
+        ("renamed", line_of("src/ui.tsx", ui, "renamed")),
+    ]).await;
+
+    page.value("window.nodes = document.querySelectorAll('p'); 0").await;
+    for state in ["on", "off", "on"] {
+        page.value("dispatchEvent(new Event('flip'))").await;
+        page.wait_for(&format!("document.querySelector('output').textContent === '{state}'")).await;
+        assert_eq!(page.value("nodes.length === 8 && [...nodes].every((node) => node.isConnected)").await, true);
+        let on = state == "on";
+        places(&mut page, vec![
+            ("alone", place("id=\"alone\"")),
+            // The two elements are equal, and both are from this file.
+            ("direct", Some(HOME.into())),
+            ("switch", Some(HOME.into())),
+            // With a function to compare, React keeps the props of the current element.
+            ("compared", place(if on { "after={<Compared" } else { "before={<Compared" })),
+            // Another component created the first one, and equal props do not tell them apart.
+            ("own", None),
+            ("own-child", None),
+            ("library-own", None),
+            ("renamed", Some("src/ui.tsx".into())),
+        ]).await;
+    }
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local, Node.js e sockets loopback"]
 async fn chrome_keeps_the_place_of_a_replaced_element_when_only_its_content_changes() {
     const HOME: &str = "src/Home.tsx";
     // React goes back to the older version of the element, with the owner that it had before.
