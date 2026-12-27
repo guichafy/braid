@@ -6,7 +6,7 @@ Escolha a **Cor de destaque** ou marque **Manter minha cor ao trocar de tema** p
 
 O rodapé mostra o nome da seleção, o destino e as quantidades de alterações e camadas afetadas. Ao abrir, **Aplicar tema** fica desabilitado até haver uma diferença. Se você quiser experimentar sem alterar o desenho, use **Cancelar** e, se aparecer a confirmação, **Descartar ajustes**. A biblioteca e as telas permanecem como estavam.
 
-Para conferir o resultado no componente instalado, escolha **React do projeto**. A [prévia real](guia-de-uso.md#componentes-react-no-code-connect) usa o servidor Vite do projeto e exige a aprovação do Workbench para iniciá-lo. Um botão que usa a cor do tema e tem altura fixa no código pode mudar de cor e manter a altura. A prévia do **Canvas** continua disponível offline.
+Para conferir o resultado no componente instalado, escolha **React do projeto**. A [prévia real](guia-de-uso.md#componentes-react-do-projeto) usa o servidor Vite do projeto e exige a aprovação do Workbench para iniciá-lo. Um botão que usa a cor do tema e tem altura fixa no código pode mudar de cor e manter a altura. A prévia do **Canvas** continua disponível offline.
 
 Na aba **Meus temas**, dê um nome à proposta e escolha **Salvar cópia**. A estrela marca uma sugestão, um preset oficial ou uma cópia. Use **Favoritos** para filtrar a lista. O lápis permite renomear uma cópia e a lixeira pede confirmação antes de excluir. Fechar o diálogo ou descartar o rascunho preserva as alterações feitas na lista. Essas ações não aplicam o tema ao desenho nem sincronizam o código.
 
