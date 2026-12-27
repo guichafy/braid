@@ -305,7 +305,7 @@ Regras fixas:
 - O manifesto é novo e só declara o que está ligado. Skills e MCPs avulsos e o pacote `Repository` vão em um plugin `figmify`. Os hooks do repositório continuam usando `${CLAUDE_PROJECT_DIR}`. Um plugin de terceiros com esse nome é recusado.
 - Ficam os arquivos de apoio, com o bit de execução. Saem os itens desligados, os manifestos originais, `.mcp.json` e os tipos não usados. `hooks/hooks.json` é reescrito com os hooks ligados.
 - Em `shared`, `${CLAUDE_PLUGIN_ROOT}` no `SKILL.md` vira o caminho do plugin montado, porque só o Claude Code entende a variável.
-- Itens do pacote `Repository` usam a chave `repository` e o hash do próprio item. `acp_connect` acrescenta a `sent` o que `assemble` não vê: `repository/instructions:<arquivo>@<hash>` e `figmify/mcp:figmify@app`. O Chrome DevTools não entra, porque depende da prévia.
+- `assemble` não inclui o pacote `Repository` em `sent`, porque não conhece o hash de cada item. `acp_connect` acrescenta o que falta: `repository/<item>@<12 primeiros dígitos do hash aceito>`, inclusive as instruções, e `figmify/mcp:figmify@app`. O Chrome DevTools não entra, porque depende da prévia.
 - A cópia esvazia as pastas e os arquivos padrão do formato, inclusive `settings.json`, e repõe só os itens ligados. Nada que a revisão não listou pode sobrar em um lugar que o agente lê.
 - `plugin_data` é `data/<nome>/` na raiz do armazenamento.
 - `remove_stale` roda ao abrir o app, com 7 dias. Cada uso renova a data. Outra janela do app pode ter uma sessão aberta, então nada recente é apagado.
@@ -426,6 +426,7 @@ pub(crate) fn included(root: &Path, accepted: &BTreeMap<String, String>, taken: 
 - Um item só entra se o hash atual for igual ao aceito. A leitura e a comparação acontecem na mesma chamada que devolve o conteúdo.
 - Nas instruções, uma linha que é só `@caminho.md` é trocada pelo conteúdo, até 5 níveis e dentro do repositório. O hash cobre o texto expandido. Fora do repositório, a linha fica como está.
 - `instructions` junta os arquivos incluídos, cada um com `# <arquivo>` antes. Os três agentes recebem o mesmo texto.
+- `read_package` recusa `Repository`: este arquivo monta o `Package`. Um nome inválido no `.mcp.json` deixa só aquele item fora, com o motivo.
 - `excluded_skills` lista todas as skills de `.agents/skills` e `.codex/skills`, em qualquer nível dentro delas, da pasta aberta até a raiz do Git. As incluídas chegam pela pasta montada, então nenhuma aparece em dobro.
 - Nomes repetidos nunca personalizam o projeto. Um MCP do repositório com o nome de outro já ligado em um pacote fica fora, com o motivo `Já existe um MCP <nome> ligado`. `figmify` e `chrome-devtools` ficam fora com `Nome reservado pelo Figmify`.
 - A mesma skill em `.claude/skills` e `.agents/skills`, comum em projetos já criados pelo app, vira um item só quando o conteúdo é igual, com o caminho de `.claude/skills`. Com conteúdo diferente, são dois itens, e incluir um exclui o outro. Uma skill avulsa aprovada vence a do repositório com o mesmo nome, que fica fora com `Já existe uma skill <nome> ligada`.
@@ -545,6 +546,7 @@ acpConnect(mode): AcpSessionInfo                          // approveMcps, omitFi
 - `removePackage` no projeto tira o nome da `Choice`. Ligar um MCP desliga o de mesmo nome em outro pacote.
 - `setRepositoryItem` recusa um hash diferente do atual: a pessoa aprovou outro conteúdo.
 - `agentToolkit` passa a ser `Option<Choice>`. Um valor antigo, sem `packages`, é lido como `None`, e o projeto volta ao padrão.
+- `resolve` confia em quem chama: cada `Known` é lido pelo digest da mesma aprovação passada a ele. O ler, mudar e gravar do armazenamento é serializado.
 - `attachMcpServer` sai de `AcpHarnessConfig`, do arquivo gravado e do frontend. O MCP do Figmify é sempre anexado no Designer e nos templates. No Desenvolvedor, segue `figmify`.
 - `excludedResources` sai de `acp_send_prompt` e de `toolkit::guidance`. A lista de skills ativas vem de `session.sent`.
 - Projetos criados pelo app terminam conectados: `start_project` chama a mesma função de `connectToolkit`.
@@ -555,6 +557,8 @@ acpConnect(mode): AcpSessionInfo                          // approveMcps, omitFi
 
 ```rust
 #[test] fn an_opened_project_sends_nothing_until_it_follows_the_default()
+#[test] fn connecting_keeps_the_default_of_this_version_of_the_app()
+#[test] fn an_approval_never_turns_on_items_of_another_version()
 #[test] fn the_first_change_customizes_only_this_project()
 #[test] fn repository_items_and_the_figmify_server_do_not_customize()
 #[test] fn another_design_system_starts_unsent_in_a_connected_project()
