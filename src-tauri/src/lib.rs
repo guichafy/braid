@@ -1606,7 +1606,7 @@ async fn send_prompt(
         if session.mcp_attached && !session.mcp_live {
             ws.write_mcp_snapshot_file()?;
         }
-        // An analysis in Canvas & IR applies no learned check, so it records no run of one.
+        // An analysis in Designer applies no learned check, so it records no run of one.
         let analysis = design && token_task.is_some();
         let plan = target.as_ref().filter(|_| !analysis).and_then(|(_, ir)| {
             skills::prepare(&ws, &ir.audit)

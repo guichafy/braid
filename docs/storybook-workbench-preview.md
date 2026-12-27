@@ -37,7 +37,7 @@ Numa primeira tentativa de prévia real, montamos cada arquivo `.tsx` individual
 - **Preservação do preview de Design System:** iniciar a prévia real para inspecionar componentes do projeto **não** altera automaticamente a exibição dos componentes de Design System (ex.: `Button`, `StatusBadge`); eles mantêm a prévia do Design System por padrão e oferecem um alternador explícito (`Design System` | `No app`) quando a pessoa quiser inspecioná-los no app vivo.
 - **Tela simplificada focada no palco de prévia:** os antigos cards inferiores (`Props` e `JSX e código-fonte`) foram removidos para que o palco ocupe a altura principal:
   - **Ícone de Props (`Sliders`)** abre um modal com as props em execução no DOM, controles tipados e o JSX gerado.
-  - **Ícone de Código (`FileCode2`)** leva direto para **Code → Arquivos** abrindo o arquivo do componente (expandindo a árvore para arquivos do repositório, exibindo o código-fonte de dependências em `node_modules` em modo somente leitura com proteção de symlink, ou exibindo o modelo do perfil quando o componente ainda não existe no disco).
+  - **Ícone de Código (`FileCode2`)** leva direto para **Desenvolvedor → Arquivos** abrindo o arquivo do componente (expandindo a árvore para arquivos do repositório, exibindo o código-fonte de dependências em `node_modules` em modo somente leitura com proteção de symlink, ou exibindo o modelo do perfil quando o componente ainda não existe no disco).
 - **Transparência no palco de prévia:** rotular explicitamente a origem:
   - **Prévia real (App + Inspetor React)** — aplicação real rodando via Vite com destaque visual da árvore React no DOM;
   - **Prévia real (Storybook)** — iframe real da story vinculada quando há Storybook conectado (corrigindo a aba `Componentes`);
