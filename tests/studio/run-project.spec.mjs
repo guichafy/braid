@@ -2490,6 +2490,16 @@ for (const place of ["Designer", "Desenvolvedor"]) {
   });
 }
 
+// The first opening of a created project is shared without a choice that could be forgotten.
+test("confirming the commands of a created project again opens the page apart", async ({ page }) => {
+  await open(page, external({ install: install({ trusted: false }) }));
+  await run(page).click();
+  await button(page.getByRole("dialog"), "Confiar e rodar").click();
+  await expectAppOpen(page);
+  expect((await opened(page)).map(({ share }) => share)).toEqual([false]);
+  await expect(browser(page).getByText("Isolado", { exact: true })).toBeVisible();
+});
+
 test("confirming the commands in the bar of the server also ends the remembered sharing", async ({ page }) => {
   await rememberSharing(page, shop);
   await open(page, external({ install: install({ created: false }) }));

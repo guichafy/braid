@@ -219,7 +219,7 @@ export function useDevServer(
   const act = useCallback(() => setActs((count) => count + 1), []);
   const approveScript = useCallback((target: DevServerTarget) => {
     if (target.trusted || !visit.repoPath) return;
-    endSharing(visit.repoPath);
+    endSharing(visit.repoPath, target.install.created);
     setApprovals((count) => count + 1);
   }, [visit]);
   const saveScript = useCallback((targetId: string | null) => {

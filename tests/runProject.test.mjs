@@ -310,9 +310,12 @@ test("remembers the last script and the sharing of each project", (t) => {
   assert.deepEqual([lastScript("/loja"), savedSharing("/loja")], [null, null]);
   assert.deepEqual([lastScript("/blog"), savedSharing("/blog")], ["root:dev", true]);
   // Without a choice a click shares the page, so ending it is not the same as forgetting it.
-  endSharing("/loja");
-  endSharing("/blog");
+  endSharing("/loja", false);
+  endSharing("/blog", false);
   assert.deepEqual([savedSharing("/loja"), savedSharing("/blog")], [null, false]);
+  // The first page of a created project was shared without a choice.
+  endSharing("/loja", true);
+  assert.equal(savedSharing("/loja"), false);
   data.set("figmify.project-scripts", '[{"project":"/loja","value":true}]');
   data.set("figmify.browser-sharing", '[{"project":"/loja","value":"sim"}]');
   assert.equal(lastScript("/loja"), null);
