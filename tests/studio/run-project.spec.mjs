@@ -2418,6 +2418,8 @@ test("a quiet opening keeps the connected session, whatever was chosen before", 
   const start = await delay(page, "start_dev_server");
   await openDeveloper(page);
   await start.held();
+  // Sending waits for the shared page, so the session comes from the button.
+  await page.getByRole("button", { name: "Conectar agente", exact: true }).click();
   await ask(page, "Olá");
   await expect(page.getByRole("log")).toContainText("Resposta de code");
   await start.release();

@@ -6,9 +6,13 @@ Referência detalhada dos fluxos de projetos, templates, Designer, protótipos n
 
 O aplicativo desktop começa em **Projetos**. Use **Abrir projeto** e escolha uma pasta existente ou clique em um projeto recente. O Figmify carrega os arquivos `.fig` da raiz da pasta, identifica bibliotecas pelo sufixo `.ds.fig` e lê os perfis, vínculos e componentes do repositório. Se a pasta estiver vazia, crie um documento no Canvas ou use **Abrir .fig**.
 
-Um projeto reabre na área em que você o deixou neste computador: **Designer** ou **Desenvolvedor**. Na primeira vez, um repositório com um app web e sem telas em `.fig` (mesmo que tenha a biblioteca `.ds.fig`) abre em **Desenvolvedor → App**; os demais abrem no Canvas, assim como os projetos que você acabou de criar. Reabrir um projeto não instala nada. Ao entrar em **Desenvolvedor**, o app [inicia e abre sozinho](code-e-agente.md#o-app-já-rodando) se você já aprovou os comandos dele e as dependências estão instaladas. Nos outros casos, clique em [Rodar projeto](code-e-agente.md#rodar-projeto), na barra superior. Se a pasta não tiver um app que o Figmify consiga iniciar, o botão não aparece e o **App** avisa.
+Um projeto reabre na área em que você o deixou neste computador: **Designer** ou **Desenvolvedor**. Na primeira vez, um repositório com um app web e sem telas em `.fig` (mesmo que tenha a biblioteca `.ds.fig`) abre em **Desenvolvedor → App**; os demais abrem no Canvas. Um projeto que você acabou de criar pelo código abre em **Desenvolvedor → App**; pelo design, no Canvas. Reabrir um projeto não instala nada. Ao entrar em **Desenvolvedor**, o app [inicia e abre sozinho](code-e-agente.md#o-app-já-rodando) se você já aprovou os comandos dele e as dependências estão instaladas. Nos outros casos, clique em [Rodar projeto](code-e-agente.md#rodar-projeto), na barra superior. Se a pasta não tiver um app que o Figmify consiga iniciar, o botão não aparece e o **App** avisa.
 
-Para **Criar projeto**, escolha uma das três opções, dê um nome ao projeto e indique onde criar a nova pasta.
+Para **Criar projeto**, escolha por onde começar. Nos dois caminhos, dê um nome ao projeto e indique onde criar a nova pasta.
+
+**Começar pelo código** dispensa o Canvas. Além do nome e da pasta, escolha o Design System e, se quiser, responda **O que você quer criar?**. O texto não é enviado sozinho: ele fica no chat de **Desenvolvedor**, sem tela anexada, para você revisar e enviar. O projeto abre em **Desenvolvedor → App**, o Figmify instala as dependências e, com Node.js e Google Chrome disponíveis, inicia e abre o app. O botão de enviar espera o app abrir ou falhar, para a conversa já começar com a página conectada; escrever e mudar as configurações continua liberado. A pasta não recebe `Telas.fig`: nos perfis shadcn/ui ela traz a biblioteca `Biblioteca.ds.fig`, e o app começa sem telas, com o aviso “Nenhuma tela ainda. Peça ao agente.”
+
+**Começar pelo design** leva a três opções:
 
 - **Em branco** cria uma tela vazia para desktop, tablet ou celular.
 - **Usar template** permite selecionar um Design System e conferir a prévia de Login, Painel ou Checkout. Os templates usam a cor da marca e os componentes disponíveis no perfil. Use **Gerenciar** para configurar um perfil. Para criar um template com um perfil específico de outro projeto, abra esse projeto antes de voltar a **Projetos**.
@@ -19,7 +23,7 @@ Para **Criar projeto**, escolha uma das três opções, dê um nome ao projeto e
 
 Com **shadcn/ui**, basta criar o projeto. Os componentes iniciais usam **Radix UI** por padrão. Para começar com **Base UI**, abra **Opções avançadas → Biblioteca inicial**. Essa opção também aparece ao criar um template pessoal. Cada biblioteca mostra os templates salvos com ela.
 
-Clique em **Criar projeto** para abrir o Canvas. A nova pasta contém o design em `Telas.fig`, os arquivos de um [app React](#o-app-do-projeto), o perfil escolhido em `.figmify/design-systems.json` e, nos projetos em branco ou com modelos incluídos do shadcn/ui, a biblioteca `Biblioteca.ds.fig`. Use **Salvar .fig** para gravar as alterações do documento. Se já existir uma pasta com esse nome, o Figmify pede outro e não altera nada nela.
+Pelo design, clique em **Criar projeto** para abrir o Canvas. A nova pasta contém o design em `Telas.fig`, os arquivos de um [app React](#o-app-do-projeto), o perfil escolhido em `.figmify/design-systems.json` e, nos projetos em branco ou com modelos incluídos do shadcn/ui, a biblioteca `Biblioteca.ds.fig`. Use **Salvar .fig** para gravar as alterações do documento. Se já existir uma pasta com esse nome, o Figmify pede outro e não altera nada nela.
 
 A lista de recentes guarda somente os caminhos neste computador. Remover um item da lista mantém a pasta no disco.
 
@@ -61,7 +65,7 @@ Editar um componente atualiza suas instâncias no mesmo arquivo e nos outros arq
 
 ## Criar e usar seus templates
 
-Em **Projetos → Meus templates**, clique em **Criar template**. Você também pode começar em **Usar template → Criar template**. Dê um nome e escolha um Design System configurado. Cada perfil tem sua própria lista de templates. Perfis salvos com um template continuam disponíveis no criador mesmo depois de trocar de projeto.
+Em **Projetos → Meus templates**, clique em **Criar template**. Você também pode começar em **Começar pelo design → Usar template → Criar template**. Dê um nome e escolha um Design System configurado. Cada perfil tem sua própria lista de templates. Perfis salvos com um template continuam disponíveis no criador mesmo depois de trocar de projeto.
 
 - **Agente de código** · Descreva a tela e clique em **Gerar prévia**. O agente configurado recebe o pedido e o contexto do Design System em uma sessão separada, com um Canvas temporário. Revise as permissões solicitadas. Para experimentar sem credenciais, ative **Usar simulador local** em **Configurar agente**. Mantenha o servidor MCP habilitado.
 - **Arquivo Figma** · Selecione uma cópia local `.fig`. A prévia mostra a primeira camada visível. O template inclui todas as páginas do arquivo e mantém o visual original. Vincular o perfil não converte automaticamente cores ou componentes.

@@ -5,11 +5,11 @@ import { AgentPanel, type AgentPrefillOptions } from "./agent/AgentPanel";
 import { CodeSidebar } from "./agent/CodeSidebar";
 import { CodeWorkspace, type CodePage } from "./agent/CodeWorkspace";
 import type { RequestedRepositoryFile } from "./agent/RepositoryFiles";
-import { agentDisplayName } from "./agent/providers";
+import { agentDisplayName, canShareCodeBrowser } from "./agent/providers";
 import { ScreenQueueBar } from "./agent/ScreenQueueBar";
 import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
-import { buildInspectPrompt, forgetSharing, type InspectedElement } from "./agent/browser";
+import { buildInspectPrompt, forgetSharing, savedSharing, sharesQuietly, type InspectedElement } from "./agent/browser";
 import { forgetScript } from "./agent/runProject";
 import { useDevServer } from "./agent/useDevServer";
 import { useRunProject } from "./agent/useRunProject";
@@ -250,10 +250,23 @@ export default function App() {
     showView("developer", { codePage: page });
   }, entry, activeTab === "code");
   const installing = devServer.snapshot.status === "installing" || (devServer.pending && !!devServer.pendingInstall());
+  const createdHere = Boolean(entry?.created) && entry?.path === workspace?.targetRepoPath;
+  // A request typed for a project that starts from code is for the app that is about to open.
+  const firstOpening = runner.settling && createdHere && entry?.origin === "code";
+  // While Chrome opens to be shared with the agent, the backend refuses a turn. `CodeBrowser` shares
+  // a page that nobody asked for under this same rule.
+  // With a shared page already open, the start opens no other Chrome.
+  const openingShared = runner.settling && !!workspace?.targetRepoPath && !code.session.connected
+    && !codeBrowserShared && canShareCodeBrowser(workspace.acpConfig)
+    && sharesQuietly(savedSharing(workspace.targetRepoPath), createdHere);
+  const OPENING = "O app está abrindo. Seu pedido já pode ser escrito.";
+  const codeBlocked = firstOpening ? OPENING
+    : installing ? "Aguarde a instalação das dependências." : openingShared ? OPENING : "";
   const screenQueue = useScreenQueue(
     code,
     projectScope,
-    installing ? "Aguardando a instalação" : canvas.busy ? "Aguardando o agente de Designer" : "",
+    installing ? "Aguardando a instalação" : openingShared ? "Aguardando o app abrir"
+      : canvas.busy ? "Aguardando o agente de Designer" : "",
     code.session.connected ? code.session.isMock : workspace?.acpConfig.useMockAgent ?? false,
   );
   // Since the project was entered, whatever was on screen: choosing where it already is counts too.
@@ -1586,7 +1599,7 @@ export default function App() {
                   {...chat}
                   agent={code}
                   busyElsewhere={canvas.busy}
-                  blocked={installing ? "Aguarde a instalação das dependências." : ""}
+                  blocked={codeBlocked}
                   visible={showCodeChat && !codeChatCollapsed}
                   headerStart={collapseButton}
                   prefill={agentPrefillPrompt}
@@ -1751,7 +1764,7 @@ export default function App() {
             agent={code}
             devServer={devServer}
             runner={runner}
-            created={Boolean(entry?.created) && entry?.path === workspace.targetRepoPath}
+            created={createdHere}
             docId={selectedDocId}
             selection={selectedNode}
             attached={codeScreenAttached}
