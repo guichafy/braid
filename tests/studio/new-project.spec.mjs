@@ -468,6 +468,7 @@ test("the background install waits for an agent that is connecting", async ({ pa
 
 test("the background install waits for an agent that is working", async ({ page }) => {
   await createWithBusyAgent(page);
+  await expect(browser(page)).toContainText("Quando o app estiver rodando, você pode abri-lo aqui.");
   await permit(page).click();
   await expect(page.getByRole("log")).toContainText("Resposta de code");
   await expect(run(page, "Instalando dependências…")).toBeVisible();
@@ -1238,6 +1239,36 @@ test("a created project shown in Desenvolvedor opens its app after the install, 
   await expect(browser(page).getByRole("img")).toBeVisible();
   await expect.poll(() => opened(page)).toMatchObject([{ share: true }, { share: true }]);
   expect(await commands(page)).toEqual(["install_dependencies", "start_dev_server", "start_dev_server"]);
+});
+
+test("a created project does not follow the sharing of an older one in the same folder", async ({ page }) => {
+  await page.evaluate((project) => {
+    localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project, value: false }]));
+  }, vitrine);
+  await create(page);
+  await openDeveloper(page);
+  await finishInstall(page);
+  await expectAppOpenOnce(page);
+  expect(await opened(page)).toMatchObject([{ share: true }]);
+});
+
+test("a created project does not follow the script of an older one in the same folder", async ({ page }) => {
+  await page.evaluate((project) => {
+    localStorage.setItem("figmify.project-scripts", JSON.stringify([{ project, value: "root:demo" }]));
+  }, vitrine);
+  await create(page);
+  await expect(run(page, "Instalando dependências…")).toBeVisible();
+  await page.evaluate(() => {
+    const [dev] = window.devServerPlan.targets;
+    window.devServerPlan.targets.push({
+      ...structuredClone(dev), id: "root:demo", name: "demo", scriptName: "demo", install: { ...dev.install, state: "ready" },
+    });
+  });
+  await openDeveloper(page);
+  await finishInstall(page);
+  await expect(browser(page)).toContainText("Escolha o script que roda este projeto.");
+  await twoFrames(page);
+  expect(await commands(page)).toEqual(["install_dependencies"]);
 });
 
 test("a created project whose install fails starts nothing in Desenvolvedor", async ({ page }) => {

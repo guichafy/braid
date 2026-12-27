@@ -1594,6 +1594,37 @@ for (const moment of ["while it starts", "with the app open"]) {
   });
 }
 
+test("a stop also drops the page that was about to open on its own", async ({ page }) => {
+  await open(page, plan(shop));
+  const start = await delay(page, "start_dev_server");
+  await page.evaluate(() => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    tauri.invoke = async (command, ...args) => {
+      if (command === "open_code_browser" && !window.failOpening) {
+        await new Promise((resolve) => { window.failOpening = resolve; });
+        throw new Error("O Chrome não abriu.");
+      }
+      return invoke(command, ...args);
+    };
+  });
+  await openDeveloper(page);
+  await start.held();
+  // The page of the person is still opening when the app is ready and then stops.
+  await address(page).fill("http://localhost:6006/");
+  await address(page).press("Enter");
+  await start.release();
+  await expect(run(page, "Ver app")).toBeVisible();
+  await twoFrames(page);
+  await server(page).getByRole("button", { name: "Parar" }).click();
+  await expect(run(page)).toBeEnabled();
+  await page.evaluate(() => window.failOpening());
+  await expect(browser(page)).toContainText("O Chrome não abriu.");
+  await twoFrames(page);
+  expect(await opened(page)).toEqual([]);
+  expect(await commands(page)).toEqual(["start_dev_server", "stop_dev_server"]);
+});
+
 test("a failed quiet start is not repeated", async ({ page }) => {
   const reason = "A porta 5173 já está em uso.";
   await open(page, plan(shop));
@@ -1739,6 +1770,52 @@ test("a Vite that only appears at the start is offered without opening the outpu
   expect(await commands(page)).toEqual(["start_dev_server"]);
   expect(await opened(page)).toEqual([]);
 });
+
+// What may be in the way when the project is read. Reconnecting waits for it, and then goes on.
+const palette = (page) => page.getByRole("combobox", { name: "Buscar comando" });
+for (const [obstacle, block, unblock] of [
+  ["the command palette", async (page) => {
+    await page.keyboard.press("Control+k");
+    await expect(palette(page)).toBeVisible();
+  }, async (page) => {
+    await page.keyboard.press("Escape");
+    await expect(palette(page)).toHaveCount(0);
+    await page.clock.fastForward(5500);
+  }],
+  ["a hidden window", (page) => page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  }), (page) => page.evaluate(() => {
+    delete document.hidden;
+    window.dispatchEvent(new Event("focus"));
+  })],
+]) {
+  test(`the Vite chosen before opens its app after ${obstacle}`, async ({ page }) => {
+    const appear = () => page.evaluate((instances) => { window.viteInstances = instances; }, secondVite);
+    await page.clock.install();
+    await appear();
+    await open(page, plan(shop));
+    await openDeveloper(page);
+    await button(grid(page), "Conectar e abrir http://127.0.0.1:5174/").click();
+    await expectAppOpen(page, "http://127.0.0.1:5174/");
+    await openProject(page, blog);
+
+    // Opens on Desenvolvedor, the last view of this project.
+    await appear();
+    const reading = await holdAnswer(page, "dev_server_state");
+    await openProject(page, shop);
+    await reading.held();
+    await block(page);
+    await reading.release();
+    await page.clock.fastForward(5500);
+    await expect(grid(page)).toContainText(soon);
+    expect(await commands(page)).toHaveLength(1);
+
+    await unblock(page);
+    await expectAppOpen(page, "http://127.0.0.1:5174/");
+    expect(await commands(page)).toEqual(["resolve_dev_server_conflict", "resolve_dev_server_conflict"]);
+    expect(await opened(page)).toHaveLength(2);
+  });
+}
 
 test("a chosen Vite that is gone does not open anything", async ({ page }) => {
   await page.evaluate((instances) => { window.viteInstances = instances; }, secondVite);
@@ -2010,6 +2087,155 @@ test("a quiet start is over when the server has no address", async ({ page }) =>
   await twoFrames(page);
   expect(await commands(page)).toEqual(["start_dev_server"]);
   expect(await opened(page)).toEqual([]);
+});
+
+// `settling` in the interface of today. While the server is not running, the card says that the app is
+// on its way. While it runs, a failure stays out of the output.
+const failRunning = async (page, error) => {
+  await update(page, { status: "running", activeTargetId: "root:dev", url: appUrl, port: 5173, error: null });
+  await update(page, { status: "error", url: null, port: null, error });
+  await twoFrames(page);
+};
+
+test("the app is on its way until its page opens", async ({ page }) => {
+  await open(page, plan(shop));
+  const check = await holdAnswer(page, "project_environment");
+  const opening = await delay(page, "open_code_browser");
+  await openDeveloper(page);
+  await check.held();
+  await expect(grid(page)).toContainText(soon);
+  await check.release();
+  await opening.held();
+  await failRunning(page, "O servidor caiu antes da página.");
+  await expect(output(page)).toHaveCount(0);
+
+  await opening.release();
+  await expect(browser(page).getByRole("img")).toBeVisible();
+  await failRunning(page, "O servidor caiu depois da página.");
+  await expect(output(page)).toContainText("O servidor caiu depois da página.");
+});
+
+// Each end leaves the server stopped, or with a Vite or a failure to show, and the card stops waiting.
+const waitsForNothing = async (page, text) => {
+  await expect(grid(page)).toContainText(text);
+  await twoFrames(page);
+  await expect(grid(page)).not.toContainText(soon);
+};
+for (const [end, arrange, text, finish] of [
+  ["a script without approval", (page) => open(page, external()), unapproved],
+  ["missing libraries", (page) => open(page, plan(shop, { install: missing() })), "Instale as dependências para rodar o app."],
+  ["several approved scripts", (page) => open(page, scripts()), "Escolha o script que roda este projeto."],
+  ["another running Vite", async (page) => {
+    await page.evaluate((instances) => { window.viteInstances = instances; }, secondVite);
+    await open(page, plan(shop));
+  }, chooseVite],
+  ["a missing program", async (page) => {
+    await setEnvironment(page, { node: { ok: false, version: null } });
+    await open(page, plan(shop));
+  }, "instale o Node.js"],
+  ["a missing Chrome", async (page) => {
+    await setEnvironment(page, { chrome: { ok: false } });
+    await open(page, plan(shop));
+  }, "Instale o Google Chrome"],
+  ["a refused start", async (page) => {
+    await page.evaluate(() => { window.devServerStartError = "Invalid input: A porta 5173 já está em uso."; });
+    await open(page, plan(shop));
+  }, "A porta 5173 já está em uso."],
+  ["a failed start", async (page) => {
+    await page.evaluate(() => { window.devServerStayStarting = true; });
+    await open(page, plan(shop));
+  }, "O script terminou.", async (page) => {
+    await expect(run(page, "Iniciando o app…")).toBeVisible();
+    await update(page, { status: "error", error: "O script terminou." });
+  }],
+  ["a stop", async (page) => {
+    await page.evaluate(() => { window.devServerStayStarting = true; });
+    await open(page, plan(shop));
+  }, "Clique em Rodar projeto", (page) => server(page).getByRole("button", { name: "Parar" }).click()],
+]) {
+  test(`the app is no longer on its way after ${end}`, async ({ page }) => {
+    await arrange(page);
+    await openDeveloper(page);
+    await finish?.(page);
+    await waitsForNothing(page, text);
+  });
+}
+
+test("the app is no longer on its way after a project without a script", async ({ page }) => {
+  await open(page, { ...plan(shop), targets: [] });
+  await openDeveloper(page);
+  await twoFrames(page);
+  // A script that appears later waits for the person.
+  await page.evaluate((next) => {
+    window.devServerPlan = next;
+    window.emitDevServerUpdate({});
+  }, plan(shop));
+  await waitsForNothing(page, "Clique em Rodar projeto");
+  expect(await requests(page)).toEqual([]);
+});
+
+test("the app is no longer on its way when it runs without a Chrome to show it", async ({ page }) => {
+  await setEnvironment(page, { chrome: { ok: false } });
+  await open(page, plan(shop));
+  await update(page, { status: "running", activeTargetId: "root:dev", url: appUrl, port: 5173 });
+  await openDeveloper(page);
+  await expect(grid(page)).toContainText("Instale o Google Chrome");
+  await failRunning(page, "O servidor caiu.");
+  await expect(output(page)).toContainText("O servidor caiu.");
+});
+
+// In these, the start is still waiting for an answer when it ends.
+test("the app is no longer on its way after a click that the person cancels", async ({ page }) => {
+  await open(page, plan(shop));
+  const quiet = await holdAnswer(page, "project_environment");
+  await openDeveloper(page);
+  await quiet.held();
+  const clicked = await holdAnswer(page, "project_environment");
+  await run(page).click();
+  await clicked.held();
+  await button(grid(page), "Cancelar").click();
+  await waitsForNothing(page, "Clique em Rodar projeto");
+  await clicked.release();
+  await quiet.release();
+  await waitsForNothing(page, "Clique em Rodar projeto");
+  expect(await requests(page)).toEqual([]);
+});
+
+test("the app is no longer on its way after the person chooses another script", async ({ page }) => {
+  await open(page, scripts(true, false));
+  const check = await holdAnswer(page, "project_environment");
+  await openDeveloper(page);
+  await check.held();
+  await button(server(page), "Escolher servidor local").click();
+  await server(page).getByRole("menuitemradio", { name: /demo/ }).click();
+  await waitsForNothing(page, "Clique em Rodar projeto");
+  await check.release();
+  await waitsForNothing(page, "Clique em Rodar projeto");
+  expect(await requests(page)).toEqual([]);
+});
+
+test("the app is no longer on its way after leaving the project", async ({ page }) => {
+  await open(page, plan(shop));
+  await page.evaluate((path) => { window.devServerPlans[path].targets[0].trusted = false; }, blog);
+  const check = await holdAnswer(page, "project_environment");
+  await openDeveloper(page);
+  await check.held();
+  await openProject(page, blog);
+  await openDeveloper(page);
+  await waitsForNothing(page, unapproved);
+  expect(await requests(page)).toEqual([]);
+});
+
+test("another folder in the same opening never gets the app that was on its way", async ({ page }) => {
+  await open(page, plan(shop));
+  const check = await holdAnswer(page, "project_environment");
+  await openDeveloper(page);
+  await check.held();
+  await page.evaluate((path) => { window.dialogPath = path; }, blog);
+  await page.getByTitle(/^Trocar repositório de código/).click();
+  await expect(page.getByTitle(`Trocar repositório de código · ${blog}`)).toBeVisible();
+  await waitsForNothing(page, "Clique em Rodar projeto");
+  expect(await requests(page)).toEqual([]);
 });
 
 test("a quiet start never ends the session attached to another tab", async ({ page }) => {

@@ -9,7 +9,8 @@ import { agentDisplayName } from "./agent/providers";
 import { ScreenQueueBar } from "./agent/ScreenQueueBar";
 import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
-import { buildInspectPrompt, type InspectedElement } from "./agent/browser";
+import { buildInspectPrompt, forgetSharing, type InspectedElement } from "./agent/browser";
+import { forgetScript } from "./agent/runProject";
 import { useDevServer } from "./agent/useDevServer";
 import { useRunProject } from "./agent/useRunProject";
 import { selectionSize } from "./agent/visualReview";
@@ -752,6 +753,11 @@ export default function App() {
     const init = pickInitialSelection(snap.documents, created ? null : lastScreen(path));
     // What a new folder keeps is nothing: an older project may have been at the same path.
     const saved = !created && path ? savedView(path) : null;
+    // These are read again after the person chooses for this project, so the old ones have to go.
+    if (created && path) {
+      forgetScript(path);
+      forgetSharing(path);
+    }
     const screens = snap.documents.filter((doc) => doc.role === "screen").length;
     // Without history, the app of the folder is still unknown: `useLanding` decides once it is read.
     const view = initialView({ saved, origin, screens, targets: 0 });

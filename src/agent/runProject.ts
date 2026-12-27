@@ -1,7 +1,7 @@
 // Pure states and texts of "Rodar projeto".
 // Tested directly with `node --experimental-strip-types` (no JSX, no enum).
 
-import { readProjectValue, saveProjectValue } from "../lib/projectMemory.ts";
+import { forgetProjectValue, readProjectValue, saveProjectValue } from "../lib/projectMemory.ts";
 import type {
   DevServerPlan, DevServerState, DevServerTarget, EnvironmentReport, InstallPlan, ToolStatus,
 } from "./devServer";
@@ -167,6 +167,7 @@ export function lastScript(repoPath: string): string | null {
 }
 
 export const rememberScript = (repoPath: string, targetId: string) => saveProjectValue(scriptsKey, repoPath, targetId);
+export const forgetScript = (repoPath: string) => forgetProjectValue(scriptsKey, repoPath);
 
 export type QuietStep =
   | { action: "wait" | "check" | "start" | "open" }
@@ -209,7 +210,7 @@ export function quietStep({ snapshot, discovery, target, reconnecting, preparing
   }
   if (status === "available") return skip("Há um servidor Vite em execução. Escolha qual usar.");
   if (status === "error") return skip(snapshot.error ?? "");
-  if (!snapshot.plan?.targets.length) return skip(snapshot.error ?? "");
+  if (!snapshot.plan?.targets.length) return skip("");
   if (!target) return skip("Escolha o script que roda este projeto.");
   if (!target.trusted) return skip("Os comandos deste projeto ainda não foram aprovados.");
   if (willInstall(target, false)) return skip("Instale as dependências para rodar o app.");

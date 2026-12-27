@@ -16,6 +16,14 @@ function entries(key: string): Entry[] {
 export const readProjectValue = (key: string, project: string): unknown =>
   entries(key).find((item) => item.project === project)?.value;
 
+export function forgetProjectValue(key: string, project: string) {
+  try {
+    localStorage.setItem(key, JSON.stringify(entries(key).filter((item) => item.project !== project)));
+  } catch {
+    // What cannot be written may stay.
+  }
+}
+
 export function saveProjectValue(key: string, project: string, value: string | boolean) {
   try {
     const others = entries(key).filter((item) => item.project !== project);

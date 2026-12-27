@@ -183,17 +183,19 @@ export function useRunProject(
     setUsed(false);
     setOnlyInstalled(false);
   }
+  // A page that was on its way belongs to that opening, and to what the person had decided until then.
+  const dropQuietPage = () => setOpenRequest((open) => (open?.quiet ? null : open));
   if (quiet.opening !== opening) {
     setQuiet({ opening, hasLeft, stage: "waiting", taken: false, acts, refusal: null });
-    // The computer may have changed since the same project was open before, and a page that was on
-    // its way belonged to that opening.
+    // The computer may have changed since the same project was open before.
     setChecked(null);
-    setOpenRequest((open) => (open?.quiet ? null : open));
+    dropQuietPage();
   } else if (quiet.hasLeft !== hasLeft) {
     // Another folder in the same opening. A start already under way was not meant for it.
     setQuiet({ ...quiet, hasLeft, acts, ...(quiet.stage !== "waiting" && { stage: "over", taken: true }) });
   } else if (quiet.acts !== acts) {
     setQuiet({ ...quiet, acts, stage: "over", taken: true });
+    dropQuietPage();
   } else if (quiet.stage === "waiting" && opening && developerVisible) {
     setQuiet({ ...quiet, stage: "settling" });
   }
