@@ -209,7 +209,7 @@ export function quietStep({ snapshot, discovery, target, reconnecting, preparing
   }
   if (status === "available") return skip("Há um servidor Vite em execução. Escolha qual usar.");
   if (status === "error") return skip(snapshot.error ?? "");
-  if (!snapshot.plan?.targets.length) return skip("");
+  if (!snapshot.plan?.targets.length) return skip(snapshot.error ?? "");
   if (!target) return skip("Escolha o script que roda este projeto.");
   if (!target.trusted) return skip("Os comandos deste projeto ainda não foram aprovados.");
   if (willInstall(target, false)) return skip("Instale as dependências para rodar o app.");

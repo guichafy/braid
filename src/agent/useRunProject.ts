@@ -331,7 +331,10 @@ export function useRunProject(
     // Following sends nothing, so there is nothing to approve yet.
     const preparing = state.status === "installing" || state.status === "starting";
     if (preparing && state.activeTargetId === target.id) {
-      if (!item.sent) live.current.notify("O app abre assim que estiver pronto.");
+      if (!item.sent) {
+        server.follow();
+        live.current.notify("O app abre assim que estiver pronto.");
+      }
       return move(item, "following");
     }
     const approve = needsApproval(target, item.force);
@@ -463,8 +466,6 @@ export function useRunProject(
     if (step.action !== "start") work.fresh = false;
     if (step.action === "wait") return;
     if (step.action === "skip" || !quietScript) return giveUp(work);
-    // From here on whatever happens belongs to this start, which never shows the output.
-    server.keepOutputClosed(true);
     if (step.action === "check") {
       const { id } = quietScript;
       return wait(api.projectEnvironment(id).then(
@@ -482,14 +483,14 @@ export function useRunProject(
     }
     // It started once and stopped on its own.
     if (work.sent) return giveUp(work, snapshot.error ?? "");
-    // The libraries may be gone since the project was read, and an approved install would bring them
-    // back without anyone asking.
+    // The libraries may be gone since the project was read. The script would only fail without them,
+    // for a reason harder to understand.
     if (!work.fresh) {
       work.fresh = true;
       return wait(server.refresh());
     }
     work.sent = true;
-    wait(server.runQuietly(quietScript).then(({ busy, refusal: message }) => {
+    wait(server.startQuietly(quietScript).then(({ busy, refusal: message }) => {
       // Something else came first, so nothing was sent.
       if (busy) work.sent = false;
       else if (message !== undefined) giveUp(work, message === CANCELLED ? "" : message);
@@ -497,9 +498,9 @@ export function useRunProject(
   }
 
   useEffect(() => {
+    devServer.keepOutputClosed(settling);
     if (!settling) {
       automatic.current = null;
-      devServer.keepOutputClosed(false);
       return;
     }
     let work = automatic.current;
