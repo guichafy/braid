@@ -18,14 +18,16 @@ use std::sync::LazyLock;
 
 type Object = Map<String, Value>;
 
-const MANIFESTS: [&str; 3] = [
+pub(super) const MANIFESTS: [&str; 3] = [
     ".claude-plugin/plugin.json",
     "plugin.json",
     ".codex-plugin/plugin.json",
 ];
 const SERVERS: &str = ".mcp.json";
-const HOOKS: &str = "hooks/hooks.json";
-const SKILLS: &str = "skills";
+pub(super) const HOOKS: &str = "hooks/hooks.json";
+pub(super) const SKILLS: &str = "skills";
+pub(super) const COMMANDS: &str = "commands";
+pub(super) const AGENTS: &str = "agents";
 /// Read by the agent even when no manifest names them.
 const PLACES: [&str; 15] = [
     MANIFESTS[0],
@@ -34,8 +36,8 @@ const PLACES: [&str; 15] = [
     SERVERS,
     HOOKS,
     SKILLS,
-    "commands",
-    "agents",
+    COMMANDS,
+    AGENTS,
     ".lsp.json",
     "settings.json",
     "monitors/monitors.json",
@@ -111,6 +113,10 @@ pub(crate) fn read_package(
     files: &[PackageFile],
     entry: Option<&Value>,
 ) -> AppResult<Package> {
+    check_limits(
+        files.len(),
+        files.iter().map(|file| file.bytes.len() as u64).sum(),
+    )?;
     let files = Files::new(files)?;
     let entry = entry
         .map(|entry| object(entry, "a entrada do marketplace"))
@@ -121,6 +127,33 @@ pub(crate) fn read_package(
         PackageKind::Mcp => read_server(files, entry),
         PackageKind::Repository => Err(invalid("Os itens do repositório não formam um pacote.")),
     }
+}
+
+/// `read_package` for a plugin that Figmify put together. Each package in it is within the limits, and all
+/// of them may pass those together.
+pub(super) fn read_assembled(files: &[PackageFile]) -> AppResult<Package> {
+    read_plugin(Files::new(files)?, None)
+}
+
+/// Whether an agent can use a file of a plugin just because of its name, even if no manifest cites it. A
+/// skill counts at any depth, because Codex looks for them like that.
+pub(super) fn loads_alone(path: &str) -> bool {
+    let unsupported = UNSUPPORTED.iter().filter_map(|(_, place, _)| *place);
+    is_skill_file(path)
+        || PLACES.into_iter().chain(unsupported).any(|place| {
+            let relative = inside(path, place);
+            match place {
+                // The other files in these folders only support the items.
+                SKILLS => false,
+                COMMANDS | AGENTS => relative.is_some_and(|name| stem(name, "md").is_some()),
+                _ => path == place || relative.is_some(),
+            }
+        })
+}
+
+/// macOS opens it in any letter case.
+pub(super) fn is_skill_file(path: &str) -> bool {
+    fold(path.rsplit('/').next().unwrap_or_default()) == "skill.md"
 }
 
 /// Covers the name, the content and the executable bit of every file, in any order. Paths must have been
@@ -166,7 +199,7 @@ fn read_plugin(files: Files, entry: Option<&Object>) -> AppResult<Package> {
             reader.markdown(ItemKind::Agent, path)?;
         }
     }
-    reader.markdown_folder(ItemKind::Agent, "agents")?;
+    reader.markdown_folder(ItemKind::Agent, AGENTS)?;
     reader.hooks(&sources)?;
     if reader.files.get(SERVERS).is_some() {
         reader.server_file(SERVERS)?;
@@ -253,10 +286,6 @@ struct Files<'a> {
 
 impl<'a> Files<'a> {
     fn new(files: &'a [PackageFile]) -> AppResult<Self> {
-        check_limits(
-            files.len(),
-            files.iter().map(|file| file.bytes.len() as u64).sum(),
-        )?;
         let (mut by_path, mut spelling) = (BTreeMap::new(), BTreeMap::new());
         for file in files {
             let path = file
@@ -296,13 +325,9 @@ impl<'a> Files<'a> {
 
     /// Every file in `folder`, with its path in the package and in the folder.
     fn under(&self, folder: &str) -> Vec<(&'a str, &'a str)> {
-        let inside = |path: &'a str| match folder {
-            "" => Some(path),
-            _ => path.strip_prefix(folder)?.strip_prefix('/'),
-        };
         self.by_path
             .keys()
-            .filter_map(|path| Some((*path, inside(path)?)))
+            .filter_map(|path| Some((*path, inside(path, folder)?)))
             .collect()
     }
 
@@ -383,10 +408,10 @@ impl<'a> Reader<'a> {
         let folders: BTreeSet<_> = self.items.values().filter_map(folder).collect();
         let root = folders.contains("");
         for (path, _) in self.files.under("") {
-            let (inner, name) = path.rsplit_once('/').unwrap_or(("", path));
-            if fold(name) != "skill.md" {
+            if !is_skill_file(path) {
                 continue;
             }
+            let (inner, _) = path.rsplit_once('/').unwrap_or_default();
             let mut parents = inner.match_indices('/').map(|(end, _)| &inner[..end]);
             if parents.any(|parent| folders.contains(parent)) {
                 return Err(invalid(format!(
@@ -534,7 +559,7 @@ impl<'a> Reader<'a> {
                 self.markdown(ItemKind::Command, path)?;
             }
         }
-        self.markdown_folder(ItemKind::Command, "commands")
+        self.markdown_folder(ItemKind::Command, COMMANDS)
     }
 
     fn mapped_command(&mut self, name: &str, command: &Value) -> AppResult<()> {
@@ -601,11 +626,11 @@ impl<'a> Reader<'a> {
     /// Subfolders are part of the name.
     fn markdown_folder(&mut self, kind: ItemKind, folder: &str) -> AppResult<()> {
         for (path, relative) in self.files.under(folder) {
-            let Some(name) = stem(relative, "md") else {
+            let Some(name) = markdown_name(relative) else {
                 continue;
             };
             if self.seen.insert((kind, path.to_owned())) {
-                self.markdown_item(kind, &name.replace('/', "."), path, None)?;
+                self.markdown_item(kind, &name, path, None)?;
             }
         }
         Ok(())
@@ -1081,16 +1106,29 @@ fn shown(text: &str) -> String {
 /// The macOS file system ignores case. Going through uppercase also joins letters such as `ſ` and `s`.
 /// It also ignores how accents are encoded, which is not covered here: no place that an agent reads by name has
 /// accents, and two files that become one no longer match the digest of the package.
-fn fold(text: &str) -> String {
+pub(super) fn fold(text: &str) -> String {
     text.to_uppercase().to_lowercase()
 }
 
-fn join(folder: &str, name: &str) -> String {
+pub(super) fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() {
         name.into()
     } else {
         format!("{folder}/{name}")
     }
+}
+
+/// The rest of `path` when it is in `folder`. An empty folder is the package itself.
+pub(super) fn inside<'p>(path: &'p str, folder: &str) -> Option<&'p str> {
+    match folder {
+        "" => Some(path),
+        _ => path.strip_prefix(folder)?.strip_prefix('/'),
+    }
+}
+
+/// The name of a command or agent, from its path in the folder that is searched.
+pub(super) fn markdown_name(relative: &str) -> Option<String> {
+    Some(stem(relative, "md")?.replace('/', "."))
 }
 
 fn stem<'p>(path: &'p str, extension: &str) -> Option<&'p str> {

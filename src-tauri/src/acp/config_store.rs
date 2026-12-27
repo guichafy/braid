@@ -34,6 +34,14 @@ pub(crate) fn data_file_path(file_name: &str) -> AppResult<PathBuf> {
     Ok(base.join(APP_DATA_DIR).join(file_name))
 }
 
+/// For what can always be made again.
+pub(crate) fn cache_file_path(file_name: &str) -> AppResult<PathBuf> {
+    let base = dirs::cache_dir().ok_or_else(|| {
+        AppError::InvalidInput("Pasta de cache indisponível neste sistema.".into())
+    })?;
+    Ok(base.join(APP_DATA_DIR).join(file_name))
+}
+
 /// Writes via `NamedTempFile::new_in` so Unix files are created with mode `0600`
 /// and replaced atomically even when an older file had looser permissions.
 pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {

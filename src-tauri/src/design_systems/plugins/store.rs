@@ -3,13 +3,15 @@
 //! from it.
 //!
 //! `files/<digest>/` has the files of a package. `defaults/` and `projects/` have one JSON file per
-//! Design System key or project path, named by the hash of that text.
+//! Design System key or project path, named by the hash of that text. `data/<plugin>/` is
+//! where a plugin keeps what it writes, and is never cleaned. The folders of the sessions are in another
+//! place, because they can always be built again.
 //!
 //! Errors reach the interface: they say what could not be read or saved, never paths or contents.
 
 use super::format::{digest, hex, read_package};
-use super::{check_limits, invalid, is_safe_path, PackageFile, PackageKind, MAX_BYTES};
-use crate::acp::config_store::{data_file_path, write_private_atomic};
+use super::{check_limits, invalid, is_safe_path, PackageFile, PackageKind, MAX_BYTES, MAX_FILES};
+use crate::acp::config_store::{cache_file_path, data_file_path, write_private_atomic};
 use crate::design_systems::{shadcn_cli, toolkit, DesignSystemProfile};
 use crate::error::{AppError, AppResult};
 use serde::de::DeserializeOwned;
@@ -25,6 +27,9 @@ use std::path::{Path, PathBuf};
 const FILES: &str = "files";
 const DEFAULTS: &str = "defaults";
 const PROJECTS: &str = "projects";
+const DATA: &str = "data";
+/// Starts the name of a folder that is not ready, or is about to be removed.
+pub(super) const TEMPORARY: &str = ".tmp-";
 const MAX_STATE_BYTES: u64 = 1024 * 1024;
 /// How many times another process may get in the way while a package is put in place.
 const ATTEMPTS: usize = 5;
@@ -89,6 +94,14 @@ pub(crate) struct ProjectState {
 
 pub(crate) struct PluginStore {
     root: PathBuf,
+    sessions: PathBuf,
+}
+
+/// What a folder must have. The totals stop the reading of one that grew, before the digest is known.
+struct Expected<'a> {
+    digest: &'a str,
+    files: usize,
+    bytes: u64,
 }
 
 impl DefaultSet {
@@ -108,12 +121,36 @@ impl DefaultSet {
 }
 
 impl PluginStore {
+    /// Agents run plugins from the folders of the sessions. A hook that does not quote the path of its plugin
+    /// breaks if it has a space, as the one of the app data has in macOS, and the one of the cache does not.
     pub fn default_store() -> AppResult<Self> {
-        Ok(Self::at(data_file_path("plugins-v1")?))
+        Ok(Self::with_sessions(
+            data_file_path("plugins-v1")?,
+            cache_file_path("plugin-sessions")?,
+        ))
     }
 
+    /// Everything in one folder, for tests.
     pub fn at(root: PathBuf) -> Self {
-        Self { root }
+        let sessions = root.join("sessions");
+        Self::with_sessions(root, sessions)
+    }
+
+    /// Both paths must be absolute: agents receive them.
+    pub(super) fn with_sessions(root: PathBuf, sessions: PathBuf) -> Self {
+        Self { root, sessions }
+    }
+
+    pub(super) fn files(&self) -> PathBuf {
+        self.root.join(FILES)
+    }
+
+    pub(super) fn sessions(&self) -> &Path {
+        &self.sessions
+    }
+
+    pub(super) fn data(&self, plugin: &str) -> PathBuf {
+        self.root.join(DATA).join(plugin)
     }
 
     /// Returns the digest to load them with. It can differ from the one of `files` where the system has
@@ -139,22 +176,23 @@ impl PluginStore {
             })
             .collect();
         let digest = digest(&files);
-        self.place_files(&files, &digest)?;
+        self.place(&self.files(), &digest, &files, PACKAGE_FILES)?;
         Ok(digest)
     }
 
     /// Sorted by path. Refuses a copy with any file changed, added, missing or replaced by a link.
     pub fn load_files(&self, digest: &str) -> AppResult<Vec<PackageFile>> {
-        if digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        if !is_digest(digest) {
             return Err(invalid(
                 "O identificador dos arquivos do pacote não é válido.",
             ));
         }
-        match self.read_files(digest) {
+        let expected = Expected {
+            digest,
+            files: MAX_FILES,
+            bytes: MAX_BYTES,
+        };
+        match self.read_placed(&self.files(), digest, &expected) {
             Ok(Some(files)) => Ok(files),
             Ok(None) => builtin(SHADCN)?
                 .into_iter()
@@ -216,26 +254,44 @@ impl PluginStore {
 
     /// `None` when nothing is there. Never answers with the files embedded in the app. The error is
     /// `InvalidData` when the copy is not the one that was saved.
-    fn read_files(&self, digest: &str) -> io::Result<Option<Vec<PackageFile>>> {
-        let folder = self.root.join(FILES);
-        let package = folder.join(digest);
-        if !(is_folder(&self.root)? && is_folder(&folder)? && is_folder(&package)?) {
+    fn read_placed(
+        &self,
+        folder: &Path,
+        name: &str,
+        expected: &Expected,
+    ) -> io::Result<Option<Vec<PackageFile>>> {
+        let place = folder.join(name);
+        if !self.has_folder(&place)? {
             return Ok(None);
         }
-        read_folder(&package, digest).map(Some)
+        read_folder(&place, expected).map(Some)
     }
 
-    fn place_files(&self, files: &[PackageFile], digest: &str) -> AppResult<()> {
-        let failed = |_| not_saved(PACKAGE_FILES);
-        if matches!(self.read_files(digest), Ok(Some(_))) {
+    /// Leaves exactly `files` in `<folder>/<name>/`, or keeps what is there if it is the same. The place
+    /// never has a part of them, even when another process does this at the same time.
+    pub(super) fn place(
+        &self,
+        folder: &Path,
+        name: &str,
+        files: &[PackageFile],
+        what: &str,
+    ) -> AppResult<()> {
+        let failed = |_| not_saved(what);
+        let digest = digest(files);
+        let expected = Expected {
+            digest: &digest,
+            files: files.len(),
+            bytes: files.iter().map(|file| file.bytes.len() as u64).sum(),
+        };
+        if matches!(self.read_placed(folder, name, &expected), Ok(Some(_))) {
             return Ok(());
         }
-        let folder = self.private_folder(FILES).map_err(failed)?;
+        self.private_folder(folder).map_err(failed)?;
         let mut temporary = tempfile::Builder::new();
-        temporary.prefix(".tmp-");
+        temporary.prefix(TEMPORARY);
         #[cfg(unix)]
         temporary.permissions(fs::Permissions::from_mode(0o700));
-        let temporary = temporary.tempdir_in(&folder).map_err(failed)?;
+        let temporary = temporary.tempdir_in(folder).map_err(failed)?;
         let new = temporary.path().join("new");
         for file in files {
             write_file(&new.join(&file.path), file).map_err(|e| match e.kind() {
@@ -246,16 +302,16 @@ impl PluginStore {
             })?;
         }
         // macOS merges names that differ only in case or Unicode normalization.
-        read_folder(&new, digest).map_err(|e| match e.kind() {
+        read_folder(&new, &expected).map_err(|e| match e.kind() {
             ErrorKind::InvalidData => invalid(
                 "Os arquivos gravados não ficaram iguais aos do pacote, que pode ter nomes que este computador não diferencia.",
             ),
             _ => failed(e),
         })?;
 
-        let place = folder.join(digest);
+        let place = folder.join(name);
         for attempt in 0..ATTEMPTS {
-            match self.read_files(digest) {
+            match self.read_placed(folder, name, &expected) {
                 Ok(Some(_)) => return Ok(()),
                 Ok(None) => {}
                 // Ignored because another process may have just moved it: the next step tells.
@@ -267,13 +323,36 @@ impl PluginStore {
                 return Ok(());
             }
         }
-        Err(not_saved(PACKAGE_FILES))
+        Err(not_saved(what))
     }
 
-    /// Creates the store and one of its folders, or tightens the ones that are there.
-    fn private_folder(&self, name: &str) -> io::Result<PathBuf> {
-        let folder = self.root.join(name);
-        for path in [&self.root, &folder] {
+    /// `folder` and the ones above it that only Figmify uses, starting by the outermost. The others belong to
+    /// the system, and may be links.
+    fn own_folders<'p>(&self, folder: &'p Path) -> Vec<&'p Path> {
+        let outermost = if folder.starts_with(&self.root) {
+            &self.root
+        } else {
+            &self.sessions
+        };
+        let mut own: Vec<_> = folder.ancestors().collect();
+        own.retain(|path| path.starts_with(outermost));
+        own.reverse();
+        own
+    }
+
+    /// `false` when it is not there. A link in its place, or above it, is an error.
+    pub(super) fn has_folder(&self, folder: &Path) -> io::Result<bool> {
+        for path in self.own_folders(folder) {
+            if !is_folder(path)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Creates a folder and the ones above it, or tightens the ones that are there.
+    pub(super) fn private_folder(&self, folder: &Path) -> io::Result<()> {
+        for path in self.own_folders(folder) {
             create_folder(path)?;
             if !is_folder(path)? {
                 return Err(refused());
@@ -281,7 +360,7 @@ impl PluginStore {
             #[cfg(unix)]
             fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
         }
-        Ok(folder)
+        Ok(())
     }
 
     /// Hashed because a key is free text, and macOS ignores the case of file names.
@@ -298,7 +377,7 @@ impl PluginStore {
         what: &str,
     ) -> AppResult<Option<T>> {
         let read = || -> io::Result<Option<T>> {
-            if !(is_folder(&self.root)? && is_folder(&self.root.join(folder))?) {
+            if !self.has_folder(&self.root.join(folder))? {
                 return Ok(None);
             }
             let path = self.state_path(folder, key);
@@ -342,7 +421,7 @@ impl PluginStore {
             )));
         }
         let save = || -> AppResult<()> {
-            self.private_folder(folder)?;
+            self.private_folder(&self.root.join(folder))?;
             write_private_atomic(&self.state_path(folder, key), &bytes)
         };
         save().map_err(|_| not_saved(what))
@@ -399,7 +478,12 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
     Ok((approval, files))
 }
 
-fn not_saved(what: &str) -> AppError {
+/// The only names of the folders in `files/` and `sessions/`.
+pub(super) fn is_digest(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(super) fn not_saved(what: &str) -> AppError {
     invalid(format!(
         "Não foi possível guardar {what} nos dados do app. Confira o espaço em disco e as permissões."
     ))
@@ -467,23 +551,23 @@ fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Every file of a package folder, only if they match `expected`.
-fn read_folder(folder: &Path, expected: &str) -> io::Result<Vec<PackageFile>> {
-    let (mut files, mut room) = (Vec::new(), MAX_BYTES);
+/// Every file of a folder, only if they are the expected ones.
+fn read_folder(folder: &Path, expected: &Expected) -> io::Result<Vec<PackageFile>> {
+    let (mut files, mut room) = (Vec::new(), (expected.files, expected.bytes));
     collect(folder, "", &mut files, &mut room)?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    if digest(&files) != expected {
+    if digest(&files) != expected.digest {
         return Err(refused());
     }
     Ok(files)
 }
 
-/// `room` is how many bytes still fit in the package.
+/// `room` is how many files and bytes still fit in the folder.
 fn collect(
     folder: &Path,
     parents: &str,
     files: &mut Vec<PackageFile>,
-    room: &mut u64,
+    room: &mut (usize, u64),
 ) -> io::Result<()> {
     let before = files.len();
     for entry in fs::read_dir(folder)? {
@@ -498,9 +582,9 @@ fn collect(
         if !found.is_file() || !is_safe_path(&path) {
             return Err(refused());
         }
-        check_limits(files.len() + 1, 0).map_err(|_| refused())?;
-        let bytes = read_up_to(&entry.path(), *room)?;
-        *room -= bytes.len() as u64;
+        room.0 = room.0.checked_sub(1).ok_or_else(refused)?;
+        let bytes = read_up_to(&entry.path(), room.1)?;
+        room.1 -= bytes.len() as u64;
         files.push(PackageFile {
             path: path.into(),
             bytes,
@@ -803,6 +887,23 @@ mod tests {
             found,
             [(true, 0o700), (false, 0o600), (false, 0o700)].into()
         );
+    }
+
+    /// Nothing is written: only the paths are compared.
+    #[test]
+    fn the_folders_of_sessions_are_in_the_cache() {
+        let store = PluginStore::default_store().unwrap();
+        let app = Path::new("dev.figmify.app");
+        let cache = dirs::cache_dir().unwrap();
+        assert_eq!(store.sessions(), cache.join(app).join("plugin-sessions"));
+        let data = dirs::data_local_dir().unwrap().join(app);
+        assert_eq!(store.data("a"), data.join("plugins-v1/data/a"));
+        // Some hooks do not work in a path with a space, as the one of the store in macOS.
+        #[cfg(target_os = "macos")]
+        {
+            let inside = store.sessions().strip_prefix(dirs::home_dir().unwrap());
+            assert!(!inside.unwrap().to_str().unwrap().contains(' '));
+        }
     }
 
     #[test]

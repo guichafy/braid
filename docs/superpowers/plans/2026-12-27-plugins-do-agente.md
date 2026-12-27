@@ -295,12 +295,13 @@ pub(crate) struct Setup {
     pub excluded_skills: Vec<PathBuf>,    // SKILL.md files that Codex must not read
     pub sent: Vec<String>,                // "<package key>/<item id>@<first 12 digits of the package digest>"
 }
-pub(crate) fn assemble(root: &Path, selected: &[Selected]) -> AppResult<Setup>
-pub(crate) fn remove_stale(root: &Path, older_than: Duration)
+pub(crate) fn assemble(store: &PluginStore, selected: &[Selected]) -> AppResult<Setup>
+pub(crate) fn remove_stale(store: &PluginStore, older_than: Duration)
 ```
 
 Regras fixas:
 
+- As pastas de sessão ficam no cache do sistema (`dirs::cache_dir()/dev.figmify.app/plugin-sessions`), porque um hook sem aspas falha em caminhos com espaço. Pacotes, escolhas e `data/<nome>/` continuam nos dados do app. Abaixo, `sessions/` é essa pasta.
 - `sessions/<digest do conjunto>/plugins/<nome>/` e `sessions/<digest>/shared/.agents/skills/<plugin>--<skill>/`. A pasta é imutável: montada ao lado e movida com `rename`. Se já existir, o conteúdo é conferido antes de reutilizar.
 - O manifesto é novo e só declara o que está ligado. Skills e MCPs avulsos e o pacote `Repository` vão em um plugin `figmify`. Os hooks do repositório continuam usando `${CLAUDE_PROJECT_DIR}`. Um plugin de terceiros com esse nome é recusado.
 - Ficam os arquivos de apoio, com o bit de execução. Saem os itens desligados, os manifestos originais, `.mcp.json` e os tipos não usados. `hooks/hooks.json` é reescrito com os hooks ligados.

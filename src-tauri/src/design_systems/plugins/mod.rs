@@ -2,18 +2,20 @@
 //! `Package`: a set of files with a digest and the items that a project can turn on.
 
 mod active;
+mod assemble;
 mod format;
 mod store;
 
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const MAX_FILES: usize = 300;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
+#[derive(Clone)]
 pub(crate) struct PackageFile {
     pub path: PathBuf,
     pub bytes: Vec<u8>,
@@ -98,6 +100,36 @@ impl Package {
             PackageKind::Repository => "repository".into(),
         }
     }
+}
+
+/// A package and the ids of the items that a session uses. Ids that the package does not have are ignored.
+pub(crate) struct Selected {
+    pub package: Package,
+    pub files: Vec<PackageFile>,
+    pub on: BTreeSet<String>,
+}
+
+/// Variables such as `${CLAUDE_PLUGIN_ROOT}` are still in `spec`: only who knows the agent expands them.
+pub(crate) struct NamedServer {
+    pub name: String,
+    pub spec: McpSpec,
+    pub plugin_root: PathBuf,
+    pub plugin_data: PathBuf,
+}
+
+/// What a session receives. Paths are absolute.
+#[derive(Default)]
+pub(crate) struct Setup {
+    /// For Claude Code. Plugins that only have MCP servers stay out, because it does not load those.
+    pub plugin_dirs: Vec<PathBuf>,
+    /// Holds `.agents/skills`, for Codex and Devin.
+    pub shared_dir: Option<PathBuf>,
+    pub servers: Vec<NamedServer>,
+    pub instructions: Option<String>,
+    /// `SKILL.md` files that Codex must not read.
+    pub excluded_skills: Vec<PathBuf>,
+    /// `<package key>/<item id>@<first 12 digits of the package digest>`, without the repository's items.
+    pub sent: Vec<String>,
 }
 
 fn invalid(message: impl Into<String>) -> AppError {
