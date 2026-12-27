@@ -80,6 +80,7 @@ const nodeOf = (page, name) => page.evaluate((name) => {
   return screen.name === name ? screen : screen.children.find((node) => node.name === name);
 }, name);
 const gridOf = async (page, name) => (await nodeOf(page, name)).grid;
+const layoutOf = async (page, name) => (await nodeOf(page, name)).autoLayout;
 
 /** Keep the answers of the next edits. `answer` and `refuse` let the oldest one go. */
 async function holdAnswers(page) {
@@ -242,6 +243,151 @@ test("a Grid edit on its way stays with its layer, and the document wins afterwa
   await expect(field("Entre colunas")).toHaveValue("40");
   await expect(field("Entre linhas")).toHaveValue("20");
   await expect(field("Colunas")).toHaveValue("64px");
+});
+
+/** The fields of Auto Layout. The label of a number is the text before it. */
+function autoLayout(page) {
+  const section = panel(page).locator("section").filter({ has: page.getByRole("heading", { name: "Auto Layout", exact: true }) });
+  return {
+    number: (label) => section.locator(`span:text-is("${label}") + input`),
+    sizing: (axis) => section.getByRole("combobox").nth(axis === "Principal" ? 0 : 1),
+    button: (name) => button(section, name),
+  };
+}
+
+test("Auto Layout edits made before the previous answer add up", async ({ page }) => {
+  await layer(page, "Preferências").click();
+  const layout = autoLayout(page);
+  await expect(layout.number("Gap")).toHaveValue("12");
+
+  await holdAnswers(page);
+  await layout.number("Gap").fill("24");
+  await layout.number("T").fill("8");
+  await layout.number("L").fill("16");
+  await layout.sizing("Principal").selectOption("AUTO");
+  await layout.sizing("Secundário").selectOption("FILL");
+  await layout.button("Row").click();
+  await layout.button("Space Between").click();
+  await layout.button("Wrap").click();
+  await layout.number("Gap").fill("30");
+  const expected = {
+    mode: "HORIZONTAL", spacing: 30, paddingTop: 8, paddingRight: 0, paddingBottom: 0, paddingLeft: 16,
+    primarySizing: "AUTO", counterSizing: "FILL", primaryAlign: "SPACE_BETWEEN", counterAlign: "MIN", wrap: true,
+  };
+  expect(await waiting(page)).toBe(9);
+  expect(await layoutOf(page, "Preferências")).toEqual(expected);
+  const shown = async () => {
+    await expect(layout.number("Gap")).toHaveValue("30");
+    await expect(layout.number("T")).toHaveValue("8");
+    await expect(layout.number("L")).toHaveValue("16");
+    await expect(layout.sizing("Principal")).toHaveValue("AUTO");
+    await expect(layout.sizing("Secundário")).toHaveValue("FILL");
+  };
+  await shown();
+  // A second click takes the first one back, even without its answer.
+  await layout.button("Wrap").click();
+  await layout.button("Space Between").click();
+  while (await waiting(page)) {
+    await answer(page);
+    await shown();
+  }
+  expect(await layoutOf(page, "Preferências")).toEqual({ ...expected, primaryAlign: "MIN", wrap: false });
+});
+
+test("Auto Layout and Grid edits add up while the frame becomes a grid", async ({ page }) => {
+  await layer(page, "Preferências").click();
+  const layout = autoLayout(page);
+  const field = (name) => panel(page).getByLabel(name, { exact: true });
+  await expect(layout.number("Gap")).toHaveValue("12");
+
+  await holdAnswers(page);
+  await layout.number("T").fill("8");
+  await layout.number("Gap").fill("24");
+  await layout.button("Grid").click();
+  await field("Entre linhas").fill("6");
+  await layout.number("B").fill("10");
+  expect(await waiting(page)).toBe(5);
+  const shown = async () => {
+    await expect(layout.button("Grid")).toHaveAttribute("aria-pressed", "true");
+    await expect(field("Colunas")).toHaveValue("1fr 1fr");
+    await expect(field("Entre colunas")).toHaveValue("24");
+    await expect(field("Entre linhas")).toHaveValue("6");
+    await expect(layout.number("T")).toHaveValue("8");
+    await expect(layout.number("B")).toHaveValue("10");
+  };
+  await shown();
+  while (await waiting(page)) {
+    await answer(page);
+    await shown();
+  }
+  const { autoLayout: saved, grid } = await nodeOf(page, "Preferências");
+  expect(saved).toMatchObject({ mode: "GRID", spacing: 24, paddingTop: 8, paddingBottom: 10, primarySizing: "FIXED" });
+  expect(grid).toMatchObject({ columnGap: 24, rowGap: 6, columns: [{ value: 1 }, { value: 1 }] });
+});
+
+test("a refused Auto Layout edit gives the field back to the document", async ({ page }) => {
+  await layer(page, "Preferências").click();
+  const layout = autoLayout(page);
+  await expect(layout.number("Gap")).toHaveValue("12");
+
+  await holdAnswers(page);
+  await page.evaluate(() => { window.refuseEdit = () => true; });
+  await layout.number("Gap").fill("24");
+  await layout.sizing("Principal").selectOption("AUTO");
+  await expect(layout.number("Gap")).toHaveValue("24");
+  await expect(layout.sizing("Principal")).toHaveValue("AUTO");
+  await refuse(page);
+  await expect(layout.number("Gap")).toHaveValue("12");
+  await expect(layout.sizing("Principal")).toHaveValue("AUTO");
+  await refuse(page);
+  await expect(layout.sizing("Principal")).toHaveValue("FIXED");
+  await expect(page.getByText(/Erro ao editar layout/)).toBeVisible();
+
+  // The next edit starts from the document, without the refused ones.
+  await page.evaluate(() => { window.refuseEdit = null; });
+  await layout.number("T").fill("8");
+  await answer(page);
+  await expect(layout.number("T")).toHaveValue("8");
+  expect(await layoutOf(page, "Preferências")).toMatchObject({ spacing: 12, paddingTop: 8, primarySizing: "FIXED" });
+});
+
+test("an Auto Layout edit on its way stays with its layer, and the document wins afterwards", async ({ page }) => {
+  const initial = await layoutOf(page, "Preferências");
+  for (const name of ["Avisos", "Termos"]) await outside(page, name, { autoLayout: initial });
+  await layer(page, "Preferências").click();
+  const layout = autoLayout(page);
+  await expect(layout.number("Gap")).toHaveValue("12");
+
+  await holdAnswers(page);
+  await layout.number("Gap").fill("24");
+  await layer(page, "Avisos").click();
+  await expect(layout.number("Gap")).toHaveValue("12");
+  await layout.number("T").fill("2");
+  await layer(page, "Termos").click();
+  await expect(layout.number("T")).toHaveValue("0");
+  await layout.number("B").fill("3");
+  await layer(page, "Avisos").click();
+  await expect(layout.number("T")).toHaveValue("2");
+  await expect(layout.number("B")).toHaveValue("0");
+  await layout.number("B").fill("4");
+  await layer(page, "Preferências").click();
+  await expect(layout.number("Gap")).toHaveValue("24");
+  await layout.number("T").fill("8");
+  expect(await waiting(page)).toBe(5);
+  while (await waiting(page)) await answer(page);
+  expect(await layoutOf(page, "Preferências")).toMatchObject({ spacing: 24, paddingTop: 8, paddingBottom: 0 });
+  expect(await layoutOf(page, "Avisos")).toMatchObject({ spacing: 12, paddingTop: 2, paddingBottom: 4 });
+  expect(await layoutOf(page, "Termos")).toMatchObject({ spacing: 12, paddingTop: 0, paddingBottom: 3 });
+
+  // The agent changes the layer while an edit is on its way, and again after the answer.
+  await layout.number("Gap").fill("30");
+  await outside(page, "Preferências", { autoLayout: { paddingTop: 16 } });
+  await expect(layout.number("T")).toHaveValue("16");
+  await expect(layout.number("Gap")).toHaveValue("30");
+  await answer(page);
+  await outside(page, "Preferências", { autoLayout: { spacing: 40, paddingTop: 20 } });
+  await expect(layout.number("Gap")).toHaveValue("40");
+  await expect(layout.number("T")).toHaveValue("20");
 });
 
 test("library controls use keyboard and local state alongside Kiwi actions and restart cleanly", async ({ page }) => {
