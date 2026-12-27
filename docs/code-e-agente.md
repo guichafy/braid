@@ -152,7 +152,7 @@ A lista precisa ser literal: `export const routes` com um array de objetos cujos
 
 No primeiro uso, escolha entre **VS Code**, **Cursor**, **Zed** e **WebStorm**. O arquivo abre em seguida. O Figmify não verifica quais editores estão instalados. A escolha vale para todos os projetos neste computador e pode mudar em **Configurações → Editor de código**, sem salvar a configuração do agente. **Cancelar** não abre nem guarda nada. O botão continua disponível durante um pedido ao agente.
 
-A linha é a do arquivo como está no disco agora, mesmo que ele tenha mudado depois que a página criou o elemento. Com o React 19, ela exige um app servido pelo Vite. Em um componente de interface, como o **Button** do shadcn/ui, ela aponta para o arquivo do componente, onde o elemento da página é criado. Com `asChild` ou `render`, ela aponta para o elemento passado ao componente. Para abrir o arquivo da tela, use **Subir ao pai** ou o botão ao lado do seletor.
+A linha é a do arquivo como está no disco agora, mesmo que ele tenha mudado depois que a página criou o elemento. Com o React 19, ela exige um app servido pelo Vite. Em um componente de interface, como o **Button** do shadcn/ui, ela aponta para o arquivo do componente, onde o elemento da página é criado. Quando um componente recebe por `asChild` ou `render` uma tag, como `<a>`, ou um componente de biblioteca, como `<Link>`, a linha é a desse elemento. Para abrir o arquivo da tela, use **Subir ao pai** ou o botão ao lado do seletor.
 
 O editor abre só o arquivo, sem a linha, quando não há certeza sobre ela:
 

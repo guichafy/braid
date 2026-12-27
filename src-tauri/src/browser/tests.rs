@@ -1374,6 +1374,9 @@ export const Marked = ({ children: [mark, { props: { children } }] }) =>
 export const Titled = ({ children }) => cloneElement(children, { title: "Dica" });
 export const Renamed = ({ id, children }) => cloneElement(children, { id, ref: null });
 export const Unwrapped = ({ children, ...props }) => createElement("p", props, children.props.children);
+export const Framed = ({ title, children, id }) =>
+  createElement("div", { className: "panel flex", children: [title, children], id });
+export const Labelled = ({ children, id }) => createElement("p", { className: "label flex", children, id });
 export const Text = (props) => createElement("p", props);
 export const As = ({ as, ...props }) => createElement(as, props);
 export const Ignoring = ({ own, children, ...props }) =>
@@ -1383,11 +1386,12 @@ export const Panel = (props) => createElement(Presence, null, () => createElemen
 "#;
     let home = r#"import { useState } from "react";
 import {
-  As, Choice, Ignoring, Link, Marked, Panel, Renamed, Rendered, Slottable, Text, Titled, Trigger, Unwrapped,
+  As, Choice, Framed, Ignoring, Labelled, Link, Marked, Panel, Renamed, Rendered, Slottable, Text, Titled, Trigger,
+  Unwrapped,
 } from "some-library";
 import { Field } from "./Field";
 import { Group } from "./Group";
-import { AppLink, Button, Noted, Own, Twin } from "./ui";
+import { AppLink, Button, Frame, Noted, Own, Twin } from "./ui";
 
 // It refuses to be read, as the window of another origin.
 const closed = Proxy.revocable({}, {});
@@ -1439,8 +1443,8 @@ export default function Home() {
       <Choice
         id="choice"
         ready={ready}
-        first={<a className="option" />}
-        second={<a className="option" />}
+        first={<a className="option" title="Igual" />}
+        second={<a className="option" title="Igual" />}
       >
         Uma de duas iguais
       </Choice>
@@ -1467,11 +1471,20 @@ export default function Home() {
       </Unwrapped>
       <As id="as" as={Text}>Texto</As>
       <Twin id="twin">
-        <p className="twin" />
+        <p className="twin" title="Igual" />
       </Twin>
       <Twin id="no-twin">
-        <p className="hidden" />
+        <p className="win" />
       </Twin>
+      <Framed id="framed" title="Resumo">
+        <div className="flex">Resumo</div>
+      </Framed>
+      <Frame id="frame">
+        Do app
+        {false}
+        <div className="flex">{false}</div>
+      </Frame>
+      <Labelled id="labelled" icon={<p className="flex" />}>Com ícone</Labelled>
       <Noted />
       <Panel id="panel">Painel</Panel>
       <Group>
@@ -1503,7 +1516,13 @@ export function Own({ ready, id, children }) {
 
 export function Twin({ id }) {
   return (
-    <p className="twin" id={id} style={{ height: 20 }} />
+    <p className="twin" title="Igual" id={id} style={{ height: 20 }} />
+  );
+}
+
+export function Frame({ children, id }) {
+  return (
+    <div className="frame flex" children={children} id={id} />
   );
 }
 
@@ -1529,7 +1548,8 @@ export function Noted() {
     page.wait_for("document.getElementById('field')").await;
     let before = [
         "same", "other-before", "nested", "nested-before", "rendered-before", "without-ref",
-        "slottable", "child-of-own", "child-of-ignoring", "unwrapped", "as", "panel",
+        "slottable", "child-of-own", "child-of-ignoring", "unwrapped", "as",
+        "framed", "labelled", "panel",
     ];
     let mut expected: Vec<_> = before.map(|id| (id, place(id))).into();
     expected.push(("link-of-the-app", line_of("src/ui.tsx", ui, "link-of-the-app")));
@@ -1538,8 +1558,8 @@ export function Noted() {
     page.value("window.nodes = document.querySelectorAll('main [id]'); nodes[0].click()").await;
     page.wait_for("document.getElementById('other-after')").await;
     // React kept every node, or this would say nothing about the elements that take a place.
-    assert_eq!(page.value("nodes.length === 21 && [...nodes].every((node) => node.isConnected)").await, true);
-    let mut expected: Vec<_> = ["same", "other-after", "nested", "nested-after", "rendered-after", "without-ref", "slottable", "unwrapped", "as", "panel"]
+    assert_eq!(page.value("nodes.length === 24 && [...nodes].every((node) => node.isConnected)").await, true);
+    let mut expected: Vec<_> = ["same", "other-after", "nested", "nested-after", "rendered-after", "without-ref", "slottable", "unwrapped", "as", "framed", "panel"]
         .map(|id| (id, place(id))).into();
     expected.extend([
         ("link-of-the-app", file("ui")),
@@ -1552,6 +1572,9 @@ export function Noted() {
         ("ignoring", None),
         ("twin", None),
         ("no-twin", file("ui")),
+        ("frame", file("ui")),
+        // The class of the icon is also in the element, which does not make it the icon.
+        ("labelled", None),
         // The component is in one file, and the function that it calls in another.
         ("noted", None),
         ("group", file("Group")),
@@ -1561,7 +1584,7 @@ export function Noted() {
 
     page.value("nodes[0].click()").await;
     page.wait_for("document.getElementById('other-before')").await;
-    let mut expected: Vec<_> = before.map(|id| (id, place(id))).into();
+    let mut expected: Vec<_> = before.map(|id| (id, place(id).filter(|_| id != "labelled"))).into();
     expected.push(("link-of-the-app", file("ui")));
     places(&mut page, expected).await;
 }
