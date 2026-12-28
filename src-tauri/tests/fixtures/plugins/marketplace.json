@@ -1,0 +1,53 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "example-plugins",
+  "description": "A reduced marketplace, with one plugin of each origin",
+  "owner": { "name": "Example" },
+  "metadata": { "pluginRoot": "./external" },
+  "plugins": [
+    {
+      "name": "commit-tools",
+      "description": "Writes commit messages",
+      "version": "1.2.0",
+      "category": "development",
+      "source": "./plugins/commit-tools"
+    },
+    { "name": "bare", "description": "", "source": "bare" },
+    {
+      "name": "codex-tools",
+      "source": { "source": "local", "path": "./plugins/codex-tools" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" }
+    },
+    { "name": "whole", "description": "The marketplace itself", "source": "./" },
+    {
+      "name": "pinned",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/Example-Org/Mono.git",
+        "path": "plugins/pinned",
+        "ref": "main",
+        "sha": "89abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    { "name": "tagged", "source": { "source": "github", "repo": "example-org/tagged", "ref": "releases/v1.5.0" } },
+    { "name": "latest", "source": { "source": "url", "url": "https://github.com/example-org/latest" } },
+    {
+      "name": "url-folder",
+      "source": { "source": "url", "url": "https://github.com/example-org/mono.git", "path": "claude/tools" }
+    },
+    {
+      "name": "from-command",
+      "description": "Printed by a tool",
+      "source": { "source": "command", "command": "example-tool plugin path", "mode": "link" }
+    },
+    { "name": "from-npm", "source": { "source": "npm", "package": "@example/plugin", "version": "^2.0.0" } },
+    { "name": "from-archive", "source": { "source": "archive", "url": "https://files.example.com/plugin.zip" } },
+    {
+      "name": "other-host",
+      "source": { "source": "url", "url": "https://someone:secret@git.example.com/team/plugin.git" }
+    },
+    { "name": "over-ssh", "source": { "source": "url", "url": "git@github.com:example-org/private.git" } },
+    { "name": "unknown-origin", "source": { "source": "ftp", "url": "https://github.com/example-org/tools" } },
+    { "name": "without-origin" }
+  ]
+}

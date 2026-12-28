@@ -794,17 +794,23 @@ Branch `feat/plugin-marketplaces`. Skill: `design-system-and-shadcn-toolkit`.
 **Produz:**
 
 ```rust
-pub(crate) enum Origin { Folder { source: String, path: String }, Repository { source: String, path: String, reference: Option<String> }, Incompatible(String) }
+pub(crate) enum Origin { Folder { source: String, commit: String, path: String }, Repository { source: String, path: String, reference: Option<String> }, Incompatible(String) }
 pub(crate) struct Listed { pub name: String, pub summary: String, pub version: Option<String>, pub origin: Origin, pub entry: Value }
-pub(crate) fn read_catalog(source: &str, bytes: &[u8]) -> AppResult<Vec<Listed>>
-pub(crate) async fn resolve(client: &reqwest::Client, listed: &Listed) -> AppResult<(String, Vec<PackageFile>)>  // commit, files
+pub(crate) fn read_catalog(source: &str, commit: &str, bytes: &[u8]) -> AppResult<Vec<Listed>>
+pub(crate) async fn resolve(client: &reqwest::Client, catalog: &[Listed], listed: &Listed) -> AppResult<(String, Vec<PackageFile>)>  // commit, files
 ```
+
+O plano previa `read_catalog(source, bytes)` e `resolve(client, listed)`. O `commit` faz a entrada e a pasta do plugin virem da mesma revisão da fonte. O `catalog` deixa fora de um plugin na raiz as pastas dos outros. `path` é `.` na raiz do repositório, nunca vazio.
+
+`market.json` guarda, por fonte, o commit, o arquivo lido e só o que a lista mostra. Para revisar, leia de novo o arquivo naquele commit.
 
 - Procura `.claude-plugin/marketplace.json` e depois `.agents/plugins/marketplace.json`. Um arquivo de até 4 MiB por fonte.
 - `github`, `url` do GitHub e `git-subdir` viram `Repository`. `command`, `npm`, `archive` e outros hosts viram `Incompatible` com o motivo: `Executa um comando para ser lido`, `Distribuído pelo npm`, `Fora do GitHub público`.
 - `anthropics/claude-plugins-official` entra como sexta fonte, com o nome **Plugins da Anthropic**. Antes de fixar, confirme que é o repositório medido no desenho, com 316 plugins.
 - Todo `ref` vira commit pela API antes da revisão. Uma árvore truncada ou acima dos limites é recusada com o motivo.
-- O catálogo mostra os incompatíveis, sem botão de instalar.
+- O catálogo mostra os incompatíveis, sem botão de instalar. Os plugins vão em `market.plugins`, e não em `market.items`, para nenhum passar por skill nem chegar a `approve_marketplace_item`.
+- As fontes adicionadas pela pessoa também podem ter uma lista de plugins, e a prévia os cita. As cinco fontes anteriores continuam com o que já ofereciam.
+- O nome da entrada e o do `plugin.json` podem ser diferentes: em 28/12/2026, 20 dos 316 plugins oficiais eram assim, e 3 usavam no manifesto o nome de outra entrada. A revisão e a chave do pacote precisam tratar isso.
 - `Listed.entry` vai inteira para `read_package`, que guarda a entrada aceita com os arquivos salvos: uma entrada que mudou é um pacote que mudou.
 
 - [ ] **Passo 1: testes que falham**, com um `marketplace.json` reduzido em `src-tauri/tests/fixtures/plugins/`, arquivo novo: `each_origin_is_classified_with_its_reason`, `a_command_origin_is_never_run`, `a_catalog_path_cannot_leave_the_repository`, `the_author_text_is_kept_as_text` e, com `BRAID_TEST_MARKETPLACE=1`, `live_official_plugins_are_listed`.

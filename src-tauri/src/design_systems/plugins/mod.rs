@@ -3,6 +3,7 @@
 
 mod active;
 mod assemble;
+pub(crate) mod catalog;
 pub(crate) mod commands;
 pub(crate) mod download;
 mod format;

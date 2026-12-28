@@ -299,7 +299,7 @@ Duas perguntas podem aparecer no chat ao conectar. O Codex pede para [entrar na 
 #### As três visões
 
 - **Instalados** mostra os plugins, as skills e os MCPs avulsos e os itens **Encontrados no repositório**, que começam de fora. Ligue ou desligue um pacote inteiro ou cada item. O item **Braid** liga as ferramentas do próprio app. Só um MCP fica ligado por nome.
-- **Explorar** oferece [skills e MCPs para instalar](#explorar-e-instalar).
+- **Explorar** oferece [skills e MCPs para instalar](#explorar-e-instalar) e lista os plugins das fontes.
 - **O que o agente recebe** lista o que vai na próxima conexão e o que fica de fora, com o motivo.
 
 As verificações aprendidas continuam no chat, em **Skills**.
@@ -348,9 +348,9 @@ As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem 
 
 #### Explorar e instalar
 
-Busque skills e MCPs por nome, autor ou função e filtre por fonte, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. **Instalar** mostra a origem, a versão exata e os avisos. Em **Plugins**, exige um projeto já conectado ao padrão. Em **Configurações**, o item entra no padrão, sem precisar de projeto.
+Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **Plugins**, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. **Instalar** mostra a origem, a versão exata e os avisos. Em **Plugins**, exige um projeto já conectado ao padrão. Em **Configurações**, o item entra no padrão, sem precisar de projeto. Os plugins ainda não têm esse botão, e os que não são compatíveis dizem o motivo.
 
-Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale para todos os projetos deste computador. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos. Para incluir outra, clique em **Adicionar fonte** e cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O ícone de lixeira remove uma fonte sua. Consulte os [formatos aceitos para skills e MCPs](../src-tauri/marketplace/README.md#adicionar-uma-fonte).
+Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale para todos os projetos deste computador. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos. Para incluir outra, clique em **Adicionar fonte** e cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O ícone de lixeira remove uma fonte sua. Consulte os [formatos aceitos para plugins, skills e MCPs](../src-tauri/marketplace/README.md#adicionar-uma-fonte).
 
 #### Onde ficam os dados
 
@@ -362,7 +362,7 @@ Os projetos novos não recebem mais cópias de skills no repositório. Se um pro
 
 #### Ainda não disponível
 
-- Instalar plugins em **Explorar**, que hoje oferece só skills e MCPs.
+- Instalar plugins em **Explorar**, que hoje só os lista.
 - **Adicionar** um plugin, uma skill ou um MCP seu. **Adicionar fonte**, que já existe, só inclui um repositório na busca.
 - Informar as chaves de que um MCP precisa.
 

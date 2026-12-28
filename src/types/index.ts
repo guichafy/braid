@@ -1227,6 +1227,19 @@ export interface MarketplacePreview {
   source: string;
   skills: string[];
   servers: string[];
+  /** Only the compatible ones. */
+  plugins: string[];
+}
+
+/** A plugin of a source. Nothing installs it from here yet, so it is apart from `MarketplaceItem`. */
+export interface MarketplacePlugin {
+  name: string;
+  source: string;
+  version: string | null;
+  summary: string;
+  docs: string;
+  /** Why it can never be installed as it is. */
+  blocked: string | null;
 }
 
 export interface MarketplaceItem {
@@ -1249,6 +1262,7 @@ export interface MarketplaceItem {
 export interface Market {
   sources: { id: string; name: string; enabled: boolean; custom: boolean }[];
   items: MarketplaceItem[];
+  plugins: MarketplacePlugin[];
   /** The file with the sources that the person added cannot be read, and the next change starts another one. */
   damaged: boolean;
 }

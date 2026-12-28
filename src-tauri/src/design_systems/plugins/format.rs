@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-type Object = Map<String, Value>;
+pub(super) type Object = Map<String, Value>;
 
 pub(super) const MANIFESTS: [&str; 3] = [
     ".claude-plugin/plugin.json",
@@ -246,7 +246,7 @@ fn named(key: &str, value: &Value) -> Option<(String, Value)> {
 }
 
 /// Several plugins can share the marketplace root, and each entry lists its own skills there.
-fn lists_root_skills(entry: &Object) -> bool {
+pub(super) fn lists_root_skills(entry: &Object) -> bool {
     let source = entry.get("source").and_then(Value::as_str);
     let skills = entry.get("skills").map(one_or_many).unwrap_or_default();
     matches!(source, Some("." | "./")) && !skills.is_empty()

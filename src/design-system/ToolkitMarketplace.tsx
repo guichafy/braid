@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Check, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { BookOpen, Check, Package, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { plainError } from "../agent/runProject";
 import { isOn, itemName, marketKey, marketState, packageOrigin } from "../lib/agentSetup";
 import { api } from "../lib/tauri";
-import type { AgentSetup, MarketplaceItem, MarketplacePreview, SetupScope } from "../types";
+import type { AgentSetup, MarketplaceItem, MarketplacePlugin, MarketplacePreview, SetupScope } from "../types";
 import { ActionButton, Described, Foreign, PageLink } from "./plugins/controls";
 import { button, field, literal, primary } from "./registryUi";
 
@@ -22,7 +22,7 @@ interface Props {
 const kindOf = (item: MarketplaceItem) => item.server ? "mcp" : "skill";
 const ofScope = ({ kind }: SetupScope) => kind === "default" ? "No padrão" : "No projeto";
 
-/** **Explorar**: the skills and MCP servers of the sources of this computer. */
+/** **Explorar**: what the sources of this computer have. Only skills and MCP servers can be installed yet. */
 export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery, onChanged, onInstall }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState("Todos");
@@ -37,7 +37,7 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
   const [preview, setPreview] = useState<MarketplacePreview>();
   const [removing, setRemoving] = useState("");
   const [sourceError, setSourceError] = useState("");
-  const { sources, items, damaged } = setup.market;
+  const { sources, items, plugins, damaged } = setup.market;
   const enabled = sources.filter((s) => s.enabled).map((s) => s.id);
   const enabledKey = enabled.join(",");
   const lastQuery = useRef<{ revision: number; sources: string[] } | null>(null);
@@ -131,11 +131,15 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
   const inProject = (item: MarketplaceItem) => marketState(setup, item) === "installed";
   // What is in the project stays, even when its source is off.
   const catalog = items.filter((item) => enabled.includes(item.source) || inProject(item));
+  const matches = (from: string, ...texts: string[]) =>
+    (!source || from === source)
+    && [...texts, from, sources.find((s) => s.id === from)?.name]
+      .join(" ").toLowerCase().includes(query.trim().toLowerCase());
   const entries = catalog.filter((item) =>
-    (!source || item.source === source)
-    && (filter === "Todos" || (filter === installed ? inProject(item) : filter === (item.server ? "MCPs" : "Skills")))
-    && [item.id, item.source, sources.find((s) => s.id === item.source)?.name, item.summary, item.package ?? ""]
-      .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+    (filter === "Todos" || (filter === installed ? inProject(item) : filter === (item.server ? "MCPs" : "Skills")))
+    && matches(item.source, item.id, item.summary, item.package ?? ""));
+  const listed = plugins.filter((plugin) => ["Todos", "Plugins"].includes(filter) && matches(plugin.source, plugin.name, plugin.summary));
+  const [shown, total] = [entries.length + listed.length, catalog.length + plugins.length];
 
   return (
     <>
@@ -154,13 +158,13 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
             {sources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
           <select aria-label="Filtrar por tipo" className={field} value={filter} onChange={(e) => setFilter(e.target.value)}>
-            {["Todos", "Skills", "MCPs", installed].map((value) => <option key={value}>{value}</option>)}
+            {["Todos", "Plugins", "Skills", "MCPs", installed].map((value) => <option key={value}>{value}</option>)}
           </select>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-muted">
-            {!enabled.length && !catalog.length ? "Ative uma fonte para ver os recursos." : loading ? "Consultando GitHub e npm…" :
-              `${entries.length} de ${catalog.length} ${catalog.length === 1 ? "recurso" : "recursos"}`
+            {!enabled.length && !total ? "Ative uma fonte para ver os recursos." : loading ? "Consultando GitHub e npm…" :
+              `${shown} de ${total} ${total === 1 ? "recurso" : "recursos"}`
                 + (failed.length ? " · Fontes indisponíveis usam o catálogo local." : "")}
           </p>
           {!!enabled.length && (
@@ -170,10 +174,11 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
             </ActionButton>
           )}
         </div>
-        {!!catalog.length && !loading && !entries.length && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
+        {!!total && !loading && !shown && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
         <div className="divide-y divide-line border-y border-line">
           {entries.map((item) => <Offer key={`${marketKey(item)} ${item.source}`} item={item} setup={setup} scope={scope}
             canInstall={canInstall} locked={locked || saving} onInstall={onInstall} />)}
+          {listed.map((plugin) => <PluginOffer key={`plugin:${plugin.name} ${plugin.source}`} plugin={plugin} />)}
         </div>
       </section>
       <details ref={manage} className="rounded-xl border border-line bg-panel p-4">
@@ -181,7 +186,7 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
         <p className="mt-2 text-muted">Escolha os catálogos deste computador. Eles valem para todos os projetos. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos.</p>
         <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))]">
           {sources.map(({ id, name, enabled: on, custom }) => {
-            const count = items.filter((item) => item.source === id).length;
+            const count = [...items, ...plugins].filter((item) => item.source === id).length;
             return (
               <div key={id} className="flex min-w-0 items-center gap-2 rounded-md border border-line bg-workspace p-2">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -216,12 +221,13 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
                     value={address} required autoFocus maxLength={180} readOnly={saving}
                     onChange={(e) => { setAddress(e.target.value); setPreview(undefined); setSourceError(""); }} />
                 </label>
-                {!preview && <p className="text-muted">Buscamos skills em skills/ e pacotes MCP publicados no npm na raiz, em src/ ou packages/.</p>}
+                {!preview && <p className="text-muted">Buscamos a lista de plugins do repositório, skills em skills/ e pacotes MCP publicados no npm na raiz, em src/ ou packages/.</p>}
                 {preview && (
                   <div className="space-y-2 break-words">
                     <p className="font-medium"><Foreign>{preview.source}</Foreign>{" "}
                       <PageLink label="Ver repositório" name={preview.source} url={"https://github.com/" + preview.source} /></p>
                     <ul className="max-h-36 overflow-auto">
+                      {preview.plugins.map((name) => <li key={"plugin-" + name}>Plugin · <Foreign>{name}</Foreign></li>)}
                       {preview.skills.map((id) => <li key={"skill-" + id}>Skill · <Foreign>{id}</Foreign></li>)}
                       {preview.servers.map((pkg) => <li key={"mcp-" + pkg}>MCP · <Foreign>{pkg}</Foreign></li>)}
                     </ul>
@@ -283,6 +289,25 @@ function Offer({ item, setup, scope, canInstall, locked, onInstall }: OfferProps
           </p>
         )}
         <PageLink label="Documentação" name={item.id} url={item.docs} />
+      </div>
+    </article>
+  );
+}
+
+/** Without a button, because nothing installs a plugin yet. */
+function PluginOffer({ plugin }: { plugin: MarketplacePlugin }) {
+  const { name, source, version, summary, docs, blocked } = plugin;
+  return (
+    <article aria-label={itemName({ kind: "plugin", name })} className="flex gap-3 py-4">
+      <Package className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <h3 className="text-sm font-semibold text-ink"><Foreign>{name}</Foreign></h3>
+        <p className="text-muted">
+          Plugin · <Foreign>{packageOrigin({ source, version: version ?? "", known: true, builtin: false })}</Foreign>
+        </p>
+        {summary && <Described text={summary} />}
+        {blocked && <p className="text-muted">Não compatível com o Braid: {blocked}.</p>}
+        <PageLink label="Documentação" name={name} url={docs} />
       </div>
     </article>
   );

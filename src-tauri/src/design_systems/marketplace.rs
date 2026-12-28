@@ -5,7 +5,8 @@
 use super::offers::{self, offers};
 use super::plugins::commands::{blocking, describe, resolve_scope, AgentSetup};
 use super::plugins::{
-    clean, download::{self, get, is_commit, tree},
+    catalog::{self, Listed, Origin},
+    clean, download::{self, fetch as ask, is_commit, tree},
     read_package, Approval, Content, Current, McpSpec, Package, PackageFile, PackageKind, Place,
     PluginStore, Scope, SetupScope,
 };
@@ -23,15 +24,18 @@ const VERCEL: &str = "vercel-labs/agent-skills";
 const ANTHROPIC: &str = "anthropics/skills";
 const MCP: &str = "modelcontextprotocol/servers";
 const UPSTASH: &str = "upstash/context7";
-const SOURCES: [(&str, &str); 5] = [
+const PLUGINS: &str = "anthropics/claude-plugins-official";
+const SOURCES: [(&str, &str); 6] = [
     (SHADCN, "shadcn/ui"),
     (VERCEL, "Vercel"),
     (ANTHROPIC, "Anthropic"),
     (MCP, "Model Context Protocol"),
     (UPSTASH, "Upstash"),
+    (PLUGINS, "Plugins da Anthropic"),
 ];
 
-fn repository(input: &str) -> Option<String> {
+/// `owner/name` of a public repository of GitHub, from that or from its address.
+pub(super) fn repository(input: &str) -> Option<String> {
     let raw = input.trim().trim_end_matches('/');
     let name = raw.strip_prefix("https://github.com/").unwrap_or(raw);
     let name = name.strip_suffix(".git").unwrap_or(name);
@@ -207,6 +211,80 @@ fn entry(approval: &Approval, saved: &Package) -> Option<Entry> {
     (same && entry.valid()).then(|| Entry { summary: saved.summary.clone(), ..entry })
 }
 
+/// The plugins of a source, only to be shown. Their entries are read again, from the same commit, for a review.
+#[derive(Clone, Serialize, Deserialize)]
+struct PluginList {
+    source: String,
+    commit: String,
+    /// The file that has the list, one of `catalog::PLACES`.
+    place: String,
+    #[serde(deserialize_with = "readable")]
+    plugins: Vec<Plugin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Plugin {
+    name: String,
+    summary: String,
+    version: Option<String>,
+    docs: String,
+    /// Why it cannot be installed.
+    blocked: Option<String>,
+}
+
+/// Of what is saved for a source, because all of them share one file, and the interface receives them often. The list
+/// of `PLUGINS` uses about a quarter.
+const MAX_LIST_BYTES: usize = 512 * 1024;
+
+impl PluginList {
+    /// `bytes` is the file at that place. The errors are for the person.
+    fn read(source: &str, commit: &str, place: &str, bytes: &[u8]) -> AppResult<Self> {
+        let list = Self::new(source, commit, place, catalog::read_catalog(source, commit, bytes)?);
+        if serde_json::to_vec(&list).map_or(true, |saved| saved.len() > MAX_LIST_BYTES) {
+            return refuse("A lista de plugins da fonte tem nomes e descrições demais para o Braid guardar.");
+        }
+        Ok(list)
+    }
+
+    fn new(source: &str, commit: &str, place: &str, found: Vec<Listed>) -> Self {
+        let plugins = found.into_iter().map(|listed| Plugin {
+            docs: page(source, &listed.origin),
+            name: listed.name,
+            summary: listed.summary,
+            version: listed.version,
+            blocked: match listed.origin {
+                Origin::Incompatible(reason) => Some(reason),
+                _ => None,
+            },
+        });
+        Self { source: source.into(), commit: commit.into(), place: place.into(), plugins: plugins.collect() }
+    }
+
+    fn valid(&self) -> bool {
+        lists_plugins(&self.source) && is_commit(&self.commit) && catalog::PLACES.contains(&&*self.place)
+    }
+
+    fn compatible(&self) -> impl Iterator<Item = &str> {
+        self.plugins.iter().filter(|it| it.blocked.is_none()).map(|it| &*it.name)
+    }
+}
+
+/// The other sources of the app only have what was chosen from them.
+fn lists_plugins(source: &str) -> bool {
+    source == PLUGINS || custom(source)
+}
+
+/// Every part was checked when the list was read. An incompatible origin is not cited.
+fn page(marketplace: &str, origin: &Origin) -> String {
+    let (source, revision, path) = match origin {
+        Origin::Folder { source, commit, path } => (source, &**commit, path),
+        Origin::Repository { source, path, reference } => (source, reference.as_deref().unwrap_or("HEAD"), path),
+        Origin::Incompatible(_) => return format!("https://github.com/{marketplace}"),
+    };
+    let folder = if path == download::ROOT { String::new() } else { format!("/{path}") };
+    format!("https://github.com/{source}/tree/{revision}{folder}")
+}
+
 /// `market.json`. Only names what can be approved, so losing it approves nothing.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -219,6 +297,11 @@ pub(crate) struct Catalog {
     disabled: Vec<String>,
     #[serde(deserialize_with = "readable")]
     cached: Vec<Entry>,
+    #[serde(deserialize_with = "readable")]
+    plugins: Vec<PluginList>,
+    /// Goes with `preview`.
+    #[serde(deserialize_with = "readable")]
+    preview_plugins: Vec<PluginList>,
 }
 
 /// Drops the entries that this version of the app cannot read, and not the whole list with them.
@@ -233,6 +316,12 @@ impl Catalog {
         self.added.retain(|id| custom(id));
         self.preview.retain(Entry::valid);
         self.cached.retain(Entry::valid);
+        let sources: Vec<_> = self.ids().map(str::to_owned).collect();
+        self.plugins.retain(|list| list.valid() && sources.contains(&list.source));
+        self.preview_plugins.retain(PluginList::valid);
+        for list in self.plugins.iter_mut().chain(&mut self.preview_plugins) {
+            list.plugins.retain(|it| it.docs.starts_with("https://github.com/"));
+        }
         self
     }
 
@@ -311,7 +400,12 @@ impl Catalog {
                 });
             }
         }
-        Market { sources, items, damaged: false }
+        let plugins = self.plugins.iter().filter(|list| self.enabled(&list.source));
+        let plugins = plugins.flat_map(|list| {
+            let source = &list.source;
+            list.plugins.iter().map(|plugin| MarketPlugin { source: source.clone(), plugin: plugin.clone() })
+        });
+        Market { sources, items, plugins: plugins.collect(), damaged: false }
     }
 
     /// `view` with what the app itself offers, except the plugin that is always there.
@@ -362,17 +456,24 @@ impl Catalog {
     }
 
     /// What was found in each source. One that the person turned off or removed meanwhile stays like that.
-    /// Answers the sources that failed, which keep the last catalog.
-    fn merge(&mut self, found: Vec<(String, Option<Vec<Entry>>)>) -> Vec<String> {
+    /// Answers the sources that failed, also in part. What could not be read keeps the last catalog.
+    fn merge(&mut self, found: Vec<(String, Option<Found>)>) -> Vec<String> {
         let mut failed = Vec::new();
-        for (id, entries) in found {
+        for (id, found) in found {
             if !self.enabled(&id) {
                 continue;
             }
+            let (entries, plugins) = found.map_or((None, None), |it| (it.entries, it.plugins.ok()));
+            let is_partial = entries.is_none() || plugins.is_none();
             if let Some(entries) = entries {
                 self.cached.retain(|entry| entry.source != id);
                 self.cached.extend(entries);
-            } else {
+            }
+            if let Some(plugins) = plugins {
+                self.plugins.retain(|list| list.source != id);
+                self.plugins.extend(plugins);
+            }
+            if is_partial {
                 failed.push(id);
             }
         }
@@ -418,6 +519,8 @@ fn is_offer_approved(item: &Item, approval: &Approval, store: &PluginStore) -> b
 pub(crate) struct Market {
     sources: Vec<Source>,
     items: Vec<Item>,
+    /// Apart from `items`, because nothing installs them yet.
+    plugins: Vec<MarketPlugin>,
     /// The file with the sources of the person cannot be read, and the next change starts another one.
     pub(super) damaged: bool,
 }
@@ -428,6 +531,13 @@ struct Source {
     name: String,
     custom: bool,
     enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct MarketPlugin {
+    source: String,
+    #[serde(flatten)]
+    plugin: Plugin,
 }
 
 #[derive(Debug, Serialize)]
@@ -465,12 +575,18 @@ async fn npm(
     name: &str,
     release: &str,
     origin: Option<&str>,
-) -> Option<(String, String)> {
+) -> AppResult<Option<(String, String)>> {
     let url = format!(
         "https://registry.npmjs.org/{}/{release}",
         name.replace('/', "%2f")
     );
-    let data: Value = serde_json::from_slice(&get(client, url, 512 * 1024).await?).ok()?;
+    let page = ask(client, url, 512 * 1024).await?;
+    Ok(page.and_then(|page| published(&page, name, release, origin)))
+}
+
+/// The version and the description, from what npm says about the package.
+fn published(page: &[u8], name: &str, release: &str, origin: Option<&str>) -> Option<(String, String)> {
+    let data: Value = serde_json::from_slice(page).ok()?;
     let published = data["version"].as_str()?;
     if data["name"] != name
         || !version(published)
@@ -501,78 +617,131 @@ async fn npm(
     ))
 }
 
+/// `None` when what is there is not a resource. An error means that nobody knows.
 async fn resource(
     client: &reqwest::Client,
     source: &str,
     revision: &str,
     path: &str,
-) -> Option<Entry> {
-    let folder = if path == "package.json" {
-        "root"
-    } else {
-        path.split('/').nth(1)?
-    };
-    let mut package = None;
+) -> AppResult<Option<Entry>> {
     let url = format!("https://raw.githubusercontent.com/{source}/{revision}/{path}");
-    let body = String::from_utf8(get(client, url, 512 * 1024).await?).ok()?;
-    let (id, release, summary) = if path.ends_with("package.json") {
-        let data: Value = serde_json::from_str(&body).ok()?;
-        let name = data["name"].as_str()?;
-        let id = if source == MCP {
-            name.strip_prefix("@modelcontextprotocol/server-")?
-                .to_owned()
-        } else {
-            package = Some(name.to_owned());
-            mcp_id(name)?
-        };
-        let release = if source == MCP {
-            data["version"].as_str()?
-        } else {
-            "latest"
-        };
-        if !slug(&id) || (source == MCP && !version(release)) {
-            return None;
-        }
-        let (published, description) =
-            npm(client, name, release, package.as_ref().map(|_| source)).await?;
-        (id, published, description)
-    } else {
-        let id = field(&body, "name:")?;
-        let text = field(&body, "description:")
-            .filter(|s| s.len() > 2)
-            .unwrap_or(id);
-        (
-            id.to_owned(),
-            revision.to_owned(),
-            text.chars().take(600).collect(),
-        )
+    // The commit has this file, so not to find it is also a failure.
+    let body = ask(client, url, 512 * 1024).await?.ok_or_else(nothing_found)?;
+    let Ok(body) = String::from_utf8(body) else {
+        return Ok(None);
     };
-    let entry = Entry {
+    let found = if path.ends_with("package.json") {
+        let Some(server) = Server::read(source, &body) else {
+            return Ok(None);
+        };
+        let origin = (source != MCP).then_some(source);
+        let published = npm(client, &server.package, &server.release, origin).await?;
+        let package = origin.map(|_| server.package);
+        published.map(|(version, summary)| (server.id, version, summary, package))
+    } else {
+        field(&body, "name:").map(|id| {
+            let text = field(&body, "description:").filter(|s| s.len() > 2).unwrap_or(id);
+            (id.to_owned(), revision.to_owned(), text.chars().take(600).collect(), None)
+        })
+    };
+    let folder = if path == "package.json" { None } else { path.split('/').nth(1) };
+    let entry = found.map(|(id, version, summary, npm)| Entry {
         id,
-        version: release,
+        version,
         summary,
         source: source.into(),
-        folder: folder.into(),
-        npm: package,
-    };
-    entry.valid().then_some(entry)
+        folder: folder.unwrap_or("root").into(),
+        npm,
+    });
+    Ok(entry.filter(Entry::valid))
 }
 
-async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> {
+/// What a `package.json` says about a server, before npm is asked.
+struct Server {
+    id: String,
+    package: String,
+    release: String,
+}
+
+impl Server {
+    fn read(source: &str, body: &str) -> Option<Self> {
+        let data: Value = serde_json::from_str(body).ok()?;
+        let package = data["name"].as_str()?;
+        let (id, release) = if source == MCP {
+            let id = package.strip_prefix("@modelcontextprotocol/server-")?;
+            (id.to_owned(), data["version"].as_str().filter(|it| version(it))?)
+        } else {
+            (mcp_id(package)?, "latest")
+        };
+        slug(&id).then(|| Self { id, package: package.into(), release: release.into() })
+    }
+}
+
+/// What a source offers now. To have nothing is an answer, and takes away what the author withdrew.
+struct Found {
+    /// `None` when they could not be read.
+    entries: Option<Vec<Entry>>,
+    /// The error, for the person, when there is a list that could not be read.
+    plugins: AppResult<Option<PluginList>>,
+}
+
+impl Found {
+    fn compatible(&self) -> impl Iterator<Item = &str> {
+        self.plugins.iter().flatten().flat_map(PluginList::compatible)
+    }
+
+    /// With something to offer in a new source, or the reason.
+    fn for_preview(self) -> AppResult<Self> {
+        if self.entries.iter().flatten().next().is_some() || self.compatible().next().is_some() {
+            return Ok(self);
+        }
+        Err(self.plugins.err().unwrap_or_else(nothing_found))
+    }
+}
+
+fn nothing_found() -> AppError {
+    AppError::InvalidInput(
+        "Não foi possível localizar recursos compatíveis. Confira o repositório público e a conexão.".into(),
+    )
+}
+
+/// The entries of the files that could be resources. `None` when there is nothing to show and some of them are not known.
+fn known_entries(found: Vec<AppResult<Option<Entry>>>) -> Option<Vec<Entry>> {
+    let has_unknown = found.iter().any(Result::is_err);
+    let mut entries: Vec<_> = found.into_iter().filter_map(|entry| entry.ok()?).collect();
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    (!entries.is_empty() || !has_unknown).then_some(entries)
+}
+
+/// `None` when nothing is known about the source.
+async fn discover(client: &reqwest::Client, source: &str) -> Option<Found> {
     if source == UPSTASH {
         let (name, release) = offers::SERVERS
             .iter()
             .find(|s| s.id == "context7")?
             .package
             .rsplit_once('@')?;
-        npm(client, name, release, None).await?;
-        return Some(vec![]);
+        npm(client, name, release, None).await.ok()??;
+        return Some(Found { entries: Some(vec![]), plugins: Ok(None) });
     }
     let data = tree(client, source, "HEAD").await?;
     let revision = data["sha"].as_str()?;
-    let paths: Vec<_> = data["tree"]
-        .as_array()?
+    let nodes = data["tree"].as_array()?;
+    let plugins = match plugin_place(nodes) {
+        _ if !lists_plugins(source) => Ok(None),
+        Ok(Some(place)) => {
+            let url = format!("https://raw.githubusercontent.com/{source}/{revision}/{place}");
+            let bytes = ask(client, url, catalog::MAX_BYTES).await.ok().flatten();
+            let bytes = bytes.ok_or_else(nothing_found);
+            bytes.and_then(|bytes| PluginList::read(source, revision, place, &bytes)).map(Some)
+        }
+        Ok(None) => Ok(None),
+        Err(reason) => Err(reason),
+    };
+    let paths: Vec<_> = nodes
         .iter()
+        // This one only has plugins.
+        .filter(|_| source != PLUGINS)
         .filter_map(|node| {
             let path = node["path"].as_str()?;
             if custom(source) && path == "package.json" {
@@ -597,14 +766,25 @@ async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> 
         })
         .take(80)
         .collect();
-    let mut entries = stream::iter(paths)
+    let entries = stream::iter(paths)
         .map(|path| async move { resource(client, source, revision, &path).await })
         .buffer_unordered(6)
-        .filter_map(std::future::ready)
         .collect::<Vec<_>>()
         .await;
-    entries.sort_by(|a, b| a.id.cmp(&b.id));
-    (!entries.is_empty()).then_some(entries)
+    Some(Found { entries: known_entries(entries), plugins })
+}
+
+/// The file with the plugins of a repository, unless it is too large. The second place is only for who does not have
+/// the first.
+fn plugin_place(nodes: &[Value]) -> AppResult<Option<&'static str>> {
+    let find = |place: &str| nodes.iter().find(|node| node["path"] == place);
+    let found = catalog::PLACES.into_iter().find_map(|place| Some((place, find(place)?)));
+    match found {
+        Some((_, node)) if node["size"].as_u64().is_some_and(|size| size > catalog::MAX_BYTES as u64) => {
+            Err(catalog::too_large())
+        }
+        found => Ok(found.map(|(place, _)| place)),
+    }
 }
 
 /// Answers the sources that failed.
@@ -648,6 +828,7 @@ pub struct Preview {
     source: String,
     skills: Vec<String>,
     servers: Vec<String>,
+    plugins: Vec<String>,
 }
 
 #[tauri::command]
@@ -665,17 +846,14 @@ pub async fn preview_marketplace_source(
     if store.market()?.ids().any(|s| s == source) {
         return refuse("Esta fonte já está cadastrada neste computador.");
     }
-    let entries = discover(&download::client()?, &source).await.ok_or_else(|| {
-        AppError::InvalidInput(
-            "Não foi possível localizar recursos compatíveis. Confira o repositório público e a conexão.".into(),
-        )
-    })?;
+    let found = discover(&download::client()?, &source).await.ok_or_else(nothing_found)?.for_preview()?;
     let mut preview = Preview {
         source,
         skills: vec![],
         servers: vec![],
+        plugins: found.compatible().map(str::to_owned).collect(),
     };
-    for item in &entries {
+    for item in found.entries.iter().flatten() {
         if item.is_server() {
             preview.servers.push(item.package());
         } else {
@@ -684,7 +862,8 @@ pub async fn preview_marketplace_source(
     }
     // The webview can only confirm the selection discovered here.
     store.update_market(|catalog| {
-        catalog.preview = entries;
+        catalog.preview = found.entries.unwrap_or_default();
+        catalog.preview_plugins = found.plugins.into_iter().flatten().collect();
         Ok(())
     })?;
     Ok(preview)
@@ -696,21 +875,26 @@ impl Catalog {
             return Err(invalid());
         }
         if add {
-            if self.preview.is_empty()
+            let is_known = |list: &PluginList| list.source == source && list.valid();
+            if (self.preview.is_empty() && self.preview_plugins.is_empty())
                 || !self
                     .preview
                     .iter()
                     .all(|item| item.source == source && item.valid())
+                || !self.preview_plugins.iter().all(is_known)
             {
                 return Err(invalid());
             }
             self.cached.append(&mut self.preview);
+            self.plugins.append(&mut self.preview_plugins);
             self.added.push(source);
         } else {
             self.added.retain(|s| s != &source);
             self.cached.retain(|e| e.source != source);
             self.disabled.retain(|s| s != &source);
             self.preview.retain(|e| e.source != source);
+            self.plugins.retain(|list| list.source != source);
+            self.preview_plugins.retain(|list| list.source != source);
         }
         Ok(())
     }
@@ -974,6 +1158,25 @@ mod tests {
 
         fn approved(&self) -> BTreeMap<String, Approval> {
             self.store.project(&self.repo).unwrap().packages.remove("shadcn-ui").unwrap_or_default()
+        }
+    }
+
+    fn plugin(name: &str) -> Plugin {
+        Plugin {
+            name: name.into(),
+            summary: "Resumo".into(),
+            version: None,
+            docs: format!("https://github.com/{PLUGINS}/tree/{COMMIT}/plugins/{name}"),
+            blocked: None,
+        }
+    }
+
+    pub(super) fn plugins_of(source: &str, names: &[&str]) -> PluginList {
+        PluginList {
+            source: source.into(),
+            commit: COMMIT.into(),
+            place: catalog::PLACES[0].into(),
+            plugins: names.iter().map(|name| plugin(name)).collect(),
         }
     }
 
@@ -1282,6 +1485,200 @@ mod tests {
         }
     }
 
+    /// Nothing installs a plugin yet, and one can have the name of a skill of another source.
+    #[tokio::test]
+    async fn plugins_are_listed_apart_from_what_can_be_installed() {
+        let project = Project::connected();
+        let state = project.approve("shadcn-ui", project.scope(), lint_from("team/tools")).await.unwrap();
+        project.store.update_market(|catalog| {
+            let mut list = plugins_of(PLUGINS, &["lint", "command"]);
+            list.plugins[1].blocked = Some("Executa um comando para ser lido".into());
+            catalog.plugins = vec![list];
+            Ok(())
+        }).unwrap();
+        let shown = market(&state).await;
+        assert!(shown["sources"].as_array().unwrap().iter().any(|it| it["id"] == PLUGINS && it["name"] == "Plugins da Anthropic"));
+        assert_eq!(shown["plugins"], serde_json::json!([
+            { "name": "lint", "source": PLUGINS, "summary": "Resumo", "version": null, "blocked": null,
+              "docs": format!("https://github.com/{PLUGINS}/tree/{COMMIT}/plugins/lint") },
+            { "name": "command", "source": PLUGINS, "summary": "Resumo", "version": null, "blocked": "Executa um comando para ser lido",
+              "docs": format!("https://github.com/{PLUGINS}/tree/{COMMIT}/plugins/command") },
+        ]));
+        assert!(shown["items"].as_array().unwrap().iter().all(|it| it["source"] != PLUGINS));
+        // Neither of them is installed, so only the lack of an offer can refuse it.
+        project.store.update_market(|catalog| {
+            catalog.plugins[0].plugins.push(plugin("review"));
+            Ok(())
+        }).unwrap();
+        for version in [COMMIT, ""] {
+            let refused = approve_item(&state, PLUGINS.into(), "review".into(), version.into(), None, SetupScope::Project).await;
+            assert_names_the_screen(&refused.err().unwrap().to_string());
+        }
+
+        project.store.update_market(|catalog| catalog.enable_only(&[])).unwrap();
+        assert_eq!(market(&state).await["plugins"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_saved_plugin_list_is_checked_again() {
+        let list = |change: &dyn Fn(&mut PluginList)| {
+            let mut list = plugins_of(PLUGINS, &["one", "two"]);
+            change(&mut list);
+            list
+        };
+        let kept = |list: PluginList| {
+            let text = serde_json::json!({ "plugins": [list, { "unknown": 1 }] }).to_string();
+            let catalog = serde_json::from_str::<Catalog>(&text).unwrap().checked();
+            catalog.plugins.iter().map(|list| list.plugins.len()).sum::<usize>()
+        };
+        assert_eq!(kept(list(&|_| ())), 2);
+        assert_eq!(kept(list(&|it| it.plugins[0].docs = "https://example.com/".into())), 1);
+        assert_eq!(kept(list(&|it| it.commit = "main".into())), 0);
+        assert_eq!(kept(list(&|it| it.place = "../marketplace.json".into())), 0);
+        // These sources only have what the documentation says.
+        assert_eq!(kept(list(&|it| it.source = ANTHROPIC.into())), 0);
+        assert_eq!(kept(list(&|it| it.source = "../tools".into())), 0);
+        assert_eq!(kept(list(&|it| it.source = "team/tools".into())), 0, "not one of the sources");
+    }
+
+    #[test]
+    fn the_page_of_a_plugin_is_where_its_files_come_from() {
+        let list = serde_json::json!({ "plugins": [
+            { "name": "one", "source": "./plugins/one" },
+            { "name": "two", "source": "./" },
+            { "name": "three", "source": { "source": "github", "repo": "other/tools", "ref": "v1" } },
+            { "name": "four", "source": { "source": "git-subdir", "url": "other/tools", "path": "a" } },
+            { "name": "five", "source": { "source": "url", "url": "https://someone:secret@example.com/a" } },
+        ] });
+        let read = catalog::read_catalog("team/tools", COMMIT, list.to_string().as_bytes()).unwrap();
+        let found = PluginList::new("team/tools", COMMIT, catalog::PLACES[0], read);
+        let docs: Vec<_> = found.plugins.iter().map(|it| it.docs.strip_prefix("https://github.com/").unwrap()).collect();
+        assert_eq!(docs, [
+            &*format!("team/tools/tree/{COMMIT}/plugins/one"),
+            &format!("team/tools/tree/{COMMIT}"),
+            "other/tools/tree/v1",
+            "other/tools/tree/HEAD/a",
+            "team/tools",
+        ]);
+        assert!(!serde_json::to_string(&found).unwrap().contains("secret"));
+        assert!(found.valid());
+    }
+
+    #[test]
+    fn a_source_with_only_plugins_can_be_added_and_removed() {
+        let mut catalog = Catalog { preview_plugins: vec![plugins_of("team/tools", &["one"])], ..Default::default() };
+        assert!(catalog.change_source("team/other".into(), true).is_err());
+        catalog.change_source("team/tools".into(), true).unwrap();
+        assert!(catalog.preview_plugins.is_empty() && catalog.plugins.len() == 1);
+        // A consultation without its plugins takes them away, and one that failed does not.
+        assert_eq!(catalog.merge(vec![("team/tools".into(), None)]), ["team/tools"]);
+        assert_eq!(catalog.plugins[0].plugins.len(), 1);
+        let found = found(&[], &["one", "two"]);
+        assert!(catalog.merge(vec![("team/tools".into(), Some(found))]).is_empty());
+        assert_eq!((catalog.plugins.len(), catalog.plugins[0].plugins.len()), (1, 2));
+        catalog.change_source("team/tools".into(), false).unwrap();
+        assert!(catalog.plugins.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_that_the_author_withdraws_is_not_offered_anymore() {
+        let mut withdrawn = plugins_of("team/tools", &["one"]);
+        withdrawn.plugins[0].blocked = Some("O autor não permite a instalação".into());
+        let withdrawn = &withdrawn;
+        let found = || Found { entries: Some(vec![]), plugins: Ok(Some(withdrawn.clone())) };
+        assert!(found().for_preview().is_err(), "nothing to add as a new source");
+        let mut catalog = Catalog { added: vec!["team/tools".into()], ..Default::default() };
+        catalog.plugins = vec![plugins_of("team/tools", &["one"])];
+        assert!(catalog.merge(vec![("team/tools".into(), Some(found()))]).is_empty());
+        assert_eq!(catalog.plugins[0].compatible().count(), 0);
+        let none = Found { entries: Some(vec![]), plugins: Ok(None) };
+        assert!(catalog.merge(vec![("team/tools".into(), Some(none))]).is_empty());
+        assert!(catalog.plugins.is_empty(), "the source has no list anymore");
+    }
+
+    /// What `team/tools` has now.
+    fn found(skills: &[&str], plugins: &[&str]) -> Found {
+        let entries = skills.iter().map(|id| skill("team/tools", id)).collect();
+        Found { entries: Some(entries), plugins: Ok(Some(plugins_of("team/tools", plugins))) }
+    }
+
+    /// `team/tools` with a server and a plugin from the last consultation, after this one.
+    fn after(now: Found) -> (Vec<String>, Vec<String>) {
+        let server = Entry { npm: Some("@team/tools-mcp".into()), version: "1.2.3".into(), ..skill("team/tools", "tools-mcp") };
+        let mut catalog = Catalog { added: vec!["team/tools".into()], cached: vec![server], ..Default::default() };
+        catalog.plugins = vec![plugins_of("team/tools", &["old"])];
+        let failed = catalog.merge(vec![("team/tools".into(), Some(now))]);
+        let entries = catalog.cached.iter().map(|it| it.id.clone());
+        let plugins = catalog.plugins.iter().flat_map(|list| &list.plugins).map(|it| it.name.clone());
+        (entries.chain(plugins).collect(), failed)
+    }
+
+    #[test]
+    fn a_plugin_list_that_cannot_be_read_keeps_the_last_one() {
+        let many: Vec<_> = (0..1001).map(|it| serde_json::json!({ "name": format!("p{it}"), "source": "./a" })).collect();
+        for (bytes, reason) in [
+            ("{".to_owned(), "não segue o formato"),
+            (serde_json::json!({ "plugins": many }).to_string(), "mais de 1000 plugins"),
+            ("a".repeat(catalog::MAX_BYTES + 1), "passa de 4 MiB"),
+        ] {
+            let plugins = || PluginList::read("team/tools", COMMIT, catalog::PLACES[0], bytes.as_bytes()).map(Some);
+            let (kept, failed) = after(Found { plugins: plugins(), ..found(&["new"], &[]) });
+            assert_eq!((kept, failed), (vec!["new".into(), "old".into()], vec!["team/tools".to_owned()]), "{reason}");
+            // The person who adds a source with nothing else reads why.
+            let error = Found { plugins: plugins(), ..found(&[], &[]) }.for_preview().err().unwrap().to_string();
+            assert!(error.contains(reason), "{error}");
+            assert!(Found { plugins: plugins(), ..found(&["new"], &[]) }.for_preview().is_ok());
+        }
+        assert_eq!(after(found(&["new"], &["other"])), (vec!["new".into(), "other".into()], vec![]));
+    }
+
+    #[test]
+    fn skills_and_servers_that_cannot_be_read_keep_the_last_ones() {
+        let unknown = || Err(download::failed());
+        for (entries, kept, is_failed) in [
+            (vec![unknown(), unknown()], "tools-mcp", true),
+            // The first file is there, and is not a resource.
+            (vec![Ok(None), unknown()], "tools-mcp", true),
+            (vec![Ok(Some(skill("team/tools", "new"))), Ok(None)], "new", false),
+        ] {
+            let now = Found { entries: known_entries(entries), ..found(&[], &["other"]) };
+            let failed = if is_failed { vec!["team/tools".to_owned()] } else { vec![] };
+            assert_eq!(after(now), (vec![kept.to_owned(), "other".into()], failed));
+        }
+        // Nothing there anymore.
+        for entries in [vec![], vec![Ok(None)]] {
+            let now = Found { entries: known_entries(entries), ..found(&[], &["other"]) };
+            assert_eq!(after(now), (vec!["other".into()], vec![]));
+        }
+    }
+
+    /// One source cannot fill the file that all of them share.
+    #[test]
+    fn a_plugin_list_with_too_much_text_only_fails_its_source() {
+        let read = |count: usize| {
+            let entry = |it| serde_json::json!({ "name": format!("plugin-{it}"), "source": "./a", "description": "é".repeat(600) });
+            let list = serde_json::json!({ "plugins": (0..count).map(entry).collect::<Vec<_>>() }).to_string();
+            PluginList::read("team/tools", COMMIT, catalog::PLACES[0], list.as_bytes())
+        };
+        assert!(read(300).is_ok());
+        let error = read(500).err().unwrap().to_string();
+        assert!(error.contains("demais para o Braid guardar"), "{error}");
+        let (kept, failed) = after(Found { plugins: read(500).map(Some), ..found(&["new"], &[]) });
+        assert_eq!((kept, failed.len()), (vec!["new".into(), "old".into()], 1));
+    }
+
+    #[test]
+    fn the_plugin_list_comes_from_the_first_place_that_exists() {
+        let node = |path: &str, size: usize| serde_json::json!({ "path": path, "size": size });
+        let [first, second] = catalog::PLACES;
+        let limit = catalog::MAX_BYTES;
+        assert_eq!(plugin_place(&[node("README.md", 1)]).unwrap(), None);
+        assert_eq!(plugin_place(&[node(second, 1), node(first, limit)]).unwrap(), Some(first));
+        assert_eq!(plugin_place(&[node(second, 1)]).unwrap(), Some(second));
+        let error = plugin_place(&[node(first, limit + 1), node(second, 1)]).unwrap_err().to_string();
+        assert!(error.contains("passa de 4 MiB"), "{error}");
+    }
+
     /// They only are offers. Losing them must not stop a session that uses what was approved.
     #[tokio::test]
     async fn damaged_sources_do_not_hide_what_was_approved() {
@@ -1377,11 +1774,12 @@ mod tests {
         catalog.trust("team/tools").unwrap();
         catalog.trust("team/other").unwrap();
         catalog.cached.push(skill(VERCEL, "old"));
+        let new = |source| Some(Found { entries: Some(vec![skill(source, "new")]), plugins: Ok(None) });
         let found = || {
             vec![
-                ("team/tools".to_owned(), Some(vec![skill("team/tools", "new")])),
-                ("team/other".to_owned(), Some(vec![skill("team/other", "new")])),
-                (ANTHROPIC.to_owned(), Some(vec![skill(ANTHROPIC, "new")])),
+                ("team/tools".to_owned(), new("team/tools")),
+                ("team/other".to_owned(), new("team/other")),
+                (ANTHROPIC.to_owned(), new(ANTHROPIC)),
                 (VERCEL.to_owned(), None),
             ]
         };
@@ -1506,7 +1904,7 @@ mod tests {
             ("vercel-labs/skills", false),
             ("microsoft/playwright-mcp", true),
         ] {
-            let entries = discover(&c, id).await.unwrap_or_else(|| panic!("{id}"));
+            let entries = discover(&c, id).await.unwrap_or_else(|| panic!("{id}")).entries.unwrap();
             assert!(entries
                 .iter()
                 .any(|e| e.is_server() == server && e.source == id && e.valid()));
@@ -1525,7 +1923,15 @@ mod tests {
                 failed.push(id);
                 continue;
             };
-            eprintln!("{id} {:?}", r.iter().map(|i| &i.id).collect::<Vec<_>>());
+            let list = r.plugins.unwrap();
+            let plugins = list.as_ref().map_or(0, |list| list.plugins.len());
+            assert_eq!(plugins > 0, id == PLUGINS, "{id}");
+            if let Some(list) = list {
+                eprintln!("{id} uses {} of {MAX_LIST_BYTES} bytes", serde_json::to_vec(&list).unwrap().len());
+            }
+            let r = r.entries.unwrap();
+            assert_eq!(r.is_empty(), [UPSTASH, PLUGINS].contains(&id), "{id}");
+            eprintln!("{id} {:?} and {plugins} plugins", r.iter().map(|i| &i.id).collect::<Vec<_>>());
             if id == ANTHROPIC {
                 let item = r.iter().find(|i| i.id == "frontend-design").unwrap();
                 let folder = format!("skills/{}", item.folder);
