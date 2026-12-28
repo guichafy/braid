@@ -49,6 +49,13 @@ pub(crate) struct Built {
 }
 
 impl Built {
+    /// Paths of what a session has of a plugin, in its folder.
+    pub fn files_of(&self, plugin: &str) -> BTreeSet<String> {
+        let folder = format!("{PLUGINS}/{plugin}");
+        let files = self.folder.iter().flat_map(|folder| &folder.files);
+        files.filter_map(|file| inside(text(&file.path), &folder).map(str::to_owned)).collect()
+    }
+
     /// Writes nothing when no item is on.
     pub fn place(self, store: &PluginStore) -> AppResult<Setup> {
         let Some(folder) = self.folder else {
@@ -129,7 +136,7 @@ pub(crate) fn build_each(
     (last, left)
 }
 
-fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Built> {
+pub(super) fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Built> {
     let chosen: Vec<_> = selected.iter().filter_map(|it| Chosen::new(it)).collect();
     if chosen.is_empty() {
         return Ok(Built::default());
@@ -1012,7 +1019,6 @@ mod tests {
         };
         let off = [
             "skill:off",
-            "command:off.SKILL",
             "agent:off",
             "manifest.sh",
             "default.sh",
@@ -1037,7 +1043,7 @@ mod tests {
         assert_eq!(names(&shared), [".agents/skills/tools--on/SKILL.md"]);
 
         // Only a hook: with every skill gone, the root would be read as one.
-        let off = [&off[..4], &["skill:on", "more.sh"]].concat();
+        let off = [&off[..3], &["skill:on", "more.sh"]].concat();
         let setup = assemble(&at(&root), &[plugin(files(), &off)]).unwrap();
         assert_eq!(
             names(&setup.plugin_dirs[0]),
@@ -1055,7 +1061,7 @@ mod tests {
                 manifest(json!({ "name": "mixed", "skills": ["./commands/a"] })),
                 file("commands/a/SKILL.md", "segredo"),
             ],
-            &["command:a.SKILL"],
+            &[],
         );
         // Everything in `bin` becomes a command of the terminal.
         let executable = plugin(
@@ -1126,21 +1132,23 @@ mod tests {
         }
     }
 
-    /// It is on as a command, but Codex would read the same file as a skill.
+    /// Codex would read the same file as a skill, so it is not an item.
     #[test]
-    fn a_command_that_is_also_a_skill_file_is_refused() {
+    fn a_command_that_is_also_a_skill_file_is_never_delivered() {
         let (_folder, root) = root();
         let mixed = plugin(
             vec![
                 manifest(json!({ "name": "mixed" })),
                 file("commands/a/SKILL.md", ""),
+                file("commands/ship.md", ""),
             ],
             &[],
         );
-        assert_eq!(mixed.on, ["command:a.SKILL".to_owned()].into());
-        let message = failure(assemble(&at(&root), &[mixed]));
-        assert!(message.contains("“mixed”"), "{message}");
-        assert!(!root.exists(), "nothing is written");
+        assert_eq!(mixed.on, ["command:ship".to_owned()].into());
+        assert_eq!(mixed.package.unsupported, ["Comando commands/a/SKILL.md"]);
+        let setup = assemble(&at(&root), &[mixed]).unwrap();
+        assert_eq!(names(&setup.plugin_dirs[0]), [MANIFEST, "commands/ship.md"]);
+        assert!(setup.shared_dir.is_none());
     }
 
     #[test]

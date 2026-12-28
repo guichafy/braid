@@ -294,7 +294,7 @@ function Offer({ item, setup, scope, canInstall, locked, onInstall }: OfferProps
   );
 }
 
-/** Without a button, because nothing installs a plugin yet. */
+/** Without a button, because no screen shows its review yet. */
 function PluginOffer({ plugin }: { plugin: MarketplacePlugin }) {
   const { name, source, version, summary, docs, blocked } = plugin;
   return (

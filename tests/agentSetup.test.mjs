@@ -25,7 +25,7 @@ const item = (id, state = "on", more = {}) => {
 };
 const pkg = (key, items, more = {}) => ({
   key, kind: key.split(":")[0], name: key.split(":")[1], summary: "", source: "team/tools", version: "1.0.0", digest: "abc",
-  docs: null, builtin: false, known: true, items, unsupported: [], ...more,
+  docs: null, builtin: false, entry: null, known: true, items, unsupported: [], ...more,
 });
 const setup = (more) => ({
   profile: "shadcn-ui", designSystem: "shadcn/ui", defaultKey: "shadcn", connected: true, customized: false, dismissed: false, braid: true,

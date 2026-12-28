@@ -64,7 +64,7 @@ pub(crate) enum Scope {
 }
 
 /// What the interface sends in the place of a `Scope`: it never chooses the path of a project.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum SetupScope {
     Project,
@@ -82,6 +82,22 @@ pub(crate) struct Approval {
     pub digest: String,
     /// Ids of the items that are on.
     pub on: BTreeSet<String>,
+    /// Only of a plugin that came from the list of a marketplace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listed: Option<Origin>,
+}
+
+/// Where a plugin came from. `Approval::source` has the marketplace, and the files can be in another repository.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Origin {
+    /// Its name in the list, which can be another than the one of its manifest.
+    pub entry: String,
+    pub repository: String,
+    pub path: String,
+    pub commit: String,
+    /// `catalog::Listed::content`, to compare with what the marketplace offers later.
+    pub content: String,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -647,6 +663,7 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
         version: version.into(),
         digest: digest(&files),
         on: items.into_iter().map(|item| item.id).collect(),
+        listed: None,
     };
     Ok((approval, files))
 }
@@ -844,6 +861,7 @@ mod tests {
             version: "1.0.0".into(),
             digest: digest.into(),
             on: ["skill:lint".to_owned()].into(),
+            listed: None,
         }
     }
 

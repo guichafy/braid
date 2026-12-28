@@ -38,6 +38,8 @@ import type {
   MarketplacePreview,
   DetectedShadcnConfig,
   OwnRegistry,
+  PackageReview,
+  PackageUpdates,
   ShadcnAddOutcome,
   ShadcnAddPlan,
   ShadcnItemDetail,
@@ -406,6 +408,13 @@ export const api = {
   // These approve only what the person saw, and the backend refuses anything else.
   approveMarketplaceItem: ({ id, source, version, package: pkg }: MarketplaceItem, scope: SetupScope) =>
     invoke<AgentSetup>("approve_marketplace_item", { id, source, version, package: pkg, scope }),
+  // Downloads a plugin of a source, by its name in the list, and writes nothing.
+  reviewPackage: (scope: SetupScope, source: string, name: string) =>
+    invoke<PackageReview>("review_package", { scope, source, name }),
+  // `on` is everything that stays on. The backend has the content of the review, and nothing else can be approved.
+  approvePackage: (scope: SetupScope, token: string, on: string[]) =>
+    invoke<AgentSetup>("approve_package", { scope, token, on }),
+  checkPackageUpdates: (scope: SetupScope) => invoke<PackageUpdates>("check_package_updates", { scope }),
   getAgentSetup: (scope: SetupScope) => invoke<AgentSetup>("get_agent_setup", { scope }),
   // Only `ids` change. An item that waits for a review and is not in it still waits.
   setPackageItems: (scope: SetupScope, { key, digest }: SetupPackage, ids: string[], on: boolean) =>

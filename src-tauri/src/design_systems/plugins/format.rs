@@ -6,7 +6,7 @@
 //! which quotes the file.
 
 use super::{
-    check_limits, invalid, is_safe_path, is_valid_name, Content, Item, ItemKind, McpSpec, Package,
+    check_limits, invalid, is_safe_path, is_valid_name, pin, Content, Item, ItemKind, McpSpec, Package,
     PackageFile, PackageKind, OWN,
 };
 use crate::error::{AppError, AppResult};
@@ -311,6 +311,7 @@ fn read_plugin(files: Files, entry: Option<&Object>) -> AppResult<Package> {
     }
     let mut package = describe(PackageKind::Plugin, &sources)?;
     let mut reader = Reader::new(files);
+    reader.is_plugin = true;
     reader.skills(&sources, entry, &package.name)?;
     reader.commands(&sources)?;
     for source in &sources {
@@ -526,6 +527,9 @@ struct Reader<'a> {
     unsupported: BTreeSet<String>,
     /// The package has the skills of other plugins too.
     shares_root: bool,
+    /// Its servers are of one version, or are not items. What the repository or a source of skills and servers
+    /// offers is checked by who reads it.
+    is_plugin: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -537,6 +541,7 @@ impl<'a> Reader<'a> {
             seen: BTreeSet::new(),
             unsupported: BTreeSet::new(),
             shares_root: false,
+            is_plugin: false,
         }
     }
 
@@ -551,12 +556,10 @@ impl<'a> Reader<'a> {
     /// Codex looks for skills at any depth, so one inside another would reach it without being listed. One in
     /// a place that is not read is only named.
     fn check_other_skills(&mut self) -> AppResult<()> {
-        let (mut folders, mut listed) = (BTreeSet::new(), BTreeSet::new());
+        let mut folders = BTreeSet::new();
         for item in self.items.values() {
-            match &item.content {
-                Content::Folder(folder) => folders.extend(folder.to_str()),
-                Content::File(path) => listed.extend(path.to_str()),
-                _ => {}
+            if let Content::Folder(folder) = &item.content {
+                folders.extend(folder.to_str());
             }
         }
         for (path, _) in self.files.under("") {
@@ -572,7 +575,8 @@ impl<'a> Reader<'a> {
                     shown(&join(outer, "SKILL.md"))
                 )));
             }
-            if folders.contains(inner) || listed.contains(path) {
+            let is_named = |kind| self.seen.contains(&(kind, path.to_owned()));
+            if folders.contains(inner) || is_named(ItemKind::Command) || is_named(ItemKind::Agent) {
                 continue;
             }
             self.unsupported.insert(match inner {
@@ -793,8 +797,14 @@ impl<'a> Reader<'a> {
         path: &str,
         described: Option<&str>,
     ) -> AppResult<()> {
-        let text = self.files.text(path);
         let command = kind == ItemKind::Command;
+        // Other agents would take it for a skill that nobody listed.
+        if is_skill_file(path) {
+            let kind = if command { "Comando" } else { "Agente" };
+            self.unsupported.insert(format!("{kind} {}", shown(path)));
+            return Ok(());
+        }
+        let text = self.files.text(path);
         self.add(Item {
             id: format!(
                 "{}:{}",
@@ -938,7 +948,9 @@ impl<'a> Reader<'a> {
             let definition = object(definition, place)?;
             let spec = server(definition).ok_or_else(|| unreadable(place))?;
             valid_name(name)?;
-            let spec = spec.filter(|_| !RESERVED.contains(&fold(name).as_str()));
+            let refused = spec.as_ref().filter(|_| self.is_plugin).and_then(pin::refusal);
+            let is_offered = refused.is_none() && !RESERVED.contains(&fold(name).as_str());
+            let spec = spec.filter(|_| is_offered);
             if let Some(spec) = &spec {
                 for key in fields_left_out(spec, definition) {
                     self.unsupported
@@ -956,7 +968,10 @@ impl<'a> Reader<'a> {
             self.servers
                 .insert(fold(name), (name.clone(), spec.clone(), definition.clone()));
             let Some(spec) = spec else {
-                self.unsupported.insert(format!("MCP {name}"));
+                self.unsupported.insert(match refused {
+                    Some(reason) => format!("MCP {name}: {reason}"),
+                    None => format!("MCP {name}"),
+                });
                 continue;
             };
             let summary = match &spec {
@@ -1365,7 +1380,7 @@ fn bundle_stem(path: &str) -> Option<&str> {
         .or_else(|| name.strip_suffix(".dxt"))
 }
 
-fn one_or_many(value: &Value) -> &[Value] {
+pub(super) fn one_or_many(value: &Value) -> &[Value] {
     value
         .as_array()
         .map_or(std::slice::from_ref(value), Vec::as_slice)
@@ -1389,7 +1404,7 @@ fn object<'v>(value: &'v Value, place: &str) -> AppResult<&'v Object> {
 }
 
 /// The path of a manifest, from the package. `./` is the package itself.
-fn resolve(declared: &str) -> AppResult<String> {
+pub(super) fn resolve(declared: &str) -> AppResult<String> {
     if declared.contains("://") {
         return Err(invalid(
             "O manifesto usa um endereço onde só aceita um caminho do pacote.",
@@ -1877,17 +1892,19 @@ mod tests {
             file("skills/group/deep/SKILL.md", ""),
             file("other/deep/skill.md", ""),
             file("other/deep/notes.md", ""),
-            // These two are listed, although not as skills.
+            // Another agent would take these two for skills.
             file("commands/x/SKILL.md", ""),
             file("docs/one/SKILL.md", ""),
         ]);
         assert_eq!(
             ids(&package),
-            ["command:SKILL", "command:x.SKILL", "skill:a"]
+            ["skill:a"]
         );
         assert_eq!(
             package.unsupported,
             [
+                "Comando commands/x/SKILL.md",
+                "Comando docs/one/SKILL.md",
                 "Skill da raiz do pacote",
                 "Skill other/deep",
                 "Skill skills/group/deep"

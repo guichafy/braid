@@ -2,24 +2,29 @@
 //! is executed. The requests say nothing about the person or the project.
 
 use super::format::inside;
-use super::{check_limits, invalid, PackageFile};
+use super::{check_limits, hex, invalid, PackageFile};
 use crate::error::{AppError, AppResult};
+use crate::figma::compat::{bytes_to_hex, sha1_bytes};
 use futures_util::{stream, StreamExt};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-pub(super) struct Hosts<'a> {
+/// Everything that Braid reads of a plugin that is not installed. A test puts its own server in their place.
+pub(crate) struct Hosts<'a> {
     pub api: &'a str,
     pub files: &'a str,
+    pub npm: &'a str,
 }
 
 /// The folder of a package that is the whole repository. Never an empty text, so that a folder that got lost on
 /// the way does not bring everything.
 pub(crate) const ROOT: &str = ".";
 
-pub(super) const GITHUB: Hosts = Hosts {
+pub(crate) const GITHUB: Hosts = Hosts {
     api: "https://api.github.com",
     files: "https://raw.githubusercontent.com",
+    npm: "https://registry.npmjs.org",
 };
 
 /// A file of the package, before it is downloaded.
@@ -27,6 +32,16 @@ struct Listed {
     path: String,
     size: usize,
     executable: bool,
+    /// Of the blob in Git.
+    sha: String,
+}
+
+/// The files of a folder, and which of the folders that had to stay out are really there.
+pub(super) struct Downloaded {
+    pub files: Vec<PackageFile>,
+    pub left_out: Vec<String>,
+    /// As in `fingerprint`.
+    pub fingerprint: String,
 }
 
 pub(crate) fn client() -> AppResult<reqwest::Client> {
@@ -48,12 +63,24 @@ pub(crate) async fn fetch(
     url: String,
     limit: usize,
 ) -> AppResult<Option<Vec<u8>>> {
-    let mut response = client.get(url).send().await.map_err(|_| failed())?;
+    read(client.get(url), limit).await
+}
+
+/// `fetch` for who needs to say more in the request.
+pub(super) async fn read(
+    request: reqwest::RequestBuilder,
+    limit: usize,
+) -> AppResult<Option<Vec<u8>>> {
+    let mut response = request.send().await.map_err(|_| failed())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !response.status().is_success() {
-        return Err(failed());
+        let left = response.headers().get("x-ratelimit-remaining");
+        return Err(match left.is_some_and(|left| left == "0") {
+            true => invalid("O GitHub aceita 60 consultas por hora sem uma conta, e elas acabaram. Tente de novo em até uma hora."),
+            false => failed(),
+        });
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
@@ -78,7 +105,7 @@ pub(crate) async fn package(
     commit: &str,
     folder: &str,
 ) -> AppResult<Vec<PackageFile>> {
-    package_from(client, &GITHUB, source, commit, folder, &[]).await
+    Ok(package_from(client, &GITHUB, source, commit, folder, &[]).await?.files)
 }
 
 pub(crate) fn is_commit(value: &str) -> bool {
@@ -111,13 +138,13 @@ pub(super) async fn commit_from(
     // The list of commits, because the page of a single one also brings its changes.
     let reference = reference.replace('+', "%2B");
     let url = format!("{}/repos/{source}/commits?sha={reference}&per_page=1", hosts.api);
-    let found = get(client, url, 512 * 1024).await.ok_or_else(failed)?;
+    let found = fetch(client, url, 512 * 1024).await?.ok_or_else(failed)?;
     let found: Value = serde_json::from_slice(&found).map_err(|_| failed())?;
     let commit = found[0]["sha"].as_str().filter(|commit| is_commit(commit));
     commit.map(str::to_owned).ok_or_else(failed)
 }
 
-async fn tree_from(
+pub(crate) async fn tree_from(
     client: &reqwest::Client,
     hosts: &Hosts<'_>,
     source: &str,
@@ -128,7 +155,7 @@ async fn tree_from(
         hosts.api
     );
     // GitHub stops at 7 MB, and then says that the list is not complete.
-    let tree = get(client, url, 8 * 1024 * 1024).await.ok_or_else(failed)?;
+    let tree = fetch(client, url, 8 * 1024 * 1024).await?.ok_or_else(failed)?;
     let tree: Value = serde_json::from_slice(&tree).map_err(|_| failed())?;
     if tree["truncated"] == true {
         return Err(invalid(
@@ -147,7 +174,7 @@ pub(super) async fn package_from(
     commit: &str,
     folder: &str,
     without: &[&str],
-) -> AppResult<Vec<PackageFile>> {
+) -> AppResult<Downloaded> {
     if !is_commit(commit) || !(folder == ROOT || is_plain(folder)) {
         return Err(failed());
     }
@@ -155,14 +182,21 @@ pub(super) async fn package_from(
     if tree["sha"] != commit {
         return Err(failed());
     }
-    let prefix = if folder == ROOT { String::new() } else { format!("{folder}/") };
-    let prefix = &prefix;
-    stream::iter(list(&tree, prefix, without)?)
+    let prefix = &prefix(folder);
+    let listed = list(&tree, prefix, without)?;
+    let is_there = |folder: &&&str| {
+        let nodes = tree["tree"].as_array().into_iter().flatten();
+        let mut paths = nodes.filter_map(|node| node["path"].as_str());
+        paths.any(|path| path == **folder || inside(path, folder).is_some())
+    };
+    let left_out = without.iter().filter(is_there).map(|folder| folder.to_string()).collect();
+    let fingerprint = hash(&listed);
+    let files = stream::iter(listed)
         .map(|file| async move {
             let url = format!("{}/{source}/{commit}/{prefix}{}", hosts.files, file.path);
             let bytes = get(client, url, file.size)
                 .await
-                .filter(|bytes| bytes.len() == file.size)
+                .filter(|bytes| bytes.len() == file.size && blob_sha(bytes) == file.sha)
                 .ok_or_else(failed)?;
             Ok(PackageFile {
                 path: file.path.into(),
@@ -172,9 +206,28 @@ pub(super) async fn package_from(
         })
         .buffered(6)
         .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect()
+        .await;
+    Ok(Downloaded { files: files.into_iter().collect::<AppResult<_>>()?, left_out, fingerprint })
+}
+
+/// Tells whether the files of `folder` changed, from the list that GitHub gives of a whole repository, without
+/// downloading any of them. `None` when they are not something that Braid would download.
+pub(crate) fn fingerprint(tree: &Value, folder: &str, without: &[&str]) -> Option<String> {
+    list(tree, &prefix(folder), without).ok().map(|listed| hash(&listed))
+}
+
+fn hash(listed: &[Listed]) -> String {
+    let listed: Vec<_> = listed.iter().map(|it| (&it.path, it.executable, &it.sha)).collect();
+    hex(&Sha256::digest(serde_json::json!(listed).to_string())[..16])
+}
+
+fn prefix(folder: &str) -> String {
+    if folder == ROOT { String::new() } else { format!("{folder}/") }
+}
+
+/// The name that Git gives to a content.
+fn blob_sha(bytes: &[u8]) -> String {
+    bytes_to_hex(&sha1_bytes(&[format!("blob {}\0", bytes.len()).as_bytes(), bytes].concat()))
 }
 
 /// What is under `prefix`, if all of it can be a package: only regular files, with names that go in a URL as they
@@ -200,6 +253,7 @@ fn list(tree: &Value, prefix: &str, without: &[&str]) -> AppResult<Vec<Listed>> 
             }
         };
         let size = node["size"].as_u64().ok_or_else(failed)?;
+        let sha = node["sha"].as_str().filter(|sha| is_commit(sha)).ok_or_else(failed)?;
         total = total.checked_add(size).ok_or_else(failed)?;
         check_limits(files.len() + 1, total)?;
         if !is_plain(path) {
@@ -211,6 +265,7 @@ fn list(tree: &Value, prefix: &str, without: &[&str]) -> AppResult<Vec<Listed>> 
             path: path.to_owned(),
             size: size as usize,
             executable,
+            sha: sha.to_ascii_lowercase(),
         });
     }
     if files.is_empty() {
@@ -246,7 +301,13 @@ pub(super) mod tests {
     pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     pub fn blob(path: &str, mode: &str, size: usize) -> Value {
-        json!({ "path": path, "mode": mode, "type": "blob", "size": size })
+        json!({ "path": path, "mode": mode, "type": "blob", "size": size, "sha": COMMIT })
+    }
+
+    /// A file of the tree with this content.
+    pub fn text_blob(path: &str, mode: &str, text: impl AsRef<[u8]>) -> Value {
+        let text = text.as_ref();
+        json!({ "path": path, "mode": mode, "type": "blob", "size": text.len(), "sha": blob_sha(text) })
     }
 
     pub fn tree_of(files: Vec<Value>) -> Value {
@@ -289,8 +350,9 @@ pub(super) mod tests {
         let address = format!("/repos/team/tools/git/trees/{commit}?recursive=1");
         served.insert(address, tree.to_string().into());
         let (host, asked) = serve(served).await;
-        let hosts = Hosts { api: &host, files: &host };
+        let hosts = Hosts { api: &host, files: &host, npm: &host };
         let result = package_from(&client().unwrap(), &hosts, "team/tools", commit, folder, &[]).await;
+        let result = result.map(|found| found.files);
         let asked = asked.lock().unwrap().clone();
         (result, asked)
     }
@@ -299,8 +361,8 @@ pub(super) mod tests {
     async fn downloads_keep_the_executable_bit() {
         let tree = tree_of(vec![
             json!({ "path": "skills/lint", "mode": "040000", "type": "tree" }),
-            blob("skills/lint/SKILL.md", "100644", 6),
-            blob("skills/lint/scripts/run.sh", "100755", 10),
+            text_blob("skills/lint/SKILL.md", "100644", "# Lint"),
+            text_blob("skills/lint/scripts/run.sh", "100755", "#!/bin/sh\n"),
             // Another skill, whose name only starts the same way.
             blob("skills/lint-more/SKILL.md", "120000", 1),
         ]);
@@ -332,8 +394,9 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_file_other_than_the_listed_one_is_refused() {
-        let tree = tree_of(vec![blob("skills/lint/SKILL.md", "100644", 6)]);
-        for text in ["# Lin", "# Lints", ""] {
+        let tree = tree_of(vec![text_blob("skills/lint/SKILL.md", "100644", "# Lint")]);
+        // The last one has the size of the one that is listed.
+        for text in ["# Lin", "# Lints", "", "# Link"] {
             let files = [("skills/lint/SKILL.md", text)];
             let (found, _) = download(&tree, &files, COMMIT, "skills/lint").await;
             assert!(found.is_err(), "{text}");
@@ -344,7 +407,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn only_the_exact_commit_and_a_complete_list_are_accepted() {
         let files = [("skills/lint/SKILL.md", "# Lint")];
-        let good = tree_of(vec![blob("skills/lint/SKILL.md", "100644", 6)]);
+        let good = tree_of(vec![text_blob("skills/lint/SKILL.md", "100644", "# Lint")]);
         assert!(download(&good, &files, COMMIT, "skills/lint").await.0.is_ok());
         for (key, value) in [("sha", json!("f".repeat(40))), ("truncated", json!(true))] {
             let mut other = good.clone();
@@ -382,7 +445,7 @@ pub(super) mod tests {
         let empty = (address("empty"), b"[]".to_vec());
         let wrong = (address("wrong"), br#"[{ "sha": "main" }]"#.to_vec());
         let (host, asked) = serve(served.into_iter().chain([empty, wrong]).collect()).await;
-        let (client, hosts) = (client().unwrap(), Hosts { api: &host, files: &host });
+        let (client, hosts) = (client().unwrap(), Hosts { api: &host, files: &host, npm: &host });
         let commit = |reference| commit_from(&client, &hosts, "team/tools", reference);
         assert_eq!(commit(None).await.unwrap(), COMMIT);
         assert_eq!(commit(Some("releases/v1.5.0")).await.unwrap(), COMMIT);
@@ -405,6 +468,52 @@ pub(super) mod tests {
         assert_eq!(asked.lock().unwrap().len(), 5);
     }
 
+    #[tokio::test]
+    async fn the_limit_of_github_is_told_from_other_errors() {
+        let router = Router::new().fallback(|request: Request| async move {
+            let left = if request.uri().path().contains("busy") { "0" } else { "12" };
+            (StatusCode::FORBIDDEN, [("x-ratelimit-remaining", left)])
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let (client, hosts) = (client().unwrap(), Hosts { api: &host, files: &host, npm: &host });
+        for (source, is_limit) in [("team/busy", true), ("team/other", false)] {
+            for error in [
+                commit_from(&client, &hosts, source, None).await.unwrap_err(),
+                tree_from(&client, &hosts, source, COMMIT).await.unwrap_err(),
+            ] {
+                assert_eq!(error.to_string().contains("60 consultas por hora"), is_limit, "{error}");
+            }
+        }
+    }
+
+    /// The one of `git hash-object`.
+    #[test]
+    fn a_content_has_the_name_that_git_gives_it() {
+        assert_eq!(blob_sha(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
+        assert_eq!(blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    }
+
+    #[test]
+    fn a_change_is_seen_without_downloading_anything() {
+        let print = |files: Vec<Value>, without: &[&str]| fingerprint(&tree_of(files), "a", without);
+        let one = || text_blob("a/one.md", "100644", "one");
+        let first = print(vec![one()], &[]);
+        assert!(first.is_some());
+        assert_eq!(print(vec![one(), text_blob("b/other.md", "100644", "x")], &[]), first);
+        assert_eq!(print(vec![one(), text_blob("a/in/x.md", "100644", "x")], &["a/in"]), first);
+        for other in [
+            vec![text_blob("a/one.md", "100644", "two")],
+            vec![text_blob("a/one.md", "100755", "one")],
+            vec![text_blob("a/two.md", "100644", "one")],
+            vec![one(), text_blob("a/two.md", "100644", "two")],
+            vec![],
+        ] {
+            assert_ne!(print(other, &[]), first);
+        }
+    }
+
     #[test]
     fn links_strange_names_and_large_folders_are_refused() {
         let refused = |files: Vec<Value>| list(&tree_of(files), "a/", &[]).is_err();
@@ -417,7 +526,11 @@ pub(super) mod tests {
             assert!(refused(vec![blob(&format!("a/{name}"), "100644", 1)]), "{name}");
         }
         assert!(refused(vec![blob(&format!("a/{}", "b".repeat(513)), "100644", 1)]));
-        assert!(refused(vec![json!({ "path": "a/b", "mode": "100644", "type": "blob" })]));
+        for missing in ["size", "sha"] {
+            let mut node = blob("a/b", "100644", 1);
+            node.as_object_mut().unwrap().remove(missing);
+            assert!(refused(vec![node]), "{missing}");
+        }
         assert!(refused(vec![]), "nothing there");
 
         let many = |count: usize| {

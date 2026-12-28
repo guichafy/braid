@@ -620,14 +620,20 @@ pub(super) fn variables(spec: &McpSpec) -> Option<String> {
     let (keys, others): (Vec<_>, Vec<_>) = asked_variables(spec).into_iter().partition(|name| is_credential(name));
     let limit = LIMIT.max(keys.len());
     let asked = [keys, others].concat();
-    let names: Vec<_> = asked.iter().take(limit).map(|name| clean(name, 64)).collect();
-    let more = asked.len() - names.len();
-    let names = names.join(", ");
+    let names = named(&asked, limit);
     match asked.len() {
         0 => None,
         1 => Some(format!("Pede a variável {names}.")),
-        _ if more > 0 => Some(format!("Pede as variáveis {names} e mais {more}.")),
         _ => Some(format!("Pede as variáveis {names}.")),
+    }
+}
+
+/// Names of an author, at most `limit` of them.
+pub(super) fn named(names: &[&str], limit: usize) -> String {
+    let shown: Vec<_> = names.iter().take(limit).map(|name| clean(name, 64)).collect();
+    match names.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} e mais {more}", shown.join(", ")),
     }
 }
 
@@ -817,7 +823,7 @@ pub(super) fn hook_lines(definition: &Value, place: HookPlace) -> Vec<String> {
 }
 
 /// With quotes where the spaces would hide how many there are.
-fn joined(args: &[Value]) -> String {
+pub(super) fn joined(args: &[Value]) -> String {
     let args = args.iter().map(|arg| match arg.as_str() {
         Some(text) if !text.is_empty() && !text.contains([' ', '"']) => text.to_owned(),
         _ => arg.to_string(),

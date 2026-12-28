@@ -2,16 +2,17 @@
 //! `project` and `session`.
 
 use super::active::ItemState;
+use super::download::{is_commit, is_plain, ROOT};
 use super::format::exact;
 use super::project::{
     self, approvals, choice, is_builtin, is_connected, read, turned_on, Current, Found, Place, Seen,
 };
-use super::repository::{self, count, hook_lines, limited, program, HookPlace, RepositoryItem};
+use super::repository::{self, hook_lines, joined, limited, program, HookPlace, RepositoryItem};
 use super::session::{missing, plan, Answered, Delivery};
 use super::store::{
-    builtin_approvals, default_key, DefaultSet, PluginStore, ProjectState, Scope, SetupScope, SHADCN,
+    builtin_approvals, default_key, DefaultSet, Origin, PluginStore, ProjectState, Scope, SetupScope, SHADCN,
 };
-use super::{invalid, Content, Item, McpSpec, NamedServer, PackageKind};
+use super::{invalid, pin, Content, Item, McpSpec, NamedServer, PackageKind};
 use crate::acp::isolation::MissingInput;
 use crate::acp::protocol::AcpHarnessConfig;
 use crate::acp::turn::Mode;
@@ -56,6 +57,8 @@ pub(crate) struct SetupPackage {
     version: String,
     docs: Option<String>,
     builtin: bool,
+    /// Name in the list of `source`, to review it again. Only of a plugin of a marketplace.
+    entry: Option<String>,
     /// Of the files. The changes send it back, so that they are for the content that the person saw.
     digest: String,
     /// `false` when only its name is known, because nobody approved it here or its files changed.
@@ -355,7 +358,7 @@ fn repository_item(
     }
 }
 
-fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
+pub(super) fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
     let approval = found.approval.clone().unwrap_or_default();
     let builtin = is_builtin(&approval);
     // Only what is public can be shown as it is: a source added by hand can have private addresses.
@@ -373,17 +376,19 @@ fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
             summary: item.summary.clone(),
             detail: detail(item, public),
             remote: matches!(item.content, Content::Mcp(McpSpec::Remote { .. })),
-            warnings: item.warnings.clone(),
+            warnings: item.warnings.iter().cloned().chain(pin::warnings(item)).collect(),
             state,
         }
     });
     SetupPackage {
         items: items.collect(),
         kind: found.package.kind,
-        docs: match builtin {
-            true => Some("https://ui.shadcn.com/docs/skills".into()),
-            false => public.then(|| format!("https://github.com/{}", approval.source)),
+        docs: match (builtin, approval.listed.as_ref().and_then(page)) {
+            (true, _) => Some("https://ui.shadcn.com/docs/skills".into()),
+            (false, Some(page)) => Some(page),
+            (false, None) => public.then(|| format!("https://github.com/{}", approval.source)),
         },
+        entry: approval.listed.map(|listed| listed.entry),
         builtin,
         digest: approval.digest,
         known: found.files.is_some(),
@@ -399,8 +404,18 @@ fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
     }
 }
 
+/// Where the files of a plugin are, at the commit that was approved. Checked again, because it was saved.
+fn page(from: &Origin) -> Option<String> {
+    let is_known = marketplace::is_public(&from.repository) && is_commit(&from.commit);
+    let folder = match &*from.path {
+        ROOT => Some(String::new()),
+        path => is_plain(path).then(|| format!("/{path}")),
+    };
+    folder.filter(|_| is_known).map(|folder| format!("https://github.com/{}/tree/{}{folder}", from.repository, from.commit))
+}
+
 /// A variable that is not in **Configurações**. The connection leaves the server out for the same reason.
-fn needs_key(item: &Item, config: &AcpHarnessConfig) -> bool {
+pub(super) fn needs_key(item: &Item, config: &AcpHarnessConfig) -> bool {
     let Content::Mcp(spec) = &item.content else {
         return false;
     };
@@ -417,35 +432,37 @@ fn needs_key(item: &Item, config: &AcpHarnessConfig) -> bool {
 
 /// Never the values of variables and headers.
 fn detail(item: &Item, public: bool) -> Option<String> {
-    let asked = match &item.content {
-        Content::Mcp(spec) => repository::variables(spec),
-        _ => None,
+    let (given, asked) = match &item.content {
+        Content::Mcp(spec) => (gives(spec), repository::variables(spec)),
+        _ => (None, None),
     };
-    let parts: Vec<_> = runs(item, public).into_iter().chain(asked).collect();
+    let parts: Vec<_> = runs(item, public).into_iter().chain(given).chain(asked).collect();
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
-fn runs(item: &Item, public: bool) -> Option<String> {
-    let extra = |count_of: usize, one: &str, many: &str| match count_of {
-        0 => String::new(),
-        some => format!(" · {}", count(some, one, many)),
+/// The names of what a server always gets. One of them can change what the same command does.
+fn gives(spec: &McpSpec) -> Option<String> {
+    let (values, one, many) = match spec {
+        McpSpec::Local { env, .. } => (env, "Define a variável", "Define as variáveis"),
+        McpSpec::Remote { headers, .. } => (headers, "Envia o cabeçalho", "Envia os cabeçalhos"),
     };
+    let names: Vec<_> = values.keys().map(String::as_str).collect();
+    let start = if names.len() == 1 { one } else { many };
+    (!names.is_empty()).then(|| format!("{start} {}.", repository::named(&names, 20)))
+}
+
+fn runs(item: &Item, public: bool) -> Option<String> {
     match &item.content {
-        Content::Mcp(McpSpec::Local { command, args, env }) if public => {
-            let text = [std::slice::from_ref(command), args].concat().join(" ");
-            let env = extra(env.len(), "variável", "variáveis");
-            Some(format!("{}{env}", exact(&text)))
+        Content::Mcp(McpSpec::Local { command, args, .. }) if public => {
+            let parts = std::iter::once(command).chain(args).map(|part| part.as_str().into());
+            Some(exact(&joined(&parts.collect::<Vec<_>>())))
         }
         Content::Mcp(McpSpec::Local { command, args, env }) => Some(program(command, args, env)),
-        Content::Mcp(McpSpec::Remote { url, headers }) => {
-            let address = match public {
-                // What follows it can have a key.
-                true => exact(url.split(['?', '#']).next().unwrap_or_default()),
-                false => "Servidor remoto. O endereço não aparece aqui porque pode ser privado.".into(),
-            };
-            let headers = extra(headers.len(), "cabeçalho", "cabeçalhos");
-            Some(format!("{address}{headers}"))
-        }
+        Content::Mcp(McpSpec::Remote { url, .. }) => Some(match public {
+            // What follows it can have a key.
+            true => exact(url.split(['?', '#']).next().unwrap_or_default()),
+            false => "Servidor remoto. O endereço não aparece aqui porque pode ser privado.".into(),
+        }),
         Content::Hook { hook, .. } => {
             let place = if public { HookPlace::Public } else { HookPlace::Private };
             let more = "Há mais campos que o Braid não conhece, e o agente recebe todos.";
@@ -497,7 +514,7 @@ pub(crate) async fn describe(state: &ManagedAppState, scope: SetupScope) -> AppR
 }
 
 /// Changes what the person saw, and answers how it is now.
-async fn change(
+pub(super) async fn change(
     state: &ManagedAppState,
     scope: SetupScope,
     change: impl FnOnce(Place, &Scope) -> AppResult<()> + Send + 'static,
@@ -844,6 +861,7 @@ pub(in crate::design_systems) mod tests {
                 version: "0123456789abcdef0123456789abcdef01234567".into(),
                 digest: self.store.save_files(files).unwrap(),
                 on: ids(on),
+                listed: None,
             }
         }
 
@@ -1888,7 +1906,7 @@ pub(in crate::design_systems) mod tests {
         // Values stay out even when anyone can read the package.
         let public = plugin("public", &[], json!({
             "open": { "type": "http", "url": "https://open.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE ${OPEN_TOKEN}" } },
-            "tool": { "command": "npx", "args": ["--yes", "tool@1.0.0"], "env": { "TOKEN": "PRIVATE" } },
+            "tool": { "command": "npx", "args": ["--yes", "tool@1.0.0"], "env": { "TOKEN": "PRIVATE", "MODE": "PRIVATE" } },
         }));
         screen.in_default("plugin:public", &public, &["mcp:open", "mcp:tool"]);
         let hook = json!({ "type": "command", "command": "curl -H PRIVATE" });
@@ -1905,13 +1923,14 @@ pub(in crate::design_systems) mod tests {
         let setup = screen.connect().await;
         assert_eq!(package(&setup, TEAM)["items"].as_array().unwrap().len(), 2);
         assert_eq!(names(&package(&setup, "plugin:public")["items"], "detail"), [
-            "https://open.example/mcp · 1 cabeçalho\nPede a variável OPEN_TOKEN.",
-            "npx --yes tool@1.0.0 · 1 variável",
+            "https://open.example/mcp\nEnvia o cabeçalho Authorization.\nPede a variável OPEN_TOKEN.",
+            "npx --yes tool@1.0.0\nDefine as variáveis MODE, TOKEN.",
         ]);
         assert!(!setup.to_string().contains("PRIVATE"), "{setup}");
         let details = names(&package(&setup, TEAM)["items"], "detail");
         assert!(details.iter().all(|it| !it.is_empty()), "{details:?}");
-        assert!(details.iter().any(|it| it.ends_with("\nPede a variável TEAM_TOKEN.")), "{details:?}");
+        assert!(details.iter().any(|it| it.ends_with("\nDefine a variável TOKEN.\nPede a variável TEAM_TOKEN.")), "{details:?}");
+        assert!(details.iter().any(|it| it.ends_with("\nEnvia o cabeçalho Authorization.")), "{details:?}");
         let remote = |key| package(&setup, key)["items"].as_array().unwrap().iter().map(|it| it["remote"] == true).collect::<Vec<_>>();
         assert_eq!(remote("plugin:public"), [true, false]);
         // The exact command of a package that anyone can read.

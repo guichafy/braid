@@ -6,7 +6,7 @@ use super::offers::{self, offers};
 use super::plugins::commands::{blocking, describe, resolve_scope, AgentSetup};
 use super::plugins::{
     catalog::{self, Listed, Origin},
-    clean, download::{self, fetch as ask, is_commit, tree},
+    clean, download::{self, fetch as ask, is_commit, tree, Hosts, GITHUB},
     read_package, Approval, Content, Current, McpSpec, Package, PackageFile, PackageKind, Place,
     PluginStore, Scope, SetupScope,
 };
@@ -17,6 +17,7 @@ use futures_util::{stream, StreamExt};
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 
 const SHADCN: &str = "shadcn-ui/ui";
@@ -213,11 +214,14 @@ fn entry(approval: &Approval, saved: &Package) -> Option<Entry> {
 
 /// The plugins of a source, only to be shown. Their entries are read again, from the same commit, for a review.
 #[derive(Clone, Serialize, Deserialize)]
-struct PluginList {
+pub(super) struct PluginList {
     source: String,
-    commit: String,
+    pub commit: String,
     /// The file that has the list, one of `catalog::PLACES`.
     place: String,
+    /// In seconds. Lists that were saved without it are old.
+    #[serde(default)]
+    read_at: u64,
     #[serde(deserialize_with = "readable")]
     plugins: Vec<Plugin>,
 }
@@ -230,6 +234,16 @@ struct Plugin {
     docs: String,
     /// Why it cannot be installed.
     blocked: Option<String>,
+    /// `Listed::fingerprint`, which tells an update without another request.
+    #[serde(default)]
+    files: Option<String>,
+}
+
+/// How long a list is good to look for updates. GitHub only answers a few requests an hour.
+const RECENT: u64 = 60 * 60;
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |it| it.as_secs())
 }
 
 /// Of what is saved for a source, because all of them share one file, and the interface receives them often. The list
@@ -237,17 +251,19 @@ struct Plugin {
 const MAX_LIST_BYTES: usize = 512 * 1024;
 
 impl PluginList {
-    /// `bytes` is the file at that place. The errors are for the person.
-    fn read(source: &str, commit: &str, place: &str, bytes: &[u8]) -> AppResult<Self> {
-        let list = Self::new(source, commit, place, catalog::read_catalog(source, commit, bytes)?);
+    /// `bytes` is the file at that place, and `tree` has everything of that commit. The errors are for the person.
+    fn read(source: &str, commit: &str, place: &str, bytes: &[u8], tree: &Value) -> AppResult<Self> {
+        let list = Self::new(source, commit, place, catalog::read_catalog(source, commit, bytes)?, tree);
         if serde_json::to_vec(&list).map_or(true, |saved| saved.len() > MAX_LIST_BYTES) {
             return refuse("A lista de plugins da fonte tem nomes e descrições demais para o Braid guardar.");
         }
         Ok(list)
     }
 
-    fn new(source: &str, commit: &str, place: &str, found: Vec<Listed>) -> Self {
-        let plugins = found.into_iter().map(|listed| Plugin {
+    fn new(source: &str, commit: &str, place: &str, found: Vec<Listed>, tree: &Value) -> Self {
+        let files: Vec<_> = found.iter().map(|listed| listed.fingerprint(&found, tree)).collect();
+        let plugins = found.into_iter().zip(files).map(|(listed, files)| Plugin {
+            files,
             docs: page(source, &listed.origin),
             name: listed.name,
             summary: listed.summary,
@@ -257,7 +273,47 @@ impl PluginList {
                 _ => None,
             },
         });
-        Self { source: source.into(), commit: commit.into(), place: place.into(), plugins: plugins.collect() }
+        Self {
+            source: source.into(),
+            commit: commit.into(),
+            place: place.into(),
+            read_at: now(),
+            plugins: plugins.collect(),
+        }
+    }
+
+    /// The list that a source has now, with one request of the API, or none when the caller has the tree. `None`
+    /// when it has no list.
+    pub async fn fetch(
+        client: &reqwest::Client,
+        hosts: &Hosts<'_>,
+        source: &str,
+        tree: &Value,
+    ) -> AppResult<Option<Self>> {
+        let commit = tree["sha"].as_str().unwrap_or_default();
+        let nodes = tree["tree"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let Some(place) = plugin_place(nodes)? else {
+            return Ok(None);
+        };
+        let url = format!("{}/{source}/{commit}/{place}", hosts.files);
+        let bytes = ask(client, url, catalog::MAX_BYTES).await?.ok_or_else(nothing_found)?;
+        Self::read(source, commit, place, &bytes, tree).map(Some)
+    }
+
+    /// The entries as their authors wrote them, from the commit of this list. Not from the API, which has a limit.
+    pub async fn entries(&self, client: &reqwest::Client, hosts: &Hosts<'_>) -> AppResult<Vec<Listed>> {
+        let url = format!("{}/{}/{}/{}", hosts.files, self.source, self.commit, self.place);
+        let bytes = ask(client, url, catalog::MAX_BYTES).await?.ok_or_else(invalid)?;
+        catalog::read_catalog(&self.source, &self.commit, &bytes)
+    }
+
+    pub fn is_recent(&self) -> bool {
+        now().checked_sub(self.read_at).is_some_and(|age| age < RECENT)
+    }
+
+    /// `Listed::fingerprint` of one of them.
+    pub fn files(&self, name: &str) -> Option<&str> {
+        self.plugins.iter().find(|it| it.name == name)?.files.as_deref()
     }
 
     fn valid(&self) -> bool {
@@ -336,6 +392,19 @@ impl Catalog {
         self.ids().any(|id| id == source) && !self.disabled.iter().any(|id| id == source)
     }
 
+    /// The plugins of a source that is on, when it has a list.
+    pub(super) fn plugin_list(&self, source: &str) -> Option<&PluginList> {
+        self.plugins.iter().find(|list| list.source == source && self.enabled(source))
+    }
+
+    /// Keeps a list that was just read, unless the person turned the source off or removed it meanwhile.
+    pub(super) fn keep_plugins(&mut self, list: PluginList) {
+        if self.enabled(&list.source) {
+            self.plugins.retain(|it| it.source != list.source);
+            self.plugins.push(list);
+        }
+    }
+
     /// An offer of a source that is on, as the person saw it.
     fn offer(&self, source: &str, id: &str, version: &str, package: Option<&str>) -> AppResult<&Entry> {
         let mut same = self.cached.iter().filter(|e| e.source == source && e.id == id).peekable();
@@ -403,7 +472,14 @@ impl Catalog {
         let plugins = self.plugins.iter().filter(|list| self.enabled(&list.source));
         let plugins = plugins.flat_map(|list| {
             let source = &list.source;
-            list.plugins.iter().map(|plugin| MarketPlugin { source: source.clone(), plugin: plugin.clone() })
+            list.plugins.iter().cloned().map(|it| MarketPlugin {
+                source: source.clone(),
+                name: it.name,
+                summary: it.summary,
+                version: it.version,
+                docs: it.docs,
+                blocked: it.blocked,
+            })
         });
         Market { sources, items, plugins: plugins.collect(), damaged: false }
     }
@@ -498,6 +574,15 @@ impl Catalog {
         self.change_source(source.into(), true)
     }
 
+    /// A source of the person with a list of plugins at this commit, that was not read recently.
+    #[cfg(test)]
+    pub fn list_plugins(&mut self, source: &str, commit: &str) {
+        self.added.retain(|it| it != source);
+        self.added.push(source.into());
+        self.plugins.retain(|list| list.source != source);
+        self.plugins.push(PluginList { commit: commit.into(), read_at: 0, ..tests::plugins_of(source, &[]) });
+    }
+
     #[cfg(test)]
     pub fn untrust(&mut self, source: &str) -> AppResult<()> {
         self.change_source(source.into(), false)
@@ -519,7 +604,7 @@ fn is_offer_approved(item: &Item, approval: &Approval, store: &PluginStore) -> b
 pub(crate) struct Market {
     sources: Vec<Source>,
     items: Vec<Item>,
-    /// Apart from `items`, because nothing installs them yet.
+    /// Apart from `items`, because a plugin is only installed after its review.
     plugins: Vec<MarketPlugin>,
     /// The file with the sources of the person cannot be read, and the next change starts another one.
     pub(super) damaged: bool,
@@ -536,8 +621,11 @@ struct Source {
 #[derive(Debug, Serialize)]
 struct MarketPlugin {
     source: String,
-    #[serde(flatten)]
-    plugin: Plugin,
+    name: String,
+    summary: String,
+    version: Option<String>,
+    docs: String,
+    blocked: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -727,16 +815,9 @@ async fn discover(client: &reqwest::Client, source: &str) -> Option<Found> {
     let data = tree(client, source, "HEAD").await?;
     let revision = data["sha"].as_str()?;
     let nodes = data["tree"].as_array()?;
-    let plugins = match plugin_place(nodes) {
-        _ if !lists_plugins(source) => Ok(None),
-        Ok(Some(place)) => {
-            let url = format!("https://raw.githubusercontent.com/{source}/{revision}/{place}");
-            let bytes = ask(client, url, catalog::MAX_BYTES).await.ok().flatten();
-            let bytes = bytes.ok_or_else(nothing_found);
-            bytes.and_then(|bytes| PluginList::read(source, revision, place, &bytes)).map(Some)
-        }
-        Ok(None) => Ok(None),
-        Err(reason) => Err(reason),
+    let plugins = match lists_plugins(source) {
+        true => PluginList::fetch(client, &GITHUB, source, &data).await,
+        false => Ok(None),
     };
     let paths: Vec<_> = nodes
         .iter()
@@ -1168,6 +1249,7 @@ mod tests {
             version: None,
             docs: format!("https://github.com/{PLUGINS}/tree/{COMMIT}/plugins/{name}"),
             blocked: None,
+            files: None,
         }
     }
 
@@ -1176,6 +1258,7 @@ mod tests {
             source: source.into(),
             commit: COMMIT.into(),
             place: catalog::PLACES[0].into(),
+            read_at: 0,
             plugins: names.iter().map(|name| plugin(name)).collect(),
         }
     }
@@ -1551,7 +1634,7 @@ mod tests {
             { "name": "five", "source": { "source": "url", "url": "https://someone:secret@example.com/a" } },
         ] });
         let read = catalog::read_catalog("team/tools", COMMIT, list.to_string().as_bytes()).unwrap();
-        let found = PluginList::new("team/tools", COMMIT, catalog::PLACES[0], read);
+        let found = PluginList::new("team/tools", COMMIT, catalog::PLACES[0], read, &Value::Null);
         let docs: Vec<_> = found.plugins.iter().map(|it| it.docs.strip_prefix("https://github.com/").unwrap()).collect();
         assert_eq!(docs, [
             &*format!("team/tools/tree/{COMMIT}/plugins/one"),
@@ -1621,7 +1704,7 @@ mod tests {
             (serde_json::json!({ "plugins": many }).to_string(), "mais de 1000 plugins"),
             ("a".repeat(catalog::MAX_BYTES + 1), "passa de 4 MiB"),
         ] {
-            let plugins = || PluginList::read("team/tools", COMMIT, catalog::PLACES[0], bytes.as_bytes()).map(Some);
+            let plugins = || PluginList::read("team/tools", COMMIT, catalog::PLACES[0], bytes.as_bytes(), &Value::Null).map(Some);
             let (kept, failed) = after(Found { plugins: plugins(), ..found(&["new"], &[]) });
             assert_eq!((kept, failed), (vec!["new".into(), "old".into()], vec!["team/tools".to_owned()]), "{reason}");
             // The person who adds a source with nothing else reads why.
@@ -1658,7 +1741,7 @@ mod tests {
         let read = |count: usize| {
             let entry = |it| serde_json::json!({ "name": format!("plugin-{it}"), "source": "./a", "description": "é".repeat(600) });
             let list = serde_json::json!({ "plugins": (0..count).map(entry).collect::<Vec<_>>() }).to_string();
-            PluginList::read("team/tools", COMMIT, catalog::PLACES[0], list.as_bytes())
+            PluginList::read("team/tools", COMMIT, catalog::PLACES[0], list.as_bytes(), &Value::Null)
         };
         assert!(read(300).is_ok());
         let error = read(500).err().unwrap().to_string();

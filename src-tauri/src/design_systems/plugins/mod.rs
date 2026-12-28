@@ -4,11 +4,15 @@
 mod active;
 mod assemble;
 pub(crate) mod catalog;
+mod changes;
+mod cited;
 pub(crate) mod commands;
 pub(crate) mod download;
 mod format;
+mod pin;
 mod project;
 mod repository;
+pub(crate) mod review;
 mod session;
 mod store;
 
