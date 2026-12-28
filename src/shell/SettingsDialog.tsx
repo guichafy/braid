@@ -139,20 +139,23 @@ export function SettingsDialog({
       ? modelOption(session)?.choices
       : undefined;
 
+  // Every update of the workspace brings another object, also while an agent works, and the draft must not go with it.
+  const content = JSON.stringify([
+    savedProvider, config.binary, initial.args, initial.permissionMode, config.model, config.agentType,
+    config.useMockAgent, savedApiKeyEnv && config.env[savedApiKeyEnv],
+  ]);
   useEffect(() => {
-    const saved = permissionSettings(config);
-    const keyEnv = PROVIDERS[saved.provider].apiKeyEnv;
-    setProvider(saved.provider);
+    setProvider(savedProvider);
     setBinary(config.binary);
-    setArgsText(saved.args.join(" "));
-    setPermissionMode(saved.permissionMode ?? "manual");
+    setArgsText(initial.args.join(" "));
+    setPermissionMode(initial.permissionMode ?? "manual");
     setBypassConfirmed(false);
     setNpxConfirmed(false);
     setModel(config.model ?? "");
     setAgentType(config.agentType ?? "");
     setUseMock(config.useMockAgent);
-    setApiKey(keyEnv ? config.env[keyEnv] ?? "" : "");
-  }, [config, open]);
+    setApiKey(savedApiKeyEnv ? config.env[savedApiKeyEnv] ?? "" : "");
+  }, [content, open]);
 
   useEffect(() => {
     setBypassConfirmed(false);
@@ -329,8 +332,8 @@ export function SettingsDialog({
       <div className="flex min-h-0 flex-auto">
       <div role="group" aria-label="Seções de Configurações" className="flex w-40 shrink-0 flex-col gap-1 border-r border-line bg-workspace p-3 text-xs">
         {sections.map((name) => (
-          <button key={name} type="button" aria-pressed={section === name} onClick={() => onSection(name)}
-            className="rounded-md px-3 py-2 text-left font-medium text-muted hover:bg-hover hover:text-ink aria-pressed:bg-selected aria-pressed:text-accent">
+          <button key={name} type="button" aria-pressed={section === name} disabled={saving} onClick={() => onSection(name)}
+            className="disabled:opacity-45 rounded-md px-3 py-2 text-left font-medium text-muted hover:bg-hover hover:text-ink aria-pressed:bg-selected aria-pressed:text-accent">
             {name}
           </button>
         ))}

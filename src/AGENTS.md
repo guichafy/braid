@@ -22,7 +22,7 @@ Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENT
 - **Design System ativo:** toda troca passa por `handleSelectDesignSystem` + `useProfileSwitch` (`SwitchProfile.tsx`), retorna `{ switched, warning }` e aborta em recusa; criar perfil ou excluir o ativo pula o diálogo e reporta via `lacks`.
 - **Atalhos globais:** `CommandPalette.tsx` escuta `keydown` em captura e ignora `dialog[open]`, `[aria-modal="true"]` ou `header button[aria-expanded="true"]`; `⌘1–7` seguem ativos em campos.
 - **Diálogos de altura automática:** o corpo que rola usa `min-h-0 flex-auto`, nunca `flex-1`, que o WebKit do macOS 26 recolhe.
-- **Configurações:** as seções ficam montadas com `hidden`, para manter o que foi digitado em **Agente**, e o diálogo tem altura fixa, para o grupo não sair do lugar. **Design Systems** salva na hora, sem o rodapé. Nenhum evento conta que um padrão mudou: `defaultsChanged` (`App.tsx`) aumenta a revisão que **Plugins** e o chat recebem, e a recusa que chega com o diálogo fechado vira aviso.
+- **Configurações:** as seções ficam montadas com `hidden`, para manter o que foi digitado em **Agente**, e o diálogo tem altura fixa, para o grupo não sair do lugar. **Design Systems** salva na hora, sem o rodapé. Nenhum evento conta que um padrão mudou: `defaultsChanged` (`App.tsx`) aumenta a revisão que **Plugins** e o chat recebem, e a recusa que a pessoa não viu vira aviso quando o diálogo fecha. O rascunho de **Agente** só recomeça se o conteúdo salvo mudar, e não a cada `workspace:updated`.
 - **Editor externo:** `EditorDialog.tsx` e `codeEditor.ts` nunca expõem caminhos de disco nem erros brutos do SO.
 
 ## Validação e skills

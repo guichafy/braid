@@ -28,6 +28,7 @@ interface Props {
 export function SetupDialog({ asked, scope, locked, confirm, ...rest }: Props) {
   const { shown } = asked;
   const inDefault = scope.kind === "default";
+  const reach = inDefault && <p>Isso vale para todos os projetos deste computador que seguem o padrão.</p>;
   if (asked.kind === "return") {
     return (
       <ReturnDialog {...rest} locked={locked} setup={shown}
@@ -39,7 +40,7 @@ export function SetupDialog({ asked, scope, locked, confirm, ...rest }: Props) {
     return (
       <ActionDialog {...rest} title={`Remover ${itemName(pkg)}?`} confirm="Remover" locked={locked}
         onConfirm={() => confirm(() => api.removePackage(scope, pkg.key))}>
-        {inDefault && <p>Isso vale para todos os projetos deste computador que seguem o padrão.</p>}
+        {reach}
         <p>
           {pkg.kind === "plugin" && pkg.items.length
             ? <>O agente deixa de receber: <Foreign>{pkg.items.map(itemName).join(", ")}</Foreign>.</>
@@ -77,6 +78,7 @@ export function SetupDialog({ asked, scope, locked, confirm, ...rest }: Props) {
           ),
         }]}
         onConfirm={() => confirm(() => api.approveMarketplaceItem(item, scope))}>
+        {reach}
         <p>{server
           ? "O Braid fixa esta versão. O npx baixa e executa o pacote quando o agente conecta."
           : "O Braid baixa a skill do GitHub neste commit, confere o conteúdo e guarda nos dados do app. Os arquivos do repositório não mudam."}</p>
@@ -104,6 +106,8 @@ export function SetupDialog({ asked, scope, locked, confirm, ...rest }: Props) {
   return (
     <ReviewDialog {...rest} error={items.length ? rest.error : gone} title={items.length === 1 ? `Revisar ${itemName(items[0])}` : pkg ? `Revisar ${pkg.name}` : "Revisar itens"}
       items={items.map((item) => ({ ...item, origin: pkg && packageOrigin(pkg) }))} locked={locked || !items.length}
-      onConfirm={() => pkg && confirm(() => api.setPackageItems(scope, pkg, items.map((item) => item.id), true))} />
+      onConfirm={() => pkg && confirm(() => api.setPackageItems(scope, pkg, items.map((item) => item.id), true))}>
+      {reach}
+    </ReviewDialog>
   );
 }

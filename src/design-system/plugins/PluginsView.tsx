@@ -90,7 +90,9 @@ export function PluginsView({
               {project && (
                 <>
                   <BuiltinNotice setup={setup} locked={locked} changes={changes} />
-                  <DefaultNotice setup={setup} project={project} locked={locked} changes={changes} />
+                  {setup.defaultUpdate && (
+                    <DefaultNotice setup={setup} digest={setup.defaultUpdate.digest} project={project} locked={locked} changes={changes} />
+                  )}
                   <DefaultCard setup={setup} locked={locked} changes={changes}
                     onConnect={() => void changes.change("connect", () => api.connectToolkit(setup.connects))} />
                 </>
@@ -112,7 +114,7 @@ export function PluginsView({
                 </Group>
               )}
               <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-                <p><Foreign>{setup.connected ? setupStatus(setup) : `Os plugins vêm do padrão do ${setup.designSystem}`}</Foreign></p>
+                <p><Foreign>{hasRepo ? setupStatus(setup) : `Os plugins vêm do padrão do ${setup.designSystem}`}</Foreign></p>
                 <div className="flex flex-wrap gap-2">
                   <ActionButton onClick={() => onDefault(setup.defaultKey)}>Ver padrão</ActionButton>
                   {project && setup.connected && setup.customized && (

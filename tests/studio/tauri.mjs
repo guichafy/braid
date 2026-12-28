@@ -429,6 +429,7 @@ export function installTauri() {
   // The next answers of the backend come without a repository.
   window.leaveRepository = () => { repoPath = null; };
   window.openedRepository = () => repoPath;
+  window.openedWorkspace = () => workspace;
   window.toolkitDefaults = {
     shadcn: { braid: true, packages: { "plugin:shadcn": {
       key: "plugin:shadcn", kind: "plugin", name: "shadcn", summary: "Skill e MCP oficiais do shadcn/ui.",
@@ -573,7 +574,7 @@ export function installTauri() {
         !isDefault && repoPath && window.projectToolkit.damaged
           && "O arquivo com as escolhas deste projeto está danificado, e nada aparece como aprovado. Ao mudar algo, o Braid guarda esse arquivo com outro nome e recomeça.",
         (isDefault ? window.toolkitDefaults[of]?.damaged : lostDefault())
-          && `O arquivo com o padrão do ${name(of)} está danificado, e nada aparece como aprovado. Ao conectar o projeto ou mudar algo, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.`,
+          && `O arquivo com o padrão do ${name(of)} está danificado, e nada aparece como aprovado. Ao mudar algo ou conectar um projeto, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.`,
       ].filter(Boolean).join(" ") || null,
       connects: turnedOn,
       packages: shown.map(({ on: _on, ...pkg }) =>
@@ -590,8 +591,7 @@ export function installTauri() {
           pinned: packages.some((pkg) => pkg.key === id && pkg.known), active: ["on", "needsKey"].includes(state(id)),
         };
       }) },
-      defaultUpdate: canUpdate
-        ? { digest: defaultDigest(of), losing: losing(packages, setupPackages({ kind: "default", key: of })) } : null,
+      defaultUpdate: canUpdate ? { digest: defaultDigest(of) } : null,
       builtinUpdate: builtin ? { key: builtin.key, version: builtin.version } : null,
     });
   }
@@ -614,21 +614,6 @@ export function installTauri() {
     const seen = seenDefault(project);
     return isConnected(project) && project.customized.includes(profile) && !!seen && seen !== defaultDigest(key);
   };
-  // What is in another way in `next`, by the names of the screen.
-  function losing(now, next) {
-    const labels = { plugin: "Plugin", skill: "Skill", mcp: "MCP", command: "Comando", agent: "Subagente", hook: "Hook" };
-    const name = ({ kind, name }) => `${labels[kind]} ${name}`;
-    return [
-      ...now.filter((pkg) => !next.some((it) => it.key === pkg.key)).map(name),
-      ...next.flatMap((pkg) => {
-        const own = now.find((it) => it.key === pkg.key);
-        const isOther = own?.known && (own.version !== pkg.version || own.digest !== pkg.digest);
-        if (isOther && pkg.kind !== "plugin") return [name(pkg)];
-        const items = pkg.items.filter((item) => isOn(item) !== isOn(own?.items.find((it) => it.id === item.id)));
-        return [...isOther ? [name(pkg)] : [], ...items.map((item) => pkg.kind === "plugin" ? `${name(item)}, do plugin ${pkg.name}` : name(pkg))];
-      }),
-    ];
-  }
   // A damaged file only has what comes with the app.
   const readMarket = () => window.marketplace.damaged
     ? { damaged: true, sources: window.marketplace.sources.filter((it) => !it.custom).map((it) => ({ ...it, enabled: true })), items: [] }
