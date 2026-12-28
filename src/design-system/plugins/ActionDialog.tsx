@@ -35,7 +35,7 @@ export function ActionDialog({ title, children, confirm, pending, locked = false
       </div>
       {/* The text can be long, and what confirms it stays visible. */}
       <div tabIndex={0} role="group" aria-labelledby={heading}
-        className="braid-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4 text-[13px] leading-relaxed text-body">
+        className="braid-scroll min-h-0 flex-auto space-y-3 overflow-y-auto px-6 py-4 text-[13px] leading-relaxed text-body">
         {children}
       </div>
       <div className="shrink-0 space-y-3 border-t border-line px-6 py-4 text-[13px]">

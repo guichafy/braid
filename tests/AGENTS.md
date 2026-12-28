@@ -7,7 +7,7 @@ Unitários Node, E2E da UI (Playwright + IPC simulado) e casos Semgrep. Integra�
 - **`tests/*.test.mjs`** — suíte Node (`pnpm test`, `node --experimental-strip-types --test`): importa `.ts` puros de `src/lib/`, `src/agent/`, `src/canvas/tiles.ts`, `src-tauri/templates/web/`, `scripts/*.mjs` e checagens AST/harness (`scrollResult.test.mjs`, `harness.test.mjs`).
 - **`tests/studio/`** — infraestrutura Playwright (`pnpm test:studio`; catálogo de specs em [testes-e-qualidade.md](../docs/testes-e-qualidade.md)):
   - [playwright.config.mjs](studio/playwright.config.mjs) — viewports `1100 × 700` e `1440 × 900`.
-  - [app.mjs](studio/app.mjs) — serve `dist/` com CSP de `tauri.conf.json`, fixture `auto: true` contra violações e helpers.
+  - [app.mjs](studio/app.mjs) — serve `dist/` com CSP de `tauri.conf.json`, fixtures `auto: true` contra violações e contra diálogos que o WebKit do macOS recolhe, e helpers.
   - [tauri.mjs](studio/tauri.mjs) — mock estrito de IPC (`window.unexpectedCommands`) e trava de turno único.
   - [live-react.mjs](studio/live-react.mjs) — Vite real via `workbench_runner.mjs` (`src-tauri/src/storybook/`).
   - [component-catalog.spec.mjs](studio/component-catalog.spec.mjs) e [registry-preview.spec.mjs](studio/registry-preview.spec.mjs) — galeria, consentimento, cancelamento, integridade do projeto e montagem local após instalar. A [jornada nativa e a integração real](../docs/testes-e-qualidade.md#jornada-da-biblioteca) complementam o IPC simulado.
