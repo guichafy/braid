@@ -32,7 +32,8 @@ fn is_protected(name: &str) -> bool {
 }
 
 /// Folder of a skill from Braid's own catalog. Agents and the interface never choose it: this is
-/// the only way into `.claude`, which stays protected for every path that they send.
+/// the only way to write in `.claude`, which stays protected for every path that they send. To read, see
+/// `agent_entry`.
 pub(crate) fn skill_entry(cwd: &Path, claude: bool, id: &str) -> Result<PathBuf, String> {
     skill_file_entry(cwd, claude, id, Path::new(""))
 }
@@ -54,6 +55,18 @@ pub(crate) fn skill_file_entry(
     }
     let file = relative.to_str().ok_or("Invalid skill path")?;
     entry(cwd, &format!("{home}/skills/{id}/{file}"), claude.then_some(home))
+}
+
+/// `scoped_entry` that also reaches what agents load from the repository by themselves, for Braid to show
+/// and hash it. Only to read: never pass it a path that an agent or the interface chose.
+pub(crate) fn agent_entry(cwd: &Path, relative: &str) -> Result<PathBuf, String> {
+    let allowed = match relative {
+        ".mcp.json" => Some(".mcp.json"),
+        ".claude/settings.json" | ".claude/skills" => Some(".claude"),
+        _ if relative.starts_with(".claude/skills/") => Some(".claude"),
+        _ => None,
+    };
+    entry(cwd, relative, allowed)
 }
 
 /// Reject traversal, links (including dangling ones) and non-regular files. Checking only
@@ -198,6 +211,35 @@ mod tests {
             write_scoped_file(dir, ".codex/config.toml", ""),
             Err("Protected repository path".into())
         );
+    }
+
+    #[test]
+    fn only_the_files_that_agents_load_are_reached_by_name() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().canonicalize().unwrap();
+        for path in [
+            ".mcp.json",
+            ".claude/settings.json",
+            ".claude/skills",
+            ".claude/skills/x/SKILL.md",
+            ".agents/skills/x",
+            "CLAUDE.md",
+        ] {
+            assert_eq!(agent_entry(root.path(), path), Ok(real.join(path)));
+        }
+        for path in [
+            ".claude",
+            ".claude/settings.local.json",
+            ".claude/skills/../settings.local.json",
+            ".claude/skills/x/.git/config",
+            ".agents/.mcp.json",
+            "nested/.claude/skills",
+            ".codex/config.toml",
+            "../other",
+        ] {
+            assert!(agent_entry(root.path(), path).is_err(), "{path}");
+        }
+        assert!(scoped_entry(root.path(), ".claude/skills/x/SKILL.md").is_err());
     }
 
     #[test]

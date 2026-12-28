@@ -540,7 +540,7 @@ fn write_file(path: &Path, file: &PackageFile) -> io::Result<()> {
 }
 
 /// The size on disk may change after it is checked, so the limit is on what is read.
-fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(super) fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(limit + 1)
@@ -549,6 +549,16 @@ fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         return Err(refused());
     }
     Ok(bytes)
+}
+
+#[cfg(unix)]
+pub(super) fn is_executable(file: &fs::Metadata) -> bool {
+    file.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+pub(super) fn is_executable(_: &fs::Metadata) -> bool {
+    false
 }
 
 /// Every file of a folder, only if they are the expected ones.
@@ -595,10 +605,7 @@ fn collect(
         files.push(PackageFile {
             path: path.into(),
             bytes,
-            #[cfg(unix)]
-            executable: found.permissions().mode() & 0o111 != 0,
-            #[cfg(not(unix))]
-            executable: false,
+            executable: is_executable(&found),
         });
     }
     // The digest does not see an empty folder.

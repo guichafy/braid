@@ -23,7 +23,7 @@ pub(super) const MANIFESTS: [&str; 3] = [
     "plugin.json",
     ".codex-plugin/plugin.json",
 ];
-const SERVERS: &str = ".mcp.json";
+pub(super) const SERVERS: &str = ".mcp.json";
 pub(super) const HOOKS: &str = "hooks/hooks.json";
 pub(super) const SKILLS: &str = "skills";
 pub(super) const COMMANDS: &str = "commands";
@@ -118,7 +118,7 @@ const ENTRY_FIELDS: [&str; 8] = [
 /// Where the accepted marketplace entry is kept with the files, so that the digest covers it.
 pub(super) const ENTRY: &str = ".braid-entry.json";
 /// Servers that Braid itself provides.
-const RESERVED: [&str; 2] = ["braid", "chrome-devtools"];
+pub(super) const RESERVED: [&str; 2] = ["braid", "chrome-devtools"];
 
 /// `entry` is the package's entry in a marketplace. What the review uses from it is added to `files`, which
 /// are then the ones to digest and save. Later they are read without `entry`, with the same result.
@@ -1095,7 +1095,7 @@ fn fields_left_out<'d>(spec: &McpSpec, definition: &'d Object) -> impl Iterator<
 }
 
 /// The order of the keys depends on the file, so they are sorted before hashing.
-fn sorted(value: &Value) -> Value {
+pub(super) fn sorted(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
             let map: BTreeMap<_, _> = map
@@ -1159,7 +1159,7 @@ fn warnings(text: &str) -> Vec<String> {
     for found in INLINE.captures_iter(text).chain(BLOCK.captures_iter(text)) {
         out.push(format!(
             "Executa um comando ao carregar: {}",
-            clean(&found[1], 600)
+            exact(&found[1])
         ));
     }
     out
@@ -1255,14 +1255,13 @@ impl Header {
 }
 
 /// Text of the author, in one line and without characters that hide or reorder it. A cut is marked.
-fn clean(text: &str, limit: usize) -> String {
-    let hidden = |c: &char| !matches!(c, '\u{61c}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+pub(super) fn clean(text: &str, limit: usize) -> String {
     let words: Vec<_> = text
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|w| !w.is_empty())
         .collect();
     let words = words.join(" ");
-    let mut rest = words.chars().filter(hidden);
+    let mut rest = words.chars().filter(|c| !is_hidden(*c));
     let mut out: String = rest.by_ref().take(limit).collect();
     if rest.next().is_some() {
         out.push('…');
@@ -1270,7 +1269,48 @@ fn clean(text: &str, limit: usize) -> String {
     out
 }
 
-fn shown(text: &str) -> String {
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// Everything that has no shape, except a space. More than what `clean` removes, because other texts need
+/// some of these.
+pub(super) fn is_invisible(c: char) -> bool {
+    let blank = matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0080}'..='\u{e0fff}');
+    blank || is_hidden(c) || c.is_control() || (c.is_whitespace() && c != ' ')
+}
+
+/// A command, in one line and as it runs: line breaks, what cannot be seen and a cut are marked, because each
+/// one can make it look harmless.
+pub(super) fn exact(command: &str) -> String {
+    const LIMIT: usize = 2000;
+    let command = command.trim_matches([' ', '\t', '\n']);
+    let (mut out, mut has_hidden) = (String::new(), false);
+    for c in command.chars().take(LIMIT) {
+        match c {
+            '\n' => out.push_str(" ⏎ "),
+            ' ' | '\t' => out.push(' '),
+            '⏎' => out.push_str("[U+23CE]"),
+            _ if is_invisible(c) => {
+                has_hidden = true;
+                out.push_str(&format!("[U+{:04X}]", u32::from(c)));
+            }
+            _ => out.push(c),
+        }
+    }
+    let missing = command.chars().skip(LIMIT).count();
+    if missing > 0 {
+        out.push_str(&format!(
+            "… [faltam {missing} caracteres, confira o arquivo]"
+        ));
+    }
+    if has_hidden {
+        out.push_str(" [tem caracteres invisíveis]");
+    }
+    out
+}
+
+pub(super) fn shown(text: &str) -> String {
     clean(text, 120)
 }
 
@@ -1394,7 +1434,7 @@ fn mixed_up(path: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::super::{Content, McpSpec, Package, PackageFile, PackageKind, MAX_BYTES, MAX_FILES};
-    use super::{clean, digest, read_package, ENTRY};
+    use super::{clean, digest, exact, read_package, ENTRY};
     use crate::error::AppResult;
     use serde_json::{json, Value};
     use std::path::PathBuf;
@@ -1682,8 +1722,11 @@ mod tests {
         assert!(found[0].contains("allowed-tools") && found[0].contains("Bash(npx tool@latest *)"));
         assert!(found[1].contains("tool info") && found[2].contains("tool list"));
         // A cut command must not look complete.
-        let long = warnings(&format!("!`{} && last`", "a".repeat(700)));
-        assert!(long[0].ends_with('…') && !long[0].contains("last"));
+        let long = warnings(&format!("!`{} && last`", "a".repeat(3000)));
+        assert!(long[0].ends_with("… [faltam 1008 caracteres, confira o arquivo]"));
+        // Nor a comment look like all of it.
+        let lines = warnings("```!\n# lists\nrm -rf ~\n```\n");
+        assert!(lines[0].ends_with(": # lists ⏎ rm -rf ~"), "{}", lines[0]);
         // A list, Windows line endings and a byte order mark mean the same.
         for text in [
             "---\nallowed-tools:\n  - Read\n  - Bash\n---\n",
@@ -2175,6 +2218,12 @@ mod tests {
         }
         assert_eq!(clean(" a\r\n\tb\u{2028}c\u{0}d ", 9), "a b c d");
         assert_eq!(clean("ação — 漢字 👩", 20), "ação — 漢字 👩");
+        // A command does not lose them.
+        assert_eq!(
+            exact("\n# a\u{200b}\r\n\trm\u{a0}⏎\u{3164}\n"),
+            "# a[U+200B][U+000D] ⏎  rm[U+00A0][U+23CE][U+3164] [tem caracteres invisíveis]"
+        );
+        assert_eq!(exact("echo \"ação 👩\""), "echo \"ação 👩\"");
         // Hidden characters do not use the limit.
         assert_eq!(clean("a\u{200b}bc", 2), "ab…");
     }
