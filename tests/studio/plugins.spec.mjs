@@ -315,8 +315,12 @@ const actor = (page) => {
       return call("set_package_items", { scope: of, key: SHADCN, digest, ids, on });
     },
     connect: async () => call("connect_toolkit", { seen: (await call("get_agent_setup", { scope })).connects }),
-    follow: async () => call("follow_toolkit_default", { seen: seenIn(await call("get_agent_setup", { scope: defaultScope })) }),
+    follow: async (profile) => call("follow_toolkit_default", {
+      profile: profile ?? (await call("get_agent_setup", { scope })).profile,
+      seen: seenIn(await call("get_agent_setup", { scope: defaultScope })),
+    }),
     install: ({ id, source, version, package: name }) => call("approve_marketplace_item", { id, source, version, package: name, scope }),
+    answer: ({ profile, defaultUpdate }, accept) => call("answer_default_update", { profile, digest: defaultUpdate.digest, accept }),
   };
 };
 const states = (setup) => Object.fromEntries(setup.packages.flatMap((pkg) => pkg.items.map((item) => [item.id, item.state])));
@@ -534,6 +538,172 @@ test("a damaged default is shown and starts again with everything off", async ({
   expect((await call("get_agent_setup", { scope: defaultScope })).notice).toContain("padrão do shadcn/ui");
 });
 
+test("a change of the default reaches the projects that follow it, and asks the customized ones", async ({ page }) => {
+  const call = caller(page);
+  const act = actor(page);
+  const setup = () => call("get_agent_setup", { scope });
+  expect(await act.connect()).toMatchObject({ customized: false, defaultUpdate: null, builtinUpdate: null });
+  await act.turn([MCP], false, defaultScope);
+  expect(await setup()).toMatchObject({ customized: false, defaultUpdate: null });
+  expect(states(await setup())).toEqual({ [SKILL]: "on", [MCP]: "off" });
+
+  expect(await act.turn([MCP], true)).toMatchObject({ customized: true, defaultUpdate: null });
+  await call("set_braid_mcp", { scope: defaultScope, enabled: false });
+  expect(await setup()).toMatchObject({ braid: true, defaultUpdate: null });
+  await addPlugin(page);
+  const first = await setup();
+  const losing = ["MCP shadcn, do plugin shadcn", "Skill deploy, do plugin team", "MCP docs, do plugin team"];
+  expect(first.defaultUpdate.losing).toEqual(losing);
+  const refused = await act.answer(first, false);
+  expect(refused).toMatchObject({ customized: true, defaultUpdate: null, packages: first.packages });
+
+  // Only another change asks again, and an answer is only about what was seen.
+  await addPlugin(page, { on: ["skill:deploy", "mcp:docs", "hook:Stop:1"] });
+  const second = await setup();
+  expect(second.defaultUpdate.losing).toEqual([...losing, "Hook Stop, do plugin team"]);
+  for (const accept of [true, false]) expect(await act.answer(first, accept)).toContain("O padrão mudou");
+  expect(await setup()).toEqual(second);
+  // What a damaged default lost is not a change.
+  await page.evaluate(() => { window.toolkitDefaults.shadcn.damaged = true; });
+  expect(await setup()).toMatchObject({ defaultUpdate: null, notice: null });
+  await page.evaluate(() => { window.toolkitDefaults.shadcn.damaged = false; });
+
+  const updated = await act.answer(second, true);
+  expect(updated).toMatchObject({ customized: false, braid: true, defaultUpdate: null });
+  expect(states(updated)).toEqual(states(await call("get_agent_setup", { scope: defaultScope })));
+  expect(states(updated)).toMatchObject({ [MCP]: "off", "hook:Stop:1": "on" });
+});
+
+test("a refused update does not come back with another default of the profile", async ({ page }) => {
+  const call = caller(page);
+  const act = actor(page);
+  const setup = () => call("get_agent_setup", { scope });
+  // The id of this profile is the key of its own default, so it needs another one.
+  const uses = (spec) => page.evaluate((next) => window.pullProfiles((ws) => {
+    Object.assign(ws.designSystems[0], { id: "minha-marca", spec: next });
+    ws.activeDesignSystemId = "minha-marca";
+  }), spec);
+  const DEFAULTS = [["shadcn-registry", "shadcn"], ["local-custom", "minha-marca"]];
+  await uses("shadcn-registry");
+  await act.connect();
+  await act.turn([MCP], false);
+  for (const [spec, key] of DEFAULTS) {
+    await uses(spec);
+    expect(await act.connect()).toMatchObject({ defaultKey: key, defaultUpdate: null });
+    await addPlugin(page, {}, key);
+    expect((await setup()).defaultUpdate.losing).toContain("MCP docs, do plugin team");
+    expect(await act.answer(await setup(), false)).toMatchObject({ defaultUpdate: null });
+  }
+  for (const [spec, key] of [...DEFAULTS, ...DEFAULTS]) {
+    await uses(spec);
+    expect(await setup()).toMatchObject({ defaultKey: key, defaultUpdate: null });
+    expect(await act.connect()).toMatchObject({ defaultUpdate: null });
+  }
+  for (const [spec, key] of DEFAULTS) {
+    await uses(spec);
+    await addPlugin(page, { on: ["hook:Stop:1"] }, key);
+    expect((await act.connect()).defaultUpdate.losing).toContain("Hook Stop, do plugin team");
+  }
+  await act.answer(await setup(), true);
+  for (const [spec] of DEFAULTS) {
+    await uses(spec);
+    expect(await setup()).toMatchObject({ customized: false, defaultUpdate: null });
+  }
+});
+
+test("an answer about the default is only for the profile on the screen", async ({ page }) => {
+  const call = caller(page);
+  const act = actor(page);
+  await page.evaluate(() => window.pullProfiles((ws) => ws.designSystems.push({ ...ws.designSystems[0], id: "outra", name: "Outra marca" })));
+  const activate = (id) => page.evaluate((next) => window.pullProfiles((ws) => { ws.activeDesignSystemId = next; }), id);
+  for (const id of ["outra", "shadcn"]) {
+    await activate(id);
+    await act.connect();
+    await act.turn([MCP], false);
+  }
+  await addPlugin(page);
+  const old = await call("get_agent_setup", { scope });
+  await activate("outra");
+  const now = await call("get_agent_setup", { scope });
+  expect([old.profile, now.profile]).toEqual(["shadcn", "outra"]);
+  expect(old.defaultUpdate).toEqual(now.defaultUpdate);
+  const refused = [await act.answer(old, true), await act.answer(old, false), await act.follow("shadcn")];
+  for (const message of refused) expect(message).toContain("O projeto ou o Design System mudou");
+  expect(await call("get_agent_setup", { scope })).toEqual(now);
+  expect(await act.answer(now, true)).toMatchObject({ customized: false });
+  await activate("shadcn");
+  expect(await call("get_agent_setup", { scope })).toEqual(old);
+});
+
+test("accepting the plugin of the app refuses another source, and starts a damaged default again", async ({ page }) => {
+  const call = caller(page);
+  const act = actor(page);
+  await act.connect();
+  await page.evaluate(() => {
+    Object.assign(window.appDefaults.shadcn.packages["plugin:shadcn"], { version: "4.25.0", digest: "ba9876543210" });
+    window.toolkitDefaults.shadcn.packages["plugin:shadcn"].source = "team/tools";
+  });
+  const before = await call("get_agent_setup", { scope: defaultScope });
+  expect(await call("accept_builtin_package", { scope, key: SHADCN })).toContain("aprovado por outra fonte");
+  expect(await call("get_agent_setup", { scope: defaultScope })).toEqual(before);
+
+  await page.evaluate(() => { window.toolkitDefaults.shadcn.damaged = true; });
+  const setup = await call("accept_builtin_package", { scope, key: SHADCN });
+  expect(setup).toMatchObject({ builtinUpdate: null, notice: null });
+  expect(states(setup)).toEqual({ [SKILL]: "off", [MCP]: "off" });
+  expect(setup.packages[0].version).toBe("4.25.0");
+});
+
+test("a new version of the plugin of the app waits until the person accepts it", async ({ page }) => {
+  const call = caller(page);
+  const act = actor(page);
+  const sent = async () => (await call("acp_connect", { mode: "code" })).sent;
+  await act.connect();
+  await act.turn([MCP], false, defaultScope);
+  await act.turn([MCP], true);
+  await page.evaluate(() => {
+    const pkg = window.appDefaults.shadcn.packages["plugin:shadcn"];
+    Object.assign(pkg, { version: "4.25.0", digest: "ba9876543210" });
+    pkg.items.push({ ...pkg.items[0], id: "skill:blocks", name: "blocks" });
+    pkg.on.push("skill:blocks");
+  });
+  const builtinUpdate = { key: SHADCN, version: "4.25.0" };
+  for (const seen of [scope, defaultScope]) expect(await call("get_agent_setup", { scope: seen })).toMatchObject({ builtinUpdate });
+  const before = ["braid/mcp:braid@app", "plugin:shadcn/mcp:shadcn@0123456789ab", "plugin:shadcn/skill:shadcn@0123456789ab"];
+  expect(await sent()).toEqual(before);
+
+  expect(await call("accept_builtin_package", { scope, key: "plugin:other" })).toContain("não está mais na lista");
+  // It answers about the project, which now has another default.
+  const setup = await call("accept_builtin_package", { scope, key: SHADCN });
+  expect(setup).toMatchObject({ customized: true, builtinUpdate: null });
+  expect(setup.defaultUpdate.losing).toEqual(["Plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+  expect(await sent()).toEqual(before);
+  const standard = await call("get_agent_setup", { scope: defaultScope });
+  expect(states(standard)).toEqual({ [SKILL]: "on", [MCP]: "off", "skill:blocks": "off" });
+  await act.answer(setup, true);
+  expect(await sent()).toEqual(["braid/mcp:braid@app", "plugin:shadcn/skill:shadcn@ba9876543210"]);
+});
+
+test("the list of defaults has the profiles that do not use shadcn", async ({ page }) => {
+  const call = caller(page);
+  const shadcn = { key: "shadcn", name: "shadcn/ui" };
+  await page.evaluate(() => window.pullProfiles((ws) => {
+    ws.designSystems = ["shadcn-registry", "local-custom"].map((spec) => ({ ...ws.designSystems[0], id: spec, name: spec, spec }));
+    ws.activeDesignSystemId = "local-custom";
+  }));
+  expect(await call("list_toolkit_defaults")).toEqual([shadcn, { key: "local-custom", name: "local-custom" }]);
+  await page.evaluate(() => {
+    window.leaveRepository();
+    window.pullProfiles((ws) => { ws.designSystems.pop(); ws.activeDesignSystemId = "shadcn-registry"; });
+    // Nobody saved this one yet, so it is the one of the app.
+    delete window.toolkitDefaults.shadcn;
+  });
+  expect(await call("list_toolkit_defaults")).toEqual([shadcn]);
+  expect(await call("get_agent_setup", { scope: defaultScope })).toMatchObject({ builtinUpdate: null });
+  expect(states(await actor(page).turn([MCP], false, defaultScope))).toEqual({ [SKILL]: "on", [MCP]: "off" });
+  expect(await call("accept_builtin_package", { scope, key: SHADCN })).toContain("Selecione um repositório");
+});
+
 test("a damaged setup of the project makes Devin ask again", async ({ page }) => {
   const call = caller(page);
   await configureDevin(page, [finding(".devin/config.json", { hooks: 1 })]);
@@ -571,9 +741,9 @@ async function openPlugins(page) {
 const follow = (page) => page.evaluate(() => { window.projectToolkit.connected = [["shadcn", "shadcn"]]; });
 
 /** A plugin of the default, besides the one of the app. */
-const addPlugin = (page, more = {}) => page.evaluate((given) => {
+const addPlugin = (page, more = {}, of = "shadcn") => page.evaluate(([given, of]) => {
   const key = "plugin:team";
-  window.toolkitDefaults.shadcn.packages[key] = {
+  window.toolkitDefaults[of].packages[key] = {
     key, kind: "plugin", name: "team", summary: "Fluxo da equipe.", source: "team/tools", version: "a".repeat(40),
     docs: "https://github.com/team/tools", builtin: false, known: true, unsupported: ["LSP"], digest: "abcabcabcabc",
     items: [
@@ -583,7 +753,7 @@ const addPlugin = (page, more = {}) => page.evaluate((given) => {
     ],
     on: ["skill:deploy", "mcp:docs"], ...given,
   };
-}, more);
+}, [more, of]);
 
 const repositoryItem = (id, more = {}) => {
   const [kind, name] = id.split(/:(.*)/);
@@ -1331,6 +1501,29 @@ test("following the default turns on only what the screen listed", async ({ page
   await button(dialog, "Voltar ao padrão").click();
   await expect(dialog).toHaveCount(0);
   await expect(toggle(catalog(page), "Hook Stop")).toBeChecked();
+});
+
+test("going back to the default does not reach a profile that the screen did not show", async ({ page }) => {
+  const act = actor(page);
+  await act.connect();
+  await act.turn([MCP], false);
+  await openPlugins(page);
+  await button(catalog(page), "Voltar ao padrão").click();
+  const dialog = dialogOf(page, "Voltar ao padrão do shadcn/ui?");
+  await expect(dialog.getByRole("listitem")).toHaveText(["MCP shadcn, do plugin shadcn: volta a ficar ligado"]);
+  // Another profile with the same default and changes of its own, before the screen knows about it.
+  await page.evaluate(() => {
+    window.pullProfiles((ws) => {
+      ws.designSystems.push({ ...ws.designSystems[0], id: "outra", name: "Outra marca" });
+      ws.activeDesignSystemId = "outra";
+    });
+  });
+  await act.connect();
+  const theirs = await act.turn([SKILL], false);
+  await button(dialog, "Voltar ao padrão").click();
+  await expect(dialog.getByRole("alert")).toHaveText("O projeto ou o Design System mudou. Confira os itens e tente novamente.");
+  await expect(dialog.getByRole("listitem")).toHaveText(["Skill shadcn, do plugin shadcn: volta a ficar ligado"]);
+  expect(await caller(page)("get_agent_setup", { scope })).toEqual(theirs);
 });
 
 test("changing one item leaves the ones that wait for a review as they are", async ({ page }) => {

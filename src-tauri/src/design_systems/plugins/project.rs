@@ -9,7 +9,9 @@
 
 use super::active::{resolve, Choice, ItemState, Known};
 use super::format::{clean, fold, read_package, shown};
-use super::store::{default_key, Approval, DefaultSet, PluginStore, ProjectState, Scope};
+use super::store::{
+    builtin_approvals, default_key, Approval, DefaultSet, PluginStore, ProjectState, Scope, SHADCN,
+};
 use super::{
     invalid, repository, Content, Item, ItemKind, Package, PackageFile, PackageKind, MAX_FILES,
 };
@@ -24,6 +26,8 @@ use std::path::{Path, PathBuf};
 
 const GONE: &str = "Este pacote não está mais na lista.";
 const REVIEW: &str = "Revise o pacote de novo antes de mudar os itens dele.";
+const MOVED: &str = "O projeto ou o Design System mudou. Confira os itens e tente novamente.";
+const DEFAULT_CHANGED: &str = "O padrão mudou. Confira os itens de novo.";
 
 /// The open project and its active profile, so that the disk is read without holding the workspace.
 #[derive(Clone)]
@@ -69,6 +73,15 @@ impl Current {
         )))
     }
 
+    /// The screen can still have the profile that was active before. Two of them can share a default, and so
+    /// what it shows does not tell them apart.
+    pub(super) fn check_profile(&self, seen: &str) -> AppResult<()> {
+        match self.profile == seen {
+            true => Ok(()),
+            false => Err(invalid(MOVED)),
+        }
+    }
+
     /// What the person agrees to when they connect.
     fn connection(&self) -> (String, String) {
         (self.profile.clone(), self.default_key.clone())
@@ -83,7 +96,7 @@ impl Current {
 
 /// The profiles that share a default do not share a name. The one of a profile can come from the repository.
 pub(super) fn system_name(ws: &WorkspaceState, key: &str) -> String {
-    if key == "shadcn" {
+    if key == SHADCN {
         return "shadcn/ui".into();
     }
     let profiles = &ws.design_systems.profiles;
@@ -301,7 +314,7 @@ fn check_seen(now: &[Found], next: &[Found], seen: &[Seen]) -> AppResult<()> {
     };
     match turned_on(now, next).iter().all(was_seen) {
         true => Ok(()),
-        false => Err(invalid("O padrão mudou. Confira os itens de novo.")),
+        false => Err(invalid(DEFAULT_CHANGED)),
     }
 }
 
@@ -367,9 +380,7 @@ impl Place<'_> {
         let now = Current::of(&ws);
         let current = self.current;
         if now.repo != current.repo || now.profile != current.profile || now.choice != *before {
-            return Err(invalid(
-                "O projeto ou o Design System mudou. Confira os itens e tente novamente.",
-            ));
+            return Err(invalid(MOVED));
         }
         let mut next = ws.design_systems.clone();
         next.active_mut().agent_toolkit = choice;
@@ -415,6 +426,12 @@ impl Place<'_> {
             *choice = Some(Choice { packages });
         }
         state.customized.insert(current.profile.clone());
+        if state.seen(current).is_none() {
+            // The choice came with the repository. This change does not need the default, so a damaged one stays.
+            if let Ok((set, false)) = self.store.read_default(&current.default_key) {
+                state.see(current, &set);
+            }
+        }
         Ok(choice.get_or_insert_default())
     }
 
@@ -445,8 +462,7 @@ impl Place<'_> {
         self.change(|state, choice, default| {
             let default = default()?;
             let now = found(self.store, self.current, state, &default)?;
-            state.start(self.current, &default);
-            state.forget(self.current);
+            state.follow(self.current, &default);
             *choice = None;
             let Some(seen) = seen else {
                 return Ok(());
@@ -454,6 +470,53 @@ impl Place<'_> {
             let next = Current { choice: None, ..self.current.clone() };
             check_seen(&now, &found(self.store, &next, state, &default)?, seen)
         })
+    }
+
+    /// The default changed after the person customized the project: they follow it, or keep what they have until
+    /// it changes again. `digest` is the one of the default that they saw. Without an update to answer, nothing
+    /// changes.
+    pub fn answer_update(&self, digest: &str, accept: bool) -> AppResult<()> {
+        let check = |set: &DefaultSet| match set.digest() == digest {
+            true => Ok(()),
+            false => Err(invalid(DEFAULT_CHANGED)),
+        };
+        if accept {
+            // As in `keep_default`, but a refusal leaves a damaged one as it is.
+            self.store.update_default(&self.current.default_key, |set| check(set))?;
+        }
+        self.change(|state, choice, default| {
+            let default = default()?;
+            check(&default)?;
+            if !state.has_update(self.current, &default) {
+                return Ok(());
+            }
+            if accept {
+                state.follow(self.current, &default);
+                *choice = None;
+            } else {
+                state.see(self.current, &default);
+            }
+            Ok(())
+        })
+    }
+
+    /// Approves, in the default of `scope`, the version of `key` that this app brings. Only what was on stays
+    /// on: the person did not see what the new version adds.
+    pub fn accept_builtin(&self, scope: &Scope, key: &str) -> AppResult<()> {
+        let default = match scope {
+            Scope::Default(default) => default,
+            Scope::Project(_) => &self.current.default_key,
+        };
+        let change = |set: &mut DefaultSet| {
+            let new = builtin_approvals(default)?.remove(key);
+            let mut new = new.ok_or_else(|| invalid(GONE))?;
+            let known = set.packages.get(key);
+            check_source(known, &new)?;
+            new.on.retain(|id| known.is_some_and(|it| it.on.contains(id)));
+            set.packages.insert(key.into(), new);
+            Ok(())
+        };
+        self.store.update_default(default, change).map(drop)
     }
 
     /// Saved because another version of the app can bring another one, which nobody approved.
@@ -759,6 +822,10 @@ impl ProjectState {
     /// What connecting does here. The screen also uses it, to list what would be turned on before the person
     /// agrees.
     pub(super) fn accept(&mut self, current: &Current, default: &DefaultSet) {
+        if is_customized(current, self) && self.seen(current).is_none() {
+            // It was customized with the default of another Design System. What was refused in this one stays.
+            self.see(current, default);
+        }
         self.start(current, default);
         let is_new = !is_customized(current, self);
         let Some(choice) = current.choice.as_ref().filter(|_| is_new) else {
@@ -774,10 +841,18 @@ impl ProjectState {
         self.customized.insert(current.profile.clone());
     }
 
-    /// Goes back to the default in the active profile.
-    fn forget(&mut self, current: &Current) {
+    /// The person customized this profile, and its default is no longer the one that they saw.
+    pub(super) fn has_update(&self, current: &Current, default: &DefaultSet) -> bool {
+        is_connected(current, self)
+            && is_customized(current, self)
+            && self.seen(current).is_some_and(|seen| *seen != default.digest())
+    }
+
+    /// Goes back to the default in the active profile, which is then customized in none of its defaults.
+    fn follow(&mut self, current: &Current, default: &DefaultSet) {
+        self.start(current, default);
         self.packages.remove(&current.profile);
-        self.seen_default.remove(&current.profile);
+        self.seen_defaults.remove(&current.profile);
         self.customized.remove(&current.profile);
     }
 
@@ -792,9 +867,13 @@ impl ProjectState {
         check_source(all.filter_map(|it| it.get(key)), approval)
     }
 
+    fn seen(&self, current: &Current) -> Option<&String> {
+        self.seen_defaults.get(&current.profile)?.get(&current.default_key)
+    }
+
     fn see(&mut self, current: &Current, default: &DefaultSet) {
-        self.seen_default
-            .insert(current.profile.clone(), default.digest());
+        let seen = self.seen_defaults.entry(current.profile.clone()).or_default();
+        seen.insert(current.default_key.clone(), default.digest());
     }
 }
 
@@ -871,7 +950,7 @@ mod tests {
         // Going back turns on what the default has now, and that is what the person has to see.
         let seen = screen.default_on().await;
         screen.in_default(TEAM, &version("four"), &["skill:lint"]);
-        let refused = screen.change(move |place, _| place.follow(Some(&seen))).await.unwrap_err();
+        let refused = screen.follow_as("shadcn-ui".into(), seen).await.unwrap_err();
         assert!(refused.contains("mudou"), "{refused}");
         assert!(screen.choice().is_some());
         assert_eq!(screen.follow().await.unwrap()["customized"], false);

@@ -443,7 +443,7 @@ export function installTauri() {
   // with the profiles that were `customized` here. Each one in `connected` is a profile id and its default key.
   // `damaged` is for a file that cannot be read, here and in a default.
   const emptyToolkit = (choices = {}) => ({
-    connected: [], dismissed: [], braid: null, repository: {}, packages: {}, customized: [], devin: null, choices,
+    connected: [], dismissed: [], braid: null, repository: {}, packages: {}, customized: [], seenDefaults: {}, devin: null, choices,
   });
   window.projectToolkit = emptyToolkit();
   const projectToolkit = () => window.projectToolkit.damaged ? emptyToolkit(window.projectToolkit.choices) : window.projectToolkit;
@@ -464,17 +464,19 @@ export function installTauri() {
     const name = (of) => of === "shadcn" ? "shadcn/ui" : workspace.designSystems.find((ds) => keyOf(ds) === of)?.name;
     return { profile: active.id, key, name };
   };
-  const appDefaults = structuredClone(window.toolkitDefaults);
-  // A damaged one starts again with what comes with the app, and with every item off.
-  const restarted = (key) => {
-    const set = structuredClone(appDefaults[key] ?? { braid: true, packages: {} });
-    for (const pkg of Object.values(set.packages)) pkg.on = [];
+  // What this version of the app brings. A test changes it to open the project in another version.
+  window.appDefaults = structuredClone(window.toolkitDefaults);
+  // Without a saved one, what comes with the app. A damaged one starts again with that, and with every item off.
+  const defaultSet = (key) => {
+    const saved = window.toolkitDefaults[key];
+    if (saved && !saved.damaged) return saved;
+    const set = structuredClone(window.appDefaults[key] ?? { braid: true, packages: {} });
+    if (saved) for (const pkg of Object.values(set.packages)) pkg.on = [];
     return set;
   };
-  const defaultSet = (key) => {
-    const set = window.toolkitDefaults[key] ??= { braid: true, packages: {} };
-    return set.damaged ? restarted(key) : set;
-  };
+  // The same as `DefaultSet::digest`, which leaves `braid` out.
+  const defaultDigest = (key) => JSON.stringify(Object.values(defaultSet(key).packages)
+    .map((pkg) => [pkg.key, pkg.source, pkg.version, pkg.digest, [...pkg.on].sort()]).sort());
   const isConnected = (project) => {
     const { profile, key } = systems();
     return !!repoPath && project.connected.some(([id, of]) => id === profile && of === key);
@@ -549,6 +551,9 @@ export function installTauri() {
     })).filter((it) => !offers.some((offer) => offer.id === it.id && !!offer.server === it.server)
       && (enabled(it) || ["on", "needsKey"].includes(state(`${it.server ? "mcp" : "skill"}:${it.id}`))));
     const items = [...offers, ...kept];
+    const canUpdate = !isDefault && !window.toolkitDefaults[of]?.damaged && hasUpdate(project);
+    const builtin = isDefault || repoPath ? Object.values(window.appDefaults[of]?.packages ?? {})
+      .find((pkg) => defaultSet(of).packages[pkg.key]?.digest !== pkg.digest) : null;
     const { on: turnedOn, next } = isDefault || !repoPath ? { on: [], next: [] } : connecting(packages);
     // What nobody approved here is shown as the default has it, because connecting approves that.
     const shown = packages.map((pkg) => {
@@ -558,7 +563,7 @@ export function installTauri() {
       })) };
     });
     return structuredClone({
-      designSystem: name(of), defaultKey: of,
+      profile, designSystem: name(of), defaultKey: of,
       connected: isDefault || isConnected(project),
       customized: !isDefault && !!repoPath && !!choiceOf(project, profile),
       dismissed: !isDefault && project.dismissed.includes(key),
@@ -584,7 +589,37 @@ export function installTauri() {
           pinned: packages.some((pkg) => pkg.key === id && pkg.known), active: ["on", "needsKey"].includes(state(id)),
         };
       }) },
+      defaultUpdate: canUpdate
+        ? { digest: defaultDigest(of), losing: losing(packages, setupPackages({ kind: "default", key: of })) } : null,
+      builtinUpdate: builtin ? { key: builtin.key, version: builtin.version } : null,
     });
+  }
+  // Of each default that the profile had, the digest when the person last customized or refused it.
+  const seenDefault = (project) => project.seenDefaults[systems().profile]?.[systems().key];
+  const seeDefault = (project) => {
+    const { profile, key } = systems();
+    (project.seenDefaults[profile] ??= {})[key] = defaultDigest(key);
+  };
+  // The same as `ProjectState::has_update`.
+  const hasUpdate = (project) => {
+    const { profile, key } = systems();
+    const seen = seenDefault(project);
+    return isConnected(project) && project.customized.includes(profile) && !!seen && seen !== defaultDigest(key);
+  };
+  // What is in another way in `next`, by the names of the screen.
+  function losing(now, next) {
+    const labels = { plugin: "Plugin", skill: "Skill", mcp: "MCP", command: "Comando", agent: "Subagente", hook: "Hook" };
+    const name = ({ kind, name }) => `${labels[kind]} ${name}`;
+    return [
+      ...now.filter((pkg) => !next.some((it) => it.key === pkg.key)).map(name),
+      ...next.flatMap((pkg) => {
+        const own = now.find((it) => it.key === pkg.key);
+        const isOther = own?.known && (own.version !== pkg.version || own.digest !== pkg.digest);
+        if (isOther && pkg.kind !== "plugin") return [name(pkg)];
+        const items = pkg.items.filter((item) => isOn(item) !== isOn(own?.items.find((it) => it.id === item.id)));
+        return [...isOther ? [name(pkg)] : [], ...items.map((item) => pkg.kind === "plugin" ? `${name(item)}, do plugin ${pkg.name}` : name(pkg))];
+      }),
+    ];
   }
   // A damaged file only has what comes with the app.
   const readMarket = () => window.marketplace.damaged
@@ -600,15 +635,23 @@ export function installTauri() {
   function acceptDefault(project) {
     const { profile, key } = systems();
     if (!isConnected(project)) project.connected.push([profile, key]);
+    if (project.customized.includes(profile) && !seenDefault(project)) seeDefault(project);
     project.braid ??= defaultSet(key).braid;
     if (!project.choices[profile] || project.customized.includes(profile)) return;
     project.customized.push(profile);
+    seeDefault(project);
     // Only what this computer already approved for every project.
     const own = project.packages[profile] ??= {};
     for (const [id, pkg] of Object.entries(defaultSet(key).packages)) {
       const off = project.choices[profile][id];
       if (off) own[id] ??= { ...structuredClone(pkg), on: pkg.on.filter((item) => !off.includes(item)) };
     }
+  }
+  function followDefault(project) {
+    const { profile } = systems();
+    for (const of of [project.choices, project.packages, project.seenDefaults]) delete of[profile];
+    project.customized = project.customized.filter((id) => id !== profile);
+    acceptDefault(project);
   }
   const isOn = (item) => ["on", "needsKey"].includes(item?.state);
   // What is on in `next` and not in `now`. The same item of other files counts.
@@ -666,6 +709,7 @@ export function installTauri() {
       project.packages[profile] = own;
     }
     if (!project.customized.includes(profile)) project.customized.push(profile);
+    if (!window.toolkitDefaults[key]?.damaged && !seenDefault(project)) seeDefault(project);
     return { packages: project.packages[profile] ??= {}, choice: project.choices[profile] };
   }
   // Only `ids` change: another item that waits for a review still does.
@@ -694,12 +738,15 @@ export function installTauri() {
     packages[id].on = on;
     if (choice) choice[id] = pkg.items.map((item) => item.id).filter((item) => !on.includes(item) && !waiting.includes(item));
   }
+  const checkSource = (known, source) => {
+    if (known.some((pkg) => pkg && pkg.source !== source)) refuse("Já existe um recurso com este nome aprovado por outra fonte.");
+  };
   function approveInSetup(scope, item) {
     const id = `${item.server ? "mcp" : "skill"}:${item.id}`;
     const target = scope.kind === "default" ? null : customize();
     const packages = target?.packages ?? defaultSet(scope.key).packages;
-    const known = [packages, ...target ? [defaultSet(systems().key).packages] : []].map((all) => all[id]).filter(Boolean);
-    if (known.some((pkg) => pkg.source !== item.source)) refuse("Já existe um recurso com este nome aprovado por outra fonte.");
+    const known = [packages, ...target ? [defaultSet(systems().key).packages] : []].map((all) => all[id]);
+    checkSource(known, item.source);
     packages[id] = {
       key: id, kind: item.server ? "mcp" : "skill", name: item.id, summary: item.summary, source: item.source,
       version: item.version, docs: `https://github.com/${item.source}`, builtin: false, known: true, unsupported: [],
@@ -2184,6 +2231,11 @@ export function installTauri() {
           return window.unavailableSources ?? [];
         }
         case "get_agent_setup": return agentSetup(args.scope);
+        case "list_toolkit_defaults": {
+          const { name } = systems();
+          const keys = workspace.designSystems.filter((ds) => ds.spec !== "shadcn-registry").map((ds) => ds.id);
+          return [...new Set(["shadcn", ...keys])].map((key) => ({ key, name: name(key) }));
+        }
         case "get_agent_delivery":
           if (window.deliveryFailure) throw window.deliveryFailure;
           return structuredClone(agentDelivery());
@@ -2193,15 +2245,23 @@ export function installTauri() {
         case "set_repository_item":
         case "dismiss_toolkit":
         case "connect_toolkit":
-        case "follow_toolkit_default": {
+        case "follow_toolkit_default":
+        case "answer_default_update":
+        case "accept_builtin_package": {
           window.toolkitRequests.push({ command, ...args });
           if (window.toolkitFailure) throw window.toolkitFailure;
           const scope = args.scope ?? { kind: "project" };
-          const needs = scope.kind === "default" || ["connect_toolkit", "follow_toolkit_default"].includes(command)
+          const needs = scope.kind === "default"
+            || ["connect_toolkit", "follow_toolkit_default", "answer_default_update", "accept_builtin_package"].includes(command)
             || (["set_package_items", "remove_package"].includes(command) && lostDefault());
-          return changeToolkit(scope, (project) => {
+          // It leaves the file of the project as it is, also a damaged one.
+          const changed = command === "accept_builtin_package" ? { kind: "default", key: scope.key ?? systems().key } : scope;
+          return changeToolkit(changed, (project) => {
             if (scope.kind === "project" && !repoPath) refuse("Selecione um repositório.");
             const { profile, key } = systems();
+            if (["follow_toolkit_default", "answer_default_update"].includes(command) && args.profile !== profile) {
+              refuse("O projeto ou o Design System mudou. Confira os itens e tente novamente.");
+            }
             if (command === "set_package_items") setItems(scope, args.key, args.digest, args.ids, args.on);
             else if (command === "dismiss_toolkit") project.dismissed = [...new Set([...project.dismissed, key])];
             else if (command === "set_braid_mcp") (scope.kind === "default" ? defaultSet(scope.key) : project).braid = args.enabled;
@@ -2224,14 +2284,21 @@ export function installTauri() {
               }
               forget(item ?? { id: args.id });
               if (args.included) project.repository[item.id] = item.hash;
+            } else if (command === "answer_default_update") {
+              if (args.digest !== defaultDigest(key)) refuse("O padrão mudou. Confira os itens de novo.");
+              if (!hasUpdate(project)) return agentSetup(scope);
+              if (args.accept) followDefault(project);
+              else seeDefault(project);
+            } else if (command === "accept_builtin_package") {
+              const { packages } = defaultSet(changed.key);
+              const brought = window.appDefaults[changed.key]?.packages[args.key];
+              if (!brought) refuse("Este pacote não está mais na lista.");
+              checkSource([packages[args.key]], brought.source);
+              // Only what was on stays on.
+              packages[args.key] = { ...structuredClone(brought), on: brought.on.filter((id) => packages[args.key]?.on.includes(id)) };
             } else {
               const now = setupPackages(scope);
-              if (command === "follow_toolkit_default") {
-                delete project.choices[profile];
-                delete project.packages[profile];
-                project.customized = project.customized.filter((id) => id !== profile);
-              }
-              acceptDefault(project);
+              (command === "follow_toolkit_default" ? followDefault : acceptDefault)(project);
               checkSeen(now, args.seen);
             }
             return agentSetup(scope);

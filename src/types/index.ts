@@ -1319,6 +1319,9 @@ export interface RepositoryItem {
 }
 
 export interface AgentSetup {
+  /** Id of the active profile. Going back to the default and answering `defaultUpdate` send it back, because two
+   *  profiles can share a default. */
+  profile: string;
   /** Name of the Design System that has the default. */
   designSystem: string;
   defaultKey: string;
@@ -1335,6 +1338,18 @@ export interface AgentSetup {
   packages: SetupPackage[];
   repository: RepositoryItem[];
   market: Market;
+  /** Only in a customized project whose default changed since then, or since the person last refused it. `losing` has
+   *  the names of the packages and items that would change, and `digest` goes back with the answer. */
+  defaultUpdate: { digest: string; losing: string[] } | null;
+  /** A package that this version of the app brings in another version, which is not used before the person accepts it.
+   *  It is about the default, also in a project. `key` is the one of the package. */
+  builtinUpdate: { key: string; version: string } | null;
+}
+
+/** A default that can be edited, also without a project. The name can come from the repository. */
+export interface ToolkitDefault {
+  key: string;
+  name: string;
 }
 
 export interface DeliveryEntry {

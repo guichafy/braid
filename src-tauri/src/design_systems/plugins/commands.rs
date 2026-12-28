@@ -8,8 +8,10 @@ use super::project::{
 };
 use super::repository::{self, count, hook_lines, limited, program, HookPlace, RepositoryItem};
 use super::session::{missing, plan, Answered, Delivery};
-use super::store::{default_key, PluginStore, ProjectState, Scope, SetupScope};
-use super::{invalid, Content, Item, McpSpec, NamedServer, PackageKind};
+use super::store::{
+    builtin_approvals, default_key, DefaultSet, PluginStore, ProjectState, Scope, SetupScope, SHADCN,
+};
+use super::{invalid, Content, Item, ItemKind, McpSpec, NamedServer, PackageKind};
 use crate::acp::isolation::MissingInput;
 use crate::acp::protocol::AcpHarnessConfig;
 use crate::acp::turn::Mode;
@@ -80,6 +82,9 @@ pub(crate) struct SetupRepositoryItem {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentSetup {
+    /// Id of the active profile. An answer that erases a customization sends it back, so that it is about the
+    /// profile that the person saw.
+    profile: String,
     design_system: String,
     default_key: String,
     connected: bool,
@@ -95,6 +100,33 @@ pub(crate) struct AgentSetup {
     /// Empty for a default.
     repository: Vec<SetupRepositoryItem>,
     market: Market,
+    default_update: Option<DefaultUpdate>,
+    builtin_update: Option<BuiltinUpdate>,
+}
+
+/// The default changed since the person customized the project, or since they last refused it.
+#[derive(Debug, Serialize)]
+struct DefaultUpdate {
+    /// Of the default. The answer sends it back, so that it is about what the person saw.
+    digest: String,
+    /// Names of the packages and items that change if the project follows the default again.
+    losing: Vec<String>,
+}
+
+/// A package that this version of the app brings in another version. Until the person accepts it, the default
+/// keeps the approved one.
+#[derive(Debug, Serialize)]
+struct BuiltinUpdate {
+    key: String,
+    version: String,
+}
+
+/// A default that can be edited, with or without a project.
+#[derive(Debug, Serialize)]
+pub(crate) struct ToolkitDefault {
+    key: String,
+    /// Can come from the repository.
+    name: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -160,16 +192,17 @@ impl Asked {
             _ => None,
         };
         let is_damaged = matches!(state, Some((_, None)));
+        let (default, is_default_damaged) = store.read_default(default_key)?;
+        // Only when what is shown depends on it.
         let mut lost = false;
-        let mut default = || {
-            let set;
-            (set, lost) = store.read_default(default_key)?;
-            Ok(set)
+        let mut used = || {
+            lost = is_default_damaged;
+            Ok(default.clone())
         };
         let state = state.map(|(repo, state)| (repo, state.unwrap_or_default()));
         let (found, approved) = match &state {
             Some((_, state)) => {
-                let mut approved = approvals(current, state, default)?;
+                let mut approved = approvals(current, state, used)?;
                 let connected = is_connected(current, state);
                 if lost {
                     // The session gets nothing until the default starts again.
@@ -179,16 +212,13 @@ impl Asked {
                 (found, approved)
             }
             None => {
-                let approved = default()?.packages;
+                let approved = used()?.packages;
                 // Nothing is sent without a project, and a default has no connection.
                 let connected = scope.is_some();
                 (read(store, connected, None, &approved), approved)
             }
         };
-        let braid = match state.as_ref().and_then(|(_, state)| state.braid) {
-            Some(braid) => braid,
-            None => store.read_default(default_key)?.0.braid,
-        };
+        let braid = state.as_ref().and_then(|(_, state)| state.braid).unwrap_or(default.braid);
         let notices = [is_damaged.then(|| DAMAGED.to_owned()), lost.then(|| damaged_default(system))];
         let notice = notices.into_iter().flatten().reduce(|one, other| format!("{one} {other}"));
         let is_active = |id: &str| {
@@ -199,8 +229,20 @@ impl Asked {
         let mut market = catalog.view_all(&is_active, &approved, store);
         market.damaged = is_market_damaged;
         let next = match &state {
-            Some((_, state)) => connecting(store, current, state, lost)?,
+            Some((_, state)) => connecting(store, current, state, &default, lost)?,
             None => Vec::new(),
+        };
+        // What a damaged one lost is not a change that somebody made.
+        let customized = state.as_ref().filter(|_| !is_default_damaged);
+        let customized = customized.filter(|(_, state)| state.has_update(current, &default));
+        let default_update = customized.map(|_| DefaultUpdate {
+            digest: default.digest(),
+            losing: losing(&found, &read(store, true, None, &default.packages)),
+        });
+        // Without a project there is no place to accept it, except in the default itself.
+        let builtin_update = match scope {
+            Some(_) => builtin_update(default_key, &default)?,
+            None => None,
         };
         let connects: Vec<_> = turned_on(&found, &next).into_iter().map(connected).collect();
         let has_connection = match &state {
@@ -214,6 +256,7 @@ impl Asked {
             items.collect()
         });
         Ok(AgentSetup {
+            profile: current.profile.clone(),
             design_system: system.clone(),
             default_key: default_key.clone(),
             connected: has_connection,
@@ -225,6 +268,8 @@ impl Asked {
             packages: found.into_iter().map(|it| package(it, config)).collect(),
             repository: repository.unwrap_or_default(),
             market,
+            default_update,
+            builtin_update,
         })
     }
 }
@@ -234,15 +279,69 @@ fn connecting(
     store: &PluginStore,
     current: &Current,
     state: &ProjectState,
+    default: &DefaultSet,
     is_default_lost: bool,
 ) -> AppResult<Vec<Found>> {
-    let default = store.read_default(&current.default_key)?.0;
     let mut next = state.clone();
-    next.accept(current, &default);
+    next.accept(current, default);
     if next == *state && !is_default_lost {
         return Ok(Vec::new());
     }
-    project::found(store, current, &next, &default)
+    project::found(store, current, &next, default)
+}
+
+/// The first one, because each of them has an answer of its own.
+fn builtin_update(default_key: &str, default: &DefaultSet) -> AppResult<Option<BuiltinUpdate>> {
+    let mut new = builtin_approvals(default_key)?.into_iter().filter(|(key, new)| {
+        default.packages.get(key).is_none_or(|known| known.digest != new.digest)
+    });
+    Ok(new.next().map(|(key, new)| BuiltinUpdate { key, version: new.version }))
+}
+
+/// What is in another way in `next`, with the names that `itemName` and `returnChanges` of
+/// `src/lib/agentSetup.ts` give to it.
+fn losing(now: &[Found], next: &[Found]) -> Vec<String> {
+    let name = |it: &Found| {
+        let kind = match it.package.kind {
+            PackageKind::Plugin => "Plugin",
+            PackageKind::Skill => "Skill",
+            PackageKind::Mcp | PackageKind::Repository => "MCP",
+        };
+        format!("{kind} {}", it.package.name)
+    };
+    let gone = now.iter().filter(|it| !next.iter().any(|other| other.key == it.key));
+    let mut names: Vec<_> = gone.map(name).collect();
+    for it in next {
+        let own = now.iter().find(|own| own.key == it.key);
+        let content = |of: &Found| of.approval.as_ref().map(|it| (it.version.clone(), it.digest.clone()));
+        // Nobody approved here what has no files.
+        let is_other = own.is_some_and(|own| own.files.is_some() && content(own) != content(it));
+        if is_other {
+            names.push(name(it));
+        }
+        let is_plugin = it.package.kind == PackageKind::Plugin;
+        if is_other && !is_plugin {
+            continue;
+        }
+        let is_on = |of: &Found, item: &Item| of.state(&item.id) == ItemState::On;
+        let items = it.package.items.iter();
+        let items = items.filter(|item| is_on(it, item) != own.is_some_and(|own| is_on(own, item)));
+        names.extend(items.map(|item| match is_plugin {
+            true => format!("{} {}, do plugin {}", label(item.kind), item.name, it.package.name),
+            false => name(it),
+        }));
+    }
+    names
+}
+
+fn label(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Skill => "Skill",
+        ItemKind::Mcp => "MCP",
+        ItemKind::Command => "Comando",
+        ItemKind::Agent => "Subagente",
+        ItemKind::Hook => "Hook",
+    }
 }
 
 fn connected((of, item): (&Found, &Item)) -> SetupConnected {
@@ -422,12 +521,24 @@ pub(crate) fn resolve_scope(ws: &WorkspaceState, scope: SetupScope) -> AppResult
             None => Err(invalid("Selecione um repositório.")),
         },
         SetupScope::Default { key } => {
-            if !ws.design_systems.profiles.iter().any(|ds| default_key(ds) == key) {
+            if !defaults(ws).iter().any(|it| it.key == key) {
                 return Err(invalid("Escolha um Design System disponível."));
             }
             Ok(Scope::Default(key))
         }
     }
+}
+
+/// The one of shadcn/ui, and then one for each profile that does not use it.
+fn defaults(ws: &WorkspaceState) -> Vec<ToolkitDefault> {
+    let mut keys = vec![SHADCN.to_owned()];
+    for key in ws.design_systems.profiles.iter().map(default_key) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    let named = keys.into_iter().map(|key| ToolkitDefault { name: project::system_name(ws, &key), key });
+    named.collect()
 }
 
 pub(crate) async fn describe(state: &ManagedAppState, scope: SetupScope) -> AppResult<AgentSetup> {
@@ -463,6 +574,29 @@ async fn change(
 /// The project follows its default from now on. `seen` is what the screen said that this turns on.
 async fn connect(state: &ManagedAppState, seen: Vec<Seen>) -> AppResult<AgentSetup> {
     change(state, SetupScope::Project, move |place, _| place.connect(&seen)).await
+}
+
+/// Goes back to the default in `profile`. `seen` is what the screen said that the default has on.
+async fn follow(state: &ManagedAppState, profile: String, seen: Vec<Seen>) -> AppResult<AgentSetup> {
+    let work = move |place: Place, _: &Scope| {
+        place.current.check_profile(&profile)?;
+        place.follow(Some(&seen))
+    };
+    change(state, SetupScope::Project, work).await
+}
+
+/// `digest` is the one of the default that the person saw with `profile`.
+async fn answer_update(
+    state: &ManagedAppState,
+    profile: String,
+    digest: String,
+    accept: bool,
+) -> AppResult<AgentSetup> {
+    let work = move |place: Place, _: &Scope| {
+        place.current.check_profile(&profile)?;
+        place.answer_update(&digest, accept)
+    };
+    change(state, SetupScope::Project, work).await
 }
 
 async fn delivery(state: &ManagedAppState) -> AppResult<Delivery> {
@@ -551,10 +685,36 @@ pub(crate) async fn dismiss_toolkit(state: State<'_, ManagedAppState>) -> AppRes
 
 #[tauri::command]
 pub(crate) async fn follow_toolkit_default(
+    profile: String,
     seen: Vec<Seen>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AgentSetup> {
-    change(&state, SetupScope::Project, move |place, _| place.follow(Some(&seen))).await
+    follow(&state, profile, seen).await
+}
+
+#[tauri::command]
+pub(crate) async fn answer_default_update(
+    profile: String,
+    digest: String,
+    accept: bool,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<AgentSetup> {
+    answer_update(&state, profile, digest, accept).await
+}
+
+/// `key` is the one of the package. It is accepted once, in the default of `scope`.
+#[tauri::command]
+pub(crate) async fn accept_builtin_package(
+    scope: SetupScope,
+    key: String,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<AgentSetup> {
+    change(&state, scope, move |place, scope| place.accept_builtin(scope, &key)).await
+}
+
+#[tauri::command]
+pub(crate) fn list_toolkit_defaults(state: State<'_, ManagedAppState>) -> Vec<ToolkitDefault> {
+    defaults(&state.workspace.lock())
 }
 
 #[tauri::command]
@@ -564,7 +724,7 @@ pub(crate) async fn get_agent_delivery(state: State<'_, ManagedAppState>) -> App
 
 #[cfg(test)]
 pub(in crate::design_systems) mod tests {
-    use super::super::store::Approval;
+    use super::super::store::{builtin, Approval};
     use super::super::{Choice, PackageFile};
     use super::*;
     use crate::acp::client::SENT_BRAID;
@@ -775,8 +935,13 @@ pub(in crate::design_systems) mod tests {
         }
 
         pub async fn follow(&self) -> Result<Value, String> {
-            let seen = self.default_on().await;
-            self.change(move |place, _| place.follow(Some(&seen))).await
+            let profile = text(&self.get().await["profile"]);
+            self.follow_as(profile, self.default_on().await).await
+        }
+
+        pub async fn follow_as(&self, profile: String, seen: Vec<Seen>) -> Result<Value, String> {
+            let done = follow(&self.state, profile, seen).await;
+            done.map(|setup| json!(setup)).map_err(|error| error.to_string())
         }
 
         /// What **Voltar ao padrão** compares the project with.
@@ -1823,7 +1988,7 @@ pub(in crate::design_systems) mod tests {
         // Off is not approved: the list of the repository alone would not keep it off.
         let own = &saved.packages["shadcn-ui"][PLUGIN];
         assert!(own.on == ids(&["skill:shadcn"]) && own.digest == default.packages[PLUGIN].digest);
-        assert_eq!(saved.seen_default["shadcn-ui"], default.digest());
+        assert_eq!(saved.seen_defaults["shadcn-ui"], [("shadcn".to_owned(), default.digest())].into());
 
         let theirs = json!(describe(&other, SetupScope::Project).await.unwrap());
         assert_eq!((&theirs["customized"], state_of(&theirs, "plugin:shadcn/mcp:shadcn")), (&json!(false), "on".into()));
@@ -1849,7 +2014,7 @@ pub(in crate::design_systems) mod tests {
         assert_eq!(state_of(&setup, "plugin:shadcn/skill:shadcn"), "on");
         let saved = screen.saved();
         assert_eq!(saved.packages.keys().collect::<Vec<_>>(), ["shadcn-base-ui"]);
-        assert_eq!(saved.seen_default.keys().collect::<Vec<_>>(), ["shadcn-base-ui"]);
+        assert_eq!(saved.seen_defaults.keys().collect::<Vec<_>>(), ["shadcn-base-ui"]);
         screen.activate("shadcn-base-ui");
         assert_eq!(state_of(&screen.get().await, "plugin:shadcn/skill:shadcn"), "off");
         let written = DesignSystemStore::load_from_path(&screen.repo).unwrap().unwrap();
@@ -1936,5 +2101,514 @@ pub(in crate::design_systems) mod tests {
         // An agent at work.
         let _turn = screen.state.reserve_turn().unwrap();
         assert!(screen.set(PLUGIN, &[]).await.is_err());
+    }
+
+    fn default_scope() -> SetupScope {
+        SetupScope::Default { key: "shadcn".into() }
+    }
+
+    async fn in_default(screen: &Screen) -> Value {
+        json!(describe(&screen.state, default_scope()).await.unwrap())
+    }
+
+    /// Empty when there is no update. What the screen lists before the person answers.
+    fn losing(setup: &Value) -> Vec<String> {
+        let list = setup["defaultUpdate"]["losing"].as_array().cloned().unwrap_or_default();
+        list.iter().map(text).collect()
+    }
+
+    async fn answer(screen: &Screen, seen: &Value, accept: bool) -> Result<Value, String> {
+        let (profile, digest) = (text(&seen["profile"]), text(&seen["defaultUpdate"]["digest"]));
+        let done = answer_update(&screen.state, profile, digest, accept).await;
+        done.map(|setup| json!(setup)).map_err(|error| error.to_string())
+    }
+
+    const OLD: &str = "4.0.0";
+
+    /// What an app of before left approved in the default: its plugin, in another version.
+    fn keep_older_builtin(screen: &Screen, on: &[&str], has: impl Fn(&Path) -> bool) -> Approval {
+        let (now, files) = builtin("shadcn").unwrap().remove(0);
+        let files: Vec<_> = files.into_iter().filter(|it| has(&it.path)).map(|it| match it.path.to_str() {
+            Some(".mcp.json" | ".claude-plugin/plugin.json") => {
+                let text = String::from_utf8(it.bytes).unwrap().replace(&now.version, OLD);
+                PackageFile { bytes: text.into(), ..it }
+            }
+            _ => it,
+        }).collect();
+        let digest = screen.store.save_files(&files).unwrap();
+        assert_ne!(digest, now.digest);
+        let old = Approval { version: OLD.into(), digest, on: ids(on), ..now };
+        screen.store.update_default("shadcn", |set| {
+            set.packages.insert(PLUGIN.into(), old.clone());
+            Ok(())
+        }).unwrap();
+        old
+    }
+
+    /// The entries of the plugin of the app in the next session, with its digits.
+    fn of_plugin(approval: &Approval, on: &[&str]) -> Vec<String> {
+        on.iter().map(|id| format!("{PLUGIN}/{id}@{}", &approval.digest[..12])).collect()
+    }
+
+    async fn accept_builtin(state: &ManagedAppState, scope: SetupScope, key: &'static str) -> Result<Value, String> {
+        let done = change(state, scope, move |place, scope| place.accept_builtin(scope, key)).await;
+        done.map(|setup| json!(setup)).map_err(|error| error.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_project_that_follows_the_default_gets_the_change() {
+        let screen = Screen::new();
+        screen.connect().await;
+        let (session, _) = screen.start(Mode::Code).await;
+        let (saved, before) = (json!(screen.saved()), tree(&screen.repo));
+        assert!(session.sent == screen.sent().await && session.sent.len() == 3);
+
+        screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+        screen.set_default(PLUGIN, &["skill:shadcn"]).await;
+        assert!(json!(screen.saved()) == saved && tree(&screen.repo) == before, "the project is not written again");
+        let setup = screen.get().await;
+        assert_eq!((&setup["customized"], setup.get("defaultUpdate")), (&json!(false), Some(&Value::Null)));
+        assert_eq!(states(&setup), [
+            ("plugin:shadcn/mcp:shadcn", "off"),
+            ("plugin:shadcn/skill:shadcn", "on"),
+            ("plugin:team/skill:lint", "on"),
+        ].map(|(id, state)| (id.to_owned(), state.to_owned())).into());
+        // The open session still has what it received, and the bar of the tab compares the two.
+        assert_ne!(session.sent, screen.sent().await);
+        let (session, _) = screen.start(Mode::Code).await;
+        assert_eq!(without_digits(&session.sent), ["braid/mcp:braid", "plugin:shadcn/skill:shadcn", "plugin:team/skill:lint"]);
+        screen.state.code.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn a_customized_project_is_told_what_it_would_lose() {
+        let screen = Screen::new();
+        let loose = |name: &str, text: &str| vec![file("SKILL.md", format!("---\nname: {name}\ndescription: x\n---\n{text}"))];
+        screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+        screen.in_default("skill:shared", &loose("shared", "one"), &["skill:shared"]);
+        screen.connect().await;
+        screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        for (key, files, on) in [
+            ("plugin:own", plugin("own", &["test"], json!({})), "skill:test"),
+            ("skill:loose", loose("loose", ""), "skill:loose"),
+        ] {
+            let approval = screen.approval(&files, &[on]);
+            screen.change(move |place, scope| place.approve(scope, key, approval)).await.unwrap();
+        }
+        let setup = screen.get().await;
+        assert_eq!((&setup["customized"], setup.get("defaultUpdate")), (&json!(true), Some(&Value::Null)), "nothing changed yet");
+
+        // The new version has one item of each kind, and the default has them all on.
+        screen.in_default(TEAM, &every_kind(), &all(&items(&every_kind())));
+        screen.in_default("skill:shared", &loose("shared", "two"), &[]);
+        let setup = screen.get().await;
+        assert_eq!(losing(&setup), [
+            // These two are only in the project.
+            "Plugin own",
+            "Skill loose",
+            // What the person turned off comes back.
+            "MCP shadcn, do plugin shadcn",
+            // Another version, with what it adds. `lint` stays on.
+            "Plugin team",
+            "Subagente critic, do plugin team",
+            "Comando ship, do plugin team",
+            "Hook Stop, do plugin team",
+            "MCP docs, do plugin team",
+            "MCP keyed, do plugin team",
+            // Another version and off, which is still one line.
+            "Skill shared",
+        ]);
+        assert_eq!(state_of(&setup, "plugin:team/skill:lint"), "on");
+        assert!(package(&setup, TEAM)["items"].as_array().unwrap().len() == 1, "nothing changes before the answer");
+
+        // The same as going back to the default.
+        let setup = answer(&screen, &setup, true).await.unwrap();
+        assert_eq!((&setup["customized"], &setup["defaultUpdate"]), (&json!(false), &Value::Null));
+        assert!(screen.choice().is_none() && screen.saved().packages.is_empty());
+        assert_eq!(states(&setup), states(&in_default(&screen).await));
+        assert!(package(&setup, "plugin:own").is_null());
+    }
+
+    #[tokio::test]
+    async fn a_refused_update_only_returns_with_another_change() {
+        let screen = Screen::new();
+        screen.connect().await;
+        screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+        let first = screen.get().await;
+        assert_eq!(losing(&first), ["MCP shadcn, do plugin shadcn", "Skill lint, do plugin team"]);
+        let (own, before) = (json!(screen.saved().packages), tree(&screen.repo));
+        let setup = answer(&screen, &first, false).await.unwrap();
+        assert_eq!((&setup["customized"], &setup["defaultUpdate"]), (&json!(true), &Value::Null));
+        assert!(setup["packages"] == first["packages"] && json!(screen.saved().packages) == own && tree(&screen.repo) == before);
+        let again = state(&screen.agent, &screen.store, &screen.repo);
+        assert!(json!(describe(&again, SetupScope::Project).await.unwrap())["defaultUpdate"].is_null(), "also when the app opens again");
+
+        // The person answers about what they saw, and not about what came after it.
+        screen.in_default(TEAM, &plugin("team", &["lint", "test"], json!({})), &["skill:lint", "skill:test"]);
+        let second = screen.get().await;
+        assert_eq!(losing(&second), ["MCP shadcn, do plugin shadcn", "Skill lint, do plugin team", "Skill test, do plugin team"]);
+        let state = json!(screen.saved());
+        for accept in [true, false] {
+            let refused = answer(&screen, &first, accept).await.unwrap_err();
+            assert!(refused.contains("O padrão mudou"), "{refused}");
+            assert!(json!(screen.saved()) == state && screen.choice().is_some());
+        }
+        // Another project of this computer has an answer of its own.
+        let other = screen.another("other");
+        connect_as_seen(&other).await.unwrap();
+        set(&other, SetupScope::Project, PLUGIN, &[]).await.unwrap();
+        assert!(answer(&screen, &second, false).await.unwrap()["defaultUpdate"].is_null());
+        screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &[]);
+        let theirs = json!(describe(&other, SetupScope::Project).await.unwrap());
+        assert_eq!(losing(&theirs), ["MCP shadcn, do plugin shadcn", "Skill shadcn, do plugin shadcn", "Plugin team", "Skill lint, do plugin team"]);
+    }
+
+    #[tokio::test]
+    async fn a_new_builtin_package_waits_for_one_approval() {
+        let screen = Screen::new();
+        let old = keep_older_builtin(&screen, &ON, |_| true);
+        let new = builtin("shadcn").unwrap().remove(0).0;
+        let update = json!({ "key": PLUGIN, "version": new.version });
+        // Connected before and after the app brings another version: both use the approved one.
+        screen.connect().await;
+        let other = screen.another("other");
+        connect_as_seen(&other).await.unwrap();
+        for scope in [SetupScope::Project, default_scope()] {
+            let setup = json!(describe(&screen.state, scope).await.unwrap());
+            assert_eq!(setup["builtinUpdate"], update);
+            assert_eq!((&package(&setup, PLUGIN)["version"], &setup["defaultUpdate"]), (&json!(OLD), &Value::Null));
+        }
+        // Another change of the default does not bring it either, and no cleanup takes the files of the approved one.
+        change(&screen.state, default_scope(), |place, scope| place.set_braid(scope, true)).await.unwrap();
+        super::super::remove_stale(&screen.store, std::time::Duration::ZERO);
+        let (session, _) = screen.start(Mode::Code).await;
+        assert_eq!(session.sent, [vec![SENT_BRAID.to_owned()], of_plugin(&old, &ON)].concat());
+        screen.state.code.disconnect().await;
+
+        let refused = accept_builtin(&screen.state, default_scope(), "plugin:other").await.unwrap_err();
+        assert!(refused.contains("não está mais na lista"), "{refused}");
+        let setup = accept_builtin(&screen.state, SetupScope::Project, PLUGIN).await.unwrap();
+        assert_eq!((&setup["builtinUpdate"], &setup["customized"]), (&Value::Null, &json!(false)));
+        assert_eq!(package(&setup, PLUGIN)["version"], json!(new.version));
+        // Once for every project that follows the default.
+        for state in [&screen.state, &other] {
+            let sent = json!(delivery(state).await.unwrap())["sent"].clone();
+            assert_eq!(names(&sent, "id")[1..], of_plugin(&new, &ON));
+        }
+        assert!(in_default(&screen).await["builtinUpdate"].is_null());
+        // The next version of the app will not have these files.
+        assert!(screen.store.files().join(&new.digest).is_dir());
+        assert!(accept_builtin(&screen.state, default_scope(), PLUGIN).await.is_ok(), "a second click changes nothing");
+    }
+
+    #[tokio::test]
+    async fn defaults_can_be_edited_without_a_project() {
+        let screen = Screen::new();
+        let old = keep_older_builtin(&screen, &ON, |_| true);
+        let state = ManagedAppState::for_tests(WorkspaceState::empty(), Some(screen.store.clone()));
+        let listed = json!(defaults(&state.workspace.lock()));
+        assert_eq!(listed, json!([{ "key": "shadcn", "name": "shadcn/ui" }]));
+        let setup = json!(describe(&state, default_scope()).await.unwrap());
+        assert_eq!((&setup["designSystem"], &setup["builtinUpdate"]["key"]), (&json!("shadcn/ui"), &json!(PLUGIN)));
+        // Without a project there is nothing to accept it in.
+        assert!(json!(describe(&state, SetupScope::Project).await.unwrap())["builtinUpdate"].is_null());
+
+        let setup = set(&state, default_scope(), PLUGIN, &["mcp:shadcn"]).await.unwrap();
+        assert_eq!(package(&setup, PLUGIN)["digest"], json!(old.digest), "a change of the items is not about the new version");
+        let setup = accept_builtin(&state, default_scope(), PLUGIN).await.unwrap();
+        assert_eq!(state_of(&setup, "plugin:shadcn/skill:shadcn"), "off");
+        assert_eq!(state_of(&setup, "plugin:shadcn/mcp:shadcn"), "on");
+        let setup = json!(change(&state, default_scope(), |place, scope| place.set_braid(scope, false)).await.unwrap());
+        assert_eq!(setup["braid"], false);
+        let offers = setup["market"]["items"].as_array().unwrap();
+        let offer = offers.iter().find(|it| it["id"] == "context7").unwrap();
+        let of = |field: &str| text(&offer[field]);
+        let approved = marketplace::approve_item(&state, of("source"), of("id"), of("version"), Some(of("package")), default_scope());
+        assert_eq!(state_of(&json!(approved.await.unwrap()), "mcp:context7/mcp:context7"), "on");
+        let removed = change(&state, default_scope(), |place, scope| place.remove(scope, "mcp:context7")).await.unwrap();
+        assert!(package(&json!(removed), "mcp:context7").is_null());
+        // Only a project has an update to answer.
+        assert!(change(&state, SetupScope::Project, |place, _| place.answer_update("", true)).await.is_err());
+
+        // The profiles of the open project come after it, once each, and their names are only text.
+        screen.activate("minha-marca");
+        let mut ws = screen.state.workspace.lock();
+        ws.design_systems.active_mut().name = "Marca\n\u{202e}da equipe".into();
+        let both = json!([{ "key": "shadcn", "name": "shadcn/ui" }, { "key": "minha-marca", "name": "Marca da equipe" }]);
+        assert_eq!(json!(defaults(&ws)), both);
+        // What is in the list can always be read.
+        ws.design_systems.profiles.retain(|ds| ds.id == "minha-marca");
+        assert_eq!(json!(defaults(&ws)), both);
+        assert!(matches!(resolve_scope(&ws, default_scope()), Ok(Scope::Default(key)) if key == "shadcn"));
+    }
+
+    #[tokio::test]
+    async fn repository_items_and_the_braid_value_survive_an_update() {
+        // Another person never touched the button, and the first connection gave it the value of the default.
+        for turned_off in [true, false] {
+            for customized in [true, false] {
+                let screen = Screen::new();
+                screen.put("CLAUDE.md", "Use tabs.");
+                screen.connect().await;
+                screen.include("instructions:CLAUDE.md").await.unwrap();
+                if turned_off {
+                    screen.change(|place, scope| place.set_braid(scope, false)).await.unwrap();
+                }
+                if customized {
+                    screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+                }
+                let context = format!("{turned_off} {customized}");
+                screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+                let enabled = turned_off;
+                change(&screen.state, default_scope(), move |place, scope| place.set_braid(scope, enabled)).await.unwrap();
+                let setup = screen.get().await;
+                assert!(!losing(&setup).iter().any(|name| name.contains("Braid") || name.contains("CLAUDE.md")), "{setup}");
+                let setup = match customized {
+                    true => answer(&screen, &setup, true).await.unwrap(),
+                    false => setup,
+                };
+                assert_eq!((&setup["braid"], &setup["customized"]), (&json!(!turned_off), &json!(false)), "{context}");
+                assert_eq!(repository_state(&setup, "instructions:CLAUDE.md"), "included");
+                let sent = without_digits(&screen.sent().await);
+                assert!(sent.contains(&"repository/instructions:CLAUDE.md".into()) && sent.contains(&"plugin:team/skill:lint".into()), "{context}");
+                assert_eq!(sent.contains(&"braid/mcp:braid".into()), !turned_off, "{context}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_braid_value_of_the_default_is_not_an_update() {
+        let screen = Screen::new();
+        screen.connect().await;
+        screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        let braid = change(&screen.state, default_scope(), |place, scope| place.set_braid(scope, false));
+        assert!(!braid.await.unwrap().braid);
+        let setup = screen.get().await;
+        assert_eq!((setup.get("defaultUpdate"), &setup["braid"]), (Some(&Value::Null), &json!(true)));
+        // A new project starts with it.
+        let other = screen.another("other");
+        assert_eq!(connect_as_seen(&other).await.unwrap()["braid"], false);
+        // Together with a change of the packages, only that one is listed.
+        screen.set_default(PLUGIN, &["mcp:shadcn"]).await;
+        assert_eq!(losing(&screen.get().await), ["MCP shadcn, do plugin shadcn", "Skill shadcn, do plugin shadcn"]);
+    }
+
+    /// Two steps: the default takes the new version, and then the project decides about the default.
+    #[tokio::test]
+    async fn a_project_customized_over_an_older_builtin_keeps_it_until_it_answers() {
+        let screen = Screen::new();
+        let old = keep_older_builtin(&screen, &ON, |_| true);
+        screen.connect().await;
+        let setup = screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        assert_eq!((&setup["builtinUpdate"]["key"], &setup["defaultUpdate"]), (&json!(PLUGIN), &Value::Null));
+        let setup = accept_builtin(&screen.state, SetupScope::Project, PLUGIN).await.unwrap();
+        // It is still the setup of the project.
+        assert_eq!((&setup["customized"], &setup["builtinUpdate"]), (&json!(true), &Value::Null));
+        assert_eq!(losing(&setup), ["Plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+        let kept = [vec![SENT_BRAID.to_owned()], of_plugin(&old, &["skill:shadcn"])].concat();
+        assert_eq!(screen.sent().await, kept);
+
+        assert!(answer(&screen, &setup, false).await.unwrap()["defaultUpdate"].is_null());
+        super::super::remove_stale(&screen.store, std::time::Duration::ZERO);
+        let (session, _) = screen.start(Mode::Code).await;
+        assert_eq!(session.sent, kept);
+        screen.state.code.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn accepting_a_builtin_turns_on_nothing_that_was_not_on() {
+        for (on, left) in [(&[][..], ["off", "off"]), (&["mcp:shadcn"], ["on", "off"])] {
+            let screen = Screen::new();
+            // The skill came later.
+            keep_older_builtin(&screen, on, |path| !path.starts_with("skills"));
+            screen.connect().await;
+            let setup = accept_builtin(&screen.state, default_scope(), PLUGIN).await.unwrap();
+            assert_eq!(["mcp:shadcn", "skill:shadcn"].map(|id| state_of(&setup, &format!("{PLUGIN}/{id}"))), left);
+            assert_eq!(states(&screen.get().await), states(&setup));
+        }
+        // The files of the approved one are gone. What was on is still known.
+        let screen = Screen::new();
+        let old = keep_older_builtin(&screen, &["skill:shadcn"], |_| true);
+        screen.connect().await;
+        fs::remove_dir_all(screen.store.files().join(old.digest)).unwrap();
+        assert_eq!(state_of(&screen.get().await, "plugin:shadcn/skill:shadcn"), "review");
+        let setup = accept_builtin(&screen.state, SetupScope::Project, PLUGIN).await.unwrap();
+        assert_eq!(state_of(&setup, "plugin:shadcn/skill:shadcn"), "on");
+        assert_eq!(state_of(&setup, "plugin:shadcn/mcp:shadcn"), "off");
+    }
+
+    /// Nobody approved another version, so there is nothing to compare with. Connecting is the approval.
+    #[tokio::test]
+    async fn a_default_that_was_never_saved_has_no_builtin_update() {
+        let screen = Screen::new();
+        for scope in [SetupScope::Project, default_scope()] {
+            let setup = json!(describe(&screen.state, scope).await.unwrap());
+            assert_eq!(setup.get("builtinUpdate"), Some(&Value::Null));
+        }
+        assert_eq!(screen.sent().await, [SENT_BRAID]);
+        assert!(!screen.agent.folder.path().join("data/plugins-v1").exists());
+        // From the first change on, its files are kept for the day when the app has others.
+        let digest = builtin("shadcn").unwrap().remove(0).0.digest;
+        for scope in [SetupScope::Project, default_scope()] {
+            let screen = Screen::new();
+            match scope {
+                SetupScope::Project => drop(screen.connect().await),
+                scope => drop(set(&screen.state, scope, PLUGIN, &["skill:shadcn"]).await.unwrap()),
+            }
+            assert!(screen.store.files().join(&digest).is_dir());
+        }
+    }
+
+    /// What is lost is not a change that somebody made.
+    #[tokio::test]
+    async fn a_damaged_default_is_not_an_update() {
+        let screen = Screen::new();
+        keep_older_builtin(&screen, &ON, |_| true);
+        screen.connect().await;
+        screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        screen.set_default(PLUGIN, &["mcp:shadcn"]).await;
+        let seen = screen.get().await;
+        assert!(!seen["defaultUpdate"].is_null() && !seen["builtinUpdate"].is_null());
+        screen.damage("defaults");
+        let files = screen.files("defaults");
+        let setup = screen.get().await;
+        assert_eq!((&setup["defaultUpdate"], &setup["builtinUpdate"], &setup["notice"]), (&Value::Null, &Value::Null, &Value::Null));
+        assert!(answer(&screen, &seen, false).await.is_err());
+        assert_eq!(screen.files("defaults"), files, "nothing needed it");
+        // It starts again with every item off, and that is a change.
+        screen.set_default(PLUGIN, &["mcp:shadcn"]).await;
+        let setup = screen.get().await;
+        assert_eq!(losing(&setup), ["Plugin shadcn", "MCP shadcn, do plugin shadcn", "Skill shadcn, do plugin shadcn"]);
+    }
+
+    /// The person can customize a choice that came with a pull without having accepted it.
+    #[tokio::test]
+    async fn every_customized_project_knows_which_default_it_left() {
+        let screen = Screen::new();
+        screen.connect().await;
+        edit(&screen, |choice| *choice = Some(Choice { packages: [(PLUGIN.to_owned(), Vec::new())].into() }));
+        let approval = screen.approval(&plugin("own", &["test"], json!({})), &["skill:test"]);
+        let setup = screen.change(|place, scope| place.approve(scope, "plugin:own", approval)).await.unwrap();
+        assert_eq!((&setup["customized"], setup.get("defaultUpdate")), (&json!(true), Some(&Value::Null)));
+        screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+        assert!(losing(&screen.get().await).contains(&"Skill lint, do plugin team".into()));
+
+        // The same profile with another default. Nobody changed the one that it is connected to now.
+        screen.state.workspace.lock().design_systems.active_mut().spec = "local-custom".into();
+        assert!(screen.get().await["defaultUpdate"].is_null(), "not connected yet");
+        let setup = screen.connect().await;
+        assert_eq!((&setup["defaultKey"], &setup["customized"], &setup["defaultUpdate"]), (&json!("shadcn-ui"), &json!(true), &Value::Null));
+        screen.store.update_default("shadcn-ui", |set| {
+            set.packages.insert(TEAM.into(), screen.approval(&plugin("team", &["lint"], json!({})), &["skill:lint"]));
+            Ok(())
+        }).unwrap();
+        assert!(losing(&screen.get().await).contains(&"Skill lint, do plugin team".into()));
+    }
+
+    /// The profile of the repository can go from one default to another and back. Each one has its own answer.
+    #[tokio::test]
+    async fn a_refusal_lasts_while_the_profile_uses_another_default() {
+        const DEFAULTS: [(&str, &str); 2] = [("shadcn-registry", "shadcn"), ("local-custom", "shadcn-ui")];
+        let screen = Screen::new();
+        let uses = |spec: &str| screen.state.workspace.lock().design_systems.active_mut().spec = spec.into();
+        let brings = |default: &str, skills: &[&str]| {
+            let approval = screen.approval(&plugin("team", skills, json!({})), &all(&items(&plugin("team", skills, json!({})))));
+            screen.store.update_default(default, |set| {
+                set.packages.insert(TEAM.into(), approval);
+                Ok(())
+            }).unwrap();
+        };
+        screen.connect().await;
+        screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        for (spec, default) in DEFAULTS {
+            uses(spec);
+            let setup = screen.connect().await;
+            assert_eq!((&setup["defaultKey"], &setup["defaultUpdate"]), (&json!(default), &Value::Null));
+            brings(default, &["lint"]);
+            let setup = screen.get().await;
+            assert!(!losing(&setup).is_empty(), "{default}");
+            assert!(answer(&screen, &setup, false).await.unwrap()["defaultUpdate"].is_null());
+        }
+        for (spec, default) in DEFAULTS.repeat(2) {
+            uses(spec);
+            let setup = screen.get().await;
+            assert_eq!((&setup["defaultKey"], &setup["defaultUpdate"]), (&json!(default), &Value::Null), "nobody changed it");
+            // Another connection of the same pair is not an answer to anything.
+            assert!(screen.connect().await["defaultUpdate"].is_null());
+        }
+
+        for (spec, default) in DEFAULTS {
+            brings(default, &["lint", "test"]);
+            uses(spec);
+            assert!(losing(&screen.get().await).contains(&"Skill test, do plugin team".into()), "{default}");
+            assert!(!screen.connect().await["defaultUpdate"].is_null(), "only the person answers it");
+        }
+        // The customization is of the profile, and so nothing is left of it in any default.
+        let setup = screen.get().await;
+        answer(&screen, &setup, true).await.unwrap();
+        for (spec, _) in DEFAULTS {
+            uses(spec);
+            let setup = screen.get().await;
+            assert_eq!((&setup["customized"], &setup["defaultUpdate"]), (&json!(false), &Value::Null));
+        }
+        assert!(screen.saved().seen_defaults.is_empty());
+    }
+
+    /// Two profiles of shadcn/ui share the default, and an old notice has the digest of both.
+    #[tokio::test]
+    async fn an_answer_is_only_for_the_profile_on_the_screen() {
+        let screen = Screen::new();
+        for profile in ["shadcn-base-ui", "shadcn-ui"] {
+            screen.activate(profile);
+            screen.connect().await;
+            screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        }
+        screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+        let old = screen.get().await;
+        screen.activate("shadcn-base-ui");
+        let now = screen.get().await;
+        assert_eq!((text(&old["profile"]), text(&now["profile"])), ("shadcn-ui".into(), "shadcn-base-ui".into()));
+        assert_eq!(old["defaultUpdate"], now["defaultUpdate"]);
+        let before = (json!(screen.saved()), tree(&screen.repo));
+        for refused in [
+            answer(&screen, &old, true).await,
+            answer(&screen, &old, false).await,
+            screen.follow_as(text(&old["profile"]), screen.default_on().await).await,
+        ] {
+            let message = refused.expect_err("it is about another profile");
+            assert!(message.contains("O projeto ou o Design System mudou"), "{message}");
+            assert!(before == (json!(screen.saved()), tree(&screen.repo)) && screen.choice().is_some());
+        }
+        assert_eq!(answer(&screen, &now, true).await.unwrap()["customized"], false);
+        screen.activate("shadcn-ui");
+        assert_eq!(screen.get().await["customized"], true);
+    }
+
+    #[tokio::test]
+    async fn accepting_a_builtin_starts_a_damaged_default_again_with_everything_off() {
+        for scope in [SetupScope::Project, default_scope()] {
+            let screen = Screen::new();
+            keep_older_builtin(&screen, &ON, |_| true);
+            screen.connect().await;
+            screen.damage("defaults");
+            let [file] = &screen.files("defaults")[..] else { panic!("one default") };
+            let setup = accept_builtin(&screen.state, scope, PLUGIN).await.unwrap();
+            assert!(states(&setup).values().all(|state| state == "off"), "{setup}");
+            assert_eq!((&setup["builtinUpdate"], &setup["notice"]), (&Value::Null, &Value::Null));
+            assert_eq!(package(&setup, PLUGIN)["version"], json!(builtin("shadcn").unwrap()[0].0.version));
+            assert_eq!(screen.files("defaults"), [file.replace(".json", ".damaged.json"), file.clone()]);
+        }
+    }
+
+    /// The name of the plugin of the app does not make it the same plugin.
+    #[tokio::test]
+    async fn a_builtin_does_not_take_the_place_of_another_source() {
+        let screen = Screen::new();
+        screen.in_default(PLUGIN, &plugin("shadcn", &["lint"], json!({})), &["skill:lint"]);
+        let before = in_default(&screen).await;
+        let refused = accept_builtin(&screen.state, default_scope(), PLUGIN).await.unwrap_err();
+        assert!(refused.contains("aprovado por outra fonte"), "{refused}");
+        assert_eq!(in_default(&screen).await, before);
     }
 }
