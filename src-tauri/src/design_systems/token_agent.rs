@@ -141,7 +141,7 @@ pub fn build_token_task_instructions(
     ws: &WorkspaceState,
     repo_dir: &Path,
     kind: TokenTaskKind,
-    braid: bool,
+    tools: &[String],
 ) -> TokenTask {
     let ds = ws.active_ds();
     let bundle = extract_design_tokens_with_config(
@@ -150,7 +150,7 @@ pub fn build_token_task_instructions(
         Some(&ds.token_config),
     );
     let scan = scan_repository_tokens(repo_dir, ds, &bundle.tokens, &bundle.observed_tokens).ok();
-    token_task(ds, &bundle.tokens, &bundle.observed_tokens, scan.as_ref(), kind, braid)
+    token_task(ds, &bundle.tokens, &bundle.observed_tokens, scan.as_ref(), kind, tools)
 }
 
 fn token_task(
@@ -159,8 +159,8 @@ fn token_task(
     observed: &[ObservedLayerToken],
     scan: Option<&RepoTokensScan>,
     kind: TokenTaskKind,
-    // Whether the session has the tools of Braid's own server.
-    braid: bool,
+    // Those of Braid's own server that the session has.
+    tools: &[String],
 ) -> TokenTask {
     let mut names = HashSet::new();
     let formal: Vec<&DesignToken> = tokens
@@ -182,9 +182,11 @@ fn token_task(
 - Ao final, emita o bloco estruturado com o que ficou configurado.\n",
         ),
     }
-    let same = match braid {
-        true => " São os mesmos de `get_design_tokens` e `get_active_design_system`: não os consulte de novo.",
-        false => "",
+    let has = |name: &str| tools.iter().any(|tool| tool == name);
+    let same = match (has("get_design_tokens"), has("get_active_design_system")) {
+        (true, true) => " São os mesmos de `get_design_tokens` e `get_active_design_system`: não os consulte de novo.",
+        (true, false) => " São os mesmos de `get_design_tokens`: não os consulte de novo.",
+        _ => "",
     };
     out.push_str(&format!(
         "- Os dados abaixo já trazem os tokens do Figma, os do repositório e os vínculos encontrados entre eles.{same} Eles prevalecem sobre **Token Configuration** do perfil.\n\
@@ -200,7 +202,7 @@ fn token_task(
             "- Lista parcial: {} de {} tokens.{}\n",
             shown.len(),
             formal.len(),
-            if braid { " Consulte `get_design_tokens` só se precisar dos demais." } else { "" }
+            if has("get_design_tokens") { " Consulte `get_design_tokens` só se precisar dos demais." } else { "" }
         ));
     }
     if formal.is_empty() && !observed.is_empty() {
@@ -559,6 +561,7 @@ fn default_target_for_format(format: &str) -> &'static str {
 mod tests {
     use super::*;
     use crate::design_systems::DesignSystemStore;
+    use crate::mcp_server::{code_tool_names, session_tool_names};
 
     #[test]
     fn simulator_emits_structured_proposal_for_both_formal_and_observed_fallback() {
@@ -608,7 +611,25 @@ mod tests {
     fn task(ds: &DesignSystemProfile, tokens: &[DesignToken], kind: TokenTaskKind) -> TokenTask {
         let dir = project();
         let scan = scan_repository_tokens(dir.path(), ds, tokens, &[]).unwrap();
-        token_task(ds, tokens, &[], Some(&scan), kind, true)
+        token_task(ds, tokens, &[], Some(&scan), kind, &code_tool_names(true))
+    }
+
+    #[test]
+    fn the_task_names_only_the_tools_of_the_session() {
+        let ds = DesignSystemStore::default().active().clone();
+        let many: Vec<_> = (0..MAX_PROMPT_TOKENS + 1).map(|n| color(&format!("brand/c{n}"), "#123456", "#654321")).collect();
+        for kind in [TokenTaskKind::Suggest, TokenTaskKind::Configure] {
+            for tools in [vec![], code_tool_names(false), code_tool_names(true), session_tool_names(true)] {
+                let text = token_task(&ds, &many, &[], None, kind, &tools).prompt;
+                assert_eq!(text.contains("get_design_tokens"), !tools.is_empty(), "{text}");
+                for name in session_tool_names(true) {
+                    assert!(!text.contains(&name) || tools.contains(&name), "{name}: {text}");
+                }
+            }
+        }
+        // Designer still has the profile, so its text does not change.
+        let design = token_task(&ds, &many, &[], None, TokenTaskKind::Suggest, &session_tool_names(true)).prompt;
+        assert!(design.contains("São os mesmos de `get_design_tokens` e `get_active_design_system`: não os consulte de novo."));
     }
 
     fn row<'a>(prompt: &'a str, name: &str) -> &'a str {
@@ -734,10 +755,10 @@ mod tests {
         assert!(prompt.contains("64 de 67 tokens"), "{prompt}");
         assert_eq!(baseline.unwrap().tokens.len(), MAX_PROMPT_TOKENS);
         assert!(prompt.contains("get_design_tokens"));
-        let alone = token_task(&ds, &many, &[], None, TokenTaskKind::Suggest, false).prompt;
+        let alone = token_task(&ds, &many, &[], None, TokenTaskKind::Suggest, &[]).prompt;
         assert!(alone.contains("64 de 67 tokens.\n") && !alone.contains("get_"), "{alone}");
 
-        let unread = token_task(&ds, &many[..1], &[], None, TokenTaskKind::Suggest, true);
+        let unread = token_task(&ds, &many[..1], &[], None, TokenTaskKind::Suggest, &code_tool_names(true));
         assert!(unread.baseline.is_none());
         assert!(unread.prompt.contains("Localize-os") && !unread.prompt.contains("**Projeto**"), "{}", unread.prompt);
         assert!(unread.prompt.contains("todos os vínculos propostos"), "{}", unread.prompt);

@@ -18,9 +18,13 @@ export function mcpToolCounts(server, context) {
     throw new Error("src-tauri/src/mcp_server/mod.rs — esperava stdio_schemas com code_context::schemas() e COMPARE_PREVIEW.");
   }
   const extra = context.match(/\bfn schemas\(\)[^\n]*\{([\s\S]*?)^\}/m)?.[1];
-  const codeOnly = extra && countTools(extra);
-  if (!codeOnly) {
+  if (!extra || !countTools(extra)) {
     throw new Error("src-tauri/src/mcp_server/code_context.rs — esperava schemas() com as ferramentas adicionais de Code.");
   }
-  return { canvasCount: reads + writes - 1, codeCount: reads + codeOnly + 1 };
+  // Code offers a fixed list, and the tests in Rust confirm that each of its names has a schema.
+  const list = server.match(/\bconst CODE_TOOLS: \[&str; (\d+)\] = \[/)?.[1];
+  if (!list) {
+    throw new Error("src-tauri/src/mcp_server/mod.rs — esperava CODE_TOOLS com as ferramentas de Code.");
+  }
+  return { canvasCount: reads + writes - 1, codeCount: Number(list) };
 }

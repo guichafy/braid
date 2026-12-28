@@ -1699,7 +1699,7 @@ async fn send_prompt(
         let incremental = !design && task_kind.as_deref() == Some("design_diff");
         // The token task has its own data and would only be sent to read it again.
         let tools: Vec<String> = session.details.mcp_tools.iter()
-            .filter(|name| token_task.is_none() || !matches!(name.as_str(), "get_design_grounding" | "get_code_connect"))
+            .filter(|name| token_task.is_none() || name.as_str() != "get_design_grounding")
             .cloned()
             .collect();
         let ds_header = ws.active_ds().build_acp_context_block();
@@ -1737,7 +1737,7 @@ async fn send_prompt(
             enriched.push_str(&plugins::guidance(&session.sent));
         }
         if let Some(kind) = token_task {
-            let task = build_token_task_instructions(&ws, repo, kind, session.mcp_attached);
+            let task = build_token_task_instructions(&ws, repo, kind, &tools);
             enriched.push_str(&task.prompt);
             token_baseline = task.baseline;
         } else if !design && session.devtools_attached {

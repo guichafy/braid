@@ -16,6 +16,9 @@ function harness(scenario) {
       if (process.argv[1] === "server" && name === "src-tauri/src/mcp_server/mod.rs") {
         return data.replaceAll("schemas_for", "new_catalog");
       }
+      if (process.argv[1] === "list" && name === "src-tauri/src/mcp_server/mod.rs") {
+        return data.replaceAll("CODE_TOOLS", "OTHER_LIST");
+      }
       if (process.argv[1] === "context" && name === "src-tauri/src/mcp_server/code_context.rs") return "";
       return data;
     };
@@ -37,6 +40,7 @@ test("the harness rejects an outdated documented MCP count", () => {
 
 for (const [scenario, expected] of [
   ["server", /mcp_server\/mod\.rs .*schemas_for.*tools.*writes/],
+  ["list", /mcp_server\/mod\.rs .*CODE_TOOLS/],
   ["context", /mcp_server\/code_context\.rs .*schemas\(\)/],
 ]) {
   test(`the harness fails with a diagnostic for an unrecognized MCP ${scenario} catalog`, () => {

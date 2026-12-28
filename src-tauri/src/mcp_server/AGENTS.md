@@ -5,8 +5,8 @@ Expõe o estado do Braid ao agente ACP via MCP stdio sobre ponte TCP NDJSON em l
 ## Mapa do módulo
 
 - [mod.rs](mod.rs) — servidor JSON-RPC 2.0 MCP, despacho, pontes TCP NDJSON (`start_guarded_mcp_bridge`, `start_code_mcp_bridge`, `call_live_bridge`) e snapshot.
-- [code_context.rs](code_context.rs) — consultas exclusivas da ponte ao vivo de **Desenvolvedor**.
-- [context.rs](context.rs) — `get_implementation_context` paginado (unidades de origem, só camadas visíveis).
+- [code_context.rs](code_context.rs) — `design_diff` e `get_design_grounding`, exclusivas da ponte ao vivo de **Desenvolvedor**.
+- [context.rs](context.rs) — `get_implementation_context` paginado (unidades de origem, só camadas visíveis) e `tokenDrift` da seleção inteira, só com `offset` 0 e até `MAX_DRIFT`.
 - [batch.rs](batch.rs) — edições em lote no **Canvas** em transação única.
 - [compose.rs](compose.rs) — `compose_frame` (Auto Layout, tokens, modos, instâncias) e `instantiate_component` via `crate::editor::compose`.
 - [conversion.rs](conversion.rs) — `conversion_status` e `upsert_*` em **Designer**.
@@ -18,7 +18,8 @@ Expõe o estado do Braid ao agente ACP via MCP stdio sobre ponte TCP NDJSON em l
 
 - **Matriz `Access` e pontes:**
   - **Designer** (`Access::Canvas`, 39 ferramentas): escrita exige `canvas_write` (`CanvasAccess`); `conversion_status`/`upsert_*` são exclusivos de `Access::Canvas`; `apply_shadcn_theme` remove `scope` e força `sync_to_code = false` / `allow_disk_sync = false`.
-  - **Desenvolvedor** (`Access::ReadOnly` ao vivo, 21 ferramentas): token/endpoint próprios, somente leitura; `code_context.rs` e `compare_preview_to_figma` (`{}`, teto 6 em `browser::visual_review::Gate`) existem só nessa ponte.
+  - **Desenvolvedor** (`Access::Code`, `--read-only`, 8 ferramentas): a lista fixa de `CODE_TOOLS` vale em `tools/list`, na chamada por stdio (`stdio_refusal`) e na ponte (`dispatch`). Mude-a só ali. Sem ponte ao vivo, valem as cinco primeiras. Token/endpoint próprios, somente leitura; `code_context.rs` e `compare_preview_to_figma` (`{}`, teto 6 em `browser::visual_review::Gate`) existem só nessa ponte.
+  - **Leitura (`Access::ReadOnly`):** a ponte do Designer fora de um pedido, o snapshot dele e a CLI externa. Não a use para **Desenvolvedor**.
   - **Standalone e snapshot:** `save_fig_document` é exclusivo de `Access::Standalone` (fora de `Access::Canvas`); snapshots de contingência são sempre `mcp_read_only: true`.
 - **Pipeline de edição:** escritas passam por `crate::editor` (`EditorOp` ou helpers de componentes/modos + `DocumentEditState`/`EditorHistoryStore` + `library.rs`), rótulo `"Agente: ..."`, teto de 128 itens (`compose_frame`/`batch`/`upsert_variables`), `reconcile_theme_history` em `undo_last_batch` e `"AgentScreen.fig"` em `create_document`.
 - **Ponte e snapshot:** nunca reenvie falha ao vivo para snapshot obsoleto; `load_workspace_from_snapshot` aceita `target_repo_path` só se igual ao `current_dir()` canônico; `agent_profile` remove `registry_url`; token só em `BRAID_MCP_BRIDGE_TOKEN`.

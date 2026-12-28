@@ -258,10 +258,11 @@ impl<R: BufRead, W: Write> MockTurn<'_, R, W> {
         let tool_id = format!("tokens-{}", self.request);
         self.update(json!({
             "sessionUpdate":"tool_call", "toolCallId":tool_id, "kind":"read",
-            "title":"MCP · get_design_tokens e get_active_design_system", "status":"in_progress"
+            "title":"MCP · get_design_tokens", "status":"in_progress"
         }))?;
 
-        let fetch_tool = |name: &str| -> Option<String> {
+        let tokens = || -> Option<String> {
+            let name = "get_design_tokens";
             let srv = server?;
             if let Some((addr, token)) = bridge(srv) {
                 crate::mcp_server::call_live_bridge(addr, token, name, &json!({})).ok()
@@ -276,10 +277,13 @@ impl<R: BufRead, W: Write> MockTurn<'_, R, W> {
             }
         };
 
-        let ds: crate::design_systems::DesignSystemProfile = fetch_tool("get_active_design_system")
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_else(|| crate::design_systems::DesignSystemStore::default().active().clone());
-        let bundle: crate::figma::tokens::TokenExportBundle = fetch_tool("get_design_tokens")
+        // The app saves every change of profile in the project, and Code has no tool for it.
+        let mut project = crate::workspace::WorkspaceState::empty_with(None, None);
+        if let Ok(repository) = crate::workspace::Repository::load(cwd.to_path_buf()) {
+            repository.apply(&mut project);
+        }
+        let ds = project.active_ds();
+        let bundle: crate::figma::tokens::TokenExportBundle = tokens()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_else(|| crate::figma::tokens::TokenExportBundle {
                 tokens: vec![],
@@ -296,13 +300,13 @@ impl<R: BufRead, W: Write> MockTurn<'_, R, W> {
 
         let scan = crate::design_systems::tokens_scanner::scan_repository_tokens(
             cwd,
-            &ds,
+            ds,
             &bundle.tokens,
             &bundle.observed_tokens,
         )
         .ok();
         let text = crate::design_systems::token_agent::simulate_token_proposal(
-            &ds,
+            ds,
             &bundle.tokens,
             &bundle.observed_tokens,
             scan.as_ref(),
@@ -469,6 +473,60 @@ mod tests {
         assert!(transcript.contains("verificação visual 1× fica pendente"));
         assert!(transcript.contains("session/request_permission"));
         assert!(!transcript.contains("fs/write_text_file"));
+    }
+
+    /// A project with a profile of its own, and the answer of the simulator to a request about its tokens.
+    fn suggest_tokens(repo: &std::path::Path, server: Value) -> String {
+        let mut store = crate::design_systems::DesignSystemStore::default();
+        store.active_mut().name = "Marca".into();
+        store.active_mut().token_config.target_files = vec!["tokens/marca.css".into()];
+        store.save_to_path(repo).unwrap();
+        let input = [
+            json!({"id":1,"method":"session/new","params":{"cwd":repo,"mcpServers":[server]}}),
+            json!({"id":2,"method":"session/prompt","params":{"sessionId":"one","prompt":[{"type":"text","text":"### Tarefa de Tokens do Design System"}]}}),
+        ].map(|line| line.to_string()).join("\n");
+        let mut output = Vec::new();
+        run(input.as_bytes(), &mut output).unwrap();
+        let updates = String::from_utf8(output).unwrap();
+        let updates = updates.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+        updates.map(|line| {
+            let update = &line["params"]["update"];
+            [&update["title"], &update["content"]["text"]].map(|text| text.as_str().unwrap_or_default()).concat()
+        }).collect()
+    }
+
+    fn uses_the_project(transcript: &str) {
+        assert!(transcript.contains("MCP · get_design_tokens") && !transcript.contains("get_active_design_system"));
+        assert!(transcript.contains("sugerido(s) para Marca") && transcript.contains("tokens/marca.css"), "{transcript}");
+        // The tokens still come from the session.
+        assert!(transcript.contains("\"inferredFromLayers\": false"), "{transcript}");
+    }
+
+    #[test]
+    fn a_token_request_uses_the_profile_of_the_project_and_the_tokens_of_the_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let repo = folder.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let snapshot = folder.path().join("context.json");
+        let ws = crate::workspace::WorkspaceState::legacy_fixture();
+        crate::mcp_server::persist_read_only_snapshot(&ws, &snapshot).unwrap();
+        uses_the_project(&suggest_tokens(&repo, json!({"name":"braid","args":["--snapshot", snapshot],"env":[]})));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires permission to bind a loopback socket"]
+    async fn a_token_request_in_code_works_with_the_live_bridge() {
+        let ws = crate::workspace::WorkspaceState::legacy_fixture();
+        let compare: crate::mcp_server::CompareCallback = std::sync::Arc::new(|| panic!("must not capture"));
+        let workspace = std::sync::Arc::new(parking_lot::Mutex::new(ws));
+        let bridge = crate::mcp_server::start_code_mcp_bridge(workspace, compare).await.unwrap();
+        let server = json!({
+            "name":"braid","args":["--bridge-addr", bridge.addr],"env":[{"name":crate::acp::BRIDGE_TOKEN_ENV,"value":bridge.token}],
+        });
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path().to_owned();
+        let transcript = tokio::task::spawn_blocking(move || suggest_tokens(&path, server)).await.unwrap();
+        uses_the_project(&transcript);
     }
 
     #[test]

@@ -672,7 +672,7 @@ pub(crate) const CODE_TOOLS: [&str; 8] = ["list_frames", "get_implementation_con
 
 - `Access::ReadOnly` não muda, porque o Designer e a CLI externa dependem dele. Entra `Access::Code`, usado com `--read-only`. A lista vale em `tools/list`, na chamada por stdio e na ponte do Desenvolvedor.
 - `get_implementation_context` ganha `tokenDrift`, igual a `ir.audit.drift_findings`, só com `offset` 0. A resposta é paginada, e repetir a lista a cada página gastaria contexto.
-- `get_design_grounding` ganha `savedProps` em cada componente com vínculo salvo: `[{ "figmaProp", "codeProp" }]`. `icon_map` já está nele, em `icons`.
+- `get_design_grounding` ganha `savedLinks`, com cada vínculo salvo em uso uma única vez: `{ "<id>": { "component", "importPath", "exportType", "notes"?, "props": [{ "figmaProp", "codeProp", "fixedValue"? }] } }`. Cada componente com vínculo aponta para ele em `savedLink`, porque `match` pode ser outro componente e as variantes dividem o mesmo vínculo. `icon_map` já está nele, em `icons`.
 - `get_design_tokens` ganha `collections`: `[{ "name", "defaultModeId", "modes" }]`. `list_frames` já traz os documentos.
 - O simulador do Desenvolvedor lê o perfil ativo direto do estado, e não de `get_active_design_system`. O filtro da tarefa de tokens em `lib.rs` e o texto de `token_agent.rs` deixam de citar tools retiradas.
 - Os dois botões passam a dizer `Revise os desvios de cor do frame em tokenDrift, de get_implementation_context.` no lugar de `audit_ds_coverage`.
@@ -685,7 +685,7 @@ pub(crate) const CODE_TOOLS: [&str; 8] = ["list_frames", "get_implementation_con
 #[test] fn the_offline_copy_offers_the_first_five()
 #[test] fn design_and_the_external_cli_keep_their_tools()   // 39 no Canvas, 10 na CLI
 #[test] fn token_drift_comes_only_with_the_first_page()
-#[test] fn grounding_brings_the_props_of_saved_links()
+#[test] fn grounding_brings_each_saved_link_once_with_its_identity()
 #[test] fn design_tokens_bring_the_modes_of_each_collection()
 ```
 

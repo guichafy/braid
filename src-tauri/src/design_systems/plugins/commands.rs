@@ -1313,6 +1313,21 @@ pub(in crate::design_systems) mod tests {
     }
 
     #[tokio::test]
+    async fn only_code_starts_the_braid_server_as_read_only() {
+        let screen = Screen::new();
+        for (mode, read_only) in [(Mode::Code, true), (Mode::Design, false)] {
+            screen.start(mode).await;
+            let created = screen.agent.requests("session/new").pop().unwrap();
+            let servers = created["params"]["mcpServers"].as_array().unwrap();
+            let braid = servers.iter().find(|server| server["name"] == "braid").unwrap();
+            let args = braid["args"].as_array().unwrap();
+            assert!(args.contains(&json!("--mcp-server")));
+            assert_eq!(args.contains(&json!("--read-only")), read_only, "{mode:?} {args:?}");
+            screen.state.client(mode).disconnect().await;
+        }
+    }
+
+    #[tokio::test]
     async fn without_the_braid_server_no_text_names_its_tools() {
         let screen = full(Recorded::new(AgentProvider::ClaudeCode, "default"), true).await;
         screen.start(Mode::Code).await;
@@ -1329,7 +1344,7 @@ pub(in crate::design_systems) mod tests {
             let prompts = screen.agent.requests("session/prompt");
             let text = prompts.last().unwrap()["params"]["prompt"].to_string();
             assert!(!text.contains("MCP do Braid"), "{kind:?} {text}");
-            for tool in crate::mcp_server::code_tool_names() {
+            for tool in crate::mcp_server::code_tool_names(true) {
                 assert!(!text.contains(&tool), "{kind:?} {tool}");
             }
         }
