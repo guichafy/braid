@@ -61,6 +61,8 @@ interface Props {
   agent: AgentController;
   /** The Canvas chat shown beside Designer → Tokens. */
   tokensContext?: boolean;
+  /** The request that reviews the colors of the frame, for Code. */
+  colorReview?: string;
   /** Hands to Code a request that writes to the repository. */
   onCodeTask?: (text: string, options: AgentPrefillOptions) => void;
   docId: string | null;
@@ -354,6 +356,7 @@ export function AgentPanel({
   workspace,
   agent,
   tokensContext = false,
+  colorReview,
   onCodeTask,
   docId,
   frame,
@@ -635,18 +638,18 @@ export function AgentPanel({
         taskKind: "tokens_configure",
       },
     ];
-    if (node) {
+    if (node && colorReview) {
       list.push({
         Icon: Layers,
         name: "Revisar cores sem token no frame (em Desenvolvedor)",
         writes: true,
-        text: "Revise os desvios de cor do frame em tokenDrift, de get_implementation_context. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.",
+        text: colorReview,
         attach: true,
         taskKind: "general",
       });
     }
     return list;
-  }, [ds?.name, node]);
+  }, [ds?.name, node, colorReview]);
 
   // The library is not a screen, even when one of its layers goes with the request.
   const screenAttached = attach && !!target && !libraryDoc(docId);

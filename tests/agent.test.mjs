@@ -60,6 +60,7 @@ import {
   applyUpdate,
   artifacts,
   buildHistoryContext,
+  colorReviewRequest,
   formatElapsed,
   deriveChatTitle,
   localPreviewUrl,
@@ -843,5 +844,15 @@ test("the screen at `/` is the home page of the app", () => {
   ]) {
     assert.equal(currentRoute(page, routes, app), null, page);
     assert.equal(screenName(page, routes, app), name, page);
+  }
+});
+
+test("the review of colors names the tool and its field only when the session has them", () => {
+  const names = /get_implementation_context|tokenDrift|\w+_\w+/;
+  assert.match(colorReviewRequest(true), /desvios de cor do frame em tokenDrift, de get_implementation_context\./);
+  assert.doesNotMatch(colorReviewRequest(false), names);
+  assert.match(colorReviewRequest(false), /cores sem token no frame anexado/);
+  for (const braid of [true, false]) {
+    assert.match(colorReviewRequest(braid), /Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência\.$/);
   }
 });

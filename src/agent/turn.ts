@@ -30,6 +30,14 @@ export const NO_ANSWER = "O modelo encerrou o pedido sem escrever uma resposta."
 export const CONTINUE_REQUEST =
   "Continue de onde parou e escreva a resposta final do pedido anterior. Aproveite a análise já feita, sem repetir leituras.";
 
+/** For Desenvolvedor, with a frame attached. `braid` tells whether its session has the tools of Braid. */
+export function colorReviewRequest(braid: boolean): string {
+  const review = braid
+    ? "Revise os desvios de cor do frame em tokenDrift, de get_implementation_context."
+    : "Revise as cores sem token no frame anexado e compare-as com os tokens do projeto.";
+  return `${review} Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.`;
+}
+
 export function formatElapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;

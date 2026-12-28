@@ -303,7 +303,7 @@ fn read_snapshot(file: &Path) -> AppResult<Snapshot> {
     Ok(serde_json::from_slice(&fs::read(file)?)?)
 }
 
-fn save(ws: &mut WorkspaceState, doc_id: &str, node_id: &str) -> AppResult<()> {
+pub(crate) fn save(ws: &mut WorkspaceState, doc_id: &str, node_id: &str) -> AppResult<()> {
     let (root, rel, doc, node) = target(ws, doc_id, node_id)?;
     let bytes = serde_json::to_vec(&capture(&ws.documents, doc, node)?)?;
     if bytes.len() > MAX_BYTES {

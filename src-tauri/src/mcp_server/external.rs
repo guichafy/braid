@@ -322,6 +322,8 @@ mod tests {
         };
         let init = rpc("initialize", json!({"protocolVersion":"2025-06-18"})).await;
         assert_eq!(init["protocolVersion"], "2025-06-18");
+        // It has other tools than Desenvolvedor, so it also says something else.
+        assert!(init["instructions"].as_str().unwrap().starts_with("Read-only design access."));
         let tools = rpc("tools/list", json!({})).await;
         assert_eq!(tools["tools"].as_array().unwrap().len(), ALLOWED.len());
         let input = [

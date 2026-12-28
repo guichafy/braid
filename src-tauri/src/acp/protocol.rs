@@ -116,6 +116,13 @@ impl AcpSessionInfo {
             .iter()
             .any(|entry| sent_server(entry) == Some(name))
     }
+
+    /// `id` is `<package>/<item>`, without the digits of the content.
+    pub(crate) fn has_item(&self, id: &str) -> bool {
+        self.sent
+            .iter()
+            .any(|entry| entry.rsplit_once('@').is_some_and(|(sent, _)| sent == id))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

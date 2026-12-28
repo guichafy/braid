@@ -12,6 +12,7 @@ import { useScreenQueue } from "./agent/useScreenQueue";
 import { buildInspectPrompt, forgetSharing, opensShared, savedSharing, type InspectedElement } from "./agent/browser";
 import { forgetScript, plainError } from "./agent/runProject";
 import { useDevServer } from "./agent/useDevServer";
+import { colorReviewRequest } from "./agent/turn";
 import { useRunProject } from "./agent/useRunProject";
 import { selectionSize } from "./agent/visualReview";
 import { exportNodeToSvg, renderNodeToDataUrl } from "./canvas/exporter";
@@ -1487,6 +1488,8 @@ export default function App() {
     redo: canEdit && (() => void handleRedo()),
   };
 
+  // Both places that ask for it are in Designer, and the request goes to Desenvolvedor.
+  const colorReview = colorReviewRequest(code.session.connected ? code.session.mcpAttached : braidMcp);
   const chat = {
     workspace, docId: selectedDocId, frame: rootFrame, selection: selectedNode, frameIr, notify,
     onSelectRepo: handleSelectRepo,
@@ -1611,6 +1614,7 @@ export default function App() {
                 visible={showTokensChat || (inCanvasEditor && canvasSidebarTab === "chat")}
                 onImplement={handleGenerateFromInspector}
                 tokensContext={inTokens}
+                colorReview={colorReview}
                 prefill={canvasPrefill?.text}
                 prefillOptions={canvasPrefill?.options}
                 onClearPrefill={() => setCanvasPrefill(null)}
@@ -1776,10 +1780,7 @@ export default function App() {
               notify={notify}
               onUseInAgent={() => {
                 setSelectedNodeId(selectedFrameId);
-                prepareCodePrompt(
-                  "Revise os desvios de cor do frame em tokenDrift, de get_implementation_context. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.",
-                  { attach: true },
-                );
+                prepareCodePrompt(colorReview, { attach: true });
               }}
               onAskDevinTokens={(kind, text) => {
                 // The Canvas session cannot write files, so configuring is Code's work.
