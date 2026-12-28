@@ -6,7 +6,7 @@ import { compile } from "tailwindcss";
 
 const app = realpathSync("../app");
 const packages = JSON.parse(readFileSync(app + "/package.json")).dependencies;
-const { files, revision, theme, tokens, exports: entries, utils } = JSON.parse(readFileSync(app + "/input.json"));
+const { files, revision, snapshot, theme, tokens, exports: entries, utils } = JSON.parse(readFileSync(app + "/input.json"));
 function refuse() { throw new Error("Unsupported preview resource"); }
 
 const aliases = new Map();
@@ -97,7 +97,9 @@ for (const [i, [key, [path, name]]] of Object.entries(entries).entries()) {
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) refuse();
   source += `import { ${name} as C${i} } from ${JSON.stringify(path)}; components.set(${JSON.stringify(key)}, C${i});`;
 }
-source += `(${mount})(${JSON.stringify(revision)}, components, React, createRoot);`;
+if (snapshot) {
+  source += `createRoot(document.getElementById("root")).render(React.createElement(components.get("root"), ${JSON.stringify(snapshot)}));`;
+} else source += `(${mount})(${JSON.stringify(revision)}, components, React, createRoot);`;
 const result = await build({
   stdin: { contents: source, resolveDir: app, loader: "tsx" },
   absWorkingDir: app, bundle: true, jsx: "automatic", platform: "browser", format: "iife",
@@ -120,10 +122,10 @@ const css = (await compile(`
   --radius-xl: calc(var(--radius) + 4px);
 }
 :root { --radius: .625rem; ${tokens.map(([name, light]) => name + ":" + light + ";").join("\n")} }
-${theme}
+${snapshot ? ".dark {" + tokens.map(([name,,dark]) => name + ":" + dark + ";").join("") + "}" : theme}
 body { background: var(--background); color: var(--foreground); }
 #root { display:grid; min-height:100vh; place-items:safe center; padding:12px; }
 @layer utilities { @tailwind utilities; }
 `)).build([...candidates]);
 if (/<\/?(?:style|script)\b/i.test(css) || /<\/script\b|<!--|\r/i.test(script)) refuse();
-writeFileSync("../page.html", `<style>${css}</style><div id="root"></div><script>${script}</script>`);
+writeFileSync("../page.html", `<style>${css}</style><div id="root"${snapshot ? ' class="preview"' : ""}></div><script>${script}</script>`);

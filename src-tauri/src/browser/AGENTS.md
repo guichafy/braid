@@ -11,6 +11,7 @@ Controla o Chrome isolado em **Desenvolvedor**, `chrome-devtools-mcp`, seletor R
 - [capture.js](capture.js), [capture.rs](capture.rs) e [viewports.rs](viewports.rs) — captura DOM → frame no **Canvas** e grade de prévias.
 - [comparison.rs](comparison.rs) e [comparison.js](comparison.js) — preparo em `(0, 0)`, ocultação de scrollbars, estabilização e restauração da aba.
 - [visual_review.rs](visual_review.rs) e [visual_diff.rs](visual_diff.rs) — `ReferenceCache` offline 1×, `Review`, `Gate` e diff RGB (`> 16`, até 12 regiões).
+- [registry_example.rs](registry_example.rs) e [registry_example.js](registry_example.js) — captura do exemplo estático em Chrome offline. Mantenha a etapa estática em `about:blank`, com CSP sem scripts e reconstrução apenas dos elementos permitidos. Na captura autorizada com [registry_clip.js](registry_clip.js), use outro perfil por item e sirva apenas a documentação congelada ou o componente empacotado em memória na origem sintética, sob CSP com sandbox. Nunca navegue até a documentação. [registry_pixels.js](registry_pixels.js) verifica o conteúdo visual da captura ou do canvas e normaliza as imagens oficiais no contexto isolado.
 - [tests.rs](tests.rs) — testes unitários e `chrome_*`.
 
 ## Invariantes críticos

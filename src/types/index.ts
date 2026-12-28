@@ -871,6 +871,18 @@ export type LibraryChoice = "include" | "hide";
 
 export type LibraryItem = ShadcnItem & { parts?: string[]; destinations?: string[] };
 
+export interface ExampleOffer {
+  components: string[];
+  revision: string;
+  items: string[];
+}
+
+export interface LibraryExample {
+  light: string;
+  dark: string;
+  usage?: boolean;
+}
+
 export interface PreviewOffer {
   id: string;
   revision: string;

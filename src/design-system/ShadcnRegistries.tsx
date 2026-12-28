@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, Settings2 } from "lucide-react";
 import { api } from "../lib/tauri";
 import type { ComponentCatalog, DetectedShadcnConfig, ShadcnAddOutcome, ShadcnProject, ShadcnRegistry } from "../types";
+import { queueRegistryIndex } from "./useLibraryIndex";
 import { RegistryCatalog } from "./RegistryCatalog";
 import { RegistryDirectory } from "./RegistryDirectory";
 import { RegistryProject } from "./RegistryProject";
@@ -13,6 +14,7 @@ const official = "@shadcn";
 type View = { page: "start" | "directory" | "project" } | { page: "items"; source: string | null };
 
 interface Props {
+  contextKey: string;
   project: DetectedShadcnConfig | null;
   hasRepo: boolean;
   busy: boolean;
@@ -21,7 +23,7 @@ interface Props {
   onUpdate: (project: DetectedShadcnConfig | null, catalog?: ComponentCatalog) => void;
 }
 
-export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate, onInstalled }: Props) {
+export function ShadcnRegistries({ contextKey, project, hasRepo, busy, onDraft, onUpdate, onInstalled }: Props) {
   const [view, setView] = useState<View>({ page: "start" });
   const [listings, setListings] = useState<ShadcnRegistry[]>();
   const [chosen, setChosen] = useState<string[]>([]);
@@ -52,8 +54,10 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate, on
   }
 
   const use = (name: string) => run("use", async () => {
-    onUpdate(await api.useShadcnRegistry(name));
-    return `${name} agora faz parte do projeto. Reconecte se o agente ainda usar a configuração anterior.`;
+    const config = await api.useShadcnRegistry(name);
+    queueRegistryIndex(contextKey, name);
+    onUpdate(config);
+    return `${name} agora faz parte do projeto. Ao abrir No projeto, a biblioteca vai gerar as prévias disponíveis. Reconecte se o agente ainda usar a configuração anterior.`;
   });
 
   const remove = (name: string) => run("remove", async () => {
@@ -162,7 +166,7 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate, on
             {view.page === "directory" && (
               <RegistryDirectory project={project} listings={listings} disabled={disabled} action={action} onList={setListings}
                 onBrowse={(name) => show({ page: "items", source: name })} onUse={(name) => void use(name)}
-                onSaved={(config, name) => { onUpdate(config); show({ page: "items", source: name }); }} />
+                onSaved={(config, name) => { queueRegistryIndex(contextKey, name); onUpdate(config); show({ page: "items", source: name }); }} />
             )}
             {view.page === "project" && projectPage}
           </div>

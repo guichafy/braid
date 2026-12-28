@@ -6,6 +6,7 @@ import { providerKey } from "./previewContext.ts";
 export interface LocalGroup {
   key: ExportKey;
   root: ScannedComponent;
+  base?: DetectedShadcnConfig["base"];
   parts: ScannedComponent[];
   visible: boolean;
   reason: string;
@@ -76,8 +77,11 @@ export function localGroups(
     const key = providerKey(root);
     const choice = choices[key];
     const detected = automatic(root, facts?.[root.id], profile, config);
+    // A registry may use a different primitive from the project's default.
+    const bases = catalog.libraries?.byFile[root.filePath];
     return {
       key, root, parts: (parts.get(root.id) ?? []).sort(byName),
+      base: bases?.length === 1 ? bases[0] : config?.base,
       visible: choice ? choice === "include" : !!detected,
       reason: choice === "include" ? "Incluído manualmente" : choice === "hide" ? "Oculto manualmente"
         : detected ?? "Sem evidência suficiente de uso compartilhado",

@@ -224,7 +224,7 @@ impl Drop for Chrome {
 }
 
 impl Chrome {
-    async fn start() -> AppResult<(Self, u16, String)> {
+    async fn start(replay: bool) -> AppResult<(Self, u16, String)> {
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         {
@@ -232,7 +232,15 @@ impl Chrome {
             builder.permissions(std::fs::Permissions::from_mode(0o700));
         }
         let profile = builder.prefix("braid-preview-").tempdir()?;
-        let child = Command::new(chrome_executable()?)
+        let mut command = Command::new(chrome_executable()?);
+        if replay {
+            command.args([
+                "--host-resolver-rules=MAP * ~NOTFOUND",
+                "--no-proxy-server",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            ]);
+        }
+        let child = command
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .args([
                 "--headless=new",
@@ -460,6 +468,7 @@ impl Connection {
         reference: bool,
         log: Arc<Mutex<diagnostics::Diagnostics>>,
         guard: Option<Arc<Mutex<Option<Chrome>>>>,
+        mut replay: Option<registry_example::Replay>,
     ) -> AppResult<Self> {
         // A lossless 4K frame can exceed the normal 16 MiB frame size.
         let config = WebSocketConfig::default()
@@ -510,7 +519,11 @@ impl Connection {
                             break;
                         }
                         if !reference { log.lock().observe(&msg, port); }
-                        let Some(next) = on_event(&msg, port, primary_page.as_ref(), &commit, &loading_tx, reference) else { continue };
+                        // Only an offline capture can substitute bytes for a paused request.
+                        // Every other request still hits the deny-all reference guard.
+                        let next = replay.as_mut().and_then(|copy| copy.respond(&msg))
+                            .or_else(|| on_event(&msg, port, primary_page.as_ref(), &commit, &loading_tx, reference));
+                        let Some(next) = next else { continue };
                         next
                     }
                 };
@@ -613,7 +626,7 @@ impl Preview {
         if self.guard.requests.is_closed() {
             return Err(disconnected());
         }
-        let mut page = Connection::connect(&self.endpoint, port, false, log, None).await?;
+        let mut page = Connection::connect(&self.endpoint, port, false, log, None, None).await?;
         page.attach(&self.target_id, self.width, self.height)
             .await?;
         for domain in ["Runtime.enable", "Log.enable", "Console.enable"] {
@@ -657,8 +670,14 @@ impl Browser {
     // None creates an offline renderer on about:blank. Never expose that
     // browser to the shared preview or Chrome DevTools MCP.
     async fn launch(url: Option<&str>, width: u32, height: u32) -> AppResult<Self> {
+        Self::launch_with_copy(url, width, height, None).await
+    }
+
+    async fn launch_with_copy(
+        url: Option<&str>, width: u32, height: u32, replay: Option<registry_example::Replay>,
+    ) -> AppResult<Self> {
         let reference = url.is_none();
-        let (chrome, port, endpoint) = Chrome::start().await?;
+        let (chrome, port, endpoint) = Chrome::start(replay.is_some()).await?;
         let chrome = Arc::new(Mutex::new(Some(chrome)));
         let diagnostics = Arc::new(Mutex::new(diagnostics::Diagnostics::default()));
         let mut guard = Connection::connect(
@@ -667,6 +686,7 @@ impl Browser {
             reference,
             diagnostics.clone(),
             Some(chrome.clone()),
+            replay,
         )
         .await?;
         // Chrome may publish DevToolsActivePort before creating its first tab.
@@ -1053,6 +1073,7 @@ fn neighbors(history: &Value, port: u16) -> (Option<u64>, Option<u64>) {
 }
 
 pub(crate) mod capture;
+pub(crate) mod registry_example;
 pub(crate) mod code_browser;
 mod comparison;
 pub(crate) mod inspect;

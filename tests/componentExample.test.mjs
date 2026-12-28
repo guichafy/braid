@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildExample } from "../src/lib/componentExample.ts";
+import { localGroups } from "../src/lib/componentLibrary.ts";
 import { exampleJsx } from "../src/lib/componentSnippet.ts";
 import { providerKey } from "../src/lib/previewContext.ts";
 
@@ -42,7 +43,7 @@ test("rejects a render prop instead of replacing it with a child string", () => 
 
 test("project recipes render only real parts from the root file", () => {
   for (const [name, suffixes] of Object.entries({
-    Alert: "Title Description", Card: "Header Title Content", Select: "Trigger Value Content Item",
+    Accordion: "Item Trigger Content", Alert: "Title Description", Card: "Header Title Content", Select: "Trigger Value Content Item",
     Table: "Header Row Head Body Cell", Tabs: "List Trigger", Dialog: "Trigger Content Title Description",
     DropdownMenu: "Trigger Content Item", Tooltip: "Provider Trigger Content",
   })) {
@@ -52,6 +53,20 @@ test("project recipes render only real parts from the root file", () => {
     for (const part of item.parts) assert.ok(jsx.includes("<" + part.name));
     item.parts[0].filePath = "AnotherModule.tsx";
     assert.ok(buildExample(item, {}).issue);
+  }
+});
+
+test("accordion uses the actual module base even in a mixed project", () => {
+  const { root, parts } = group("Accordion", [], ["Item", "Trigger", "Content"]);
+  const localComponents = [root, ...parts].map(entry => ({ ...entry, id: "repo-" + entry.name }));
+  for (const base of ["base", "radix"]) {
+    const libraries = { byFile: { [root.filePath]: [base] } };
+    const [accordion] = localGroups({ localComponents, libraries }, null, { base: base === "base" ? "radix" : "base" }, {});
+    const { tree } = buildExample(accordion, { title: "Resumo", description: "Detalhes" });
+    assert.deepEqual(tree.props, base === "radix" ? { type: "single", collapsible: true } : {});
+    const jsx = exampleJsx(tree, localComponents);
+    assert.match(jsx, /<AccordionTrigger>Resumo<\/AccordionTrigger>/);
+    assert.match(jsx, /<AccordionContent>Detalhes<\/AccordionContent>/);
   }
 });
 

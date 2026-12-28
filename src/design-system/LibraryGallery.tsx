@@ -5,6 +5,7 @@ import { buildExample } from "../lib/componentExample";
 import type { CodeConnectEntry, ScannedComponent } from "../types";
 import type { useLibraryIndex } from "./useLibraryIndex";
 import type { LibraryView } from "./ComponentExplorer";
+import { RegistryExample } from "./RegistryExample";
 
 export const control = "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 font-medium hover:border-accent disabled:opacity-50";
 export const stage = "braid-canvas-grid relative flex items-center justify-center overflow-hidden text-center text-muted [&>span]:px-3";
@@ -31,7 +32,7 @@ function Thumbnail({ card, preview }: { card: LibraryCard; preview: LibraryView[
     return () => observer.disconnect();
   }, []);
   return <div ref={ref} className={stage + " h-32 border-b border-line text-[11px] @4xl:h-36 [&>button]:relative [&>button]:z-10"}>
-    {visible && (card.group ? preview("tile", buildExample(card.group, {}), card.name) : <span className={control}>Ver prévia</span>)}
+    {visible && (card.group ? preview("tile", buildExample(card.group, {}), card.name) : <RegistryExample id={card.key} />)}
   </div>;
 }
 
@@ -87,7 +88,8 @@ export function LibraryGallery({ registry, cards, links, partial, projectName, o
         </div>
       </div>
       {projectName && <div className="text-[11px] text-muted" aria-live="polite">
-        {progress ? <span>Consultando {progress.source} · {progress.loaded} componentes</span> :
+        {registry.examples.generating ? <span>Gerando prévias de {registry.examples.generating}</span> :
+          progress ? <span>Consultando {progress.source} · {progress.loaded} componentes</span> :
           failed ? <span role="alert" className="text-warning">Não foi possível salvar a atualização. Reabra a biblioteca.</span> :
           !registry.sources.length ? "Para consultar componentes disponíveis, configure o shadcn na aba Registries." :
           updated ? <span>Última atualização em {new Date(updated).toLocaleString("pt-BR")}</span> :

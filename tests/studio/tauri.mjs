@@ -999,6 +999,45 @@ export function installTauri() {
         case "stop_registry_preview":
           (window.previewCalls ??= []).push({ command, ...args });
           return;
+        case "library_example":
+          return window.exampleCache?.[args.item] ?? null;
+        case "decide_library_examples": {
+          const pending = window.captureDecision;
+          if (!pending || pending.id !== args.id || pending.revision !== args.revision) throw new Error("Lote expirado.");
+          (window.scriptDecisions ??= []).push([pending.source, args.allow]);
+          window.captureDecision = null;
+          pending.resolve(args.allow);
+          return;
+        }
+        case "capture_library_examples": {
+          const { source, items, onReady } = args;
+          (window.exampleRequests ??= []).push({ source, items });
+          for (const item of items) {
+            if (!window.exampleFixtures?.[item]) continue;
+            (window.exampleCache ??= {})[item] = window.exampleFixtures[item];
+            onReady.onmessage(item);
+          }
+          const missing = items.filter(item => window.scriptExamples?.[item] && !window.exampleCache?.[item]);
+          if (missing.length) {
+            const revision = crypto.randomUUID();
+            const approved = await new Promise(resolve => {
+              window.captureDecision = { source, id: args.id, revision, resolve };
+              args.onOffer.onmessage({ revision, items: missing, components: missing.filter(id => window.componentExamples?.includes(id)) });
+            });
+            if (approved) for (const item of missing) {
+              (window.exampleCache ??= {})[item] = window.scriptExamples[item];
+              onReady.onmessage(item);
+            }
+          }
+          return;
+        }
+        case "stop_library_examples":
+          if (window.captureDecision?.id === args.id) {
+            window.captureDecision.resolve(false);
+            window.captureDecision = null;
+          }
+          window.stoppedExamples = true;
+          return;
         case "library_state":
         case "save_library_source":
         case "set_library_choice": {

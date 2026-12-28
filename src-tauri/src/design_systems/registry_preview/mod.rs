@@ -11,6 +11,7 @@ use loopback::PreviewHost;
 pub(crate) use surface::{NativeSurface, PreviewBounds};
 
 mod prepare;
+pub(super) use prepare::Snapshot;
 use super::library_store;
 use crate::{
     error::{AppError, AppResult},

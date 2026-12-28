@@ -47,7 +47,7 @@ export function RegistryDirectory({ project, listings, disabled, action, onList,
           void run("save", async () => {
             const saved = name.trim();
             onSaved(await api.addShadcnRegistry(saved, template.trim()), saved);
-            return "Origem cadastrada. Reconecte se o agente ainda usar a configuração anterior.";
+            return "Origem cadastrada. Ao abrir No projeto, a biblioteca vai gerar as prévias disponíveis. Reconecte se o agente ainda usar a configuração anterior.";
           });
         }}>
           <p>Use um endereço HTTPS com <code>{"{name}"}</code> e, se a origem tiver variações, <code>{"{style}"}</code>.

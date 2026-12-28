@@ -11,6 +11,7 @@ import type {
 import type { Part } from "./ComponentTemplates";
 import { useWorkbenchPreview } from "./useWorkbenchPreview";
 import { LibraryHost, LibraryPreview } from "./LibraryPreview";
+import { ExampleContext, ExampleConsent } from "./RegistryExample";
 import { RegistryPreview } from "./RegistryPreview";
 import { LibraryGallery, control } from "./LibraryGallery";
 import { LibraryDetail } from "./LibraryDetail";
@@ -145,30 +146,40 @@ export function ComponentExplorer({ catalog, activeDesignSystem, config, context
           setReceipt(undefined);
         }}>Ver instalados</button>}
       </div>}
-    <LibraryHost session={session}>
-      {/* The local export is already known during an index refresh. Keep its edits and active tab mounted. */}
-      {repoPath && !library && !selected ? <p className="p-5">Abrindo biblioteca…</p> :
-        !location.selectedKey ? <LibraryGallery {...view} registry={registry} cards={cards} links={actions.links}
-          projectName={repoPath?.split(/[\\/]/).pop()} partial={catalog.discovery?.partial}
-          onManage={library?.scope && !registry.progress ? () => setManaging(true) : undefined} onSelectRepo={onSelectRepo} /> :
-        choosing ? <div className="space-y-3 overflow-auto p-5">
-          {back}
-          <h1 className="text-base font-semibold text-ink">Escolha o componente instalado</h1>
-          {targets.map(group => <button key={group.key} className={control + " mr-2"} onClick={() => openTarget(group.key)}>
-            {group.root.name} · {group.root.importPath}
-          </button>)}
-        </div> :
-        card?.status === "available" && card.item ? (
-          <RegistryPreview key={JSON.stringify([contextKey, library?.configRevision, card.key])}
-            agentBusy={agentBusy} stylesheet={config?.tailwindCss} onInstalled={(result, summary, choice, current) => {
-              if (!onInstalled(result) || !current) return;
-              setReceipt({ item: card.key, summary, choice, warning: result.partial || !!result.warning });
-            }}
-            card={card} scope={library?.scope ?? ""} location={location} onNavigate={onNavigate} back={back} />
-        ) : card && selected && (!location.partKey || selected.parts.some(p => providerKey(p) === location.partKey))
-          ? <LibraryDetail key={card.key} {...view} actions={actions} card={card} group={selected} back={back} />
-          : <div className="p-5">{back}<p className="mt-5">Este componente ou parte não está mais na biblioteca. Confira o arquivo e o export do projeto.</p></div>}
-    </LibraryHost>
+    <ExampleContext.Provider value={registry.examples}>
+      <LibraryHost session={session}>
+        {/* The local export is already known during an index refresh. Keep its edits and active tab mounted. */}
+        {repoPath && !library && !selected ? <p className="p-5">Abrindo biblioteca…</p> :
+          !location.selectedKey ? <LibraryGallery {...view} registry={registry} cards={cards} links={actions.links}
+            projectName={repoPath?.split(/[\\/]/).pop()} partial={catalog.discovery?.partial}
+            onManage={library?.scope && !registry.progress ? () => setManaging(true) : undefined} onSelectRepo={onSelectRepo} /> :
+          choosing ? <div className="space-y-3 overflow-auto p-5">
+            {back}
+            <h1 className="text-base font-semibold text-ink">Escolha o componente instalado</h1>
+            {targets.map(group => <button key={group.key} className={control + " mr-2"} onClick={() => openTarget(group.key)}>
+              {group.root.name} · {group.root.importPath}
+            </button>)}
+          </div> :
+          card?.status === "available" && card.item ? (
+            <RegistryPreview key={JSON.stringify([contextKey, library?.configRevision, card.key])}
+              agentBusy={agentBusy} stylesheet={config?.tailwindCss} onInstalled={(result, summary, choice, current) => {
+                if (!onInstalled(result) || !current) return;
+                setReceipt({ item: card.key, summary, choice, warning: result.partial || !!result.warning });
+              }}
+              card={card} scope={library?.scope ?? ""} location={location} onNavigate={onNavigate} back={back} />
+          ) : card && selected && (!location.partKey || selected.parts.some(p => providerKey(p) === location.partKey))
+            ? <LibraryDetail key={card.key} {...view} actions={actions} card={card} group={selected} back={back}
+                installation={card.status === "installed" ? {
+                  item: installs[card.key], busy: agentBusy, stylesheet: config?.tailwindCss,
+                  onInstalled(result, summary, current) {
+                    if (!onInstalled(result) || !current) return;
+                    setReceipt({ item: installs[card.key], summary, choice: card.key, warning: result.partial || !!result.warning });
+                  },
+                } : undefined} />
+            : <div className="p-5">{back}<p className="mt-5">Este componente ou parte não está mais na biblioteca. Confira o arquivo e o export do projeto.</p></div>}
+      </LibraryHost>
+    </ExampleContext.Provider>
+    {registry.offer && <ExampleConsent offer={registry.offer} decide={registry.decide} />}
     {managing && library && <LibraryManage groups={groups} library={library} onChange={setLibrary} onClose={() => setManaging(false)} />}
     {trustDialog}
   </section>;

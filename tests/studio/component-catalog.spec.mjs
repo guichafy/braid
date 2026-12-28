@@ -2708,7 +2708,7 @@ async function openInstall(page, slug = "bundle") {
 
 test("library install keeps a conflicting local button", async ({ page }) => {
   const region = await openInstall(page, "button");
-  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar").click();
   await expect(region.getByRole("checkbox")).not.toBeChecked();
   await button(region, "Instalar no projeto").click();
   await expect(region.getByText(/Mantidos: 1/)).toBeVisible();
@@ -2720,17 +2720,22 @@ test("library install keeps a conflicting local button", async ({ page }) => {
 
 test("library install selects the chosen export", async ({ page }) => {
   const region = await openInstall(page);
-  await button(region, "Preparar prévia").click();
+  await button(region, "Testar componente").click();
   await region.getByRole("combobox").selectOption({ index: 2 });
   await button(region, "Autorizar prévia").click();
   await expect(region.getByLabel("Prévia externa")).toBeVisible();
-  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar").click();
   await expect(region.getByLabel("Prévia externa")).toHaveCount(0);
   await button(region, "Instalar no projeto").click();
   const heading = region.getByRole("heading", { level: 1 });
   const installedBadge = region.getByText("Instalado", { exact: true });
   await expect(heading).toHaveText("Calendar");
   await expect(installedBadge).toBeVisible();
+  await expect(button(region, "Instalar")).toHaveCount(0);
+  await button(region, "Revisar instalação").click();
+  await expect(region.getByRole("region", { name: "Revisão da instalação" })).toContainText("@studio/bundle");
+  await button(region, "Cancelar").click();
+  await expect(heading).toHaveText("Calendar");
   expect(await page.evaluate(() => window.previewCalls.at(-1).command)).toBe("stop_registry_preview");
   await button(region, "Voltar à galeria").click();
   await expect(region.getByRole("button", { name: /^Disponíveis/ })).toHaveAttribute("aria-pressed", "true");
@@ -2742,7 +2747,7 @@ test("library install selects the chosen export", async ({ page }) => {
 test("library install ignores another profile", async ({ page }) => {
   const region = await openInstall(page);
   const gate = await holdAnswer(page, "add_shadcn_items");
-  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar").click();
   await button(region, "Instalar no projeto").click();
   await gate.held();
   await page.evaluate(() => {
@@ -2760,11 +2765,11 @@ test("library install ignores another profile", async ({ page }) => {
 test("library install declines packages then chooses between installed roots without preview", async ({ page }) => {
   const region = await openInstall(page);
   await page.evaluate(() => { window.pendingInstall = { command: "pnpm add", revision: "i1" }; });
-  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar").click();
   await expect(button(region, "Confiar e instalar")).toBeVisible();
   await button(region, "Cancelar").click();
   expect((await requests(page)).some(r => r.command === "add_shadcn_items")).toBe(false);
-  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar").click();
   await button(region, "Confiar e instalar").click();
   await region.getByRole("button", { name: /^DatePicker/ }).click();
   await expect(region.getByRole("heading", { level: 1 })).toHaveText("DatePicker");
@@ -2777,9 +2782,9 @@ test("library install reports incomplete changes without claiming ownership or r
     window.previewError = "O item exige uma dependência fora do conjunto verificado.";
     window.installFailure = { partial: true, warning: "Instalação não confirmada." };
   });
-  await button(region, "Preparar prévia").click();
+  await button(region, "Testar componente").click();
   await expect(region.getByRole("alert")).toContainText("dependência");
-  await button(region, "Revisar instalação").click();
+  await button(region, "Instalar").click();
   await button(region, "Instalar no projeto").click();
   await expect(region.getByRole("alert")).toContainText("Instalação não confirmada");
   await expect(region.getByText("Disponível", { exact: true })).toBeVisible();
@@ -2908,7 +2913,7 @@ test("library journey discovers previews and installs without duplicates", async
     await expect(region.getByText("Nenhum componente encontrado.")).toBeVisible();
     await button(region, "Atualizar registries").click();
     await calendarCards.press("Enter");
-    await button(region, "Preparar prévia").click();
+    await button(region, "Testar componente").click();
     await button(region, "Autorizar prévia").click();
     await expect(region.getByLabel("Prévia externa")).toBeVisible();
     const generation = () => page.evaluate(() => window.previewCalls.findLast(call => call.tree)?.generation);
@@ -2916,10 +2921,10 @@ test("library journey discovers previews and installs without duplicates", async
     await button(region, "Restaurar valores").click();
     await expect.poll(generation).toBe(1);
     await button(region, "Encerrar prévia").click();
-    await button(region, "Preparar prévia").click();
+    await button(region, "Testar componente").click();
     await button(region, "Autorizar prévia").click();
     await button(region, "Encerrar prévia").waitFor();
-    await button(region, "Revisar instalação").click();
+    await button(region, "Instalar").click();
     await expect(region.getByRole("region", { name: "Revisão da instalação" })).toContainText(calendar.filePath);
     const calls = await page.evaluate(() => window.previewCalls.filter(c => /^(start|stop)_/.test(c.command)));
     expect(calls.map(c => c.command)).toEqual(["start_registry_preview", "stop_registry_preview",
@@ -2977,4 +2982,36 @@ test("library detail shows the actual fields of a standalone Avatar", async ({ p
   await explorer(page).getByLabel("src *").fill("picture.png");
   await button(explorer(page), "Ver JSX").click();
   await expect(explorer(page).getByRole("tabpanel")).toContainText('<Avatar src="picture.png" />');
+});
+
+test("library install reviews a verified origin without an index and keeps local edits on cancel", async ({ page }) => {
+  await setupColorProject(page);
+  await page.evaluate(() => {
+    window.projectDocuments.detectedShadcn = { uiAlias: "@/components/ui", registries: ["@cupertinoui"], base: "base" };
+    const { filePath, name, exportType } = window.projectDocuments.componentCatalog.localComponents[1];
+    const ipc = window.__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = async (command, ...args) => {
+      const result = await invoke(command, ...args);
+      if (command === "library_state") result.installs[JSON.stringify([filePath, name, exportType])] = "@cupertinoui/button";
+      return result;
+    };
+  });
+  await button(page, "Abrir projeto").click();
+  await explore(page);
+  const region = explorer(page);
+  await galleryCard(page, "Button").click();
+  await expect(region.getByText("Instalado", { exact: true })).toBeVisible();
+  await region.getByLabel("Conteúdo").fill("Salvar");
+  await button(region, "Revisar instalação").click();
+  await expect(region.getByRole("region", { name: "Revisão da instalação" })).toContainText("@cupertinoui/button");
+  await button(region, "Cancelar").click();
+  await expect(region.getByLabel("Conteúdo")).toHaveValue("Salvar");
+  expect((await requests(page)).map(r => r.command)).toEqual(["plan_shadcn_add"]);
+  await button(region, "Voltar à galeria").click();
+  await region.getByRole("button", { name: /^Locais/ }).click();
+  await galleryCard(page, "MetricCard").click();
+  await expect(region.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(button(region, "Revisar instalação")).toHaveCount(0);
+  await expect(button(region, "Instalar")).toHaveCount(0);
 });

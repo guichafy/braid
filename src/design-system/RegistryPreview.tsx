@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Play, Square } from "lucide-react";
+import { Download, ExternalLink, Play, Square } from "lucide-react";
+import { externalDemo, RegistryExample } from "./RegistryExample";
+import { primary as primaryButton } from "./registryUi";
 import { RegistryInstallReview } from "./RegistryInstallReview";
 import type { PreviewBounds, PreviewOffer, RegistrySession, ShadcnAddOutcome } from "../types";
 import type { LibraryCard, LocalGroup } from "../lib/componentLibrary";
@@ -7,7 +9,7 @@ import type { ExampleNode } from "../lib/componentExample";
 import { api } from "../lib/tauri";
 import type { LibraryView } from "./ComponentExplorer";
 import { LibraryDetail } from "./LibraryDetail";
-import { control, Status } from "./LibraryGallery";
+import { control, stage, Status } from "./LibraryGallery";
 
 interface Props extends Pick<LibraryView, "location" | "onNavigate"> {
   scope: string;
@@ -91,6 +93,7 @@ export function RegistryPreview({ scope, card, back, location, onNavigate, agent
   const operation = useRef<string | null>(null);
   const sequence = useRef(0);
   const group = offer?.choices.find(choice => choice.key === selected);
+  const demo = externalDemo(card.key);
   function stop() {
     const id = operation.current;
     operation.current = null;
@@ -116,7 +119,7 @@ export function RegistryPreview({ scope, card, back, location, onNavigate, agent
     cancel();
     const message = String(reason).replace(/^(Error: )?(Invalid input: )?/, "");
     setError(/^(A prévia|O item|O projeto|Este item|Não foi possível|Nenhum export|Prévia externa)/.test(message)
-      ? message : "Não foi possível abrir a prévia. Prepare o item novamente.");
+      ? message : "Não foi possível abrir a prévia interativa. Tente novamente.");
   }
   async function prepare() {
     const id = operationId();
@@ -174,11 +177,13 @@ export function RegistryPreview({ scope, card, back, location, onNavigate, agent
       if (current) setReview(undefined);
       onInstalled(result, summary, review, current);
     }} />;
-  const install = <button className={control} disabled={agentBusy || !!busy} onClick={openReview}>Revisar instalação</button>;
+  const install = <button className={primaryButton} disabled={agentBusy || !!busy} onClick={openReview}>
+    <Download size={14} />Instalar
+  </button>;
   const appearance = offer && <span className="text-muted">
     {offer.base === "base" ? "Base UI" : "Radix UI"} · {offer.themeMode === "project" ? "Tema do projeto" : "Tema padrão da origem"}
   </span>;
-  if (session && group) return <LibraryDetail card={card} group={group} back={back} location={location}
+  if (session && group) return <LibraryDetail card={card} group={{ ...group, base: offer?.base }} back={back} location={location}
     onNavigate={onNavigate} controls={<>
       <code>{card.key}</code>{appearance}{install}
       <button className={control} onClick={cancel}><Square size={12} />Encerrar prévia</button>
@@ -186,37 +191,56 @@ export function RegistryPreview({ scope, card, back, location, onNavigate, agent
       <Surface tree={"tree" in example ? example.tree : null} send={(bounds, tree) => send(bounds, tree, generation)} />
       {"issue" in example && <span>{example.issue}</span>}
     </>} />;
-  return <article aria-label={card.key} className="braid-scroll space-y-4 overflow-auto p-5">
-    {back}
-    <header className="flex flex-wrap items-center gap-2">
-      <h1 className="break-all text-xl font-semibold text-ink">{card.name}</h1>
-      <Status status={card.status} />
-    </header>
-    <p className="break-all text-muted">{card.key}</p>
-    {card.item?.description && <p className="max-w-prose break-words">{card.item.description}</p>}
-    {card.conflict && <p className="text-warning">Arquivo existente</p>}
-    {error && <p role="alert" className="text-danger">{error}</p>}
-    {offer && <div className="max-w-2xl space-y-3 rounded-xl border border-line bg-panel p-4">
-      <div className="flex flex-wrap items-center gap-2"><strong>{card.key}</strong>{appearance}</div>
-      <p className="break-words">Dependências · {offer.dependencies.join(", ")}</p>
-      <p>Ao autorizar, o Braid baixa as dependências e executa código de terceiros em um ambiente isolado.
-        A autorização vale só para esta prévia e não instala o item no projeto.</p>
-      <code className="block text-muted">Revisão {offer.revision.slice(0, 12)}</code>
-      {offer.choices.length > 1 && <label className="flex flex-wrap items-center gap-2">Componente
-        <select className={control + " max-w-full"} value={selected} disabled={!!busy} onChange={event => select(event.target.value)}>
-          <option value="">Escolha um export</option>
-          {offer.choices.map(choice => <option key={choice.key} value={choice.key}>
-            {choice.root.name} · {choice.root.importPath}
-          </option>)}
-        </select>
-      </label>}
-    </div>}
-    <div className="flex flex-wrap items-center gap-3">
-      {busy ? <span role="status">{busy}</span> : offer ?
-        <button className={control} disabled={!group} onClick={start}><Play size={14} />Autorizar prévia</button> :
-        <button className={control} onClick={prepare} disabled={!scope}>Preparar prévia</button>}
-      {install}
-      {(busy || offer) && operation.current && <button className={control} onClick={cancel}>Cancelar</button>}
+  return <article aria-label={card.key} className="braid-scroll flex-1 overflow-y-auto p-4 @4xl:px-6">
+    <div className="mx-auto max-w-6xl space-y-4">
+      {back}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h1 className="truncate font-mono text-xl font-semibold text-ink">{card.name}</h1>
+            <Status status={card.status} />
+          </div>
+          <code className="mt-1 block break-all text-accent">{card.key}</code>
+        </div>
+        {install}
+      </header>
+      <div className="overflow-hidden rounded-xl border border-line bg-panel">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-muted">
+          <span>Exemplo do catálogo · {card.source}</span>
+          {busy ? <span role="status">{busy}</span> : demo ?
+            <button className="inline-flex items-center gap-1.5 py-1 text-accent hover:underline"
+              onClick={() => {
+                setError("");
+                void api.openExternalPage(demo).catch(() => setError("Não foi possível abrir o exemplo no navegador."));
+              }}>
+              Testar no site do CupertinoUI<ExternalLink size={13} />
+            </button> : !offer &&
+            <button className={control} onClick={prepare} disabled={!scope}><Play size={14} />Testar componente</button>}
+          {(busy || offer) && operation.current && <button className={control} onClick={cancel}>Cancelar</button>}
+        </div>
+        {!offer && <div className={stage + " h-[clamp(280px,48vh,560px)]"}>
+          <RegistryExample id={card.key} detail />
+        </div>}
+        {offer && <div className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center gap-2"><strong>{card.key}</strong>{appearance}</div>
+          <p className="break-words">Dependências · {offer.dependencies.join(", ")}</p>
+          <p>Ao autorizar, o Braid baixa as dependências e executa código de terceiros em um ambiente isolado.
+            A autorização vale só para esta prévia e não instala o item no projeto.</p>
+          <code className="block text-muted">Revisão {offer.revision.slice(0, 12)}</code>
+          {offer.choices.length > 1 && <label className="flex flex-wrap items-center gap-2">Componente
+            <select className={control + " max-w-full"} value={selected} disabled={!!busy} onChange={event => select(event.target.value)}>
+              <option value="">Escolha um export</option>
+              {offer.choices.map(choice => <option key={choice.key} value={choice.key}>
+                {choice.root.name} · {choice.root.importPath}
+              </option>)}
+            </select>
+          </label>}
+          <button className={control} disabled={!group || !!busy} onClick={start}><Play size={14} />Autorizar prévia</button>
+        </div>}
+      </div>
+      {card.item?.description && <p className="max-w-prose break-words">{card.item.description}</p>}
+      {card.conflict && <p className="text-warning">Arquivo existente</p>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
     </div>
   </article>;
 }
