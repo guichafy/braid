@@ -3,14 +3,15 @@
 //! The author can write anything there. An entry is only read: nothing in it is run, and whatever goes in an
 //! address is checked first. One that cannot be used says why, without quoting it.
 
-use super::download::{self, Hosts, GITHUB, ROOT};
+use super::download::{self, Hosts, ROOT};
 use super::format::{
     fold, inside, is_invisible, lists_root_skills, Object, AGENTS, COMMANDS, SKILLS,
 };
-use super::{clean, invalid, is_valid_name, PackageFile, OWN};
+use super::{clean, hex, invalid, is_valid_name, sorted, PackageFile, OWN};
 use crate::design_systems::marketplace::repository;
 use crate::error::{AppError, AppResult};
-use serde_json::Value;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 /// Where a repository has its list. The first one that exists counts.
@@ -214,6 +215,11 @@ impl Place<'_> {
     }
 }
 
+/// The plugins of the app are known by these names.
+pub(super) fn is_reserved(name: &str) -> bool {
+    [OWN, "shadcn"].contains(&&*fold(name))
+}
+
 /// What is wrong with an entry, wherever the plugin is.
 fn refusal(entry: &Object) -> Option<&'static str> {
     let is_text = |key: &str| entry.get(key).is_none_or(Value::is_string);
@@ -222,8 +228,7 @@ fn refusal(entry: &Object) -> Option<&'static str> {
     };
     if !is_valid_name(name) {
         Some(NAME)
-    } else if [OWN, "shadcn"].contains(&&*fold(name)) {
-        // The plugins of the app are known by these names.
+    } else if is_reserved(name) {
         Some(RESERVED)
     } else if !is_text("description") || !is_text("version") {
         Some(MALFORMED)
@@ -262,25 +267,25 @@ fn reference(declared: &Value) -> Result<Option<String>, &'static str> {
     }
 }
 
-/// The commit and the files of a plugin of `catalog`. Nothing is saved.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the review of a plugin calls it")
-)]
-pub(crate) async fn resolve(
-    client: &reqwest::Client,
-    catalog: &[Listed],
-    listed: &Listed,
-) -> AppResult<(String, Vec<PackageFile>)> {
-    resolve_from(client, &GITHUB, catalog, listed).await
+/// A plugin that was just downloaded, in memory.
+pub(super) struct Resolved {
+    /// Where its files are, which is not always the marketplace.
+    pub repository: String,
+    pub path: String,
+    pub commit: String,
+    pub files: Vec<PackageFile>,
+    /// Folders of other plugins that did not come with it.
+    pub left_out: Vec<String>,
+    /// Tells it from another version, by the same rule as `Listed::content`.
+    pub content: String,
 }
 
-async fn resolve_from(
+pub(super) async fn resolve(
     client: &reqwest::Client,
     hosts: &Hosts<'_>,
     catalog: &[Listed],
     listed: &Listed,
-) -> AppResult<(String, Vec<PackageFile>)> {
+) -> AppResult<Resolved> {
     let (source, path, commit) = match &listed.origin {
         Origin::Folder {
             source,
@@ -300,8 +305,40 @@ async fn resolve_from(
         }
     };
     let others = others(catalog, listed);
-    let files = download::package_from(client, hosts, source, &commit, path, &others).await?;
-    Ok((commit, files))
+    let found = download::package_from(client, hosts, source, &commit, path, &others).await?;
+    Ok(Resolved {
+        content: listed.content(&commit, Some(&found.fingerprint)),
+        repository: source.clone(),
+        path: path.clone(),
+        commit,
+        files: found.files,
+        left_out: found.left_out,
+    })
+}
+
+impl Listed {
+    /// Tells a version of the plugin from another. `commit` is the one of its repository. In a folder of the
+    /// marketplace `files` counts in its place, because every change of another plugin makes a new commit.
+    pub fn content(&self, commit: &str, files: Option<&str>) -> String {
+        let place = match &self.origin {
+            Origin::Repository { source, path, .. } => json!([source, path, commit]),
+            _ => json!(files),
+        };
+        // What an entry says of the plugin can change without anything else to review.
+        let kept: Object = ["version", "skills", "commands", "agents", "hooks", "mcpServers"]
+            .into_iter()
+            .filter_map(|key| Some((key.to_owned(), self.entry.get(key)?.clone())))
+            .collect();
+        hex(&Sha256::digest(json!([place, sorted(&kept.into())]).to_string())[..16])
+    }
+
+    /// Of a plugin in a folder of the marketplace, by the list of all the files that this one has.
+    pub fn fingerprint(&self, catalog: &[Listed], tree: &Value) -> Option<String> {
+        match &self.origin {
+            Origin::Folder { path, .. } => download::fingerprint(tree, path, &others(catalog, self)),
+            _ => None,
+        }
+    }
 }
 
 /// The folders of other plugins inside the one of this plugin, which happens when it is at the root. Those in the
@@ -327,10 +364,9 @@ fn others<'c>(catalog: &'c [Listed], listed: &Listed) -> Vec<&'c str> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::download::tests::{blob, serve, tree_of, COMMIT};
+    use super::super::download::{tests::{serve, text_blob, tree_of, COMMIT}, GITHUB};
     use super::super::{read_package, PackageKind};
     use super::*;
-    use serde_json::json;
     use std::collections::BTreeMap;
 
     const SOURCE: &str = "team/market";
@@ -388,7 +424,7 @@ mod tests {
             nodes
                 .entry(format!("{source}@{commit}"))
                 .or_default()
-                .push(blob(path, "100644", text.len()));
+                .push(text_blob(path, "100644", text));
             served.insert(format!("/{address}"), text.as_bytes().to_vec());
         }
         for (place, nodes) in nodes {
@@ -410,14 +446,16 @@ mod tests {
         let hosts = Hosts {
             api: &host,
             files: &host,
+            npm: &host,
         };
         let client = download::client().unwrap();
-        let found = resolve_from(&client, &hosts, catalog, listed)
+        let found = resolve(&client, &hosts, catalog, listed)
             .await
-            .map(|(commit, files)| {
+            .map(|found| {
                 (
-                    commit,
-                    files
+                    found.commit,
+                    found
+                        .files
                         .into_iter()
                         .map(|file| file.path.display().to_string())
                         .collect(),
@@ -946,7 +984,8 @@ mod tests {
         // One request of the API for each. The review of all of them would pass what GitHub allows in an hour.
         let get = |name: &str| catalog.iter().find(|it| it.name == name).unwrap();
         for name in ["commit-commands", "42crunch-api-security-testing"] {
-            let (commit, mut files) = resolve(&client, &catalog, get(name)).await.unwrap();
+            let found = resolve(&client, &GITHUB, &catalog, get(name)).await.unwrap();
+            let (commit, mut files) = (found.commit, found.files);
             let package =
                 read_package(PackageKind::Plugin, &mut files, Some(&get(name).entry)).unwrap();
             let items: Vec<_> = package.items.iter().map(|it| &it.id).collect();
@@ -958,7 +997,7 @@ mod tests {
             );
             assert!(!items.is_empty());
         }
-        let error = resolve(&client, &catalog, get("code-modernization"))
+        let error = resolve(&client, &GITHUB, &catalog, get("code-modernization"))
             .await
             .err()
             .unwrap()

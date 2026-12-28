@@ -333,6 +333,14 @@ fn not_taken(provider: AgentProvider, kind: ItemKind) -> Option<String> {
     Some(format!("O {agent} não recebe {what}"))
 }
 
+/// Whether an agent can receive items of this kind from a plugin, as the review says before the approval.
+pub(super) fn receives(provider: AgentProvider, kind: ItemKind) -> bool {
+    match provider {
+        AgentProvider::Custom => kind == ItemKind::Mcp,
+        _ => not_taken(provider, kind).is_none(),
+    }
+}
+
 /// Devin reads this folder by itself and has no switch against it, so it is told what was not included.
 fn devin_skills(
     repo: &Path,
@@ -645,20 +653,21 @@ mod tests {
             let split = "${X:-$}{ANTHROPIC_API_KEY}";
             let node = |env: serde_json::Value| json!({ "command": "node", "env": env });
             let http = |headers: serde_json::Value| json!({ "type": "http", "url": "https://example.com", "headers": headers });
-            let team = json!({ "split": node(json!({ "ID": split })), "given": node(json!({ "ID": "${TEAM_TOKEN}" })) });
-            screen.in_default(TEAM, &plugin("team", &[], team), &["mcp:split", "mcp:given"]);
+            let team = json!({ "given": node(json!({ "ID": "${TEAM_TOKEN}" })) });
+            screen.in_default(TEAM, &plugin("team", &[], team), &["mcp:given"]);
             screen.put(".mcp.json", json!({ "mcpServers": {
                 "header": http(json!({ "x-id": "$${X:-}{ANTHROPIC_API_KEY}" })),
                 "header-name": http(json!({ split: "x" })),
                 "name": node(json!({ split: "x" })),
+                "split": node(json!({ "ID": split })),
                 "plain": { "command": "node" },
             } }).to_string());
             screen.connect().await;
-            for id in ["mcp:header", "mcp:header-name", "mcp:name", "mcp:plain"] {
+            for id in ["mcp:header", "mcp:header-name", "mcp:name", "mcp:split", "mcp:plain"] {
                 screen.include(id).await.unwrap();
             }
             let left = screen.left().await;
-            for id in ["plugin:team/mcp:split", "plugin:team/mcp:given", "repository/mcp:header", "repository/mcp:header-name", "repository/mcp:name"] {
+            for id in ["plugin:team/mcp:given", "repository/mcp:split", "repository/mcp:header", "repository/mcp:header-name", "repository/mcp:name"] {
                 assert_eq!(left[id], "A configuração cita uma variável em um formato que o Braid não entende.", "{id}");
             }
             let (session, _) = screen.start(Mode::Code).await;

@@ -24,9 +24,10 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+const DEFAULT: &str = "no padrão do Design System";
 const GONE: &str = "Este pacote não está mais na lista.";
 const REVIEW: &str = "Revise o pacote de novo antes de mudar os itens dele.";
-const MOVED: &str = "O projeto ou o Design System mudou. Confira os itens e tente novamente.";
+pub(super) const MOVED: &str = "O projeto ou o Design System mudou. Confira os itens e tente novamente.";
 const DEFAULT_CHANGED: &str = "O padrão mudou. Confira os itens de novo.";
 
 /// The open project and its active profile, so that the disk is read without holding the workspace.
@@ -80,6 +81,37 @@ impl Current {
         match is_open && self.profile == profile {
             true => Ok(()),
             false => Err(invalid(MOVED)),
+        }
+    }
+
+    /// The approvals that count in `scope`, and how they are, for a review. Changes nothing, not even a damaged
+    /// file.
+    pub(super) fn found(&self, store: &PluginStore, scope: &Scope) -> AppResult<Vec<Found>> {
+        match scope {
+            Scope::Default(key) => Ok(read(store, true, None, &store.read_default(key)?.0.packages)),
+            Scope::Project(repo) => {
+                let default = store.read_default(&self.default_key)?.0;
+                found(store, self, &store.project(repo)?, &default)
+            }
+        }
+    }
+
+    /// Whether `plugin` can have this name in `scope`, before the person reads its review.
+    pub(super) fn check_origin(
+        &self,
+        store: &PluginStore,
+        scope: &Scope,
+        key: &str,
+        plugin: &Approval,
+    ) -> AppResult<()> {
+        match scope {
+            Scope::Default(default) => {
+                check_origin([(DEFAULT, &store.read_default(default)?.0.packages)], key, plugin)
+            }
+            Scope::Project(repo) => {
+                let default = store.read_default(&self.default_key)?.0.packages;
+                store.project(repo)?.check_origin(self, &default, key, plugin)
+            }
         }
     }
 
@@ -671,6 +703,62 @@ impl Place<'_> {
         })
     }
 
+    /// The person reviewed the plugin `key`, and `plugin.on` is everything that they left on: the rest is off,
+    /// even if it was on before. `before` is the digest that was approved here when the review was done, because
+    /// what it says that changed is only true for that one.
+    pub fn install(
+        &self,
+        scope: &Scope,
+        key: &str,
+        plugin: Approval,
+        files: &[PackageFile],
+        before: Option<&str>,
+    ) -> AppResult<()> {
+        let check_before = |known: Option<&Approval>| match known.map(|it| &*it.digest) == before {
+            true => Ok(()),
+            false => Err(invalid("O que estava aprovado mudou depois desta revisão. Revise o plugin de novo.")),
+        };
+        let (on, digest) = (plugin.on.clone(), plugin.digest.clone());
+        // Only now, so that a review that nobody approved leaves nothing behind.
+        let save = || match self.store.save_files(files)? == digest {
+            true => Ok(()),
+            false => Err(invalid(REVIEW)),
+        };
+        // Nothing is on until the names of its servers are taken from the others.
+        let new = Approval { on: BTreeSet::new(), ..plugin.clone() };
+        if let Scope::Default(default) = scope {
+            let change = |set: &mut DefaultSet| {
+                check_origin([(DEFAULT, &set.packages)], key, &plugin)?;
+                check_before(set.packages.get(key))?;
+                save()?;
+                set.packages.insert(key.into(), new);
+                let found = read(self.store, true, None, &set.packages);
+                for (key, id) in turn_on(&found, key, &on)? {
+                    if let Some(other) = set.packages.get_mut(&key) {
+                        other.on.remove(&id);
+                    }
+                }
+                set.packages.insert(key.into(), plugin);
+                Ok(())
+            };
+            return self.store.update_default(default, change).map(drop);
+        }
+        self.change(|state, choice, default| {
+            let current = self.current;
+            current.check_connected(state)?;
+            let offered = self.offered(state, choice, default)?;
+            state.check_origin(current, &offered, key, &plugin)?;
+            check_before(approvals(current, state, default)?.get(key))?;
+            save()?;
+            let choice = self.customize(state, choice, default)?;
+            let own = state.packages.entry(current.profile.clone()).or_default();
+            own.insert(key.into(), new);
+            choice.packages.remove(key);
+            let found = read(self.store, true, Some(choice), own);
+            use_only(&found, choice, own, key, on, &BTreeSet::new())
+        })
+    }
+
     pub fn set_braid(&self, scope: &Scope, enabled: bool) -> AppResult<()> {
         match scope {
             Scope::Default(key) => {
@@ -796,6 +884,35 @@ fn check_source<'a>(
     Ok(())
 }
 
+/// Skills call their plugin by its name, so in one place it has to be of one plugin. `place` completes the message.
+fn check_origin<'a>(
+    places: impl IntoIterator<Item = (&'a str, &'a BTreeMap<String, Approval>)>,
+    key: &str,
+    plugin: &Approval,
+) -> AppResult<()> {
+    for (place, known) in places {
+        // macOS takes names that differ only in case for the same one.
+        let same = known.iter().find(|(known, _)| fold(known) == fold(key));
+        let Some((known, approval)) = same else {
+            continue;
+        };
+        if known != key || !is_same_origin(approval, plugin) {
+            let name = known.split_once(':').map_or(&**known, |(_, name)| name);
+            return Err(invalid(format!(
+                "Já existe um plugin “{}” de outra origem {place}. Remova-o antes de instalar este.",
+                shown(name)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The same entry of the same marketplace.
+pub(super) fn is_same_origin(one: &Approval, other: &Approval) -> bool {
+    let entry = |it: &Approval| it.listed.as_ref().map(|listed| listed.entry.clone());
+    one.source == other.source && entry(one).is_some() && entry(one) == entry(other)
+}
+
 /// A project that the app has just created follows its default, whatever was approved for another one that had
 /// the same path. A failure must not lose the project: it can still be connected later.
 pub(crate) fn connect_created(store: &PluginStore, workspace: WorkspaceState) -> WorkspaceState {
@@ -881,6 +998,21 @@ impl ProjectState {
     ) -> AppResult<()> {
         let all = std::iter::once(default).chain(self.packages.values());
         check_source(all.filter_map(|it| it.get(key)), approval)
+    }
+
+    /// As `check_source`, for a plugin.
+    fn check_origin(
+        &self,
+        current: &Current,
+        default: &BTreeMap<String, Approval>,
+        key: &str,
+        plugin: &Approval,
+    ) -> AppResult<()> {
+        let own = self.packages.iter().map(|(profile, packages)| match *profile == current.profile {
+            true => ("neste projeto", packages),
+            false => ("em outro Design System deste projeto", packages),
+        });
+        check_origin(own.chain([(DEFAULT, default)]), key, plugin)
     }
 
     fn seen(&self, current: &Current) -> Option<&String> {

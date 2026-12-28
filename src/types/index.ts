@@ -1231,7 +1231,7 @@ export interface MarketplacePreview {
   plugins: string[];
 }
 
-/** A plugin of a source. Nothing installs it from here yet, so it is apart from `MarketplaceItem`. */
+/** A plugin of a source. It is only installed after `reviewPackage`, so it is apart from `MarketplaceItem`. */
 export interface MarketplacePlugin {
   name: string;
   source: string;
@@ -1299,6 +1299,8 @@ export interface SetupPackage {
   docs: string | null;
   /** It comes with the app. */
   builtin: boolean;
+  /** Name in the list of `source`, to review it again. Only for a plugin of a marketplace. */
+  entry: string | null;
   /** `false` when it is not approved here. It can still show what the default has. */
   known: boolean;
   /** Of the files. An approval is only for the ones that the person saw. Empty when only the name is known. */
@@ -1306,6 +1308,62 @@ export interface SetupPackage {
   items: SetupItem[];
   /** What the package has and no agent receives. */
   unsupported: string[];
+}
+
+/** What a plugin of a marketplace has, before it is installed or updated. Everything in it that comes from an author is
+ *  plain text. The files wait in the backend, and only `token` goes back.
+ *
+ *  Who made the commit is not known: GitHub answers with the commits of forks under the address of the original
+ *  repository. The screen must not say that somebody published it. */
+export interface PackageReview {
+  /** Installs this content once, in the same scope. Another review of the plugin ends it, and so does another project,
+   *  profile or agent, or a change of what the agent uses. After an error it is still good, unless the error asks for
+   *  another review. */
+  token: string;
+  /** `items` has the commands as they run, and `state` is how each one would start. */
+  package: SetupPackage;
+  /** The other name that the plugin has in the marketplace. */
+  listedAs: string | null;
+  /** `owner/name` of where the files come from. It may not be `package.source`. */
+  repository: string;
+  commit: string;
+  /** The plugin is already approved in this scope, in this version or in another. */
+  update: boolean;
+  /** Ids of the items that come checked. An item that needs a key does not, and neither does one in `taken`. */
+  on: string[];
+  /** What the update has that the approved version does not. `null` in the first approval, and with `update` when the
+   *  approved files were lost: then nobody can tell what changed. */
+  changes: PackageChanges | null;
+  /** Where the approved version came from, when it is not `repository`. */
+  previousRepository: string | null;
+  /** What was on, and the new version does not have. */
+  removed: { kind: SetupItemKind; name: string }[];
+  /** `receives` has the ids of the items that each agent can take. */
+  agents: { name: string; receives: string[] }[];
+  /** Hooks and servers that need another item on, which is the one in `with`. */
+  depends: { id: string; with: string }[];
+  /** Servers with the name of one that is on. Turning `id` on turns off the one of the package named `with`. */
+  taken: { id: string; with: string }[];
+  /** Folders that are not in the package, because they are of other plugins of the marketplace. */
+  leftOut: string[];
+}
+
+/** Without items and files, and without `previousRepository`, nothing in the package changed. */
+export interface PackageChanges {
+  /** Items of every kind. An item with another name is new, and comes checked even if the old one was off. */
+  items: { id: string; change: "new" | "edited" }[];
+  /** Files that no item above explains, at most 100. A hook or a server may use one without citing it. The ones of an
+   *  item in `removed` are here too. The entry of the marketplace has a name instead of a path. */
+  files: { path: string; change: "new" | "edited" | "removed" }[];
+  /** How many of those files there are. */
+  total: number;
+}
+
+export interface PackageUpdates {
+  /** `version` is the one that the marketplace says, or a commit. */
+  updates: { key: string; version: string }[];
+  /** Nobody knows whether these have an update. */
+  unchecked: { key: string; reason: string }[];
 }
 
 /** An item that the screen said would be on: `<package>/<item>`, with the digest of its package. */

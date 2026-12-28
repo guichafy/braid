@@ -724,6 +724,163 @@ test("the list of defaults has the profiles that do not use shadcn", async ({ pa
   expect(await call("accept_builtin_package", { scope, key: SHADCN })).toContain("Selecione um repositório");
 });
 
+/** A source with one plugin, whose name in the list is not the one of its manifest. */
+const offerPlugin = (page, more = {}, blocked = null) => page.evaluate(([given, blocked]) => {
+  const source = "team/market";
+  window.marketplace.sources = [...window.marketplace.sources.filter((it) => it.id !== source), { id: source, name: "market", enabled: true, custom: true }];
+  window.marketplace.plugins = [{ name: "flow-tools", source, version: null, summary: "", docs: `https://github.com/${source}`, blocked }];
+  window.marketplacePlugins[`${source}/flow-tools`] = {
+    name: "flow", version: "1.0.0", commit: "a".repeat(40), digest: "111111111111", unsupported: ["LSP"],
+    items: [
+      { id: "skill:deploy", kind: "skill", name: "deploy" },
+      { id: "command:ship", kind: "command", name: "ship", uses: ["commands/ship.md"] },
+      { id: "mcp:flow", kind: "mcp", name: "flow", detail: "npx --yes @team/flow@1.0.0", uses: ["scripts/flow.sh"] },
+      { id: "mcp:cloud", kind: "mcp", name: "cloud", detail: "https://flow.example/mcp", remote: true, needs: "FLOW_KEY" },
+      { id: "hook:Stop:1", kind: "hook", name: "Stop", detail: "Comando: ./check.sh" },
+    ],
+    files: { "scripts/flow.sh": "1", "commands/ship.md": "1", "README.md": "1" },
+    ...given,
+  };
+}, [more, blocked]);
+const ofPlugin = { source: "team/market", name: "flow-tools" };
+const FLOW = "plugin:flow";
+
+test("only the reviewed content of a plugin is installed, once and in its scope", async ({ page }) => {
+  const call = caller(page);
+  const act = actor(page);
+  const reviewed = (of = scope) => call("review_package", { scope: of, ...ofPlugin });
+  const approve = (token, on, of = scope) => call("approve_package", { scope: of, token, on });
+  await offerPlugin(page);
+  expect(await reviewed()).toContain("Use o padrão do shadcn/ui para instalar.");
+  await act.connect();
+  const before = await call("get_agent_setup", { scope });
+  const review = await reviewed();
+  expect(review).toMatchObject({
+    listedAs: "flow-tools", repository: "team/market", commit: "a".repeat(40), update: false, changes: null, previousRepository: null, removed: [], depends: [], taken: [], leftOut: [],
+    on: ["skill:deploy", "command:ship", "mcp:flow", "hook:Stop:1"],
+    package: { key: FLOW, name: "flow", entry: "flow-tools", source: "team/market", version: "1.0.0", digest: "111111111111", unsupported: ["LSP"] },
+  });
+  expect(review.package.items.map(({ state }) => state)).toEqual(["on", "on", "on", "needsKey", "on"]);
+  expect(JSON.stringify(review)).not.toMatch(/"(needs|uses|files)"/);
+  expect(Object.fromEntries(review.agents.map(({ name, receives }) => [name, receives.length])))
+    .toEqual({ "Claude Code": 5, Codex: 3, "Devin CLI": 3, Personalizado: 2 });
+  expect(await call("get_agent_setup", { scope })).toEqual(before);
+
+  const ended = "Esta revisão não vale mais";
+  expect(await approve(review.token, review.on, defaultScope)).toContain(ended);
+  // An error leaves the token, and the person can try again.
+  expect(await approve(review.token, ["skill:other"])).toContain("não está nesta revisão");
+  expect(await call("get_agent_setup", { scope })).toEqual(before);
+  const setup = await approve(review.token, ["skill:deploy", "hook:Stop:1"]);
+  expect(setup).toMatchObject({ customized: true });
+  expect(states(setup)).toMatchObject({ "skill:deploy": "on", "command:ship": "off", "mcp:flow": "off", "mcp:cloud": "off", "hook:Stop:1": "on", [SKILL]: "on" });
+  expect(await approve(review.token, review.on)).toContain(ended);
+  expect(states(await call("get_agent_setup", { scope: defaultScope }))).not.toHaveProperty("skill:deploy");
+
+  // Another review of the same plugin, and another project, end it.
+  const [first, second] = [await reviewed(defaultScope), await reviewed(defaultScope)];
+  expect(await approve(first.token, first.on, defaultScope)).toContain(ended);
+  await call("set_target_repository", { repoPath: "/outro" });
+  expect(await approve(second.token, second.on, defaultScope)).toContain(ended);
+  // A default takes a plugin without a project.
+  await page.evaluate(() => window.leaveRepository());
+  const third = await reviewed(defaultScope);
+  expect(states(await approve(third.token, third.on, defaultScope))).toMatchObject({ "hook:Stop:1": "on", "mcp:cloud": "off" });
+});
+
+test("an update of a plugin keeps what was off, and says what changed and what is gone", async ({ page }) => {
+  const call = caller(page);
+  const reviewed = () => call("review_package", { scope, ...ofPlugin });
+  const updates = () => call("check_package_updates", { scope });
+  await actor(page).connect();
+  await offerPlugin(page);
+  const first = await reviewed();
+  await call("approve_package", { scope, token: first.token, on: ["skill:deploy", "command:ship", "mcp:flow"] });
+  expect(await updates()).toEqual({ updates: [], unchecked: [] });
+
+  await offerPlugin(page, {
+    version: "1.10.0", commit: "b".repeat(40), digest: "222222222222", repository: "other/flow",
+    files: { "scripts/flow.sh": "2", "README.md": "2", "bin/run": "1" },
+    items: [
+      { id: "skill:deploy", kind: "skill", name: "deploy" },
+      { id: "skill:new", kind: "skill", name: "new" },
+      // The same command, with another script.
+      { id: "mcp:flow", kind: "mcp", name: "flow", detail: "npx --yes @team/flow@1.0.0", uses: ["scripts/flow.sh"] },
+      { id: "hook:Stop:2", kind: "hook", name: "Stop", detail: "Comando: ./check.sh --all" },
+    ],
+  });
+  expect(await updates()).toEqual({ updates: [{ key: FLOW, version: "1.10.0" }], unchecked: [] });
+  const review = await reviewed();
+  expect(review).toMatchObject({
+    update: true, on: ["skill:deploy", "skill:new", "mcp:flow"], previousRepository: "team/market", removed: [{ kind: "command", name: "ship" }],
+    changes: {
+      items: [{ id: "skill:new", change: "new" }, { id: "mcp:flow", change: "edited" }, { id: "hook:Stop:2", change: "edited" }],
+      files: [{ path: "README.md", change: "edited" }, { path: "bin/run", change: "new" }, { path: "commands/ship.md", change: "removed" }], total: 3,
+    },
+  });
+  // What the person approved changed after the review.
+  await page.evaluate(() => { window.projectToolkit.packages.shadcn["plugin:flow"].digest = "333333333333"; });
+  expect(await call("approve_package", { scope, token: review.token, on: review.on })).toContain("mudou depois desta revisão");
+  await page.evaluate(() => { window.projectToolkit.packages.shadcn["plugin:flow"].digest = "111111111111"; });
+  const setup = await call("approve_package", { scope, token: review.token, on: review.on });
+  expect(setup.packages.find((pkg) => pkg.key === FLOW)).toMatchObject({ version: "1.10.0", digest: "222222222222" });
+  expect(states(setup)).toMatchObject({ "mcp:flow": "on", "hook:Stop:2": "off" });
+  // Empty only when nothing in the package changed, and unknown without the approved files.
+  expect(await reviewed()).toMatchObject({ update: true, changes: { items: [], files: [], total: 0 }, previousRepository: null, removed: [] });
+  await page.evaluate(() => { window.projectToolkit.packages.shadcn["plugin:flow"].known = false; });
+  expect(await reviewed()).toMatchObject({ update: true, changes: null, removed: [] });
+  await page.evaluate(() => {
+    const plugin = window.marketplacePlugins["team/market/flow-tools"];
+    window.offered = plugin.items;
+    plugin.items = plugin.items.filter(({ kind }) => kind === "skill");
+  });
+  // Without the one that was off.
+  expect(await reviewed()).toMatchObject({ changes: null, removed: [{ kind: "mcp", name: "flow" }] });
+  await page.evaluate(() => { window.marketplacePlugins["team/market/flow-tools"].items = window.offered; });
+  await page.evaluate(() => { window.projectToolkit.packages.shadcn["plugin:flow"].known = true; });
+
+  // Nothing says that there is no update when nobody could look.
+  const reasonOf = async () => {
+    const { updates: found, unchecked } = await updates();
+    expect(found).toEqual([]);
+    return unchecked.map(({ key, reason }) => `${key} ${reason}`).join();
+  };
+  await page.evaluate(() => { window.unansweredSources["team/market"] = "O GitHub não respondeu."; });
+  expect(await reasonOf()).toBe(`${FLOW} O GitHub não respondeu.`);
+  expect(await reviewed()).toContain("O GitHub não respondeu.");
+  await page.evaluate(() => { window.unansweredSources = {}; window.marketplace.plugins = []; });
+  expect(await reasonOf()).toContain("não oferece mais");
+  await offerPlugin(page, {}, "Distribuído pelo npm");
+  expect(await reasonOf()).toContain("Distribuído pelo npm");
+  expect(await reviewed()).toContain("Este plugin não é compatível: Distribuído pelo npm.");
+  await page.evaluate(() => { window.marketplace.sources.at(-1).enabled = false; });
+  expect(await reasonOf()).toContain("desligada");
+});
+
+test("a name belongs to one plugin, and a server name to the one that the person turns on", async ({ page }) => {
+  const call = caller(page);
+  const reviewed = () => call("review_package", { scope, ...ofPlugin });
+  await actor(page).connect();
+  await offerPlugin(page, { name: "Shadcn" });
+  expect(await reviewed()).toContain("nome reservado");
+  await addPlugin(page);
+  await offerPlugin(page, { name: "Team" });
+  expect(await reviewed()).toContain("Já existe um plugin “team” de outra origem no padrão do Design System.");
+
+  await offerPlugin(page, { items: [{ id: "mcp:docs", kind: "mcp", name: "docs", detail: "npx --yes @team/flow@1.0.0" }] });
+  const review = await reviewed();
+  expect(review).toMatchObject({ on: [], taken: [{ id: "mcp:docs", with: "team" }] });
+  const setup = await call("approve_package", { scope, token: review.token, on: ["mcp:docs"] });
+  expect(setup.packages.map(({ key, items }) => [key, items.find(({ id }) => id === "mcp:docs")?.state]))
+    .toEqual([[FLOW, "on"], [SHADCN, undefined], ["plugin:team", "off"]]);
+
+  await offerPlugin(page, { name: "flow-two" });
+  expect(await reviewed()).toContain("Este plugin agora se chama “flow-two”, e está instalado como “flow”.");
+  await offerPlugin(page, { items: [] });
+  const empty = await reviewed();
+  expect(await call("approve_package", { scope, token: empty.token, on: [] })).toContain("nada que o Braid possa usar");
+});
+
 test("a damaged setup of the project makes Devin ask again", async ({ page }) => {
   const call = caller(page);
   await configureDevin(page, [finding(".devin/config.json", { hooks: 1 })]);
@@ -765,7 +922,7 @@ const addPlugin = (page, more = {}, of = "shadcn") => page.evaluate(([given, of]
   const key = "plugin:team";
   window.toolkitDefaults[of].packages[key] = {
     key, kind: "plugin", name: "team", summary: "Fluxo da equipe.", source: "team/tools", version: "a".repeat(40),
-    docs: "https://github.com/team/tools", builtin: false, known: true, unsupported: ["LSP"], digest: "abcabcabcabc",
+    docs: "https://github.com/team/tools", builtin: false, entry: "team", known: true, unsupported: ["LSP"], digest: "abcabcabcabc",
     items: [
       { id: "skill:deploy", kind: "skill", name: "deploy", summary: "Publica o app.", detail: null, warnings: ["Libera o comando Bash(git push)."] },
       { id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: "npx --yes @team/docs@1.2.0", warnings: [] },
@@ -1367,7 +1524,7 @@ test("a server that asks for the key of the agent stays out", async ({ page }) =
 test("a server without its key says what is missing", async ({ page }) => {
   await follow(page);
   await addPlugin(page, {
-    items: [{ id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: "npx --yes @team/docs@1.2.0 · 1 variável", warnings: [], needs: "TEAM_TOKEN" }],
+    items: [{ id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: "npx --yes @team/docs@1.2.0\nDefine a variável TEAM_ID.", warnings: [], needs: "TEAM_TOKEN" }],
     on: ["mcp:docs"],
   });
   await openPlugins(page);

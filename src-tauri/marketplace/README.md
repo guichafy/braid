@@ -1,6 +1,6 @@
 # Fontes do marketplace
 
-As fontes oferecem plugins, skills e MCPs avulsos. Os plugins só aparecem na lista: o Braid ainda não os instala.
+As fontes oferecem plugins, skills e MCPs avulsos. Os plugins ainda não têm um botão para instalar em **Explorar**. As regras da [revisão](#revisão-de-um-plugin) já valem no backend.
 
 Em **Desenvolvedor → Componentes → Plugins → Explorar → Gerenciar fontes**, marque as fontes que devem aparecer. O Braid guarda a escolha e a última consulta nos dados locais do aplicativo, em `plugins-v1/market.json`, e elas valem para todos os projetos deste computador. As versões aprovadas ficam na mesma pasta, por projeto e perfil. Nada disso acompanha um clone do repositório.
 
@@ -47,9 +47,38 @@ Os nomes, as descrições e os endereços que o Braid guarda de uma fonte somam 
 
 Uma entrada com problema aparece com o motivo e não esconde as demais. Isso inclui nome repetido, nome reservado (`braid` e `shadcn`), pasta fora do repositório e versão com caracteres não aceitos. Se o nome se repetir, nenhum dos plugins com ele é aceito.
 
-Os limites de 300 arquivos e 4 MiB, os links e os nomes de arquivo só são conferidos ao baixar o plugin. Por isso, um plugin sem aviso na lista ainda pode ser recusado. É o caso do `code-modernization`, que passa de 4 MiB.
+Os limites de 300 arquivos e 4 MiB, os links e os nomes de arquivo só são conferidos na revisão. Por isso, um plugin sem aviso na lista ainda pode ser recusado. É o caso do `code-modernization`, que passa de 4 MiB.
 
 Um plugin pode ser o repositório inteiro. Quando ele é a raiz da própria fonte, as pastas dos outros plugins da lista ficam fora do pacote e não contam nos limites, exceto as que estão em `skills`, `commands` ou `agents`, que também são itens dele. Se vários plugins usam a raiz, só são aceitos os que listam as próprias `skills`.
+
+## Revisão de um plugin
+
+Todo plugin de uma fonte passa por uma revisão, na instalação e em cada atualização. O Braid baixa os arquivos no commit exato, confere o hash de cada um e mostra os comandos como eles rodam. Nada do plugin é executado, e nada é gravado antes da aprovação: a versão aprovada continua em uso se a revisão falhar ou for abandonada. A aprovação vale só para o conteúdo revisado, uma vez, no projeto ou no padrão em que a revisão foi feita.
+
+A revisão não diz quem publicou um commit. O GitHub também entrega commits de forks no endereço do repositório original.
+
+| MCP do plugin | O que o Braid faz |
+| --- | --- |
+| `npx`, `bunx` ou `pnpx` com pacote do npm | Troca `@latest`, outra tag, um intervalo ou a falta de versão pela versão exata que o npm informa |
+| `uvx`, `uv tool run` ou `pipx run` | Aceita só com a versão exata, como `pacote==1.2.3` |
+| `docker run` ou `podman run` | Aceita só a imagem com `@sha256:` |
+| `deno`, `uv run --with` ou `go run` com pacote ou endereço | Aceita só com a versão exata |
+| Endereço do git, opção desconhecida, `yarn dlx`, `dnx`, `gem exec`, `nix run` ou um desses programas chamado por outro | Não compatível, com o motivo. O resto do plugin continua disponível |
+| Variável em `env` que muda pasta pessoal, configuração, proxy, certificado, caminho de busca ou runtime de um programa que baixa pacotes, como `HOME`, `npm_config_registry` ou `GOPROXY`. `NODE_ENV`, `NODE_NO_WARNINGS`, `PYTHONUNBUFFERED`, `PYTHONDONTWRITEBYTECODE` e `PYTHONUTF8` são aceitas | Não compatível. Com outro programa, aceita com um aviso |
+| Variável no nome do programa, `${env:X}`, `${user_config.x}` ou a pasta do projeto | Não compatível: a sessão não consegue preencher |
+| Outro programa | Aceita com o aviso de que o Braid não consegue conferir o que ele baixa ou executa |
+| Remoto | Aceita e mostra o endereço. O conteúdo não tem versão e pode mudar |
+
+O que a revisão não garante:
+
+- A versão exata vale para o pacote citado. As dependências dele ainda são resolvidas quando o MCP inicia.
+- O MCP inicia na pasta do projeto. O `.npmrc` do projeto e o da pessoa continuam valendo e podem mudar de onde o pacote vem. O plugin não escolhe essa pasta: o campo `cwd` não é usado.
+- Um hook ou script que baixa código, por exemplo com `curl` ou `npm install`, é aceito com um aviso. O Braid não interpreta scripts, então a falta de aviso não prova que nada é baixado. Só um comando que apenas roda um arquivo do plugin ou um pacote com versão exata fica sem o aviso geral. Se o pacote vier de `-p`, `--from` ou `--spec`, o comando precisa ter o nome dele. Se o próprio pacote for um programa que baixa outros, como o `pnpm`, o que ele baixa segue as mesmas regras. Uma variável no lugar do programa ou do arquivo, fora a pasta do plugin, traz o aviso, mesmo com valor padrão. Em um hook, basta ela aparecer no comando.
+
+- **Nome.** A chave é o nome do manifesto, que pode ser diferente do nome na lista. `braid` e `shadcn` são reservados. Um nome já usado por um plugin de outra origem é recusado, inclusive em outro perfil do projeto ou no padrão. Se um plugin instalado mudar de nome, remova o antigo antes.
+- **Itens.** Todos vêm marcados, inclusive os hooks, menos um MCP que pede chave ou que usa o nome de outro já ligado. Uma atualização mantém desligado o que estava desligado, inclusive um hook editado. Um item que muda de nome conta como novo e volta marcado.
+- **O que mudou.** A atualização lista os itens novos e editados de todos os tipos, os que saíram e os outros arquivos do pacote que mudaram. Um hook ou MCP também conta como editado quando muda um arquivo que ele parece usar. Se a lista estiver vazia, nada no pacote mudou. Se os arquivos aprovados se perderem, o Braid diz que não sabe o que mudou. Se o plugin vier de outro repositório, a revisão mostra o anterior.
+- **Atualizações.** O Braid relê a lista de cada fonte no máximo uma vez por hora, com uma consulta ao GitHub por fonte e uma por branch seguida. Quando não é possível conferir um plugin, ele diz o motivo em vez de dizer que não há atualização. A versão do npm fixada na revisão não é conferida.
 
 Para testar a descoberta e a instalação em uma pasta temporária, execute na raiz do projeto.
 
@@ -57,6 +86,6 @@ Para testar a descoberta e a instalação em uma pasta temporária, execute na r
 BRAID_TEST_MARKETPLACE=1 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib live_catalog_matches
 ```
 
-Para contar os plugins da Anthropic por origem e baixar alguns, sem instalar, troque o filtro por `live_official` e acrescente `-- --nocapture`. A consulta sem conta ao GitHub tem limite por hora.
+Para contar os plugins da Anthropic por origem e revisar alguns em uma pasta temporária, troque o filtro por `live_official` e acrescente `-- --nocapture`. `BRAID_TEST_PLUGINS=nome,outro` escolhe quais revisar. A consulta sem conta ao GitHub tem limite por hora.
 
 A [skill oficial do shadcn](https://github.com/shadcn-ui/ui/tree/7d685c2bd1f478c9227ccf762c5724d98d15bbcd/skills/shadcn) é distribuída sem alterações sob [licença MIT](shadcn-LICENSE.md).

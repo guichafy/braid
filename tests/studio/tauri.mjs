@@ -412,6 +412,14 @@ export function installTauri() {
     // Shown apart, as in `MarketPlugin`. A listing with `blocked`, also null, is one of them.
     plugins: [],
   };
+  // What each plugin of a source has now, by `<source>/<name in the list>`: as a package of `toolkitDefaults`, without
+  // `on`, and with `commit`, and `repository` when it is another one. `files` has the content of each path, and `uses` in an item
+  // has the paths that are of it. `depends` and `leftOut` are as in `PackageReview`.
+  window.marketplacePlugins = {};
+  // Why a source does not answer, by its id.
+  window.unansweredSources = {};
+  // The reviews that wait for an approval.
+  let reviews = [];
   // What comes with the app, besides its plugin.
   const appOffers = [
     ...["outra-skill", "web-design-guidelines"].map((id) => ({
@@ -534,9 +542,12 @@ export function installTauri() {
         if (state === "on" && lacks(item)) state = "needsKey";
         return { remote: false, ...item, state };
       });
-      return { ...pkg, items };
+      return { entry: null, ...pkg, items };
     });
   }
+  // Only what the backend answers.
+  const shownPackage = ({ on: _on, repository: _repository, commit: _commit, depends: _depends, leftOut: _leftOut, files: _files, ...pkg }) =>
+    ({ ...pkg, items: pkg.items.map(({ needs: _needs, uses: _uses, ...item }) => item) });
   function agentSetup(scope) {
     const { profile, key, name } = systems();
     const isDefault = scope.kind === "default";
@@ -579,8 +590,7 @@ export function installTauri() {
           && `O arquivo com o padrão do ${name(of)} está danificado, e nada aparece como aprovado. Ao mudar algo ou conectar um projeto, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.`,
       ].filter(Boolean).join(" ") || null,
       connects: turnedOn,
-      packages: shown.map(({ on: _on, ...pkg }) =>
-        ({ ...pkg, items: pkg.items.map(({ needs: _needs, remote: _remote, ...item }) => item) })),
+      packages: shown.map(shownPackage),
       repository: isDefault || !repoPath ? [] : window.repositoryItems.map(({ copy, ...found }) => {
         const item = { remote: false, within: [], ...found };
         const accepted = project.repository[item.id] ?? project.repository[copy];
@@ -752,6 +762,150 @@ export function installTauri() {
     };
     delete target?.choice[id];
     setItems(scope, id, packages[id].digest, [id], true);
+  }
+  const receives = { "Claude Code": ["skill", "mcp", "command", "agent", "hook"], Codex: ["skill", "mcp"], "Devin CLI": ["skill", "mcp"], Personalizado: ["mcp"] };
+  const expiredReview = "Esta revisão não vale mais. Revise o plugin de novo.";
+  // The same as `check_origin`. The skills call a plugin by its name.
+  function checkOrigin(scope, { key, source, entry }) {
+    const inDefault = ["no padrão do Design System", defaultSet(scope.key ?? systems().key).packages];
+    const places = scope.kind === "default" ? [inDefault] : [...Object.entries(projectToolkit().packages).map(([profile, packages]) =>
+      [profile === systems().profile ? "neste projeto" : "em outro Design System deste projeto", packages]), inDefault];
+    for (const [place, packages] of places) {
+      const same = Object.values(packages).find((pkg) => pkg.key.toLowerCase() === key.toLowerCase());
+      if (same && (same.key !== key || same.source !== source || same.entry !== entry)) {
+        refuse(`Já existe um plugin “${same.name}” de outra origem ${place}. Remova-o antes de instalar este.`);
+      }
+    }
+  }
+  function checkScope(scope) {
+    if (scope.kind === "default" ? !systems().name(scope.key) : !repoPath) {
+      refuse(scope.kind === "default" ? "Escolha um Design System disponível." : "Selecione um repositório.");
+    }
+  }
+  const listing = (source, name) => {
+    const { sources, plugins } = readMarket();
+    return sources.some((it) => it.id === source && it.enabled) && plugins.find((it) => it.source === source && it.name === name);
+  };
+  // The same as `changed` of `plugins/changes.rs`. `gone` are the items that only the approved version has.
+  function changesOf(plugin, approved, gone) {
+    const wasOn = ({ id }) => approved.on.includes(id);
+    if (!approved?.known) return { changes: null, removed: gone.filter(wasOn) };
+    const left = [...gone].sort((a, b) => approved.on.includes(a.id) - approved.on.includes(b.id));
+    const content = (item, { files = {} }) => JSON.stringify([item.detail, item.remote, item.needs, (item.uses ?? []).map((path) => files[path])]);
+    const [items, explained] = [[], []];
+    for (const item of plugin.items) {
+      let old = approved.items.find(({ id }) => id === item.id);
+      // One that is gone and one that is new in the same event are an edited hook.
+      const at = old || item.kind !== "hook" ? -1 : left.findIndex((it) => it.kind === "hook" && it.name === item.name);
+      if (at >= 0) [old] = left.splice(at, 1);
+      if (old && content(old, approved) === content(item, plugin)) continue;
+      items.push({ id: item.id, change: old ? "edited" : "new" });
+      explained.push(...item.uses ?? [], ...old?.uses ?? []);
+    }
+    const [now, then] = [plugin.files ?? {}, approved.files ?? {}];
+    const files = [...new Set([...Object.keys(now), ...Object.keys(then)])].sort()
+      .filter((path) => now[path] !== then[path] && !explained.includes(path))
+      .map((path) => ({ path, change: !(path in then) ? "new" : path in now ? "edited" : "removed" }));
+    return { changes: { items, files: files.slice(0, 100), total: files.length }, removed: left.filter(wasOn) };
+  }
+  // The same as `review` of `plugins/review.rs`. It changes nothing.
+  function reviewPackage(scope, source, name) {
+    checkScope(scope);
+    const { profile, key: system } = systems();
+    const project = projectToolkit();
+    if (scope.kind === "project" && !isConnected(project)) refuse(`Use o padrão do ${systems().name(system)} para instalar.`);
+    const listed = listing(source, name);
+    if (listed?.blocked) refuse(`Este plugin não é compatível: ${listed.blocked}.`);
+    if (window.unansweredSources[source]) refuse(window.unansweredSources[source]);
+    const offered = listed && window.marketplacePlugins[`${source}/${name}`];
+    if (!offered) refuse("Não foi possível validar o recurso. Em Explorar, use Atualizar online e tente novamente.");
+    const { repository = source, commit, depends = [], leftOut = [] } = offered;
+    if (["braid", "shadcn"].includes(offered.name.toLowerCase())) refuse(`O plugin “${offered.name}” usa um nome reservado pelo Braid.`);
+    const plugin = structuredClone({
+      summary: "", unsupported: [], version: commit, docs: `https://github.com/${repository}/tree/${commit}`, ...offered,
+      key: `plugin:${offered.name}`, kind: "plugin", source, entry: name, builtin: false, known: true, on: [],
+      items: offered.items.map((item) => ({ summary: "", detail: null, warnings: [], remote: false, ...item })),
+    });
+    const { key, items } = plugin;
+    checkOrigin(scope, plugin);
+    const packages = setupPackages(scope);
+    const old = packages.find((pkg) => pkg.key === key);
+    const others = packages.filter((pkg) => pkg !== old);
+    const renamed = others.find((pkg) => pkg.source === source && pkg.entry === name);
+    if (renamed) {
+      refuse(`Este plugin agora se chama “${offered.name}”, e está instalado como “${renamed.name}”. Remova-o antes de instalar de novo.`);
+    }
+    // Without a digest, only the choice of the repository names it.
+    const approved = old?.digest ? old : null;
+    const before = (id) => approved?.known ? approved.items.find((item) => item.id === id) : undefined;
+    const gone = approved ? approved.items.filter((item) => !items.some(({ id }) => id === item.id)) : [];
+    const isOff = ({ id, kind, name: event }) => !approved ? !!old && !!choiceOf(project, profile)?.[key]?.includes(id)
+      : !approved.known ? !approved.on.includes(id)
+      : before(id) ? before(id).state === "off"
+      // An edited hook looks like another one.
+      : kind === "hook" && gone.some((item) => item.kind === "hook" && item.name === event && item.state === "off");
+    const taken = items.filter((item) => item.kind === "mcp").flatMap((item) => {
+      const owner = others.find((pkg) => pkg.items.some((it) => it.kind === "mcp" && it.name === item.name && isOn(it)));
+      return owner ? [{ id: item.id, with: owner.name }] : [];
+    });
+    const on = items.filter((item) => !isOff(item) && !lacks(item) && !taken.some(({ id }) => id === item.id)).map(({ id }) => id);
+    const { changes, removed } = changesOf(plugin, approved, gone);
+    const previous = approved && (approved.repository ?? approved.source);
+    const review = {
+      token: `review-${window.reviewsDone = (window.reviewsDone ?? 0) + 1}`,
+      package: shownPackage({ ...plugin, items: items.map((item) =>
+        ({ ...item, state: lacks(item) ? "needsKey" : on.includes(item.id) ? "on" : "off" })) }),
+      listedAs: name === offered.name ? null : name, repository, commit, update: !!approved, on,
+      changes, previousRepository: previous && previous !== repository ? previous : null,
+      removed: removed.map((item) => ({ kind: item.kind, name: item.name })),
+      agents: Object.entries(receives).map(([agent, kinds]) =>
+        ({ name: agent, receives: items.filter((item) => kinds.includes(item.kind)).map(({ id }) => id) })),
+      depends, taken, leftOut,
+    };
+    const isSame = (it) => it.at === JSON.stringify([scope.kind, scope.key]) && it.plugin.source === source && it.plugin.entry === name;
+    const pending = { token: review.token, at: JSON.stringify([scope.kind, scope.key]), plugin, before: approved?.digest };
+    reviews = [...reviews.filter((it) => !isSame(it)), pending].slice(-4);
+    return structuredClone(review);
+  }
+  function approvePackage(scope, token, on) {
+    const review = reviews.find((it) => it.token === token && it.at === JSON.stringify([scope.kind, scope.key]));
+    if (!review) refuse(expiredReview);
+    const { plugin, before } = review;
+    const { key, digest, items } = plugin;
+    if (!items.length) refuse("Este plugin não tem nada que o Braid possa usar.");
+    if (!on.every((id) => items.some((item) => item.id === id))) {
+      refuse("Um dos itens escolhidos não está nesta revisão. Confira os itens e tente de novo.");
+    }
+    const isDefault = scope.kind === "default";
+    const known = setupPackages(scope).find((pkg) => pkg.key === key);
+    const target = isDefault ? null : customize();
+    checkOrigin(scope, plugin);
+    if ((known?.digest || undefined) !== before) refuse("O que estava aprovado mudou depois desta revisão. Revise o plugin de novo.");
+    const packages = target?.packages ?? defaultSet(scope.key).packages;
+    packages[key] = structuredClone(plugin);
+    delete target?.choice[key];
+    setItems(scope, key, digest, on, true);
+    // After an error it is still there.
+    reviews = reviews.filter((it) => it !== review);
+  }
+  function packageUpdates(scope) {
+    checkScope(scope);
+    const [updates, unchecked] = [[], []];
+    const numbers = (version) => /^\d+\.\d+\.\d+$/.test(version ?? "");
+    for (const { key, source, entry, digest, version } of setupPackages(scope).filter((pkg) => pkg.entry && pkg.digest)) {
+      const isEnabled = readMarket().sources.some((it) => it.id === source && it.enabled);
+      const listed = listing(source, entry);
+      const now = window.marketplacePlugins[`${source}/${entry}`];
+      const reason = !isEnabled ? "A fonte deste plugin está desligada ou foi removida."
+        : window.unansweredSources[source] ?? (!listed || (!listed.blocked && !now) ? "A fonte não oferece mais este plugin."
+          : listed.blocked ? `A versão atual não é compatível: ${listed.blocked}.` : null);
+      if (reason) unchecked.push({ key, reason });
+      else if (now.digest !== digest) {
+        const isNewer = numbers(now.version) && numbers(version) && now.version.localeCompare(version, "en", { numeric: true }) > 0;
+        updates.push({ key, version: isNewer ? now.version : now.commit });
+      }
+    }
+    return { updates, unchecked };
   }
   function agentDelivery() {
     if (!repoPath) refuse("Selecione um repositório.");
@@ -1199,6 +1353,7 @@ export function installTauri() {
             await window.creationGate;
           }
           repoPath = creating ? `${parent}/${name}` : folder;
+          reviews = [];
           Object.assign(workspace, { documents: [], history: {} }, creating
             ? { documents: args.request.source.mode === "code" ? codeDocuments(repoPath, profileId) : [blankDocument(repoPath)],
               activeDesignSystemId: profileId } : window.projectDocuments);
@@ -1237,6 +1392,7 @@ export function installTauri() {
           window.resumeExperiment = false;
           window.experiment = args.action === "start";
           repoPath = window.experiment ? "/experiments/checkout" : path;
+          reviews = [];
           sessions.clear();
           browser = undefined;
           openRepository(repoPath);
@@ -1264,6 +1420,7 @@ export function installTauri() {
         }
         case "set_target_repository":
           repoPath = args.repoPath;
+          reviews = [];
           openRepository(repoPath);
           return { ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath };
         case "plugin:dialog|message": {
@@ -1627,6 +1784,7 @@ export function installTauri() {
           return { ...workspace, targetRepoPath: repoPath };
         case "set_active_design_system":
           workspace.activeDesignSystemId = args.profileId;
+          reviews = [];
           return { ...workspace, targetRepoPath: repoPath };
         case "unresolved_profile_imports":
           window.importChecks.push(args.profileId);
@@ -1662,6 +1820,7 @@ export function installTauri() {
           };
           workspace.designSystems = [...workspace.designSystems, profile];
           workspace.activeDesignSystemId = profile.id;
+          reviews = [];
           workspace.codeConnect = profile.codeConnect;
           return { ...workspace, targetRepoPath: repoPath };
         }
@@ -1670,6 +1829,7 @@ export function installTauri() {
           workspace.designSystems = workspace.designSystems.filter((ds) => ds.id !== args.profileId);
           if (workspace.activeDesignSystemId === args.profileId) {
             workspace.activeDesignSystemId = workspace.designSystems[0].id;
+            reviews = [];
           }
           return { ...workspace, targetRepoPath: repoPath };
         }
@@ -2066,6 +2226,7 @@ export function installTauri() {
             listeners.get("acp:" + active)({ payload: { eventType: "disconnected", reason: "config" } });
           }
           sessions.clear();
+          if (resetPreview || JSON.stringify(workspace.acpConfig.env ?? {}) !== JSON.stringify(stored.env ?? {})) reviews = [];
           window.savedConfigs.push(incoming);
           workspace.acpConfig = stored;
           return {
@@ -2222,6 +2383,15 @@ export function installTauri() {
             return agentSetup(args.scope);
           }, args.scope.kind === "default" || lostDefault());
         }
+        case "review_package": return reviewPackage(args.scope, args.source, args.name);
+        case "approve_package":
+          window.toolkitRequests.push({ command, ...args });
+          if (window.toolkitFailure) throw window.toolkitFailure;
+          return changeToolkit(args.scope, () => {
+            approvePackage(args.scope, args.token, args.on);
+            return agentSetup(args.scope);
+          }, args.scope.kind === "default" || lostDefault());
+        case "check_package_updates": return packageUpdates(args.scope);
         case "refresh_marketplace": {
           window.marketplaceRefreshes = (window.marketplaceRefreshes ?? 0) + 1;
           if (window.marketplaceOffline) throw new Error("Offline");

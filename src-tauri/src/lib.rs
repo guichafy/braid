@@ -103,6 +103,8 @@ pub struct ManagedAppState {
     code_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>>,
     /// What was approved on this computer. `None` when the system has no place for the app data.
     plugins: Option<PluginStore>,
+    /// What the person is reading before they install or update a plugin.
+    pub(crate) reviews: plugins::review::Reviews,
     /// Finds the program that starts the servers that come from npm.
     pub(crate) npx: fn() -> Option<std::path::PathBuf>,
 }
@@ -135,6 +137,7 @@ impl ManagedAppState {
             mcp_bridge: Default::default(),
             code_bridge: Default::default(),
             plugins,
+            reviews: Default::default(),
             npx: || Some("/bin/npx".into()),
         }
     }
@@ -167,6 +170,7 @@ impl ManagedAppState {
 
     async fn reset_sessions(&self) {
         self.registry_preview.clear();
+        self.reviews.clear();
         self.design.disconnect().await;
         self.code.disconnect().await;
         *self.preview.lock().await = None;
@@ -2047,6 +2051,7 @@ pub fn run() {
         code_bridge: code_bridge.clone(),
         mcp_bridge: mcp_bridge.clone(),
         plugins: PluginStore::default_store().ok(),
+        reviews: Default::default(),
         npx: providers::find_npx,
     };
 
@@ -2206,6 +2211,9 @@ pub fn run() {
             plugins::commands::list_toolkit_defaults,
             plugins::commands::answer_default_update,
             plugins::commands::accept_builtin_package,
+            plugins::review::review_package,
+            plugins::review::approve_package,
+            plugins::review::check_package_updates,
             plugins::commands::get_agent_delivery,
             save_design_systems_to_repo,
             set_target_repository,

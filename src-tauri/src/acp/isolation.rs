@@ -360,14 +360,64 @@ pub(crate) fn server_json(
     http: bool,
     given: &HashMap<String, String>,
 ) -> Result<Value, MissingInput> {
+    fill(server, npx, http, &|name| given.get(name).filter(|_| !is_credential(name)).cloned())
+}
+
+/// Why a server of a plugin can never be in a session, no matter what the person configures.
+pub(crate) fn never_sent(spec: &McpSpec) -> Option<MissingInput> {
+    let server = NamedServer {
+        name: "server".into(),
+        spec: spec.clone(),
+        plugin_root: "/plugin".into(),
+        plugin_data: "/data".into(),
+        // Only the ones of the repository have it.
+        project: None,
+    };
+    let required: BTreeSet<_> = texts(spec).into_iter().flat_map(|text| required(text)).collect();
+    let value = |name: &str| required.contains(name).then(|| "value".to_owned());
+    fill(&server, Some(Path::new("npx")), true, &value).err()
+}
+
+/// A text of a plugin as a session has it when nobody configured a variable. A space stands for the ones that would
+/// be missing. It is for looking for programs: an author can write any part of it.
+pub(crate) fn expanded(text: &str) -> Result<String, MissingInput> {
+    let required = required(text);
+    expand(text, &|name| match name {
+        "CLAUDE_PLUGIN_ROOT" => Some(PLUGIN.into()),
+        name => required.contains(name).then(|| " ".to_owned()),
+    })
+}
+
+/// A text of a plugin with its folder as `PLUGIN` and a `$` for any other variable, because its value can be another
+/// one when the command runs, even with a default. `None` when nobody can tell what is the folder.
+pub(crate) fn placed(text: &str) -> Option<String> {
+    let value = |name: &str| if name == "CLAUDE_PLUGIN_ROOT" { PLUGIN } else { "$" };
+    let filled = expand(text, &|name| Some(value(name).to_owned())).ok()?;
+    (!text.contains(PLUGIN)).then_some(filled)
+}
+
+/// Stands for the folder of a plugin. One character, so that no author can put it together from parts.
+pub(crate) const PLUGIN: &str = "\u{f0000}";
+
+/// Names of the variables that a text has at least once without a default.
+fn required(text: &str) -> BTreeSet<&str> {
+    let cited = CITED.captures_iter(text).filter(|cited| cited.get(2).is_none());
+    cited.map(|cited| cited.get(1).unwrap().as_str()).collect()
+}
+
+fn fill(
+    server: &NamedServer,
+    npx: Option<&Path>,
+    http: bool,
+    given: &dyn Fn(&str) -> Option<String>,
+) -> Result<Value, MissingInput> {
     let project = server.project.clone().unwrap_or_default();
     let paths = [&server.plugin_root, &server.plugin_data, &project];
     let paths = paths.map(|path| path.to_string_lossy().into_owned());
     let folders: Vec<_> = FOLDERS.into_iter().zip(paths).collect();
     let variable = |name: &str| {
         let folder = folders.iter().find(|(known, _)| *known == name);
-        let key = || given.get(name).filter(|_| !is_credential(name)).cloned();
-        let value = folder.map_or_else(key, |(_, path)| Some(path.clone()));
+        let value = folder.map_or_else(|| given(name), |(_, path)| Some(path.clone()));
         value.filter(|value| !value.trim().is_empty())
     };
     let fill = |text: &str| expand(text, &variable);
@@ -411,15 +461,19 @@ static CITED: LazyLock<Regex> =
 
 /// Names of the variables that the server asks for, without the folders that Braid gives.
 pub(crate) fn asked_variables(spec: &McpSpec) -> BTreeSet<&str> {
-    let texts: Vec<&String> = match spec {
+    let names = texts(spec).into_iter().flat_map(|text| CITED.captures_iter(text));
+    let names = names.map(|cited| cited.get(1).unwrap().as_str());
+    names.filter(|name| !FOLDERS.contains(name)).collect()
+}
+
+/// Where a citation is replaced.
+pub(crate) fn texts(spec: &McpSpec) -> Vec<&String> {
+    match spec {
         McpSpec::Local { command, args, env } => {
             [command].into_iter().chain(args).chain(env.values()).collect()
         }
         McpSpec::Remote { url, headers } => [url].into_iter().chain(headers.values()).collect(),
-    };
-    let names = texts.into_iter().flat_map(|text| CITED.captures_iter(text));
-    let names = names.map(|cited| cited.get(1).unwrap().as_str());
-    names.filter(|name| !FOLDERS.contains(name)).collect()
+    }
 }
 
 /// Replaces `${NAME}` and `${NAME:-default}` once: what comes from a value is not read again. Any other use
@@ -1855,6 +1909,29 @@ mod tests {
             headers: pairs(&[("NAME", "Bearer ${TOKEN}")]),
         };
         assert_eq!(asked_variables(&spec), ["HOST", "TOKEN"].into());
+    }
+
+    /// What only needs a value can still be sent.
+    #[test]
+    fn a_server_that_no_value_fixes_is_never_sent() {
+        let project = Some(MissingInput::Key("CLAUDE_PROJECT_DIR".into()));
+        for (text, expected) in [
+            ("${TOKEN} ${MODE:-fast} ${CLAUDE_PLUGIN_ROOT}/a ${CLAUDE_PROJECT_DIR:-.}", None),
+            ("${ANTHROPIC_API_KEY}", None),
+            // The one that is required somewhere has a value everywhere.
+            ("${X} ${X:-$}{A}", None),
+            ("${env:TOKEN}", Some(MissingInput::Malformed)),
+            ("${X:-$}{A}", Some(MissingInput::Malformed)),
+            ("${X:-${Y}}", Some(MissingInput::Malformed)),
+            ("${CLAUDE_PROJECT_DIR}/a", project),
+        ] {
+            assert_eq!(never_sent(&local("node", &[text], &[])), expected, "{text}");
+            assert_eq!(never_sent(&local("node", &[], &[("A", text)])), expected, "{text}");
+            let remote = McpSpec::Remote { url: "https://a.example".into(), headers: pairs(&[("A", text)]) };
+            assert_eq!(never_sent(&remote), expected, "{text}");
+        }
+        assert_eq!(never_sent(&local("node", &[], &[("${env:A}", "")])), Some(MissingInput::Malformed));
+        assert_eq!(never_sent(&local("npx", &["-y", "one@1.0.0"], &[])), None);
     }
 
     /// Windows takes `a` and `A` as the same variable, and the other systems do not.

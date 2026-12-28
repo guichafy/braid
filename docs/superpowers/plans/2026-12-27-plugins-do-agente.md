@@ -821,26 +821,58 @@ O plano previa `read_catalog(source, bytes)` e `resolve(client, listed)`. O `com
 
 ### Tarefa 19: revisar, instalar e atualizar
 
-**Arquivos:** modificar `plugins/commands.rs`, `plugins/active.rs` e os arquivos de IPC.
+**Arquivos:** criar `plugins/review.rs` (e `review/tests.rs`), `plugins/pin.rs`, `plugins/cited.rs` e `plugins/changes.rs`. Modificar `acp/isolation.rs`, `plugins/commands.rs`, `plugins/project.rs`, `plugins/store.rs`, `plugins/download.rs`, `plugins/catalog.rs`, `plugins/format.rs`, `marketplace.rs` e os arquivos de IPC.
 
 **Produz:**
 
 ```ts
-interface PackageReview { token: string; package: SetupPackage; commit: string; agents: { name: string; receives: string[] }[]; changed: string[] }
+interface PackageReview {
+  token: string; package: SetupPackage; listedAs: string | null; repository: string; commit: string; update: boolean;
+  on: string[]; changes: PackageChanges | null; previousRepository: string | null;
+  removed: { kind: SetupItemKind; name: string }[];
+  agents: { name: string; receives: string[] }[];
+  depends: { id: string; with: string }[]; taken: { id: string; with: string }[]; leftOut: string[];
+}
+interface PackageChanges {
+  items: { id: string; change: "new" | "edited" }[];
+  files: { path: string; change: "new" | "edited" | "removed" }[]; total: number;
+}
+interface PackageUpdates { updates: { key: string; version: string }[]; unchecked: { key: string; reason: string }[] }
 reviewPackage(scope, source: string, name: string): PackageReview     // review_package
 approvePackage(scope, token: string, on: string[]): AgentSetup        // approve_package
-checkPackageUpdates(scope): { key: string; version: string }[]        // check_package_updates
+checkPackageUpdates(scope): PackageUpdates                            // check_package_updates
 ```
 
-- `review_package` baixa, grava em `files/` e devolve um `token` de uso único, guardado no backend e ligado a escopo, digest e origem. A interface nunca envia endereço nem conteúdo.
-- `approve_package` só aceita o digest revisado. Todos os itens vêm marcados, inclusive hooks, exceto MCP com o nome de outro ligado e MCP que pede chave.
-- `changed` lista os ids de hooks e MCPs novos ou diferentes em relação à versão aprovada, comparando o conteúdo e não só o id. Aprovar uma atualização mantém desligado o que estava desligado.
+O plano previa `PackageReview` só com `token`, `package`, `commit`, `agents` e `changed`, e uma lista em `checkPackageUpdates`. O que mudou e por quê:
+
+- `listedAs` traz o nome da lista quando ele difere do manifesto, e `repository`, de onde vêm os arquivos, que pode não ser a fonte.
+- `on` diz o que vem marcado. `taken` e `depends` explicam o que vem desmarcado por nome repetido e o que para de funcionar sem outro item. `removed` e `leftOut` mostram o que a versão nova perde e as pastas que não vieram.
+- `changes` toma o lugar de `changed`, que só listava hooks e MCPs e podia ficar vazia com algo novo rodando. `previousRepository` avisa quando a entrada passou a apontar para outro repositório.
+- `unchecked` existe porque uma lista vazia diria que não há atualização quando o GitHub não respondeu.
+- `SetupPackage` ganha `entry`, o nome na lista da fonte, para a tela revisar de novo um plugin instalado.
+
+Regras:
+
+- `review_package` baixa e guarda os arquivos **na memória**, com um `token` de uso único ligado a escopo, digest e origem. O plano previa gravar em `files/`: assim, uma revisão abandonada não deixa nada para limpar, e uma limpeza não pode apagar o que está em uso. `approve_package` grava. São no máximo quatro revisões em espera. A interface nunca envia endereço nem conteúdo.
+- Outra revisão do mesmo plugin no mesmo escopo, outro projeto, outro perfil ou uma mudança do agente em **Configurações** encerram o token. Depois de um erro, ele continua valendo.
+- `approve_package` só aceita o digest revisado, e só se o que estava aprovado não mudou depois da revisão. Todos os itens vêm marcados, inclusive hooks, exceto MCP com o nome de outro ligado e MCP que pede chave.
+- A chave é o nome do manifesto. `braid`, `shadcn` e um nome usado por outra origem (fonte e entrada) são recusados. Um plugin instalado que mudou de nome precisa ser removido antes.
+- `changes.items` lista os itens de todos os tipos que são novos ou editados. Uma skill conta com todos os arquivos da pasta. Um hook ou MCP conta com os arquivos que ele cita e os que esses parecem citar, sem diferenciar maiúsculas e com nomes curtos. `changes.files` lista os outros arquivos novos, editados ou removidos, até 100, e `total` diz quantos são. **Sem itens e sem arquivos, nada no pacote mudou.** `changes` é `null` na primeira instalação e quando os arquivos aprovados se perderam (`update: true`): aí ninguém sabe o que mudou.
+- O arquivo que declara hooks e MCPs aparece em `files` mesmo quando um item editado já aponta para ele, porque outro item pode ter saído dali. Os arquivos de um item de `removed` também ficam em `files`. A entrada do marketplace aparece como `Entrada do plugin no marketplace`.
+- Aprovar uma atualização mantém desligado o que estava desligado, também para um hook editado. Um item desligado que muda de nome volta marcado, como `new`.
+- São no máximo 100 hooks e MCPs por plugin, porque cada um é comparado com todos os arquivos. O maior plugin oficial tem 42.
 - A entrada aceita faz parte dos arquivos salvos: se ela mudar, o digest muda e o pacote volta para a revisão, mesmo no mesmo commit.
+- O hash git de cada arquivo baixado precisa ser o da árvore.
 - `NeedsKey`: um MCP cujo `env`, `headers` ou `args` cita uma variável sem valor padrão, fora `CLAUDE_PLUGIN_ROOT` e `CLAUDE_PLUGIN_DATA`. Até o PR 6, aparece como **Precisa de chave** e não é enviado.
-- Um MCP em `@latest` ou sem versão é fixado na publicada, conferida no npm. Se não houver versão exata, o item não é aprovado. `review_package` reescreve o servidor com a versão exata em `.mcp.json` **antes** de `save_files`, então o digest cobre o comando que roda. Um servidor declarado no manifesto vai para esse mesmo arquivo.
-- Um servidor declarado na entrada do marketplace é fixado na própria entrada, antes de `read_package`. Fixar só em `.mcp.json` criaria duas definições diferentes, que são recusadas.
+- Um MCP em `@latest`, em um intervalo ou sem versão é fixado na publicada, conferida no npm. `review_package` reescreve o servidor com a versão exata onde ele foi declarado, em arquivo, manifesto ou entrada do marketplace, **antes** de `read_package`, então o digest cobre o comando que roda. Duas declarações do mesmo servidor precisam continuar iguais.
+- Sem versão exata, o servidor vai para `unsupported` com o motivo, e o resto do plugin continua disponível. Vale para git, endereço, opção desconhecida, `uvx` e `pipx` sem versão, imagem sem `@sha256`, `deno`, `uv run --with` e `go run` sem versão exata, e `yarn dlx`, `dnx`, `gem exec`, `nix run` ou `npx-cli.js`. A regra fica na leitura de plugins, para nenhum caminho ligar um servidor assim.
+- O comando é conferido como a sessão o monta, com os valores padrão das variáveis já no lugar. No programa, só `CLAUDE_PLUGIN_ROOT` e `CLAUDE_PLUGIN_DATA` são aceitas.
+- Com `npx`, `uvx`, `pipx`, `docker` e equivalentes, uma variável fixa que muda pasta pessoal, configuração, prefixo, proxy, TLS, caminho de busca ou runtime recusa o servidor. Vale também para `uv run --with`, `deno run npm:` e `go run` com versão exata. `NODE_ENV`, `NODE_NO_WARNINGS`, `PYTHONUNBUFFERED`, `PYTHONDONTWRITEBYTECODE` e `PYTHONUTF8` são aceitas. Nos outros casos vira aviso. Os nomes das variáveis e dos cabeçalhos fixos aparecem em `detail`, nunca os valores. `cwd` não é usado e aparece em `unsupported`.
+- **Programa não reconhecido é aceito com um aviso** de que o Braid não consegue conferir o que ele baixa ou executa. A lista de programas nunca está completa, e o Braid não tenta interpretar um script de shell. Hooks nunca são recusados por causa do comando, só avisados. O aviso também aparece quando o pacote fixado vem de uma opção e o comando é outro, e quando o programa ou o arquivo depende de uma variável, mesmo com valor padrão: ao rodar, ela pode ter outro.
+- Um servidor que nunca seria enviado, por citar `${env:X}`, `${user_config.x}` ou a pasta do projeto, vai para `unsupported`.
 - Uma atualização parte sempre de arquivos baixados de novo. Os salvos já contêm a entrada, e uma segunda é recusada.
-- Um comando ou agente em um arquivo chamado `SKILL.md` aparece como não compatível já na leitura, com teste. Hoje ele passa na revisão e `assemble` recusa o conjunto.
+- `check_package_updates` relê a lista de uma fonte no máximo uma vez por hora, com uma consulta por fonte e uma por branch seguida, até dez. As versões do npm fixadas não são conferidas.
+- Um comando ou agente em um arquivo chamado `SKILL.md` aparece como não compatível já na leitura, com teste. Uma skill nesses lugares recusa o plugin.
 
 - [ ] **Passo 1: testes que falham:** `only_the_reviewed_content_can_be_approved`, `a_review_token_works_once_and_only_in_its_scope`, `hooks_come_enabled_with_the_plugin`, `an_update_marks_changed_hooks_and_keeps_what_was_off`, `a_server_without_its_key_is_not_sent`, `a_floating_version_is_pinned_before_approval`, que confere os argumentos do servidor em `assemble(...).servers`, e não só na revisão.
 - [ ] **Passo 2:** Rust `plugins::`. Esperado: falha.
@@ -857,6 +889,11 @@ checkPackageUpdates(scope): { key: string; version: string }[]        // check_p
 - Um servidor remoto traz `Este servidor não tem versão. O conteúdo pode mudar sem aviso.`
 - Textos do autor são renderizados como texto, sem HTML.
 - Pacotes com atualização mostram **Revisar atualização**.
+- O mock já tem `review_package`, `approve_package` e `check_package_updates`. O conteúdo de cada plugin vai em `window.marketplacePlugins`, e uma fonte que falha, em `window.unansweredSources`.
+- **Revisar** não diz que alguém publicou o commit: o GitHub também entrega commits de forks no endereço do original.
+- Numa atualização, mostre `changes.items` como **Novo** ou **Editado**, `changes.files` com o total, `removed` e `previousRepository` com destaque. Só diga que nada mudou com os três vazios. Com `update` e `changes: null`, diga que não dá para saber o que mudou.
+- Diga uma vez, fora dos avisos de cada item, que o Braid não confere o que os programas baixam ou executam.
+- Mostre o motivo de cada item de `unchecked`, sem dizer que o plugin está atualizado.
 
 - [ ] **Passo 1: testes que falham** em `plugins.spec.mjs`: `nothing is installed without the review`, `the review shows commands, hooks and what each agent receives`, `an incompatible plugin says why`, `a new version goes back to the review with the changed hooks`, `author text never becomes markup`.
 - [ ] **Passo 2:** Studio `review`. Esperado: falha.
