@@ -6,29 +6,33 @@
 //! Agent -> Client requests (`session/request_permission`, `fs/read_text_file`, `fs/write_text_file`).
 
 use crate::acp::protocol::{
-    AcpHarnessConfig, AcpSessionInfo, AcpUiEvent, AgentProvider, JsonRpcOutgoing,
-    JsonRpcResponseOut, PermissionMode, PermissionOption,
+    sent_server, AcpHarnessConfig, AcpSessionInfo, AcpUiEvent, AgentProvider, JsonRpcOutgoing,
+    JsonRpcResponseOut, PermissionOption,
 };
+use crate::design_systems::plugins::{NamedServer, Setup};
 use crate::error::{AppError, AppResult};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, OwnedMutexGuard};
 
 pub type EventEmitter = Arc<dyn Fn(AcpUiEvent) + Send + Sync>;
 
 use super::config_store::AdapterTrustStore;
 use super::details::{Change, SessionDetails};
 use super::files::{folded_name, read_scoped_file};
+use super::inventory::{self, Inventory};
+use super::isolation::{self, CodexSessions, Isolation, MissingInput};
 pub(crate) use super::files::write_scoped_file;
 use super::providers::{
-    auth_login_hint, display_name, enforces_manual_write_guard, resolve_launch, target_acp_mode,
+    auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin, is_remote_devin,
+    resolve_launch, server_launcher, target_acp_mode,
 };
 use super::turn::Mode;
 
@@ -334,6 +338,10 @@ struct Turn {
     /// The last update was reasoning. The interface is told when it starts, not at every piece.
     thinking: bool,
     design_only: bool,
+    /// The agent did something, so it read the request.
+    answered: bool,
+    /// The ones that went with the request, to go again if it fails unanswered.
+    instructions: Option<String>,
     files: BTreeSet<String>,
     tools: HashMap<String, ToolCall>,
 }
@@ -408,6 +416,9 @@ struct Permission {
 struct State {
     child: Option<Child>,
     info: AcpSessionInfo,
+    isolation: Arc<Isolation>,
+    /// For an agent that only reads them in a prompt. Gone after the first one that it reads.
+    instructions: Option<String>,
     next_id: u64,
     // Devin sends commands and activated plugins before session/new resolves.
     early_updates: Vec<(String, Change)>,
@@ -439,8 +450,8 @@ pub(crate) struct SessionServers {
     pub bridge: Option<(String, String)>,
     pub read_only: bool,
     pub devtools: Option<Value>,
-    /// MCP servers of the active Design System, authorized for this session.
-    pub design: Vec<Value>,
+    /// What the person turned on for this project. Only a local agent of Desenvolvedor receives it.
+    pub setup: Setup,
 }
 
 #[derive(Default)]
@@ -504,7 +515,7 @@ impl AcpClientManager {
         config: AcpHarnessConfig,
         area: Mode,
         cwd: PathBuf,
-        servers: SessionServers,
+        mut servers: SessionServers,
         trust: &AdapterTrustStore,
         emitter: EventEmitter,
     ) -> AppResult<AcpSessionInfo> {
@@ -512,7 +523,6 @@ impl AcpClientManager {
         let provider = config.effective_provider();
         let target_mode = target_acp_mode(&config, area)?;
         let manual_write_guard = enforces_manual_write_guard(&config, area);
-        let permission_mode = config.permission_mode;
 
         let current_exe = std::env::current_exe()
             .map_err(|e| AppError::Acp(format!("Cannot locate current executable path: {}", e)))?;
@@ -531,8 +541,18 @@ impl AcpClientManager {
             None
         };
 
+        if area != Mode::Code || launch.is_mock || is_remote_devin(&config) {
+            servers.setup = Setup::default();
+        }
+        let npx = server_launcher(&servers.setup.servers)?;
+        let home = person_home(&config, trust);
+        let mut isolation =
+            isolation::prepare(&config, area, &home, trust.folder(), &cwd, &servers.setup).await?;
+        // Dropped with the handshake, however it ends.
+        let lock = isolation.take_lock();
+
         let mut cmd = Command::new(&launch.program);
-        cmd.args(&launch.args)
+        cmd.args(isolation.args_with(&launch.args))
             .current_dir(&cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -550,6 +570,7 @@ impl AcpClientManager {
                 cmd.env(k, v);
             }
         }
+        isolation.apply(&mut cmd);
 
         let mut child = cmd.spawn().map_err(|e| {
             AppError::Acp(format!(
@@ -575,6 +596,10 @@ impl AcpClientManager {
         let connection = Arc::new(Connection {
             state: Mutex::new(State {
                 child: Some(child),
+                isolation: Arc::new(isolation),
+                instructions: isolation::instructions(&servers.setup)
+                    .filter(|_| is_local_devin(&config))
+                    .map(str::to_owned),
                 ..State::default()
             }),
             stdin_tx,
@@ -606,11 +631,12 @@ impl AcpClientManager {
             &launch.program,
             current_exe,
             launch.is_mock,
-            config.attach_mcp_server,
-            permission_mode,
+            &config,
             has_codex_api_key,
             requested_model,
             servers,
+            &npx,
+            lock,
         );
         match tokio::time::timeout(Duration::from_secs(45), init).await {
             Ok(Ok(info)) => Ok(info),
@@ -790,11 +816,30 @@ impl AcpClientManager {
         Ok((info, is_model))
     }
 
+    /// What a local Devin finds in the environment of the connected session.
+    pub async fn inventory(&self, config: &AcpHarnessConfig) -> AppResult<Inventory> {
+        let conn = self.connection()?;
+        let isolation = conn.state.lock().isolation.clone();
+        Ok(inventory::load(config, &conn.cwd, &isolation).await)
+    }
+
     pub async fn disconnect(&self) {
         if let Some(conn) = self.active.lock().take() {
             conn.close("ACP session closed");
         }
     }
+}
+
+/// Where the agent looks for personal files: the person can point it to another folder.
+fn person_home(config: &AcpHarnessConfig, trust: &AdapterTrustStore) -> PathBuf {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let set = config.env.get(name).map(PathBuf::from);
+    set.filter(|home| home.is_absolute())
+        .unwrap_or_else(|| trust.home().to_owned())
+}
+
+fn forget_server(sent: &mut Vec<String>, name: &str) {
+    sent.retain(|entry| sent_server(entry) != Some(name));
 }
 
 impl Connection {
@@ -827,12 +872,14 @@ impl Connection {
         program: &str,
         current_exe: PathBuf,
         is_mock: bool,
-        attach_mcp_server: bool,
-        permission_mode: Option<PermissionMode>,
+        config: &AcpHarnessConfig,
         has_codex_api_key: bool,
         requested_model: Option<String>,
         servers: SessionServers,
+        npx: &Path,
+        lock: Option<OwnedMutexGuard<CodexSessions>>,
     ) -> AppResult<AcpSessionInfo> {
+        let attach_mcp_server = config.attach_mcp_server;
         // 1. Handshake: `initialize`
         let init_res = self
             .rpc(
@@ -917,13 +964,32 @@ impl Connection {
 
         let mut devtools_attached = servers.devtools.is_some();
         mcp_servers.extend(servers.devtools);
-        let mut design_mcps: Vec<String> = Vec::new();
-        if self.area == Mode::Code && !is_mock {
-            let names = servers.design.iter().filter_map(|server| server["name"].as_str());
-            design_mcps.extend(names.map(str::to_owned));
-            self.state.lock().starting_servers = design_mcps.clone();
-            mcp_servers.extend(servers.design);
-        }
+        let mut startup_errors = Vec::new();
+        let mut setup = servers.setup;
+        let http = init_res["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+        let key = |name: &str| config.env.get(name).cloned();
+        setup.servers.retain(|server| {
+            let reason = match isolation::server_json(server, npx, http, &key) {
+                Ok(server) => {
+                    mcp_servers.push(server);
+                    return true;
+                }
+                Err(MissingInput::Key(name)) => format!("Falta a variável {name}."),
+                Err(MissingInput::HttpUnsupported) => "O agente não aceita MCPs remotos.".into(),
+                Err(MissingInput::Malformed) => {
+                    "A configuração cita uma variável em um formato que o Braid não entende."
+                        .into()
+                }
+            };
+            forget_server(&mut setup.sent, &server.name);
+            startup_errors.push(format!(
+                "O MCP {} ficou fora desta sessão. {reason}",
+                server.name
+            ));
+            false
+        });
+        let names = setup.servers.iter().map(|server| server.name.clone());
+        self.state.lock().starting_servers = names.collect();
 
         // 3. Create ACP session: `session/new`
         let mut session_params = json!({
@@ -931,36 +997,16 @@ impl Connection {
             "mcpServers": mcp_servers
         });
         if !is_mock {
-            let meta = match (self.provider, self.area) {
-                (AgentProvider::ClaudeCode, Mode::Design) => Some(json!({
-                    "claudeCode": {
-                        "options": {
-                            "allowDangerouslySkipPermissions": false,
-                            "disallowedTools": ["Bash", "Edit", "Write", "NotebookEdit"]
-                        }
-                    }
-                })),
-                (AgentProvider::ClaudeCode, Mode::Code)
-                    if permission_mode != Some(PermissionMode::Bypass) =>
-                {
-                    Some(json!({
-                        "claudeCode": {
-                            "options": {
-                                "allowDangerouslySkipPermissions": false
-                            }
-                        }
-                    }))
-                }
-                (AgentProvider::Codex, _) => Some(json!({
-                    "mcpStartupAwaitTimeoutMs": if design_mcps.is_empty() { 5000 } else { 30_000 }
-                })),
-                _ => None,
-            };
-            if let Some(meta) = meta {
-                session_params["_meta"] = meta;
-            }
+            isolation::session_params(
+                self.provider,
+                self.area,
+                config.permission_mode,
+                &setup,
+                &mut session_params,
+            );
         }
         let session_res = self.rpc("session/new", session_params).await?;
+        drop(lock);
 
         let session_id = session_res
             .get("sessionId")
@@ -990,7 +1036,9 @@ impl Connection {
         }
 
         if let Some(requested) = self.target_mode {
-            if details.mode() != Some(requested) {
+            // In a folder that is not trusted, Codex only leaves its strictest approval policy when a mode is
+            // chosen, even if it already reports that mode.
+            if self.provider == AgentProvider::Codex || details.mode() != Some(requested) {
                 if !details.offers_mode(requested) {
                     let offered = details.mode_choices();
                     let label = display_name(self.provider);
@@ -1062,7 +1110,6 @@ impl Connection {
             };
         }
 
-        let mut startup_errors = Vec::new();
         let mut state = self.state.lock();
         if state.child.is_none() {
             return Err(AppError::Acp(
@@ -1094,13 +1141,12 @@ impl Connection {
                     .to_owned(),
             );
         }
-        design_mcps.retain(|name| {
-            let started = !failed.contains(&format!("mcp__{name}__startup"));
-            if !started {
+        for NamedServer { name, .. } in &setup.servers {
+            if failed.contains(&format!("mcp__{name}__startup")) {
+                forget_server(&mut setup.sent, name);
                 startup_errors.push(format!("O MCP {name} não iniciou. Confira o npx e a conexão de rede antes de reconectar."));
             }
-            started
-        });
+        }
         if devtools_attached && failed.contains(DEVTOOLS_STARTUP) {
             devtools_attached = false;
             startup_errors.push(
@@ -1121,7 +1167,7 @@ impl Connection {
             mcp_attached,
             mcp_live,
             devtools_attached,
-            design_mcps,
+            sent: setup.sent,
         };
         self.check_mode(&info)?;
         state.info = info.clone();
@@ -1181,7 +1227,7 @@ impl Connection {
     async fn rpc_unless_cancelled(
         &self,
         method: &str,
-        params: Value,
+        mut params: Value,
         cancel: Option<&tokio::sync::watch::Receiver<()>>,
     ) -> AppResult<Value> {
         let (tx, rx) = oneshot::channel();
@@ -1209,6 +1255,16 @@ impl Connection {
                 || params["prompt"][0]["text"]
                     .as_str()
                     .is_some_and(|text| text.starts_with(super::DESIGN_PREFIX));
+            let mut instructions = None;
+            if method == "session/prompt" {
+                instructions = state.instructions.take();
+                // After the check above, which is about the request of the person.
+                if let (Some(text), Some(blocks)) =
+                    (&instructions, params["prompt"].as_array_mut())
+                {
+                    blocks.insert(0, json!({"type": "text", "text": text}));
+                }
+            }
             self.send(&JsonRpcOutgoing {
                 jsonrpc: "2.0",
                 id: Some(state.next_id.into()),
@@ -1218,6 +1274,7 @@ impl Connection {
             if method == "session/prompt" {
                 state.turn = Some(Turn {
                     design_only,
+                    instructions,
                     ..Default::default()
                 });
             }
@@ -1240,7 +1297,9 @@ impl Connection {
             return;
         };
         self.dismiss_permissions(state);
-        let turn = state.turn.take();
+        let mut turn = state.turn.take();
+        let unanswered = turn.as_mut().filter(|turn| !turn.answered);
+        let instructions = unanswered.and_then(|turn| turn.instructions.take());
         let response = if let Some(error) = msg.get("error") {
             let code = error["code"].as_i64();
             state.last_rpc_error_code = code;
@@ -1256,7 +1315,7 @@ impl Connection {
             }
             let hint = if is_auth_error(error, message) {
                 format!(
-                    " Verifique a autenticação de {} ({}).",
+                    " Verifique a autenticação de {} ({}). O login também pode vir das variáveis do agente em Configurações.",
                     display_name(self.provider),
                     auth_login_hint(self.provider)
                 )
@@ -1276,6 +1335,9 @@ impl Connection {
         } else {
             Err(AppError::Acp("Invalid ACP response".into()))
         };
+        if response.is_err() && instructions.is_some() {
+            state.instructions = instructions;
+        }
         (self.emit)(AcpUiEvent::RawWireLog {
             direction: "agent->client".into(),
             payload: format!(
@@ -1424,6 +1486,7 @@ impl Connection {
                 if update["sessionUpdate"] == "agent_thought_chunk" {
                     if let Some(turn) = state.turn.as_mut().filter(|turn| !turn.thinking) {
                         turn.thinking = true;
+                        turn.answered = true;
                         (self.emit)(AcpUiEvent::SessionUpdate {
                             session_id: session.to_owned(),
                             update_type: "agent_thought_chunk".into(),
@@ -1445,6 +1508,7 @@ impl Connection {
                 }
                 if let Some(turn) = &mut state.turn {
                     turn.thinking = false;
+                    turn.answered = true;
                     turn.record(&params["update"]);
                 }
                 handle_session_update(params, &self.emit);
@@ -1452,7 +1516,11 @@ impl Connection {
             return;
         };
 
-        let in_turn = valid_session && state.turn.as_ref().is_some_and(|turn| !turn.cancelled);
+        let turn = state.turn.as_mut().filter(|_| valid_session);
+        let in_turn = turn.is_some_and(|turn| {
+            turn.answered = true;
+            !turn.cancelled
+        });
         if method == "session/request_permission" {
             if in_turn {
                 self.request_permission(&mut state, id, params);
@@ -1675,6 +1743,22 @@ fn handle_session_update(params: &Value, emitter: &EventEmitter) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acp::protocol::PermissionMode;
+
+    #[test]
+    fn a_home_set_for_the_agent_is_the_one_that_is_isolated() {
+        let trust = AdapterTrustStore::with_path("/data/trust.json".into());
+        let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let other = std::env::temp_dir().join("other");
+        let mut config = AcpHarnessConfig::default();
+        assert_eq!(person_home(&config, &trust), Path::new("/data"));
+        config
+            .env
+            .insert(name.into(), other.to_str().unwrap().into());
+        assert_eq!(person_home(&config, &trust), other);
+        config.env.insert(name.into(), "relative".into());
+        assert_eq!(person_home(&config, &trust), Path::new("/data"));
+    }
 
     #[test]
     fn preview_only_follows_file_writes_and_successful_edit_tools() {

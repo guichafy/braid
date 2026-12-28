@@ -4,6 +4,7 @@ use super::client::{AcpClientManager, EventEmitter, SessionServers};
 use super::config_store::AdapterTrustStore;
 use super::protocol::{AcpHarnessConfig, AcpUiEvent, AgentProvider, PermissionMode};
 use super::turn::Mode;
+use crate::design_systems::plugins::{McpSpec, NamedServer, Setup};
 use crate::workspace::WorkspaceState;
 use serde_json::json;
 use std::sync::Arc;
@@ -254,13 +255,14 @@ fn run_provider_fixture(variant: &str) -> bool {
 
             let new_sess = next_msg().unwrap();
             assert_eq!(new_sess["method"], "session/new");
-            if is_bypass {
-                assert!(new_sess["params"].get("_meta").is_none());
-            } else {
-                let opts = &new_sess["params"]["_meta"]["claudeCode"]["options"];
-                assert_eq!(opts["allowDangerouslySkipPermissions"], false);
-                assert!(opts.get("disallowedTools").is_none());
-            }
+            let opts = &new_sess["params"]["_meta"]["claudeCode"]["options"];
+            assert_eq!(opts["settingSources"], json!([]));
+            assert_eq!(opts["strictMcpConfig"], true);
+            assert_eq!(
+                opts.get("allowDangerouslySkipPermissions").is_none(),
+                is_bypass
+            );
+            assert!(opts.get("disallowedTools").is_none());
             let mut mode = "default".to_owned();
             let mut model = "claude-opus-4".to_owned();
             let mut effort = "medium".to_owned();
@@ -458,18 +460,20 @@ fn run_provider_fixture(variant: &str) -> bool {
                 }
             }));
             let mode = std::env::var("BRAID_TEST_EXPECTED_MODE").unwrap_or_else(|_| "read-only".into());
-            send(json!({
-                "id": new_sess["id"],
-                "result": {
-                    "sessionId": "cx-fail",
-                    "configOptions": [
-                        {"id": "mode", "category": "mode", "type": "select", "currentValue": mode, "options": [
-                            {"value": "read-only", "name": "Read only"},
-                            {"value": "workspace-write", "name": "Workspace write"}
-                        ]}
-                    ]
-                }
-            }));
+            let options = json!([
+                {"id": "mode", "category": "mode", "type": "select", "currentValue": mode, "options": [
+                    {"value": "read-only", "name": "Read only"},
+                    {"value": "workspace-write", "name": "Workspace write"}
+                ]}
+            ]);
+            send(
+                json!({"id": new_sess["id"], "result": {"sessionId": "cx-fail", "configOptions": options}}),
+            );
+            // Sent even when it is the current one. Design ends before it.
+            if let Some(set_mode) = next_msg() {
+                assert_eq!(set_mode["params"]["value"], mode);
+                send(json!({"id": set_mode["id"], "result": {"configOptions": options}}));
+            }
             let _ = next_msg();
             true
         }
@@ -492,6 +496,108 @@ fn run_provider_fixture(variant: &str) -> bool {
                 if msg["method"] == "session/prompt" {
                     send(json!({"id": msg["id"], "result": {"stopReason": "end_turn"}}));
                 }
+            }
+            true
+        }
+        "recorder" => {
+            let record = std::path::PathBuf::from(std::env::var_os("BRAID_TEST_RECORD").unwrap());
+            let mut log = Vec::new();
+            let mut mode = std::env::var("BRAID_TEST_MODE").unwrap();
+            let read_config = || {
+                let home = std::env::var_os("CODEX_HOME")?;
+                std::fs::read_to_string(std::path::Path::new(&home).join("config.toml")).ok()
+            };
+            let silent = std::env::var("BRAID_TEST_SILENT").ok();
+            let http = std::env::var_os("BRAID_TEST_HTTP").is_some();
+            while let Some(msg) = next_msg() {
+                let mut failure = None;
+                let options = |mode: &str| {
+                    let choices = [
+                        "read-only",
+                        "workspace-write",
+                        "agent",
+                        "default",
+                        "accept-edits",
+                    ];
+                    let choices = choices.map(|value| json!({"value": value, "name": value}));
+                    json!([
+                        {"id": "mode", "category": "mode", "type": "select", "currentValue": mode, "options": choices},
+                        {"id": "refused", "name": "Refused", "type": "boolean", "currentValue": false},
+                    ])
+                };
+                let mut entry = json!({"method": msg["method"], "params": msg["params"]});
+                let result = match msg["method"].as_str().unwrap() {
+                    "initialize" => {
+                        let names = [
+                            "CODEX_HOME",
+                            "CODEX_CONFIG",
+                            "XDG_CONFIG_HOME",
+                            "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+                        ];
+                        entry["env"] = json!(names.map(|name| std::env::var(name).ok()));
+                        let capabilities = json!({"mcpCapabilities": {"http": http}});
+                        json!({"protocolVersion": 1, "agentCapabilities": capabilities})
+                    }
+                    "session/new" => {
+                        // The real agent reads it more than once while it starts.
+                        let before = read_config();
+                        std::thread::sleep(Duration::from_millis(200));
+                        entry["codexConfig"] = json!([before, read_config()]);
+                        json!({"sessionId": "recorded", "configOptions": options(&mode)})
+                    }
+                    "session/set_config_option" => {
+                        if msg["params"]["configId"] == "refused" {
+                            failure = Some("scripted failure");
+                        } else {
+                            mode = msg["params"]["value"].as_str().unwrap().to_owned();
+                        }
+                        json!({"configOptions": options(&mode)})
+                    }
+                    _ => {
+                        let blocks = msg["params"]["prompt"].as_array().unwrap();
+                        let request = blocks.last().unwrap()["text"].as_str().unwrap();
+                        if request.starts_with(super::DESIGN_PREFIX) {
+                            let params = json!({"sessionId": "recorded", "path": "unauthorized.txt", "content": "no"});
+                            send(
+                                json!({"id": 900, "method": "fs/write_text_file", "params": params}),
+                            );
+                            entry["write"] = next_msg().unwrap();
+                        }
+                        let update = match request {
+                            "fail" => None,
+                            "fail after commands" => Some(
+                                json!({"sessionUpdate": "available_commands_update", "availableCommands": []}),
+                            ),
+                            "fail after thinking" => Some(
+                                json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "x"}}),
+                            ),
+                            "fail after answering" => Some(
+                                json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}),
+                            ),
+                            _ => None,
+                        };
+                        if let Some(update) = update {
+                            let params = json!({"sessionId": "recorded", "update": update});
+                            send(json!({"method": "session/update", "params": params}));
+                        }
+                        failure = request.starts_with("fail").then_some("scripted failure");
+                        json!({"stopReason": "end_turn"})
+                    }
+                };
+                log.push(entry);
+                // Before the answer, so that the test finds it.
+                let partial = record.with_extension("partial");
+                std::fs::write(&partial, serde_json::to_vec(&log).unwrap()).unwrap();
+                std::fs::rename(&partial, &record).unwrap();
+                if silent.as_deref() == msg["method"].as_str() {
+                    continue;
+                }
+                send(match failure {
+                    Some(message) => {
+                        json!({"id": msg["id"], "error": {"code": -32000, "message": message}})
+                    }
+                    None => json!({"id": msg["id"], "result": result}),
+                });
             }
             true
         }
@@ -982,6 +1088,27 @@ fn provider_config(provider: AgentProvider, variant: &str) -> AcpHarnessConfig {
     cfg
 }
 
+fn local_server(name: &str, args: &[&str]) -> NamedServer {
+    NamedServer {
+        name: name.into(),
+        spec: McpSpec::Local {
+            command: "node".into(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            env: Default::default(),
+        },
+        plugin_root: Default::default(),
+        plugin_data: Default::default(),
+    }
+}
+
+fn shadcn_setup() -> Setup {
+    Setup {
+        servers: vec![local_server("shadcn", &[])],
+        sent: vec!["plugin:shadcn/mcp:shadcn@000000000000".into()],
+        ..Setup::default()
+    }
+}
+
 fn temp_trust() -> (tempfile::TempDir, AdapterTrustStore) {
     let dir = tempfile::tempdir().unwrap();
     let store = AdapterTrustStore::with_path(dir.path().join("trust.json"));
@@ -1376,7 +1503,7 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
             repo.path().into(),
             SessionServers {
                 bridge: Some(("localhost".into(), "test".into())),
-                design: vec![json!({"name":"shadcn"})],
+                setup: shadcn_setup(),
                 read_only: true,
                 ..Default::default()
             },
@@ -1387,7 +1514,7 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
         )
         .await
         .unwrap();
-    assert!(session.connected && session.mcp_live && session.design_mcps.is_empty());
+    assert!(session.connected && session.mcp_live && session.sent.is_empty());
     assert!(session
         .details
         .mcp_tools
@@ -1399,37 +1526,62 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
 }
 
 #[test]
-fn design_servers_require_an_explicit_pinned_local_code_request() {
-    use super::providers::design_servers;
+fn only_servers_approved_for_this_connection_are_sent() {
+    use super::providers::toolkit_setup;
     use crate::design_systems::toolkit::{ServerSpec, SERVERS};
     let mut cfg = provider_config(AgentProvider::Devin, "code");
     let offered: Vec<&ServerSpec> = SERVERS.iter().collect();
     let approve = |package: &str| vec![package.to_owned()];
-    assert!(design_servers(&[], Mode::Code, &cfg, &offered, &[]).unwrap().is_empty());
+    assert!(toolkit_setup(&[], Mode::Code, &cfg, &offered, &[])
+        .unwrap()
+        .servers
+        .is_empty());
     for server in &SERVERS {
         let package = approve(server.package);
         let name = server.package.rsplit_once('@').unwrap().0;
-        assert!(design_servers(&approve(&format!("{name}@latest")), Mode::Code, &cfg, &offered, &[]).is_err());
-        assert!(design_servers(&package, Mode::Design, &cfg, &offered, &[]).is_err());
-        assert!(design_servers(&package, Mode::Code, &cfg, &[], &[]).is_err(), "outside the profile");
-        let started = design_servers(&package, Mode::Code, &cfg, &offered, &[]).unwrap();
-        assert_eq!(started.len(), 1);
-        assert_eq!(started[0]["name"], server.id);
-        assert_eq!(started[0]["args"][1], server.package);
+        assert!(toolkit_setup(
+            &approve(&format!("{name}@latest")),
+            Mode::Code,
+            &cfg,
+            &offered,
+            &[]
+        )
+        .is_err());
+        assert!(toolkit_setup(&package, Mode::Design, &cfg, &offered, &[]).is_err());
+        assert!(
+            toolkit_setup(&package, Mode::Code, &cfg, &[], &[]).is_err(),
+            "outside the profile"
+        );
+        let setup = toolkit_setup(&package, Mode::Code, &cfg, &offered, &[]).unwrap();
+        assert_eq!(setup.servers.len(), 1);
+        assert_eq!(setup.servers[0].name, server.id);
+        let McpSpec::Local { command, args, env } = &setup.servers[0].spec else {
+            panic!("not a local server");
+        };
+        assert!(command == "npx" && args[..2] == ["--yes", server.package] && env.is_empty());
+        assert_eq!(args[2..], *server.args);
+        let sent = super::protocol::sent_server(&setup.sent[0]);
+        assert!(setup.sent.len() == 1 && sent == Some(server.id));
     }
     let memory = approve("@modelcontextprotocol/server-memory@2.2.4");
     let market = [("memory".into(), memory[0].clone())];
-    assert!(design_servers(&memory, Mode::Code, &cfg, &offered, &[]).is_err());
-    assert!(design_servers(&memory, Mode::Design, &cfg, &offered, &market).is_err());
-    assert_eq!(design_servers(&memory, Mode::Code, &cfg, &offered, &market).unwrap()[0]["name"], "memory");
+    assert!(toolkit_setup(&memory, Mode::Code, &cfg, &offered, &[]).is_err());
+    assert!(toolkit_setup(&memory, Mode::Design, &cfg, &offered, &market).is_err());
+    assert_eq!(
+        toolkit_setup(&memory, Mode::Code, &cfg, &offered, &market)
+            .unwrap()
+            .servers[0]
+            .name,
+        "memory"
+    );
     let package = approve(SERVERS[0].package);
     for flag in ["--cloud", "--sandbox"] {
         cfg.args = vec![flag.into()];
-        assert!(design_servers(&package, Mode::Code, &cfg, &offered, &[]).is_err());
+        assert!(toolkit_setup(&package, Mode::Code, &cfg, &offered, &[]).is_err());
     }
     cfg.args.clear();
     cfg.use_mock_agent = true;
-    assert!(design_servers(&package, Mode::Code, &cfg, &offered, &[]).is_err());
+    assert!(toolkit_setup(&package, Mode::Code, &cfg, &offered, &[]).is_err());
 }
 
 #[tokio::test]
@@ -1449,7 +1601,11 @@ async fn shadcn_is_independent_of_braid_and_not_reused_on_reconnect() {
                 Mode::Code,
                 repo.path().into(),
                 SessionServers {
-                    design: enabled.then(|| json!({"name":"shadcn"})).into_iter().collect(),
+                    setup: if enabled {
+                        shadcn_setup()
+                    } else {
+                        Setup::default()
+                    },
                     read_only: true,
                     ..Default::default()
                 },
@@ -1458,8 +1614,477 @@ async fn shadcn_is_independent_of_braid_and_not_reused_on_reconnect() {
             )
             .await
             .unwrap();
-        assert_eq!(!session.design_mcps.is_empty(), enabled);
+        assert_eq!(session.has_server("shadcn"), enabled);
+        assert_eq!(session.sent.len(), usize::from(enabled));
         assert!(!session.mcp_attached && !session.devtools_attached);
         client.disconnect().await;
+    }
+}
+
+/// A connection to the scripted agent that writes down everything it receives.
+struct Recorded {
+    client: AcpClientManager,
+    folder: tempfile::TempDir,
+    config: AcpHarnessConfig,
+    events: Option<mpsc::UnboundedReceiver<AcpUiEvent>>,
+}
+
+impl Recorded {
+    /// `mode` is the one that the agent starts with.
+    fn new(provider: AgentProvider, mode: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let mut config = provider_config(provider, "recorder");
+        let record = folder.path().join("record.json");
+        config.env.insert(
+            "BRAID_TEST_RECORD".into(),
+            record.to_str().unwrap().into(),
+        );
+        config.env.insert("BRAID_TEST_MODE".into(), mode.into());
+        std::fs::create_dir(folder.path().join("repo")).unwrap();
+        Self {
+            client: AcpClientManager::default(),
+            folder,
+            config,
+            events: None,
+        }
+    }
+
+    fn repo(&self) -> std::path::PathBuf {
+        self.folder.path().join("repo").canonicalize().unwrap()
+    }
+
+    async fn connect(
+        &mut self,
+        area: Mode,
+        setup: Setup,
+        trust: &AdapterTrustStore,
+    ) -> super::protocol::AcpSessionInfo {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.events = Some(rx);
+        let servers = SessionServers {
+            setup,
+            ..Default::default()
+        };
+        let emit: EventEmitter = Arc::new(move |event| {
+            let _ = tx.send(event);
+        });
+        let config = self.config.clone();
+        let connection =
+            self.client
+                .connect_for_area(config, area, self.repo(), servers, trust, emit);
+        timeout(Duration::from_secs(10), connection)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Every request with this method.
+    fn requests(&self, method: &str) -> Vec<serde_json::Value> {
+        let record = std::fs::read(self.folder.path().join("record.json")).unwrap();
+        let requests: Vec<serde_json::Value> = serde_json::from_slice(&record).unwrap();
+        requests
+            .into_iter()
+            .filter(|it| it["method"] == method)
+            .collect()
+    }
+
+    fn errors(&mut self) -> Vec<String> {
+        let events = self.events.as_mut().unwrap();
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                AcpUiEvent::Error { message } => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn codex_always_receives_the_chosen_mode() {
+    for (area, mode) in [(Mode::Design, "read-only"), (Mode::Code, "agent")] {
+        let (_dir, trust) = temp_trust();
+        let mut agent = Recorded::new(AgentProvider::Codex, mode);
+        agent.config.permission_mode = Some(PermissionMode::Smart);
+        let session = agent.connect(area, Setup::default(), &trust).await;
+        assert_eq!(session.details.mode(), Some(mode));
+        let changes = agent.requests("session/set_config_option");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["params"]["value"], mode);
+    }
+    // The others only when it changes.
+    let (_dir, trust) = temp_trust();
+    let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
+    agent.connect(Mode::Design, Setup::default(), &trust).await;
+    assert!(agent.requests("session/set_config_option").is_empty());
+}
+
+#[tokio::test]
+async fn a_connection_without_items_is_still_isolated() {
+    let (dir, trust) = temp_trust();
+    let mut codex = Recorded::new(AgentProvider::Codex, "read-only");
+    codex
+        .config
+        .env
+        .insert("CODEX_HOME".into(), "/personal".into());
+    codex.config.env.insert("CODEX_CONFIG".into(), "{}".into());
+    // Items of Desenvolvedor never reach Designer.
+    let session = codex.connect(Mode::Design, shadcn_setup(), &trust).await;
+    assert!(session.sent.is_empty());
+    let home = dir.path().join("codex-home");
+    assert_eq!(
+        codex.requests("initialize")[0]["env"],
+        json!([home, null, null, null])
+    );
+    let created = &codex.requests("session/new")[0];
+    assert_eq!(created["params"]["mcpServers"], json!([]));
+    let project = format!(
+        "[projects.{}]\ntrust_level = \"untrusted\"",
+        json!(codex.repo())
+    );
+    assert!(created["codexConfig"][0]
+        .as_str()
+        .unwrap()
+        .contains(&project));
+
+    let mut claude = Recorded::new(AgentProvider::ClaudeCode, "default");
+    claude.connect(Mode::Design, Setup::default(), &trust).await;
+    assert_eq!(claude.requests("initialize")[0]["env"][3], "1");
+    let options = &claude.requests("session/new")[0]["params"]["_meta"]["claudeCode"]["options"];
+    assert_eq!(options["settingSources"], json!([]));
+}
+
+#[tokio::test]
+async fn two_codex_connections_do_not_share_a_half_written_config() {
+    let (dir, trust) = temp_trust();
+    let shared = dir.path().join("shared");
+    let skill = shared.join(".agents/skills/given/SKILL.md");
+    let delivers = Setup {
+        shared_dir: Some(shared),
+        ..Setup::default()
+    };
+    let excludes = Setup {
+        excluded_skills: vec![skill.clone()],
+        ..Setup::default()
+    };
+    let mut agents = [(); 2].map(|()| Recorded::new(AgentProvider::Codex, "read-only"));
+    let [first, second] = &mut agents;
+    // Both stay open: only the start of a session keeps the other waiting.
+    let sessions = tokio::join!(
+        first.connect(Mode::Code, delivers, &trust),
+        second.connect(Mode::Code, excludes, &trust),
+    );
+    assert!(sessions.0.connected && sessions.1.connected);
+    for (agent, excluded) in agents.iter().zip([false, true]) {
+        let created = agent.requests("session/new");
+        for config in created[0]["codexConfig"].as_array().unwrap() {
+            let config = config.as_str().unwrap();
+            assert!(config.contains(&json!(agent.repo()).to_string()));
+            // The file of one is wrong for the other.
+            assert_eq!(config.contains(&json!(skill).to_string()), excluded);
+        }
+    }
+    // The last one also has the folder of the session that is still open.
+    let config = std::fs::read_to_string(dir.path().join("codex-home/config.toml")).unwrap();
+    for agent in &agents {
+        assert!(config.contains(&format!("[projects.{}]", json!(agent.repo()))));
+    }
+
+    // A connection that fails lets the next one go.
+    let mut broken = Recorded::new(AgentProvider::Codex, "read-only");
+    broken
+        .config
+        .env
+        .insert("BRAID_TEST_STDIO".into(), "eof".into());
+    broken.config.args = vec!["--list".into()];
+    let servers = SessionServers::default();
+    let failed = broken.client.connect_for_area(
+        broken.config.clone(),
+        Mode::Code,
+        broken.repo(),
+        servers,
+        &trust,
+        Arc::new(|_| {}),
+    );
+    assert!(failed.await.is_err());
+    agents[0]
+        .connect(Mode::Design, Setup::default(), &trust)
+        .await;
+}
+
+#[tokio::test]
+async fn a_dropped_or_timed_out_codex_connection_lets_the_next_one_go() {
+    let (_dir, trust) = temp_trust();
+    for dropped in [true, false] {
+        let mut silent = Recorded::new(AgentProvider::Codex, "read-only");
+        let env = &mut silent.config.env;
+        env.insert("BRAID_TEST_SILENT".into(), "session/new".into());
+        let mut connection = Box::pin(silent.client.connect_for_area(
+            silent.config.clone(),
+            Mode::Code,
+            silent.repo(),
+            SessionServers::default(),
+            &trust,
+            Arc::new(|_| {}),
+        ));
+        let record = silent.folder.path().join("record.json");
+        let asked = async {
+            while !std::fs::read_to_string(&record).is_ok_and(|it| it.contains("session/new")) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            _ = &mut connection => panic!("the agent did not answer"),
+            asked = timeout(Duration::from_secs(20), asked) => asked.unwrap(),
+        }
+        if dropped {
+            drop(connection);
+        } else {
+            tokio::time::pause();
+            let error = connection.await.err().unwrap().to_string();
+            tokio::time::resume();
+            assert!(error.contains("timed out"), "{error}");
+        }
+        // The process of the first one may still be there.
+        let mut next = Recorded::new(AgentProvider::Codex, "read-only");
+        next.connect(Mode::Code, Setup::default(), &trust).await;
+    }
+}
+
+#[tokio::test]
+async fn a_remote_server_reaches_an_agent_that_speaks_http() {
+    let (_dir, trust) = temp_trust();
+    let mut agent = Recorded::new(AgentProvider::Codex, "read-only");
+    let env = &mut agent.config.env;
+    env.insert("BRAID_TEST_HTTP".into(), "1".into());
+    env.insert("GIVEN".into(), "PRIVATE".into());
+    let mut remote = local_server("remote", &[]);
+    remote.spec = McpSpec::Remote {
+        url: "https://PRIVATE.example/${GIVEN}".into(),
+        headers: [("Authorization".into(), "Bearer ${GIVEN}".into())].into(),
+    };
+    let malformed = local_server("nested", &["${GIVEN:-${PRIVATE}}"]);
+    let setup = Setup {
+        servers: vec![remote, malformed],
+        sent: ["remote", "nested"]
+            .map(|name| format!("mcp:{name}/mcp:{name}@0"))
+            .into(),
+        ..Setup::default()
+    };
+    let session = agent.connect(Mode::Code, setup, &trust).await;
+    assert_eq!(session.sent, ["mcp:remote/mcp:remote@0"]);
+    assert_eq!(
+        agent.requests("session/new")[0]["params"]["mcpServers"],
+        json!([{
+            "type": "http",
+            "name": "remote",
+            "url": "https://PRIVATE.example/PRIVATE",
+            "headers": [{"name": "Authorization", "value": "Bearer PRIVATE"}],
+        }])
+    );
+    assert!(!json!(session).to_string().contains("PRIVATE"));
+    let events = agent.events.as_mut().unwrap();
+    let events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert!(!json!(events).to_string().contains("PRIVATE"));
+    let errors: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            AcpUiEvent::Error { message } => Some(message.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        ["O MCP nested ficou fora desta sessão. A configuração cita uma variável em um formato que o Braid não entende."]
+    );
+}
+
+#[tokio::test]
+async fn a_server_without_its_variable_or_its_protocol_is_left_out_alone() {
+    let (_dir, trust) = temp_trust();
+    let mut agent = Recorded::new(AgentProvider::Codex, "read-only");
+    agent.config.env.insert("GIVEN".into(), "PRIVATE".into());
+    let mut remote = local_server("remote", &[]);
+    remote.spec = McpSpec::Remote {
+        url: "https://PRIVATE.example".into(),
+        headers: Default::default(),
+    };
+    let setup = Setup {
+        servers: vec![
+            local_server("needs-key", &["${ABSENT}", "PRIVATE"]),
+            remote,
+            local_server("ready", &["${GIVEN}"]),
+        ],
+        sent: ["needs-key", "remote", "ready"]
+            .map(|name| format!("mcp:{name}/mcp:{name}@0"))
+            .into(),
+        ..Setup::default()
+    };
+    let session = agent.connect(Mode::Code, setup, &trust).await;
+    assert_eq!(session.sent, ["mcp:ready/mcp:ready@0"]);
+    let created = &agent.requests("session/new")[0]["params"];
+    assert_eq!(
+        created["mcpServers"],
+        json!([{"name": "ready", "command": "node", "args": ["PRIVATE"], "env": []}])
+    );
+    let errors = agent.errors();
+    assert_eq!(
+        errors,
+        [
+            "O MCP needs-key ficou fora desta sessão. Falta a variável ABSENT.",
+            "O MCP remote ficou fora desta sessão. O agente não aceita MCPs remotos.",
+        ]
+    );
+}
+
+/// The test binary refuses the arguments that a real Devin takes, so a script writes them down and runs it.
+#[cfg(unix)]
+fn scripted_devin() -> Recorded {
+    use std::os::unix::fs::PermissionsExt;
+    let mut agent = Recorded::new(AgentProvider::Devin, "accept-edits");
+    let script = agent.folder.path().join("devin");
+    let text = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$BRAID_TEST_RECORD.args\"\n\
+         case \"$*\" in\n\
+         *'skills list'*) printf '[{{\"name\":\"%s\"}}]' \"$XDG_CONFIG_HOME\"; exit;;\n\
+         *'mcp list'*) echo '[]'; exit;;\n\
+         esac\n\
+         exec '{}' --exact acp::tests::stdio_fixture --nocapture\n",
+        agent.config.binary
+    );
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    agent.config.binary = script.to_str().unwrap().into();
+    agent.config.args = ["--config", "/personal", "acp"].map(str::to_owned).into();
+    agent
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn devin_gets_the_instructions_only_in_the_first_prompt() {
+    let (dir, trust) = temp_trust();
+    let mut agent = scripted_devin();
+    let setup = || Setup {
+        instructions: Some("Use tabs.".into()),
+        ..Setup::default()
+    };
+    let block = |text: &str| json!({"type": "text", "text": text});
+    let with_instructions = |text: &str| json!([block("Use tabs."), block(text)]);
+    agent.connect(Mode::Code, setup(), &trust).await;
+    let environment = &agent.requests("initialize")[0]["env"];
+    let folder = std::path::PathBuf::from(environment[2].as_str().unwrap());
+    assert_eq!(folder.parent(), Some(&*dir.path().join("devin-home")));
+    let args = std::fs::read_to_string(agent.folder.path().join("record.json.args")).unwrap();
+    assert_eq!(args, "--process-model\nin-process\nacp\n");
+
+    // The inventory asks with the same environment.
+    let found = agent.client.inventory(&agent.config).await.unwrap();
+    assert_eq!(found.skills.unwrap()[0].name, folder.to_str().unwrap());
+    let args = std::fs::read_to_string(agent.folder.path().join("record.json.args")).unwrap();
+    assert!(!args.contains("--config") && args.matches("in-process").count() == 3);
+
+    // Cancelled while it was being prepared, so the agent never saw it.
+    let preparation = agent.client.cancellation();
+    agent.client.cancel_turn().await.unwrap();
+    let emit: EventEmitter = Arc::new(|_| {});
+    let cancelled = agent
+        .client
+        .send_prepared_prompt("never".into(), emit.clone(), &preparation);
+    assert_eq!(cancelled.await.unwrap()["stopReason"], "cancelled");
+
+    for text in ["one", "two"] {
+        agent
+            .client
+            .send_prompt(text.into(), emit.clone())
+            .await
+            .unwrap();
+    }
+    let prompts = agent.requests("session/prompt");
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0]["params"]["prompt"], with_instructions("one"));
+    assert_eq!(prompts[1]["params"]["prompt"], json!([block("two")]));
+
+    // Each session starts without a history.
+    agent.connect(Mode::Code, setup(), &trust).await;
+    agent
+        .client
+        .send_prompt("three".into(), emit.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.requests("session/prompt")[0]["params"]["prompt"],
+        with_instructions("three")
+    );
+
+    // The others receive them when the session is created.
+    let mut codex = Recorded::new(AgentProvider::Codex, "read-only");
+    codex.connect(Mode::Code, setup(), &trust).await;
+    codex.client.send_prompt("one".into(), emit).await.unwrap();
+    assert_eq!(
+        codex.requests("session/prompt")[0]["params"]["prompt"],
+        json!([block("one")])
+    );
+}
+
+/// The first block is not the request of the person, and the guard has to look at the request.
+#[cfg(unix)]
+#[tokio::test]
+async fn instructions_do_not_lift_the_write_guard_of_a_design_turn() {
+    let (_dir, trust) = temp_trust();
+    let mut agent = scripted_devin();
+    let setup = Setup {
+        instructions: Some("Use tabs.".into()),
+        ..Setup::default()
+    };
+    agent.connect(Mode::Code, setup, &trust).await;
+    let request = format!("{}teste", super::DESIGN_PREFIX);
+    agent
+        .client
+        .send_prompt(request, Arc::new(|_| {}))
+        .await
+        .unwrap();
+    let prompt = &agent.requests("session/prompt")[0];
+    assert_eq!(prompt["params"]["prompt"][0]["text"], "Use tabs.");
+    assert!(prompt["write"]["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Design turns"));
+    assert!(!agent.repo().join("unauthorized.txt").exists());
+}
+
+/// The agent may not have seen a request that it refused, but it saw the one that it started to answer.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_first_prompt_that_fails_unanswered_leaves_the_instructions_for_the_next() {
+    let (_dir, trust) = temp_trust();
+    for (failure, answered) in [
+        ("fail", false),
+        ("fail after commands", false),
+        ("fail after thinking", true),
+        ("fail after answering", true),
+    ] {
+        let mut agent = scripted_devin();
+        let setup = Setup {
+            instructions: Some("Use tabs.".into()),
+            ..Setup::default()
+        };
+        agent.connect(Mode::Code, setup, &trust).await;
+        // Another request that fails has nothing to do with them.
+        let option = agent.client.set_config_option("refused", json!(true));
+        let error = option.await.err().unwrap().to_string();
+        assert!(error.contains("scripted failure"), "{error}");
+        let emit: EventEmitter = Arc::new(|_| {});
+        let failed = agent.client.send_prompt(failure.into(), emit.clone()).await;
+        assert!(failed.is_err());
+        for text in ["one", "two"] {
+            let sent = agent.client.send_prompt(text.into(), emit.clone());
+            sent.await.unwrap();
+        }
+        let blocks: Vec<_> = agent
+            .requests("session/prompt")
+            .iter()
+            .map(|it| it["params"]["prompt"].as_array().unwrap().len())
+            .collect();
+        let retry = if answered { 1 } else { 2 };
+        assert_eq!(blocks, [2, retry, 1], "{failure}");
     }
 }

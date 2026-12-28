@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, Plug, Store } from "lucide-react";
 import { isDevinCloud, isDevinSandbox, supportsLocalInventory } from "../agent/providers";
+import { sentServers } from "../agent/session";
 import { autoMcps, sessionResources, setAutoMcps } from "../agent/toolkit";
 import type { AgentController } from "../agent/useAgent";
 import { api } from "../lib/tauri";
@@ -38,8 +39,9 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
   const local = !config.useMockAgent && !isDevinCloud(config) && !isDevinSandbox(config);
   const resources = inventory && inventory.id === session.sessionId ? inventory.data : null;
   const inspect = session.connected && session.sessionId && supportsLocalInventory(config) ? session.sessionId : null;
+  const sent = sentServers(session);
   const attached = [
-    ...session.designMcps,
+    ...sent,
     ...(session.mcpAttached ? ["braid"] : []),
     ...(session.devtoolsAttached ? ["chrome-devtools"] : []),
   ];
@@ -72,7 +74,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
   const skills = toolkit?.skills.filter((skill) => skill.active) ?? [];
   const servers = toolkit?.servers.filter((server) => server.active) ?? [];
   // The session keeps a server after the profile stops using it.
-  const listed = toolkit?.servers.filter((server) => server.active || session.designMcps.includes(server.id)) ?? [];
+  const listed = toolkit?.servers.filter((server) => server.active || sent.includes(server.id)) ?? [];
   const wanted = servers.filter((server) => !skipped.includes(server.id));
 
   useEffect(() => {
@@ -204,7 +206,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
                 <div className="space-y-2">
                   <p>Para retirar da conexão os MCPs enviados pelo Braid, reconecte. O chat será mantido e as preferências desta sessão serão limpas.</p>
                   <button className={button} disabled={disabled} onClick={() => void agent.connectWith(
-                    servers.filter(({ id }) => session.designMcps.includes(id) && !omitted.includes(id)).map(({ package: pkg }) => pkg),
+                    servers.filter(({ id }) => sent.includes(id) && !omitted.includes(id)).map(({ package: pkg }) => pkg),
                     omitted,
                   )}>Reconectar sem {omitted.join(", ")}</button>
                 </div>
@@ -276,7 +278,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
           </label>}
           {toolkit && !servers.length && <p>Nenhum MCP neste perfil.</p>}
           {listed.map((server) => {
-            const sent = session.designMcps.includes(server.id);
+            const delivered = sent.includes(server.id);
             return (
               <article key={server.id} aria-label={server.id} className="space-y-1">
                 <label className="flex items-center gap-2">
@@ -284,7 +286,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
                     onChange={(e) => setSkipped(e.target.checked ? skipped.filter((id) => id !== server.id) : [...skipped, server.id])} />
                   <span className="font-mono font-semibold text-ink">{server.id}</span>
                   <code>{server.package}</code>
-                  {sent && <span role="status" className="text-success">Enviado à sessão</span>}
+                  {delivered && <span role="status" className="text-success">Enviado à sessão</span>}
                 </label>
                 <p>{server.summary} {link("Documentação", server.docs)}</p>
                 {server.warning && <p className="text-danger">{server.warning}</p>}

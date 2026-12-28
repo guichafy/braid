@@ -6,6 +6,10 @@ mod assemble;
 mod format;
 mod store;
 
+pub(crate) use assemble::{remove_stale, renew};
+pub(crate) use format::{digest, hex};
+pub(crate) use store::{not_saved, read_tree, PluginStore};
+
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
 use serde_json::Value;

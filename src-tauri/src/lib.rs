@@ -1443,10 +1443,10 @@ async fn acp_inventory(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<acp::inventory::Inventory> {
     let code = state.code.status().await;
-    let session = if code.session_id.as_deref() == Some(&session_id) {
-        code
+    let (client, session) = if code.session_id.as_deref() == Some(&session_id) {
+        (&state.code, code)
     } else {
-        state.design.status().await
+        (&state.design, state.design.status().await)
     };
     let config = state.workspace.lock().acp_config.clone();
     if session.session_id.as_deref() != Some(&session_id)
@@ -1454,10 +1454,10 @@ async fn acp_inventory(
         || !acp::inventory::supported(&config)
     {
         return Err(AppError::Acp(
-            "Conecte um agente local compatível (Devin, Claude Code ou Codex) para consultar os recursos.".into(),
+            "Conecte o Devin CLI local para consultar os recursos.".into(),
         ));
     }
-    Ok(acp::inventory::load(&config, &session.cwd).await)
+    client.inventory(&config).await
 }
 
 #[tauri::command]
@@ -1518,7 +1518,13 @@ async fn acp_connect(
         bridge: bridge_tuple,
         read_only: mode == Mode::Code,
         devtools,
-        design: providers::design_servers(&approve_mcps.unwrap_or_default(), mode, &config, &offered, &market)?,
+        setup: providers::toolkit_setup(
+            &approve_mcps.unwrap_or_default(),
+            mode,
+            &config,
+            &offered,
+            &market,
+        )?,
     };
     let trust = AdapterTrustStore::default_store()?;
     state
@@ -1689,7 +1695,7 @@ async fn send_prompt(
         }
         if !design && token_task.is_none() {
             if design_systems::shadcn::uses_registry(&ws) {
-                let shadcn = session.design_mcps.iter().any(|name| name == "shadcn");
+                let shadcn = session.has_server("shadcn");
                 let braid = session.mcp_attached && !excluded_resources.iter().any(|id| id == "MCP braid");
                 let omit_shadcn = excluded_resources.iter().any(|id| id == "MCP shadcn");
                 enriched.push_str(&design_systems::shadcn::guidance(&ws, braid, shadcn, omit_shadcn));
@@ -2020,6 +2026,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let ws_clone = workspace.clone();
             let bridge_slot = mcp_bridge.clone();
+            // Nothing else removes the folders of old sessions.
+            tauri::async_runtime::spawn_blocking(acp::isolation::remove_stale);
             // A different token/gate keeps the Code session read-only even while
             // the design client is allowed to mutate this same document.
             let code_workspace = workspace.clone();

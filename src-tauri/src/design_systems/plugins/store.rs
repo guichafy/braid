@@ -137,7 +137,7 @@ impl PluginStore {
     }
 
     /// Both paths must be absolute: agents receive them.
-    pub(super) fn with_sessions(root: PathBuf, sessions: PathBuf) -> Self {
+    pub fn with_sessions(root: PathBuf, sessions: PathBuf) -> Self {
         Self { root, sessions }
     }
 
@@ -145,7 +145,7 @@ impl PluginStore {
         self.root.join(FILES)
     }
 
-    pub(super) fn sessions(&self) -> &Path {
+    pub fn sessions(&self) -> &Path {
         &self.sessions
     }
 
@@ -269,7 +269,7 @@ impl PluginStore {
 
     /// Leaves exactly `files` in `<folder>/<name>/`, or keeps what is there if it is the same. The place
     /// never has a part of them, even when another process does this at the same time.
-    pub(super) fn place(
+    pub fn place(
         &self,
         folder: &Path,
         name: &str,
@@ -351,7 +351,7 @@ impl PluginStore {
     }
 
     /// Creates a folder and the ones above it, or tightens the ones that are there.
-    pub(super) fn private_folder(&self, folder: &Path) -> io::Result<()> {
+    pub fn private_folder(&self, folder: &Path) -> io::Result<()> {
         for path in self.own_folders(folder) {
             create_folder(path)?;
             if !is_folder(path)? {
@@ -483,7 +483,7 @@ pub(super) fn is_digest(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(super) fn not_saved(what: &str) -> AppError {
+pub(crate) fn not_saved(what: &str) -> AppError {
     invalid(format!(
         "Não foi possível guardar {what} nos dados do app. Confira o espaço em disco e as permissões."
     ))
@@ -559,6 +559,13 @@ fn read_folder(folder: &Path, expected: &Expected) -> io::Result<Vec<PackageFile
     if digest(&files) != expected.digest {
         return Err(refused());
     }
+    Ok(files)
+}
+
+/// Every file of a folder that the app itself assembled, so its size is already known to be reasonable.
+pub(crate) fn read_tree(folder: &Path) -> io::Result<Vec<PackageFile>> {
+    let mut files = Vec::new();
+    collect(folder, "", &mut files, &mut (usize::MAX, u64::MAX / 2))?;
     Ok(files)
 }
 

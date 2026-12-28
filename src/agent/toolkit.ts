@@ -1,6 +1,6 @@
 import { readProjectValue, saveProjectValue } from "../lib/projectMemory.ts";
 import type { AcpSessionInfo, AgentInventory, DesignToolkit, MarketplaceItem, ToolkitServer, ToolkitSkill } from "../types";
-import { isSkillCommand } from "./session.ts";
+import { isSkillCommand, sentServers } from "./session.ts";
 
 const key = "braid.autoDesignMcps";
 
@@ -18,7 +18,7 @@ export function sessionResources(session: AcpSessionInfo, inventory: AgentInvent
   }
   if (session.mcpAttached) add("MCP", "braid", session.mcpLive ? "Ao vivo" : "Snapshot");
   if (session.devtoolsAttached) add("MCP", "chrome-devtools", "Prévia compartilhada");
-  for (const id of session.designMcps) add("MCP", id, "Enviado pelo Braid");
+  for (const id of sentServers(session)) add("MCP", id, "Enviado pelo Braid");
   for (const skill of toolkit?.skills ?? []) {
     if (skill.active && skill.installed !== "no") add("Skill", skill.id, "Perfil do projeto");
   }

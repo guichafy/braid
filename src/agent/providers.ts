@@ -12,7 +12,6 @@ export interface ProviderMeta {
   description: string;
   apiKeyEnv: string | null;
   loginHint: string;
-  inventoryLabel: string | null;
 }
 
 export const PROVIDERS = {
@@ -22,7 +21,6 @@ export const PROVIDERS = {
     description: "Executa o Devin via ACP local ou --cloud.",
     apiKeyEnv: "WINDSURF_API_KEY",
     loginHint: "devin auth login",
-    inventoryLabel: "Devin CLI local",
   },
   claude_code: {
     id: "claude_code",
@@ -30,7 +28,6 @@ export const PROVIDERS = {
     description: "Usa claude-agent-acp ou fallback npx confirmado.",
     apiKeyEnv: "ANTHROPIC_API_KEY",
     loginHint: "claude login",
-    inventoryLabel: "Claude Code local",
   },
   codex: {
     id: "codex",
@@ -38,7 +35,6 @@ export const PROVIDERS = {
     description: "Usa codex-acp ou fallback npx confirmado.",
     apiKeyEnv: "CODEX_API_KEY",
     loginHint: "codex login",
-    inventoryLabel: "Codex local",
   },
   custom: {
     id: "custom",
@@ -46,7 +42,6 @@ export const PROVIDERS = {
     description: "Executa qualquer binário compatível com ACP v1.",
     apiKeyEnv: null,
     loginHint: "Verifique a CLI configurada",
-    inventoryLabel: null,
   },
 } satisfies Record<AgentProvider, ProviderMeta>;
 
@@ -166,9 +161,7 @@ export function canShareCodeBrowser(config: AcpHarnessConfig): boolean {
   return !config.useMockAgent && !isDevinCloud(config);
 }
 
+/** The others only have what the session received. */
 export function supportsLocalInventory(config: AcpHarnessConfig): boolean {
-  if (config.useMockAgent) return false;
-  const provider = resolveProvider(config);
-  if (provider === "devin") return !isDevinCloud(config);
-  return provider === "claude_code" || provider === "codex";
+  return !config.useMockAgent && resolveProvider(config) === "devin" && !isDevinCloud(config);
 }

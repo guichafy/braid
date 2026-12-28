@@ -19,9 +19,14 @@ export const offline: AcpSessionInfo = {
   mcpAttached: false,
   mcpLive: false,
   devtoolsAttached: false,
-  designMcps: [],
+  sent: [],
   details: { options: [], commands: null, plugins: null, usage: null, capabilities: [], mcpTools: [] },
 };
+
+/** Names of the MCP servers in `sent`. */
+export function sentServers({ sent }: Pick<AcpSessionInfo, "sent">): string[] {
+  return sent.flatMap((entry) => /^[^/]*\/mcp:(.+)@/.exec(entry)?.[1] ?? []);
+}
 
 export function sessionEvent(current: AcpSessionInfo, event: AcpUiEvent) {
   if (event.eventType === "disconnected") return offline;

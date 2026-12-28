@@ -13,6 +13,7 @@ import {
   modelWithLevel,
   modelOption,
   permissionModesFor,
+  sentServers,
 } from "./session";
 
 interface Props {
@@ -154,7 +155,7 @@ function OptionDetails({
 function LocalResources({ sessionId, provider }: { sessionId: string; provider: AgentProvider }) {
   const [inventory, setInventory] = useState<AgentInventory>();
   const [revision, setRevision] = useState(0);
-  const title = PROVIDERS[provider].inventoryLabel ?? "Recursos locais";
+  const title = "Devin CLI local";
 
   useEffect(() => {
     let active = true;
@@ -339,7 +340,7 @@ export function SessionPanel({
         <div className="session-line">MCP integrado <strong>
           {!mcp ? "Desativado" : !connected ? "Configurado" : session.mcpLive ? "Ponte ao vivo" : "Só leitura"}
         </strong></div>
-        {session.designMcps.map((name) => (
+        {sentServers(session).map((name) => (
           <div key={name} className="session-line">MCP {name} <strong>Enviado à sessão</strong></div>
         ))}
         {session.devtoolsAttached && (

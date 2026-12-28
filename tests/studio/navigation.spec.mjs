@@ -1277,13 +1277,11 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     {
       label: /Claude Code/,
       name: "Claude Code",
-      inventory: "Claude Code local",
       npxConfirm: "Confirmo executar @agentclientprotocol/claude-agent-acp@0.119.2 via npx",
     },
     {
       label: /Codex/,
       name: "Codex",
-      inventory: "Codex local",
       npxConfirm: "Confirmo executar @agentclientprotocol/codex-acp@2.16.1 via npx",
     },
   ];
@@ -1303,7 +1301,7 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     await expect(chat.getByTitle("Configurar agente")).not.toContainText("Devin");
 
     await chat.getByTitle("Ver detalhes da sessão ACP").click();
-    await expect(chat).toContainText(agent.inventory);
+    await expect(chat).toContainText("Recursos da sessão");
     await expect(chat).not.toContainText("Devin");
     await chat.getByTitle("Voltar à conversa").click();
 

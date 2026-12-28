@@ -97,10 +97,25 @@ pub struct AcpSessionInfo {
     pub mcp_live: bool,
     #[serde(default)]
     pub devtools_attached: bool,
+    /// What was sent of the plugins, skills and MCP servers, as in `Setup::sent`.
     #[serde(default)]
-    pub design_mcps: Vec<String>,
+    pub sent: Vec<String>,
     #[serde(default)]
     pub details: Box<super::details::SessionDetails>,
+}
+
+/// Name of the MCP server in an entry of `sent`.
+pub(crate) fn sent_server(entry: &str) -> Option<&str> {
+    let (_, item) = entry.split_once('/')?;
+    item.rsplit_once('@')?.0.strip_prefix("mcp:")
+}
+
+impl AcpSessionInfo {
+    pub(crate) fn has_server(&self, name: &str) -> bool {
+        self.sent
+            .iter()
+            .any(|entry| sent_server(entry) == Some(name))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
