@@ -18,8 +18,8 @@ import { exportNodeToSvg, renderNodeToDataUrl } from "./canvas/exporter";
 import { initialLocation, type LibraryLocation } from "./design-system/ComponentExplorer";
 import { CodeConnectView, type CodeConnectViewMode } from "./design-system/CodeConnectView";
 import { DesignSystemsDialog, type ProfileSwitch } from "./design-system/DesignSystemsDialog";
-import { setAutoMcps } from "./agent/toolkit";
-import { AgentToolkit } from "./design-system/AgentToolkit";
+import { PluginsView, type PluginsPage } from "./design-system/plugins/PluginsView";
+import { useBraidSwitch } from "./design-system/plugins/useBraidSwitch";
 import { ShadcnRegistries } from "./design-system/ShadcnRegistries";
 import { catalogSections, ComponentCatalogView, projectSection } from "./design-system/ComponentCatalogView";
 import type { Part } from "./design-system/ComponentTemplates";
@@ -104,13 +104,14 @@ interface ComponentState {
   installRevision: number;
   location: LibraryLocation;
   section: string | null;
+  pluginsPage: PluginsPage;
   templateName: string;
   parts: Part[];
   unsavedLink: CodeConnectEntry | null;
 }
 
 const freshComponentState = (key: string): ComponentState =>
-  ({ key, installRevision: 0, location: initialLocation, section: null, templateName: "", parts: [], unsavedLink: null });
+  ({ key, installRevision: 0, location: initialLocation, section: null, pluginsPage: "Instalados", templateName: "", parts: [], unsavedLink: null });
 
 export interface ProjectStart {
   created: boolean;
@@ -224,9 +225,9 @@ export default function App() {
     workspace?.targetRepoPath ?? null,
     notify,
     handleAcpConfigChange,
-    workspace?.acpConfig,
   );
   const agentBusy = canvas.busy || code.busy;
+  const [braidMcp, setBraidMcp] = useBraidSwitch(catalogKey, !!workspace?.targetRepoPath);
   const inTokens = activeTab === "canvas" && canvasPage === "tokens";
   const editorPage = canvasPage === "canvas" || canvasPage === "prototype" ? canvasPage : null;
   const inCanvasEditor = activeTab === "canvas" && editorPage !== null;
@@ -666,7 +667,7 @@ export default function App() {
   }
   const componentsSection = catalogSections(components.section, {
     registries: activeDesignSystem?.spec === "shadcn-registry",
-    toolkit: !!activeDesignSystem,
+    plugins: !!activeDesignSystem,
   }).view;
   const connectView: CodeConnectViewMode | null = activeTab === "canvas"
     ? canvasPage === "links" ? "figma" : null
@@ -783,7 +784,6 @@ export default function App() {
     const saved = !created && path ? savedView(path) : null;
     // These are read again after the person chooses for this project, so the old ones have to go.
     if (created && path) {
-      setAutoMcps(path, true);
       forgetScript(path);
       forgetSharing(path);
     }
@@ -1296,9 +1296,7 @@ export default function App() {
   const handleInspectSite = (element?: InspectedElement | null) => {
     showView("developer", { codePage: "browser" });
     if (codeBrowserShared) {
-      const live = code.session.connected
-        ? code.session.mcpLive
-        : workspace?.acpConfig.attachMcpServer;
+      const live = code.session.connected ? code.session.mcpLive : braidMcp;
       const measure = Boolean(live && codeScreenTicked && selectionSize(selectedNode));
       setAgentPrefillOptions({ taskKind: "general" });
       setAgentPrefillPrompt(buildInspectPrompt({ measure, element }));
@@ -1652,6 +1650,7 @@ export default function App() {
                   key={projectScope}
                   {...chat}
                   agent={code}
+                  braidMcp={braidMcp}
                   busyElsewhere={canvas.busy}
                   blocked={codeBlocked}
                   visible={showCodeChat && !codeChatCollapsed}
@@ -1888,13 +1887,16 @@ export default function App() {
                     )}
                   />
                 )}
-                toolkit={activeDesignSystem && (
-                  <AgentToolkit
-                    profile={activeDesignSystem.name}
-                    repo={workspace.targetRepoPath}
+                plugins={activeDesignSystem && (
+                  <PluginsView
+                    hasRepo={!!workspace.targetRepoPath}
                     config={workspace.acpConfig}
                     agent={code}
                     busy={agentBusy}
+                    editorLink={codeEditor.link}
+                    page={components.pluginsPage}
+                    onPage={(pluginsPage) => patchComponents(() => ({ pluginsPage }))}
+                    onBraid={setBraidMcp}
                   />
                 )}
                 storageKey={`braid.componentTemplates.${catalogKey}`}

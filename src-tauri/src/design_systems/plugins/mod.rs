@@ -13,11 +13,11 @@ mod store;
 
 pub(crate) use active::{lenient_choice, Choice};
 pub(crate) use assemble::{remove_stale, SessionFolder};
-pub(crate) use format::{digest, exact, hex, read_package, skill_permissions, sorted};
+pub(crate) use format::{clean, digest, exact, hex, read_package, skill_permissions, sorted};
 pub(crate) use project::{connect_created, keep_braid, Current, Place};
-pub(crate) use session::plan;
+pub(crate) use session::{guidance, plan};
 pub(crate) use store::{
-    builtin, default_key, is_executable, not_saved, read_tree, read_up_to, Approval, PluginStore,
+    is_executable, not_saved, read_tree, read_up_to, Approval, PluginStore,
     Scope, SetupScope,
 };
 

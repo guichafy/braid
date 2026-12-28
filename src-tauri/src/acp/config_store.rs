@@ -23,10 +23,6 @@ const MAX_TRUST_ENTRIES: usize = 64;
 static TRUST_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-fn default_true() -> bool {
-    true
-}
-
 pub(crate) fn data_file_path(file_name: &str) -> AppResult<PathBuf> {
     let base = dirs::data_local_dir().ok_or_else(|| {
         AppError::InvalidInput("Pasta de dados locais indisponível neste sistema.".into())
@@ -177,8 +173,6 @@ struct PersistedAcpConfig {
     agent_type: Option<String>,
     #[serde(default)]
     use_mock_agent: bool,
-    #[serde(default = "default_true")]
-    attach_mcp_server: bool,
 }
 
 pub struct ConfigStore {
@@ -207,7 +201,6 @@ impl ConfigStore {
             model: persisted.model,
             agent_type: persisted.agent_type,
             use_mock_agent: persisted.use_mock_agent,
-            attach_mcp_server: persisted.attach_mcp_server,
             env: HashMap::new(),
             approve_npx_fallback: false,
         };
@@ -232,7 +225,6 @@ impl ConfigStore {
             model: config.model.clone(),
             agent_type: config.agent_type.clone(),
             use_mock_agent: config.use_mock_agent,
-            attach_mcp_server: config.attach_mcp_server,
         };
         let bytes = serde_json::to_vec_pretty(&persisted)?;
         write_private_atomic(&self.path, &bytes)
@@ -256,7 +248,6 @@ mod tests {
             model: Some("sonnet".into()),
             agent_type: None,
             use_mock_agent: false,
-            attach_mcp_server: true,
             env: [("ANTHROPIC_API_KEY".into(), "PRIVATE".into())].into(),
             approve_npx_fallback: true,
         };
@@ -323,7 +314,18 @@ mod tests {
         assert_eq!(loaded.provider, Some(AgentProvider::Codex));
         assert_eq!(loaded.permission_mode, Some(PermissionMode::Manual));
         assert!(loaded.env.is_empty());
-        assert!(loaded.attach_mcp_server);
+    }
+
+    #[test]
+    fn a_config_saved_with_a_removed_option_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        let store = ConfigStore::with_path(path.clone());
+        fs::write(&path, r#"{"provider":"devin","binary":"devin","args":["acp"],"model":"swe","attachMcpServer":false}"#).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!((loaded.provider, loaded.model.as_deref()), (Some(AgentProvider::Devin), Some("swe")));
+        store.save(&loaded).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("attachMcpServer"));
     }
 
     #[test]

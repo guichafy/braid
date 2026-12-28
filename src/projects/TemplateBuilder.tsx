@@ -75,7 +75,7 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
 
   const signsIn = origin === "agent" && needsSignIn && asksForCodexAccount(config);
   const waitsSignIn = useCodexSignInWait() && signsIn;
-  const canGenerate = !!prompt.trim() && config.attachMcpServer;
+  const canGenerate = !!prompt.trim();
 
   function generate() {
     void run("Gerando prévia…", async () => {
@@ -152,8 +152,7 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
                 value={prompt} onChange={event => { invalidate(); setPrompt(event.target.value); }} />
               <div className="mt-2 flex items-baseline justify-between gap-3 text-xs">
                 <span className="truncate text-muted">
-                  {!config.attachMcpServer ? "Ative o servidor MCP para gerar a prévia." :
-                    config.useMockAgent ? "Simulador local · layouts de exemplo" : pathName(config.binary)}
+                  {config.useMockAgent ? "Simulador local · layouts de exemplo" : pathName(config.binary)}
                 </span>
                 <button type="button" className="shrink-0 font-medium text-accent hover:underline" onClick={onSettings}>Configurar agente</button>
               </div>
@@ -173,7 +172,7 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
               </button>
             )}
             {origin === "agent" && draft && (
-              <button type="button" className={secondary} onClick={generate} disabled={!config.attachMcpServer}>
+              <button type="button" className={secondary} onClick={generate}>
                 <RefreshCw size={14} />Gerar de novo
               </button>
             )}

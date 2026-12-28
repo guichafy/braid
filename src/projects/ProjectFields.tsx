@@ -41,10 +41,7 @@ export function AppDetails({ profile }: { profile: DesignSystemProfile | null })
   return (
     <div className="text-xs leading-5 text-muted">
       <p>O Braid cria um app React e instala as dependências. A instalação usa a internet.</p>
-      <p>Na conexão local, o npx baixa e executa os MCPs ativos. Ajuste em Componentes → Skills e MCPs.</p>
-      {(!profile || profile.spec === "shadcn-registry") && (
-        <p>O perfil shadcn inclui a skill oficial. Ao carregá-la, o Claude Code pode executar shadcn@latest sem pedir permissão.</p>
-      )}
+      <p>Na conexão local, o npx baixa e executa os MCPs ativos. Ajuste em Componentes → Plugins.</p>
       <details className="mt-1.5">
         <summary className="w-fit cursor-pointer rounded font-medium text-accent hover:underline">Ver detalhes</summary>
         <ul aria-label="Tecnologias" className="mt-2 flex flex-wrap gap-1.5">

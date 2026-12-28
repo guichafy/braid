@@ -10,10 +10,7 @@ use std::sync::Arc;
 #[ignore = "requires an authenticated local Devin installation"]
 async fn devin_local_handshake_and_inventory() {
     let root = tempfile::tempdir().unwrap();
-    let config = AcpHarnessConfig {
-        attach_mcp_server: false,
-        ..Default::default()
-    };
+    let config = AcpHarnessConfig::default();
     let client = AcpClientManager::default();
     let info = client
         .connect(
@@ -52,7 +49,6 @@ async fn check_permission_mode(requested: PermissionMode, expected: &str) {
     let config = AcpHarnessConfig {
         args: vec!["acp".into(), "--process-model".into(), "in-process".into()],
         permission_mode: Some(requested),
-        attach_mcp_server: false,
         ..Default::default()
     };
     let client = AcpClientManager::default();

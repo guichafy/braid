@@ -1,49 +1,60 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen, Check, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { plainError } from "../agent/runProject";
-import { marketResource } from "../agent/toolkit";
+import { isOn, itemName, marketKey, marketState, packageOrigin } from "../lib/agentSetup";
 import { api } from "../lib/tauri";
-import type { DesignToolkit, MarketplaceItem, MarketplacePreview, ToolkitSkill } from "../types";
+import type { AgentSetup, MarketplaceItem, MarketplacePreview } from "../types";
+import { ActionButton, Described, Foreign, PageLink } from "./plugins/controls";
 import { button, field, literal, primary } from "./registryUi";
 
 interface Props {
-  toolkit: DesignToolkit;
-  disabled: boolean;
-  confirming?: string;
-  confirm: (id: string) => void;
-  installation: (skill: ToolkitSkill) => ReactNode;
-  docs: (label: string, url: string) => ReactNode;
-  update: (value: DesignToolkit) => void;
-  change: (kind: "skills" | "servers", id: string, active: boolean, item?: MarketplaceItem) => void;
+  setup: AgentSetup;
+  hasRepo: boolean;
+  locked: boolean;
+  initialQuery: string;
+  /** The sources or what they offer changed, and the setup has to be read again. */
+  onChanged: () => Promise<void>;
+  onInstall: (item: MarketplaceItem) => void;
 }
 
-export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirming, confirm, installation, docs, change }: Props) {
-  const [query, setQuery] = useState("");
+const kindOf = (item: MarketplaceItem) => item.server ? "mcp" : "skill";
+const filters = ["Todos", "Skills", "MCPs", "No projeto"];
+
+/** **Explorar**: the skills and MCP servers of the sources of this computer. */
+export function ToolkitMarketplace({ setup, hasRepo, locked, initialQuery, onChanged, onInstall }: Props) {
+  const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState("Todos");
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState<string[]>([]);
   const [source, setSource] = useState("");
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [address, setAddress] = useState("");
   const [preview, setPreview] = useState<MarketplacePreview>();
   const [removing, setRemoving] = useState("");
   const [sourceError, setSourceError] = useState("");
-  const [approval, setApproval] = useState<string>();
-  const { sources, items } = toolkit.market;
+  const { sources, items, damaged } = setup.market;
   const enabled = sources.filter((s) => s.enabled).map((s) => s.id);
-  const disabled = locked || saving || loading;
   const enabledKey = enabled.join(",");
   const lastQuery = useRef<{ revision: number; sources: string[] } | null>(null);
+  const canInstall = hasRepo && setup.connected;
+  const manage = useRef<HTMLDetailsElement>(null);
+  const editing = adding || !!removing;
+  useEffect(() => {
+    // The form had the focus, and it is gone.
+    if (!editing && document.activeElement === document.body && manage.current?.open) manage.current.querySelector("summary")?.focus();
+  }, [editing]);
 
   useEffect(() => {
     if (saving) return;
     const next = enabledKey ? enabledKey.split(",") : [];
     const previous = lastQuery.current;
-    if (!next.length || (previous?.revision === revision && next.every((id) => previous.sources.includes(id)))) {
-      lastQuery.current = { revision, sources: next };
+    // An update starts a damaged file again, so the person has to ask for it.
+    const waits = damaged && !revision;
+    if (waits || !next.length || (previous?.revision === revision && next.every((id) => previous.sources.includes(id)))) {
+      if (!waits) lastQuery.current = { revision, sources: next };
       setFailed((current) => current.filter((id) => next.includes(id)));
       setLoading(false);
       return;
@@ -52,27 +63,27 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
     setLoading(true);
     const timer = window.setTimeout(() => {
       void api.refreshMarketplace().then(
-        (result) => {
+        async (unavailable) => {
           if (!active) return;
           lastQuery.current = { revision, sources: next };
-          update(result.toolkit);
-          setFailed(result.failed);
+          await onChanged();
+          if (active) setFailed(unavailable);
         },
-        () => { if (active) setFailed(enabledKey.split(",")); },
+        () => { if (active) setFailed(next); },
       ).finally(() => { if (active) setLoading(false); });
     }, 180);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [revision, enabledKey, update, saving]);
+  }, [revision, enabledKey, damaged, onChanged, saving]);
 
   async function toggle(id: string, checked: boolean) {
     setSaving(true);
-    setApproval(undefined);
-    setError(false);
+    setError("");
     try {
-      update(await api.setMarketplaceSources(checked ? [...enabled, id] : enabled.filter((key) => key !== id)));
+      await api.setMarketplaceSources(checked ? [...enabled, id] : enabled.filter((key) => key !== id));
+      await onChanged();
       if (!checked && source === id) setSource("");
-    } catch {
-      setError(true);
+    } catch (err) {
+      setError(plainError(err));
     } finally {
       setSaving(false);
     }
@@ -92,18 +103,19 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
     try {
       if (!preview && !removing) {
         setPreview(await api.previewMarketplaceSource(address.trim()));
+        // Looking at a source is enough to start a damaged file again.
+        if (damaged) await onChanged();
         return;
       }
       const id = preview?.source ?? removing;
-      const next = await api.changeMarketplaceSource(id, !!preview);
+      await api.changeMarketplaceSource(id, !!preview);
       if (preview) {
         lastQuery.current?.sources.push(id);
         setQuery("");
         setFilter("Todos");
         setSource(id);
       } else if (source === id) setSource("");
-      setApproval(undefined);
-      update(next);
+      await onChanged();
       resetForm();
     } catch (err) {
       setSourceError(plainError(err));
@@ -112,163 +124,162 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
     }
   }
 
-  const catalog = [...toolkit.skills, ...toolkit.servers, ...items.filter((item) => !item.pinned).map(marketResource)]
-    .filter((item) => enabled.includes(item.source));
-  const entries = catalog.filter((item) => {
-    const type = "package" in item ? "MCPs" : "Skills";
-    return (!source || item.source === source)
-      && (filter === "Todos" || filter === type || (filter === "No perfil" && item.active))
-      && [item.id, item.source, sources.find((s) => s.id === item.source)?.name, item.summary, "package" in item ? item.package : ""].join(" ").toLowerCase().includes(query.trim().toLowerCase());
-  });
+  const inProject = (item: MarketplaceItem) => marketState(setup, item) === "installed";
+  // What is in the project stays, even when its source is off.
+  const catalog = items.filter((item) => enabled.includes(item.source) || inProject(item));
+  const entries = catalog.filter((item) =>
+    (!source || item.source === source)
+    && (filter === "Todos" || (filter === "No projeto" ? inProject(item) : filter === (item.server ? "MCPs" : "Skills")))
+    && [item.id, item.source, sources.find((s) => s.id === item.source)?.name, item.summary, item.package ?? ""]
+      .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
-    <section aria-label="Marketplace" className="space-y-3">
-      <details open className="rounded-lg border border-line bg-panel p-3">
-        <summary className="cursor-pointer font-semibold text-ink">Fontes confiáveis · {enabled.length} de {sources.length} ativas</summary>
-        <p className="mt-2 text-muted">Escolha os catálogos deste computador. Eles valem para todos os projetos. Desativar uma fonte oculta suas ofertas e preserva o perfil e a sessão.</p>
+    <>
+      {hasRepo && !setup.connected && (
+        <p className="rounded-xl border border-line bg-panel p-4 text-ink">Use o padrão do {setup.designSystem} para instalar.</p>
+      )}
+      <section aria-label="Explorar" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="relative min-w-48 flex-1">
+            <Search className="absolute left-3 top-2.5 size-3.5 text-muted" aria-hidden="true" />
+            <input type="search" className={field + " w-full pl-9"} aria-label="Buscar em Explorar" {...literal}
+              placeholder="Buscar por nome, autor ou função" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
+          <select aria-label="Filtrar por fonte" className={field} value={source} onChange={(e) => setSource(e.target.value)}>
+            <option value="">Todas as fontes</option>
+            {sources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          <select aria-label="Filtrar por tipo" className={field} value={filter} onChange={(e) => setFilter(e.target.value)}>
+            {filters.map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="status" className="text-muted">
+            {!enabled.length && !catalog.length ? "Ative uma fonte para ver os recursos." : loading ? "Consultando GitHub e npm…" :
+              `${entries.length} de ${catalog.length} ${catalog.length === 1 ? "recurso" : "recursos"}`
+                + (failed.length ? " · Fontes indisponíveis usam o catálogo local." : "")}
+          </p>
+          {!!enabled.length && (
+            <ActionButton locked={locked || saving || loading} onClick={() => setRevision((value) => value + 1)}
+              icon={<RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />}>
+              Atualizar online
+            </ActionButton>
+          )}
+        </div>
+        {!!catalog.length && !loading && !entries.length && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
+        <div className="divide-y divide-line border-y border-line">
+          {entries.map((item) => <Offer key={`${marketKey(item)} ${item.source}`} item={item} setup={setup}
+            canInstall={canInstall} locked={locked || saving} onInstall={onInstall} />)}
+        </div>
+      </section>
+      <details ref={manage} className="rounded-xl border border-line bg-panel p-4">
+        <summary className="cursor-pointer font-semibold text-ink">Gerenciar fontes · {enabled.length} de {sources.length} ativas</summary>
+        <p className="mt-2 text-muted">Escolha os catálogos deste computador. Eles valem para todos os projetos. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos.</p>
         <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))]">
           {sources.map(({ id, name, enabled: on, custom }) => {
-            const count = catalog.filter((item) => item.source === id).length;
+            const count = items.filter((item) => item.source === id).length;
             return (
               <div key={id} className="flex min-w-0 items-center gap-2 rounded-md border border-line bg-workspace p-2">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                  <input type="checkbox" aria-label={name} className="accent-accent" checked={on} disabled={locked || saving}
-                    onChange={(e) => void toggle(id, e.target.checked)} />
+                  <input type="checkbox" aria-label={name} className="accent-accent" checked={on} aria-disabled={locked || saving || undefined}
+                    onChange={(e) => { if (!locked && !saving) void toggle(id, e.target.checked); }} />
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium text-ink">{name}</span>
                     <span className="block break-all text-muted">{id}</span>
                   </span>
                   <span className="text-muted">{!on ? "Inativa" : loading ? "…" : (failed.includes(id) ? "Local · " : "") + count}</span>
                 </label>
-                {custom && <button type="button" className="p-1 text-muted hover:text-danger" disabled={locked || saving}
-                  aria-label={`Remover ${id}`} onClick={() => { resetForm(); setRemoving(id); }}>
-                  <Trash2 className="size-3.5" />
-                </button>}
+                {custom && (
+                  <ActionButton className="p-1 text-muted hover:text-danger" label={`Remover ${id}`} locked={locked || saving}
+                    icon={<Trash2 className="size-3.5" aria-hidden="true" />} onClick={() => { resetForm(); setRemoving(id); }} />
+                )}
               </div>
             );
           })}
         </div>
-        {!adding && !removing ? (
-          <button type="button" className={button + " mt-3"} disabled={locked || saving} onClick={() => setAdding(true)}>
-            <Plus className="size-3.5" />Adicionar marketplace
-          </button>
+        {!editing ? (
+          <ActionButton className={button + " mt-3"} locked={locked || saving} onClick={() => setAdding(true)}
+            icon={<Plus className="size-3.5" aria-hidden="true" />}>Adicionar fonte</ActionButton>
         ) : (
           <form className="mt-3 space-y-2 rounded-lg border border-line bg-workspace p-3"
             onSubmit={(e) => { e.preventDefault(); if (!saving && !locked) void manageSource(); }}>
             {removing ? (
-              <p className="break-words">Remover <strong>{removing}</strong> das fontes confiáveis? O perfil, as instalações e a sessão atual serão preservados.</p>
+              <p className="break-words">Remover <strong>{removing}</strong> das suas fontes? O que já está nos projetos continua.</p>
             ) : (
               <>
                 <label className="block font-medium text-ink">Repositório público do GitHub
                   <input className={field + " mt-1 block w-full"} {...literal} placeholder="autor/repositório ou https://github.com/autor/repositório"
-                    value={address} required maxLength={180} disabled={saving}
+                    value={address} required autoFocus maxLength={180} readOnly={saving}
                     onChange={(e) => { setAddress(e.target.value); setPreview(undefined); setSourceError(""); }} />
                 </label>
                 {!preview && <p className="text-muted">Buscamos skills em skills/ e pacotes MCP publicados no npm na raiz, em src/ ou packages/.</p>}
                 {preview && (
                   <div className="space-y-2 break-words">
-                    <p className="font-medium">{docs(preview.source, "https://github.com/" + preview.source)}</p>
+                    <p className="font-medium"><Foreign>{preview.source}</Foreign>{" "}
+                      <PageLink label="Ver repositório" name={preview.source} url={"https://github.com/" + preview.source} /></p>
                     <ul className="max-h-36 overflow-auto">
-                      {preview.skills.map((id) => <li key={"skill-" + id}>Skill · {id}</li>)}
-                      {preview.servers.map((pkg) => <li key={"mcp-" + pkg}>MCP · {pkg}</li>)}
+                      {preview.skills.map((id) => <li key={"skill-" + id}>Skill · <Foreign>{id}</Foreign></li>)}
+                      {preview.servers.map((pkg) => <li key={"mcp-" + pkg}>MCP · <Foreign>{pkg}</Foreign></li>)}
                     </ul>
-                    <p>Confira o autor antes de confiar nesta fonte. Adicioná-la permite novas consultas em todos os projetos deste computador. Cada instalação ou ativação exige sua escolha.</p>
+                    <p>Confira o autor antes de confiar nesta fonte. Adicioná-la permite novas consultas em todos os projetos deste computador. Cada instalação exige sua escolha.</p>
                   </div>
                 )}
               </>
             )}
             {sourceError && <p role="alert" className="text-danger">{sourceError}</p>}
             <div className="flex flex-wrap gap-2">
-              <button type="submit" className={primary} disabled={locked || saving || (!removing && !address.trim())}>
+              <button type="submit" className={primary + " aria-disabled:opacity-50"} autoFocus={!!removing}
+                aria-disabled={locked || saving || undefined}>
                 {saving ? "Aguarde…" : removing ? "Remover fonte" : preview ? "Confiar e adicionar" : "Verificar fonte"}
               </button>
-              <button type="button" className={button} disabled={saving} onClick={resetForm}>Cancelar</button>
+              <ActionButton locked={saving} onClick={resetForm}>Cancelar</ActionButton>
             </div>
           </form>
         )}
-        {error && <p role="alert" className="mt-2 text-danger">Não foi possível salvar as fontes deste computador.</p>}
+        {error && <p role="alert" className="mt-2 text-danger wrap-anywhere">Não foi possível salvar as fontes deste computador. {error}</p>}
       </details>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="relative min-w-48 flex-1">
-          <Search className="absolute left-3 top-2.5 size-3.5 text-muted" aria-hidden="true" />
-          <input type="search" className={field + " w-full pl-9"} aria-label="Buscar no marketplace"
-            placeholder="Buscar por nome, autor ou função" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </label>
-        <select aria-label="Filtrar por fonte" className={field} value={source} onChange={(e) => setSource(e.target.value)}>
-          <option value="">Todas as fontes</option>
-          {sources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-        <select aria-label="Filtrar marketplace" className={field} value={filter} onChange={(e) => setFilter(e.target.value)}>
-          {["Todos", "Skills", "MCPs", "No perfil"].map((value) => <option key={value}>{value}</option>)}
-        </select>
+    </>
+  );
+}
+
+interface OfferProps extends Pick<Props, "setup" | "locked" | "onInstall"> {
+  item: MarketplaceItem;
+  canInstall: boolean;
+}
+
+function Offer({ item, setup, canInstall, locked, onInstall }: OfferProps) {
+  const state = marketState(setup, item);
+  const name = itemName({ kind: kindOf(item), name: item.id });
+  const isActive = state === "installed" && !!setup.packages.find((pkg) => pkg.key === marketKey(item))?.items.some(isOn);
+  const Icon = item.server ? Plug : BookOpen;
+  return (
+    <article aria-label={name} className="flex gap-3 py-4">
+      <Icon className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-semibold text-ink"><Foreign>{item.id}</Foreign></h3>
+            <p className="text-muted">
+              {item.server ? "MCP" : "Skill"} · <Foreign>{packageOrigin({ ...item, known: true, builtin: false })}</Foreign>
+            </p>
+          </div>
+          {state === "installed" ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-success">
+              <Check className="size-3.5" aria-hidden="true" />No projeto{isActive ? "" : " · desligado"}
+            </span>
+          ) : state === "available" && canInstall && (
+            <ActionButton className={primary} label={`Instalar ${name}`} locked={locked} onClick={() => onInstall(item)}>Instalar</ActionButton>
+          )}
+        </div>
+        {item.summary && <Described text={item.summary} />}
+        {item.warning && <p className="text-warning"><Foreign>{item.warning}</Foreign></p>}
+        {state === "taken" && (
+          <p className="text-muted">
+            O projeto já tem {item.server ? "um MCP" : "uma skill"} com este nome, de outra fonte. Remova em Instalados para instalar este recurso.
+          </p>
+        )}
+        <PageLink label="Documentação" name={item.id} url={item.docs} />
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p role="status" className="text-muted">
-          {!enabled.length ? "Ative uma fonte para ver os recursos." : loading ? "Consultando GitHub e npm…" :
-            `${entries.length} de ${catalog.length} recursos` + (failed.length ? " · Fontes indisponíveis usam o catálogo local." : "")}
-        </p>
-        {!!enabled.length && <button className={button} disabled={disabled} onClick={() => {
-          setLoading(true);
-          setRevision((value) => value + 1);
-        }}>
-          <RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} />Atualizar online
-        </button>}
-      </div>
-      {!!enabled.length && !loading && !entries.length && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
-      <div className="divide-y divide-line border-y border-line">
-        {entries.map((item) => {
-          const skill = "installed" in item ? item : null;
-          const kind = skill ? "skills" : "servers";
-          const Icon = skill ? BookOpen : Plug;
-          const needsInstall = skill && !skill.installed;
-          return (
-            <article key={kind + item.id} aria-label={`${skill ? "Skill" : "MCP"} ${item.id}`} className="flex gap-3 py-4">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-accent">
-                <Icon className="size-4" aria-hidden="true" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="break-words text-sm font-semibold text-ink">{item.id}</h3>
-                    <p className="break-all text-muted">{"package" in item ? `MCP · ${item.package}` : `Skill · ${item.source} · ${item.commit.slice(0, 7)}`}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {item.active && <span className="inline-flex items-center gap-1 text-success"><Check className="size-3.5" />No perfil</span>}
-                    {needsInstall && confirming !== item.id && (
-                      <button className={primary} disabled={disabled} onClick={() => confirm(item.id)}>
-                        {item.active ? "Instalar" : "Instalar e ativar"}
-                      </button>
-                    )}
-                    {(!needsInstall || item.active) && (
-                      <button className={item.active ? button : primary} disabled={disabled}
-                        onClick={() => !skill && item.marketItem && !item.marketItem.pinned ? setApproval(item.id) : change(kind, item.id, !item.active)}>
-                        {item.active ? "Retirar do perfil" : "Adicionar ao perfil"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <p>{item.summary} {docs("Documentação", item.docs)}</p>
-                {"package" in item && approval === item.id && !item.marketItem?.pinned && (
-                  <div className="space-y-2 rounded-lg border border-line bg-workspace p-3">
-                    <p>Na próxima conexão local, o npx poderá baixar e executar <code>{item.package}</code> com acesso ao projeto.</p>
-                    <div className="flex gap-2">
-                      <button className={primary} disabled={disabled} onClick={() => {
-                        setApproval(undefined);
-                        change("servers", item.id, true, item.marketItem);
-                      }}>Confirmar MCP</button>
-                      <button className={button} onClick={() => setApproval(undefined)}>Cancelar</button>
-                    </div>
-                  </div>
-                )}
-                {skill?.installed && <p className="text-muted">Conteúdo conferido</p>}
-                {item.warning && <p className="text-danger">{item.warning}</p>}
-                {skill && confirming === item.id && <fieldset disabled={disabled}>{installation(skill)}</fieldset>}
-              </div>
-            </article>
-          );
-        })}
-      </div>
-      <p className="text-muted">O npx baixa e executa os MCPs selecionados na conexão local. Retirar um recurso do perfil preserva arquivos e sessões abertas.</p>
-    </section>
+    </article>
   );
 }

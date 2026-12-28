@@ -2,12 +2,14 @@
 //! `PluginStore::market`, and what was approved is in the default or in the project, with its files.
 //! A repository only refers to IDs. Neither project files nor the webview supply executable packages or
 //! download URLs.
+use super::offers::{self, offers};
+use super::plugins::commands::{blocking, describe, resolve_scope, AgentSetup};
 use super::plugins::{
-    download::{self, get, is_commit, tree},
-    Approval, Current, Package, PackageKind, PluginStore, SetupScope,
+    clean, download::{self, get, is_commit, tree},
+    read_package, Approval, Content, Current, McpSpec, Package, PackageFile, PackageKind, Place,
+    PluginStore, Scope, SetupScope,
 };
 use super::shadcn_cli::refuse;
-use super::toolkit::{self, Toolkit};
 use crate::error::{AppError, AppResult};
 use crate::ManagedAppState;
 use futures_util::{stream, StreamExt};
@@ -28,22 +30,6 @@ const SOURCES: [(&str, &str); 5] = [
     (MCP, "Model Context Protocol"),
     (UPSTASH, "Upstash"),
 ];
-
-pub(super) fn server_source(id: &str) -> &'static str {
-    match id {
-        "shadcn" => SHADCN,
-        "context7" => UPSTASH,
-        _ => MCP,
-    }
-}
-
-impl Market {
-    pub(super) fn contains_pin(&self, id: &str, server: bool) -> bool {
-        self.items
-            .iter()
-            .any(|i| i.pinned && i.server == server && i.id == id)
-    }
-}
 
 fn repository(input: &str) -> Option<String> {
     let raw = input.trim().trim_end_matches('/');
@@ -92,9 +78,12 @@ fn mcp_id(package: &str) -> Option<String> {
 }
 
 fn invalid() -> AppError {
-    AppError::InvalidInput(
-        "Não foi possível validar o recurso. Atualize o marketplace e tente novamente.".into(),
-    )
+    download::failed()
+}
+
+/// The source has another version or package under the name that the person read.
+fn changed() -> AppError {
+    AppError::InvalidInput("Este recurso mudou em Explorar. Confira o conteúdo de novo.".into())
 }
 
 fn slug(name: &str) -> bool {
@@ -161,15 +150,12 @@ impl Entry {
             };
             return valid_package
                 && version(&self.version)
-                && !matches!(
-                    self.id.as_str(),
-                    "braid" | "chrome-devtools" | "filesystem" | "sequential-thinking"
-                )
-                && !toolkit::offered_servers().any(|s| s.id == self.id);
+                && !matches!(self.id.as_str(), "braid" | "chrome-devtools" | "filesystem")
+                && !offers::is_reserved(&self.id, true);
         }
         (matches!(self.source.as_str(), SHADCN | VERCEL | ANTHROPIC) || custom(&self.source))
             && is_commit(&self.version)
-            && !toolkit::offered_skills().any(|s| s.id == self.id)
+            && !offers::is_reserved(&self.id, false)
     }
 }
 
@@ -181,13 +167,13 @@ fn approved(key: &str, approval: &Approval, store: &PluginStore) -> Option<Entry
         "mcp" => PackageKind::Mcp,
         _ => return None,
     };
-    let saved = toolkit::saved(store, kind, approval)?;
+    let saved = read_saved(store, kind, approval)?;
     (saved.key() == key).then(|| entry(approval, &saved))?
 }
 
 /// Whether what was approved can still go to an agent. Plugins are not judged here.
 pub(super) fn accepts(approval: &Approval, saved: &Package) -> bool {
-    entry(approval, saved).is_some() || toolkit::is_offered(approval, saved)
+    entry(approval, saved).is_some() || offers::is_offered(approval, saved)
 }
 
 /// Every source with this form is a public repository.
@@ -198,7 +184,7 @@ pub(super) fn is_public(source: &str) -> bool {
 fn entry(approval: &Approval, saved: &Package) -> Option<Entry> {
     let id = &saved.name;
     let package = match saved.kind {
-        PackageKind::Mcp => Some(toolkit::npm_package(saved)?),
+        PackageKind::Mcp => Some(npm_package(saved)?),
         PackageKind::Skill => None,
         _ => return None,
     };
@@ -261,13 +247,16 @@ impl Catalog {
         self.ids().any(|id| id == source) && !self.disabled.iter().any(|id| id == source)
     }
 
-    /// An offer of a source that is on.
-    fn offer(&self, source: &str, id: &str, version: &str) -> AppResult<&Entry> {
-        self.cached
-            .iter()
-            .find(|e| e.source == source && e.id == id && e.version == version)
-            .filter(|_| self.enabled(source))
-            .ok_or_else(invalid)
+    /// An offer of a source that is on, as the person saw it.
+    fn offer(&self, source: &str, id: &str, version: &str, package: Option<&str>) -> AppResult<&Entry> {
+        let mut same = self.cached.iter().filter(|e| e.source == source && e.id == id).peekable();
+        if !self.enabled(source) || same.peek().is_none() {
+            return Err(invalid());
+        }
+        let is_seen = |e: &&Entry| {
+            e.version == version && e.is_server().then(|| e.package()).as_deref() == package
+        };
+        same.find(is_seen).ok_or_else(changed)
     }
 
     /// `approved` is by package key. One whose files changed counts as not approved.
@@ -311,16 +300,18 @@ impl Catalog {
                     id: entry.id.clone(),
                     source: entry.source.clone(),
                     version: entry.version.clone(),
-                    summary: entry.summary.clone(),
+                    summary: clean(&entry.summary, 600),
                     package: server.then(|| entry.package()),
                     docs: entry.docs(),
+                    audit: None,
+                    warning: None,
                     server,
                     pinned: false,
                     active: false,
                 });
             }
         }
-        Market { sources, items }
+        Market { sources, items, damaged: false }
     }
 
     /// `view` with what the app itself offers, except the plugin that is always there.
@@ -330,7 +321,7 @@ impl Catalog {
         approved: &BTreeMap<String, Approval>,
         store: &PluginStore,
     ) -> Market {
-        let own: Vec<_> = toolkit::offers().filter(|it| self.enabled(&it.source)).collect();
+        let own: Vec<_> = offers().filter(|it| self.enabled(&it.source)).collect();
         let mut market = self.view(is_active, approved, store);
         for mut item in own {
             let key = format!("{}:{}", if item.server { "mcp" } else { "skill" }, item.id);
@@ -362,6 +353,8 @@ impl Catalog {
             version: entry.version,
             summary: entry.summary,
             docs,
+            audit: None,
+            warning: None,
             server,
             pinned: true,
             active: false,
@@ -417,14 +410,16 @@ impl Catalog {
 
 fn is_offer_approved(item: &Item, approval: &Approval, store: &PluginStore) -> bool {
     let kind = if item.server { PackageKind::Mcp } else { PackageKind::Skill };
-    let saved = toolkit::saved(store, kind, approval);
-    saved.is_some_and(|saved| toolkit::is_offered(approval, &saved))
+    let saved = read_saved(store, kind, approval);
+    saved.is_some_and(|saved| offers::is_offered(approval, &saved))
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Market {
     sources: Vec<Source>,
     items: Vec<Item>,
+    /// The file with the sources of the person cannot be read, and the next change starts another one.
+    pub(super) damaged: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -445,6 +440,9 @@ pub(super) struct Item {
     /// Of a server, with the exact version.
     pub package: Option<String>,
     pub docs: String,
+    /// Security reports, of what the app offers.
+    pub audit: Option<String>,
+    pub warning: Option<String>,
     pub server: bool,
     /// Approved, with the saved files intact.
     pub pinned: bool,
@@ -562,7 +560,8 @@ async fn resource(
 
 async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> {
     if source == UPSTASH {
-        let (name, release) = toolkit::offered_servers()
+        let (name, release) = offers::SERVERS
+            .iter()
             .find(|s| s.id == "context7")?
             .package
             .rsplit_once('@')?;
@@ -592,8 +591,7 @@ async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> 
             } else {
                 parts[0] == "skills"
                     && parts[2] == "SKILL.md"
-                    && !toolkit::offered_skills()
-                        .any(|s| s.source == source && s.folder == parts[1])
+                    && !offers::has_folder(source, parts[1])
             };
             wanted.then(|| path.to_owned())
         })
@@ -609,14 +607,9 @@ async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> 
     (!entries.is_empty()).then_some(entries)
 }
 
-#[derive(Debug, Serialize)]
-pub struct Refresh {
-    toolkit: Toolkit,
-    failed: Vec<String>,
-}
-
+/// Answers the sources that failed.
 #[tauri::command]
-pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult<Refresh> {
+pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult<Vec<String>> {
     let store = state.plugins()?;
     let catalog = store.market()?;
     let client = download::client()?;
@@ -636,23 +629,18 @@ pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult
         .buffered(3)
         .collect::<Vec<_>>()
         .await;
-    let failed = store.update_market(|catalog| Ok(catalog.merge(results)))?;
-    Ok(Refresh {
-        toolkit: toolkit::describe_current(&state).await?,
-        failed,
-    })
+    store.update_market(|catalog| Ok(catalog.merge(results)))
 }
 
 #[tauri::command]
 pub async fn set_marketplace_sources(
     enabled: Vec<String>,
     state: State<'_, ManagedAppState>,
-) -> AppResult<Toolkit> {
+) -> AppResult<()> {
     let _turn = state.reserve_turn()?;
     state
         .plugins()?
-        .update_market(|catalog| catalog.enable_only(&enabled))?;
-    toolkit::describe_current(&state).await
+        .update_market(|catalog| catalog.enable_only(&enabled))
 }
 
 #[derive(Serialize)]
@@ -733,25 +721,25 @@ pub async fn change_marketplace_source(
     source: String,
     add: bool,
     state: State<'_, ManagedAppState>,
-) -> AppResult<Toolkit> {
+) -> AppResult<()> {
     let _turn = state.reserve_turn()?;
     state
         .plugins()?
-        .update_market(|catalog| catalog.change_source(source, add))?;
-    toolkit::describe_current(&state).await
+        .update_market(|catalog| catalog.change_source(source, add))
 }
 
 /// The UI confirms an identity already discovered here. The default or the project keeps this exact commit or
-/// npm version, even if the remote marketplace has changed. Without `scope`, it is the open project.
+/// npm version, even if the remote marketplace has changed.
 #[tauri::command]
-pub async fn approve_marketplace_item(
+pub(crate) async fn approve_marketplace_item(
     source: String,
     id: String,
     version: String,
-    scope: Option<SetupScope>,
+    package: Option<String>,
+    scope: SetupScope,
     state: State<'_, ManagedAppState>,
-) -> AppResult<Toolkit> {
-    approve_item(&state, source, id, version, scope).await
+) -> AppResult<AgentSetup> {
+    approve_item(&state, source, id, version, package, scope).await
 }
 
 pub(super) async fn approve_item(
@@ -759,52 +747,155 @@ pub(super) async fn approve_item(
     source: String,
     id: String,
     version: String,
-    scope: Option<SetupScope>,
-) -> AppResult<Toolkit> {
+    package: Option<String>,
+    asked: SetupScope,
+) -> AppResult<AgentSetup> {
     let _turn = state.reserve_turn()?;
-    let asked = scope.is_some();
     let (current, scope) = {
         let ws = state.workspace.lock();
-        (Current::of(&ws), toolkit::resolve_scope(&ws, scope)?)
+        (Current::of(&ws), resolve_scope(&ws, asked.clone())?)
     };
     let store = state.plugins()?;
-    // The old tab does not say the scope, and also approves in a project that is not connected.
-    if asked {
-        current.require_connected(&store, &scope)?;
-    }
-    if let Some(offer) = toolkit::offers().find(|it| it.source == source && it.id == id && it.version == version) {
-        if !store.market()?.enabled(&source) {
-            return Err(invalid());
-        }
-        return toolkit::approve_offer(state, current, scope, &offer).await;
-    }
-    let item = store.market()?.offer(&source, &id, &version)?.clone();
-    let files = if item.is_server() {
-        Vec::new()
-    } else {
-        let folder = format!("skills/{}", item.folder);
-        download::package(&download::client()?, &source, &version, &folder).await?
-    };
-    // The source may have been turned off or removed meanwhile.
-    if !store.market()?.enabled(&source) {
+    current.require_connected(&store, &scope)?;
+    let is_enabled = || Ok::<_, AppError>(store.market()?.enabled(&source));
+    if !is_enabled()? {
         return Err(invalid());
     }
-    toolkit::approve_after(state, current, scope, move |place, scope| {
-        if item.is_server() {
-            return toolkit::approve_server(place, scope, &id, &source, &item.package(), &item.summary);
+    // One of the app is known by its name, so that another version of it is not looked up in the sources.
+    let is_own = |it: (&str, &str)| it == (&*source, &*id);
+    let own_server = offers::SERVERS.iter().find(|it| is_own((it.source, it.id)));
+    let own_skill = offers::SKILLS.iter().find(|it| is_own((it.source, it.id)));
+    let own = own_server.map(|it| (it.version(), Some(it.package)));
+    if own.or(own_skill.map(|it| (it.commit, None))).is_some_and(|own| own != (&*version, package.as_deref())) {
+        return Err(changed());
+    }
+    let found = if let Some(it) = own_server {
+        server(it.id, it.source, it.package, it.summary)?
+    } else if let Some(it) = own_skill {
+        skill(it.id, it.source, it.commit, Some(it.hash), fetch(it.source, it.commit, it.folder).await?)?
+    } else {
+        let entry = store.market()?.offer(&source, &id, &version, package.as_deref())?.clone();
+        match entry.is_server() {
+            true => server(&id, &source, &entry.package(), &entry.summary)?,
+            false => skill(&id, &source, &version, None, fetch(&source, &version, &entry.folder).await?)?,
         }
-        let skill = toolkit::Downloaded { id: &id, source: &source, commit: &version, hash: None };
-        toolkit::approve_skill(place, scope, skill, files)
+    };
+    // The source may have been turned off or removed meanwhile.
+    if !is_enabled()? {
+        return Err(invalid());
+    }
+    approve(state, current, scope, found).await?;
+    describe(state, asked).await
+}
+
+async fn fetch(source: &str, commit: &str, folder: &str) -> AppResult<Vec<PackageFile>> {
+    download::package(&download::client()?, source, commit, &format!("skills/{folder}")).await
+}
+
+/// What is about to be approved. The approval still has no digest.
+struct Reviewed {
+    package: Package,
+    files: Vec<PackageFile>,
+    approval: Approval,
+}
+
+impl Reviewed {
+    fn new(kind: PackageKind, mut files: Vec<PackageFile>, entry: Option<Value>) -> AppResult<Self> {
+        let package = read_package(kind, &mut files, entry.as_ref())?;
+        let on = package.items.iter().map(|item| item.id.clone()).collect();
+        Ok(Self { package, files, approval: Approval { on, ..Default::default() } })
+    }
+
+    fn from(mut self, source: &str, version: &str) -> Self {
+        (self.approval.source, self.approval.version) = (source.into(), version.into());
+        self
+    }
+
+    fn save(self, place: Place, scope: &Scope) -> AppResult<()> {
+        let digest = place.store.save_files(&self.files)?;
+        place.approve(scope, &self.package.key(), Approval { digest, ..self.approval })
+    }
+}
+
+/// `files` came from `source` at that commit. They must have the skill that was offered and, for the ones of
+/// the app, what was read before.
+fn skill(
+    id: &str,
+    source: &str,
+    commit: &str,
+    hash: Option<&str>,
+    files: Vec<PackageFile>,
+) -> AppResult<Reviewed> {
+    if hash.is_some_and(|hash| offers::digest(&files) != hash) {
+        return refuse("A skill baixada não corresponde à versão conferida pelo Braid. Nada foi instalado.");
+    }
+    let found = Reviewed::new(PackageKind::Skill, files, None)?;
+    if found.package.name != id {
+        return refuse("A skill baixada não é a que foi oferecida. Em Explorar, use Atualizar online e tente novamente.");
+    }
+    Ok(found.from(source, commit))
+}
+
+/// `package` is a name of npm with its exact version. Nothing is downloaded: `npx` does it in a session.
+fn server(id: &str, source: &str, package: &str, summary: &str) -> AppResult<Reviewed> {
+    let servers = serde_json::json!({
+        "mcpServers": { id: { "command": "npx", "args": ["--yes", package] } }
+    });
+    let files = vec![PackageFile {
+        path: ".mcp.json".into(),
+        bytes: servers.to_string().into(),
+        executable: false,
+    }];
+    let entry = serde_json::json!({ "description": summary });
+    let version = package.rsplit_once('@').map_or("", |(_, version)| version);
+    Ok(Reviewed::new(PackageKind::Mcp, files, Some(entry))?.from(source, version))
+}
+
+/// The npm package of a server saved from here.
+pub(super) fn npm_package(package: &Package) -> Option<&str> {
+    let [item] = &package.items[..] else { return None };
+    match &item.content {
+        Content::Mcp(McpSpec::Local { command, args, .. }) if command == "npx" => match &args[..] {
+            [yes, package] if yes == "--yes" => Some(package),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What was approved, only if the saved files are still the same.
+fn read_saved(store: &PluginStore, kind: PackageKind, approval: &Approval) -> Option<Package> {
+    let mut files = store.load_files(&approval.digest).ok()?;
+    read_package(kind, &mut files, None).ok()
+}
+
+/// Approves for the project and the profile that the person saw, after the download.
+async fn approve(
+    state: &ManagedAppState,
+    before: Current,
+    scope: Scope,
+    found: Reviewed,
+) -> AppResult<()> {
+    let now = Current::of(&state.workspace.lock());
+    if matches!(scope, Scope::Project(_)) && (now.repo != before.repo || now.profile != before.profile) {
+        return refuse("O projeto ou o Design System mudou. Confira o recurso e tente novamente.");
+    }
+    let (store, workspace) = (state.plugins()?, state.workspace.clone());
+    blocking(move || {
+        // The choice may have changed since the download started, and the approval does not depend on it.
+        found.save(Place { workspace: &workspace, store: &store, current: &now }, &scope)
     })
     .await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::plugins::{self, McpSpec, NamedServer};
-    use super::toolkit::tests::{approve_server, approve_skill, tree, Project};
+    use super::super::plugins::{self, commands::tests::{file, tree as files_in}, NamedServer};
     use super::*;
     use crate::acp::protocol::{AcpHarnessConfig, AgentProvider};
+    use crate::workspace::WorkspaceState;
+    use std::fs;
+    use std::path::PathBuf;
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -830,19 +921,100 @@ mod tests {
 
     const NONE: &dyn Fn(&str) -> bool = &|_| false;
 
-    fn approve(project: &Project, item: &Entry) -> BTreeMap<String, Approval> {
-        let current = Current::of(&project.open("shadcn-ui"));
-        let (store, scope) = (&project.store, project.scope());
-        approve_server(store, &current, &scope, [&item.id, &item.source, &item.package(), ""]).unwrap();
-        store.project(&project.repo).unwrap().packages.remove("shadcn-ui").unwrap()
+    /// A repository with a skill of its own, and an app data folder apart from it.
+    struct Project {
+        _folder: tempfile::TempDir,
+        repo: PathBuf,
+        store: PluginStore,
     }
 
-    #[test]
-    fn disabled_sources_hide_offers_but_keep_active_pins() {
-        let project = Project::new();
+    impl Project {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let root = folder.path().canonicalize().unwrap();
+            let repo = root.join("repo");
+            fs::create_dir_all(repo.join(".agents/skills/lint")).unwrap();
+            fs::write(repo.join(".agents/skills/lint/SKILL.md"), "of the project").unwrap();
+            Self { store: PluginStore::in_data(&root), _folder: folder, repo }
+        }
+
+        fn open(&self, profile: &str) -> WorkspaceState {
+            let mut ws = WorkspaceState::empty();
+            ws.target_repo_path = Some(self.repo.clone());
+            ws.design_systems.set_active(profile).unwrap();
+            ws
+        }
+
+        /// The project follows the default in both profiles of shadcn/ui.
+        fn connected() -> Self {
+            let project = Self::new();
+            for profile in ["shadcn-ui", "shadcn-base-ui"] {
+                project.store.update_project(&project.repo, |state| {
+                    state.connected.insert((profile.into(), "shadcn".into()));
+                    Ok(())
+                }).unwrap();
+            }
+            project
+        }
+
+        fn state(&self, ws: WorkspaceState) -> ManagedAppState {
+            ManagedAppState::for_tests(ws, Some(self.store.clone()))
+        }
+
+        /// The state after it, with the choice that it wrote in the repository.
+        async fn approve(&self, profile: &str, scope: Scope, found: Reviewed) -> AppResult<ManagedAppState> {
+            let state = self.state(self.open(profile));
+            let current = Current::of(&state.workspace.lock());
+            super::approve(&state, current, scope, found).await.map(|()| state)
+        }
+
+        fn scope(&self) -> Scope {
+            Scope::Project(self.repo.clone())
+        }
+
+        fn approved(&self) -> BTreeMap<String, Approval> {
+            self.store.project(&self.repo).unwrap().packages.remove("shadcn-ui").unwrap_or_default()
+        }
+    }
+
+    async fn market(state: &ManagedAppState) -> Value {
+        let setup = describe(state, SetupScope::Project).await.unwrap();
+        serde_json::to_value(setup).unwrap()["market"].take()
+    }
+
+    fn pinned(market: &Value, id: &str) -> bool {
+        market["items"].as_array().unwrap().iter().any(|it| it["id"] == id && it["pinned"] == true)
+    }
+
+    fn lint() -> Vec<PackageFile> {
+        vec![
+            file("SKILL.md", "---\nname: lint\ndescription: Confere o código.\n---\n# Lint\n"),
+            file("rules/a.md", "rule"),
+        ]
+    }
+
+    fn lint_from(source: &str) -> Reviewed {
+        super::skill("lint", source, COMMIT, None, lint()).unwrap()
+    }
+
+    fn server_of(item: &Entry) -> Reviewed {
+        server(&item.id, &item.source, &item.package(), &item.summary).unwrap()
+    }
+
+    /// What `memory` leaves in the app data.
+    async fn approve_memory(project: &Project) -> BTreeMap<String, Approval> {
+        project.approve("shadcn-ui", project.scope(), server_of(&memory())).await.unwrap();
+        let mut approved = project.approved();
+        approved.retain(|key, _| key == "mcp:memory");
+        approved
+    }
+
+    #[tokio::test]
+    async fn disabled_sources_hide_offers_but_keep_active_pins() {
+        let project = Project::connected();
         let mut item = memory();
         assert!(item.valid());
-        let approved = approve(&project, &item);
+        let approved = approve_memory(&project).await;
         let disabled = || Catalog {
             disabled: vec![MCP.into()],
             cached: vec![item.clone()],
@@ -850,7 +1022,7 @@ mod tests {
         };
         let view = disabled().view(&|key| key == "mcp:memory", &approved, &project.store);
         assert_eq!(view.items.len(), 1);
-        assert!(view.contains_pin("memory", true) && view.items[0].active);
+        assert!(view.items[0].id == "memory" && view.items[0].pinned && view.items[0].active);
         assert!(!view.sources.iter().find(|s| s.id == MCP).unwrap().enabled);
         let view = disabled().view(NONE, &approved, &project.store);
         assert!(view.items.is_empty(), "approved, but not in use");
@@ -866,10 +1038,10 @@ mod tests {
         assert!(!item.valid());
     }
 
-    #[test]
-    fn an_approved_version_stays_when_the_source_offers_another_or_goes_away() {
-        let project = Project::new();
-        let approved = approve(&project, &memory());
+    #[tokio::test]
+    async fn an_approved_version_stays_when_the_source_offers_another_or_goes_away() {
+        let project = Project::connected();
+        let approved = approve_memory(&project).await;
         let newer = Entry { version: "2.3.0".into(), ..memory() };
         for (cached, docs) in [
             (vec![newer], "https://github.com/modelcontextprotocol/servers/tree/main/src/memory"),
@@ -886,67 +1058,186 @@ mod tests {
     #[tokio::test]
     async fn an_offer_is_approved_where_the_person_chose() {
         let project = Project::new();
-        let (store, before) = (&project.store, tree(&project.repo));
+        let (store, before) = (&project.store, files_in(&project.repo));
         store.update_market(|catalog| {
             catalog.cached = vec![memory()];
             Ok(())
         }).unwrap();
-        let state = |ws| ManagedAppState::for_tests(ws, Some(store.clone()));
-        let approve = |state: ManagedAppState, version: &'static str, scope: Option<SetupScope>| async move {
-            approve_item(&state, MCP.into(), "memory".into(), version.into(), scope).await
+        let approve = |state: ManagedAppState, version: &'static str, scope: SetupScope| async move {
+            let package = format!("@modelcontextprotocol/server-memory@{version}");
+            let done = approve_item(&state, MCP.into(), "memory".into(), version.into(), Some(package), scope).await;
+            done.map(|setup| serde_json::to_value(setup).unwrap()["market"].take())
         };
-        let in_project = || store.project(&project.repo).unwrap().packages;
         let in_default = || store.default_set("shadcn").unwrap().packages.contains_key("mcp:memory");
-        let default = |key: &str| Some(SetupScope::Default { key: key.into() });
-        let open = || state(project.open("shadcn-ui"));
+        let default = |key: &str| SetupScope::Default { key: key.into() };
+        let open = || project.state(project.open("shadcn-ui"));
 
-        // What was not offered, a default of no profile, no open project, and an agent at work.
-        assert!(approve(open(), "2.2.5", None).await.is_err());
+        // A project that does not follow its default, one that is not open, and a default of no profile.
+        let error = approve(open(), "2.2.4", SetupScope::Project).await.unwrap_err().to_string();
+        assert!(error.contains("Use o padrão do shadcn/ui para instalar."), "{error}");
         assert!(approve(open(), "2.2.4", default("unknown")).await.is_err());
-        let empty = || state(crate::workspace::WorkspaceState::empty());
-        assert!(approve(empty(), "2.2.4", None).await.is_err());
+        let empty = || project.state(WorkspaceState::empty());
+        assert!(approve(empty(), "2.2.4", SetupScope::Project).await.is_err());
+        assert!(project.approved().is_empty() && !in_default());
+
+        let market = approve(empty(), "2.2.4", default("shadcn")).await.unwrap();
+        assert!(pinned(&market, "memory"));
+        assert!(project.approved().is_empty() && in_default());
+        store.update_default("shadcn", |set| {
+            set.packages.remove("mcp:memory");
+            Ok(())
+        }).unwrap();
+
+        plugins::connect_created(store, project.open("shadcn-ui"));
+        // What was not offered, and an agent at work.
+        assert!(approve(open(), "2.2.5", SetupScope::Project).await.is_err());
         let busy = open();
         let turn = busy.reserve_turn().unwrap();
-        assert!(approve_item(&busy, MCP.into(), "memory".into(), "2.2.4".into(), None).await.is_err());
+        let package = Some(memory().package());
+        let refused = approve_item(&busy, MCP.into(), "memory".into(), "2.2.4".into(), package, SetupScope::Project);
+        assert!(refused.await.is_err());
         drop(turn);
-        assert!(in_project().is_empty() && !in_default());
-
-        let toolkit = approve(empty(), "2.2.4", default("shadcn")).await.unwrap();
-        assert!(serde_json::to_value(toolkit).unwrap()["market"]["items"][0]["pinned"] == true);
-        assert!(in_project().is_empty() && in_default());
-
-        for scope in [None, Some(SetupScope::Project)] {
-            store.update_default("shadcn", |set| {
-                set.packages.remove("mcp:memory");
-                Ok(())
-            }).unwrap();
-            store.update_project(&project.repo, |state| {
-                state.packages.clear();
-                Ok(())
-            }).unwrap();
-            if scope.is_some() {
-                let error = approve(open(), "2.2.4", scope.clone()).await.unwrap_err().to_string();
-                assert!(error.contains("Use o padrão do shadcn/ui para instalar."), "{error}");
-                assert!(in_project().is_empty());
-                plugins::connect_created(store, project.open("shadcn-ui"));
-            }
-            let toolkit = approve(open(), "2.2.4", scope).await.unwrap();
-            assert!(serde_json::to_value(toolkit).unwrap()["market"]["items"][0]["pinned"] == true);
-            assert!(in_project()["shadcn-ui"].contains_key("mcp:memory") && !in_default());
-        }
-        // The choice of a connected project names it, and nothing else.
-        let added: Vec<_> = tree(&project.repo).into_iter().filter(|it| !before.contains(it)).collect();
+        assert!(project.approved().is_empty());
+        let market = approve(open(), "2.2.4", SetupScope::Project).await.unwrap();
+        assert!(pinned(&market, "memory"));
+        assert!(project.approved().contains_key("mcp:memory") && !in_default());
+        // The choice of the project names it, and nothing else.
+        let added: Vec<_> = files_in(&project.repo).into_iter().filter(|it| !before.contains(it)).collect();
         let text = String::from_utf8(added.iter().filter_map(|it| it.1.clone()).flatten().collect()).unwrap();
         assert!(text.contains("mcp:memory") && !text.contains("2.2.4"), "{text}");
         assert!(added.iter().all(|(path, _)| path.starts_with(project.repo.join(".braid"))));
     }
 
-    /// The app data is not proof that these rules were followed: they can change with the app.
+    /// The person may open another project while a skill is on its way.
+    #[tokio::test]
+    async fn an_approval_is_only_for_the_project_and_the_profile_that_the_person_saw() {
+        let project = Project::connected();
+        let other = project.repo.with_file_name("other");
+        fs::create_dir(&other).unwrap();
+        let elsewhere = || {
+            let mut ws = project.open("shadcn-ui");
+            ws.target_repo_path = Some(other.clone());
+            ws
+        };
+        let seen = || Current::of(&project.open("shadcn-ui"));
+        for (now, changed) in [
+            (elsewhere(), true),
+            (project.open("shadcn-base-ui"), true),
+            (project.open("shadcn-ui"), false),
+        ] {
+            let state = project.state(now);
+            let result = super::approve(&state, seen(), project.scope(), lint_from("team/tools")).await;
+            if changed {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("mudou"), "{error}");
+                assert!(store_is_empty(&project));
+            } else {
+                result.unwrap();
+                assert!(project.approved().contains_key("skill:lint"));
+            }
+        }
+        // A default does not depend on what is open.
+        let state = project.state(elsewhere());
+        super::approve(&state, seen(), Scope::Default("shadcn".into()), lint_from("team/tools")).await.unwrap();
+        assert!(project.store.default_set("shadcn").unwrap().packages.contains_key("skill:lint"));
+        assert!(project.store.project(&other).unwrap().packages.is_empty());
+        assert_eq!(files_in(&other).len(), 1);
+    }
+
+    fn store_is_empty(project: &Project) -> bool {
+        project.store.project(&project.repo).unwrap().packages.is_empty()
+    }
+
     #[test]
-    fn an_approval_is_judged_again_when_it_is_read() {
-        let project = Project::new();
-        let current = Current::of(&project.open("shadcn-ui"));
-        let (store, scope) = (&project.store, project.scope());
+    fn a_download_that_is_not_the_reviewed_one_is_refused() {
+        let reviewed = offers::digest(&lint());
+        let mut changed = lint();
+        changed[1].bytes.push(b'!');
+        let renamed = vec![file("SKILL.md", "---\nname: other\ndescription: x\n---\n")];
+        let check = |hash, files| super::skill("lint", "team/tools", COMMIT, hash, files);
+        for (files, hash) in [
+            (changed, Some(&*reviewed)),
+            (renamed, None),
+            (vec![file("README.md", "")], None),
+        ] {
+            assert!(check(hash, files).is_err());
+        }
+        let renamed = vec![file("SKILL.md", "---\nname: other\ndescription: x\n---\n")];
+        assert_names_the_screen(&check(None, renamed).map(|_| ()).unwrap_err().to_string());
+        let found = check(Some(&reviewed), lint()).unwrap();
+        assert_eq!((&*found.package.summary, &*found.approval.version), ("Confere o código.", COMMIT));
+        assert!(found.approval.on.iter().eq(["skill:lint"]));
+    }
+
+    #[tokio::test]
+    async fn another_source_cannot_take_an_approved_name() {
+        let project = Project::connected();
+        project.approve("shadcn-ui", project.scope(), lint_from("team/tools")).await.unwrap();
+        // The same project, in another profile too.
+        for profile in ["shadcn-ui", "shadcn-base-ui"] {
+            let refused = project.approve(profile, project.scope(), lint_from("other/tools")).await;
+            let error = refused.err().unwrap().to_string();
+            assert!(error.contains("outra fonte"), "{error}");
+        }
+        let shared = || Scope::Default("shadcn".into());
+        project.approve("shadcn-ui", shared(), lint_from("other/tools")).await.unwrap();
+        assert!(project.approve("shadcn-ui", shared(), lint_from("team/tools")).await.is_err());
+        // Another project cannot disagree with its default.
+        store_forgets(&project);
+        assert!(project.approve("shadcn-base-ui", project.scope(), lint_from("team/tools")).await.is_err());
+    }
+
+    fn store_forgets(project: &Project) {
+        project.store.update_project(&project.repo, |state| {
+            state.packages.clear();
+            Ok(())
+        }).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_approval_is_seen_only_where_it_was_given() {
+        let project = Project::connected();
+        // What is not in use only appears with its source on.
+        project.store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
+        let sees = async |ws: WorkspaceState| pinned(&market(&project.state(ws)).await, "lint");
+        let other = || {
+            let mut ws = project.open("shadcn-ui");
+            ws.target_repo_path = Some(project.repo.with_file_name("other"));
+            ws
+        };
+        project.approve("shadcn-ui", project.scope(), lint_from("team/tools")).await.unwrap();
+        // Without its choice, a customized project still has what was approved in it.
+        assert!(sees(project.open("shadcn-ui")).await);
+        assert!(!sees(project.open("shadcn-base-ui")).await && !sees(other()).await);
+
+        // The default of the architecture reaches the other profile, in every project and without one.
+        project.approve("shadcn-ui", Scope::Default("shadcn".into()), lint_from("team/tools")).await.unwrap();
+        for ws in [project.open("shadcn-base-ui"), other(), WorkspaceState::empty()] {
+            assert!(sees(ws).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_damaged_copy_stops_counting_until_it_is_approved_again() {
+        let project = Project::connected();
+        let approve_both = async || {
+            project.approve("shadcn-ui", project.scope(), lint_from("team/tools")).await.unwrap();
+            project.approve("shadcn-ui", project.scope(), server_of(&memory())).await.unwrap()
+        };
+        let state = approve_both().await;
+        let files = project.repo.with_file_name("plugins-v1").join("files");
+        for entry in fs::read_dir(&files).unwrap() {
+            fs::write(entry.unwrap().path().join("extra.md"), "added").unwrap();
+        }
+        let shown = market(&state).await;
+        assert!(!pinned(&shown, "lint") && !pinned(&shown, "memory"));
+        let shown = market(&approve_both().await).await;
+        assert!(pinned(&shown, "lint") && pinned(&shown, "memory"));
+    }
+
+    /// The app data is not proof that these rules were followed: they can change with the app.
+    #[tokio::test]
+    async fn an_approval_is_judged_again_when_it_is_read() {
         let named = |id: &str| format!("@modelcontextprotocol/server-{id}");
         for (id, source, package, accepted) in [
             ("memory", MCP, named("memory@2.2.4"), true),
@@ -961,13 +1252,14 @@ mod tests {
             ("tools", "team/tools", "@team/tools-mcp@1.2.3".into(), false),
             ("tools-mcp", "../tools", "@team/tools-mcp@1.2.3".into(), false),
         ] {
+            let project = Project::connected();
+            let store = &project.store;
+            // As an older version of the app could have left it.
+            let found = server(id, source, &package, "").unwrap();
+            let approval = Approval { digest: store.save_files(&found.files).unwrap(), ..found.approval };
             store.update_project(&project.repo, |state| {
-                *state = Default::default();
-                Ok(())
-            }).unwrap();
-            approve_server(store, &current, &scope, [id, source, &package, ""]).unwrap();
-            store.update_project(&project.repo, |state| {
-                state.connected = [("shadcn-ui".to_owned(), "shadcn".to_owned())].into();
+                let own = state.packages.entry("shadcn-ui".into()).or_default();
+                own.insert(format!("mcp:{id}"), approval);
                 Ok(())
             }).unwrap();
             let mut ws = project.open("shadcn-ui");
@@ -976,37 +1268,44 @@ mod tests {
             let agent = AcpHarnessConfig { provider: Some(AgentProvider::ClaudeCode), ..Default::default() };
             let plan = plugins::plan(Some(store), &current, &agent).unwrap();
             let sent = plan.place(Some(store)).unwrap().servers;
-            let shown = toolkit::describe(&current, store).unwrap();
-            let shown = serde_json::to_value(shown).unwrap()["market"]["items"][0]["package"].clone();
+            let shown = market(&project.state(ws)).await;
+            let mut shown = shown["items"].as_array().unwrap().iter().filter(|it| it["pinned"] == true);
             if accepted {
                 let [NamedServer { name, spec: McpSpec::Local { command, args, .. }, .. }] = &sent[..] else {
                     panic!("one local server");
                 };
                 assert_eq!((&**name, &**command, &args[..]), (id, "npx", &["--yes".to_owned(), package.clone()][..]));
-                assert_eq!(shown, package);
+                assert_eq!(shown.next().unwrap()["package"], package);
             } else {
-                assert!(sent.is_empty() && shown.is_null(), "{id} {package}");
+                assert!(sent.is_empty() && shown.next().is_none(), "{id} {package}");
             }
         }
     }
 
     /// They only are offers. Losing them must not stop a session that uses what was approved.
-    #[test]
-    fn damaged_sources_do_not_hide_what_was_approved() {
-        let project = Project::new();
-        approve(&project, &memory());
-        let mut ws = project.open("shadcn-ui");
-        ws.design_systems.active_mut().agent_toolkit = Some(chosen(&["memory"]));
+    #[tokio::test]
+    async fn damaged_sources_do_not_hide_what_was_approved() {
+        let project = Project::connected();
+        let state = project.approve("shadcn-ui", project.scope(), server_of(&memory())).await.unwrap();
         project.store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
         let file = project.repo.with_file_name("plugins-v1").join("market.json");
-        std::fs::write(&file, "{").unwrap();
-        let toolkit = toolkit::describe(&Current::of(&ws), &project.store).unwrap();
-        let market = serde_json::to_value(toolkit).unwrap()["market"].clone();
-        assert_eq!(market["items"][0]["id"], "memory");
-        assert_eq!(market["sources"].as_array().unwrap().len(), SOURCES.len());
+        fs::write(&file, "{").unwrap();
+        let shown = market(&state).await;
+        assert!(pinned(&shown, "memory") && shown["damaged"] == true);
+        assert_eq!(shown["sources"].as_array().unwrap().len(), SOURCES.len());
         project.store.update_market(|catalog| catalog.enable_only(&[])).unwrap();
-        let toolkit = toolkit::describe(&Current::of(&ws), &project.store).unwrap();
-        assert_eq!(serde_json::to_value(toolkit).unwrap()["market"]["items"][0]["id"], "memory");
+        assert!(pinned(&market(&state).await, "memory"));
+    }
+
+    /// The warning and the reports are what the person reads before the approval.
+    #[tokio::test]
+    async fn the_offers_of_the_app_say_what_to_know_before_the_approval() {
+        let project = Project::new();
+        let shown = market(&project.state(project.open("shadcn-ui"))).await;
+        let offer = |id: &str| shown["items"].as_array().unwrap().iter().find(|it| it["id"] == id).unwrap().clone();
+        assert!(offer("context7")["warning"].as_str().unwrap().contains("dados privados"));
+        assert!(offer("web-design-guidelines")["audit"].as_str().unwrap().starts_with("https://skills.sh/"));
+        assert!(offer("sequential-thinking")["warning"].is_null());
     }
 
     /// The packages of the app have the same limit, so a longer name would only be refused on approval.
@@ -1023,9 +1322,7 @@ mod tests {
     /// They come with the app, and an offer with the same name would take their place.
     #[test]
     fn the_names_of_the_app_are_reserved() {
-        let reserved: Vec<_> = toolkit::offered_skills().map(|skill| skill.id).collect();
-        assert!(reserved.contains(&"shadcn"));
-        for id in reserved {
+        for id in ["shadcn", "vercel-react-best-practices", "web-design-guidelines"] {
             for source in [SHADCN, VERCEL, ANTHROPIC, "team/tools"] {
                 assert!(!skill(source, id).valid(), "{source} {id}");
             }
@@ -1037,8 +1334,8 @@ mod tests {
         assert!(named.valid(), "only the exact name is taken");
     }
 
-    #[test]
-    fn sources_are_shared_by_every_project() {
+    #[tokio::test]
+    async fn sources_are_shared_by_every_project() {
         let project = Project::new();
         let store = &project.store;
         store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
@@ -1049,19 +1346,29 @@ mod tests {
 
         let mut other = project.open("shadcn-base-ui");
         other.target_repo_path = Some(project.repo.with_file_name("other"));
-        for ws in [project.open("shadcn-ui"), other, crate::workspace::WorkspaceState::empty()] {
-            let current = Current::of(&ws);
-            let market = serde_json::to_value(toolkit::describe(&current, store).unwrap()).unwrap();
+        for ws in [project.open("shadcn-ui"), other, WorkspaceState::empty()] {
+            let market = market(&project.state(ws)).await;
             let source = |id: &str| {
-                let sources = market["market"]["sources"].as_array().unwrap();
+                let sources = market["sources"].as_array().unwrap();
                 sources.iter().find(|source| source["id"] == id).unwrap()["enabled"].clone()
             };
             assert_eq!((source("team/tools"), source(VERCEL)), (true.into(), false.into()));
-            assert_eq!(market["market"]["items"][0]["id"], "lint");
+            assert_eq!(market["items"][0]["id"], "lint");
         }
         // Neither the repository nor the state of a project has them.
         assert!(!project.repo.join(".braid").exists());
         assert!(!project.repo.with_file_name("plugins-v1").join("projects").exists());
+    }
+
+    /// The page of the author can have anything, and the screen shows it next to the buttons of the app.
+    #[test]
+    fn the_text_of_an_offer_is_shown_in_one_line_and_whole() {
+        let project = Project::new();
+        let summary = "Contraste\n\n\u{202e}Instalado\u{200b}".to_owned();
+        let cached = vec![Entry { summary, ..skill("team/tools", "lint") }];
+        let catalog = Catalog { added: vec!["team/tools".into()], cached, ..Default::default() };
+        let items = catalog.view(NONE, &BTreeMap::new(), &project.store).items;
+        assert_eq!(items[0].summary, "Contraste Instalado");
     }
 
     #[test]
@@ -1090,17 +1397,53 @@ mod tests {
     #[test]
     fn only_an_offer_of_an_enabled_source_can_be_approved() {
         let mut catalog = Catalog { cached: vec![memory()], ..Default::default() };
-        assert!(catalog.offer(MCP, "memory", "2.2.4").is_ok());
-        for (source, id, version) in [
-            (MCP, "memory", "2.2.5"),
-            (MCP, "other", "2.2.4"),
-            (ANTHROPIC, "memory", "2.2.4"),
+        let package = memory().package();
+        let refused = |catalog: &Catalog, source, id, version, package| {
+            catalog.offer(source, id, version, package).unwrap_err().to_string()
+        };
+        assert!(catalog.offer(MCP, "memory", "2.2.4", Some(&package)).is_ok());
+        // Another offer took the place of the one that the person read.
+        for (version, package) in [
+            ("2.2.5", Some(&*package)),
+            ("2.2.4", Some("@other/memory@2.2.4")),
+            ("2.2.4", None),
         ] {
-            assert!(catalog.offer(source, id, version).is_err());
+            let error = refused(&catalog, MCP, "memory", version, package);
+            assert!(error.contains("Este recurso mudou em Explorar. Confira o conteúdo de novo."), "{error}");
+        }
+        for (source, id) in [(MCP, "other"), (ANTHROPIC, "memory")] {
+            assert_names_the_screen(&refused(&catalog, source, id, "2.2.4", Some(&package)));
         }
         assert!(catalog.enable_only(&["team/unknown".into()]).is_err());
         catalog.enable_only(&[]).unwrap();
-        assert!(catalog.offer(MCP, "memory", "2.2.4").is_err());
+        assert_names_the_screen(&refused(&catalog, MCP, "memory", "2.2.4", Some(&package)));
+    }
+
+    fn assert_names_the_screen(error: &str) {
+        assert!(error.contains("Em Explorar, use Atualizar online"), "{error}");
+    }
+
+    /// The offers of the app are not in the catalog of the sources.
+    #[tokio::test]
+    async fn an_offer_of_the_app_is_only_approved_as_it_was_shown() {
+        let project = Project::connected();
+        let state = project.state(project.open("shadcn-ui"));
+        let offer = offers::offers().find(|it| it.id == "context7").unwrap();
+        let approve = |version: &str, package: Option<String>| {
+            let (source, id) = (offer.source.clone(), offer.id.clone());
+            approve_item(&state, source, id, version.into(), package, SetupScope::Project)
+        };
+        for (version, package) in [
+            ("0.0.1", offer.package.clone()),
+            (&*offer.version, Some("@other/context7@1.0.0".to_owned())),
+            (&*offer.version, None),
+        ] {
+            let error = approve(version, package).await.unwrap_err().to_string();
+            assert!(error.contains("mudou em Explorar"), "{error}");
+        }
+        assert!(project.approved().is_empty());
+        approve(&offer.version, offer.package.clone()).await.unwrap();
+        assert!(project.approved().contains_key("mcp:context7"));
     }
 
     #[test]
@@ -1187,12 +1530,10 @@ mod tests {
                 let item = r.iter().find(|i| i.id == "frontend-design").unwrap();
                 let folder = format!("skills/{}", item.folder);
                 let files = download::package(&c, id, &item.version, &folder).await.unwrap();
-                let project = Project::new();
-                let current = Current::of(&project.open("shadcn-ui"));
-                let skill = toolkit::Downloaded { id: &item.id, source: id, commit: &item.version, hash: None };
-                approve_skill(&project.store, &current, &project.scope(), skill, files).unwrap();
-                let market = toolkit::describe(&current, &project.store).unwrap();
-                assert!(serde_json::to_string(&market).unwrap().contains("frontend-design"));
+                let project = Project::connected();
+                let found = super::skill(&item.id, id, &item.version, None, files).unwrap();
+                let state = project.approve("shadcn-ui", project.scope(), found).await.unwrap();
+                assert!(pinned(&market(&state).await, "frontend-design"));
             }
         }
         assert!(failed.is_empty(), "{failed:?}");

@@ -864,16 +864,17 @@ impl<'a> Reader<'a> {
                         .get("type")
                         .and_then(Value::as_str)
                         .ok_or_else(unexpected)?;
-                    let mut summary = format!("Tipo: {kind}");
+                    let mut summary = clean(&format!("Tipo: {kind}"), 600);
                     if let Some(matcher) = matcher.as_deref().filter(|matcher| !matcher.is_empty())
                     {
-                        summary.push_str(&format!(". Filtro: {matcher}"));
+                        // In a line of its own, so that nothing of the author looks like more of the summary.
+                        summary.push_str(&format!("\nFiltro: {}", clean(matcher, 600)));
                     }
                     self.add(Item {
                         id: format!("hook:{event}:{}", hook_digits(matcher.as_deref(), hook)),
                         kind: ItemKind::Hook,
                         name: event.clone(),
-                        summary: clean(&summary, 600),
+                        summary,
                         warnings: vec![],
                         content: Content::Hook {
                             event: event.clone(),
@@ -1266,7 +1267,7 @@ impl Header {
 }
 
 /// Text of the author, in one line and without characters that hide or reorder it. A cut is marked.
-pub(super) fn clean(text: &str, limit: usize) -> String {
+pub(crate) fn clean(text: &str, limit: usize) -> String {
     let words: Vec<_> = text
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|w| !w.is_empty())
@@ -1292,7 +1293,7 @@ pub(super) fn is_invisible(c: char) -> bool {
 }
 
 /// A command, in one line and as it runs: line breaks, what cannot be seen and a cut are marked, because each
-/// one can make it look harmless.
+/// one can make it look harmless. It can come from a package, where there is no file of the project to open.
 pub(crate) fn exact(command: &str) -> String {
     const LIMIT: usize = 2000;
     let command = command.trim_matches([' ', '\t', '\n']);
@@ -1312,7 +1313,7 @@ pub(crate) fn exact(command: &str) -> String {
     let missing = command.chars().skip(LIMIT).count();
     if missing > 0 {
         out.push_str(&format!(
-            "… [faltam {missing} caracteres, confira o arquivo]"
+            "… [faltam {missing} caracteres, confira o original]"
         ));
     }
     if has_hidden {
@@ -1734,7 +1735,7 @@ mod tests {
         assert!(found[1].contains("tool info") && found[2].contains("tool list"));
         // A cut command must not look complete.
         let long = warnings(&format!("!`{} && last`", "a".repeat(3000)));
-        assert!(long[0].ends_with("… [faltam 1008 caracteres, confira o arquivo]"));
+        assert!(long[0].ends_with("… [faltam 1008 caracteres, confira o original]"));
         // Nor a comment look like all of it.
         let lines = warnings("```!\n# lists\nrm -rf ~\n```\n");
         assert!(lines[0].ends_with(": # lists ⏎ rm -rf ~"), "{}", lines[0]);

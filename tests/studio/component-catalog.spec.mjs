@@ -523,10 +523,10 @@ test("saves a composition with edited props and restores its imports from the ca
   await expect(composition.locator("pre")).toContainText(/<MetricCard \/>\s+<Button>Ver ofertas<\/Button>/);
 });
 
-test("Componentes keeps No projeto, Registries, Composições and Skills e MCPs, in that order", async ({ page }) => {
+test("Componentes keeps No projeto, Registries, Composições and Plugins, in that order", async ({ page }) => {
   await button(page, "Abrir projeto").click();
   await openDeveloper(page, "components");
-  await expect(sections(page).getByRole("button")).toHaveText(["No projeto", "Registries", "Composições", "Skills e MCPs"]);
+  await expect(sections(page).getByRole("button")).toHaveText(["No projeto", "Registries", "Composições", "Plugins"]);
   await expect(button(sections(page), "No projeto")).toHaveAttribute("aria-pressed", "true");
   await expect(explorer(page)).toBeVisible();
 });
@@ -2014,58 +2014,6 @@ test("shadcn asks for the install consent of a project that has none, and sends 
   ]);
 });
 
-test("existing projects keep manual installation and session controls", async ({ page }) => {
-  await page.evaluate(() => {
-    window.localResources = { skills: [{ name: "shadcn", triggers: [] }] };
-    // The session only receives what the project follows, whatever this tab asks for.
-    window.projectToolkit.connected = [["shadcn", "shadcn"]];
-  });
-  await openRegistries(page);
-  await button(page, "Skills e MCPs").click();
-  const skill = page.getByRole("article", { name: "shadcn" }).first();
-  await expect(skill).toContainText("Alerta de auditoria");
-  await expect(skill).toContainText("Instalada");
-  await expect(button(skill, "Instalar")).toHaveCount(0);
-  const other = page.getByRole("article", { name: "outra-skill" });
-  await expect(other).toHaveCount(0);
-  await button(page, "Conectar com MCPs").click();
-  await expect(page.getByRole("region", { name: "MCPs" }).getByText("Enviado à sessão")).toBeVisible();
-  const refused = page.getByText("O Braid não consultou o Devin porque este repositório precisa do seu aceite.");
-  await page.evaluate(() => { window.inventoryFailure = "Este repositório configura o Devin. Confirme antes de conectar."; });
-  await button(page, "Verificar no agente").click();
-  await expect(refused).toBeVisible();
-  await expect(page.getByText("Lista de MCPs locais indisponível.")).toHaveCount(0);
-  await page.evaluate(() => { window.inventoryFailure = null; });
-  await button(page, "Verificar no agente").click();
-  await expect(skill.getByText("Encontrada no inventário local.")).toBeVisible();
-  await expect(refused).toHaveCount(0);
-  await button(page, "Personalizar conjunto").click();
-  const own = page.getByRole("region", { name: "Conjunto do perfil" });
-  await own.getByLabel(/outra-skill/).check();
-  await own.getByLabel(/^shadcn · MCP/).uncheck();
-  await button(own, "Salvar conjunto").click();
-  const sent = (await requests(page)).length;
-  await expect(other).toContainText("Não instalada");
-  await button(other, "Instalar").click();
-  await expect(other).toContainText("O repositório do projeto não é alterado.");
-  expect(await requests(page)).toHaveLength(sent);
-  await button(other, "Instalar skill").click();
-  await expect(other).toContainText("Conteúdo conferido");
-  await expect(page.getByText("Nenhum MCP neste perfil.")).toBeVisible();
-  // The session keeps the server that it already received.
-  const mcps = page.getByRole("region", { name: "MCPs" });
-  await expect(mcps.getByText(/Fora do conjunto do perfil/)).toBeVisible();
-  await expect(button(mcps, "Reconectar sem MCPs do perfil")).toBeVisible();
-  await button(own, "Voltar ao padrão").click();
-  await expect(other).toHaveCount(0);
-  expect(await requests(page)).toEqual([
-    { mode: "code", packages: ["shadcn@4.24.1"] },
-    { command: "set_design_toolkit", choice: { skills: ["shadcn", "outra-skill"], servers: [] } },
-    { command: "install_design_skill", id: "outra-skill" },
-    { command: "set_design_toolkit", choice: null },
-  ]);
-});
-
 test("only shadcn profiles have registries, even before the project is configured for them", async ({ page }) => {
   const open = async (spec) => {
     await page.evaluate((spec) => {
@@ -2419,133 +2367,149 @@ test("the real theme preview shows the outline and shadow outside the button", a
   }, { themeButton: true });
 });
 
-test("marketplace filters, installs and activates skills and connects selected MCP packages", async ({ page }) => {
-  await openRegistries(page);
-  await button(page, "Skills e MCPs").click();
-  await button(page, "Marketplace").click();
-  const market = page.getByRole("region", { name: "Marketplace" });
-  const search = market.getByLabel("Buscar no marketplace");
+const toolkitRequests = (page) => page.evaluate(() => window.toolkitRequests);
+
+/** **Explorar** of a project that follows the default. */
+async function openExplorer(page, listings = []) {
+  await page.evaluate((found) => {
+    window.projectToolkit.connected = [["shadcn", "shadcn"]];
+    window.marketplaceListings = found;
+  }, listings);
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page, "components");
+  await button(sections(page), "Plugins").click();
+  await expect(page.getByRole("switch", { name: "Braid", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.marketplaceRefreshes ?? 0)).toBe(0);
+  await button(page, "Explorar").click();
+}
+
+async function install(page, name) {
+  await button(page, `Instalar ${name}`).click();
+  await button(page.getByRole("dialog", { name: `Instalar ${name}` }), "Instalar").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+const sentPackages = (page) => page.evaluate(async () =>
+  (await window.__TAURI_INTERNALS__.invoke("get_agent_delivery", {})).sent.map(({ kind, name }) => `${kind} ${name}`));
+
+test("Explorar filters and installs skills and MCP servers after a review", async ({ page }) => {
+  await openExplorer(page);
+  const market = page.getByRole("region", { name: "Explorar" });
+  const search = market.getByLabel("Buscar em Explorar");
   await search.fill("guidelines");
   await expect(market.getByRole("article")).toHaveCount(1);
-  await button(market, "Instalar e ativar").click();
-  await button(market, "Cancelar").click();
-  expect(await requests(page)).toEqual([]);
-  await button(market, "Instalar e ativar").click();
-  await button(market, "Instalar skill").click();
-  await expect(market.getByText("Conteúdo conferido")).toBeVisible();
-  await button(market, "Retirar do perfil").click();
-  await expect(button(market, "Adicionar ao perfil")).toBeVisible();
-  await market.getByLabel("Filtrar marketplace").selectOption("MCPs");
+  await button(market, "Instalar Skill web-design-guidelines").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Os arquivos do repositório não mudam.");
+  await expect(button(dialog, "Auditoria de web-design-guidelines")).toBeVisible();
+  await button(dialog, "Cancelar").click();
+  await expect(button(market, "Instalar Skill web-design-guidelines")).toBeFocused();
+  expect(await toolkitRequests(page)).toEqual([]);
+  // A refusal keeps the review open.
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Não foi possível baixar a skill."; });
+  await button(market, "Instalar Skill web-design-guidelines").click();
+  await button(dialog, "Instalar").click();
+  await expect(dialog.getByRole("alert")).toHaveText("Não foi possível baixar a skill.");
+  await page.evaluate(() => { window.toolkitFailure = null; });
+  await button(dialog, "Instalar").click();
+  await expect(market.getByText("No projeto", { exact: true })).toHaveCount(2);
+  await market.getByLabel("Filtrar por tipo").selectOption("MCPs");
   await expect(market.getByText(/Nenhum recurso encontrado/)).toBeVisible();
   await search.fill("outro-mcp");
-  await button(market, "Adicionar ao perfil").click();
-  await expect(button(market, "Retirar do perfil")).toBeVisible();
-  await button(page, "Projeto e sessão").click();
-  await button(page, "Conectar com MCPs").click();
-  await expect.poll(async () => (await requests(page)).at(-1)).toEqual({
-    mode: "code", packages: ["shadcn@4.24.1", "outro-mcp@1.0.0"],
+  await button(market, "Instalar MCP outro-mcp").click();
+  await expect(dialog).toContainText("npx --yes outro-mcp@1.0.0");
+  await expect(dialog).toContainText("As consultas saem deste computador.");
+  await button(dialog, "Instalar").click();
+  await search.fill("");
+  await market.getByLabel("Filtrar por tipo").selectOption("No projeto");
+  await expect(market.getByRole("article")).toHaveCount(2);
+  expect((await toolkitRequests(page)).at(-1)).toEqual({
+    command: "approve_marketplace_item", id: "outro-mcp", source: "modelcontextprotocol/servers", version: "1.0.0", package: "outro-mcp@1.0.0", scope: { kind: "project" },
   });
-  expect((await requests(page)).filter(({ command }) => command === "install_design_skill")).toEqual([
-    { command: "install_design_skill", id: "web-design-guidelines" },
-  ]);
+  expect(await sentPackages(page)).toEqual(expect.arrayContaining(["skill web-design-guidelines", "mcp outro-mcp", "mcp shadcn"]));
 });
 
-test("trusted sources discover new resources, persist choices and preserve active pins offline", async ({ page }) => {
-  await openRegistries(page);
-  await button(page, "Skills e MCPs").click();
-  await page.evaluate(() => {
-    window.marketplaceListings = [
-      { source: "anthropics/skills", id: "frontend-design", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Contraste" },
-      { source: "modelcontextprotocol/servers", server: true, id: "memory", package: "@modelcontextprotocol/server-memory@2.2.4", version: "2.2.4", summary: "Memória" },
-      { source: "unknown/source", id: "unknown", summary: "Não permitido" },
-    ];
-  });
-  expect(await page.evaluate(() => window.marketplaceRefreshes ?? 0)).toBe(0);
-  await button(page, "Marketplace").click();
-  const market = page.getByRole("region", { name: "Marketplace" });
-  const source = market.getByLabel("Anthropic");
-  await expect(market.getByRole("article")).toHaveCount(7);
+test("sources discover new resources, keep their choice and never take what is in the project", async ({ page }) => {
+  await openExplorer(page, [
+    { source: "anthropics/skills", id: "frontend-design", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Contraste" },
+    { source: "modelcontextprotocol/servers", server: true, id: "memory", package: "@modelcontextprotocol/server-memory@2.2.4", version: "2.2.4", summary: "Memória" },
+    { source: "unknown/source", id: "unknown", summary: "Não permitido" },
+  ]);
+  const market = page.getByRole("region", { name: "Explorar" });
+  const source = page.getByLabel("Anthropic");
+  await expect(market.getByRole("article")).toHaveCount(5);
+  // The sources stay closed until the person wants them.
+  await expect(source).toBeHidden();
+  const manage = page.getByText(/^Gerenciar fontes/);
+  await manage.click();
   await source.uncheck();
-  await expect(market.getByRole("article")).toHaveCount(6);
-  await button(page, "Projeto e sessão").click();
-  await button(page, "Marketplace").click();
+  await expect(market.getByRole("article")).toHaveCount(4);
+  await expect(source).toBeFocused();
+  await button(page, "Instalados").click();
+  await button(page, "Explorar").click();
+  await manage.click();
   await expect(source).not.toBeChecked();
   await source.check();
   await market.getByLabel("Filtrar por fonte").selectOption("anthropics/skills");
   await expect(market.getByRole("article")).toHaveCount(1);
-  expect(await requests(page)).toEqual([]);
-  await button(market, "Instalar e ativar").click();
-  await button(market, "Instalar skill").click();
-  await expect(button(market, "Retirar do perfil")).toBeVisible();
+  await install(page, "Skill frontend-design");
   await source.uncheck();
-  await expect(market.getByRole("article", { name: "Skill frontend-design" })).toHaveCount(0);
-  const memory = market.getByRole("article", { name: "MCP memory" });
-  await button(memory, "Adicionar ao perfil").click();
-  await button(memory, "Confirmar MCP").click();
-  await expect(button(memory, "Retirar do perfil")).toBeVisible();
+  await expect(market.getByRole("article", { name: "Skill frontend-design" })).toContainText("No projeto");
+  await install(page, "MCP memory");
   await page.evaluate(() => { window.marketplaceOffline = true; });
   await button(market, "Atualizar online").click();
   await expect(market.getByRole("status")).toContainText("catálogo local");
-  await expect(memory).toBeVisible();
-  await button(page, "Projeto e sessão").click();
-  await expect(page.getByText("frontend-design", { exact: true }).first()).toBeVisible();
-  await button(page, "Conectar com MCPs").click();
-  await expect.poll(async () => (await requests(page)).at(-1)).toEqual({
-    mode: "code", packages: ["shadcn@4.24.1", "@modelcontextprotocol/server-memory@2.2.4"],
-  });
+  await expect(market.getByRole("article", { name: "MCP memory" })).toContainText("No projeto");
+  expect(await sentPackages(page)).toEqual(expect.arrayContaining(["skill frontend-design", "mcp memory"]));
 });
 
-test("custom marketplace previews a repository before trusting it and allows removal", async ({ page }) => {
-  await openRegistries(page);
-  await button(page, "Skills e MCPs").click();
-  await page.evaluate(() => {
-    window.marketplaceListings = [
-      { source: "team/tools", id: "layout", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Layout" },
-      { source: "team/tools", id: "tools-mcp", server: true, package: "@team/tools-mcp@1.2.3", version: "1.2.3", summary: "Tools" },
-    ];
-  });
-  await button(page, "Marketplace").click();
-  const market = page.getByRole("region", { name: "Marketplace" });
-  const add = button(market, "Adicionar marketplace");
-  const address = market.getByLabel("Repositório público do GitHub");
-  const check = button(market, "Verificar fonte");
-  const trust = button(market, "Confiar e adicionar");
-  const remove = button(market, "Remover team/tools");
+test("a source of the person is previewed before it is trusted, and can be removed", async ({ page }) => {
+  await openExplorer(page, [
+    { source: "team/tools", id: "layout", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Layout" },
+    { source: "team/tools", id: "tools-mcp", server: true, package: "@team/tools-mcp@1.2.3", version: "1.2.3", summary: "Tools" },
+    { source: "team/tools", id: "outra-skill", docs: "https://example.org/docs", version: "b".repeat(40), summary: "Outra" },
+  ]);
+  const market = page.getByRole("region", { name: "Explorar" });
+  await expect(market.getByRole("status")).toHaveText("3 de 3 recursos");
+  await install(page, "Skill outra-skill");
+  await page.getByText(/^Gerenciar fontes/).click();
+  const add = button(page, "Adicionar fonte");
+  const address = page.getByLabel("Repositório público do GitHub");
+  const check = button(page, "Verificar fonte");
+  const trust = button(page, "Confiar e adicionar");
+  const remove = button(page, "Remover team/tools");
   await add.click();
+  await expect(address).toBeFocused();
   await address.fill("invalid");
   await check.click();
-  await expect(market.getByRole("alert")).toContainText("recursos compatíveis");
+  await expect(page.getByRole("alert")).toContainText("recursos compatíveis");
   await address.fill("https://github.com/Team/Tools");
   await check.click();
-  await expect(market.getByText("Skill · layout")).toBeVisible();
-  await expect(market.getByText("MCP · @team/tools-mcp@1.2.3")).toBeVisible();
+  await expect(page.getByText("Skill · layout")).toBeVisible();
+  await expect(page.getByText("MCP · @team/tools-mcp@1.2.3")).toBeVisible();
   await expect(remove).toHaveCount(0);
   await address.fill("team/tools");
   await expect(trust).toHaveCount(0);
   await check.click();
   await trust.click();
-  await expect(market.getByRole("article")).toHaveCount(2);
-  expect(await requests(page)).toEqual([]);
+  await expect(remove).toBeVisible();
+  await expect(market.getByRole("article")).toHaveCount(3);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  // A name means one thing in a project.
+  await expect(market.getByRole("article", { name: "Skill outra-skill" })).toContainText("O projeto já tem uma skill com este nome, de outra fonte.");
+  await expect(button(market, "Instalar Skill outra-skill")).toHaveCount(0);
   await add.click();
   await address.fill("team/tools");
   await check.click();
-  await expect(market.getByRole("alert")).toContainText("já está cadastrada");
-  await button(market, "Cancelar").click();
-  const mcp = market.getByRole("article", { name: "MCP tools-mcp" });
-  await button(mcp, "Adicionar ao perfil").click();
-  await button(mcp, "Confirmar MCP").click();
-  await expect(button(mcp, "Retirar do perfil")).toBeVisible();
-  await button(page, "Projeto e sessão").click();
-  await button(page, "Marketplace").click();
+  await expect(page.getByRole("alert")).toContainText("já está cadastrada");
+  await button(page, "Cancelar").click();
+  await install(page, "MCP tools-mcp");
   await remove.click();
-  await button(market, "Remover fonte").click();
+  await button(page, "Remover fonte").click();
   await expect(remove).toHaveCount(0);
-  await expect(mcp).toHaveCount(0);
-  await button(page, "Projeto e sessão").click();
-  await button(page, "Conectar com MCPs").click();
-  await expect.poll(async () => (await requests(page)).at(-1)).toEqual({
-    mode: "code", packages: ["shadcn@4.24.1", "@team/tools-mcp@1.2.3"],
-  });
+  await expect(market.getByRole("article", { name: "Skill layout" })).toHaveCount(0);
+  await expect(market.getByRole("article", { name: "MCP tools-mcp" })).toContainText("No projeto");
+  expect(await sentPackages(page)).toContain("mcp tools-mcp");
 });
 
 function libraryTree(children) {

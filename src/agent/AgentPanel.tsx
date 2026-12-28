@@ -80,6 +80,8 @@ interface Props {
   onBrowse?: () => void;
   /** Whether a screen of the Canvas goes with the next request, and whether the person ticked it. */
   onScreenAttached?: (attached: boolean, ticked: boolean) => void;
+  /** The switch of Braid's own server in the project. Designer always has it. */
+  braidMcp?: boolean;
   busyElsewhere: boolean;
   // Why nothing can be sent now, for a reason that is not an agent. The rest of the panel works.
   blocked?: string;
@@ -367,6 +369,7 @@ export function AgentPanel({
   headerStart,
   onBrowse,
   onScreenAttached,
+  braidMcp = true,
   busyElsewhere,
   blocked = "",
   browserOpen,
@@ -397,7 +400,7 @@ export function AgentPanel({
   const permission = permissionInfo.permissionMode;
   const permissionsMeta = permissionModesFor(permissionInfo.provider);
   const agentName = agentDisplayName(config, session);
-  const mcp = session.connected ? session.mcpAttached : config.attachMcpServer;
+  const mcp = session.connected ? session.mcpAttached : braidMcp;
   const design = mode === "design";
   const [draft, setDraft] = useState("");
   // What the person ticked. A layer of the library is only attached by ticking that layer: a
@@ -842,6 +845,7 @@ export function AgentPanel({
             <SessionPanel
               session={session}
               config={config}
+              mcp={mcp}
               busy={locked}
               connect={agent.toggleConnection}
               settings={onOpenSettings}
@@ -1204,7 +1208,9 @@ export function AgentPanel({
             )}
             {blocked && !busyElsewhere && <p className="mb-2 text-xs text-muted" role="status">{blocked}</p>}
             {needsMcp && (
-              <button onClick={onOpenSettings}>Ative o MCP e reconecte para editar o Canvas</button>
+              <button type="button" disabled={locked} onClick={() => void agent.reconnect((err) => notify(String(err)))}>
+                Reconecte o agente para editar o Canvas
+              </button>
             )}
             {!tokensContext && pendingTaskKind === "multi_pass" && (
               <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted">

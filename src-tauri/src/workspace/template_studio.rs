@@ -287,7 +287,9 @@ mod tests {
     #[tokio::test]
     async fn a_config_saved_without_the_braid_server_still_generates() {
         let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
-        agent.config.attach_mcp_server = false;
+        let mut saved = serde_json::json!(agent.config);
+        saved["attachMcpServer"] = false.into();
+        agent.config = serde_json::from_value(saved).unwrap();
         let trust = AdapterTrustStore::with_path(agent.folder.path().join("trust.json"));
         let (client, ds) = (AcpClientManager::default(), WorkspaceState::empty().active_ds().clone());
         let config = agent.config.clone();

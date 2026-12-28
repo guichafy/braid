@@ -45,7 +45,7 @@ test("opens an empty project on Canvas with the design chat and two project area
   await expect(viewSelect(page)).toHaveValue("code");
   await expect(pages(page)).toBeVisible();
   await openDeveloper(page, "components");
-  await expect(page.getByRole("heading", { name: "Catálogo", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Componentes", exact: true })).toBeVisible();
   await openDesigner(page, "tokens");
   await expect(page.getByRole("heading", { name: "Design tokens" })).toBeVisible();
   await openDesigner(page, "canvas");
