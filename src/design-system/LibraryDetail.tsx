@@ -7,16 +7,23 @@ import type { LibraryCard, LocalGroup } from "../lib/componentLibrary";
 import type { ComponentPropSpec } from "../types";
 import type { LibraryActions, LibraryView } from "./ComponentExplorer";
 import { control, linksOf, stage, Status } from "./LibraryGallery";
+import { RegistryInstallReview } from "./RegistryInstallReview";
 
 interface Props extends LibraryView {
   actions?: LibraryActions;
   card: LibraryCard;
   group: LocalGroup;
   back: ReactNode;
+  installation?: {
+    item: string;
+    busy: boolean;
+    stylesheet?: string | null;
+    onInstalled: React.ComponentProps<typeof RegistryInstallReview>["onInstalled"];
+  };
 }
 
 const recipes: Record<string, string[]> = {
-  Avatar: ["fallback"], Badge: ["children"], Button: ["children"], Label: ["children"],
+  Accordion: ["title", "description"], Avatar: ["fallback"], Badge: ["children"], Button: ["children"], Label: ["children"],
   Alert: ["title", "description"], Card: ["title", "children"], Select: ["placeholder"],
   Tabs: ["tab1", "tab2", "tab3"], Table: ["header1", "header2", "header3"],
   Dialog: ["title", "description"], DropdownMenu: ["item1", "item2", "item3"], Tooltip: ["text"],
@@ -66,7 +73,7 @@ function Field({ spec, value, update }: { spec: ComponentPropSpec; value: string
   </label>;
 }
 
-export function LibraryDetail({ group, card, location, onNavigate, back, controls, preview, actions: local }: Props) {
+export function LibraryDetail({ group, card, location, onNavigate, back, controls, preview, actions: local, installation }: Props) {
   const { links = [], linkTarget, onLink, onOpenLink, onAddToTemplate, onUseInAgent, onOpenComponentCode } = local ?? {};
   const { root, parts } = group;
   const [activeTab, setTab] = useState(location.partKey ? "Partes" : "Propriedades");
@@ -75,6 +82,7 @@ export function LibraryDetail({ group, card, location, onNavigate, back, control
   const [message, setMessage] = useState("");
   const [reset, setReset] = useState(0);
   const [actions, setActions] = useState(false);
+  const [review, setReview] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const selected = parts.find(part => providerKey(part) === location.partKey) ?? root;
@@ -119,6 +127,11 @@ export function LibraryDetail({ group, card, location, onNavigate, back, control
     onUseInAgent?.(jsx ? `${request}\n${context}\n${jsx}` : request);
   }
   const menu = "flex w-full items-center gap-2 rounded-md p-2 text-left hover:bg-hover";
+  if (review && installation) return <RegistryInstallReview items={[installation.item]} busy={installation.busy}
+    stylesheet={installation.stylesheet} onCancel={() => setReview(false)} onInstalled={(result, summary, current) => {
+      if (current) setReview(false);
+      installation.onInstalled(result, summary, current);
+    }} />;
   return <div className="braid-scroll flex-1 overflow-y-auto p-4 @4xl:px-6">
     <div className="mx-auto max-w-6xl space-y-4">
       <div className="flex flex-wrap items-center gap-2">{back}<span className="flex-1" />{controls}</div>
@@ -130,7 +143,10 @@ export function LibraryDetail({ group, card, location, onNavigate, back, control
           </div>
           <code className="mt-1 block truncate text-accent" title={root.filePath}>{root.importPath}</code>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {installation && <button className={control} disabled={installation.busy} onClick={() => setReview(true)}>
+            Revisar instalação
+          </button>}
           <button className={control} onClick={() => showTab("JSX")}><Code2 size={15} />Ver JSX</button>
           {local && <>
           <button className="rounded-lg bg-action px-3 py-2 font-medium text-white hover:bg-action-hover"

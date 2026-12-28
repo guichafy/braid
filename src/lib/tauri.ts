@@ -65,6 +65,8 @@ import type {
   ScannedComponent,
   ExportKey,
   LibraryChoice,
+  ExampleOffer,
+  LibraryExample,
   LibraryState,
   PreviewOffer, PreviewBounds, RegistrySession,
   ApplyShadcnThemeResult,
@@ -286,6 +288,19 @@ export const api = {
     tree: import("./componentExample").ExampleNode | null, generation: number) =>
     invoke<void>("update_registry_preview", { scope, id, sessionId, sequence, bounds, tree, generation }),
   libraryState: () => invoke<LibraryState>("library_state"),
+  libraryExample: (scope: string, configRevision: string, item: string) =>
+    invoke<LibraryExample | null>("library_example", { scope, configRevision, item }),
+  captureLibraryExamples: (scope: string, configRevision: string, source: string, items: string[], id: string,
+    receive: (item: string) => void, offer: (request: ExampleOffer) => void) => {
+    const onOffer = new Channel<ExampleOffer>();
+    onOffer.onmessage = offer;
+    const onReady = new Channel<string>();
+    onReady.onmessage = receive;
+    return invoke<void>("capture_library_examples", { scope, configRevision, source, items, id, onReady, onOffer });
+  },
+  decideLibraryExamples: (id: string, revision: string, allow: boolean) =>
+    invoke<void>("decide_library_examples", { id, revision, allow }),
+  stopLibraryExamples: (id: string) => invoke<void>("stop_library_examples", { id }),
   saveLibrarySource: (scope: string, configRevision: string, source: string, items: ShadcnItem[] | null) =>
     invoke<LibraryState>("save_library_source", { scope, configRevision, source, items }),
   setLibraryChoice: (scope: string, key: ExportKey, choice: LibraryChoice | null) =>

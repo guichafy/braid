@@ -910,7 +910,7 @@ async fn chrome_preview_navigation_and_input() {
         .await
         .is_err());
     // Also exercise immediate teardown, e.g. when the first URL fails.
-    let (started, _, _) = timeout(Duration::from_secs(10), Chrome::start())
+    let (started, _, _) = timeout(Duration::from_secs(10), Chrome::start(false))
         .await
         .unwrap()
         .unwrap();
@@ -2068,4 +2068,81 @@ async fn chrome_live_grid_is_independent_of_the_shared_page_and_comparison_viewp
     assert_eq!(chrome.call("Runtime.evaluate",json!({"expression":"document.title"})).await.unwrap()["result"]["value"],"preserved");
     let frame=chrome.comparison_capture().await.unwrap();
     assert_eq!((frame.width,frame.height),(600,400));
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local e sockets loopback"]
+async fn chrome_registry_examples_capture_only_inert_preview_markup() {
+    let mut renderer = registry_example::ExampleRenderer::open().await.unwrap();
+    let html = r#"<link rel="stylesheet" href="/demo.css"><h1>Documentation</h1>
+        <div class="preview"><button>Example</button></div>"#;
+    let links = renderer.prepare(html).await.unwrap();
+    assert_eq!(links, ["/demo.css"]);
+    let css = "button { background: blue } .dark button { background: orange }";
+    let light = renderer.capture(Some(css), false).await.unwrap();
+    let dark = renderer.capture(None, true).await.unwrap();
+    assert_ne!(light, dark);
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let size = imagesize::blob_size(&STANDARD.decode(&light).unwrap()).unwrap();
+    assert_eq!((size.width, size.height), (1040, 360));
+    let extra = html.replace("Example", r#"Example<script>document.body.remove()</script><iframe></iframe>"#);
+    renderer.prepare(&extra).await.unwrap();
+    assert_eq!(renderer.capture(Some(css), false).await.unwrap(), light);
+    assert!(renderer.prepare("<h1>Button</h1>").await.is_err());
+    assert!(renderer.prepare(r#"<div class="preview"><script>demo()</script></div>"#).await.is_err());
+    assert!(renderer.prepare(r#"<div class="preview"><span class="tabular-nums">0</span></div>"#).await.is_err());
+    let tabs = r#"<button role="tab" aria-controls="demo">Preview</button>
+        <div id="demo" role="tabpanel"><button>Example</button></div>"#;
+    renderer.prepare(tabs).await.unwrap();
+    assert_eq!(renderer.capture(Some(css), false).await.unwrap(), light);
+    let usage = r#"<h2 id="usage">Usage</h2><pre>&lt;Provider&gt;Hello&lt;/Provider&gt;</pre>"#;
+    let (light, dark) = renderer.usage(usage).await.unwrap();
+    assert_ne!(light, dark);
+    assert!(renderer.usage("<h2 id=usage>Usage</h2><h2>Install</h2><pre>&lt;Button/&gt;</pre>").await.is_none());
+    let gallery = r#"<a href="/examples/card"><video poster="/card.webp"></video></a>"#;
+    assert_eq!(renderer.gallery(gallery).await.unwrap(), [("/examples/card".into(), vec!["/card.webp".into()])]);
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local e sockets loopback"]
+async fn chrome_registry_scripts_render_only_from_an_approved_offline_copy() {
+    let html = r#"<div class="preview"></div><script type="module" src="/app.js"></script>"#;
+    let mut renderer = registry_example::ExampleRenderer::open().await.unwrap();
+    assert!(renderer.prepare(html).await.is_err());
+    assert_eq!(renderer.assets(html).await, Some((false, vec!["/app.js".into()])));
+    let script = r#"
+      let isolated = self.origin === 'null' && !window.__TAURI_INTERNALS__ && !window.RTCPeerConnection;
+      try { localStorage.setItem('test', 'test'); isolated = false } catch {}
+      if (isolated) setTimeout(() => {
+        document.querySelector('.preview').innerHTML = '<button>Example</button>';
+      }, 50);
+    "#;
+    let copy = registry_example::Replay {
+        path: "/docs/demo".into(),
+        html: html.into(),
+        assets: [("/app.js".into(), Arc::from(script))].into(),
+    };
+    let (light, dark) = copy.render().await.expect("authorized replay should mount the delayed demo");
+    assert_ne!(light, dark);
+}
+
+#[cfg(feature = "integration-inputs")]
+#[tokio::test]
+#[ignore = "Requer Google Chrome local e sockets loopback"]
+async fn chrome_registry_rejects_unpainted_canvases_and_waits_for_content() {
+    let replay = |script: &str| registry_example::Replay {
+        path: "/docs/demo".into(),
+        html: format!(r#"<div class="preview"><h1>Demo</h1><canvas></canvas></div><script>{script}</script>"#),
+        assets: Default::default(),
+    };
+    assert!(replay("").render().await.is_err());
+    let script = r#"
+        if (document.cookie === "") setTimeout(() => {
+          const ctx = document.querySelector("canvas").getContext("2d");
+          ctx.fillRect(10,10,80,80);
+        }, 1450);
+    "#;
+    assert!(replay(script).render().await.is_ok());
 }

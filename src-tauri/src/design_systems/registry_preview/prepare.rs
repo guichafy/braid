@@ -172,7 +172,7 @@ fn key(c: &ScannedComponent) -> String {
     json!([c.file_path, c.name, c.export_type]).to_string()
 }
 
-fn groups(path: &str, content: &str, import: &str) -> AppResult<Vec<Group>> {
+fn groups(path: &str, content: &str, import: &str, snapshot: bool) -> AppResult<Vec<Group>> {
     static PARTS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
         let recipes: BTreeMap<String, String> =
             serde_json::from_str(include_str!("../../../../src/lib/componentParts.json")).unwrap();
@@ -203,6 +203,20 @@ fn groups(path: &str, content: &str, import: &str) -> AppResult<Vec<Group>> {
             parents.insert(c.id.clone(), id);
         }
     }
+    // A required option may refer to a local string union declared above the props.
+    // Only the capture uses its first literal, never evaluate a default expression.
+    static FIRST_OPTION: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?m)^\s*(?:export\s+)?type\s+(\w+)\s*=\s*\|?\s*["']([a-zA-Z0-9_-]{1,96})["']\s*\|"#,
+        )
+        .unwrap()
+    });
+    let mut options = BTreeMap::new();
+    if snapshot {
+        for found in FIRST_OPTION.captures_iter(content).take(128) {
+            options.insert(found[1].to_owned(), found[2].to_owned());
+        }
+    }
     let mut roots = vec![];
     let mut parts: BTreeMap<String, Vec<ScannedComponent>> = BTreeMap::new();
     for mut c in entries {
@@ -221,6 +235,11 @@ fn groups(path: &str, content: &str, import: &str) -> AppResult<Vec<Group>> {
                 return Err(incompatible());
             }
             spec.default_value = None;
+            if spec.required && spec.options.is_empty() {
+                if let Some(first) = options.get(&spec.prop_type) {
+                    spec.options.push(first.clone());
+                }
+            }
             spec.options.retain(|s| valid(s));
             let ty = spec
                 .prop_type
@@ -347,6 +366,14 @@ pub(super) async fn resolve(
 
 impl Plan {
     fn inspect(context: Context, graph: Vec<ItemDetail>) -> AppResult<Self> {
+        Self::inspect_modules(context, graph, false)
+    }
+
+    fn inspect_modules(
+        context: Context,
+        graph: Vec<ItemDetail>,
+        snapshot: bool,
+    ) -> AppResult<Self> {
         let mut files = BTreeMap::new();
         let mut choices = vec![];
         let runtime = context.runtime();
@@ -359,7 +386,7 @@ impl Plan {
             .collect();
         let mut requested = Vec::new();
         let config = &context.config;
-        let directories = crate::storybook::preview_directories(&context.repo);
+        let directories = (!snapshot).then(|| crate::storybook::preview_directories(&context.repo));
         for (i, detail) in graph.into_iter().enumerate() {
             if !detail.preview_supported
                 || !context.permits(&detail.id)
@@ -384,7 +411,7 @@ impl Plan {
             ));
             for file in detail.files {
                 if !safe_path(&file.path)
-                    || file.target.is_some()
+                    || (!snapshot && file.target.is_some())
                     || file.content.is_empty()
                     || file.content.len() > 512 * 1024
                     || files.len() >= 48
@@ -397,25 +424,27 @@ impl Plan {
                     "registry:component" => {
                         config.components_alias.as_deref().unwrap_or("@/components")
                     }
-                    "registry:hook" if i > 0 => "@/hooks",
-                    "registry:lib" if i > 0 => "@/lib",
+                    "registry:hook" if snapshot || i > 0 => "@/hooks",
+                    "registry:lib" if snapshot || i > 0 => "@/lib",
                     _ => return Err(incompatible()),
                 };
                 let filename = file.path.rsplit('/').next().unwrap();
                 let stem = filename.rsplit_once('.').unwrap().0;
                 let import = format!("{alias}/{stem}");
-                let folder = directories(alias)
+                let folder = directories
+                    .as_ref()
+                    .and_then(|dirs| dirs(alias))
                     .or_else(|| alias.strip_prefix("@/").map(|p| format!("src/{p}")))
                     .ok_or_else(incompatible)?;
                 let path = format!("{folder}/{filename}");
                 if !safe_path(&path)
-                    || scoped_entry(&context.repo, &path).is_err()
+                    || (!snapshot && scoped_entry(&context.repo, &path).is_err())
                     || files.contains_key(&path)
                 {
                     return Err(incompatible());
                 }
                 if i == 0 && filename.ends_with(".tsx") {
-                    choices.extend(groups(&path, &file.content, &import)?);
+                    choices.extend(groups(&path, &file.content, &import, snapshot)?);
                 }
                 files.insert(
                     path,
@@ -543,8 +572,115 @@ impl Plan {
             "files":self.files, "exports":exports, "revision":self.revision, "theme":self.context.theme,
             "tokens":SHADCN_SEMANTIC_DEFAULTS, "utils":self.context.config.utils_alias,
         }))?;
-        let runtime = self.context.runtime();
-        let repo = self.context.repo.clone();
+        let mut compiler =
+            Compiler::install(self.context.repo.clone(), self.context.runtime(), lookup).await?;
+        let html = compiler.bundle(data).await?;
+        Ok((
+            PreparedPage {
+                html,
+                revision: self.revision.clone(),
+            },
+            exports.into_keys().collect(),
+        ))
+    }
+}
+
+// A capture never reads the project's theme or modules. Even explicit targets in
+// registry JSON are ignored: the bundler only resolves validated virtual files.
+pub(in crate::design_systems) struct Snapshot {
+    data: Vec<u8>,
+    runtime: Runtime,
+}
+
+impl Snapshot {
+    pub(in crate::design_systems) fn prepare(
+        repo: PathBuf,
+        source: &str,
+        base: &str,
+        graph: Vec<ItemDetail>,
+    ) -> AppResult<Self> {
+        let context = Context {
+            repo,
+            config_revision: String::new(),
+            profile: String::new(),
+            theme: String::new(),
+            config: registry::project_config(
+                &json!({"base":base, "aliases":{"ui":"@/components/ui"}, "registries":{(source):"public"}}),
+            ),
+        };
+        let slug = graph
+            .first()
+            .and_then(|d| d.id.split_once('/'))
+            .ok_or_else(incompatible)?
+            .1
+            .replace(['-', '_'], "");
+        let plan = Plan::inspect_modules(context, graph, true)?;
+        let group = plan
+            .choices
+            .iter()
+            .find(|g| g.root.name.eq_ignore_ascii_case(&slug))
+            .or_else(|| (plan.choices.len() == 1).then(|| &plan.choices[0]))
+            .ok_or_else(incompatible)?;
+        let c = &group.root;
+        let mut props = serde_json::Map::new();
+        for prop in c.props.iter().filter(|prop| prop.required) {
+            let value = if let Some(option) = prop.options.first() {
+                json!(option)
+            } else {
+                match prop.prop_type.as_str() {
+                    "number" => json!(42),
+                    "boolean" => json!(true),
+                    "string" | "ReactNode" | "React.ReactNode" => json!(c.name),
+                    _ => continue,
+                }
+            };
+            props.insert(prop.name.clone(), value);
+        }
+        if c.name.ends_with("Button") || c.name.ends_with("Badge") {
+            props.insert("children".into(), json!("Continuar"));
+        }
+        let name = if c.export_type == "default" {
+            "default"
+        } else {
+            &c.name
+        };
+        let data = serde_json::to_vec(&json!({
+            "files":plan.files,"exports":{"root":[c.import_path,name]},"snapshot":props,
+            "theme":"","tokens":SHADCN_SEMANTIC_DEFAULTS,
+        }))?;
+        Ok(Self {
+            data,
+            runtime: plan.context.runtime(),
+        })
+    }
+
+    pub(in crate::design_systems) async fn render(
+        self,
+        repo: &Path,
+        compiler: &mut Option<Compiler>,
+    ) -> AppResult<String> {
+        if compiler.is_none() {
+            *compiler = Some(
+                Compiler::install(repo.into(), self.runtime, resolve_binary_outside_repo).await?,
+            );
+        }
+        let html = compiler.as_mut().unwrap().bundle(self.data).await?;
+        String::from_utf8(html).map_err(|_| unavailable())
+    }
+}
+
+// Install the pinned runtime once per authorized batch. Each compilation starts
+// a new process and has no access to previous item modules.
+pub(in crate::design_systems) struct Compiler {
+    temp: tempfile::TempDir,
+    node: (PathBuf, std::ffi::OsString),
+}
+impl Compiler {
+    async fn install(
+        repo: PathBuf,
+        runtime: Runtime,
+        lookup: impl Fn(&str, &Path) -> Result<(PathBuf, std::ffi::OsString), String> + Send + 'static,
+    ) -> AppResult<Self> {
         let (temp, npm, node) = tokio::task::spawn_blocking(move || {
             let temp = tempfile::tempdir().map_err(|_| unavailable())?;
             let root = temp.path().canonicalize().map_err(|_| unavailable())?;
@@ -559,7 +695,6 @@ impl Plan {
                     .map_err(|_| unavailable())?;
             }
             std::fs::write(root.join("tools/bundle.mjs"), BUNDLE).map_err(|_| unavailable())?;
-            std::fs::write(root.join("app/input.json"), data).map_err(|_| unavailable())?;
             Ok((
                 temp,
                 lookup("npm", &repo).map_err(|_| unavailable())?,
@@ -581,29 +716,29 @@ impl Plan {
             run(&npm, root, "tools", &install),
             run(&npm, root, "app", &install)
         )?;
+        Ok(Self { temp, node })
+    }
+
+    async fn bundle(&mut self, data: Vec<u8>) -> AppResult<Vec<u8>> {
+        let root = self.temp.path();
+        tokio::fs::write(root.join("app/input.json"), data)
+            .await
+            .map_err(|_| unavailable())?;
         run(
-            &node,
+            &self.node,
             root,
             "tools",
             &["--max-old-space-size=512", "bundle.mjs"],
         )
         .await?;
-        let html = tokio::task::spawn_blocking(move || {
-            let file = temp.path().join("page.html");
-            if !file.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
-                return Err(unavailable());
-            }
-            std::fs::read(file).map_err(|_| unavailable())
-        })
-        .await
-        .map_err(|_| unavailable())??;
-        Ok((
-            PreparedPage {
-                html,
-                revision: self.revision.clone(),
-            },
-            exports.into_keys().collect(),
-        ))
+        let file = root.join("page.html");
+        if !tokio::fs::metadata(&file)
+            .await
+            .is_ok_and(|m| m.len() <= 8 * 1024 * 1024)
+        {
+            return Err(unavailable());
+        }
+        tokio::fs::read(file).await.map_err(|_| unavailable())
     }
 }
 
@@ -660,6 +795,29 @@ mod tests {
         ]}]);
         shadcn_cli::item_detail("@team/card", &raw.to_string()).unwrap()
     }
+    #[test]
+    fn snapshot_uses_required_literal_options_and_never_uses_install_targets() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut item = detail(
+            r#"export type Tone = "calm" | "loud";
+            interface CardProps { tone: Tone; count: number; optional?: string }
+            export function Card({tone, count}: CardProps) { return <strong>{tone}{count}</strong> }"#,
+        );
+        item.files[0].target = Some("@ui/alternate.tsx".into());
+        let plan = Snapshot::prepare(repo.path().to_owned(), "@team", "radix", vec![item]).unwrap();
+        let data: Value = serde_json::from_slice(&plan.data).unwrap();
+        assert_eq!(data["snapshot"], json!({"tone":"calm","count":42}));
+        assert_eq!(data["exports"]["root"][0], "@/components/ui/card");
+        assert_eq!(std::fs::read_dir(repo.path()).unwrap().count(), 0);
+        let mut unsupported = detail("export function Card(){return <div/>}");
+        unsupported
+            .dependencies
+            .push("some-arbitrary-package".into());
+        assert!(
+            Snapshot::prepare(repo.path().into(), "@team", "radix", vec![unsupported]).is_err()
+        );
+    }
+
     #[test]
     fn registry_preview_validates_graph_and_sanitizes_metadata() {
         let repo = tempfile::tempdir().unwrap();
@@ -769,7 +927,9 @@ wait
         assert_eq!(paths.len(), 1);
         let saved_path = paths.pop_first().unwrap();
         assert!(saved_path.join("tools/bundle.mjs").exists());
-        assert!(saved_path.join("app/input.json").exists());
+        // Registry modules are written only after both pinned installs succeed.
+        assert!(saved_path.join("app/package-lock.json").exists());
+        assert!(!saved_path.join("app/input.json").exists());
         let count = || {
             pids.iter()
                 .filter(|pid| {

@@ -50,6 +50,10 @@ export function buildExample(group: LocalGroup, values: Record<string, string>):
   const content = text("children", "");
   function compose(attrs: RenderProps): ExampleNode {
     switch (exampleRecipe(group)) {
+      case "Accordion":
+        return node("", group.base === "radix" ? { type: "single", collapsible: true, ...attrs } : attrs, node("Item", { value: "first" },
+          node("Trigger", {}, text("title", "Informações gerais")),
+          node("Content", {}, text("description", content || "Detalhes do projeto."))));
       case "Avatar":
         return node("", attrs, node("Fallback", {}, text("fallback", content || "LM")));
       case "Alert":

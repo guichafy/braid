@@ -2051,6 +2051,7 @@ pub fn run() {
             Ok(())
         })
         .manage(managed)
+        .manage(design_systems::library_store::examples::CaptureJob::default())
         .manage(storybook::monitor::CatalogMonitor::default())
         .manage(code_connect::styles::StyleHistory::default())
         .manage(workspace::template_studio::Studio::default())
@@ -2091,6 +2092,10 @@ pub fn run() {
             design_systems::registry_preview::update_registry_preview,
             design_systems::registry_preview::stop_registry_preview,
             design_systems::library_store::library_state,
+            design_systems::library_store::examples::library_example,
+            design_systems::library_store::examples::capture_library_examples,
+            design_systems::library_store::examples::decide_library_examples,
+            design_systems::library_store::examples::stop_library_examples,
             design_systems::library_store::save_library_source,
             design_systems::library_store::set_library_choice,
             list_saved_shadcn_themes,

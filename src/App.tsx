@@ -1875,6 +1875,7 @@ export default function App() {
                 catalog={workspace.componentCatalog}
                 registries={activeDesignSystem?.spec === "shadcn-registry" && (
                   <ShadcnRegistries
+                    contextKey={`braid.previewContext.${catalogKey}`}
                     onInstalled={applyInstallation}
                     project={workspace.detectedShadcn}
                     hasRepo={!!workspace.targetRepoPath}

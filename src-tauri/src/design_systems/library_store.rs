@@ -1,4 +1,5 @@
 //! Local preferences belong to a canonical project and profile, never to a scanner generation.
+pub(crate) mod examples;
 use crate::error::{AppError, AppResult};
 use crate::storybook::Role;
 use crate::workspace::{web_app, WorkspaceState};
