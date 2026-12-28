@@ -1990,7 +1990,7 @@ export function installTauri() {
           (window.diagnosedProviders ??= []).push(provider);
           const needsApproval = !args.config.useMockAgent && !args.config.binary && workspace.detectedAgents.some((a) => a.provider === provider && a.usesNpxFallback && !a.npxTrusted);
           return { directories: ["/usr/local/bin"], executable: !needsApproval, needsApproval,
-            login: args.config.useMockAgent ? null : window.diagnosedLogin !== undefined ? window.diagnosedLogin : true, acp: !needsApproval, version: needsApproval ? null : "1.2.3", mcpTools: 15 };
+            login: args.config.useMockAgent ? null : window.diagnosedLogin !== undefined ? window.diagnosedLogin : true, acp: !needsApproval, version: needsApproval ? null : "1.2.3", mcpTools: 8 };
         }
         case "update_acp_config": {
           const incoming = args.config;
