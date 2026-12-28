@@ -2,6 +2,7 @@ import type {
   AcpSessionInfo,
   AgentSetup,
   Delivery,
+  DesignSystemProfile,
   MarketplaceItem,
   RepositoryItem,
   SeenItem,
@@ -21,6 +22,9 @@ export const itemName = ({ kind, name }: { kind: string; name: string }) => [kin
 
 /** Without its variable, an item is still on: it goes as soon as the person fills it in. */
 export const isOn = ({ state }: SetupItem) => state === "on" || state === "needsKey";
+
+/** The key of the default of a profile, as in `default_key` of the backend. */
+export const defaultKeyOf = ({ id, spec }: Pick<DesignSystemProfile, "id" | "spec">) => spec === "shadcn-registry" ? "shadcn" : id;
 
 export function setupStatus(setup: AgentSetup): string {
   if (!setup.connected) return "Ainda não conectado";
@@ -192,7 +196,7 @@ export function marketState(
   return known.source === item.source ? "installed" : "taken";
 }
 
-/** What **Voltar ao padrão** changes in a project, one by one. */
+/** What **Voltar ao padrão**, and **Atualizar** after a change of the default, do in a project, one by one. */
 export function returnChanges(project: AgentSetup, standard: AgentSetup): { id: string; name: string; change: string }[] {
   const find = ({ packages }: AgentSetup, key: string) => packages.find((pkg) => pkg.key === key);
   const gone = project.packages.filter((pkg) => !find(standard, pkg.key));
@@ -201,7 +205,7 @@ export function returnChanges(project: AgentSetup, standard: AgentSetup): { id: 
     ...standard.packages.flatMap((pkg) => {
       const own = find(project, pkg.key);
       const versions = own?.known && (own.version !== pkg.version || own.digest !== pkg.digest)
-        ? [{ id: pkg.key, name: itemName(pkg), change: own.version === pkg.version ? "volta ao conteúdo do padrão" : `volta à versão ${pkg.version}` }]
+        ? [{ id: pkg.key, name: itemName(pkg), change: own.version === pkg.version ? "passa a ter o conteúdo do padrão" : `passa para a versão ${pkg.version}` }]
         : [];
       const items = pkg.items.flatMap((item) => {
         const before = own?.items.find((it) => it.id === item.id);
@@ -209,7 +213,7 @@ export function returnChanges(project: AgentSetup, standard: AgentSetup): { id: 
         return [{
           id: pkg.kind === "plugin" ? `${pkg.key}/${item.id}` : pkg.key,
           name: itemName(item) + (pkg.kind === "plugin" ? `, do plugin ${pkg.name}` : ""),
-          change: `volta a ficar ${isOn(item) ? "ligado" : "desligado"}`,
+          change: `passa a ficar ${isOn(item) ? "ligado" : "desligado"}`,
         }];
       });
       return [...versions, ...items];

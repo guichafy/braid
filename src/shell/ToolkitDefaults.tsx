@@ -17,9 +17,11 @@ interface Props {
   busy: boolean;
   /** Another number after each change, also one that ends after this page was closed. */
   revision: number;
+  /** Another section is on the screen. */
+  covered: boolean;
   /** A default or a source changed. */
   onChanged: () => void;
-  /** A change was refused, and this page is not there to say it. */
+  /** A change was refused, and the person left without seeing it. */
   onLost: (message: string) => void;
 }
 
@@ -72,12 +74,12 @@ export function ToolkitDefaults({ first, ...props }: Props) {
 
 const pages = ["Instalados", "Explorar"] as const;
 
-function DefaultItems({ defaultKey, config, busy, revision, onChanged, onLost, onSaving }: Omit<Props, "first"> & {
+function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, onLost, onSaving }: Omit<Props, "first"> & {
   defaultKey: string;
   onSaving: (saving: boolean) => void;
 }) {
   const scope = useMemo<SetupScope>(() => ({ kind: "default", key: defaultKey }), [defaultKey]);
-  const reading = useAgentSetup({ scope, config, busy, revision, onSaved: onChanged, onLost });
+  const reading = useAgentSetup({ scope, config, busy, revision, covered, onSaved: onChanged, onLost });
   const { setup, reload, changes, clearFailure } = reading;
   const { root, ask, dialog } = useAsked(reading, busy);
   const [page, setPage] = useState<(typeof pages)[number]>("Instalados");

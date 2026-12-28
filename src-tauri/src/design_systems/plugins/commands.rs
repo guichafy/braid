@@ -11,7 +11,7 @@ use super::session::{missing, plan, Answered, Delivery};
 use super::store::{
     builtin_approvals, default_key, DefaultSet, PluginStore, ProjectState, Scope, SetupScope, SHADCN,
 };
-use super::{invalid, Content, Item, ItemKind, McpSpec, NamedServer, PackageKind};
+use super::{invalid, Content, Item, McpSpec, NamedServer, PackageKind};
 use crate::acp::isolation::MissingInput;
 use crate::acp::protocol::AcpHarnessConfig;
 use crate::acp::turn::Mode;
@@ -27,7 +27,7 @@ use tauri::State;
 const DAMAGED: &str = "O arquivo com as escolhas deste projeto está danificado, e nada aparece como aprovado. Ao mudar algo, o Braid guarda esse arquivo com outro nome e recomeça.";
 
 fn damaged_default(system: &str) -> String {
-    format!("O arquivo com o padrão do {system} está danificado, e nada aparece como aprovado. Ao conectar o projeto ou mudar algo, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.")
+    format!("O arquivo com o padrão do {system} está danificado, e nada aparece como aprovado. Ao mudar algo ou conectar um projeto, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.")
 }
 
 #[derive(Debug, Serialize)]
@@ -108,8 +108,6 @@ pub(crate) struct AgentSetup {
 struct DefaultUpdate {
     /// Of the default. The answer sends it back, so that it is about what the person saw.
     digest: String,
-    /// Names of the packages and items that change if the project follows the default again.
-    losing: Vec<String>,
 }
 
 /// A package that this version of the app brings in another version. Until the person accepts it, the default
@@ -236,7 +234,6 @@ impl Asked {
         let customized = customized.filter(|(_, state)| state.has_update(current, &default));
         let default_update = customized.map(|_| DefaultUpdate {
             digest: default.digest(),
-            losing: losing(&found, &read(store, true, None, &default.packages)),
         });
         // Without a project there is no place to accept it, except in the default itself.
         let builtin_update = match scope {
@@ -295,52 +292,6 @@ fn builtin_update(default_key: &str, default: &DefaultSet) -> AppResult<Option<B
         default.packages.get(key).is_none_or(|known| known.digest != new.digest)
     });
     Ok(new.next().map(|(key, new)| BuiltinUpdate { key, version: new.version }))
-}
-
-/// What is in another way in `next`, with the names that `itemName` and `returnChanges` of
-/// `src/lib/agentSetup.ts` give to it.
-fn losing(now: &[Found], next: &[Found]) -> Vec<String> {
-    let name = |it: &Found| {
-        let kind = match it.package.kind {
-            PackageKind::Plugin => "Plugin",
-            PackageKind::Skill => "Skill",
-            PackageKind::Mcp | PackageKind::Repository => "MCP",
-        };
-        format!("{kind} {}", it.package.name)
-    };
-    let gone = now.iter().filter(|it| !next.iter().any(|other| other.key == it.key));
-    let mut names: Vec<_> = gone.map(name).collect();
-    for it in next {
-        let own = now.iter().find(|own| own.key == it.key);
-        let content = |of: &Found| of.approval.as_ref().map(|it| (it.version.clone(), it.digest.clone()));
-        // Nobody approved here what has no files.
-        let is_other = own.is_some_and(|own| own.files.is_some() && content(own) != content(it));
-        if is_other {
-            names.push(name(it));
-        }
-        let is_plugin = it.package.kind == PackageKind::Plugin;
-        if is_other && !is_plugin {
-            continue;
-        }
-        let is_on = |of: &Found, item: &Item| of.state(&item.id) == ItemState::On;
-        let items = it.package.items.iter();
-        let items = items.filter(|item| is_on(it, item) != own.is_some_and(|own| is_on(own, item)));
-        names.extend(items.map(|item| match is_plugin {
-            true => format!("{} {}, do plugin {}", label(item.kind), item.name, it.package.name),
-            false => name(it),
-        }));
-    }
-    names
-}
-
-fn label(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::Skill => "Skill",
-        ItemKind::Mcp => "MCP",
-        ItemKind::Command => "Comando",
-        ItemKind::Agent => "Subagente",
-        ItemKind::Hook => "Hook",
-    }
 }
 
 fn connected((of, item): (&Found, &Item)) -> SetupConnected {
@@ -2124,10 +2075,9 @@ pub(in crate::design_systems) mod tests {
         json!(describe(&screen.state, default_scope()).await.unwrap())
     }
 
-    /// Empty when there is no update. What the screen lists before the person answers.
-    fn losing(setup: &Value) -> Vec<String> {
-        let list = setup["defaultUpdate"]["losing"].as_array().cloned().unwrap_or_default();
-        list.iter().map(text).collect()
+    /// The person has to answer about the default. What it changes is up to `returnChanges` of the interface.
+    fn is_asked(setup: &Value) -> bool {
+        setup["defaultUpdate"]["digest"].is_string()
     }
 
     async fn answer(screen: &Screen, seen: &Value, accept: bool) -> Result<Value, String> {
@@ -2194,7 +2144,7 @@ pub(in crate::design_systems) mod tests {
     }
 
     #[tokio::test]
-    async fn a_customized_project_is_told_what_it_would_lose() {
+    async fn a_customized_project_is_asked_before_it_takes_the_default() {
         let screen = Screen::new();
         let loose = |name: &str, text: &str| vec![file("SKILL.md", format!("---\nname: {name}\ndescription: x\n---\n{text}"))];
         screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
@@ -2215,22 +2165,7 @@ pub(in crate::design_systems) mod tests {
         screen.in_default(TEAM, &every_kind(), &all(&items(&every_kind())));
         screen.in_default("skill:shared", &loose("shared", "two"), &[]);
         let setup = screen.get().await;
-        assert_eq!(losing(&setup), [
-            // These two are only in the project.
-            "Plugin own",
-            "Skill loose",
-            // What the person turned off comes back.
-            "MCP shadcn, do plugin shadcn",
-            // Another version, with what it adds. `lint` stays on.
-            "Plugin team",
-            "Subagente critic, do plugin team",
-            "Comando ship, do plugin team",
-            "Hook Stop, do plugin team",
-            "MCP docs, do plugin team",
-            "MCP keyed, do plugin team",
-            // Another version and off, which is still one line.
-            "Skill shared",
-        ]);
+        assert!(is_asked(&setup));
         assert_eq!(state_of(&setup, "plugin:team/skill:lint"), "on");
         assert!(package(&setup, TEAM)["items"].as_array().unwrap().len() == 1, "nothing changes before the answer");
 
@@ -2249,7 +2184,7 @@ pub(in crate::design_systems) mod tests {
         screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
         screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
         let first = screen.get().await;
-        assert_eq!(losing(&first), ["MCP shadcn, do plugin shadcn", "Skill lint, do plugin team"]);
+        assert!(is_asked(&first));
         let (own, before) = (json!(screen.saved().packages), tree(&screen.repo));
         let setup = answer(&screen, &first, false).await.unwrap();
         assert_eq!((&setup["customized"], &setup["defaultUpdate"]), (&json!(true), &Value::Null));
@@ -2260,7 +2195,7 @@ pub(in crate::design_systems) mod tests {
         // The person answers about what they saw, and not about what came after it.
         screen.in_default(TEAM, &plugin("team", &["lint", "test"], json!({})), &["skill:lint", "skill:test"]);
         let second = screen.get().await;
-        assert_eq!(losing(&second), ["MCP shadcn, do plugin shadcn", "Skill lint, do plugin team", "Skill test, do plugin team"]);
+        assert!(is_asked(&second));
         let state = json!(screen.saved());
         for accept in [true, false] {
             let refused = answer(&screen, &first, accept).await.unwrap_err();
@@ -2274,7 +2209,7 @@ pub(in crate::design_systems) mod tests {
         assert!(answer(&screen, &second, false).await.unwrap()["defaultUpdate"].is_null());
         screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &[]);
         let theirs = json!(describe(&other, SetupScope::Project).await.unwrap());
-        assert_eq!(losing(&theirs), ["MCP shadcn, do plugin shadcn", "Skill shadcn, do plugin shadcn", "Plugin team", "Skill lint, do plugin team"]);
+        assert!(is_asked(&theirs));
     }
 
     #[tokio::test]
@@ -2376,7 +2311,6 @@ pub(in crate::design_systems) mod tests {
                 let enabled = turned_off;
                 change(&screen.state, default_scope(), move |place, scope| place.set_braid(scope, enabled)).await.unwrap();
                 let setup = screen.get().await;
-                assert!(!losing(&setup).iter().any(|name| name.contains("Braid") || name.contains("CLAUDE.md")), "{setup}");
                 let setup = match customized {
                     true => answer(&screen, &setup, true).await.unwrap(),
                     false => setup,
@@ -2402,9 +2336,9 @@ pub(in crate::design_systems) mod tests {
         // A new project starts with it.
         let other = screen.another("other");
         assert_eq!(connect_as_seen(&other).await.unwrap()["braid"], false);
-        // Together with a change of the packages, only that one is listed.
+        // A change of the packages is one.
         screen.set_default(PLUGIN, &["mcp:shadcn"]).await;
-        assert_eq!(losing(&screen.get().await), ["MCP shadcn, do plugin shadcn", "Skill shadcn, do plugin shadcn"]);
+        assert!(is_asked(&screen.get().await));
     }
 
     /// Two steps: the default takes the new version, and then the project decides about the default.
@@ -2418,7 +2352,7 @@ pub(in crate::design_systems) mod tests {
         let setup = accept_builtin(&screen.state, SetupScope::Project, PLUGIN).await.unwrap();
         // It is still the setup of the project.
         assert_eq!((&setup["customized"], &setup["builtinUpdate"]), (&json!(true), &Value::Null));
-        assert_eq!(losing(&setup), ["Plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+        assert!(is_asked(&setup));
         let kept = [vec![SENT_BRAID.to_owned()], of_plugin(&old, &["skill:shadcn"])].concat();
         assert_eq!(screen.sent().await, kept);
 
@@ -2427,6 +2361,27 @@ pub(in crate::design_systems) mod tests {
         let (session, _) = screen.start(Mode::Code).await;
         assert_eq!(session.sent, kept);
         screen.state.code.disconnect().await;
+    }
+
+    /// The notice about the new version uses `known` to say whether this project has to go back to the default for it.
+    #[tokio::test]
+    async fn a_choice_that_nobody_accepted_here_connects_with_the_builtin_of_the_default() {
+        for (connected, on) in [(false, &ON[..]), (true, &ON), (false, &[]), (true, &[])] {
+            let screen = Screen::new();
+            keep_older_builtin(&screen, on, |_| true);
+            if connected {
+                screen.connect().await;
+            }
+            edit(&screen, |choice| *choice = Some(Choice { packages: [(PLUGIN.to_owned(), vec!["mcp:shadcn".into()])].into() }));
+            let setup = screen.get().await;
+            assert_eq!((&setup["customized"], &setup["builtinUpdate"]["key"]), (&json!(true), &json!(PLUGIN)));
+            assert_eq!(package(&setup, PLUGIN)["known"], false, "{connected} {on:?}");
+            accept_builtin(&screen.state, SetupScope::Project, PLUGIN).await.unwrap();
+            let setup = screen.connect().await;
+            let own = package(&setup, PLUGIN);
+            assert_eq!((&setup["customized"], &own["known"]), (&json!(true), &json!(true)));
+            assert_eq!(own["version"], builtin("shadcn").unwrap().remove(0).0.version);
+        }
     }
 
     #[tokio::test]
@@ -2492,7 +2447,7 @@ pub(in crate::design_systems) mod tests {
         // It starts again with every item off, and that is a change.
         screen.set_default(PLUGIN, &["mcp:shadcn"]).await;
         let setup = screen.get().await;
-        assert_eq!(losing(&setup), ["Plugin shadcn", "MCP shadcn, do plugin shadcn", "Skill shadcn, do plugin shadcn"]);
+        assert!(is_asked(&setup));
     }
 
     /// The person can customize a choice that came with a pull without having accepted it.
@@ -2505,7 +2460,7 @@ pub(in crate::design_systems) mod tests {
         let setup = screen.change(|place, scope| place.approve(scope, "plugin:own", approval)).await.unwrap();
         assert_eq!((&setup["customized"], setup.get("defaultUpdate")), (&json!(true), Some(&Value::Null)));
         screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
-        assert!(losing(&screen.get().await).contains(&"Skill lint, do plugin team".into()));
+        assert!(is_asked(&screen.get().await));
 
         // The same profile with another default. Nobody changed the one that it is connected to now.
         screen.state.workspace.lock().design_systems.active_mut().spec = "local-custom".into();
@@ -2516,7 +2471,7 @@ pub(in crate::design_systems) mod tests {
             set.packages.insert(TEAM.into(), screen.approval(&plugin("team", &["lint"], json!({})), &["skill:lint"]));
             Ok(())
         }).unwrap();
-        assert!(losing(&screen.get().await).contains(&"Skill lint, do plugin team".into()));
+        assert!(is_asked(&screen.get().await));
     }
 
     /// The profile of the repository can go from one default to another and back. Each one has its own answer.
@@ -2540,7 +2495,7 @@ pub(in crate::design_systems) mod tests {
             assert_eq!((&setup["defaultKey"], &setup["defaultUpdate"]), (&json!(default), &Value::Null));
             brings(default, &["lint"]);
             let setup = screen.get().await;
-            assert!(!losing(&setup).is_empty(), "{default}");
+            assert!(is_asked(&setup), "{default}");
             assert!(answer(&screen, &setup, false).await.unwrap()["defaultUpdate"].is_null());
         }
         for (spec, default) in DEFAULTS.repeat(2) {
@@ -2554,7 +2509,7 @@ pub(in crate::design_systems) mod tests {
         for (spec, default) in DEFAULTS {
             brings(default, &["lint", "test"]);
             uses(spec);
-            assert!(losing(&screen.get().await).contains(&"Skill test, do plugin team".into()), "{default}");
+            assert!(is_asked(&screen.get().await), "{default}");
             assert!(!screen.connect().await["defaultUpdate"].is_null(), "only the person answers it");
         }
         // The customization is of the profile, and so nothing is left of it in any default.
@@ -2657,7 +2612,7 @@ pub(in crate::design_systems) mod tests {
             for (spec, default) in DEFAULTS {
                 uses(spec);
                 let setup = screen.get().await;
-                assert!(losing(&setup).contains(&"Skill lint, do plugin team".into()), "{default} {by_choice}");
+                assert!(is_asked(&setup), "{default} {by_choice}");
                 assert!(answer(&screen, &setup, false).await.unwrap()["defaultUpdate"].is_null());
             }
         }

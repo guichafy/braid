@@ -325,6 +325,8 @@ const actor = (page) => {
       call("answer_default_update", { shown: await shown(profile), digest: defaultUpdate.digest, accept }),
   };
 };
+/** The project waits for an answer about its default. */
+const asked = { defaultUpdate: { digest: expect.any(String) } };
 const states = (setup) => Object.fromEntries(setup.packages.flatMap((pkg) => pkg.items.map((item) => [item.id, item.state])));
 
 test("the commands of the setup follow the default, customize and connect like the app", async ({ page }) => {
@@ -555,7 +557,7 @@ test("a customized profile is asked about every default that it is connected to"
   await uses("local-custom");
   expect(await caller(page)("get_agent_setup", { scope })).toMatchObject({ customized: true, defaultUpdate: null });
   await addPlugin(page, {}, "minha-marca");
-  expect((await caller(page)("get_agent_setup", { scope })).defaultUpdate.losing).toContain("Skill deploy, do plugin team");
+  expect(await caller(page)("get_agent_setup", { scope })).toMatchObject(asked);
 });
 
 test("a change of the default reaches the projects that follow it, and asks the customized ones", async ({ page }) => {
@@ -572,15 +574,14 @@ test("a change of the default reaches the projects that follow it, and asks the 
   expect(await setup()).toMatchObject({ braid: true, defaultUpdate: null });
   await addPlugin(page);
   const first = await setup();
-  const losing = ["MCP shadcn, do plugin shadcn", "Skill deploy, do plugin team", "MCP docs, do plugin team"];
-  expect(first.defaultUpdate.losing).toEqual(losing);
+  expect(first).toMatchObject(asked);
   const refused = await act.answer(first, false);
   expect(refused).toMatchObject({ customized: true, defaultUpdate: null, packages: first.packages });
 
   // Only another change asks again, and an answer is only about what was seen.
   await addPlugin(page, { on: ["skill:deploy", "mcp:docs", "hook:Stop:1"] });
   const second = await setup();
-  expect(second.defaultUpdate.losing).toEqual([...losing, "Hook Stop, do plugin team"]);
+  expect(second).toMatchObject(asked);
   for (const accept of [true, false]) expect(await act.answer(first, accept)).toContain("O padrão mudou");
   expect(await setup()).toEqual(second);
   // What a damaged default lost is not a change.
@@ -611,7 +612,7 @@ test("a refused update does not come back with another default of the profile", 
     await uses(spec);
     expect(await act.connect()).toMatchObject({ defaultKey: key, defaultUpdate: null });
     await addPlugin(page, {}, key);
-    expect((await setup()).defaultUpdate.losing).toContain("MCP docs, do plugin team");
+    expect(await setup()).toMatchObject(asked);
     expect(await act.answer(await setup(), false)).toMatchObject({ defaultUpdate: null });
   }
   for (const [spec, key] of [...DEFAULTS, ...DEFAULTS]) {
@@ -622,7 +623,7 @@ test("a refused update does not come back with another default of the profile", 
   for (const [spec, key] of DEFAULTS) {
     await uses(spec);
     await addPlugin(page, { on: ["hook:Stop:1"] }, key);
-    expect((await act.connect()).defaultUpdate.losing).toContain("Hook Stop, do plugin team");
+    expect(await act.connect()).toMatchObject(asked);
   }
   await act.answer(await setup(), true);
   for (const [spec] of DEFAULTS) {
@@ -695,8 +696,7 @@ test("a new version of the plugin of the app waits until the person accepts it",
   expect(await call("accept_builtin_package", { scope, key: "plugin:other" })).toContain("não está mais na lista");
   // It answers about the project, which now has another default.
   const setup = await call("accept_builtin_package", { scope, key: SHADCN });
-  expect(setup).toMatchObject({ customized: true, builtinUpdate: null });
-  expect(setup.defaultUpdate.losing).toEqual(["Plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+  expect(setup).toMatchObject({ customized: true, builtinUpdate: null, ...asked });
   expect(await sent()).toEqual(before);
   const standard = await call("get_agent_setup", { scope: defaultScope });
   expect(states(standard)).toEqual({ [SKILL]: "on", [MCP]: "off", "skill:blocks": "off" });
@@ -956,7 +956,7 @@ test("going back to the default lists what is lost", async ({ page }) => {
   await button(catalog(page), "Voltar ao padrão").click();
   const dialog = dialogOf(page, "Voltar ao padrão do shadcn/ui?");
   await expect(dialog.getByRole("listitem")).toHaveText([
-    "Skill outra-skill: sai do projeto", "MCP shadcn, do plugin shadcn: volta a ficar ligado",
+    "Skill outra-skill: sai do projeto", "MCP shadcn, do plugin shadcn: passa a ficar ligado",
   ]);
   await review(page, "plugins-return");
   await page.keyboard.press("Escape");
@@ -1511,12 +1511,12 @@ test("following the default turns on only what the screen listed", async ({ page
   // Going back says what changes with what the default has now.
   await button(catalog(page), "Voltar ao padrão").click();
   const dialog = dialogOf(page, "Voltar ao padrão do shadcn/ui?");
-  await expect(dialog.getByRole("listitem")).toHaveText(["Skill delete, do plugin team: volta a ficar ligado"]);
+  await expect(dialog.getByRole("listitem")).toHaveText(["Skill delete, do plugin team: passa a ficar ligado"]);
   await changeTeam(page, "three", { on: ["skill:deploy", "skill:delete", "hook:Stop:three"] });
   await button(dialog, "Voltar ao padrão").click();
   await expect(dialog.getByRole("alert")).toHaveText("O padrão mudou. Confira os itens de novo.");
   await expect(dialog.getByRole("listitem")).toHaveText([
-    "Plugin team: volta ao conteúdo do padrão", "Hook Stop, do plugin team: volta a ficar ligado", "Skill delete, do plugin team: volta a ficar ligado",
+    "Plugin team: passa a ter o conteúdo do padrão", "Hook Stop, do plugin team: passa a ficar ligado", "Skill delete, do plugin team: passa a ficar ligado",
   ]);
   await button(dialog, "Voltar ao padrão").click();
   await expect(dialog).toHaveCount(0);
@@ -1530,7 +1530,7 @@ test("going back to the default does not reach a profile that the screen did not
   await openPlugins(page);
   await button(catalog(page), "Voltar ao padrão").click();
   const dialog = dialogOf(page, "Voltar ao padrão do shadcn/ui?");
-  await expect(dialog.getByRole("listitem")).toHaveText(["MCP shadcn, do plugin shadcn: volta a ficar ligado"]);
+  await expect(dialog.getByRole("listitem")).toHaveText(["MCP shadcn, do plugin shadcn: passa a ficar ligado"]);
   // Another profile with the same default and changes of its own, before the screen knows about it.
   await page.evaluate(() => {
     window.pullProfiles((ws) => {
@@ -1542,7 +1542,7 @@ test("going back to the default does not reach a profile that the screen did not
   const theirs = await act.turn([SKILL], false);
   await button(dialog, "Voltar ao padrão").click();
   await expect(dialog.getByRole("alert")).toHaveText("O projeto ou o Design System mudou. Confira os itens e tente novamente.");
-  await expect(dialog.getByRole("listitem")).toHaveText(["Skill shadcn, do plugin shadcn: volta a ficar ligado"]);
+  await expect(dialog.getByRole("listitem")).toHaveText(["Skill shadcn, do plugin shadcn: passa a ficar ligado"]);
   expect(await caller(page)("get_agent_setup", { scope })).toEqual(theirs);
 });
 
@@ -2455,6 +2455,7 @@ const inDefault = (page, name) => settings(page).getByRole("article", { name, ex
 const closeSettings = (page) => button(settings(page), "Fechar configurações").click();
 const saveSettings = (page) => button(settings(page), "Salvar configuração");
 const defaultView = (page, name) => button(settings(page).getByRole("group", { name: "Visões do padrão" }), name);
+const reach = "Isso vale para todos os projetos deste computador que seguem o padrão.";
 const waitsForAgent = "Aguarde o agente terminar para mudar os itens.";
 
 async function openDefaults(page, opener = settingsButton(page)) {
@@ -2491,11 +2492,13 @@ test("the default is edited in Settings without a project", async ({ page }) => 
   await button(inDefault(page, "team"), "Itens de team").click();
   await toggle(inDefault(page, "team"), "Hook Stop").click();
   await expect(dialogOf(page, "Revisar Hook Stop")).toContainText("./check.sh --all");
+  await expect(dialogOf(page, "Revisar Hook Stop")).toContainText(reach);
   await button(dialogOf(page, "Revisar Hook Stop"), "Aprovar e ligar").click();
   await expect(toggle(inDefault(page, "team"), "Hook Stop")).toBeChecked();
 
   await defaultView(page, "Explorar").click();
   await button(dialog, "Instalar Skill outra-skill").click();
+  await expect(dialogOf(page, "Instalar Skill outra-skill")).toContainText(reach);
   await button(dialogOf(page, "Instalar Skill outra-skill"), "Instalar").click();
   await expect(inDefault(page, "Skill outra-skill")).toContainText("No padrão");
   await expect(dialog).not.toContainText("No projeto");
@@ -2557,7 +2560,9 @@ test("a customized project can keep its changes and is asked again later", async
   await turnInDefault(page, "Skill shadcn", false);
   await closeSettings(page);
   const update = group(page, "O padrão do shadcn/ui mudou");
-  await expect(update.getByRole("listitem")).toHaveText(["Skill shadcn, do plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+  await expect(update.getByRole("listitem")).toHaveText([
+    "Skill shadcn, do plugin shadcn: passa a ficar desligado", "MCP shadcn, do plugin shadcn: passa a ficar ligado",
+  ]);
   await expect(update).toContainText(".braid/design-systems.json");
   await review(page, "plugins-default-update");
   await button(update, "Manter as minhas mudanças").focus();
@@ -2581,7 +2586,7 @@ test("a customized project can keep its changes and is asked again later", async
   await addPlugin(page, { items: [hook("hook:Stop:1", "Comando: ./a.sh"), hook("hook:Stop:2", "Comando: ./b.sh")], on: ["hook:Stop:1", "hook:Stop:2"] });
   await button(update, "Atualizar").click();
   await expect(update.getByRole("alert")).toHaveText("O padrão mudou. Confira os itens de novo.");
-  await expect(update.getByRole("listitem")).toHaveText(["Hook Stop, do plugin team", "Hook Stop, do plugin team"]);
+  await expect(update.getByRole("listitem")).toHaveText(Array(2).fill("Hook Stop, do plugin team: passa a ficar ligado"));
   await button(update, "Atualizar").click();
   await expect(update).toHaveCount(0);
   await expect(catalog(page)).toContainText("Segue o padrão do shadcn/ui");
@@ -2716,7 +2721,9 @@ test("the plugin of a new version of the app reaches a customized project only b
   await button(update, "Atualizar o padrão").click();
   await expect(update).toHaveCount(0);
   await expect(toggle(pack(page, "shadcn"), "Skill blocks")).toHaveCount(0);
-  await expect(changed.getByRole("listitem")).toHaveText(["Plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+  await expect(changed.getByRole("listitem")).toHaveText([
+    "Plugin shadcn: passa a ter o conteúdo do padrão", "MCP shadcn, do plugin shadcn: passa a ficar ligado",
+  ]);
   await button(changed, "Atualizar").click();
   await expect(toggle(pack(page, "shadcn"), "Skill blocks")).not.toBeChecked();
   await expect(toggle(pack(page, "shadcn"), "MCP shadcn")).toBeChecked();
@@ -2755,9 +2762,13 @@ test("the default of the active Design System opens from Plugins", async ({ page
   await button(catalog(page), "Ver padrão").click();
   await expect(defaultSelect(page).locator("option:checked")).toHaveText("Marca");
   await closeSettings(page);
-  // Another way in has nothing to do with that visit.
+  // The other ways in start at the one of the project too, whatever was open in the last visit.
   await openDefaults(page);
-  await expect(defaultSelect(page).locator("option:checked")).toHaveText("shadcn/ui");
+  await expect(defaultSelect(page).locator("option:checked")).toHaveText("Marca");
+  await defaultSelect(page).selectOption("shadcn/ui");
+  await closeSettings(page);
+  await openDefaults(page);
+  await expect(defaultSelect(page).locator("option:checked")).toHaveText("Marca");
 });
 
 test("a default waits for the agent, and a refusal is said beside the item", async ({ page }) => {
@@ -2835,7 +2846,8 @@ test("a change of a default that ends later is seen wherever the person went", a
 test("a damaged default is said in Settings and starts again with a change", async ({ page }) => {
   await page.evaluate(() => { window.toolkitDefaults.shadcn.damaged = true; });
   await openDefaults(page);
-  await expect(settings(page).getByRole("note")).toContainText("O arquivo com o padrão do shadcn/ui está danificado");
+  await expect(settings(page).getByRole("note")).toHaveText("O arquivo com o padrão do shadcn/ui está danificado, e nada aparece como aprovado. "
+    + "Ao mudar algo ou conectar um projeto, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.");
   const item = toggle(inDefault(page, "shadcn"), "shadcn");
   await expect(item).not.toBeChecked();
   await item.click();
@@ -2921,3 +2933,114 @@ for (const [name, act] of [
     await expect(group(page, "O padrão do shadcn/ui mudou")).toHaveCount(0);
   });
 }
+
+test("the notice of a changed default says what happens to each item before the answer", async ({ page }) => {
+  const act = actor(page);
+  await act.connect();
+  await act.turn([MCP], false);
+  const { market } = await caller(page)("get_agent_setup", { scope });
+  await act.install(market.items.find((item) => item.id === "outra-skill"));
+  await addPlugin(page, { on: ["hook:Stop:1"] });
+  // The default cannot be read at first.
+  await page.evaluate(() => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    window.readFailure = "Falha simulada.";
+    tauri.invoke = async (name, args) => {
+      if (name === "get_agent_setup" && args.scope.kind === "default" && window.readFailure) throw window.readFailure;
+      return invoke(name, args);
+    };
+  });
+  await openPlugins(page);
+  const update = group(page, "O padrão do shadcn/ui mudou");
+  await expect(update.getByRole("alert")).toContainText("Falha simulada.");
+  await expect(button(update, "Atualizar")).toHaveAttribute("aria-disabled", "true");
+  await expect(button(update, "Manter as minhas mudanças")).not.toHaveAttribute("aria-disabled", "true");
+  await page.evaluate(() => { window.readFailure = null; });
+  await button(update, "Tentar novamente").click();
+  await expect(update.getByRole("listitem")).toHaveText([
+    "Skill outra-skill: sai do projeto",
+    "MCP shadcn, do plugin shadcn: passa a ficar ligado",
+    "Hook Stop, do plugin team: passa a ficar ligado",
+  ]);
+  await expect(update).not.toContainText("você perde");
+  await button(update, "Atualizar").click();
+  await expect(update).toHaveCount(0);
+  await expect(pack(page, "Skill outra-skill")).toHaveCount(0);
+  await button(pack(page, "team"), "Itens de team").click();
+  await expect(toggle(pack(page, "team"), "Hook Stop")).toBeChecked();
+});
+
+for (const connected of [false, true]) {
+  test(`a choice of the team that nobody accepted here still gets the new plugin, ${connected ? "after a pull" : "in a clone"}`, async ({ page }) => {
+    if (connected) await follow(page);
+    await page.evaluate(() => { window.projectToolkit.choices = { shadcn: { "plugin:shadcn": ["mcp:shadcn"] } }; });
+    await bringBuiltin(page);
+    await openPlugins(page);
+    const update = group(page, builtinNotice);
+    await expect(update).toContainText("seguem o padrão do shadcn/ui");
+    await expect(update).not.toContainText("voltar ao padrão");
+    await button(update, "Atualizar o padrão").click();
+    await expect(update).toHaveCount(0);
+    // Connecting approves what the default has now, without going back to it.
+    expect(await actor(page).connect()).toMatchObject({ customized: true, packages: [{ key: SHADCN, digest: "ba9876543210", known: true }] });
+  });
+}
+
+test("the sections of Settings wait while the agent settings are saved", async ({ page }) => {
+  await settingsButton(page).click();
+  const saving = await holdAnswer(page, "update_acp_config");
+  await saveSettings(page).click();
+  await saving.held();
+  await expect(settingsSection(page, "Design Systems")).toBeDisabled();
+  await saving.release();
+  await expect(settings(page)).toBeHidden();
+  await settingsButton(page).click();
+  await expect(settingsSection(page, "Design Systems")).toBeEnabled();
+});
+
+test("a draft of the agent settings survives a workspace that brings the same settings", async ({ page }) => {
+  const update = (env, more = {}) => page.evaluate(([env, more]) => {
+    const { acpConfig } = window.openedWorkspace();
+    window.emitWorkspaceUpdate({ acpConfig: { ...acpConfig, env, ...more } });
+  }, [env, more]);
+  await update({ ONE: "1", TWO: "2" });
+  await settingsButton(page).click();
+  const args = settings(page).getByLabel("Argumentos", { exact: true });
+  await args.fill("acp --sandbox");
+  // The backend does not keep the order of the variables.
+  await update({ TWO: "2", ONE: "1" });
+  await twoFrames(page);
+  await expect(args).toHaveValue("acp --sandbox");
+  await update({ TWO: "2", ONE: "1" }, { args: ["acp", "--cloud"] });
+  await expect(args).toHaveValue("acp --cloud");
+});
+
+test("the end of Plugins says that the project is not connected yet", async ({ page }) => {
+  await openPlugins(page);
+  const footer = catalog(page).locator("footer");
+  await expect(footer).toContainText("Ainda não conectado");
+  await expect(footer).not.toContainText("Os plugins vêm");
+});
+
+test("a refusal that arrives in Agente is said when Settings closes, unless the person saw it", async ({ page }) => {
+  await follow(page);
+  const told = page.getByText("O padrão do Design System não mudou. Aguarde a execução atual.", { exact: true });
+  for (const goesBack of [true, false]) {
+    await openDefaults(page);
+    await page.evaluate(() => { window.toolkitFailure = "Invalid input: Aguarde a execução atual."; });
+    const answer = await holdAnswer(page, "set_package_items");
+    await toggle(inDefault(page, "shadcn"), "shadcn").click();
+    await answer.held();
+    await settingsSection(page, "Agente").click();
+    await answer.release();
+    if (goesBack) {
+      await settingsSection(page, "Design Systems").click();
+      await expect(inDefault(page, "shadcn").getByRole("alert")).toHaveText("Aguarde a execução atual.");
+    }
+    await closeSettings(page);
+    await expect(page.locator("[aria-label='Visões do padrão']")).toHaveCount(0);
+    await twoFrames(page);
+    await expect(told).toHaveCount(goesBack ? 0 : 1);
+  }
+});

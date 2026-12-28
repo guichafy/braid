@@ -1,4 +1,5 @@
 import { CommandPalette } from "./shell/CommandPalette";
+import { defaultKeyOf } from "./lib/agentSetup";
 import type { CommandHandlers } from "./lib/commands";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgentPanel, type AgentPrefillOptions } from "./agent/AgentPanel";
@@ -178,9 +179,12 @@ export default function App() {
   const [designSystemsOpen, setDesignSystemsOpen] = useState(false);
   const [themeScope, setThemeScope] = useState<string>();
   const themeCloseState = useRef<"editing" | "applying" | null>(null);
-  /** Closed without it. `defaultKey` is the default that the person asked to see. */
+  /** Closed without it. `defaultKey` is the default to start with. */
   const [settings, setSettings] = useState<{ section: SettingsSection; defaultKey?: string } | null>(null);
-  const openSettings = () => setSettings({ section: "Agente" });
+  const openSettings = () => setSettings({
+    section: "Agente",
+    defaultKey: workspace?.targetRepoPath && activeDesignSystem ? defaultKeyOf(activeDesignSystem) : undefined,
+  });
   // No event tells that a default changed. Only the interface changes it, and who shows it reads it again.
   const [defaultsRevision, setDefaultsRevision] = useState(0);
   const defaultsChanged = useCallback(() => setDefaultsRevision((revision) => revision + 1), []);
@@ -2081,7 +2085,7 @@ export default function App() {
           onSection={(section) => setSettings((current) => current && { ...current, section })}
           defaults={
             <ToolkitDefaults first={settings?.defaultKey} config={workspace.acpConfig} busy={agentBusy}
-              revision={defaultsRevision} onChanged={defaultsChanged}
+              revision={defaultsRevision} covered={settings?.section !== "Design Systems"} onChanged={defaultsChanged}
               onLost={(message) => notify(`O padrão do Design System não mudou. ${message}`)} />
           }
           config={workspace.acpConfig}

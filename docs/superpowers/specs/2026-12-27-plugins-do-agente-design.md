@@ -1,7 +1,7 @@
 # Plugins e MCP do agente
 
 - **Data:** 27/12/2026
-- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. Os PRs 1 e 2 estão na `main`, e o PR 3 é o que traz esta atualização. Os outros três estão pendentes.
+- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. Os PRs 1 a 3 estão na `main`, e o PR 4 é o que traz esta atualização. Os outros dois estão pendentes.
 - **Plano:** [seis PRs](../plans/2026-12-27-plugins-do-agente.md).
 - **Reúne:** o desenho da aba **Plugins** e o do MCP do Braid enxuto, escrito em outra conversa. Este documento vale no lugar dos dois.
 - **Substitui:** a sub-aba **Skills e MCPs** e a decisão 3 (skills e MCPs por Design System) de [CLI, skills e MCPs do shadcn](2026-12-25-shadcn-cli-skills-mcp-design.md).

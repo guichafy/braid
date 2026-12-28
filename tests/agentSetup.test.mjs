@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   deliveryNames,
   activeLabel,
+  defaultKeyOf,
   defaultNames,
   distinctNames,
   isOn,
@@ -165,15 +166,24 @@ test("going back to the default lists each thing that changes", () => {
   });
   assert.deepEqual(returnChanges(own, standard), [
     { id: "skill:lint", name: "Skill lint", change: "sai do projeto" },
-    { id: "plugin:shadcn/skill:shadcn", name: "Skill shadcn, do plugin shadcn", change: "volta a ficar desligado" },
-    { id: "plugin:shadcn/mcp:shadcn", name: "MCP shadcn, do plugin shadcn", change: "volta a ficar ligado" },
-    { id: "mcp:docs", name: "MCP docs", change: "volta à versão 1.0.0" },
-    { id: "plugin:team/skill:test", name: "Skill test, do plugin team", change: "volta a ficar ligado" },
+    { id: "plugin:shadcn/skill:shadcn", name: "Skill shadcn, do plugin shadcn", change: "passa a ficar desligado" },
+    { id: "plugin:shadcn/mcp:shadcn", name: "MCP shadcn, do plugin shadcn", change: "passa a ficar ligado" },
+    { id: "mcp:docs", name: "MCP docs", change: "passa para a versão 1.0.0" },
+    { id: "plugin:team/skill:test", name: "Skill test, do plugin team", change: "passa a ficar ligado" },
   ]);
   assert.deepEqual(returnChanges(standard, standard), []);
   // Other files with the same version are not the same content.
   const other = setup({ packages: standard.packages.map((it) => it.key === "mcp:docs" ? { ...it, digest: "def" } : it) });
-  assert.deepEqual(returnChanges(other, standard), [{ id: "mcp:docs", name: "MCP docs", change: "volta ao conteúdo do padrão" }]);
+  assert.deepEqual(returnChanges(other, standard), [{ id: "mcp:docs", name: "MCP docs", change: "passa a ter o conteúdo do padrão" }]);
+  // And they can be off there, which is another thing that changes.
+  const off = setup({ packages: [pkg("skill:shared", [item("skill:shared", "off")])] });
+  const on = setup({ packages: [pkg("skill:shared", [item("skill:shared")], { digest: "def" })] });
+  assert.deepEqual(returnChanges(on, off).map(({ change }) => change), ["passa a ter o conteúdo do padrão", "passa a ficar desligado"]);
+});
+
+test("the default of a profile is the one of shadcn/ui, or its own", () => {
+  assert.equal(defaultKeyOf({ id: "shadcn-ui", spec: "shadcn-registry" }), "shadcn");
+  assert.equal(defaultKeyOf({ id: "marca", spec: "local-custom" }), "marca");
 });
 
 test("the origin of a package is honest about what is not known or cannot be shown", () => {

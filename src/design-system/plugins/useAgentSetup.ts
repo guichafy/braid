@@ -27,12 +27,14 @@ interface SetupOptions {
   revision: number;
   /** A change was saved, even if nobody is looking anymore. */
   onSaved?: () => void;
-  /** A change was refused when nobody was looking anymore. */
+  /** The page is behind another one, where what is said beside an item is not seen. */
+  covered?: boolean;
+  /** A change was refused, and the person left without seeing it. */
   onLost?: (message: string) => void;
 }
 
 /** The setup of the open project, or of a default. The parent mounts it again for another project, profile or default. */
-export function useAgentSetup({ scope = projectScope, config, busy, visible = true, revision, onSaved, onLost }: SetupOptions) {
+export function useAgentSetup({ scope = projectScope, config, busy, visible = true, revision, covered = false, onSaved, onLost }: SetupOptions) {
   const [setup, setSetup] = useState<AgentSetup>();
   const [loadError, setLoadError] = useState("");
   const [pending, setPending] = useState("");
@@ -48,6 +50,12 @@ export function useAgentSetup({ scope = projectScope, config, busy, visible = tr
   const told = useRef({ onSaved, onLost });
   told.current = { onSaved, onLost };
   const left = useRef(false);
+  const isCovered = useRef(covered);
+  const unseen = useRef("");
+  useLayoutEffect(() => {
+    isCovered.current = covered;
+    if (!covered) unseen.current = "";
+  }, [covered]);
   const show = useCallback((next: AgentSetup) => {
     if (!shown.current) return;
     latest.current = next;
@@ -84,8 +92,10 @@ export function useAgentSetup({ scope = projectScope, config, busy, visible = tr
       show(next);
       done = true;
     } catch (error) {
-      if (left.current) told.current.onLost?.(plainError(error));
-      else if (shown.current) setFailure({ at, message: plainError(error) });
+      const message = plainError(error);
+      if (left.current) told.current.onLost?.(message);
+      else if (shown.current) setFailure({ at, message });
+      if (isCovered.current) unseen.current = message;
       // What the person saw may be why it was refused.
       readAgain.current = true;
     }
@@ -119,6 +129,7 @@ export function useAgentSetup({ scope = projectScope, config, busy, visible = tr
     return () => {
       left.current = true;
       reading.current++;
+      if (unseen.current) told.current.onLost?.(unseen.current);
     };
   }, []);
 

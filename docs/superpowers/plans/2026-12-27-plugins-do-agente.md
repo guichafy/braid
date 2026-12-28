@@ -730,7 +730,7 @@ Branch `feat/design-system-defaults`. Skills: `tauri-ipc-command` e `studio-e2e-
 **Produz:**
 
 ```ts
-interface AgentSetup { /* … */ profile: string; defaultUpdate: { digest: string; losing: string[] } | null; builtinUpdate: { key: string; version: string } | null }
+interface AgentSetup { /* … */ profile: string; defaultUpdate: { digest: string } | null; builtinUpdate: { key: string; version: string } | null }
 listToolkitDefaults(): { key: string; name: string }[]     // list_toolkit_defaults
 answerDefaultUpdate(shown: { project: string; profile: string }, digest: string, accept: boolean): AgentSetup   // answer_default_update
 acceptBuiltin(scope: SetupScope, key: string): AgentSetup          // accept_builtin_package
@@ -741,7 +741,7 @@ acceptBuiltin(scope: SetupScope, key: string): AgentSetup          // accept_bui
 - `seen_defaults` tem um digest por perfil e padrão, como `connected`: o perfil pode trocar de padrão e voltar, e a recusa de um não pode valer para o outro. O nome é novo porque arquivos com `seenDefault`, de texto, seriam lidos como danificados. O campo antigo é ignorado.
 - `answerDefaultUpdate` e `followDefault` levam o projeto e o perfil que a tela mostrou (`shown`), e outros são recusados: dois podem usar o mesmo padrão, com o mesmo digest, e cada um tem a sua personalização. O projeto entrou na tarefa 17, para uma resposta não chegar ao projeto que está abrindo.
 - Ao personalizar ou conectar, `seen_defaults` recebe o digest de todo padrão a que o perfil está conectado e que ainda não tem um, também na tarefa 17. Um padrão danificado não recebe, e não impede a mudança.
-- `losing` lista, com os nomes da tela, os pacotes e itens que mudariam. Pode vir vazio ou com nomes repetidos.
+- O que mudaria em cada item não vem do backend: a tela lê o padrão e usa `returnChanges`, como em **Voltar ao padrão**.
 - `builtinUpdate` aparece quando o app traz um digest diferente do aprovado. Até aceitar, vale a versão aprovada, que continua em `files/`. `acceptBuiltin` muda sempre o padrão, o do `scope` ou o do projeto aberto, e responde com o conjunto do `scope`. Só o que estava ligado continua ligado: o que a versão nova acrescenta entra desligado, porque ninguém o revisou.
 - `listToolkitDefaults` traz `shadcn/ui` e os perfis do projeto aberto que não usam shadcn.
 
@@ -749,7 +749,7 @@ acceptBuiltin(scope: SetupScope, key: string): AgentSetup          // accept_bui
 
 ```rust
 #[test] fn a_project_that_follows_the_default_gets_the_change()
-#[test] fn a_customized_project_is_told_what_it_would_lose()
+#[test] fn a_customized_project_is_asked_before_it_takes_the_default()
 #[test] fn a_refused_update_only_returns_with_another_change()
 #[test] fn a_new_builtin_package_waits_for_one_approval()
 #[test] fn defaults_can_be_edited_without_a_project()
@@ -764,14 +764,14 @@ acceptBuiltin(scope: SetupScope, key: string): AgentSetup          // accept_bui
 
 ### Tarefa 17: a tela e os avisos
 
-**Arquivos:** criar `src/shell/ToolkitDefaults.tsx`, `plugins/SetupParts.tsx` (o que as duas telas dividem) e `plugins/UpdateNotices.tsx`. Modificar `SettingsDialog.tsx`, `PluginsView.tsx`, `App.tsx`, o mock e, no Rust, `plugins/commands.rs` e `plugins/project.rs`.
+**Arquivos:** criar `src/shell/ToolkitDefaults.tsx`, `plugins/SetupParts.tsx` (o que as duas telas dividem), `plugins/ReturnChanges.tsx` e `plugins/UpdateNotices.tsx`. Modificar `SettingsDialog.tsx`, `PluginsView.tsx`, `App.tsx`, o mock e, no Rust, `plugins/commands.rs` e `plugins/project.rs`.
 
 - O diálogo passa a se chamar `Configurações`.
 - **Configurações** ganha um grupo `Seções de Configurações` com `Agente` e `Design Systems`. A segunda reutiliza `PackageList`, **Explorar** e `ReviewDialog` com `scope: { kind: "default", key }`, grava na hora e esconde o rodapé **Salvar configuração**.
 - Trocar de seção mantém o que foi digitado em **Agente**.
 - Texto: `Vale para os projetos deste computador que seguem o padrão.`
-- Em **Plugins**, **Ver padrão** abre essa seção no Design System ativo. O aviso de atualização traz `Atualizar` e `Manter as minhas mudanças`, com a lista do que se perde.
-- `builtinUpdate` tem aviso em **Configurações** e em **Plugins**, com `Atualizar o padrão`. Ele não promete um número de versão, e diz que os itens novos entram desligados.
+- Em **Plugins**, **Ver padrão** abre essa seção no Design System ativo. O aviso de atualização traz `Atualizar` e `Manter as minhas mudanças`, com o que acontece com cada item. O botão de **Configurações** também começa no Design System do projeto aberto.
+- `builtinUpdate` tem aviso em **Configurações** e em **Plugins**, com `Atualizar o padrão`. Ele não promete um número de versão, e diz que os itens novos entram desligados. Só diz que o projeto precisa voltar ao padrão quando ele tem a própria aprovação do pacote (`known`): uma escolha da equipe ainda não aceita recebe o que o padrão tem ao conectar.
 - Padrões com o mesmo nome levam o identificador do perfil.
 - Depois de uma mudança, `App.tsx` aumenta uma revisão, e **Plugins** e o chat leem de novo.
 

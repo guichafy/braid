@@ -3,6 +3,7 @@ import { api } from "../../lib/tauri";
 import type { AgentSetup } from "../../types";
 import { button, primary } from "../registryUi";
 import { ActionButton, Foreign, Refusal } from "./controls";
+import { ReturnChanges, useStandard } from "./ReturnChanges";
 import type { SetupChanges } from "./useAgentSetup";
 
 interface Props {
@@ -28,7 +29,8 @@ export function BuiltinNotice({ setup, locked, changes }: Props) {
   if (!update) return null;
   const at = "builtin";
   const inProject = changes.scope.kind === "project";
-  const name = setup.packages.find((pkg) => pkg.key === update.key)?.name ?? update.key.replace(/^[^:]*:/, "");
+  const pkg = setup.packages.find(({ key }) => key === update.key);
+  const name = pkg?.name ?? update.key.replace(/^[^:]*:/, "");
   return (
     <Notice title={<>O plugin <Foreign>{name}</Foreign> mudou neste Braid</>}>
       <p>
@@ -38,7 +40,8 @@ export function BuiltinNotice({ setup, locked, changes }: Props) {
       {inProject && (
         <p>
           A mudança vale para todos os projetos deste computador que seguem o padrão do <Foreign>{designSystem}</Foreign>.
-          {setup.customized && " Este projeto tem escolhas próprias e só recebe o plugin novo se voltar ao padrão."}
+          {/* A choice of the team that nobody accepted here approves nothing yet, and connecting takes the new one. */}
+          {setup.customized && pkg?.known && " Este projeto tem escolhas próprias e só recebe o plugin novo se voltar ao padrão."}
         </p>
       )}
       <Refusal at={at} failure={changes.failure} />
@@ -50,32 +53,25 @@ export function BuiltinNotice({ setup, locked, changes }: Props) {
   );
 }
 
-/** The default changed after the person customized the project, which has its folder in `project`. */
-export function DefaultNotice({ setup, project, locked, changes }: Props & { project: string }) {
-  const { defaultUpdate: update, designSystem, profile } = setup;
-  if (!update) return null;
+/** The default changed after the person customized the project, which has its folder in `project`. `digest` is the one
+ *  of `defaultUpdate`. */
+export function DefaultNotice({ setup, digest, project, locked, changes }: Props & { digest: string; project: string }) {
+  const { designSystem, defaultKey, profile } = setup;
+  const reading = useStandard(defaultKey, digest);
   const at = "update";
   const answer = (accept: boolean) => void changes.change(at, () =>
-    api.answerDefaultUpdate({ project, profile }, update.digest, accept));
+    api.answerDefaultUpdate({ project, profile }, digest, accept));
   return (
     <Notice title={<>O padrão do <Foreign>{designSystem}</Foreign> mudou</>}>
       <p>
         Este projeto tem escolhas próprias e continua como está. Atualizar desfaz essas escolhas, também em{" "}
         <code className="whitespace-nowrap">.braid/design-systems.json</code>, que a equipe recebe pelo repositório.
       </p>
-      {update.losing.length ? (
-        <>
-          <p>Ao atualizar, você perde o que escolheu para estes itens, e eles ficam como no padrão:</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-ink">
-            {/* Two hooks can have the same name. */}
-            {update.losing.map((name, index) => <li key={index}><Foreign>{name}</Foreign></li>)}
-          </ul>
-        </>
-      ) : <p>Nenhum item muda agora. Ao atualizar, o projeto passa a acompanhar as mudanças do padrão.</p>}
+      <ReturnChanges {...reading} setup={setup} lead="Ao atualizar, isto muda no projeto:" />
       <p className="text-muted">Se você mantiver, o Braid só pergunta de novo quando o padrão mudar outra vez.</p>
       <Refusal at={at} failure={changes.failure} />
       <div className="flex flex-wrap gap-2">
-        <ActionButton className={primary} locked={locked} onClick={() => answer(true)}>
+        <ActionButton className={primary} locked={locked || !reading.standard} onClick={() => answer(true)}>
           {changes.pending === at ? "Aguarde…" : "Atualizar"}
         </ActionButton>
         <ActionButton className={button} locked={locked} onClick={() => answer(false)}>Manter as minhas mudanças</ActionButton>

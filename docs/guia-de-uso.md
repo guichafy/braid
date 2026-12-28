@@ -320,14 +320,14 @@ Ligar o item **Braid** ou incluir algo do repositório não personaliza o projet
 
 #### Mudar o padrão de um Design System
 
-Abra **Configurações → Design Systems**, com ou sem projeto aberto, e escolha o Design System. Todos os perfis shadcn usam o padrão **shadcn/ui**. Com um projeto aberto, a lista inclui os outros perfis dele. Se dois tiverem o mesmo nome, o identificador do perfil aparece ao lado.
+Abra **Configurações → Design Systems**, com ou sem projeto aberto, e escolha o Design System. Com um projeto, a tela começa no que ele usa. Todos os perfis shadcn usam o padrão **shadcn/ui**. Com um projeto aberto, a lista inclui os outros perfis dele. Se dois tiverem o mesmo nome, o identificador do perfil aparece ao lado.
 
 A tela tem as visões **Instalados** e **Explorar**, iguais às da aba **Plugins**. Cada mudança é salva na hora, vale para os projetos deste computador que seguem o padrão e chega ao agente na próxima conexão. O botão do **Braid** é a exceção: ele só define como um projeto começa. Enquanto um agente trabalha, a tela só permite consultar.
 
 Dois avisos podem aparecer:
 
-- **O padrão mudou**, em **Plugins**, quando o projeto é personalizado. **Atualizar** desfaz as escolhas do projeto, e o aviso lista o que se perde. **Manter as minhas mudanças** deixa tudo como está, e o Braid só pergunta de novo se o padrão mudar outra vez.
-- **O plugin mudou neste Braid**, em **Plugins** e em **Configurações**, quando o Braid instalado traz outro conteúdo para um plugin que o acompanha. Nada muda até você clicar em **Atualizar o padrão**. O que estava ligado continua ligado, e os itens novos entram desligados. Um projeto personalizado só recebe o plugin novo se voltar ao padrão.
+- **O padrão mudou**, em **Plugins**, quando o projeto é personalizado. **Atualizar** desfaz as escolhas do projeto, e o aviso diz o que acontece com cada item: o que sai do projeto e o que fica ligado, desligado ou em outra versão. Isso inclui o que o padrão ganhou, como um hook. **Manter as minhas mudanças** deixa tudo como está, e o Braid só pergunta de novo se o padrão mudar outra vez.
+- **O plugin mudou neste Braid**, em **Plugins** e em **Configurações**, quando o Braid instalado traz outro conteúdo para um plugin que o acompanha. Nada muda até você clicar em **Atualizar o padrão**. O que estava ligado continua ligado, e os itens novos entram desligados. Se você personalizou o projeto neste computador, ele só recebe o plugin novo ao voltar ao padrão. Uma escolha da equipe que você ainda não aceitou recebe o plugin do padrão atual quando você conecta o projeto.
 
 #### Estados dos itens
 

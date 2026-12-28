@@ -1345,9 +1345,9 @@ export interface AgentSetup {
   packages: SetupPackage[];
   repository: RepositoryItem[];
   market: Market;
-  /** Only in a customized project whose default changed since then, or since the person last refused it. `losing` has
-   *  the names of the packages and items that would change, and `digest` goes back with the answer. */
-  defaultUpdate: { digest: string; losing: string[] } | null;
+  /** Only in a customized project whose default changed since then, or since the person last refused it. `digest` goes
+   *  back with the answer. What it changes is in `returnChanges`. */
+  defaultUpdate: { digest: string } | null;
   /** A package that this version of the app brings in another version, which is not used before the person accepts it.
    *  It is about the default, also in a project. `key` is the one of the package. */
   builtinUpdate: { key: string; version: string } | null;
