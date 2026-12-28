@@ -19,7 +19,7 @@ use crate::design_systems::marketplace::{self, Market};
 use crate::error::AppResult;
 use crate::workspace::WorkspaceState;
 use crate::ManagedAppState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tauri::State;
@@ -82,8 +82,7 @@ pub(crate) struct SetupRepositoryItem {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentSetup {
-    /// Id of the active profile. An answer that erases a customization sends it back, so that it is about the
-    /// profile that the person saw.
+    /// Id of the active profile, for `Shown`.
     profile: String,
     design_system: String,
     default_key: String,
@@ -576,24 +575,34 @@ async fn connect(state: &ManagedAppState, seen: Vec<Seen>) -> AppResult<AgentSet
     change(state, SetupScope::Project, move |place, _| place.connect(&seen)).await
 }
 
-/// Goes back to the default in `profile`. `seen` is what the screen said that the default has on.
-async fn follow(state: &ManagedAppState, profile: String, seen: Vec<Seen>) -> AppResult<AgentSetup> {
+/// The project and the profile that the person had on the screen. An answer that erases a customization sends them
+/// back, so that it never reaches others.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Shown {
+    /// Its folder, as in the snapshot of the workspace.
+    project: String,
+    /// Id of the profile.
+    profile: String,
+}
+
+/// Goes back to the default in what is on the screen. `seen` is what it said that the default has on.
+async fn follow(state: &ManagedAppState, shown: Shown, seen: Vec<Seen>) -> AppResult<AgentSetup> {
     let work = move |place: Place, _: &Scope| {
-        place.current.check_profile(&profile)?;
+        place.current.check_shown(&shown.project, &shown.profile)?;
         place.follow(Some(&seen))
     };
     change(state, SetupScope::Project, work).await
 }
 
-/// `digest` is the one of the default that the person saw with `profile`.
+/// `digest` is the one of the default that the person saw.
 async fn answer_update(
     state: &ManagedAppState,
-    profile: String,
+    shown: Shown,
     digest: String,
     accept: bool,
 ) -> AppResult<AgentSetup> {
     let work = move |place: Place, _: &Scope| {
-        place.current.check_profile(&profile)?;
+        place.current.check_shown(&shown.project, &shown.profile)?;
         place.answer_update(&digest, accept)
     };
     change(state, SetupScope::Project, work).await
@@ -685,21 +694,21 @@ pub(crate) async fn dismiss_toolkit(state: State<'_, ManagedAppState>) -> AppRes
 
 #[tauri::command]
 pub(crate) async fn follow_toolkit_default(
-    profile: String,
+    shown: Shown,
     seen: Vec<Seen>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AgentSetup> {
-    follow(&state, profile, seen).await
+    follow(&state, shown, seen).await
 }
 
 #[tauri::command]
 pub(crate) async fn answer_default_update(
-    profile: String,
+    shown: Shown,
     digest: String,
     accept: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AgentSetup> {
-    answer_update(&state, profile, digest, accept).await
+    answer_update(&state, shown, digest, accept).await
 }
 
 /// `key` is the one of the package. It is accepted once, in the default of `scope`.
@@ -940,8 +949,12 @@ pub(in crate::design_systems) mod tests {
         }
 
         pub async fn follow_as(&self, profile: String, seen: Vec<Seen>) -> Result<Value, String> {
-            let done = follow(&self.state, profile, seen).await;
+            let done = follow(&self.state, self.shown(profile), seen).await;
             done.map(|setup| json!(setup)).map_err(|error| error.to_string())
+        }
+
+        pub fn shown(&self, profile: String) -> Shown {
+            Shown { project: self.repo.to_string_lossy().into(), profile }
         }
 
         /// What **Voltar ao padrão** compares the project with.
@@ -2119,7 +2132,7 @@ pub(in crate::design_systems) mod tests {
 
     async fn answer(screen: &Screen, seen: &Value, accept: bool) -> Result<Value, String> {
         let (profile, digest) = (text(&seen["profile"]), text(&seen["defaultUpdate"]["digest"]));
-        let done = answer_update(&screen.state, profile, digest, accept).await;
+        let done = answer_update(&screen.state, screen.shown(profile), digest, accept).await;
         done.map(|setup| json!(setup)).map_err(|error| error.to_string())
     }
 
@@ -2583,6 +2596,88 @@ pub(in crate::design_systems) mod tests {
         assert_eq!(answer(&screen, &now, true).await.unwrap()["customized"], false);
         screen.activate("shadcn-ui");
         assert_eq!(screen.get().await["customized"], true);
+    }
+
+    /// The answer can arrive after another project was opened, whose profile and default have the same ids.
+    #[tokio::test]
+    async fn an_answer_does_not_reach_another_project() {
+        let screen = Screen::new();
+        let other = screen.another("other");
+        connect_as_seen(&other).await.unwrap();
+        screen.connect().await;
+        screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        set(&other, SetupScope::Project, PLUGIN, &["skill:shadcn"]).await.unwrap();
+        screen.in_default(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+        let seen = screen.get().await;
+        let theirs = json!(describe(&other, SetupScope::Project).await.unwrap());
+        assert_eq!((&seen["profile"], &seen["defaultUpdate"]), (&theirs["profile"], &theirs["defaultUpdate"]));
+
+        let (shown, on) = (screen.shown(text(&seen["profile"])), screen.default_on().await);
+        let digest = text(&seen["defaultUpdate"]["digest"]);
+        for refused in [
+            answer_update(&other, shown.clone(), digest.clone(), true).await,
+            answer_update(&other, shown.clone(), digest, false).await,
+            follow(&other, shown, on).await,
+        ] {
+            let message = refused.expect_err("it is about another project").to_string();
+            assert!(message.contains("O projeto ou o Design System mudou"), "{message}");
+            assert_eq!(json!(describe(&other, SetupScope::Project).await.unwrap()), theirs);
+        }
+        assert_eq!(answer(&screen, &seen, true).await.unwrap()["customized"], false);
+    }
+
+    /// The customization is of the profile, and so it leaves every default that the profile is connected to.
+    #[tokio::test]
+    async fn a_change_of_a_default_that_is_not_in_use_is_announced_when_it_is() {
+        const DEFAULTS: [(&str, &str); 2] = [("shadcn-registry", "shadcn"), ("local-custom", "shadcn-ui")];
+        // Changing an item, or connecting with a choice that came with the repository.
+        for by_choice in [false, true] {
+            let screen = Screen::new();
+            let uses = |spec: &str| screen.state.workspace.lock().design_systems.active_mut().spec = spec.into();
+            for (spec, _) in DEFAULTS {
+                uses(spec);
+                screen.connect().await;
+            }
+            uses("shadcn-registry");
+            if by_choice {
+                edit(&screen, |choice| *choice = Some(Choice { packages: [(PLUGIN.to_owned(), vec!["mcp:shadcn".into()])].into() }));
+                screen.connect().await;
+            } else {
+                screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+            }
+            uses("local-custom");
+            assert!(screen.get().await["defaultUpdate"].is_null(), "nobody changed it");
+            for (_, default) in DEFAULTS {
+                let approval = screen.approval(&plugin("team", &["lint"], json!({})), &["skill:lint"]);
+                screen.store.update_default(default, |set| {
+                    set.packages.insert(TEAM.into(), approval);
+                    Ok(())
+                }).unwrap();
+            }
+            for (spec, default) in DEFAULTS {
+                uses(spec);
+                let setup = screen.get().await;
+                assert!(losing(&setup).contains(&"Skill lint, do plugin team".into()), "{default} {by_choice}");
+                assert!(answer(&screen, &setup, false).await.unwrap()["defaultUpdate"].is_null());
+            }
+        }
+    }
+
+    /// Another change must not depend on a default that the profile does not use now.
+    #[tokio::test]
+    async fn a_damaged_default_that_is_not_in_use_stops_no_change() {
+        let screen = Screen::new();
+        let uses = |spec: &str| screen.state.workspace.lock().design_systems.active_mut().spec = spec.into();
+        uses("local-custom");
+        screen.connect().await;
+        screen.damage("defaults");
+        let files = screen.files("defaults");
+        uses("shadcn-registry");
+        screen.connect().await;
+        screen.set(PLUGIN, &["skill:shadcn"]).await.unwrap();
+        assert_eq!(screen.saved().seen_defaults["shadcn-ui"].keys().collect::<Vec<_>>(), ["shadcn"]);
+        assert!(files.iter().all(|file| screen.files("defaults").contains(file)));
+        assert!(!screen.files("defaults").iter().any(|file| file.contains("damaged")));
     }
 
     #[tokio::test]

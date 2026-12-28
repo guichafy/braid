@@ -29,7 +29,7 @@ A lista de recentes guarda somente os caminhos neste computador. Remover um item
 
 Na barra superior, use o seletor **Área do projeto** para alternar entre **Designer** e **Desenvolvedor**. O ponto amarelo indica uma permissão pendente. Abra a lista para conferir em qual área o agente aguarda sua resposta. Em **Desenvolvedor**, ela traz as páginas **App**, **Componentes** e **Arquivos**, além de **Tema** nos perfis shadcn. **Abrir .fig**, **+ DS .fig** e **Colar** aparecem só em **Designer**.
 
-Na barra superior, **Projetos** permite trocar de projeto ou voltar ao editor. O botão com o ícone de repositório troca apenas a pasta de código e os perfis associados. **Abrir .fig** adiciona um arquivo ao espaço de trabalho atual e edita esse arquivo no próprio local. **Configurações** reúne o agente do projeto e o **Editor de código** deste computador, usado por [Abrir no editor](code-e-agente.md#abrir-no-editor).
+Na barra superior, **Projetos** permite trocar de projeto ou voltar ao editor. O botão com o ícone de repositório troca apenas a pasta de código e os perfis associados. **Abrir .fig** adiciona um arquivo ao espaço de trabalho atual e edita esse arquivo no próprio local. **Configurações** tem duas seções. **Agente** reúne o agente do projeto e o **Editor de código** deste computador, usado por [Abrir no editor](code-e-agente.md#abrir-no-editor). **Design Systems** edita [o padrão de cada um](#mudar-o-padrão-de-um-design-system).
 
 O Braid pede confirmação antes de descartar alterações não salvas: ao trocar de projeto, remover um documento, reabrir um arquivo ou fechar o aplicativo com a janela ou ⌘Q. Encerrar pelo Dock ou desligar o macOS fecha o app sem perguntar. Salvar um `.fig`, exportar uma imagem ou um PDF e exportar o `braid.connect.json` substituem o arquivo somente depois que o conteúdo novo está inteiro no disco.
 
@@ -311,11 +311,23 @@ Em um projeto que você só abriu, a aba mostra **Ainda não conectado** e os it
 Nos perfis shadcn, se o projeto tem o `components.json` na pasta aberta, o chat de Desenvolvedor oferece o mesmo no aviso **Este projeto usa shadcn/ui**. **Conectar** liga os itens citados e já reconecta o agente. **Agora não** esconde o aviso neste projeto, e a opção continua na aba. Se o chat disser “AGENTS.md não incluído” ou contar itens do repositório não incluídos, clique na linha para revisá-los. O que já vem dentro de outro arquivo incluído não entra nessa conta.
 
 - **Segue o padrão:** o projeto usa os itens do padrão do Design System.
-- **Personalizado neste projeto:** começa quando você muda um item do conjunto. Dali em diante, mudanças no padrão não chegam a este projeto.
+- **Personalizado neste projeto:** começa quando você muda um item do conjunto. Dali em diante, uma mudança no padrão só chega se você aceitar.
+- **Ver padrão** abre o padrão do Design System ativo em **Configurações**.
 - **Voltar ao padrão** lista o que será perdido antes de desfazer as escolhas. O que você incluiu do repositório continua.
 - **Escolhas da equipe:** a aba oferece aprovar de uma vez o que o seu padrão já tem. O resto espera a sua revisão.
 
 Ligar o item **Braid** ou incluir algo do repositório não personaliza o projeto.
+
+#### Mudar o padrão de um Design System
+
+Abra **Configurações → Design Systems**, com ou sem projeto aberto, e escolha o Design System. Todos os perfis shadcn usam o padrão **shadcn/ui**. Com um projeto aberto, a lista inclui os outros perfis dele. Se dois tiverem o mesmo nome, o identificador do perfil aparece ao lado.
+
+A tela tem as visões **Instalados** e **Explorar**, iguais às da aba **Plugins**. Cada mudança é salva na hora, vale para os projetos deste computador que seguem o padrão e chega ao agente na próxima conexão. O botão do **Braid** é a exceção: ele só define como um projeto começa. Enquanto um agente trabalha, a tela só permite consultar.
+
+Dois avisos podem aparecer:
+
+- **O padrão mudou**, em **Plugins**, quando o projeto é personalizado. **Atualizar** desfaz as escolhas do projeto, e o aviso lista o que se perde. **Manter as minhas mudanças** deixa tudo como está, e o Braid só pergunta de novo se o padrão mudar outra vez.
+- **O plugin mudou neste Braid**, em **Plugins** e em **Configurações**, quando o Braid instalado traz outro conteúdo para um plugin que o acompanha. Nada muda até você clicar em **Atualizar o padrão**. O que estava ligado continua ligado, e os itens novos entram desligados. Um projeto personalizado só recebe o plugin novo se voltar ao padrão.
 
 #### Estados dos itens
 
@@ -336,7 +348,7 @@ As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem 
 
 #### Explorar e instalar
 
-Busque skills e MCPs por nome, autor ou função e filtre por fonte, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. **Instalar** mostra a origem, a versão exata e os avisos, e exige um projeto já conectado ao padrão.
+Busque skills e MCPs por nome, autor ou função e filtre por fonte, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. **Instalar** mostra a origem, a versão exata e os avisos. Em **Plugins**, exige um projeto já conectado ao padrão. Em **Configurações**, o item entra no padrão, sem precisar de projeto.
 
 Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale para todos os projetos deste computador. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos. Para incluir outra, clique em **Adicionar fonte** e cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O ícone de lixeira remove uma fonte sua. Consulte os [formatos aceitos para skills e MCPs](../src-tauri/marketplace/README.md#adicionar-uma-fonte).
 
@@ -352,7 +364,6 @@ Os projetos novos não recebem mais cópias de skills no repositório. Se um pro
 
 - Instalar plugins em **Explorar**, que hoje oferece só skills e MCPs.
 - **Adicionar** um plugin, uma skill ou um MCP seu. **Adicionar fonte**, que já existe, só inclui um repositório na busca.
-- Editar o padrão de um Design System.
 - Informar as chaves de que um MCP precisa.
 
 As regras completas estão em [Plugins do agente](code-e-agente.md#plugins-do-agente).

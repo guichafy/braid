@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   deliveryNames,
   activeLabel,
+  defaultNames,
   distinctNames,
   isOn,
   isReplaced,
@@ -102,6 +103,17 @@ test("items with the same name are told apart by their path, and then by their o
     "Hook Stop em .claude/settings.json, 2",
     "MCP deploy",
   ]);
+});
+
+test("defaults with the same name are told apart, and the one of the app is never another", () => {
+  const names = (...defaults) => [...defaultNames(defaults.map(([key, name]) => ({ key, name }))).values()];
+  assert.deepEqual(names(["shadcn", "shadcn/ui"], ["marca", "Marca"]), ["shadcn/ui", "Marca"]);
+  assert.deepEqual(names(["shadcn", "shadcn/ui"], ["a", "Shadcn/UI"], ["b", "Marca"], ["c", "marca"], ["d", ""]), [
+    "shadcn/ui · do Braid", "Shadcn/UI · perfil a", "Marca · perfil b", "marca · perfil c", "Perfil d",
+  ]);
+  // A name can also be the one that another profile gets.
+  const crafted = names(["a", "Marca"], ["b", "Marca"], ["c", "Marca · perfil a"]);
+  assert.equal(new Set(crafted).size, 3);
 });
 
 test("two copies of a repository skill keep their own names in what the agent gets", () => {

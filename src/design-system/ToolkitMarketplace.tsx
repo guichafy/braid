@@ -3,12 +3,14 @@ import { BookOpen, Check, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-r
 import { plainError } from "../agent/runProject";
 import { isOn, itemName, marketKey, marketState, packageOrigin } from "../lib/agentSetup";
 import { api } from "../lib/tauri";
-import type { AgentSetup, MarketplaceItem, MarketplacePreview } from "../types";
+import type { AgentSetup, MarketplaceItem, MarketplacePreview, SetupScope } from "../types";
 import { ActionButton, Described, Foreign, PageLink } from "./plugins/controls";
 import { button, field, literal, primary } from "./registryUi";
 
 interface Props {
   setup: AgentSetup;
+  /** Where **Instalar** goes. */
+  scope: SetupScope;
   hasRepo: boolean;
   locked: boolean;
   initialQuery: string;
@@ -18,10 +20,10 @@ interface Props {
 }
 
 const kindOf = (item: MarketplaceItem) => item.server ? "mcp" : "skill";
-const filters = ["Todos", "Skills", "MCPs", "No projeto"];
+const ofScope = ({ kind }: SetupScope) => kind === "default" ? "No padrão" : "No projeto";
 
 /** **Explorar**: the skills and MCP servers of the sources of this computer. */
-export function ToolkitMarketplace({ setup, hasRepo, locked, initialQuery, onChanged, onInstall }: Props) {
+export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery, onChanged, onInstall }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState("Todos");
   const [revision, setRevision] = useState(0);
@@ -39,7 +41,9 @@ export function ToolkitMarketplace({ setup, hasRepo, locked, initialQuery, onCha
   const enabled = sources.filter((s) => s.enabled).map((s) => s.id);
   const enabledKey = enabled.join(",");
   const lastQuery = useRef<{ revision: number; sources: string[] } | null>(null);
-  const canInstall = hasRepo && setup.connected;
+  // A default is always connected, with or without a project.
+  const canInstall = setup.connected && (hasRepo || scope.kind === "default");
+  const installed = ofScope(scope);
   const manage = useRef<HTMLDetailsElement>(null);
   const editing = adding || !!removing;
   useEffect(() => {
@@ -129,7 +133,7 @@ export function ToolkitMarketplace({ setup, hasRepo, locked, initialQuery, onCha
   const catalog = items.filter((item) => enabled.includes(item.source) || inProject(item));
   const entries = catalog.filter((item) =>
     (!source || item.source === source)
-    && (filter === "Todos" || (filter === "No projeto" ? inProject(item) : filter === (item.server ? "MCPs" : "Skills")))
+    && (filter === "Todos" || (filter === installed ? inProject(item) : filter === (item.server ? "MCPs" : "Skills")))
     && [item.id, item.source, sources.find((s) => s.id === item.source)?.name, item.summary, item.package ?? ""]
       .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
@@ -150,7 +154,7 @@ export function ToolkitMarketplace({ setup, hasRepo, locked, initialQuery, onCha
             {sources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
           <select aria-label="Filtrar por tipo" className={field} value={filter} onChange={(e) => setFilter(e.target.value)}>
-            {filters.map((value) => <option key={value}>{value}</option>)}
+            {["Todos", "Skills", "MCPs", installed].map((value) => <option key={value}>{value}</option>)}
           </select>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -168,7 +172,7 @@ export function ToolkitMarketplace({ setup, hasRepo, locked, initialQuery, onCha
         </div>
         {!!catalog.length && !loading && !entries.length && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
         <div className="divide-y divide-line border-y border-line">
-          {entries.map((item) => <Offer key={`${marketKey(item)} ${item.source}`} item={item} setup={setup}
+          {entries.map((item) => <Offer key={`${marketKey(item)} ${item.source}`} item={item} setup={setup} scope={scope}
             canInstall={canInstall} locked={locked || saving} onInstall={onInstall} />)}
         </div>
       </section>
@@ -242,12 +246,12 @@ export function ToolkitMarketplace({ setup, hasRepo, locked, initialQuery, onCha
   );
 }
 
-interface OfferProps extends Pick<Props, "setup" | "locked" | "onInstall"> {
+interface OfferProps extends Pick<Props, "setup" | "scope" | "locked" | "onInstall"> {
   item: MarketplaceItem;
   canInstall: boolean;
 }
 
-function Offer({ item, setup, canInstall, locked, onInstall }: OfferProps) {
+function Offer({ item, setup, scope, canInstall, locked, onInstall }: OfferProps) {
   const state = marketState(setup, item);
   const name = itemName({ kind: kindOf(item), name: item.id });
   const isActive = state === "installed" && !!setup.packages.find((pkg) => pkg.key === marketKey(item))?.items.some(isOn);
@@ -265,7 +269,7 @@ function Offer({ item, setup, canInstall, locked, onInstall }: OfferProps) {
           </div>
           {state === "installed" ? (
             <span className="inline-flex shrink-0 items-center gap-1 text-success">
-              <Check className="size-3.5" aria-hidden="true" />No projeto{isActive ? "" : " · desligado"}
+              <Check className="size-3.5" aria-hidden="true" />{ofScope(scope)}{isActive ? "" : " · desligado"}
             </span>
           ) : state === "available" && canInstall && (
             <ActionButton className={primary} label={`Instalar ${name}`} locked={locked} onClick={() => onInstall(item)}>Instalar</ActionButton>
@@ -275,7 +279,7 @@ function Offer({ item, setup, canInstall, locked, onInstall }: OfferProps) {
         {item.warning && <p className="text-warning"><Foreign>{item.warning}</Foreign></p>}
         {state === "taken" && (
           <p className="text-muted">
-            O projeto já tem {item.server ? "um MCP" : "uma skill"} com este nome, de outra fonte. Remova em Instalados para instalar este recurso.
+            {scope.kind === "default" ? "O padrão" : "O projeto"} já tem {item.server ? "um MCP" : "uma skill"} com este nome, de outra fonte. Remova em Instalados para instalar este recurso.
           </p>
         )}
         <PageLink label="Documentação" name={item.id} url={item.docs} />

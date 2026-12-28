@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { plainError } from "../../agent/runProject";
 import { api } from "../../lib/tauri";
 import type { AcpHarnessConfig, AcpSessionInfo, AgentSetup, Delivery, SetupScope } from "../../types";
@@ -7,6 +7,8 @@ export const projectScope: SetupScope = { kind: "project" };
 
 /** What the person can change, with the refusal of the last change beside what they used. */
 export interface SetupChanges {
+  /** Where they go. */
+  scope: SetupScope;
   /** Which one is on its way. Empty when there is none. */
   pending: string;
   failure: { at: string; message: string } | null;
@@ -14,9 +16,23 @@ export interface SetupChanges {
   change: (at: string, task: () => Promise<AgentSetup>) => Promise<boolean>;
 }
 
-/** The setup of the open project. The parent mounts it again for another project or profile. While it is not
- *  `visible`, another page can change the setup, so what was read is forgotten. */
-export function useAgentSetup(config: AcpHarnessConfig, busy: boolean, visible = true) {
+interface SetupOptions {
+  /** The same object while it is the same place. */
+  scope?: SetupScope;
+  config: AcpHarnessConfig;
+  busy: boolean;
+  /** While it is not, another page can change the setup, so what was read is forgotten. */
+  visible?: boolean;
+  /** Another number when a default changed in another place, which no event of the backend tells. */
+  revision: number;
+  /** A change was saved, even if nobody is looking anymore. */
+  onSaved?: () => void;
+  /** A change was refused when nobody was looking anymore. */
+  onLost?: (message: string) => void;
+}
+
+/** The setup of the open project, or of a default. The parent mounts it again for another project, profile or default. */
+export function useAgentSetup({ scope = projectScope, config, busy, visible = true, revision, onSaved, onLost }: SetupOptions) {
   const [setup, setSetup] = useState<AgentSetup>();
   const [loadError, setLoadError] = useState("");
   const [pending, setPending] = useState("");
@@ -29,6 +45,9 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean, visible =
   const latest = useRef<AgentSetup>(undefined);
   const shown = useRef(visible);
   shown.current = visible;
+  const told = useRef({ onSaved, onLost });
+  told.current = { onSaved, onLost };
+  const left = useRef(false);
   const show = useCallback((next: AgentSetup) => {
     if (!shown.current) return;
     latest.current = next;
@@ -39,12 +58,12 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean, visible =
   const read = useCallback(async () => {
     const mine = ++reading.current;
     try {
-      const next = await api.getAgentSetup(projectScope);
+      const next = await api.getAgentSetup(scope);
       if (mine === reading.current) show(next);
     } catch (error) {
       if (mine === reading.current) setLoadError(plainError(error));
     }
-  }, [show]);
+  }, [scope, show]);
 
   const reload = useCallback(async () => {
     if (changing.current) readAgain.current = true;
@@ -60,10 +79,13 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean, visible =
     setFailure(null);
     let done = false;
     try {
-      show(await task());
+      const next = await task();
+      told.current.onSaved?.();
+      show(next);
       done = true;
     } catch (error) {
-      if (shown.current) setFailure({ at, message: plainError(error) });
+      if (left.current) told.current.onLost?.(plainError(error));
+      else if (shown.current) setFailure({ at, message: plainError(error) });
       // What the person saw may be why it was refused.
       readAgain.current = true;
     }
@@ -79,7 +101,7 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean, visible =
     reading.current++;
     setSetup(undefined);
     setFailure(null);
-  }, [config, reload, visible]);
+  }, [config, reload, visible, revision]);
   const wasBusy = useRef(busy);
   useEffect(() => {
     if (visible && wasBusy.current && !busy) void reload();
@@ -91,9 +113,16 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean, visible =
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
   }, [reload, visible]);
-  useEffect(() => () => { reading.current++; }, []);
+  // Together with what leaves the screen, so no refusal falls between the two.
+  useLayoutEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      reading.current++;
+    };
+  }, []);
 
-  const changes: SetupChanges = { pending, failure, change };
+  const changes: SetupChanges = { scope, pending, failure, change };
   return { setup, loadError, reload, changes, latest, clearFailure: useCallback(() => setFailure(null), []) };
 }
 

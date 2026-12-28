@@ -14,6 +14,8 @@ interface Props {
   /** The project really has it, and not only the profile that a project starts with. */
   usesShadcn: boolean;
   visible: boolean;
+  /** Another number when a default changed in Settings. */
+  defaultsRevision: number;
   /** Why the backend would refuse changes and connections now. Empty when it would not. */
   wait: string;
   /** Another card of the chat waits for an answer, without which there is no connection. */
@@ -32,8 +34,8 @@ const secondary = `${button} border border-line bg-panel text-body not-aria-disa
  * not start, and what the repository has that is not included. The parent mounts it again for another project,
  * profile or agent.
  */
-export function ToolkitNotice({ agent, config, usesShadcn, visible, wait, covered, onPlugins, onLeave }: Props) {
-  const { setup, changes } = useAgentSetup(config, !!wait, visible);
+export function ToolkitNotice({ agent, config, usesShadcn, visible, defaultsRevision, wait, covered, onPlugins, onLeave }: Props) {
+  const { setup, changes } = useAgentSetup({ config, busy: !!wait, visible, revision: defaultsRevision });
   const { session, reconnection } = agent;
   const acted = useRef(false);
   const note = useId();

@@ -6,7 +6,7 @@ Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENT
 
 - **Raiz:** [App.tsx](App.tsx) (estado global e áreas **Designer**/**Desenvolvedor**), [main.tsx](main.tsx) e [index.css](index.css) (tokens do estúdio, `:root[data-theme="dark"]`, `@source not "../src-tauri/templates"`).
 - **Domínios:** [agent/](agent/AGENTS.md), [canvas/](canvas/AGENTS.md), [editor/](editor/AGENTS.md), [prototype/](prototype/AGENTS.md), [design-system/](design-system/AGENTS.md), [projects/](projects/AGENTS.md).
-- **`src/shell/`:** navegação (`TopBar.tsx`, `DeveloperNav.tsx`, `RunProject.tsx`, `ThemeSwitch.tsx`, `CommandPalette.tsx`, `useLanding.ts`); configurações e diagnósticos (`SettingsDialog.tsx`, `AgentDiagnostic.tsx`, `McpActivity.tsx`, `ClipboardDialog.tsx`, `EditorDialog.tsx`); confirmações (`QuestionDialog.tsx`, `<dialog>` reutilizável de `ReplaceFile.tsx` e `SwitchProfile.tsx`).
+- **`src/shell/`:** navegação (`TopBar.tsx`, `DeveloperNav.tsx`, `RunProject.tsx`, `ThemeSwitch.tsx`, `CommandPalette.tsx`, `useLanding.ts`); configurações e diagnósticos (`SettingsDialog.tsx`, com a seção `ToolkitDefaults.tsx`, `AgentDiagnostic.tsx`, `McpActivity.tsx`, `ClipboardDialog.tsx`, `EditorDialog.tsx`); confirmações (`QuestionDialog.tsx`, `<dialog>` reutilizável de `ReplaceFile.tsx` e `SwitchProfile.tsx`).
 - **`src/lib/`:** ponte IPC ([tauri.ts](lib/tauri.ts)) e utilitários puros testados em Node — projetos/navegação (`commands.ts`, `views.ts`, `projects.ts`, `workspaceSync.ts`, `codeEditor.ts`), geometria/protótipo (`figmaGeometry.ts`, `layerTree.ts`, `prototypeState.ts`), Design System/Code Connect (`designSystems.ts`, `codeConnectVariants.ts`, `componentSnippet.ts` e helpers de tema, tokens, texto e prévia).
 - **Tipos:** [types/index.ts](types/index.ts) espelha contratos Rust (tipos locais ficam no domínio).
 
@@ -22,6 +22,7 @@ Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENT
 - **Design System ativo:** toda troca passa por `handleSelectDesignSystem` + `useProfileSwitch` (`SwitchProfile.tsx`), retorna `{ switched, warning }` e aborta em recusa; criar perfil ou excluir o ativo pula o diálogo e reporta via `lacks`.
 - **Atalhos globais:** `CommandPalette.tsx` escuta `keydown` em captura e ignora `dialog[open]`, `[aria-modal="true"]` ou `header button[aria-expanded="true"]`; `⌘1–7` seguem ativos em campos.
 - **Diálogos de altura automática:** o corpo que rola usa `min-h-0 flex-auto`, nunca `flex-1`, que o WebKit do macOS 26 recolhe.
+- **Configurações:** as seções ficam montadas com `hidden`, para manter o que foi digitado em **Agente**, e o diálogo tem altura fixa, para o grupo não sair do lugar. **Design Systems** salva na hora, sem o rodapé. Nenhum evento conta que um padrão mudou: `defaultsChanged` (`App.tsx`) aumenta a revisão que **Plugins** e o chat recebem, e a recusa que chega com o diálogo fechado vira aviso.
 - **Editor externo:** `EditorDialog.tsx` e `codeEditor.ts` nunca expõem caminhos de disco nem erros brutos do SO.
 
 ## Validação e skills

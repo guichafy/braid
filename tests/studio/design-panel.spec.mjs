@@ -249,7 +249,7 @@ test("MCP activity can enable and revoke read access and reveal a layer", async 
   });
   await page.getByRole("tab", { name: /^Chat/ }).click();
   await page.getByTitle("Configurar agente").first().click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await dialog.getByText("Atividade MCP", { exact: false }).click();
   await button(dialog, "Ativar MCP externo somente leitura").click();
   await button(dialog, "Desligar MCP externo").click();

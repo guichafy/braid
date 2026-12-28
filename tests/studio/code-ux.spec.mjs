@@ -1400,7 +1400,7 @@ test("an inspected element without a known file has no editor button, and one wi
 });
 
 test("Configurações chooses the editor at once, whatever the form of the agent has", async ({ page }) => {
-  const settings = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const settings = page.getByRole("dialog", { name: "Configurações" });
   const editor = settings.getByRole("combobox", { name: "Editor de código" });
   const openSettings = () => button(page, "Configurações do Harness ACP e Workspace").click();
   await openSettings();

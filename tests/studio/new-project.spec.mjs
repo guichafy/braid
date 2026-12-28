@@ -1482,7 +1482,7 @@ test("the template builder signs in to Codex and goes on with the preview", asyn
   await page.evaluate(() => { window.codexAccount = false; });
   await button(page, "Criar template").click();
   await button(page, "Configurar agente").click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await dialog.getByRole("radio", { name: /Codex/ }).check();
   await dialog.getByRole("checkbox", { name: "Confirmo executar @agentclientprotocol/codex-acp@2.16.1 via npx" }).check();
   await button(dialog, "Salvar configuração").click();
