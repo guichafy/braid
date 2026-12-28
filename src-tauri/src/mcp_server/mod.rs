@@ -246,14 +246,6 @@ async fn bridge_response(
         }
     };
     let started = std::time::Instant::now();
-    // The bridge itself tells the area. The gate only belongs to the Canvas, which also reads while it is closed.
-    let access = if compare.is_some() {
-        Access::Code
-    } else if allow_design.load(Ordering::Acquire) {
-        Access::Canvas
-    } else {
-        Access::ReadOnly
-    };
     if req.tool == COMPARE_PREVIEW {
         // Run Chrome outside the workspace lock. Each call must acquire fresh
         // pixels and recheck the session, including after cancellation.
@@ -271,6 +263,15 @@ async fn bridge_response(
         };
     }
     let mut ws = workspace.lock();
+    // The bridge itself tells the area. The gate only belongs to the Canvas, which also reads while it is closed.
+    // Read it only with the workspace in hand: an edit that waited for it may come after the person cancelled.
+    let access = if compare.is_some() {
+        Access::Code
+    } else if allow_design.load(Ordering::Acquire) {
+        Access::Canvas
+    } else {
+        Access::ReadOnly
+    };
     if access == Access::Code {
         if let Some(result) = code_context::read(&ws, &req.tool, &req.args) {
             activity::record(&mut ws, "code", &req.tool, &req.args, started, result.is_ok(), false);
