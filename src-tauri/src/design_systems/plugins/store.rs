@@ -214,8 +214,8 @@ impl PluginStore {
             return Ok(set);
         }
         let mut set = DefaultSet::default();
-        for (approval, files) in builtin(key)? {
-            let package = read_package(PackageKind::Plugin, &files, None)?;
+        for (approval, mut files) in builtin(key)? {
+            let package = read_package(PackageKind::Plugin, &mut files, None)?;
             set.packages.insert(package.key(), approval);
         }
         Ok(set)
@@ -468,7 +468,7 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
         let path = path.to_string_lossy().replace('\\', "/");
         files.push(file(format!("skills/shadcn/{path}"), bytes));
     }
-    let items = read_package(PackageKind::Plugin, &files, None)?.items;
+    let items = read_package(PackageKind::Plugin, &mut files, None)?.items;
     let approval = Approval {
         source: "figmify".into(),
         version: version.into(),
@@ -680,6 +680,25 @@ mod tests {
 
         assert_eq!(store.save_files(&loaded).unwrap(), id);
         assert_eq!(saved(&store), [id]);
+    }
+
+    /// Only the marketplace entry says that this is a plugin, and what it has.
+    #[test]
+    fn a_plugin_described_by_its_entry_survives_being_saved() {
+        let (_folder, store) = store();
+        let entry = serde_json::json!({
+            "name": "tools", "source": "./plugins/tools", "skills": "./extra/lint",
+            "mcpServers": { "db": { "command": "db" } },
+        });
+        let mut files = vec![file("extra/lint/SKILL.md", "# Lint")];
+        let package = read_package(PackageKind::Plugin, &mut files, Some(&entry)).unwrap();
+        assert_eq!(package.items.len(), 2);
+
+        let id = store.save_files(&files).unwrap();
+        assert_eq!(id, digest(&files));
+        let mut loaded = store.load_files(&id).unwrap();
+        let again = read_package(PackageKind::Plugin, &mut loaded, None).unwrap();
+        assert!(package == again);
     }
 
     #[test]

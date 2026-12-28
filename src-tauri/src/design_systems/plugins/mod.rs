@@ -14,6 +14,8 @@ use std::path::PathBuf;
 
 const MAX_FILES: usize = 300;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// The plugin that Figmify writes in a session, with everything that is not a plugin of someone else.
+const OWN: &str = "figmify";
 
 #[derive(Clone)]
 pub(crate) struct PackageFile {
@@ -70,7 +72,7 @@ pub(crate) enum Content {
     Mcp(McpSpec),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Item {
     pub id: String,
     pub kind: ItemKind,
@@ -80,7 +82,7 @@ pub(crate) struct Item {
     pub content: Content,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Package {
     pub kind: PackageKind,
     pub name: String,

@@ -9,12 +9,12 @@
 
 use super::format::{
     digest, fold, hex, inside, is_skill_file, join, loads_alone, markdown_name, read_assembled,
-    AGENTS, COMMANDS, HOOKS, MANIFESTS, SKILLS,
+    AGENTS, COMMANDS, ENTRY, HOOKS, MANIFESTS, SKILLS,
 };
 use super::store::{is_digest, not_saved, PluginStore, TEMPORARY};
 use super::{
     invalid, Content, Item, ItemKind, NamedServer, Package, PackageFile, PackageKind, Selected,
-    Setup,
+    Setup, OWN,
 };
 use crate::error::{AppError, AppResult};
 use serde_json::{json, Map, Value};
@@ -28,8 +28,6 @@ use std::time::{Duration, SystemTime};
 const PLUGINS: &str = "plugins";
 const SHARED: &str = "shared";
 const SHARED_SKILLS: &str = "shared/.agents/skills";
-/// The plugin with everything that is not a plugin of someone else.
-const OWN: &str = "figmify";
 /// Part of the name of a session folder. Increase it when the same set starts to give other files.
 const LAYOUT: u32 = 1;
 const SESSION_FILES: &str = "os arquivos da sessão";
@@ -67,9 +65,10 @@ pub(crate) fn assemble(store: &PluginStore, selected: &[Selected]) -> AppResult<
                 )));
             }
             let to = join(SHARED_SKILLS, &skill);
+            let own = session.join(&to);
             for mut file in copy_skill(&plugin.files, folder, &to) {
                 if is_skill_file(text(&file.path)) {
-                    file.bytes = with_paths(file.bytes, &place(name), &store.data(name));
+                    file.bytes = with_paths(file.bytes, &place(name), &store.data(name), &own);
                 }
                 files.push(file);
             }
@@ -230,7 +229,7 @@ impl<'a> Chosen<'a> {
         };
         let kept = self.files.iter().filter(|file| {
             let path = text(&file.path);
-            own.contains(&file.path) || !(loads_alone(path) || is_off(path))
+            own.contains(&file.path) || !(path == ENTRY || loads_alone(path) || is_off(path))
         });
         kept.cloned().collect()
     }
@@ -430,10 +429,11 @@ impl Plugin<'_> {
 }
 
 /// The files of one skill in another folder, without any skill inside it: the review did not list those,
-/// or they go by themselves.
+/// or they go by themselves. The marketplace entry is only for the reader.
 fn copy_skill(files: &[PackageFile], from: &str, to: &str) -> Vec<PackageFile> {
     files
         .iter()
+        .filter(|file| text(&file.path) != ENTRY)
         .filter_map(|file| Some((file, inside(text(&file.path), from)?)))
         .filter(|(_, path)| *path == "SKILL.md" || !is_skill_file(path))
         .map(|(file, path)| moved(file, join(to, path)))
@@ -493,19 +493,19 @@ fn moved(file: &PackageFile, path: String) -> PackageFile {
 }
 
 /// Only Claude Code understands these variables. A text in another encoding stays as it is.
-fn with_paths(bytes: Vec<u8>, root: &Path, data: &Path) -> Vec<u8> {
+fn with_paths(bytes: Vec<u8>, root: &Path, data: &Path, own: &Path) -> Vec<u8> {
     match std::str::from_utf8(&bytes) {
         Ok(skill) => skill
             .replace("${CLAUDE_PLUGIN_ROOT}", text(root))
             .replace("${CLAUDE_PLUGIN_DATA}", text(data))
+            .replace("${CLAUDE_SKILL_DIR}", text(own))
             .into(),
         Err(_) => bytes,
     }
 }
 
 /// The places are part of it because the shared skills have them in their text. So are the files of each
-/// plugin, because an entry of the marketplace can change them with the same package files and ids, and a
-/// session may be using the other folder.
+/// plugin, so that two sets that give other files never share a folder: a session may be using it.
 fn set_digest(
     store: &PluginStore,
     sorted: &[&Chosen],
@@ -599,10 +599,10 @@ mod tests {
     }
 
     /// Everything is on, except the items with these ids and the hooks that have one of these texts.
-    fn select(kind: PackageKind, files: Vec<PackageFile>, off: &[&str]) -> Selected {
+    fn select(kind: PackageKind, mut files: Vec<PackageFile>, off: &[&str]) -> Selected {
         let entry = json!({ "name": "lint" });
         let entry = (kind == PackageKind::Skill).then_some(&entry);
-        let package = read_package(kind, &files, entry).unwrap();
+        let package = read_package(kind, &mut files, entry).unwrap();
         with_off(package, files, off)
     }
 
@@ -630,7 +630,7 @@ mod tests {
     fn loose_skill(name: &str, mut files: Vec<PackageFile>) -> Selected {
         files.push(file("SKILL.md", "# Skill"));
         let entry = json!({ "name": name });
-        let package = read_package(PackageKind::Skill, &files, Some(&entry)).unwrap();
+        let package = read_package(PackageKind::Skill, &mut files, Some(&entry)).unwrap();
         with_off(package, files, &[])
     }
 
@@ -1027,6 +1027,63 @@ mod tests {
         }
     }
 
+    /// It is on as a command, but Codex would read the same file as a skill.
+    #[test]
+    fn a_command_that_is_also_a_skill_file_is_refused() {
+        let (_folder, root) = root();
+        let mixed = plugin(
+            vec![
+                manifest(json!({ "name": "mixed" })),
+                file("commands/a/SKILL.md", ""),
+            ],
+            &[],
+        );
+        assert_eq!(mixed.on, ["command:a.SKILL".to_owned()].into());
+        let message = failure(assemble(&at(&root), &[mixed]));
+        assert!(message.contains("“mixed”"), "{message}");
+        assert!(!root.exists(), "nothing is written");
+    }
+
+    #[test]
+    fn the_marketplace_entry_stays_out_of_the_session() {
+        let (_folder, root) = root();
+        let entry = json!({
+            "name": "tools", "skills": "./",
+            "mcpServers": { "docs": { "command": "docs" } },
+        });
+        let mut files = vec![file("SKILL.md", "# Tools"), file("notes.md", "")];
+        let package = read_package(PackageKind::Plugin, &mut files, Some(&entry)).unwrap();
+        assert_eq!(files.len(), 3);
+        let tools = with_off(package, files, &[]);
+        let lint = loose_skill("lint", vec![]);
+        assert_eq!(lint.files.len(), 2);
+
+        let ends = [&tools, &lint].map(|it| digest(&it.files)[..12].to_owned());
+        let setup = assemble(&at(&root), &[tools, lint]).unwrap();
+        assert_eq!(
+            names(&session(&setup)),
+            [
+                "plugins/figmify/.claude-plugin/plugin.json",
+                "plugins/figmify/skills/lint/SKILL.md",
+                "plugins/tools/.claude-plugin/plugin.json",
+                "plugins/tools/SKILL.md",
+                "plugins/tools/notes.md",
+                "shared/.agents/skills/figmify--lint/SKILL.md",
+                "shared/.agents/skills/tools--tools/SKILL.md",
+                "shared/.agents/skills/tools--tools/notes.md",
+            ]
+        );
+        // What was sent points to the entry too.
+        assert_eq!(
+            setup.sent,
+            [
+                format!("plugin:tools/mcp:docs@{}", ends[0]),
+                format!("plugin:tools/skill:tools@{}", ends[0]),
+                format!("skill:lint/skill:lint@{}", ends[1]),
+            ]
+        );
+    }
+
     #[test]
     fn an_error_does_not_blame_packages_that_only_have_servers() {
         let (_folder, root) = root();
@@ -1270,7 +1327,7 @@ mod tests {
     #[test]
     fn shared_skills_know_where_the_plugin_is() {
         let (_folder, root) = root();
-        let text = "${CLAUDE_PLUGIN_ROOT}/a ${CLAUDE_PLUGIN_DATA}/b ${CLAUDE_PLUGIN_ROOT}";
+        let text = "${CLAUDE_PLUGIN_ROOT}/a ${CLAUDE_PLUGIN_DATA}/b ${CLAUDE_SKILL_DIR}/c ${CLAUDE_PLUGIN_ROOT}";
         let mut files = vec![
             manifest(json!({ "name": "tools" })),
             file("skills/a/SKILL.md", text),
@@ -1287,7 +1344,11 @@ mod tests {
         let (own, data) = (place.display(), root.join("data/tools"));
         assert_eq!(
             read(shared.join("tools--a/SKILL.md")),
-            format!("{own}/a {}/b {own}", data.display())
+            format!(
+                "{own}/a {}/b {}/c {own}",
+                data.display(),
+                shared.join("tools--a").display()
+            )
         );
         assert!(data.is_dir());
         assert_eq!(read(shared.join("tools--a/notes.md")), text);
@@ -1307,8 +1368,14 @@ mod tests {
                 &[],
             )
         };
+        // The reader refuses the name, so this package did not come from it.
+        let reserved = |name: &str| {
+            let mut selected = small("tools");
+            selected.package.name = name.into();
+            selected
+        };
         let cases: [(Vec<Selected>, &str); 5] = [
-            (vec![small("Figmify")], "“Figmify”"),
+            (vec![reserved("Figmify")], "“Figmify”"),
             (vec![small("tools"), small("Tools")], "“Tools”"),
             (
                 vec![loose_skill("lint", vec![]), loose_skill("Lint", vec![])],
@@ -1326,7 +1393,7 @@ mod tests {
         let both = [loose_server("docs"), loose_server("Docs")];
         assert_eq!(assemble(&at(&root), &both).unwrap().servers.len(), 2);
         // Nothing of it is delivered.
-        let mut unused = small("figmify");
+        let mut unused = reserved("figmify");
         unused.on.clear();
         assert!(assemble(&at(&root), &[unused, small("tools")]).is_ok());
     }
@@ -1437,15 +1504,15 @@ mod tests {
         }
     }
 
-    /// The same files and ids, where only the entry of the marketplace says what the command is.
+    /// The same files of the author and the same ids: only the marketplace entry says what the command is.
     #[test]
     fn another_marketplace_entry_does_not_change_a_folder_in_use() {
         let (_folder, root) = root();
         let of = |source: &str| {
-            let files = vec![file("docs/a.md", "a"), file("docs/b.md", "b")];
+            let mut files = vec![file("docs/a.md", "a"), file("docs/b.md", "b")];
             let commands = json!({ "audit": { "source": source } });
             let entry = json!({ "name": "tools", "commands": commands });
-            let package = read_package(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+            let package = read_package(PackageKind::Plugin, &mut files, Some(&entry)).unwrap();
             session(&assemble(&at(&root), &[with_off(package, files, &[])]).unwrap())
         };
         let first = of("./docs/a.md");
