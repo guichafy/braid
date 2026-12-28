@@ -1,0 +1,1537 @@
+//! Keeps the personal configuration of the agents, and the one of the repository, out of the sessions.
+//! What replaces it is only the `Setup` that the caller chose. For Devin this is partial: it has no
+//! switch for `.devin` and `.agents`, in the repository and in the home folder, nor for plugins of the account.
+//!
+//! Each agent has its own switches: Claude Code takes them in `session/new`, Codex reads a home folder and
+//! Devin a configuration folder. Both folders are in the app data. `scripts/check-agent-isolation.mjs`
+//! checks the same switches against the installed agents.
+
+use super::config_store::{write_private_atomic, AdapterTrustStore};
+use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
+use super::providers::is_local_devin;
+use super::turn::Mode;
+use crate::design_systems::plugins::{
+    self, digest, hex, not_saved, read_tree, McpSpec, NamedServer, PackageFile, PluginStore, Setup,
+};
+use crate::error::{AppError, AppResult};
+use regex::Regex;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::process::Command;
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
+const PROCESS_MODEL: &str = "--process-model";
+const CODEX_CONFIG: &str = "a configuração do Codex";
+const DEVIN_CONFIG: &str = "a configuração do Devin";
+/// Skill folders are small. More than this is a link to something else, and would only delay the connection.
+const MAX_SKILL_FOLDERS: usize = 20_000;
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Longer than a handshake, because another connection of Codex can have the lock during its own.
+const PREPARE_LIMIT: Duration = Duration::from_secs(60);
+/// What Codex reads from its home folder besides `config.toml`, and that a session can write.
+const CODEX_LEFTOVERS: [&str; 6] = [
+    "rules",
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "prompts",
+    "agents",
+    "hooks.json",
+];
+
+/// Every session of Codex reads the same `config.toml`, which has the folder that this session opens.
+static CODEX_START: LazyLock<Arc<Mutex<CodexSessions>>> = LazyLock::new(Default::default);
+
+/// What this process already wrote in each `codex-home`. If the server of Codex restarts, it reads the
+/// file again for a session that is not the last one.
+#[derive(Default)]
+pub(crate) struct CodexSessions(BTreeMap<PathBuf, CodexOff>);
+
+#[derive(Default)]
+struct CodexOff {
+    projects: BTreeSet<String>,
+    skills: Skills,
+}
+
+/// Each path that Codex may use for a `SKILL.md`, with the real one. Text, so that a path that Codex does not
+/// take only refuses the session that has it, and not the next ones too.
+type Skills = BTreeMap<String, PathBuf>;
+
+/// Environment and arguments of an agent process.
+#[derive(Default)]
+pub(crate) struct Isolation {
+    pub env: Vec<(String, String)>,
+    pub unset: Vec<&'static str>,
+    /// They go before the ones of the agent.
+    pub args: Vec<String>,
+    lock: Option<OwnedMutexGuard<CodexSessions>>,
+}
+
+impl Isolation {
+    /// Call it after the environment of the person, which must not win.
+    pub fn apply(&self, command: &mut Command) {
+        for name in &self.unset {
+            command.env_remove(name);
+        }
+        command.envs(self.env.iter().map(|(name, value)| (name, value)));
+    }
+
+    /// `args` without the options of Devin that would undo the isolation.
+    pub fn args_with(&self, args: &[String]) -> Vec<String> {
+        if self.args.is_empty() {
+            return args.to_vec();
+        }
+        let mut all = self.args.clone();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            let name = arg.split('=').next();
+            if !matches!(name, Some("--config" | PROCESS_MODEL)) {
+                all.push(arg.clone());
+            } else if !arg.contains('=') {
+                args.next();
+            }
+        }
+        all
+    }
+
+    /// Keep it until the agent answers `session/new`: only then it has read its files.
+    pub fn take_lock(&mut self) -> Option<OwnedMutexGuard<CodexSessions>> {
+        self.lock.take()
+    }
+}
+
+/// Why an MCP server cannot be in a session.
+#[derive(Debug, PartialEq)]
+pub(crate) enum MissingInput {
+    /// Name of the variable.
+    Key(String),
+    HttpUnsupported,
+    /// An expression with `${` that is not one of the two known forms.
+    Malformed,
+}
+
+/// `home` is where the agent looks for personal files, `data` is the app data folder and `cwd` is the real
+/// path of the opened folder. Fails instead of giving a session that is only partly isolated.
+pub(crate) async fn prepare(
+    config: &AcpHarnessConfig,
+    area: Mode,
+    home: &Path,
+    data: &Path,
+    cwd: &Path,
+    setup: &Setup,
+) -> AppResult<Isolation> {
+    let done = prepare_files(config, area, home, data, cwd, setup);
+    let done = tokio::time::timeout(PREPARE_LIMIT, done).await;
+    done.unwrap_or_else(|_| {
+        Err(AppError::Acp(
+            "A preparação do agente demorou demais. Espere outra conexão do Codex terminar ou confira se alguma pasta de skills ou de configuração está em uma rede que não responde. Depois, tente de novo.".into(),
+        ))
+    })
+}
+
+async fn prepare_files(
+    config: &AcpHarnessConfig,
+    area: Mode,
+    home: &Path,
+    data: &Path,
+    cwd: &Path,
+    setup: &Setup,
+) -> AppResult<Isolation> {
+    if config.use_mock_agent {
+        return Ok(Isolation::default());
+    }
+    match config.effective_provider() {
+        AgentProvider::ClaudeCode => Ok(Isolation {
+            // `settingSources` does not cover the automatic memory of the project.
+            env: vec![("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into())],
+            ..Isolation::default()
+        }),
+        AgentProvider::Codex => {
+            let (folder, home) = (data.join("codex-home"), home.to_owned());
+            let (cwd, shared) = (cwd.to_owned(), setup.shared_dir.clone());
+            let excluded = setup.excluded_skills.clone();
+            // Before the lock: a link can lead to a network folder that does not answer.
+            let (cwd, shared, found) = blocking(CODEX_CONFIG, move || {
+                let found = codex_skills(&home, &cwd, excluded)?;
+                let shared = shared.map(|it| it.canonicalize().unwrap_or(it));
+                Ok((cwd, shared, found))
+            })
+            .await?;
+            let mut lock = CODEX_START.clone().lock_owned().await;
+            // The lock goes along, so that a cancelled connection does not release it in the middle of the write.
+            blocking(CODEX_CONFIG, move || {
+                let off = lock.0.entry(folder.clone()).or_default();
+                off.projects.insert(text(&cwd)?.to_owned());
+                // Also replaces where a link led for an earlier session.
+                off.skills.extend(found);
+                let config = codex_config(off, shared.as_deref());
+                let written = private_store(&folder)
+                    .private_folder(&folder)
+                    .and_then(|()| remove_codex_leftovers(&folder));
+                written.map_err(|_| not_saved(CODEX_CONFIG))?;
+                write_private_atomic(&folder.join("config.toml"), config.as_bytes())
+                    .map_err(|_| not_saved(CODEX_CONFIG))?;
+                Ok(Isolation {
+                    env: vec![("CODEX_HOME".into(), text(&folder)?.into())],
+                    unset: vec!["CODEX_CONFIG"],
+                    lock: Some(lock),
+                    ..Isolation::default()
+                })
+            })
+            .await
+        }
+        AgentProvider::Devin if is_local_devin(config) => {
+            let personal = personal_config(config, home);
+            let store = devin_homes(data);
+            let (cwd, shared, sent) =
+                (cwd.to_owned(), setup.shared_dir.clone(), setup.sent.clone());
+            blocking(DEVIN_CONFIG, move || {
+                let folder = devin_home(&store, area, &cwd, &personal, shared.as_deref(), &sent)?;
+                Ok(Isolation {
+                    env: vec![("XDG_CONFIG_HOME".into(), text(&folder)?.into())],
+                    // By default Devin reuses a process in the background, which has another environment.
+                    args: vec![PROCESS_MODEL.into(), "in-process".into()],
+                    ..Isolation::default()
+                })
+            })
+            .await
+        }
+        AgentProvider::Devin | AgentProvider::Custom => Ok(Isolation::default()),
+    }
+}
+
+/// Parameters of `session/new`, besides the folder and the MCP servers.
+pub(crate) fn session_params(
+    provider: AgentProvider,
+    area: Mode,
+    permission: Option<PermissionMode>,
+    setup: &Setup,
+    params: &mut Value,
+) {
+    let instructions = instructions(setup);
+    match provider {
+        AgentProvider::ClaudeCode => {
+            let plugins = setup.plugin_dirs.iter();
+            let plugins = plugins
+                .map(|path| json!({"type": "local", "path": path.to_string_lossy(), "skipMcpDiscovery": true}));
+            let mut options = json!({
+                "settingSources": [],
+                "strictMcpConfig": true,
+                "plugins": plugins.collect::<Vec<_>>(),
+            });
+            if area == Mode::Design || permission != Some(PermissionMode::Bypass) {
+                options["allowDangerouslySkipPermissions"] = json!(false);
+            }
+            if area == Mode::Design {
+                options["disallowedTools"] = json!(["Bash", "Edit", "Write", "NotebookEdit"]);
+            }
+            params["_meta"] = json!({"claudeCode": {"options": options}});
+            if let Some(text) = instructions {
+                params["_meta"]["systemPrompt"] = json!({"append": text});
+            }
+        }
+        AgentProvider::Codex => {
+            if let Some(shared) = &setup.shared_dir {
+                params["additionalDirectories"] = json!([shared.to_string_lossy()]);
+            }
+            if let Some(text) = instructions {
+                params["systemPrompt"] =
+                    json!({"mode": "append", "content": [{"type": "text", "text": text}]});
+            }
+            // `npx` may have to download a server before it starts.
+            let wait = if setup.servers.is_empty() {
+                5_000
+            } else {
+                30_000
+            };
+            params["_meta"] = json!({"mcpStartupAwaitTimeoutMs": wait});
+        }
+        AgentProvider::Devin | AgentProvider::Custom => {}
+    }
+}
+
+/// `None` when there is no text, because agents refuse an empty one.
+pub(crate) fn instructions(setup: &Setup) -> Option<&str> {
+    let text = setup.instructions.as_deref();
+    text.filter(|text| !text.trim().is_empty())
+}
+
+/// The server as `session/new` takes it. `key` gives the variables that the person configured.
+pub(crate) fn server_json(
+    server: &NamedServer,
+    npx: &Path,
+    http: bool,
+    key: &dyn Fn(&str) -> Option<String>,
+) -> Result<Value, MissingInput> {
+    let folders = [
+        ("CLAUDE_PLUGIN_ROOT", &server.plugin_root),
+        ("CLAUDE_PLUGIN_DATA", &server.plugin_data),
+    ]
+    .map(|(name, path)| (name, path.to_string_lossy().into_owned()));
+    let variable = |name: &str| {
+        let folder = folders.iter().find(|(known, _)| *known == name);
+        let value = folder.map_or_else(|| key(name), |(_, path)| Some(path.clone()));
+        value.filter(|value| !value.trim().is_empty())
+    };
+    let fill = |text: &str| expand(text, &variable);
+    let pairs = |pairs: &BTreeMap<String, String>| -> Result<Vec<Value>, MissingInput> {
+        let pairs = pairs.iter();
+        pairs
+            .map(|(name, value)| Ok(json!({"name": name, "value": fill(value)?})))
+            .collect()
+    };
+    match &server.spec {
+        McpSpec::Local { command, args, env } => {
+            let command = match command.as_str() {
+                "npx" => npx.to_string_lossy().into_owned(),
+                command => fill(command)?,
+            };
+            let args = args.iter().map(|arg| fill(arg));
+            let args = args.collect::<Result<Vec<_>, _>>()?;
+            let mut variables = pairs(env)?;
+            // Claude Code also gives them to the server, whose code may read them.
+            for (name, path) in &folders {
+                if !path.is_empty() && !env.contains_key(*name) {
+                    variables.push(json!({"name": name, "value": path}));
+                }
+            }
+            Ok(json!({"name": server.name, "command": command, "args": args, "env": variables}))
+        }
+        McpSpec::Remote { .. } if !http => Err(MissingInput::HttpUnsupported),
+        McpSpec::Remote { url, headers } => Ok(json!({
+            "type": "http", "name": server.name, "url": fill(url)?, "headers": pairs(headers)?,
+        })),
+    }
+}
+
+/// Replaces `${NAME}` and `${NAME:-default}` once: what comes from a value is not read again. Any other use
+/// of `${`, and a default with braces, which would end too soon, is refused.
+fn expand(text: &str, variable: &dyn Fn(&str) -> Option<String>) -> Result<String, MissingInput> {
+    static CITED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}").unwrap());
+    let literal = |text: &str| match text.contains("${") {
+        true => Err(MissingInput::Malformed),
+        false => Ok(text.to_owned()),
+    };
+    let (mut filled, mut end) = (String::new(), 0);
+    for cited in CITED.captures_iter(text) {
+        let whole = cited.get(0).unwrap();
+        filled += &literal(&text[end..whole.start()])?;
+        let default = cited.get(2).map(|it| it.as_str().to_owned());
+        if default.as_ref().is_some_and(|it| it.contains('{')) {
+            return Err(MissingInput::Malformed);
+        }
+        let value = variable(&cited[1]).or(default);
+        filled.push_str(&value.ok_or_else(|| MissingInput::Key(cited[1].to_owned()))?);
+        end = whole.end();
+    }
+    Ok(filled + &literal(&text[end..])?)
+}
+
+/// Removes the folders that no session used in the last week.
+pub(crate) fn remove_stale() {
+    if let Ok(store) = PluginStore::default_store() {
+        plugins::remove_stale(&store, WEEK);
+    }
+    if let Ok(trust) = AdapterTrustStore::default_store() {
+        plugins::remove_stale(&devin_homes(trust.folder()), WEEK);
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    what: &'static str,
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|_| not_saved(what))?
+}
+
+fn text(path: &Path) -> AppResult<&str> {
+    path.to_str().ok_or_else(|| {
+        AppError::InvalidInput(
+            "O agente não aceita o caminho de uma das pastas desta sessão. Use só nomes em UTF-8."
+                .into(),
+        )
+    })
+}
+
+/// The rules of the plugins for private folders, in a folder of its own.
+fn private_store(folder: &Path) -> PluginStore {
+    PluginStore::with_sessions(folder.into(), folder.into())
+}
+
+/// `SKILL.md` files that Codex would find by itself, and the `excluded` ones.
+fn codex_skills(home: &Path, cwd: &Path, excluded: Vec<PathBuf>) -> AppResult<Skills> {
+    let mut roots = vec![home.join(".agents/skills")];
+    for folder in project_folders(cwd)? {
+        roots.extend([".agents/skills", ".codex/skills"].map(|name| folder.join(name)));
+    }
+    let mut search = SkillSearch::default();
+    for root in roots {
+        // One of them can be a link to another, and then its skills have two paths.
+        search.visited.clear();
+        // Git leaves a file in the place of a link where it does not create them.
+        if readable(fs::metadata(&root))?.is_some_and(|found| found.is_dir()) {
+            search.look_in(&root)?;
+        }
+    }
+    let mut skills = search.found;
+    for path in excluded {
+        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+        skills.insert(text(&path)?.into(), real);
+    }
+    Ok(skills)
+}
+
+/// From the opened folder up to the root of Git, as Codex does. Without Git, only the opened one.
+fn project_folders(cwd: &Path) -> AppResult<Vec<&Path>> {
+    for (above, folder) in cwd.ancestors().enumerate() {
+        if readable(folder.join(".git").try_exists())? == Some(true) {
+            return Ok(cwd.ancestors().take(above + 1).collect());
+        }
+    }
+    Ok(vec![cwd])
+}
+
+/// `None` for what is not there or is closed to the person, because the agent cannot read it either. After
+/// any other failure, a skill could be on without anyone knowing.
+fn readable<T>(result: io::Result<T>) -> AppResult<Option<T>> {
+    match result {
+        Ok(found) => Ok(Some(found)),
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(_) => Err(AppError::InvalidInput(
+            "Não foi possível conferir as pastas de skills deste projeto ou da sua pasta pessoal, e sem isso o Codex não fica isolado. Confira se os atalhos delas abrem e tente de novo.".into(),
+        )),
+    }
+}
+
+/// Codex searches in depth and follows links, so this does the same.
+#[derive(Default)]
+struct SkillSearch {
+    visited: BTreeSet<PathBuf>,
+    found: Skills,
+}
+
+impl SkillSearch {
+    fn look_in(&mut self, folder: &Path) -> AppResult<()> {
+        let Some(real) = readable(folder.canonicalize())? else {
+            return Ok(());
+        };
+        if !self.visited.insert(real) {
+            return Ok(());
+        }
+        if self.visited.len() > MAX_SKILL_FOLDERS {
+            return Err(AppError::InvalidInput(
+                "As pastas de skills deste projeto ou da sua pasta pessoal têm subpastas demais para isolar o Codex. Remova delas o que não for skill.".into(),
+            ));
+        }
+        for entry in readable(fs::read_dir(folder))?.into_iter().flatten() {
+            let Some(entry) = readable(entry)? else {
+                continue;
+            };
+            let path = entry.path();
+            // `metadata` follows links.
+            let Some(found) = readable(fs::metadata(&path))? else {
+                continue;
+            };
+            if found.is_dir() {
+                self.look_in(&path)?;
+            } else if entry.file_name().eq_ignore_ascii_case("SKILL.md") {
+                if let Some(real) = readable(path.canonicalize())? {
+                    self.found.insert(text(&real)?.into(), real.clone());
+                    self.found.insert(text(&path)?.into(), real);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Only by name, because the login and the state of open sessions are in the same folder.
+fn remove_codex_leftovers(home: &Path) -> io::Result<()> {
+    for name in CODEX_LEFTOVERS {
+        remove(&home.join(name))?;
+    }
+    for entry in fs::read_dir(home)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        // The profiles.
+        if name.ends_with(".config.toml") {
+            remove(&entry.path())?;
+        }
+    }
+    let skills = home.join("skills");
+    if !fs::symlink_metadata(&skills).is_ok_and(|found| found.is_dir()) {
+        return remove(&skills);
+    }
+    for entry in fs::read_dir(&skills)? {
+        let entry = entry?;
+        // Codex puts its own there.
+        if entry.file_name() != ".system" || !entry.file_type()?.is_dir() {
+            remove(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// A link is removed, and not what it leads to.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(found) if found.is_dir() => fs::remove_dir_all(path),
+        // Windows removes a link to a folder as a folder.
+        Ok(_) if cfg!(windows) => fs::remove_file(path).or_else(|_| fs::remove_dir(path)),
+        Ok(_) => fs::remove_file(path),
+    }
+}
+
+/// `shared` is what the session being opened receives. A skill there stays on, although another session
+/// left it out, and it is off again in the next file.
+fn codex_config(off: &CodexOff, shared: Option<&Path>) -> String {
+    let mut config = String::from(
+        "project_doc_max_bytes = 0\n\n[features]\napps = false\nplugins = false\nremote_plugin = false\n\
+         memories = false\nexternal_agent_memory_import = false\n\n",
+    );
+    // The adapter trusts a folder without a recorded decision. On Windows it compares the path that the
+    // session opens, and Codex the same path without this prefix.
+    let plain = off.projects.iter().filter_map(|path| {
+        path.strip_prefix(r"\\?\")
+            .filter(|it| !it.starts_with("UNC\\"))
+    });
+    let projects = off.projects.iter().map(String::as_str);
+    for path in projects.chain(plain).collect::<BTreeSet<_>>() {
+        config += &format!("[projects.{}]\ntrust_level = \"untrusted\"\n\n", toml(path));
+    }
+    for (path, real) in &off.skills {
+        if shared.is_some_and(|shared| real.starts_with(shared)) {
+            continue;
+        }
+        config += &format!(
+            "[[skills.config]]\npath = {}\nenabled = false\n\n",
+            toml(path)
+        );
+    }
+    config
+}
+
+/// A JSON string is also a TOML one, except for a character that only TOML forbids.
+fn toml(text: &str) -> String {
+    json!(text).to_string().replace('\u{7f}', "\\u007F")
+}
+
+fn devin_homes(data: &Path) -> PluginStore {
+    private_store(&data.join("devin-home"))
+}
+
+/// Where the person keeps the configuration of other programs. Tests give another `home`, and then the
+/// variable of this process is not about it.
+fn personal_config(config: &AcpHarnessConfig, home: &Path) -> PathBuf {
+    let own = || {
+        let name = std::env::var_os("XDG_CONFIG_HOME");
+        name.filter(|_| dirs::home_dir().as_deref() == Some(home))
+    };
+    let set = config.env.get("XDG_CONFIG_HOME").map(Into::into);
+    let set = set.or_else(own).map(PathBuf::from);
+    set.filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".config"))
+}
+
+/// Sessions that are open together have different folders, also in two copies of the app. A new connection
+/// only uses a folder again to replace the session of the same area and project, with the same set. That
+/// session still uses it until the new process starts, and keeps it if that fails: files that are already
+/// right are not touched.
+fn devin_home(
+    store: &PluginStore,
+    area: Mode,
+    cwd: &Path,
+    personal: &Path,
+    shared: Option<&Path>,
+    sent: &[String],
+) -> AppResult<PathBuf> {
+    let failed = |_| not_saved(DEVIN_CONFIG);
+    let sources = [
+        "cursor",
+        "windsurf",
+        "claude",
+        "codex",
+        "copilot",
+        "agents_standard",
+        "opencode",
+        "vscode",
+        "zed",
+        "kiro",
+        "cloud",
+    ];
+    let sources: BTreeMap<_, _> = sources.map(|name| (name, false)).into();
+    let mut files = vec![PackageFile {
+        path: "config.json".into(),
+        bytes: json!({"version": 1, "read_config_from": sources})
+            .to_string()
+            .into(),
+        executable: false,
+    }];
+    if let Some(shared) = shared {
+        for mut file in read_tree(&shared.join(".agents/skills")).map_err(failed)? {
+            file.path = Path::new("skills").join(file.path);
+            files.push(file);
+        }
+    }
+    let area = if area == Mode::Design {
+        "design"
+    } else {
+        "code"
+    };
+    let set = json!([
+        std::process::id(),
+        area,
+        cwd.to_string_lossy(),
+        digest(&files),
+        sent,
+        personal.to_string_lossy()
+    ]);
+    let folder = store.sessions().join(hex(&Sha256::digest(set.to_string())));
+    // Before the check of the content, so that a cleanup in another window leaves the folder alone.
+    let _ = plugins::renew(store, &folder);
+    // Whatever a session wrote there does not reach the next one.
+    store.place(&folder, "devin", &files, DEVIN_CONFIG)?;
+    link_entries(personal, &folder).map_err(failed)?;
+    Ok(folder)
+}
+
+/// Links everything of the person except what is of Devin, in its two names, because `git` and `gh` read the same folder.
+fn link_entries(personal: &Path, folder: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(personal) {
+        Ok(entries) => entries,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(())
+        }
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let name = entry?.file_name();
+        if ["devin", "cognition"]
+            .iter()
+            .any(|own| name.eq_ignore_ascii_case(own))
+        {
+            continue;
+        }
+        match link(&personal.join(&name), &folder.join(&name)) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            // Links take a permission there, and few programs use this folder.
+            Err(_) if cfg!(windows) => {}
+            done => done?,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn link(target: &Path, place: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, place)
+}
+
+#[cfg(windows)]
+fn link(target: &Path, place: &Path) -> io::Result<()> {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    if target.is_dir() {
+        symlink_dir(target, place)
+    } else {
+        symlink_file(target, place)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design_systems::plugins::{remove_stale, McpSpec};
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
+    use tempfile::TempDir;
+
+    /// Folders of a simulated person and project. `real` because macOS reaches the temporary folder by a link.
+    struct Place {
+        _root: TempDir,
+        root: PathBuf,
+        home: PathBuf,
+        data: PathBuf,
+        repo: PathBuf,
+    }
+
+    impl Place {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let root = folder.path().canonicalize().unwrap();
+            let (home, data) = (root.join("home"), root.join("data"));
+            let repo = root.join("outer/repo");
+            for path in [&home, &data, &repo] {
+                fs::create_dir_all(path).unwrap();
+            }
+            Self {
+                _root: folder,
+                root,
+                home,
+                data,
+                repo,
+            }
+        }
+
+        fn put(&self, path: &str, text: &str) -> PathBuf {
+            let path = self.root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        }
+
+        async fn prepare(&self, config: &AcpHarnessConfig, area: Mode, setup: &Setup) -> Isolation {
+            prepare(config, area, &self.home, &self.data, &self.repo, setup)
+                .await
+                .unwrap()
+        }
+
+        async fn try_codex(&self) -> AppResult<Isolation> {
+            let config = config(AgentProvider::Codex);
+            let (home, data, repo) = (&self.home, &self.data, &self.repo);
+            prepare(&config, Mode::Code, home, data, repo, &Setup::default()).await
+        }
+
+        async fn codex_config(&self, setup: &Setup) -> String {
+            self.prepare(&config(AgentProvider::Codex), Mode::Code, setup)
+                .await;
+            fs::read_to_string(self.data.join("codex-home/config.toml")).unwrap()
+        }
+    }
+
+    /// Whether `config.toml` turns off the skill with this path.
+    fn is_off(config: &str, path: &Path) -> bool {
+        let path = json!(path.to_str().unwrap());
+        config.contains(&format!("path = {path}\nenabled = false\n"))
+    }
+
+    fn config(provider: AgentProvider) -> AcpHarnessConfig {
+        AcpHarnessConfig {
+            provider: Some(provider),
+            ..Default::default()
+        }
+    }
+
+    fn value<'a>(isolation: &'a Isolation, name: &str) -> Option<&'a str> {
+        let mut env = isolation.env.iter();
+        env.find(|(key, _)| key == name).map(|(_, it)| it.as_str())
+    }
+
+    /// What the process would get, over the environment that the person configured.
+    fn environment(
+        isolation: &Isolation,
+        person: &[(&str, &str)],
+    ) -> BTreeMap<String, Option<String>> {
+        let mut command = Command::new("agent");
+        command.envs(person.iter().copied());
+        isolation.apply(&mut command);
+        let text = |it: &std::ffi::OsStr| it.to_str().unwrap().to_owned();
+        let env = command.as_std().get_envs();
+        env.map(|(key, value)| (text(key), value.map(text)))
+            .collect()
+    }
+
+    fn params(
+        provider: AgentProvider,
+        area: Mode,
+        permission: Option<PermissionMode>,
+        setup: &Setup,
+    ) -> Value {
+        let mut params = json!({"cwd": "/repo", "mcpServers": []});
+        session_params(provider, area, permission, setup, &mut params);
+        params
+    }
+
+    fn local(command: &str, args: &[&str], env: &[(&str, &str)]) -> McpSpec {
+        McpSpec::Local {
+            command: command.into(),
+            args: args.iter().map(|it| it.to_string()).collect(),
+            env: pairs(env),
+        }
+    }
+
+    fn pairs(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        let pairs = pairs.iter();
+        pairs.map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    fn server(spec: McpSpec) -> NamedServer {
+        NamedServer {
+            name: "probe".into(),
+            spec,
+            plugin_root: "/plugins/probe".into(),
+            plugin_data: "/data/probe".into(),
+        }
+    }
+
+    const MODES: [Option<PermissionMode>; 5] = [
+        None,
+        Some(PermissionMode::Manual),
+        Some(PermissionMode::Edit),
+        Some(PermissionMode::Smart),
+        Some(PermissionMode::Bypass),
+    ];
+
+    #[test]
+    fn claude_is_isolated_in_every_area_and_permission_mode() {
+        let setup = Setup {
+            plugin_dirs: vec!["/session/plugins/a".into()],
+            instructions: Some("Use tabs.".into()),
+            ..Setup::default()
+        };
+        for area in [Mode::Design, Mode::Code] {
+            for permission in MODES {
+                let given = params(AgentProvider::ClaudeCode, area, permission, &setup);
+                let options = &given["_meta"]["claudeCode"]["options"];
+                assert_eq!(options["settingSources"], json!([]));
+                assert_eq!(options["strictMcpConfig"], true);
+                assert_eq!(
+                    options["plugins"],
+                    json!([{"type": "local", "path": "/session/plugins/a", "skipMcpDiscovery": true}])
+                );
+                assert_eq!(
+                    given["_meta"]["systemPrompt"],
+                    json!({"append": "Use tabs."})
+                );
+
+                let empty = params(
+                    AgentProvider::ClaudeCode,
+                    area,
+                    permission,
+                    &Setup::default(),
+                );
+                let options = &empty["_meta"]["claudeCode"]["options"];
+                assert_eq!(options["settingSources"], json!([]));
+                assert_eq!(options["strictMcpConfig"], true);
+                assert!(empty["_meta"].get("systemPrompt").is_none());
+
+                let bypass = area == Mode::Code && permission == Some(PermissionMode::Bypass);
+                let skip = options.get("allowDangerouslySkipPermissions");
+                assert_eq!(skip, (!bypass).then_some(&json!(false)));
+            }
+        }
+    }
+
+    #[test]
+    fn design_keeps_its_disallowed_tools() {
+        let setup = Setup::default();
+        for permission in MODES {
+            let of = |area| {
+                let params = params(AgentProvider::ClaudeCode, area, permission, &setup);
+                params["_meta"]["claudeCode"]["options"]["disallowedTools"].clone()
+            };
+            assert_eq!(
+                of(Mode::Design),
+                json!(["Bash", "Edit", "Write", "NotebookEdit"])
+            );
+            assert!(of(Mode::Code).is_null());
+        }
+    }
+
+    #[test]
+    fn only_codex_and_claude_receive_parameters() {
+        let setup = Setup {
+            shared_dir: Some("/session/shared".into()),
+            servers: vec![server(local("node", &[], &[]))],
+            instructions: Some("Use tabs.".into()),
+            ..Setup::default()
+        };
+        let codex = |setup: &Setup| params(AgentProvider::Codex, Mode::Code, None, setup);
+        assert_eq!(
+            codex(&setup),
+            json!({
+                "cwd": "/repo",
+                "mcpServers": [],
+                "additionalDirectories": ["/session/shared"],
+                "systemPrompt": {"mode": "append", "content": [{"type": "text", "text": "Use tabs."}]},
+                "_meta": {"mcpStartupAwaitTimeoutMs": 30000}
+            })
+        );
+        // The adapter refuses empty instructions.
+        let blank = Setup {
+            instructions: Some(" \n".into()),
+            ..Setup::default()
+        };
+        assert_eq!(
+            codex(&blank),
+            json!({"cwd": "/repo", "mcpServers": [], "_meta": {"mcpStartupAwaitTimeoutMs": 5000}})
+        );
+        for provider in [AgentProvider::Devin, AgentProvider::Custom] {
+            assert_eq!(
+                params(provider, Mode::Code, None, &setup),
+                json!({"cwd": "/repo", "mcpServers": []})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_does_not_use_its_automatic_memory() {
+        let place = Place::new();
+        for area in [Mode::Design, Mode::Code] {
+            let config = config(AgentProvider::ClaudeCode);
+            let isolation = place.prepare(&config, area, &Setup::default()).await;
+            assert_eq!(
+                value(&isolation, "CLAUDE_CODE_DISABLE_AUTO_MEMORY"),
+                Some("1")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn codex_home_wins_over_the_person_environment() {
+        let place = Place::new();
+        let config = config(AgentProvider::Codex);
+        let isolation = place
+            .prepare(&config, Mode::Design, &Setup::default())
+            .await;
+        let env = environment(
+            &isolation,
+            &[
+                ("CODEX_HOME", "/personal"),
+                ("CODEX_CONFIG", "{\"model\":\"personal\"}"),
+                ("CODEX_API_KEY", "kept"),
+            ],
+        );
+        let home = place.data.join("codex-home");
+        assert_eq!(env["CODEX_HOME"].as_deref(), home.to_str());
+        // Removed, and not only absent: this process may have it too.
+        assert_eq!(env["CODEX_CONFIG"], None);
+        assert_eq!(env["CODEX_API_KEY"].as_deref(), Some("kept"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&home), 0o700);
+            assert_eq!(mode(&home.join("config.toml")), 0o600);
+        }
+    }
+
+    #[tokio::test]
+    async fn codex_config_distrusts_the_project_and_turns_off_personal_and_excluded_skills() {
+        let place = Place::new();
+        fs::create_dir_all(place.root.join("outer/.git")).unwrap();
+        let off = [
+            place.put("home/.agents/skills/personal/SKILL.md", ""),
+            place.put("home/.agents/skills/group/nested/SKILL.md", ""),
+            place.put("outer/.agents/skills/above/SKILL.md", ""),
+            place.put("outer/.codex/skills/above/SKILL.md", ""),
+            place.put("outer/repo/.agents/skills/own/SKILL.md", ""),
+            place.put("outer/repo/.codex/skills/a \"quoted\" one/SKILL.md", ""),
+            place.root.join("elsewhere/SKILL.md"),
+        ];
+        place.put(".agents/skills/outside-git/SKILL.md", "");
+        place.put("home/.agents/skills/personal/README.md", "");
+        let setup = Setup {
+            excluded_skills: vec![off[6].clone()],
+            ..Setup::default()
+        };
+        let config = place.codex_config(&setup).await;
+        let quoted = |path: &Path| json!(path.to_str().unwrap()).to_string();
+        assert_eq!(
+            config[..config.find("[[skills.config]]").unwrap()],
+            format!(
+                "project_doc_max_bytes = 0\n\n[features]\napps = false\nplugins = false\nremote_plugin = false\n\
+                 memories = false\nexternal_agent_memory_import = false\n\n\
+                 [projects.{}]\ntrust_level = \"untrusted\"\n\n",
+                quoted(&place.repo)
+            )
+        );
+        for path in &off {
+            let entry = format!(
+                "[[skills.config]]\npath = {}\nenabled = false\n",
+                quoted(path)
+            );
+            assert!(config.contains(&entry), "{path:?}");
+        }
+        assert_eq!(config.matches("[[skills.config]]").count(), off.len());
+    }
+
+    #[tokio::test]
+    async fn codex_only_looks_at_the_opened_folder_without_git() {
+        let place = Place::new();
+        place.put("outer/.agents/skills/above/SKILL.md", "");
+        let own = place.put("outer/repo/.agents/skills/own/SKILL.md", "");
+        let config = place.codex_config(&Setup::default()).await;
+        assert!(config.contains(own.to_str().unwrap()));
+        assert_eq!(config.matches("[[skills.config]]").count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_config_follows_links_but_keeps_what_the_session_received() {
+        use std::os::unix::fs::symlink;
+        let place = Place::new();
+        let real = place.put("elsewhere/linked/SKILL.md", "");
+        let sent = place.put("session/shared/.agents/skills/given/SKILL.md", "");
+        let skills = place.home.join(".agents/skills");
+        fs::create_dir_all(&skills).unwrap();
+        symlink(real.parent().unwrap(), skills.join("linked")).unwrap();
+        symlink(sent.parent().unwrap(), skills.join("given")).unwrap();
+        symlink(&skills, skills.join("loop")).unwrap();
+        symlink("nowhere", skills.join("broken")).unwrap();
+        let setup = Setup {
+            shared_dir: Some(place.root.join("session/shared")),
+            ..Setup::default()
+        };
+        let config = place.codex_config(&setup).await;
+        for path in [&real, &skills.join("linked/SKILL.md")] {
+            let entry = format!("path = {}\n", json!(path.to_str().unwrap()));
+            assert!(config.contains(&entry), "{path:?}");
+        }
+        assert!(!config.contains("given"));
+    }
+
+    /// Codex may name a skill by any of the folders that lead to it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_config_names_a_skill_by_every_folder_that_leads_to_it() {
+        let place = Place::new();
+        let real = place.put("outer/repo/.agents/skills/own/SKILL.md", "");
+        fs::create_dir_all(place.repo.join(".codex")).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", place.repo.join(".codex/skills")).unwrap();
+        let config = place.codex_config(&Setup::default()).await;
+        for path in [&real, &place.repo.join(".codex/skills/own/SKILL.md")] {
+            let entry = format!(
+                "path = {}\nenabled = false\n",
+                json!(path.to_str().unwrap())
+            );
+            assert!(config.contains(&entry), "{path:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn codex_config_is_written_again_for_each_connection() {
+        let place = Place::new();
+        let old = place.put("outer/repo/.agents/skills/old/SKILL.md", "");
+        assert!(place
+            .codex_config(&Setup::default())
+            .await
+            .contains("/old/"));
+        fs::remove_file(old).unwrap();
+        place.put("data/codex-home/config.toml", "project_doc_max_bytes = 9\n");
+        let config = place.codex_config(&Setup::default()).await;
+        assert!(config.starts_with("project_doc_max_bytes = 0\n") && !config.contains("= 9"));
+        // An open session may still have it.
+        assert!(config.contains("/old/"));
+    }
+
+    /// Codex reads the file again when its server restarts, with the sessions of other folders open.
+    #[tokio::test]
+    async fn codex_config_keeps_what_the_open_sessions_need() {
+        let mut place = Place::new();
+        let first = place.repo.clone();
+        let own = place.put("outer/repo/.agents/skills/own/SKILL.md", "");
+        let excluded = place.root.join("elsewhere/SKILL.md");
+        let setup = Setup {
+            excluded_skills: vec![excluded.clone()],
+            ..Setup::default()
+        };
+        place.codex_config(&setup).await;
+        place.repo = place.root.join("other");
+        fs::create_dir(&place.repo).unwrap();
+        let config = place.codex_config(&Setup::default()).await;
+        for repo in [&first, &place.repo] {
+            let entry = format!(
+                "[projects.{}]\ntrust_level = \"untrusted\"\n",
+                json!(repo.to_str().unwrap())
+            );
+            assert_eq!(config.matches(&entry).count(), 1, "{repo:?}");
+        }
+        assert!(is_off(&config, &own) && is_off(&config, &excluded));
+
+        // Another folder of app data has its own sessions.
+        let other = Place::new().codex_config(&Setup::default()).await;
+        assert_eq!(other.matches("[projects.").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_skill_is_right_for_the_session_being_opened() {
+        let delivered_and_excluded = |place: &Place| {
+            let given = place.put("session/shared/.agents/skills/given/SKILL.md", "");
+            let delivers = Setup {
+                shared_dir: Some(place.root.join("session/shared")),
+                ..Setup::default()
+            };
+            let excludes = Setup {
+                excluded_skills: vec![given.clone()],
+                ..Setup::default()
+            };
+            (given, delivers, excludes)
+        };
+        let place = Place::new();
+        let (given, delivers, excludes) = delivered_and_excluded(&place);
+        assert!(is_off(&place.codex_config(&excludes).await, &given));
+        assert!(!is_off(&place.codex_config(&delivers).await, &given));
+        // The first session may still be open.
+        let config = place.codex_config(&Setup::default()).await;
+        assert!(is_off(&config, &given));
+
+        let place = Place::new();
+        let (given, delivers, excludes) = delivered_and_excluded(&place);
+        assert!(!is_off(&place.codex_config(&delivers).await, &given));
+        assert!(is_off(&place.codex_config(&excludes).await, &given));
+    }
+
+    /// Where a link led for an earlier session does not matter.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_personal_link_that_now_leads_to_a_delivered_skill_stays_on() {
+        use std::os::unix::fs::symlink;
+        let place = Place::new();
+        let old = place.put("elsewhere/given/SKILL.md", "");
+        let given = place.put("session/shared/.agents/skills/given/SKILL.md", "");
+        let link = place.home.join(".agents/skills/given");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(old.parent().unwrap(), &link).unwrap();
+        let config = place.codex_config(&Setup::default()).await;
+        assert!(is_off(&config, &link.join("SKILL.md")));
+        fs::remove_file(&link).unwrap();
+        symlink(given.parent().unwrap(), &link).unwrap();
+        let setup = Setup {
+            shared_dir: Some(place.root.join("session/shared")),
+            ..Setup::default()
+        };
+        let config = place.codex_config(&setup).await;
+        assert!(!is_off(&config, &link.join("SKILL.md")) && !is_off(&config, &given));
+        assert!(is_off(&config, &old));
+    }
+
+    #[tokio::test]
+    async fn what_a_codex_session_leaves_does_not_reach_the_next_one() {
+        let place = Place::new();
+        let left = [
+            "rules/default.rules",
+            "AGENTS.md",
+            "AGENTS.override.md",
+            "prompts/a.md",
+            "agents/a.toml",
+            "hooks.json",
+            "work.config.toml",
+            "skills/left/SKILL.md",
+            "skills/loose.md",
+        ];
+        let kept = [
+            "auth.json",
+            "sessions/2026/12/27/open.jsonl",
+            "state_5.sqlite",
+            "history.jsonl",
+            "installation_id",
+            "log/codex.log",
+            "skills/.system/creator/SKILL.md",
+        ];
+        for path in left.iter().chain(&kept) {
+            place.put(&format!("data/codex-home/{path}"), path);
+        }
+        let config = place.codex_config(&Setup::default()).await;
+        assert!(config.starts_with("project_doc_max_bytes = 0\n"));
+        let home = place.data.join("codex-home");
+        for path in left {
+            let entry = path.split('/').next().unwrap();
+            let gone = if entry == "skills" { path } else { entry };
+            assert!(!home.join(gone).exists(), "{gone}");
+        }
+        assert!(!home.join("skills/left").exists());
+        for path in kept {
+            assert_eq!(fs::read_to_string(home.join(path)).unwrap(), path);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn links_that_a_codex_session_leaves_are_removed_without_following_them() {
+        use std::os::unix::fs::symlink;
+        let place = Place::new();
+        let personal = place.put("home/personal/SKILL.md", "personal");
+        let target = personal.parent().unwrap();
+        let home = place.data.join("codex-home");
+        fs::create_dir_all(home.join("skills")).unwrap();
+        let links = [
+            "rules",
+            "AGENTS.md",
+            "x.config.toml",
+            "skills/linked",
+            "skills/.system",
+        ];
+        for path in links {
+            symlink(target, home.join(path)).unwrap();
+        }
+        symlink("nowhere", home.join("hooks.json")).unwrap();
+        place.codex_config(&Setup::default()).await;
+        for path in links.iter().chain(&["hooks.json"]) {
+            assert!(home.join(path).symlink_metadata().is_err(), "{path}");
+        }
+        fs::remove_dir(home.join("skills")).unwrap();
+        symlink(target, home.join("skills")).unwrap();
+        place.codex_config(&Setup::default()).await;
+        assert!(home.join("skills").symlink_metadata().is_err());
+        assert_eq!(fs::read_to_string(&personal).unwrap(), "personal");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_is_refused_when_something_left_there_cannot_be_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let place = Place::new();
+        let rules = place.put("data/codex-home/rules/default.rules", "");
+        let mode = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(rules.parent().unwrap(), mode).unwrap();
+        };
+        mode(0o500);
+        let result = place.try_codex().await;
+        mode(0o700);
+        let message = result.err().unwrap().to_string();
+        assert!(message.contains("a configuração do Codex"));
+        assert!(!message.contains(place.root.to_str().unwrap()));
+        assert!(!place.data.join("codex-home/config.toml").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_is_refused_when_a_skill_folder_cannot_be_checked() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let place = Place::new();
+        // The agent of the same person cannot read this one either.
+        let closed = place.home.join(".agents/skills/closed");
+        fs::create_dir_all(&closed).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let result = place.try_codex().await;
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_ok());
+        drop(result);
+
+        symlink("self", place.home.join(".agents/skills/self")).unwrap();
+        let message = place.try_codex().await.err().unwrap().to_string();
+        assert!(message.contains("pastas de skills"), "{message}");
+        assert!(!message.contains(place.root.to_str().unwrap()));
+    }
+
+    /// Where Git does not create links, it leaves a file with the path in their place.
+    #[tokio::test]
+    async fn a_file_in_the_place_of_a_skill_folder_has_no_skills() {
+        let place = Place::new();
+        place.put("outer/repo/.codex/skills", "../.agents/skills");
+        assert!(place.try_codex().await.is_ok());
+
+        let place = Place::new();
+        for path in ["home/.agents", "outer/repo/.agents", "outer/repo/.codex"] {
+            place.put(path, "");
+        }
+        assert!(place.try_codex().await.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_path_that_codex_does_not_take_only_refuses_its_own_session() {
+        use std::os::unix::ffi::OsStringExt;
+        let place = Place::new();
+        let name = std::ffi::OsString::from_vec(vec![0xff]);
+        let setup = Setup {
+            excluded_skills: vec![place.root.join(name)],
+            ..Setup::default()
+        };
+        let config = config(AgentProvider::Codex);
+        let (home, data, repo) = (&place.home, &place.data, &place.repo);
+        let result = prepare(&config, Mode::Code, home, data, repo, &setup).await;
+        assert!(result.err().unwrap().to_string().contains("UTF-8"));
+        assert!(place.try_codex().await.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_codex_connection_does_not_wait_forever_nor_scan_while_it_has_the_lock() {
+        let place = Place::new();
+        let held = CODEX_START.clone().lock_owned().await;
+        tokio::time::pause();
+        let result = tokio::time::timeout(Duration::from_secs(600), place.try_codex());
+        let message = result.await.unwrap().err().unwrap().to_string();
+        assert!(message.contains("demorou demais"), "{message}");
+        // The scan fails before it needs the lock, so a folder that hangs does not hold it.
+        let skills = place.home.join(".agents/skills");
+        fs::create_dir_all(&skills).unwrap();
+        std::os::unix::fs::symlink("self", skills.join("self")).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(600), place.try_codex());
+        let message = result.await.unwrap().err().unwrap().to_string();
+        assert!(message.contains("pastas de skills") && !message.contains("demorou demais"));
+        drop(held);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_is_refused_when_its_folder_is_a_link() {
+        let place = Place::new();
+        std::os::unix::fs::symlink(&place.home, place.data.join("codex-home")).unwrap();
+        let config = config(AgentProvider::Codex);
+        let (home, data, repo) = (&place.home, &place.data, &place.repo);
+        let result = prepare(&config, Mode::Code, home, data, repo, &Setup::default()).await;
+        let message = result.err().unwrap().to_string();
+        assert!(message.contains("a configuração do Codex"));
+        assert!(!message.contains(place.root.to_str().unwrap()));
+        assert!(!place.home.join("config.toml").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn devin_gets_its_own_folder_and_keeps_git_and_gh() {
+        let mut place = Place::new();
+        place.put("home/.config/git/config", "[user]\n");
+        place.put("home/.config/gh/hosts.yml", "");
+        place.put("home/.config/devin/config.json", "{\"mcpServers\":{}}");
+        place.put("home/.config/Devin/AGENTS.md", "personal");
+        place.put("home/.config/Cognition/AGENTS.md", "personal");
+        place.put("session/shared/.agents/skills/given/SKILL.md", "given");
+        let setup = Setup {
+            shared_dir: Some(place.root.join("session/shared")),
+            sent: vec!["skill:given/skill:given@000000000000".into()],
+            ..Setup::default()
+        };
+        let config = config(AgentProvider::Devin);
+        let isolation = place.prepare(&config, Mode::Code, &setup).await;
+
+        let folder = PathBuf::from(value(&isolation, "XDG_CONFIG_HOME").unwrap());
+        assert_eq!(folder.parent(), Some(&*place.data.join("devin-home")));
+        // The person keeps the login, which is in the data folder.
+        assert_eq!(value(&isolation, "XDG_DATA_HOME"), None);
+        let read = |path: &str| fs::read_to_string(folder.join(path)).unwrap();
+        let written: Value = serde_json::from_str(&read("devin/config.json")).unwrap();
+        assert_eq!(
+            written,
+            json!({"version": 1, "read_config_from": {
+                "cursor": false, "windsurf": false, "claude": false, "codex": false, "copilot": false,
+                "agents_standard": false, "opencode": false, "vscode": false, "zed": false, "kiro": false,
+                "cloud": false,
+            }})
+        );
+        assert_eq!(read("devin/skills/given/SKILL.md"), "given");
+        assert_eq!(read("git/config"), "[user]\n");
+        assert_eq!(
+            fs::read_link(folder.join("gh")).unwrap(),
+            place.home.join(".config/gh")
+        );
+        assert!(!folder.join("devin/AGENTS.md").exists());
+        assert!(!folder.join("Cognition").exists());
+
+        // What a session left there does not reach the next one, and a new personal entry does.
+        fs::write(folder.join("devin/AGENTS.md"), "left").unwrap();
+        fs::write(folder.join("devin/config.json"), "{}").unwrap();
+        place.put("home/.config/other/file", "");
+        let again = place.prepare(&config, Mode::Code, &setup).await;
+        assert_eq!(value(&again, "XDG_CONFIG_HOME"), folder.to_str());
+        assert!(!folder.join("devin/AGENTS.md").exists());
+        assert!(read("devin/config.json").contains("read_config_from"));
+        assert!(folder.join("other/file").exists());
+
+        // An open session never has its folder changed by another one.
+        for (area, setup) in [(Mode::Design, &setup), (Mode::Code, &Setup::default())] {
+            let other = place.prepare(&config, area, setup).await;
+            assert_ne!(value(&other, "XDG_CONFIG_HOME"), folder.to_str());
+        }
+        // Templates and diagnostics open a folder of their own.
+        place.repo = place.root.join("other");
+        let other = place.prepare(&config, Mode::Code, &setup).await;
+        assert_ne!(value(&other, "XDG_CONFIG_HOME"), folder.to_str());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_old_devin_folder_is_removed_without_touching_the_person_files() {
+        let place = Place::new();
+        let personal = place.put("home/.config/git/config", "[user]\n");
+        let config = config(AgentProvider::Devin);
+        let mut folders = Vec::new();
+        for area in [Mode::Design, Mode::Code] {
+            let isolation = place.prepare(&config, area, &Setup::default()).await;
+            folders.push(PathBuf::from(value(&isolation, "XDG_CONFIG_HOME").unwrap()));
+        }
+        let week = Duration::from_secs(7 * 24 * 60 * 60);
+        let old = SystemTime::now() - 2 * week;
+        fs::File::open(&folders[0])
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        remove_stale(&devin_homes(&place.data), week);
+        assert!(!folders[0].exists() && folders[1].exists());
+        assert_eq!(fs::read_to_string(&personal).unwrap(), "[user]\n");
+
+        // Using it again keeps it.
+        fs::File::open(&folders[1])
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        place.prepare(&config, Mode::Code, &Setup::default()).await;
+        remove_stale(&devin_homes(&place.data), week);
+        assert!(folders[1].exists());
+    }
+
+    #[tokio::test]
+    async fn devin_runs_in_its_own_process_without_another_config() {
+        let place = Place::new();
+        let config = config(AgentProvider::Devin);
+        let isolation = place.prepare(&config, Mode::Code, &Setup::default()).await;
+        let with = |args: &[&str]| {
+            let args: Vec<_> = args.iter().map(|it| it.to_string()).collect();
+            isolation.args_with(&args)
+        };
+        let expected = ["--process-model", "in-process", "acp", "--model", "x"];
+        for args in [
+            &["acp", "--model", "x"][..],
+            &["--config", "/personal", "acp", "--model", "x"],
+            &["acp", "--config=/personal", "--model", "x"],
+            &["acp", "--process-model", "daemon", "--model", "x"],
+            &["--process-model=daemon", "acp", "--model", "x", "--config"],
+        ] {
+            assert_eq!(with(args), expected, "{args:?}");
+        }
+        let args = ["--config".to_owned(), "kept".to_owned()];
+        assert_eq!(Isolation::default().args_with(&args), args);
+    }
+
+    #[test]
+    fn variables_become_paths_keys_or_a_missing_input() {
+        let key = |name: &str| match name {
+            "TOKEN" => Some("secret".to_owned()),
+            "BLANK" => Some(" ".to_owned()),
+            _ => None,
+        };
+        let json_of = |spec| server_json(&server(spec), Path::new("/bin/npx"), true, &key);
+        assert_eq!(
+            json_of(local(
+                "npx",
+                &[
+                    "${CLAUDE_PLUGIN_ROOT}/a",
+                    "${CLAUDE_PLUGIN_DATA}",
+                    "${X:-d}",
+                    "${TOKEN:-d}",
+                    "${BLANK:-}",
+                    "$TOKEN"
+                ],
+                &[("KEY", "Bearer ${TOKEN}")],
+            )),
+            Ok(json!({
+                "name": "probe",
+                "command": "/bin/npx",
+                "args": ["/plugins/probe/a", "/data/probe", "d", "secret", "", "$TOKEN"],
+                "env": [
+                    {"name": "KEY", "value": "Bearer secret"},
+                    {"name": "CLAUDE_PLUGIN_ROOT", "value": "/plugins/probe"},
+                    {"name": "CLAUDE_PLUGIN_DATA", "value": "/data/probe"},
+                ]
+            }))
+        );
+        for name in ["OTHER", "BLANK"] {
+            let missing = Err(MissingInput::Key(name.into()));
+            let cited = format!("--key=${{{name}}}");
+            assert_eq!(json_of(local("node", &[&cited], &[])), missing);
+            assert_eq!(json_of(local("node", &[], &[("KEY", &cited)])), missing);
+            assert_eq!(json_of(local(&cited, &[], &[])), missing);
+        }
+
+        // Neither literal text nor a part of a value, with or without the variable.
+        for cited in [
+            "${OTHER:-${TOKEN}}",
+            "${TOKEN:-${OTHER}}",
+            "${TOKEN:-{\"a\":1}}",
+            "${1X}",
+            "${TOKEN",
+            "${}",
+            "${TOKEN}/${TOKEN-x}",
+        ] {
+            let malformed = Err(MissingInput::Malformed);
+            assert_eq!(json_of(local("node", &[cited], &[])), malformed, "{cited}");
+            assert_eq!(json_of(local("node", &[], &[("K", cited)])), malformed);
+            assert_eq!(json_of(local(cited, &[], &[])), malformed);
+        }
+
+        // Not from a plugin, so it has no folder to give.
+        let mut loose = server(local("node", &["${CLAUDE_PLUGIN_ROOT}"], &[]));
+        (loose.plugin_root, loose.plugin_data) = Default::default();
+        let missing = Err(MissingInput::Key("CLAUDE_PLUGIN_ROOT".into()));
+        assert_eq!(server_json(&loose, Path::new("npx"), true, &key), missing);
+        loose.spec = local("node", &[], &[]);
+        let plain = json!({"name": "probe", "command": "node", "args": [], "env": []});
+        assert_eq!(server_json(&loose, Path::new("npx"), true, &key), Ok(plain));
+    }
+
+    #[test]
+    fn a_remote_server_needs_an_agent_that_speaks_http() {
+        let remote = server(McpSpec::Remote {
+            url: "https://${HOST:-example.com}/mcp".into(),
+            headers: pairs(&[("Authorization", "Bearer ${TOKEN}")]),
+        });
+        let npx = Path::new("npx");
+        let key = |name: &str| (name == "TOKEN").then(|| "secret".to_owned());
+        assert_eq!(
+            server_json(&remote, npx, true, &key),
+            Ok(json!({
+                "type": "http",
+                "name": "probe",
+                "url": "https://example.com/mcp",
+                "headers": [{"name": "Authorization", "value": "Bearer secret"}]
+            }))
+        );
+        assert_eq!(
+            server_json(&remote, npx, false, &key),
+            Err(MissingInput::HttpUnsupported)
+        );
+        let missing = Err(MissingInput::Key("TOKEN".into()));
+        assert_eq!(server_json(&remote, npx, true, &|_| None), missing);
+    }
+
+    #[tokio::test]
+    async fn the_mock_agent_is_left_alone() {
+        let place = Place::new();
+        for provider in [
+            AgentProvider::Devin,
+            AgentProvider::Codex,
+            AgentProvider::ClaudeCode,
+        ] {
+            let config = AcpHarnessConfig {
+                use_mock_agent: true,
+                ..config(provider)
+            };
+            let isolation = place
+                .prepare(&config, Mode::Design, &Setup::default())
+                .await;
+            assert!(
+                isolation.env.is_empty() && isolation.unset.is_empty() && isolation.args.is_empty()
+            );
+        }
+        assert_eq!(fs::read_dir(&place.data).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn agents_that_the_app_cannot_isolate_are_left_alone() {
+        let place = Place::new();
+        let mut configs = vec![config(AgentProvider::Custom)];
+        for flag in ["--cloud", "--sandbox"] {
+            let args = vec!["acp".into(), flag.into()];
+            configs.push(AcpHarnessConfig {
+                args,
+                ..config(AgentProvider::Devin)
+            });
+        }
+        for config in configs {
+            let isolation = place.prepare(&config, Mode::Code, &Setup::default()).await;
+            assert!(isolation.env.is_empty() && isolation.args.is_empty());
+        }
+        assert_eq!(fs::read_dir(&place.data).unwrap().count(), 0);
+    }
+}

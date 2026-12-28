@@ -346,7 +346,7 @@ export function installTauri() {
     return {
       connected, sessionId: connected ? mode : null,
       agentName: agentNameFor(workspace.acpConfig), agentVersion: "1.0.0", protocolVersion: 1,
-      isMock, cwd: path, designMcps: [],
+      isMock, cwd: path, sent: [],
       mcpLive: connected && !window.mcpDown, mcpAttached: connected && workspace.acpConfig.attachMcpServer !== false,
       devtoolsAttached: connected && mode === "code" && !isMock && !!browser?.share,
       details: {
@@ -1823,10 +1823,10 @@ export function installTauri() {
           const connected = session(mode, true);
           if (mode === "code" && args.omitBraid) connected.mcpLive = connected.mcpAttached = false;
           if (mode === "code" && args.omitDevtools) connected.devtoolsAttached = false;
-          sessions.set(mode, { ...connected, designMcps: [...window.designToolkit.servers,
+          sessions.set(mode, { ...connected, sent: [...window.designToolkit.servers,
             ...window.designToolkit.market.items.filter((i) => i.pinned && i.server)
               .map((i) => ({ ...i, package: `@modelcontextprotocol/server-${i.id}@${i.version}` }))]
-            .filter((server) => args.approveMcps?.includes(server.package)).map((server) => server.id) });
+            .filter((server) => args.approveMcps?.includes(server.package)).map((server) => `mcp:${server.id}/mcp:${server.id}@0123456789ab`) });
           return sessions.get(mode);
         case "acp_disconnect":
           sessions.delete(mode);

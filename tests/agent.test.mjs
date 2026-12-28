@@ -507,9 +507,8 @@ test("providers resolve explicitly or by binary, match known executables, and ex
   assert.equal(supportsLocalInventory(devinCfg), true);
   assert.equal(supportsLocalInventory({ ...devinCfg, args: ["acp", "--cloud"] }), false);
   assert.equal(supportsLocalInventory({ ...devinCfg, useMockAgent: true }), false);
-  assert.equal(supportsLocalInventory(claudePreset), true);
-  assert.equal(supportsLocalInventory(codexPreset), true);
-  assert.equal(supportsLocalInventory({ ...codexPreset, useMockAgent: true }), false);
+  assert.equal(supportsLocalInventory(claudePreset), false);
+  assert.equal(supportsLocalInventory(codexPreset), false);
   assert.equal(supportsLocalInventory(customPreset), false);
 });
 
@@ -775,7 +774,7 @@ test("the screen at `/` is the home page of the app", () => {
 
 test("session resources merge origins and keep skills distinct from MCPs", () => {
   const session = {
-    mcpAttached: true, mcpLive: true, devtoolsAttached: true, designMcps: ["shadcn"],
+    mcpAttached: true, mcpLive: true, devtoolsAttached: true, sent: ["plugin:shadcn/mcp:shadcn@0123456789ab", "plugin:shadcn/skill:shadcn@0123456789ab"],
     details: {
       commands: [{ name: "$shadcn" }, { name: "help" }, { name: "/review", category: "skills" }],
       plugins: [{ name: "ui", skills: ["review", "layout"] }],

@@ -4,9 +4,11 @@
 use super::config_store::AdapterTrustStore;
 use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
 use super::turn::Mode;
+use crate::design_systems::plugins::{hex, McpSpec, NamedServer, Setup};
 use crate::design_systems::toolkit::ServerSpec;
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub const CLAUDE_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.119.2";
@@ -230,6 +232,17 @@ pub fn is_devin_sandbox(config: &AcpHarnessConfig) -> bool {
             .any(|arg| arg == "--sandbox" || arg.starts_with("--sandbox="))
 }
 
+/// Its files are not the ones of this computer, so it is not isolated and receives no items.
+pub(crate) fn is_remote_devin(config: &AcpHarnessConfig) -> bool {
+    is_devin_cloud(config) || is_devin_sandbox(config)
+}
+
+pub(crate) fn is_local_devin(config: &AcpHarnessConfig) -> bool {
+    !config.use_mock_agent
+        && config.effective_provider() == AgentProvider::Devin
+        && !is_remote_devin(config)
+}
+
 pub fn target_acp_mode(config: &AcpHarnessConfig, area: Mode) -> AppResult<Option<&'static str>> {
     if config.use_mock_agent {
         return Ok(None);
@@ -341,34 +354,42 @@ pub fn detect_agents(trust: &AdapterTrustStore) -> Vec<DetectedAgent> {
     detect_agents_with_probe(&EnvProbe::from_system(), trust)
 }
 
+/// The `npx` that starts these servers. The path is empty when none of them needs it.
+pub(crate) fn server_launcher(servers: &[NamedServer]) -> AppResult<PathBuf> {
+    let uses_npx = |server: &NamedServer| matches!(&server.spec, McpSpec::Local { command, .. } if command == "npx");
+    if !servers.iter().any(uses_npx) {
+        return Ok(PathBuf::new());
+    }
+    EnvProbe::from_system()
+        .find_binary(&["npx"])
+        .ok_or_else(|| {
+            AppError::Acp(
+                "Instale o Node.js com npx para conectar os MCPs do Design System.".into(),
+            )
+        })
+}
+
 /// MCP servers of the active Design System. `approvals` are the exact packages that the person
 /// authorized for this session.
-pub(crate) fn design_servers(
+pub(crate) fn toolkit_setup(
     approvals: &[String],
     area: Mode,
     config: &AcpHarnessConfig,
     offered: &[&ServerSpec],
     market: &[(String, String)],
-) -> AppResult<Vec<serde_json::Value>> {
+) -> AppResult<Setup> {
+    let mut setup = Setup::default();
     if approvals.is_empty() {
-        return Ok(Vec::new());
+        return Ok(setup);
     }
     let refused = || {
         AppError::Acp(
             "Confirme os MCPs do Design System ativo em Desenvolvedor, com um agente local.".into(),
         )
     };
-    if area != Mode::Code
-        || config.use_mock_agent
-        || is_devin_cloud(config)
-        || is_devin_sandbox(config)
-    {
+    if area != Mode::Code || config.use_mock_agent || is_remote_devin(config) {
         return Err(refused());
     }
-    let npx = EnvProbe::from_system().find_binary(&["npx"]).ok_or_else(|| {
-        AppError::Acp("Instale o Node.js com npx para conectar os MCPs do Design System.".into())
-    })?;
-    let mut servers = Vec::new();
     for package in approvals {
         let (name, extra) = if let Some(server) = offered.iter().find(|server| server.package == package) {
             (server.id, server.args)
@@ -376,12 +397,21 @@ pub(crate) fn design_servers(
             let (id, _) = market.iter().find(|(_, pinned)| pinned == package).ok_or_else(refused)?;
             (id.as_str(), &[][..])
         };
-        let args: Vec<&str> = ["--yes", package.as_str()].into_iter().chain(extra.iter().copied()).collect();
-        servers.push(serde_json::json!({
-            "name": name, "command": path_to_string(npx.clone()), "args": args, "env": []
-        }));
+        let args = ["--yes", package.as_str()].into_iter().chain(extra.iter().copied());
+        setup.servers.push(NamedServer {
+            name: name.to_owned(),
+            spec: McpSpec::Local {
+                command: "npx".into(),
+                args: args.map(str::to_owned).collect(),
+                env: Default::default(),
+            },
+            plugin_root: PathBuf::new(),
+            plugin_data: PathBuf::new(),
+        });
+        let digits = &hex(&Sha256::digest(package))[..12];
+        setup.sent.push(format!("mcp:{name}/mcp:{name}@{digits}"));
     }
-    Ok(servers)
+    Ok(setup)
 }
 
 fn resolve_adapter_or_npx(

@@ -283,7 +283,7 @@ Essas ações usam `shadcn@4.24.1`, baixado pelo npx, e exigem Node.js e rede. V
 | shadcn/ui e perfis `shadcn-registry` | `shadcn` | `shadcn` |
 | Demais perfis | nenhuma | nenhum |
 
-Nos projetos novos, a skill oficial do shadcn já vem nos dois diretórios de skills quando o perfil a inclui. O Braid conecta os MCPs ativos automaticamente ao iniciar o agente local de Desenvolvedor. A primeira conexão pode baixar os pacotes. Para mudar esse comportamento neste computador, use **Conectar automaticamente os MCPs do perfil**. Nos projetos antigos, essa opção começa desligada.
+Nos projetos novos, a skill oficial do shadcn já vem nos dois diretórios de skills quando o perfil a inclui. Na sessão do Braid, só o Devin lê essas pastas: [o Claude Code e o Codex começam sem elas](code-e-agente.md#o-que-a-sessão-não-lê). O Braid conecta os MCPs ativos automaticamente ao iniciar o agente local de Desenvolvedor. A primeira conexão pode baixar os pacotes. Para mudar esse comportamento neste computador, use **Conectar automaticamente os MCPs do perfil**. Nos projetos antigos, essa opção começa desligada.
 
 Com o agente conectado, busque uma skill ou um MCP pelo nome ou pela origem. Desmarcar um recurso pede ao agente que o evite até a próxima conexão. Para retirar um MCP enviado pelo Braid, use **Reconectar sem…**. As verificações em **Skills do projeto** têm preferências próprias que continuam valendo nas próximas sessões.
 
@@ -291,7 +291,7 @@ Em **Marketplace → Fontes confiáveis**, marque os catálogos que quer oferece
 
 Para incluir outro catálogo, clique em **Adicionar marketplace**. Cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O catálogo aparece filtrado pela nova fonte. O ícone de lixeira permite remover uma fonte personalizada. Essa ação preserva o perfil e os arquivos instalados. Consulte os [formatos aceitos para skills e MCPs](../src-tauri/marketplace/README.md#adicionar-um-marketplace).
 
-Ao abrir a aba ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. Busque por nome, autor ou função e filtre por fonte, **Skills**, **MCPs** ou **No perfil**. Revise a documentação antes de escolher **Instalar e ativar** ou **Adicionar ao perfil**. Ao confirmar um recurso descoberto online, você fixa a versão exibida. Reconecte o agente para aplicar as mudanças. O Claude Code pode executar comandos shadcn@latest sem nova confirmação ao carregar a skill oficial.
+Ao abrir a aba ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. Busque por nome, autor ou função e filtre por fonte, **Skills**, **MCPs** ou **No perfil**. Revise a documentação antes de escolher **Instalar e ativar** ou **Adicionar ao perfil**. Ao confirmar um recurso descoberto online, você fixa a versão exibida. Reconecte o agente para aplicar as mudanças. No terminal, o Claude Code pode executar comandos shadcn@latest sem nova confirmação ao carregar a skill oficial.
 
 **Personalizar conjunto** troca as skills e os MCPs do perfil neste projeto, entre os que o Braid conhece. **Voltar ao padrão** desfaz a escolha. A instalação e a conexão estão em [Skills e MCPs no agente de Desenvolvedor](code-e-agente.md#skills-e-mcps-do-design-system).
 

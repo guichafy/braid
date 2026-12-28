@@ -4,6 +4,7 @@ pub mod config_store;
 pub mod details;
 pub mod diagnostics;
 pub mod inventory;
+pub(crate) mod isolation;
 pub mod mock_agent;
 pub mod protocol;
 pub mod providers;

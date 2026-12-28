@@ -2,7 +2,6 @@
 //! Exercises the real handshake and discovery, without sending a prompt.
 use braid_lib::acp::{
     client::AcpClientManager,
-    inventory,
     protocol::{AcpHarnessConfig, PermissionMode},
 };
 use std::sync::Arc;
@@ -28,7 +27,7 @@ async fn devin_local_handshake_and_inventory() {
         .unwrap();
     assert!(info.connected && !info.is_mock);
     assert!(info.details.model().is_some());
-    let resources = serde_json::to_value(inventory::load(&config, &info.cwd).await).unwrap();
+    let resources = serde_json::to_value(client.inventory(&config).await.unwrap()).unwrap();
     assert!(resources["servers"].is_array());
     assert!(resources["skills"].is_array());
     let status = client.status().await;

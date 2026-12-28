@@ -315,6 +315,7 @@ async function checkClaude() {
 // Codex
 
 const codexProvider = url => `model_provider = "probe"\n[model_providers.probe]\nname = "probe"\nbase_url = "${url}/v1"\nwire_api = "responses"\n`;
+const featuresOff = `[features]\n${["apps", "plugins", "remote_plugin", "memories", "external_agent_memory_import"].map(name => `${name} = false\n`).join("")}`;
 const skillsOff = paths => paths.map(path => `[[skills.config]]\npath = ${json(path)}\nenabled = false\n`).join("");
 
 /** Codex searches the skill folders in depth and follows links. */
@@ -370,7 +371,7 @@ async function codexSession({ isolated = true } = {}) {
       env.CODEX_HOME = box.app;
       const skills = [join(box.home, ".agents/skills"), ...projectFolders(repo).flatMap(folder => [".agents/skills", ".codex/skills"].map(name => join(folder, name)))];
       // codex-acp trusts a project without a recorded decision, so the opened folder is marked explicitly.
-      put(box.app, { "config.toml": `project_doc_max_bytes = 0\n${codexProvider(server.url)}${skillsOff(skills.flatMap(folder => skillFiles(folder)))}${trust(repo, "untrusted")}` });
+      put(box.app, { "config.toml": `project_doc_max_bytes = 0\n${codexProvider(server.url)}${featuresOff}${skillsOff(skills.flatMap(folder => skillFiles(folder)))}${trust(repo, "untrusted")}` });
       session.systemPrompt = { mode: "append", content: [{ type: "text", text: INSTRUCTIONS }] };
     } else {
       const path = join(box.home, ".codex/config.toml");

@@ -536,7 +536,7 @@ fn text(path: &Path) -> &str {
 }
 
 /// The date of the folder is not part of its content.
-fn renew(store: &PluginStore, session: &Path) -> io::Result<()> {
+pub(crate) fn renew(store: &PluginStore, session: &Path) -> io::Result<()> {
     if !store.has_folder(session)? {
         return Ok(());
     }

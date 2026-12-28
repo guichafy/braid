@@ -87,7 +87,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --features integration-
 cargo test --manifest-path src-tauri/Cargo.toml --lib -- --include-ignored
 
 # Opcional, com Devin CLI autenticado: abre uma sessão em pasta temporária
-# e consulta os inventários locais sem enviar um prompt
+# e consulta o inventário local sem enviar um prompt
 cargo test --manifest-path src-tauri/Cargo.toml --test devin_acp -- --ignored --nocapture
 ```
 

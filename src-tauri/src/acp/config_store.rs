@@ -77,17 +77,32 @@ struct AdapterTrustLedger {
 
 pub struct AdapterTrustStore {
     path: PathBuf,
+    home: PathBuf,
 }
 
 impl AdapterTrustStore {
     pub fn default_store() -> AppResult<Self> {
         Ok(Self {
             path: data_file_path(TRUST_FILE_NAME)?,
+            home: dirs::home_dir().ok_or_else(|| {
+                AppError::InvalidInput("Pasta pessoal indisponível neste sistema.".into())
+            })?,
         })
     }
 
+    /// The folder of `path` also takes the place of the person's home, so that tests never read the real one.
     pub fn with_path(path: PathBuf) -> Self {
-        Self { path }
+        let home = path.parent().unwrap_or(Path::new("")).to_owned();
+        Self { path, home }
+    }
+
+    /// The app data folder.
+    pub(crate) fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new(""))
+    }
+
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
     }
 
     fn load(&self) -> AdapterTrustLedger {

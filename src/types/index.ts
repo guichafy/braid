@@ -1041,8 +1041,8 @@ export interface AcpSessionInfo {
   mcpAttached: boolean;
   mcpLive: boolean;
   devtoolsAttached: boolean;
-  /** MCP servers of the Design System sent to this session. */
-  designMcps: string[];
+  /** Plugins, skills and MCP servers that this session received: `<package>/<kind>:<name>@<digits>`. */
+  sent: string[];
   details: {
     options: AcpSetting[];
     commands: { name: string; category: string | null; description?: string | null }[] | null;
