@@ -9,7 +9,7 @@ use crate::acp::protocol::{
     sent_server, AcpHarnessConfig, AcpSessionInfo, AcpUiEvent, AgentProvider, JsonRpcOutgoing,
     JsonRpcResponseOut, PermissionOption,
 };
-use crate::design_systems::plugins::{NamedServer, Setup};
+use crate::design_systems::plugins::{NamedServer, SessionFolder, Setup};
 use crate::error::{AppError, AppResult};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -29,12 +29,11 @@ use super::details::{Change, SessionDetails};
 use super::devin_repository;
 use super::files::{folded_name, read_scoped_file};
 use super::inventory::{self, Inventory};
-use super::isolation::{self, CodexSessions, Isolation, MissingInput};
+use super::isolation::{self, CodexSessions, Isolation};
 pub(crate) use super::files::write_scoped_file;
 use super::providers::{
-    auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin, receives_items,
-    resolve_launch, runs_devin_repository, server_launcher, target_acp_mode, uses_codex_key,
-    ResolvedLaunch,
+    accepted, auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin,
+    resolve_launch, runs_devin_repository, target_acp_mode, uses_codex_key, ResolvedLaunch,
 };
 use super::turn::Mode;
 
@@ -428,6 +427,10 @@ struct State {
     child: Option<Child>,
     info: AcpSessionInfo,
     isolation: Arc<Isolation>,
+    /// What the agent reads from the items during the session.
+    folder: Option<Arc<SessionFolder>>,
+    /// Servers that did not start, as they would be in `AcpSessionInfo::sent`.
+    failed: Vec<String>,
     /// Hash of what the repository makes Devin run, as the person accepted it.
     accepted_devin: Option<String>,
     /// For an agent that only reads them in a prompt. Gone after the first one that it reads.
@@ -467,8 +470,12 @@ pub(crate) struct SessionServers {
     pub bridge: Option<(String, String)>,
     pub read_only: bool,
     pub devtools: Option<Value>,
-    /// What the person turned on for this project. Only a local agent of Desenvolvedor receives it.
+    /// What the person needs to know about them, told when the session is open.
+    pub notices: Vec<String>,
+    /// What the person turned on for this project. `accepted` tells what the agent takes.
     pub setup: Setup,
+    /// What starts the servers that come from npm. `None` when this computer does not have it.
+    pub npx: Option<PathBuf>,
     /// Hash of the configuration of Devin in the repository that the person accepted for this connection.
     pub accepted_devin: Option<String>,
 }
@@ -485,6 +492,12 @@ impl AcpClientManager {
             .lock()
             .clone()
             .ok_or_else(|| AppError::Acp("Connect to an ACP agent first".into()))
+    }
+
+    /// Servers that did not start in the open session, as they would be in `AcpSessionInfo::sent`.
+    pub(crate) fn failed_servers(&self) -> Vec<String> {
+        let active = self.active.lock();
+        active.as_ref().map(|c| c.state.lock().failed.clone()).unwrap_or_default()
     }
 
     pub async fn status(&self) -> AcpSessionInfo {
@@ -559,10 +572,7 @@ impl AcpClientManager {
             None
         };
 
-        if area != Mode::Code || !receives_items(&config) {
-            servers.setup = Setup::default();
-        }
-        let npx = server_launcher(&servers.setup.servers)?;
+        servers.setup = accepted(&config, area, servers.setup);
         let home = person_home(&config, trust);
         let mut isolation =
             isolation::prepare(&config, area, &home, trust.folder(), &cwd, &servers.setup).await?;
@@ -601,6 +611,7 @@ impl AcpClientManager {
             state: Mutex::new(State {
                 child: Some(child),
                 isolation: Arc::new(isolation),
+                folder: servers.setup.folder.clone(),
                 accepted_devin,
                 instructions: isolation::instructions(&servers.setup)
                     .filter(|_| is_local_devin(&config))
@@ -642,7 +653,6 @@ impl AcpClientManager {
             has_codex_api_key,
             requested_model,
             servers,
-            &npx,
             lock,
         );
         match tokio::time::timeout(Duration::from_secs(45), init).await {
@@ -687,6 +697,7 @@ impl AcpClientManager {
             .session_id
             .clone()
             .ok_or_else(|| AppError::Acp("No active ACP session".into()))?;
+        conn.keep_files().await?;
         let result = conn
             .rpc_unless_cancelled(
                 "session/prompt",
@@ -830,6 +841,7 @@ impl AcpClientManager {
             let state = conn.state.lock();
             (state.isolation.clone(), state.accepted_devin.clone())
         };
+        conn.keep_files().await?;
         // It starts Devin again, in the same folder.
         if inventory::supported(config) && !devin_repository::is_still(accepted, &conn.cwd).await {
             return Err(AppError::DevinRepository);
@@ -900,11 +912,34 @@ pub(super) fn initialize_params(writes: bool) -> Value {
     })
 }
 
+/// Braid's own server in `AcpSessionInfo::sent`. It has no content to compare: it comes with the app.
+pub(crate) const SENT_BRAID: &str = "braid/mcp:braid@app";
+
 fn forget_server(sent: &mut Vec<String>, name: &str) {
     sent.retain(|entry| sent_server(entry) != Some(name));
 }
 
 impl Connection {
+    /// The system can empty the folders of the session, and a cleanup removes the ones that nobody uses for a
+    /// week. Without them the agent would work with less than what the person sees, or with its personal
+    /// configuration.
+    async fn keep_files(&self) -> AppResult<()> {
+        let (isolation, folder) = {
+            let state = self.state.lock();
+            (state.isolation.clone(), state.folder.clone())
+        };
+        let kept = tokio::task::spawn_blocking(move || {
+            isolation.keep()?;
+            folder.map_or(Ok(()), |folder| folder.keep().map(drop))
+        });
+        if matches!(kept.await, Ok(Ok(()))) {
+            return Ok(());
+        }
+        Err(AppError::Acp(
+            "Os arquivos desta sessão foram apagados, e não foi possível criá-los de novo. Reconecte o agente para continuar.".into(),
+        ))
+    }
+
     fn respond(&self, request_id: &str, selected_option_id: Option<String>) -> AppResult<()> {
         let mut state = self.state.lock();
         let permission = state
@@ -938,10 +973,8 @@ impl Connection {
         has_codex_api_key: bool,
         requested_model: Option<String>,
         servers: SessionServers,
-        npx: &Path,
         lock: Option<OwnedMutexGuard<CodexSessions>>,
     ) -> AppResult<AcpSessionInfo> {
-        let attach_mcp_server = config.attach_mcp_server;
         // 1. Handshake: `initialize`
         let init_res = self
             .rpc("initialize", initialize_params(self.area == Mode::Code))
@@ -988,10 +1021,10 @@ impl Connection {
 
         // 2. Build embedded MCP server definition for `session/new.mcpServers`
         let mut mcp_servers = Vec::new();
-        let mut mcp_live = attach_mcp_server && servers.bridge.is_some();
-        let mut mcp_attached = attach_mcp_server;
+        let mut mcp_live = servers.bridge.is_some();
+        let mut mcp_attached = mcp_live || servers.snapshot.is_some();
         let read_only_mcp = servers.read_only;
-        if attach_mcp_server {
+        if mcp_attached {
             let mut args = vec!["--mcp-server".to_string()];
             let mut env = Vec::new();
             if read_only_mcp {
@@ -1002,10 +1035,6 @@ impl Connection {
                 env.push(json!({"name":super::BRIDGE_TOKEN_ENV, "value":token}));
             } else if let Some(path) = servers.snapshot {
                 args.extend(["--snapshot".into(), path.to_string_lossy().into_owned()]);
-            } else {
-                return Err(AppError::Acp(
-                    "Missing MCP bridge or workspace snapshot".into(),
-                ));
             }
             mcp_servers.push(json!({
                 "name":"braid",
@@ -1017,22 +1046,17 @@ impl Connection {
 
         let mut devtools_attached = servers.devtools.is_some();
         mcp_servers.extend(servers.devtools);
-        let mut startup_errors = Vec::new();
+        let mut startup_errors = servers.notices;
         let mut setup = servers.setup;
         let http = init_res["agentCapabilities"]["mcpCapabilities"]["http"] == true;
         let key = |name: &str| config.env.get(name).cloned();
         setup.servers.retain(|server| {
-            let reason = match isolation::server_json(server, npx, http, &key) {
+            let reason = match isolation::server_json(server, servers.npx.as_deref(), http, &key) {
                 Ok(server) => {
                     mcp_servers.push(server);
                     return true;
                 }
-                Err(MissingInput::Key(name)) => format!("Falta a variável {name}."),
-                Err(MissingInput::HttpUnsupported) => "O agente não aceita MCPs remotos.".into(),
-                Err(MissingInput::Malformed) => {
-                    "A configuração cita uma variável em um formato que o Braid não entende."
-                        .into()
-                }
+                Err(missing) => missing.reason(),
             };
             forget_server(&mut setup.sent, &server.name);
             startup_errors.push(format!(
@@ -1182,6 +1206,7 @@ impl Connection {
         if mcp_attached && failed.contains(BRAID_STARTUP) {
             mcp_attached = false;
             mcp_live = false;
+            state.failed.push(SENT_BRAID.into());
             details.mcp_tools.clear();
             if self.area == Mode::Design {
                 return Err(AppError::Acp(
@@ -1196,6 +1221,8 @@ impl Connection {
         }
         for NamedServer { name, .. } in &setup.servers {
             if failed.contains(&format!("mcp__{name}__startup")) {
+                let failed = setup.sent.iter().filter(|it| sent_server(it) == Some(name));
+                state.failed.extend(failed.cloned());
                 forget_server(&mut setup.sent, name);
                 startup_errors.push(format!("O MCP {name} não iniciou. Confira o npx e a conexão de rede antes de reconectar."));
             }
@@ -1208,6 +1235,10 @@ impl Connection {
             );
         }
 
+        if mcp_attached {
+            setup.sent.push(SENT_BRAID.into());
+            setup.sent.sort();
+        }
         let info = AcpSessionInfo {
             details: Box::new(details),
             connected: true,

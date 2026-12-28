@@ -12,7 +12,6 @@ pub(crate) mod library_store;
 pub mod marketplace;
 mod npx;
 pub(crate) mod own_registry;
-#[allow(dead_code)]
 pub(crate) mod plugins;
 pub mod registry;
 pub(crate) mod registry_preview;
@@ -170,9 +169,13 @@ pub struct DesignSystemProfile {
     #[serde(default)]
     pub token_config: DesignSystemTokenConfig,
     pub catalog_components: Vec<ScannedComponent>,
-    /// Skills and MCP servers for the Code agent. `None` follows the architecture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_toolkit: Option<toolkit::ToolkitChoice>,
+    /// Which packages the agent of Desenvolvedor uses in this project. `None` follows the default.
+    #[serde(
+        default,
+        deserialize_with = "plugins::lenient_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub agent_toolkit: Option<plugins::Choice>,
 }
 
 impl DesignSystemProfile {

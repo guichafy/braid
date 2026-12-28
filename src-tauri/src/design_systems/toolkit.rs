@@ -5,19 +5,18 @@
 //! What the person approves goes to the app data, and nothing is written in the repository.
 
 use super::plugins::{
-    builtin, default_key, download, hex, read_package, Approval, Content, McpSpec, Package,
-    PackageFile, PackageKind, PluginStore, Scope, SetupScope,
+    builtin, default_key, download, hex, read_package, Approval, Content, Current, McpSpec, Package,
+    PackageFile, PackageKind, Place, PluginStore, Scope, SetupScope,
 };
 use super::shadcn_cli::refuse;
-use super::{marketplace, shadcn_cli, DesignSystemProfile};
+use super::{marketplace, shadcn_cli};
 use crate::error::AppResult;
 use crate::workspace::WorkspaceState;
 use crate::ManagedAppState;
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
 use tauri::State;
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,6 +56,7 @@ pub struct ServerSpec {
 static SHADCN: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/marketplace/shadcn");
 /// The built-in plugin, which has the two entries below.
 const SHADCN_PLUGIN: &str = "plugin:shadcn";
+const SHADCN_ITEMS: [&str; 2] = ["skill:shadcn", "mcp:shadcn"];
 
 /// Temporary, with `SHADCN_SERVER`: it leaves together with the old tab, the only one that offers the two apart
 /// from their plugin.
@@ -139,7 +139,7 @@ pub(crate) fn offered_servers() -> impl Iterator<Item = &'static ServerSpec> {
     std::iter::once(&SHADCN_SERVER).chain(&SERVERS)
 }
 
-/// Entries chosen by the person for a profile, in place of those of its architecture.
+/// Temporary: how the old tab names the entries of a profile. The repository saves a `Choice`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ToolkitChoice {
@@ -147,9 +147,9 @@ pub struct ToolkitChoice {
     pub servers: Vec<String>,
 }
 
-fn standard(ds: &DesignSystemProfile) -> ToolkitChoice {
+fn standard(default_key: &str) -> ToolkitChoice {
     let named = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
-    if ds.spec == "shadcn-registry" {
+    if default_key == "shadcn" {
         ToolkitChoice { skills: named(&["shadcn"]), servers: named(&["shadcn"]) }
     } else {
         ToolkitChoice::default()
@@ -178,42 +178,48 @@ pub(super) fn official_files() -> AppResult<Vec<PackageFile>> {
     Ok(files)
 }
 
-/// The open project and its active profile, so that the disk is read without holding the workspace.
-pub(crate) struct Current {
-    repo: Option<PathBuf>,
-    profile: String,
-    default_key: String,
-    chosen: ToolkitChoice,
-    /// Whether the person chose the entries, instead of following the architecture.
-    customized: bool,
-}
-
 impl Current {
-    pub fn of(ws: &WorkspaceState) -> Self {
-        let ds = ws.active_ds();
-        Self {
-            repo: ws.target_repo_path.clone(),
-            profile: ds.id.clone(),
-            default_key: default_key(ds),
-            chosen: ds.agent_toolkit.clone().unwrap_or_else(|| standard(ds)),
-            customized: ds.agent_toolkit.is_some(),
+    /// The entries of the old tab: what the project names, or the ones of the architecture.
+    fn chosen(&self) -> ToolkitChoice {
+        let Some(choice) = &self.choice else {
+            return standard(&self.default_key);
+        };
+        let mut chosen = ToolkitChoice::default();
+        for (key, off) in &choice.packages {
+            let items = if key == SHADCN_PLUGIN {
+                SHADCN_ITEMS.to_vec()
+            } else {
+                vec![key.as_str()]
+            };
+            for item in items.into_iter().filter(|item| !off.iter().any(|it| it == item)) {
+                if let Some(id) = item.strip_prefix("skill:") {
+                    chosen.skills.push(id.into());
+                } else if let Some(id) = item.strip_prefix("mcp:") {
+                    chosen.servers.push(id.into());
+                }
+            }
         }
+        chosen
     }
 
     /// Ignores names outside the catalog.
     fn skills(&self) -> Vec<&'static SkillSpec> {
-        offered_skills().filter(|skill| self.chosen.skills.iter().any(|id| id == skill.id)).collect()
+        let chosen = self.chosen().skills;
+        offered_skills().filter(|skill| chosen.iter().any(|id| id == skill.id)).collect()
     }
 
-    pub fn servers(&self) -> Vec<&'static ServerSpec> {
-        offered_servers().filter(|server| self.chosen.servers.iter().any(|id| id == server.id)).collect()
+    fn servers(&self) -> Vec<&'static ServerSpec> {
+        let chosen = self.chosen().servers;
+        offered_servers().filter(|server| chosen.iter().any(|id| id == server.id)).collect()
     }
 
     /// By package key: the default of the Design System, and over it what was approved only in this project.
     fn approved(&self, store: &PluginStore) -> AppResult<BTreeMap<String, Approval>> {
-        let mut approved = store.default_set(&self.default_key)?.packages;
+        // A damaged file approves nothing, and the person can only change it from here.
+        let mut approved = store.read_default(&self.default_key)?.0.packages;
         if let Some(repo) = &self.repo {
-            approved.extend(store.project(repo)?.packages.remove(&self.profile).unwrap_or_default());
+            let mut state = store.read_project(repo)?.unwrap_or_default();
+            approved.extend(state.packages.remove(&self.profile).unwrap_or_default());
         }
         Ok(approved)
     }
@@ -250,65 +256,24 @@ fn place(skill: &SkillSpec) -> (String, String) {
 fn is_installed(store: &PluginStore, approved: &BTreeMap<String, Approval>, skill: &SkillSpec) -> bool {
     let (key, item) = place(skill);
     approved.get(&key).is_some_and(|approval| {
-        approval.on.contains(&item)
+        // A loose skill has nothing else, so its approval is of the skill even while it is off.
+        (key == item || approval.on.contains(&item))
             // The plugin has a version of its own, and an older one stays until the person changes it.
             && (skill.offline || approval.version == skill.commit)
             && store.load_files(&approval.digest).is_ok()
     })
 }
 
-/// Saves the files and approves them only in `scope`. `approval` still has no digest. The same content again
-/// only turns more items on.
-fn approve(
-    store: &PluginStore,
-    current: &Current,
-    scope: &Scope,
-    key: String,
-    files: &[PackageFile],
-    mut approval: Approval,
-) -> AppResult<()> {
-    approval.digest = store.save_files(files)?;
-    match scope {
-        Scope::Default(default) => store.update_default(default, |set| {
-            put(&mut set.packages, key, approval, &[])
-        }).map(drop),
-        Scope::Project(repo) => store.update_project(repo, |state| {
-            let default = store.default_set(&current.default_key)?.packages;
-            // A name means one thing in the whole project, and not only in this profile.
-            let mut packages = state.packages.remove(&current.profile).unwrap_or_default();
-            let others: Vec<_> = std::iter::once(&default).chain(state.packages.values()).collect();
-            put(&mut packages, key, approval, &others)?;
-            state.packages.insert(current.profile.clone(), packages);
-            Ok(())
-        }).map(drop),
-    }
-}
-
-/// `others` are the approvals that also matter there. The first ones are the default, which `packages` covers:
-/// the same content keeps on what is on in it.
-fn put(
-    packages: &mut BTreeMap<String, Approval>,
-    key: String,
-    mut approval: Approval,
-    others: &[&BTreeMap<String, Approval>],
-) -> AppResult<()> {
-    let known: Vec<_> = packages.get(&key).into_iter().chain(others.iter().filter_map(|it| it.get(&key))).collect();
-    if known.iter().any(|it| it.source != approval.source) {
-        return refuse("Já existe um recurso com este nome aprovado por outra fonte.");
-    }
-    let covered = packages.get(&key).or_else(|| others.first()?.get(&key));
-    if let Some(covered) = covered.filter(|it| it.digest == approval.digest) {
-        approval.on.extend(covered.on.iter().cloned());
-    }
-    packages.insert(key, approval);
-    Ok(())
+/// Saves the files and approves them only in `scope`. `approval` still has no digest.
+fn approve(place: Place, scope: &Scope, key: &str, files: &[PackageFile], approval: Approval) -> AppResult<()> {
+    let digest = place.store.save_files(files)?;
+    place.approve(scope, key, Approval { digest, ..approval })
 }
 
 /// `files` came from `source` at that commit. They must have the skill that was offered and, for the ones of
 /// the catalog, what was read before.
 pub(super) fn approve_skill(
-    store: &PluginStore,
-    current: &Current,
+    place: Place,
     scope: &Scope,
     skill: Downloaded<'_>,
     mut files: Vec<PackageFile>,
@@ -320,7 +285,7 @@ pub(super) fn approve_skill(
     if package.name != skill.id {
         return refuse("A skill baixada não é a que foi oferecida. Atualize o marketplace e tente novamente.");
     }
-    approve(store, current, scope, package.key(), &files, all_on(&package, skill.source, skill.commit))
+    approve(place, scope, &package.key(), &files, all_on(&package, skill.source, skill.commit))
 }
 
 pub(super) struct Downloaded<'a> {
@@ -332,14 +297,18 @@ pub(super) struct Downloaded<'a> {
 
 /// `package` is a name of npm with its exact version. Nothing is downloaded: `npx` does it in a session.
 pub(super) fn approve_server(
-    store: &PluginStore,
-    current: &Current,
+    place: Place,
     scope: &Scope,
     id: &str,
     source: &str,
     package: &str,
     summary: &str,
 ) -> AppResult<()> {
+    let (read, files, approval) = server(id, source, package, summary)?;
+    approve(place, scope, &read.key(), &files, approval)
+}
+
+fn server(id: &str, source: &str, package: &str, summary: &str) -> AppResult<(Package, Vec<PackageFile>, Approval)> {
     let servers = serde_json::json!({
         "mcpServers": { id: { "command": "npx", "args": ["--yes", package] } }
     });
@@ -351,7 +320,8 @@ pub(super) fn approve_server(
     let entry = serde_json::json!({ "description": summary });
     let read = read_package(PackageKind::Mcp, &mut files, Some(&entry))?;
     let version = package.rsplit_once('@').map_or("", |(_, version)| version);
-    approve(store, current, scope, read.key(), &files, all_on(&read, source, version))
+    let approval = all_on(&read, source, version);
+    Ok((read, files, approval))
 }
 
 fn all_on(package: &Package, source: &str, version: &str) -> Approval {
@@ -404,25 +374,18 @@ pub struct Toolkit {
     customized: bool,
 }
 
-/// Id and exact npm package of the approved servers that the profile uses. One that cannot be read is left
-/// out, and then connecting with it is refused.
-pub(crate) fn market_servers(current: &Current, store: &PluginStore) -> Vec<(String, String)> {
-    let approved = current.approved(store).unwrap_or_default();
-    current.chosen.servers.iter()
-        .filter_map(|id| {
-            let key = format!("mcp:{id}");
-            let server = marketplace::approved(&key, approved.get(&key)?, store)?;
-            Some((id.clone(), server.package()))
-        })
-        .collect()
-}
-
 pub(super) fn describe(current: &Current, store: &PluginStore) -> AppResult<Toolkit> {
     let (skills, servers) = (current.skills(), current.servers());
     let approved = current.approved(store)?;
     // Offers that cannot be read must not stop a connection that does not need them. Whoever changes them gets
     // the error.
     let catalog = store.market().unwrap_or_default();
+    let chosen = current.chosen();
+    let is_chosen = |key: &str| match key.split_once(':') {
+        Some(("skill", id)) => chosen.skills.iter().any(|it| it == id),
+        Some(("mcp", id)) => chosen.servers.iter().any(|it| it == id),
+        _ => false,
+    };
     Ok(Toolkit {
         skills: offered_skills()
             .filter(|spec| catalog.enabled(spec.source) || skills.iter().any(|s| s.id == spec.id))
@@ -440,8 +403,8 @@ pub(super) fn describe(current: &Current, store: &PluginStore) -> AppResult<Tool
                 active: servers.iter().any(|server| server.id == spec.id),
             })
             .collect(),
-        market: catalog.view(&current.chosen, &approved, store),
-        customized: current.customized,
+        market: catalog.view(&is_chosen, &approved, store),
+        customized: current.choice.is_some(),
     })
 }
 
@@ -451,7 +414,7 @@ pub(super) async fn describe_current(state: &ManagedAppState) -> AppResult<Toolk
     blocking(move || describe(&current, &store)).await
 }
 
-pub(super) async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| {
@@ -464,38 +427,107 @@ pub(super) async fn approve_after(
     state: &ManagedAppState,
     before: Current,
     scope: Scope,
-    work: impl FnOnce(&PluginStore, &Current, &Scope) -> AppResult<()> + Send + 'static,
+    work: impl FnOnce(Place, &Scope) -> AppResult<()> + Send + 'static,
 ) -> AppResult<Toolkit> {
     let now = Current::of(&state.workspace.lock());
     if matches!(scope, Scope::Project(_)) && (now.repo != before.repo || now.profile != before.profile) {
         return refuse("O projeto ou o Design System mudou. Confira o recurso e tente novamente.");
     }
-    let store = state.plugins()?;
-    blocking(move || work(&store, &before, &scope)).await?;
+    let (store, workspace) = (state.plugins()?, state.workspace.clone());
+    blocking(move || {
+        // The choice may have changed since the download started, and the approval does not depend on it.
+        work(Place { workspace: &workspace, store: &store, current: &now }, &scope)
+    })
+    .await?;
     describe_current(state).await
 }
 
-/// Names the approved skills of the active profile. It runs in every request, so it does not read their files.
-pub(crate) fn guidance(current: &Current, store: &PluginStore, excluded: &[String]) -> String {
-    let approved = current.approved(store).unwrap_or_default();
-    let names: Vec<_> = current.chosen.skills.iter()
-        .filter(|id| {
-            let (key, item) = offered_skills().find(|skill| skill.id == **id).map_or_else(
-                || (format!("skill:{id}"), format!("skill:{id}")),
-                place,
-            );
-            approved.get(&key).is_some_and(|approval| approval.on.contains(&item))
-                && !excluded.contains(&format!("Skill {id}"))
+/// Names the skills that the session received, from `AcpSessionInfo::sent`.
+pub(crate) fn guidance(sent: &[String]) -> String {
+    let names: BTreeSet<_> = sent
+        .iter()
+        .filter_map(|entry| {
+            let (id, _) = entry.split_once('/')?.1.rsplit_once('@')?;
+            // The ones of the repository have their folder in the id.
+            id.strip_prefix("skill:")?.rsplit('/').next()
         })
-        .map(String::as_str)
         .collect();
     if names.is_empty() {
         return String::new();
     }
-    format!(
-        "\nSkills do Design System ativo: {}. Use-as se estiverem disponíveis. \n",
-        names.join(", ")
-    )
+    let names: Vec<_> = names.into_iter().collect();
+    format!("\nSkills desta sessão: {}. Use-as quando servirem ao pedido.\n", names.join(", "))
+}
+
+/// What the app itself offers in the catalog, besides its plugin.
+pub(super) fn offers() -> impl Iterator<Item = marketplace::Item> {
+    let skills = SKILLS.iter().map(|skill| marketplace::Item {
+        id: skill.id.into(),
+        source: skill.source.into(),
+        version: skill.commit.into(),
+        summary: skill.summary.into(),
+        package: None,
+        docs: skill.docs.into(),
+        server: false,
+        pinned: false,
+        active: false,
+    });
+    let servers = SERVERS.iter().map(|server| marketplace::Item {
+        id: server.id.into(),
+        source: marketplace::server_source(server.id).into(),
+        version: npm_version(server.package).1.into(),
+        summary: server.summary.into(),
+        package: Some(server.package.into()),
+        docs: server.docs.into(),
+        server: true,
+        pinned: false,
+        active: false,
+    });
+    skills.chain(servers)
+}
+
+fn npm_version(package: &str) -> (&str, &str) {
+    package.rsplit_once('@').unwrap_or((package, ""))
+}
+
+/// An approval of something that the app offers, in this version or in another one.
+pub(super) fn is_offered(approval: &Approval, saved: &Package) -> bool {
+    match saved.kind {
+        PackageKind::Skill => {
+            SKILLS.iter().any(|skill| skill.id == saved.name && skill.source == approval.source)
+                && download::is_commit(&approval.version)
+        }
+        PackageKind::Mcp => npm_package(saved).is_some_and(|package| {
+            let (name, version) = npm_version(package);
+            let offered = SERVERS.iter().any(|server| {
+                server.id == saved.name
+                    && marketplace::server_source(server.id) == approval.source
+                    && npm_version(server.package).0 == name
+            });
+            offered && marketplace::version(version) && version == approval.version
+        }),
+        _ => false,
+    }
+}
+
+/// The person confirmed one of `offers`.
+pub(super) async fn approve_offer(
+    state: &ManagedAppState,
+    current: Current,
+    scope: Scope,
+    offer: &marketplace::Item,
+) -> AppResult<Toolkit> {
+    if let Some(server) = SERVERS.iter().find(|server| offer.server && server.id == offer.id) {
+        return approve_after(state, current, scope, |place, scope| {
+            let source = marketplace::server_source(server.id);
+            approve_server(place, scope, server.id, source, server.package, server.summary)
+        })
+        .await;
+    }
+    match SKILLS.iter().find(|skill| skill.id == offer.id) {
+        Some(skill) => download_skill(state, current, scope, skill).await,
+        None => refuse("Esta skill não faz parte do marketplace."),
+    }
 }
 
 /// Covers every path and content, but not the executable bit: the hashes above were read like this.
@@ -524,9 +556,13 @@ pub async fn set_design_toolkit(
     choice: Option<ToolkitChoice>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Toolkit> {
+    choose(&state, choice).await
+}
+
+pub(super) async fn choose(state: &ManagedAppState, choice: Option<ToolkitChoice>) -> AppResult<Toolkit> {
     let _turn = state.reserve_turn()?;
     if let Some(choice) = &choice {
-        let available = describe_current(&state).await?;
+        let available = describe_current(state).await?;
         let known = choice.skills.iter().all(|id| available.skills.iter().any(|s| s.spec.id == id)
             || available.market.contains_pin(id, false))
             && choice.servers.iter().all(|id| available.servers.iter().any(|s| s.spec.id == id)
@@ -535,13 +571,58 @@ pub async fn set_design_toolkit(
             return refuse("Escolha skills e MCPs do catálogo do Braid.");
         }
     }
-    {
-        let mut ws = state.workspace.lock();
-        let mut next = ws.design_systems.clone();
-        next.active_mut().agent_toolkit = choice;
-        crate::commit_design_systems(&mut ws, next)?;
+    let current = Current::of(&state.workspace.lock());
+    let (store, workspace) = (state.plugins()?, state.workspace.clone());
+    blocking(move || {
+        let place = Place { workspace: &workspace, store: &store, current: &current };
+        let Some(choice) = choice else {
+            return place.forget();
+        };
+        let (before, packages) = (packages(&current.chosen()), packages(&choice));
+        // Only what the person has just chosen. A name that came with the repository is not an approval.
+        let is_new = |key: &String, id: &String| before.get(key).is_none_or(|off| off.contains(id));
+        let ids = packages.iter().flat_map(|(key, off)| {
+            let ids = if key == SHADCN_PLUGIN { SHADCN_ITEMS.map(String::from).to_vec() } else { vec![key.clone()] };
+            ids.into_iter().filter(|id| !off.contains(id)).map(|id| (key.clone(), id))
+        });
+        let new: Vec<_> = ids.filter(|(key, id)| is_new(key, id)).collect();
+        let mut approved = Vec::new();
+        for (key, id) in &new {
+            let offered = SERVERS.iter().find(|server| id.strip_prefix("mcp:") == Some(server.id));
+            let (files, approval) = if let Some(it) = offered {
+                let source = marketplace::server_source(it.id);
+                let (_, files, approval) = server(it.id, source, it.package, it.summary)?;
+                (files, approval)
+            } else if id == "mcp:shadcn" {
+                shadcn(id)?
+            } else {
+                continue;
+            };
+            approved.push((key.clone(), Approval { digest: store.save_files(&files)?, ..approval }));
+        }
+        place.choose(packages, &new, approved)
+    })
+    .await?;
+    describe_current(state).await
+}
+
+/// The same entries as the repository saves them.
+fn packages(choice: &ToolkitChoice) -> BTreeMap<String, Vec<String>> {
+    let (mut packages, mut plugin) = (BTreeMap::new(), Vec::new());
+    for (kind, ids) in [("skill", &choice.skills), ("mcp", &choice.servers)] {
+        for id in ids {
+            if id == "shadcn" {
+                plugin.push(kind);
+            } else {
+                packages.insert(format!("{kind}:{id}"), Vec::new());
+            }
+        }
     }
-    describe_current(&state).await
+    if !plugin.is_empty() {
+        let off = ["skill", "mcp"].into_iter().filter(|kind| !plugin.contains(kind));
+        packages.insert(SHADCN_PLUGIN.into(), off.map(|kind| format!("{kind}:shadcn")).collect());
+    }
+    packages
 }
 
 #[tauri::command]
@@ -549,7 +630,7 @@ pub async fn install_design_skill(id: String, state: State<'_, ManagedAppState>)
     install_skill(&state, id).await
 }
 
-async fn install_skill(state: &ManagedAppState, id: String) -> AppResult<Toolkit> {
+pub(super) async fn install_skill(state: &ManagedAppState, id: String) -> AppResult<Toolkit> {
     let _turn = state.reserve_turn()?;
     let (current, scope) = {
         let ws = state.workspace.lock();
@@ -560,33 +641,49 @@ async fn install_skill(state: &ManagedAppState, id: String) -> AppResult<Toolkit
         return refuse("Esta skill não faz parte do marketplace.");
     };
     if skill.offline {
-        return approve_after(state, current, scope, approve_builtin_skill).await;
+        return approve_after(state, current, scope, |place, scope| {
+            // Only the skill is turned on, because it is all that the person asked for here.
+            approve_shadcn(place, scope, "skill:shadcn")
+        })
+        .await;
     }
+    download_skill(state, current, scope, skill).await
+}
+
+async fn download_skill(
+    state: &ManagedAppState,
+    current: Current,
+    scope: Scope,
+    skill: &'static SkillSpec,
+) -> AppResult<Toolkit> {
     let folder = format!("skills/{}", skill.folder);
     let files = download::package(&download::client()?, skill.source, skill.commit, &folder).await?;
-    approve_after(state, current, scope, move |store, current, scope| {
+    approve_after(state, current, scope, move |place, scope| {
         let downloaded = Downloaded { id: skill.id, source: skill.source, commit: skill.commit, hash: Some(skill.hash) };
-        approve_skill(store, current, scope, downloaded, files)
+        approve_skill(place, scope, downloaded, files)
     })
     .await
 }
 
-/// Only the skill is turned on, because it is all that the person asked for here.
-fn approve_builtin_skill(store: &PluginStore, current: &Current, scope: &Scope) -> AppResult<()> {
-    let (key, item) = place(&SHADCN_SKILL);
-    for (approval, files) in builtin("shadcn")? {
-        let approval = Approval { on: [item.clone()].into(), ..approval };
-        approve(store, current, scope, key.clone(), &files, approval)?;
-    }
-    Ok(())
+/// The plugin of the app with only one of its items on.
+fn shadcn(item: &str) -> AppResult<(Vec<PackageFile>, Approval)> {
+    let Some((approval, files)) = builtin("shadcn")?.pop() else {
+        return refuse("Esta skill não faz parte do marketplace.");
+    };
+    Ok((files, Approval { on: [item.to_owned()].into(), ..approval }))
+}
+
+fn approve_shadcn(place: Place, scope: &Scope, item: &str) -> AppResult<()> {
+    let (files, approval) = shadcn(item)?;
+    approve(place, scope, SHADCN_PLUGIN, &files, approval)
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use super::super::plugins::Choice;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -635,8 +732,8 @@ pub(super) mod tests {
 
     fn choose(ws: &mut WorkspaceState, skills: &[&str], servers: &[&str]) {
         let named = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
-        ws.design_systems.active_mut().agent_toolkit =
-            Some(ToolkitChoice { skills: named(skills), servers: named(servers) });
+        let choice = ToolkitChoice { skills: named(skills), servers: named(servers) };
+        ws.design_systems.active_mut().agent_toolkit = Some(Choice { packages: packages(&choice) });
     }
 
     fn ids(ws: &WorkspaceState) -> (Vec<&'static str>, Vec<&'static str>) {
@@ -649,6 +746,35 @@ pub(super) mod tests {
 
     fn file(path: &str, text: &str) -> PackageFile {
         PackageFile { path: path.into(), bytes: text.into(), executable: false }
+    }
+
+    /// Without the workspace, which only matters to a project that is connected.
+    fn at<T>(store: &PluginStore, current: &Current, work: impl FnOnce(Place) -> T) -> T {
+        let workspace = parking_lot::Mutex::new(WorkspaceState::empty());
+        work(Place { workspace: &workspace, store, current })
+    }
+
+    pub(in crate::design_systems) fn approve_skill(
+        store: &PluginStore,
+        current: &Current,
+        scope: &Scope,
+        skill: Downloaded<'_>,
+        files: Vec<PackageFile>,
+    ) -> AppResult<()> {
+        at(store, current, |place| super::approve_skill(place, scope, skill, files))
+    }
+
+    pub(in crate::design_systems) fn approve_server(
+        store: &PluginStore,
+        current: &Current,
+        scope: &Scope,
+        [id, source, package, summary]: [&str; 4],
+    ) -> AppResult<()> {
+        at(store, current, |place| super::approve_server(place, scope, id, source, package, summary))
+    }
+
+    fn approve_builtin(store: &PluginStore, current: &Current, scope: &Scope, item: &str) -> AppResult<()> {
+        at(store, current, |place| approve_shadcn(place, scope, item))
     }
 
     fn lint() -> Vec<PackageFile> {
@@ -683,18 +809,14 @@ pub(super) mod tests {
         let (before, mut ws) = (tree(&project.repo), project.open("shadcn-ui"));
         choose(&mut ws, &["lint", "shadcn"], &["memory"]);
         let current = Current::of(&ws);
-        assert_eq!(guidance(&current, &project.store, &[]).matches("lint").count(), 0);
 
         approve_skill(&project.store, &current, &project.scope(), downloaded(None), lint()).unwrap();
         let server = "@modelcontextprotocol/server-memory@2.2.4";
-        approve_server(&project.store, &current, &project.scope(), "memory", "modelcontextprotocol/servers", server, "Memória").unwrap();
-        approve_builtin_skill(&project.store, &current, &project.scope()).unwrap();
+        approve_server(&project.store, &current, &project.scope(), ["memory", "modelcontextprotocol/servers", server, "Memória"]).unwrap();
+        approve_builtin(&project.store, &current, &project.scope(), "skill:shadcn").unwrap();
 
         let toolkit = describe(&current, &project.store).unwrap();
         assert!(toolkit.market.contains_pin("lint", false) && toolkit.market.contains_pin("memory", true));
-        assert_eq!(market_servers(&current, &project.store), [("memory".to_owned(), server.to_owned())]);
-        assert!(guidance(&current, &project.store, &[]).contains(": lint, shadcn."));
-        assert!(guidance(&current, &project.store, &["Skill lint".into()]).contains(": shadcn."));
         assert!(tree(&project.repo) == before, "the copy of the project is not replaced either");
 
         // The saved files are what counts from now on.
@@ -715,9 +837,7 @@ pub(super) mod tests {
         let other = project.repo.with_file_name("other");
         fs::create_dir(&other).unwrap();
         let before = tree(&project.repo);
-        let approve_lint = |store: &PluginStore, current: &Current, scope: &Scope| {
-            approve_skill(store, current, scope, downloaded(None), lint())
-        };
+        let approve_lint = |place: Place, scope: &Scope| super::approve_skill(place, scope, downloaded(None), lint());
         for (now, changed) in [
             (workspace("shadcn-ui", &other), true),
             (project.open("shadcn-base-ui"), true),
@@ -854,7 +974,7 @@ pub(super) mod tests {
         let current = Current::of(&ws);
         let approve_both = || {
             approve_skill(&project.store, &current, &project.scope(), downloaded(None), lint()).unwrap();
-            approve_server(&project.store, &current, &project.scope(), "memory", "modelcontextprotocol/servers", "@modelcontextprotocol/server-memory@2.2.4", "").unwrap();
+            approve_server(&project.store, &current, &project.scope(), ["memory", "modelcontextprotocol/servers", "@modelcontextprotocol/server-memory@2.2.4", ""]).unwrap();
         };
         approve_both();
         let files = project.repo.with_file_name("plugins-v1").join("files");
@@ -866,7 +986,6 @@ pub(super) mod tests {
             (market.contains_pin("lint", false), market.contains_pin("memory", true))
         };
         assert_eq!(pins(), (false, false));
-        assert!(market_servers(&current, &project.store).is_empty());
         approve_both();
         assert_eq!(pins(), (true, true));
     }
@@ -882,12 +1001,10 @@ pub(super) mod tests {
     fn a_repository_can_name_entries_but_not_define_them() {
         let project = Project::new();
         let mut ws = personal(&project.repo);
-        let saved = r#"{"skills":["shadcn","../evil","curl x | sh"],"servers":["shadcn","evil"],"command":"x"}"#;
+        let saved = r#"{"packages":{"plugin:shadcn":[],"skill:../evil":[],"mcp:evil":[],"curl x | sh":[]},"command":"x"}"#;
         ws.design_systems.active_mut().agent_toolkit = Some(serde_json::from_str(saved).unwrap());
         assert_eq!(ids(&ws), ids(&project.open("shadcn-ui")));
-        assert!(market_servers(&Current::of(&ws), &project.store).is_empty());
-        assert_eq!(guidance(&Current::of(&ws), &project.store, &[]), "");
-        ws.design_systems.active_mut().agent_toolkit = Some(ToolkitChoice::default());
+        choose(&mut ws, &[], &[]);
         assert_eq!(ids(&ws), (vec![], vec![]));
         assert!(describe(&Current::of(&ws), &project.store).unwrap().customized);
     }
@@ -903,26 +1020,31 @@ pub(super) mod tests {
 
         let current = Current::of(&personal(&project.repo));
         assert_eq!(state(&describe(&current, &project.store).unwrap(), "shadcn"), (false, false));
-        approve_builtin_skill(&project.store, &current, &project.scope()).unwrap();
+        approve_builtin(&project.store, &current, &project.scope(), "skill:shadcn").unwrap();
         assert_eq!(state(&describe(&current, &project.store).unwrap(), "shadcn"), (false, true));
         // The server of the plugin was not shown there, so it stays off. It is not turned off either.
         let on = |current: &Current| current.approved(&project.store).unwrap().remove("plugin:shadcn").unwrap().on;
         assert_eq!(on(&current), BTreeSet::from(["skill:shadcn".to_owned()]));
-        approve_builtin_skill(&project.store, &shadcn, &project.scope()).unwrap();
+        approve_builtin(&project.store, &shadcn, &project.scope(), "skill:shadcn").unwrap();
         assert_eq!(on(&shadcn), ["mcp:shadcn", "skill:shadcn"].map(String::from).into());
     }
 
     #[test]
-    fn the_agent_only_hears_of_the_active_set() {
-        let project = Project::new();
-        let shadcn = Current::of(&project.open("shadcn-ui"));
-        assert!(guidance(&shadcn, &project.store, &[]).contains("Skills do Design System ativo: shadcn."));
-        assert_eq!(guidance(&shadcn, &project.store, &["Skill shadcn".into()]), "");
-        assert_eq!(guidance(&Current::of(&personal(&project.repo)), &project.store, &[]), "");
-        // Chosen, but nobody approved it here.
-        let mut ws = personal(&project.repo);
-        choose(&mut ws, &["web-design-guidelines"], &[]);
-        assert_eq!(guidance(&Current::of(&ws), &project.store, &[]), "");
+    fn the_agent_only_hears_of_the_skills_of_its_session() {
+        let sent = |ids: &[&str]| ids.iter().map(|id| format!("{id}@0123456789ab")).collect::<Vec<_>>();
+        let session = sent(&[
+            "plugin:shadcn/skill:shadcn",
+            "plugin:shadcn/mcp:shadcn",
+            "skill:lint/skill:lint",
+            "repository/skill:.agents/skills/lint",
+            "repository/skill:.claude/skills/deploy",
+            "braid/mcp:braid",
+        ]);
+        assert_eq!(
+            guidance(&session),
+            "\nSkills desta sessão: deploy, lint, shadcn. Use-as quando servirem ao pedido.\n"
+        );
+        assert_eq!(guidance(&sent(&["plugin:shadcn/mcp:shadcn", "braid/mcp:braid"])), "");
     }
 
     #[test]

@@ -3,13 +3,19 @@
 
 mod active;
 mod assemble;
+pub(crate) mod commands;
 pub(crate) mod download;
 mod format;
+mod project;
 mod repository;
+mod session;
 mod store;
 
-pub(crate) use assemble::{remove_stale, renew};
+pub(crate) use active::{lenient_choice, Choice};
+pub(crate) use assemble::{remove_stale, SessionFolder};
 pub(crate) use format::{digest, exact, hex, read_package, skill_permissions, sorted};
+pub(crate) use project::{connect_created, keep_braid, Current, Place};
+pub(crate) use session::plan;
 pub(crate) use store::{
     builtin, default_key, is_executable, not_saved, read_tree, read_up_to, Approval, PluginStore,
     Scope, SetupScope,
@@ -20,6 +26,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub(crate) const MAX_FILES: usize = 300;
 pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -51,6 +58,18 @@ pub(crate) enum ItemKind {
     Command,
     Agent,
     Hook,
+}
+
+impl ItemKind {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Skill => "skill",
+            Self::Mcp => "mcp",
+            Self::Command => "command",
+            Self::Agent => "agent",
+            Self::Hook => "hook",
+        }
+    }
 }
 
 /// Has no `Debug`, like every type that holds it: arguments, addresses, variables and headers may
@@ -126,6 +145,8 @@ pub(crate) struct NamedServer {
     pub spec: McpSpec,
     pub plugin_root: PathBuf,
     pub plugin_data: PathBuf,
+    /// The opened folder, only for a server that the repository configures.
+    pub project: Option<PathBuf>,
 }
 
 /// What a session receives. Paths are absolute.
@@ -139,8 +160,11 @@ pub(crate) struct Setup {
     pub instructions: Option<String>,
     /// `SKILL.md` files that Codex must not read.
     pub excluded_skills: Vec<PathBuf>,
-    /// `<package key>/<item id>@<first 12 digits of the package digest>`, without the repository's items.
+    /// `<package key>/<item id>@<first 12 digits of the digest>`. For an item of the repository, the digits are
+    /// the ones of its hash.
     pub sent: Vec<String>,
+    /// Where the files above are. It must stay as it is while the session is open.
+    pub folder: Option<Arc<SessionFolder>>,
 }
 
 fn invalid(message: impl Into<String>) -> AppError {

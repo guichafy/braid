@@ -20,6 +20,7 @@ import type {
   AgentInventory,
   AgentMode,
   AgentResult,
+  AgentSetup,
   ExperimentStatus,
   AgentTaskKind,
   ChatSummary,
@@ -32,6 +33,7 @@ import type {
   ComponentStyleChange,
   ComponentStylePlan,
   CreateDesignSystemInput,
+  Delivery,
   DesignToolkit,
   DevinRepository,
   MarketplaceItem,
@@ -406,6 +408,17 @@ export const api = {
   setDesignToolkit: (choice: { skills: string[]; servers: string[] } | null) =>
     invoke<DesignToolkit>("set_design_toolkit", { choice }).then(withMarketplace),
   installDesignSkill: (id: string) => invoke<DesignToolkit>("install_design_skill", { id }).then(withMarketplace),
+  getAgentSetup: (scope: SetupScope) => invoke<AgentSetup>("get_agent_setup", { scope }),
+  // `on` is the whole list of the items of the package that stay on.
+  setPackageItems: (scope: SetupScope, key: string, on: string[]) =>
+    invoke<AgentSetup>("set_package_items", { scope, key, on }),
+  removePackage: (scope: SetupScope, key: string) => invoke<AgentSetup>("remove_package", { scope, key }),
+  setBraidMcp: (scope: SetupScope, enabled: boolean) => invoke<AgentSetup>("set_braid_mcp", { scope, enabled }),
+  setRepositoryItem: (id: string, hash: string, included: boolean) =>
+    invoke<AgentSetup>("set_repository_item", { id, hash, included }),
+  connectToolkit: () => invoke<AgentSetup>("connect_toolkit"),
+  followDefault: () => invoke<AgentSetup>("follow_toolkit_default"),
+  getAgentDelivery: () => invoke<Delivery>("get_agent_delivery"),
   importShadcnRegistry: (source: string) =>
     invokeWithWorkspace<ImportRegistryResponse>("import_shadcn_registry", { source }),
   saveDesignSystemsToRepo: () => invoke<string>("save_design_systems_to_repo"),

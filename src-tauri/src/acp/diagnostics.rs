@@ -179,7 +179,6 @@ fn login_after(
 pub async fn diagnose(mut config: AcpHarnessConfig, exe: PathBuf) -> AppResult<Diagnostic> {
     config.approve_npx_fallback = false;
     config.permission_mode = Some(PermissionMode::Manual);
-    config.attach_mcp_server = true;
     let (dir, trust, mut report, cli) = tokio::task::spawn_blocking({
         let config = config.clone();
         let exe = exe.clone();

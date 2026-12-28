@@ -412,7 +412,13 @@ test("every Devin of this computer asks about the repository", () => {
   assert.ok(!isLocalDevin({ ...devin, args: ["acp", "--cloud"] }));
   assert.ok(receivesItems(devin));
   assert.ok(!receivesItems({ ...devin, useMockAgent: true }));
-  for (const arg of ["--cloud", "--sandbox"]) assert.ok(!receivesItems({ ...devin, args: ["acp", arg] }));
+  // Only the MCP servers.
+  assert.ok(receivesItems({ ...devin, provider: "custom", binary: "wrapper", args: ["--sandbox"] }));
+  for (const provider of ["devin", "custom", null]) {
+    const agent = { ...devin, provider, binary: "/opt/bin/devin" };
+    assert.ok(receivesItems(agent));
+    for (const arg of ["--cloud", "--sandbox=1"]) assert.ok(!receivesItems({ ...agent, args: ["acp", arg] }));
+  }
 
   // The program decides the question, and not the name that the person gave to the agent.
   for (const provider of ["devin", "custom", null]) {
@@ -840,7 +846,7 @@ test("the screen at `/` is the home page of the app", () => {
 
 test("session resources merge origins and keep skills distinct from MCPs", () => {
   const session = {
-    mcpAttached: true, mcpLive: true, devtoolsAttached: true, sent: ["plugin:shadcn/mcp:shadcn@0123456789ab", "plugin:shadcn/skill:shadcn@0123456789ab"],
+    mcpAttached: true, mcpLive: true, devtoolsAttached: true, sent: ["braid/mcp:braid@app", "plugin:shadcn/mcp:shadcn@0123456789ab", "plugin:shadcn/skill:shadcn@0123456789ab"],
     details: {
       commands: [{ name: "$shadcn" }, { name: "help" }, { name: "/review", category: "skills" }],
       plugins: [{ name: "ui", skills: ["review", "layout"] }],

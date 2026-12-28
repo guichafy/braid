@@ -23,9 +23,9 @@ export const offline: AcpSessionInfo = {
   details: { options: [], commands: null, plugins: null, usage: null, capabilities: [], mcpTools: [] },
 };
 
-/** Names of the MCP servers in `sent`. */
+/** Names of the MCP servers in `sent`, without Braid's own, which `mcpAttached` already tells. */
 export function sentServers({ sent }: Pick<AcpSessionInfo, "sent">): string[] {
-  return sent.flatMap((entry) => /^[^/]*\/mcp:(.+)@/.exec(entry)?.[1] ?? []);
+  return sent.filter((entry) => !entry.startsWith("braid/")).flatMap((entry) => /^[^/]*\/mcp:(.+)@/.exec(entry)?.[1] ?? []);
 }
 
 export function sessionEvent(current: AcpSessionInfo, event: AcpUiEvent) {

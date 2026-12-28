@@ -1157,6 +1157,7 @@ fn local_server(name: &str, args: &[&str]) -> NamedServer {
         },
         plugin_root: Default::default(),
         plugin_data: Default::default(),
+        project: None,
     }
 }
 
@@ -1573,7 +1574,7 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
         )
         .await
         .unwrap();
-    assert!(session.connected && session.mcp_live && session.sent.is_empty());
+    assert!(session.connected && session.mcp_live && session.sent == ["braid/mcp:braid@app"]);
     assert!(session
         .details
         .mcp_tools
@@ -1585,62 +1586,64 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
 }
 
 #[test]
-fn only_servers_approved_for_this_connection_are_sent() {
-    use super::providers::toolkit_setup;
-    use crate::design_systems::toolkit::{offered_servers, ServerSpec};
-    let mut cfg = provider_config(AgentProvider::Devin, "code");
-    let offered: Vec<&ServerSpec> = offered_servers().collect();
-    let approve = |package: &str| vec![package.to_owned()];
-    assert!(toolkit_setup(&[], Mode::Code, &cfg, &offered, &[])
-        .unwrap()
-        .servers
-        .is_empty());
-    for server in &offered {
-        let package = approve(server.package);
-        let name = server.package.rsplit_once('@').unwrap().0;
-        assert!(toolkit_setup(
-            &approve(&format!("{name}@latest")),
-            Mode::Code,
-            &cfg,
-            &offered,
-            &[]
-        )
-        .is_err());
-        assert!(toolkit_setup(&package, Mode::Design, &cfg, &offered, &[]).is_err());
-        assert!(
-            toolkit_setup(&package, Mode::Code, &cfg, &[], &[]).is_err(),
-            "outside the profile"
-        );
-        let setup = toolkit_setup(&package, Mode::Code, &cfg, &offered, &[]).unwrap();
-        assert_eq!(setup.servers.len(), 1);
-        assert_eq!(setup.servers[0].name, server.id);
-        let McpSpec::Local { command, args, env } = &setup.servers[0].spec else {
-            panic!("not a local server");
-        };
-        assert!(command == "npx" && args[..2] == ["--yes", server.package] && env.is_empty());
-        assert_eq!(args[2..], *server.args);
-        let sent = super::protocol::sent_server(&setup.sent[0]);
-        assert!(setup.sent.len() == 1 && sent == Some(server.id));
+fn each_agent_takes_only_its_part_of_the_items() {
+    use super::providers::{accepted, refuses_items};
+    let setup = || Setup {
+        plugin_dirs: vec!["/plugins/team".into()],
+        shared_dir: Some("/shared".into()),
+        servers: vec![local_server("docs", &[])],
+        instructions: Some("Use tabs.".into()),
+        excluded_skills: vec!["/skill".into()],
+        sent: vec!["plugin:team/mcp:docs@1".into(), "plugin:team/skill:lint@1".into()],
+        ..Setup::default()
+    };
+    for (provider, is_all) in [
+        (AgentProvider::ClaudeCode, true),
+        (AgentProvider::Codex, true),
+        (AgentProvider::Devin, true),
+        (AgentProvider::Custom, false),
+    ] {
+        let config = provider_config(provider, "code");
+        assert!(refuses_items(&config).is_none());
+        let taken = accepted(&config, Mode::Code, setup());
+        assert_eq!(taken.servers.len(), 1);
+        assert_eq!(taken.sent.len(), if is_all { 2 } else { 1 }, "{provider:?}");
+        assert_eq!(taken.sent[0], "plugin:team/mcp:docs@1");
+        for has in [
+            !taken.plugin_dirs.is_empty(),
+            taken.shared_dir.is_some(),
+            taken.instructions.is_some(),
+            !taken.excluded_skills.is_empty(),
+        ] {
+            assert_eq!(has, is_all, "{provider:?}");
+        }
+        assert!(accepted(&config, Mode::Design, setup()).servers.is_empty());
     }
-    let memory = approve("@modelcontextprotocol/server-memory@2.2.4");
-    let market = [("memory".into(), memory[0].clone())];
-    assert!(toolkit_setup(&memory, Mode::Code, &cfg, &offered, &[]).is_err());
-    assert!(toolkit_setup(&memory, Mode::Design, &cfg, &offered, &market).is_err());
-    assert_eq!(
-        toolkit_setup(&memory, Mode::Code, &cfg, &offered, &market)
-            .unwrap()
-            .servers[0]
-            .name,
-        "memory"
-    );
-    let package = approve(offered[0].package);
-    for flag in ["--cloud", "--sandbox"] {
-        cfg.args = vec![flag.into()];
-        assert!(toolkit_setup(&package, Mode::Code, &cfg, &offered, &[]).is_err());
+    let devin = |flag: &str| AcpHarnessConfig {
+        args: vec!["acp".into(), flag.into()],
+        ..provider_config(AgentProvider::Devin, "code")
+    };
+    let custom = |flag: &str| AcpHarnessConfig {
+        provider: Some(AgentProvider::Custom),
+        binary: "/opt/bin/devin".into(),
+        ..devin(flag)
+    };
+    let simulator = AcpHarnessConfig {
+        use_mock_agent: true,
+        ..provider_config(AgentProvider::ClaudeCode, "code")
+    };
+    for (config, name) in [
+        (devin("--cloud"), "nuvem"),
+        (devin("--sandbox"), "sandbox"),
+        (custom("--cloud=true"), "nuvem"),
+        (custom("--sandbox"), "sandbox"),
+        (simulator, "simulador"),
+    ] {
+        let reason = refuses_items(&config).unwrap();
+        assert!(reason.contains(name), "{reason}");
+        let taken = accepted(&config, Mode::Code, setup());
+        assert!(taken.servers.is_empty() && taken.sent.is_empty());
     }
-    cfg.args.clear();
-    cfg.use_mock_agent = true;
-    assert!(toolkit_setup(&package, Mode::Code, &cfg, &offered, &[]).is_err());
 }
 
 #[tokio::test]
@@ -1681,16 +1684,16 @@ async fn shadcn_is_independent_of_braid_and_not_reused_on_reconnect() {
 }
 
 /// A connection to the scripted agent that writes down everything it receives.
-struct Recorded {
+pub(crate) struct Recorded {
     client: AcpClientManager,
-    folder: tempfile::TempDir,
-    config: AcpHarnessConfig,
+    pub folder: tempfile::TempDir,
+    pub config: AcpHarnessConfig,
     events: Option<mpsc::UnboundedReceiver<AcpUiEvent>>,
 }
 
 impl Recorded {
     /// `mode` is the one that the agent starts with.
-    fn new(provider: AgentProvider, mode: &str) -> Self {
+    pub fn new(provider: AgentProvider, mode: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let mut config = provider_config(provider, "recorder");
         let record = folder.path().join("record.json");
@@ -1708,7 +1711,7 @@ impl Recorded {
         }
     }
 
-    fn repo(&self) -> std::path::PathBuf {
+    pub fn repo(&self) -> std::path::PathBuf {
         self.folder.path().join("repo").canonicalize().unwrap()
     }
 
@@ -1738,7 +1741,7 @@ impl Recorded {
     }
 
     /// Every request with this method.
-    fn requests(&self, method: &str) -> Vec<serde_json::Value> {
+    pub fn requests(&self, method: &str) -> Vec<serde_json::Value> {
         let record = std::fs::read(self.folder.path().join("record.json")).unwrap();
         let requests: Vec<serde_json::Value> = serde_json::from_slice(&record).unwrap();
         requests
@@ -1997,7 +2000,7 @@ async fn a_server_without_its_variable_or_its_protocol_is_left_out_alone() {
 
 /// The test binary refuses the arguments that a real Devin takes, so a script writes them down and runs it.
 #[cfg(unix)]
-fn scripted_devin() -> Recorded {
+pub(crate) fn scripted_devin() -> Recorded {
     use std::os::unix::fs::PermissionsExt;
     let mut agent = Recorded::new(AgentProvider::Devin, "accept-edits");
     let script = agent.folder.path().join("devin");
@@ -2163,6 +2166,24 @@ async fn devin_never_starts_before_the_approval() {
         project.connect(area, None).await.unwrap();
     }
     assert_eq!(project.started(), 2);
+}
+
+/// What was accepted before cannot be read, and that is a question for the person, not the end.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_damaged_state_asks_about_the_repository_again() {
+    let project = Configured::new(scripted_devin());
+    project.accept();
+    let states = project.data.path().join("plugins-v1/projects");
+    for entry in std::fs::read_dir(states).unwrap() {
+        std::fs::write(entry.unwrap().path(), "{").unwrap();
+    }
+    assert!(project.is_refused(Mode::Code, None).await);
+    assert_eq!(project.started(), 0);
+    project.connect(Mode::Code, Some(project.hash())).await.unwrap();
+    // Accepting it again is a change, and then it is remembered.
+    project.accept();
+    project.connect(Mode::Design, None).await.unwrap();
 }
 
 #[cfg(unix)]

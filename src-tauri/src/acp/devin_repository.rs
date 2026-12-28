@@ -167,7 +167,10 @@ fn check(data: &Path, cwd: &Path, once: Option<&str>) -> AppResult<Option<String
     };
     let accepted = once == Some(&*found.hash)
         || (found.remembered
-            && PluginStore::in_data(data).project(cwd)?.devin.as_ref() == Some(&found.hash));
+            // What cannot be read accepts nothing, and the person can still answer the question.
+            && PluginStore::in_data(data)
+                .project(cwd)
+                .is_ok_and(|state| state.devin.as_ref() == Some(&found.hash)));
     if !accepted {
         return Err(AppError::DevinRepository);
     }

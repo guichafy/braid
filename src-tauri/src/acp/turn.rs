@@ -223,7 +223,12 @@ pub fn prompt(
             out.push_str("Para shadcn/ui, consulte list_component_sets, list_variable_collections e get_shadcn_context antes de compor. Prefira compor telas com compose_frame aninhado usando Auto Layout, tokens semânticos (fillToken/strokeToken/radiusToken/textToken como color/background, color/card, color/border, radius/card) e instâncias reais da biblioteca via componentName + variantProps/componentProps (ou instantiate_component). Ajuste propriedades com set_instance_properties, variantes com switch_instance_variant, modos Theme/Style com set_collection_mode e paletas do Canvas com apply_shadcn_theme (nunca modifica arquivos no repositório).\n");
         }
     } else {
-        out.push_str("Modo Code. Trabalhe no repositório selecionado. Use o MCP do Braid apenas para leitura.\n");
+        out.push_str("Modo Code. Trabalhe no repositório selecionado.");
+        // The person can turn the server off in the project.
+        if !tools.is_empty() {
+            out.push_str(" Use o MCP do Braid apenas para leitura.");
+        }
+        out.push('\n');
         // Applies to detached prompts too. A preset is not evidence
         // that the project can resolve the corresponding package or alias.
         out.push_str("Confirme os imports no projeto antes de usá-los. O catálogo, o Code Connect e as diretrizes do perfil podem conter exemplos de pacotes ausentes. Se não puder verificar uma dependência ou se ela não existir, use componentes locais confirmados ou HTML semântico com CSS e valores de fallback para os tokens. Preserve a aparência e informe qualquer adaptação.\n");
@@ -419,15 +424,8 @@ mod tests {
         ] {
             assert!(input.contains(expected));
         }
-        assert!(!prompt(
-            Mode::Code,
-            "pedido",
-            "DS",
-            Some((&doc.id, &ir)),
-            &[],
-            "",
-        )
-        .contains("get_implementation_context"));
+        let alone = prompt(Mode::Code, "pedido", "DS", Some((&doc.id, &ir)), &[], "");
+        assert!(!alone.contains("get_implementation_context") && !alone.contains("MCP do Braid"));
         assert!(detached.starts_with("Pedido do usuário\npedido\n\nDS\nModo Code."));
         assert!(detached.contains("Use o MCP do Braid apenas para leitura."));
         assert!(!detached.contains("Braid target:"));

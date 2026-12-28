@@ -186,11 +186,12 @@ pub(crate) struct Approval { pub source: String, pub version: String, pub digest
 pub(crate) struct DefaultSet { pub braid: bool, pub packages: BTreeMap<String, Approval> }
 impl DefaultSet { pub fn digest(&self) -> String }   // packages only: `braid` is just an initial value
 pub(crate) struct ProjectState {
-    pub connected: BTreeSet<String>,            // default keys that this project follows or was authorized for
-    pub dismissed: BTreeSet<String>,
+    pub connected: BTreeSet<(String, String)>,  // profile id and default key that the person connected here
+    pub dismissed: BTreeSet<String>,            // default keys whose offer was refused
     pub braid: Option<bool>,                  // None until the first connection copies the initial value
     pub repository: BTreeMap<String, String>,   // repository item id → hash that was included
     pub packages: BTreeMap<String, BTreeMap<String, Approval>>, // profile id → approvals, only when customized
+    pub customized: BTreeSet<String>,         // profile ids that do not follow the default if their choice is erased
     pub seen_default: BTreeMap<String, String>, // profile id → digest of the default last accepted or refused
 }
 pub(crate) struct PluginStore { root: PathBuf }
@@ -531,7 +532,7 @@ type ItemState = "on" | "off" | "review" | "unsent" | "needsKey";
 interface SetupItem { id: string; kind: "skill" | "mcp" | "command" | "agent" | "hook"; name: string; summary: string; detail: string | null; warnings: string[]; state: ItemState }
 interface SetupPackage { key: string; kind: "plugin" | "skill" | "mcp"; name: string; summary: string; source: string; version: string; docs: string | null; builtin: boolean; known: boolean; items: SetupItem[]; unsupported: string[] }
 interface RepositoryItem { id: string; kind: "skill" | "mcp" | "hook" | "instructions"; name: string; path: string; detail: string; hash: string; blocked: string | null; state: "included" | "excluded" | "review" }
-interface AgentSetup { designSystem: string; defaultKey: string; connected: boolean; customized: boolean; dismissed: boolean; braid: boolean; packages: SetupPackage[]; repository: RepositoryItem[]; market: DesignToolkit["market"] }
+interface AgentSetup { designSystem: string; defaultKey: string; connected: boolean; customized: boolean; dismissed: boolean; braid: boolean; notice: string | null; packages: SetupPackage[]; repository: RepositoryItem[]; market: DesignToolkit["market"] }
 interface DeliveryEntry { id: string /* same format as AcpSessionInfo.sent */; kind: string; name: string; from: string; reason: string | null }
 interface Delivery { agent: string; partial: boolean; sent: DeliveryEntry[]; left: DeliveryEntry[] }
 

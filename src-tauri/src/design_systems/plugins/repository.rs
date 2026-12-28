@@ -56,6 +56,17 @@ pub(crate) enum Found {
     Instructions,
 }
 
+impl Found {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Skill => "skill",
+            Self::Mcp => "mcp",
+            Self::Hook => "hook",
+            Self::Instructions => "instructions",
+        }
+    }
+}
+
 /// All the texts can be shown. `detail` may have several lines.
 pub(crate) struct RepositoryItem {
     pub id: String,
@@ -525,7 +536,7 @@ const PACKAGE_MANAGERS: [&str; 10] = [
 ];
 
 /// Only what has the form of a name, because an author may put a key anywhere in the command.
-fn program(command: &str, args: &[String], env: &BTreeMap<String, String>) -> String {
+pub(super) fn program(command: &str, args: &[String], env: &BTreeMap<String, String>) -> String {
     static NAME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.+@-]{1,64}$").unwrap());
     let command = command.replace('\\', "/");
@@ -1001,7 +1012,7 @@ fn lines(mut parts: Vec<String>) -> String {
 }
 
 /// The text of an error, without the prefix that it has in the interface.
-fn reason<T>(result: AppResult<T>) -> String {
+pub(super) fn reason<T>(result: AppResult<T>) -> String {
     match result {
         Err(AppError::InvalidInput(text)) => text,
         Err(other) => other.to_string(),
@@ -1009,7 +1020,7 @@ fn reason<T>(result: AppResult<T>) -> String {
     }
 }
 
-fn count(count: usize, one: &str, many: &str) -> String {
+pub(super) fn count(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 

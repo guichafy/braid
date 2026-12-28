@@ -48,6 +48,9 @@ const ATTEMPTS: usize = 5;
 /// Shared by every profile of the shadcn architecture.
 const SHADCN: &str = "shadcn";
 
+/// Source of the packages that come with the app. No repository has this name.
+pub(super) const BUILTIN: &str = "braid";
+
 const PACKAGE_FILES: &str = "os arquivos do pacote";
 const DEFAULT_SET: &str = "o padrão do Design System";
 const PROJECT_STATE: &str = "as escolhas do projeto";
@@ -61,7 +64,7 @@ pub(crate) enum Scope {
 }
 
 /// What the interface sends in the place of a `Scope`: it never chooses the path of a project.
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum SetupScope {
     #[default]
@@ -103,8 +106,10 @@ impl Default for DefaultSet {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct ProjectState {
-    /// Default keys that this project follows or was authorized for.
-    pub connected: BTreeSet<String>,
+    /// Profile id and default key that the person connected here. The repository has both, so neither of them
+    /// alone tells what the person agreed to.
+    pub connected: BTreeSet<(String, String)>,
+    /// Default keys whose offer was refused. It only hides the offer.
     pub dismissed: BTreeSet<String>,
     /// `None` until the first connection copies the initial value.
     pub braid: Option<bool>,
@@ -113,6 +118,9 @@ pub(crate) struct ProjectState {
     /// Profile id → what was approved only in this project. A profile can have approvals here without the person
     /// having customized its set, and then those of the default also count.
     pub packages: BTreeMap<String, BTreeMap<String, Approval>>,
+    /// Profiles that the person customized here. Without the choice of one of them, which a pull can erase, the
+    /// default must not bring back what was turned off or removed.
+    pub customized: BTreeSet<String>,
     /// Profile id → digest of the default last accepted or refused.
     pub seen_default: BTreeMap<String, String>,
     /// Hash of the configuration of Devin in the repository that the person accepted.
@@ -225,33 +233,70 @@ impl PluginStore {
             files: MAX_FILES,
             bytes: MAX_BYTES,
         };
-        match self.read_placed(&self.files(), digest, &expected) {
-            Ok(Some(files)) => Ok(files),
-            Ok(None) => builtin(SHADCN)?
-                .into_iter()
-                .find(|(approval, _)| approval.digest == digest)
-                .map(|(_, files)| files)
-                .ok_or_else(|| {
-                    invalid("Os arquivos do pacote não estão neste computador. Revise o pacote de novo.")
-                }),
-            Err(e) if e.kind() != ErrorKind::InvalidData => Err(not_read(PACKAGE_FILES)),
-            Err(_) => Err(invalid(
-                "Os arquivos guardados do pacote mudaram ou estão danificados. Revise o pacote de novo.",
-            )),
+        let read = self.read_placed(&self.files(), digest, &expected);
+        if let Ok(Some(files)) = read {
+            return Ok(files);
         }
+        // The app still has the same content, so losing the copy is not a reason to review it.
+        for (approval, files) in builtin(SHADCN)? {
+            if approval.digest == digest {
+                if read.is_err() {
+                    // A later version of the app will have another content, and will only find this copy.
+                    let _ = self.save_files(&files);
+                }
+                return Ok(files);
+            }
+        }
+        Err(match read {
+            Ok(_) => invalid(
+                "Os arquivos do pacote não estão neste computador. Revise o pacote de novo.",
+            ),
+            Err(e) if e.kind() != ErrorKind::InvalidData => not_read(PACKAGE_FILES),
+            Err(_) => invalid(
+                "Os arquivos guardados do pacote mudaram ou estão danificados. Revise o pacote de novo.",
+            ),
+        })
     }
 
     /// Without a saved set, the one that comes with the app.
     pub fn default_set(&self, key: &str) -> AppResult<DefaultSet> {
-        if let Some(set) = self.read_state(DEFAULTS, key.as_bytes(), DEFAULT_SET)? {
-            return Ok(set);
+        match self.read_default(key)? {
+            (_, true) => Err(damaged(DEFAULT_SET)),
+            (set, false) => Ok(set),
         }
+    }
+
+    /// Whether the file is damaged. The set is then the one that the next change starts from: what comes with
+    /// the app with every item off, because nobody can tell what was on.
+    pub fn read_default(&self, key: &str) -> AppResult<(DefaultSet, bool)> {
+        let is_damaged = match self.read_json(&self.default_path(key), MAX_STATE_BYTES) {
+            Ok(Some(set)) => return Ok((set, false)),
+            Ok(None) => false,
+            Err(e) if e.kind() == ErrorKind::InvalidData => true,
+            Err(_) => return Err(not_read(DEFAULT_SET)),
+        };
         let mut set = DefaultSet::default();
         for (approval, mut files) in builtin(key)? {
             let package = read_package(PackageKind::Plugin, &mut files, None)?;
-            set.packages.insert(package.key(), approval);
+            let on = if is_damaged { BTreeSet::new() } else { approval.on };
+            set.packages.insert(package.key(), Approval { on, ..approval });
         }
-        Ok(set)
+        Ok((set, is_damaged))
+    }
+
+    fn default_path(&self, key: &str) -> PathBuf {
+        self.state_path(DEFAULTS, key.as_bytes())
+    }
+
+    /// Puts a damaged default aside and saves the one that takes its place. Without it, the next reading would
+    /// find no file and answer with every item of the app on. Only for who already has `WRITE_LOCK`.
+    pub fn restart_default(&self, key: &str, set: &DefaultSet) -> AppResult<()> {
+        let path = self.default_path(key);
+        let aside = path.with_extension("damaged.json");
+        self.set_aside(&path, &aside, DEFAULT_SET)?;
+        self.save_default(key, set).inspect_err(|_| {
+            let _ = fs::rename(&aside, &path);
+        })
     }
 
     pub fn save_default(&self, key: &str, set: &DefaultSet) -> AppResult<()> {
@@ -259,26 +304,36 @@ impl PluginStore {
         self.save_state(DEFAULTS, key.as_bytes(), set, DEFAULT_SET)
     }
 
-    /// Reads, changes and saves a default, like `update_project`.
+    /// Reads, changes and saves a default, like `update_project`. A damaged one starts again.
     pub fn update_default(
         &self,
         key: &str,
         change: impl FnOnce(&mut DefaultSet) -> AppResult<()>,
     ) -> AppResult<DefaultSet> {
         let _guard = WRITE_LOCK.lock();
-        let mut set = self.default_set(key)?;
+        let (mut set, is_damaged) = self.read_default(key)?;
         change(&mut set)?;
-        self.save_default(key, &set)?;
+        match is_damaged {
+            true => self.restart_default(key, &set)?,
+            false => self.save_default(key, &set)?,
+        }
         Ok(set)
     }
 
     /// `repo` must be the open project's path, which is already canonical: another spelling is another
     /// project.
     pub fn project(&self, repo: &Path) -> AppResult<ProjectState> {
-        let key = repo.as_os_str().as_encoded_bytes();
-        Ok(self
-            .read_state(PROJECTS, key, PROJECT_STATE)?
-            .unwrap_or_default())
+        self.read_project(repo)?.ok_or_else(|| damaged(PROJECT_STATE))
+    }
+
+    /// `None` when the file is damaged. Without a file, the state is empty.
+    pub fn read_project(&self, repo: &Path) -> AppResult<Option<ProjectState>> {
+        let path = self.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
+        match self.read_json(&path, MAX_STATE_BYTES) {
+            Ok(saved) => Ok(Some(saved.unwrap_or_default())),
+            Err(e) if e.kind() == ErrorKind::InvalidData => Ok(None),
+            Err(_) => Err(not_read(PROJECT_STATE)),
+        }
     }
 
     pub fn save_project(&self, repo: &Path, state: &ProjectState) -> AppResult<()> {
@@ -289,15 +344,22 @@ impl PluginStore {
 
     /// Reads, changes and saves the state of a project. Everything that changes it must pass here: Designer and
     /// Desenvolvedor can do it at the same time, and `save_project` alone would lose what the other one saved.
-    /// Nothing is saved when `change` refuses.
+    /// Nothing is saved when `change` refuses. A damaged file is kept under another name, in the place of the
+    /// previous one, and `change` gets an empty state: what cannot be read approves nothing.
     pub fn update_project(
         &self,
         repo: &Path,
         change: impl FnOnce(&mut ProjectState) -> AppResult<()>,
     ) -> AppResult<ProjectState> {
         let _guard = WRITE_LOCK.lock();
-        let mut state = self.project(repo)?;
+        let saved = self.read_project(repo)?;
+        let is_damaged = saved.is_none();
+        let mut state = saved.unwrap_or_default();
         change(&mut state)?;
+        if is_damaged {
+            let path = self.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
+            self.set_aside(&path, &path.with_extension("damaged.json"), PROJECT_STATE)?;
+        }
         self.save_project(repo, &state)?;
         Ok(state)
     }
@@ -329,13 +391,18 @@ impl PluginStore {
         let mut catalog = saved.unwrap_or_default();
         let answer = change(&mut catalog)?;
         if damaged {
-            // The folder is checked first, because the path of the file goes through it.
-            self.private_folder(&self.root)
-                .and_then(|()| fs::rename(self.root.join(MARKET), self.root.join(DAMAGED_MARKET)))
-                .map_err(|_| not_saved(SOURCES))?;
+            self.set_aside(&self.root.join(MARKET), &self.root.join(DAMAGED_MARKET), SOURCES)?;
         }
         self.save_json(&self.root.join(MARKET), MAX_MARKET_BYTES, &catalog, SOURCES)?;
         Ok(answer)
+    }
+
+    fn set_aside(&self, path: &Path, to: &Path, what: &str) -> AppResult<()> {
+        // The folder is checked first, because the path of the file goes through it.
+        let folder = path.parent().ok_or_else(|| not_saved(what))?;
+        self.private_folder(folder)
+            .and_then(|()| fs::rename(path, to))
+            .map_err(|_| not_saved(what))
     }
 
     /// The next version of the app may embed other files, and an approval is only for these.
@@ -467,21 +534,6 @@ impl PluginStore {
             .join(format!("{}.json", hex(&Sha256::digest(key))))
     }
 
-    fn read_state<T: DeserializeOwned>(
-        &self,
-        folder: &str,
-        key: &[u8],
-        what: &str,
-    ) -> AppResult<Option<T>> {
-        self.read_json(&self.state_path(folder, key), MAX_STATE_BYTES)
-            .map_err(|e| match e.kind() {
-                ErrorKind::InvalidData => invalid(format!(
-                    "Não foi possível ler {what} nos dados do app. O arquivo está danificado."
-                )),
-                _ => not_read(what),
-            })
-    }
-
     /// `InvalidData` is a damaged file, or something else in its place.
 
     fn read_json<T: DeserializeOwned>(&self, path: &Path, limit: u64) -> io::Result<Option<T>> {
@@ -538,6 +590,12 @@ impl PluginStore {
     }
 }
 
+fn damaged(what: &str) -> AppError {
+    invalid(format!(
+        "Não foi possível ler {what} nos dados do app. O arquivo está danificado."
+    ))
+}
+
 /// The profiles of the shadcn architecture share one default.
 pub(crate) fn default_key(ds: &DesignSystemProfile) -> String {
     if ds.spec == "shadcn-registry" {
@@ -580,7 +638,7 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
     }
     let items = read_package(PackageKind::Plugin, &mut files, None)?.items;
     let approval = Approval {
-        source: "braid".into(),
+        source: BUILTIN.into(),
         version: version.into(),
         digest: digest(&files),
         on: items.into_iter().map(|item| item.id).collect(),
@@ -1303,10 +1361,25 @@ mod tests {
             let set = store.default_set("shadcn").unwrap();
             let id = set.packages["plugin:shadcn"].digest.clone();
             choose(&store, set);
-            assert!(store.load_files(&id).is_ok());
-            fs::write(store.root.join(FILES).join(&id).join(".mcp.json"), "{}").unwrap();
-            assert!(store.load_files(&id).is_err());
+            assert_eq!(saved(&store), [id]);
         }
+    }
+
+    #[test]
+    fn a_damaged_copy_of_a_builtin_package_is_recovered_from_the_app() {
+        let (_folder, store) = store();
+        let embedded = builtin(SHADCN).unwrap().remove(0);
+        let digest = store.save_files(&embedded.1).unwrap();
+        let file = store.root.join(FILES).join(&digest).join(".mcp.json");
+        fs::write(&file, "{}").unwrap();
+        let read = store.load_files(&digest).unwrap();
+        assert!(plain(&read) == plain(&embedded.1));
+        assert_ne!(fs::read_to_string(&file).unwrap(), "{}", "the copy is repaired too");
+
+        // Nobody else has the content of the others.
+        let digest = store.save_files(&package()).unwrap();
+        fs::write(store.root.join(FILES).join(&digest).join("hooks/run.sh"), "").unwrap();
+        assert!(failure(store.load_files(&digest)).contains("danificados"));
     }
 
     #[test]
@@ -1345,7 +1418,7 @@ mod tests {
         let (_folder, store) = store();
         let repo = Path::new("/projetos/Loja");
         let state = ProjectState {
-            connected: ["shadcn".to_owned()].into(),
+            connected: [("shadcn-ui".to_owned(), "shadcn".to_owned())].into(),
             braid: Some(false),
             packages: [("shadcn-ui".to_owned(), set("a").packages)].into(),
             seen_default: [("shadcn-ui".to_owned(), "b".to_owned())].into(),
@@ -1416,6 +1489,25 @@ mod tests {
         }
         #[cfg(unix)]
         check("dangling link");
+    }
+
+    #[test]
+    fn a_damaged_default_starts_again_only_when_the_new_one_is_saved() {
+        let (_folder, store) = store();
+        store.update_default("shadcn", |_| Ok(())).unwrap();
+        fs::write(store.default_path("shadcn"), "{").unwrap();
+        let big = |set: &mut DefaultSet| {
+            set.packages.insert("x".repeat(MAX_STATE_BYTES as usize), Approval::default());
+            Ok(())
+        };
+        assert!(store.update_default("shadcn", big).is_err());
+        assert!(store.update_default("shadcn", |_| Err(invalid("Não."))).is_err());
+        // Without the file, the items of the app would be on.
+        assert!(store.read_default("shadcn").unwrap().1);
+        assert_eq!(fs::read_to_string(store.default_path("shadcn")).unwrap(), "{");
+        store.update_default("shadcn", |_| Ok(())).unwrap();
+        let set = store.default_set("shadcn").unwrap();
+        assert!(set.packages.len() == 1 && set.packages.values().all(|it| it.on.is_empty()));
     }
 
     #[test]

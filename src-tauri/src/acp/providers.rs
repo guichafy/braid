@@ -2,13 +2,11 @@
 //! Centralizes binary discovery, permission mode mapping, launch resolution, and neutral labels.
 
 use super::config_store::AdapterTrustStore;
-use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
+use super::protocol::{sent_server, AcpHarnessConfig, AgentProvider, PermissionMode};
 use super::turn::Mode;
-use crate::design_systems::plugins::{hex, McpSpec, NamedServer, Setup};
-use crate::design_systems::toolkit::ServerSpec;
+use crate::design_systems::plugins::Setup;
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub const CLAUDE_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.119.2";
@@ -246,10 +244,45 @@ pub fn is_devin_sandbox(config: &AcpHarnessConfig) -> bool {
             .any(|arg| arg == "--sandbox" || arg.starts_with("--sandbox="))
 }
 
-/// Whether the plugins, skills and MCP servers that the person turned on are sent. In the cloud, their files do
-/// not exist. With `--sandbox` they do, and not sending them is a choice of the app.
-pub(crate) fn receives_items(config: &AcpHarnessConfig) -> bool {
-    !config.use_mock_agent && !is_devin_cloud(config) && !is_devin_sandbox(config)
+/// Why nothing that the person turned on is sent. In the cloud, the files do not exist. With `--sandbox` they do,
+/// and not sending them is a choice of the app. `None` for the agents that receive something.
+pub(crate) fn refuses_items(config: &AcpHarnessConfig) -> Option<&'static str> {
+    // Another provider, such as Personalizado, can have the same program.
+    let program = AcpHarnessConfig { provider: None, ..config.clone() };
+    let is = |remote: fn(&AcpHarnessConfig) -> bool| remote(config) || remote(&program);
+    if config.use_mock_agent {
+        Some("O simulador não recebe estes itens")
+    } else if is(is_devin_cloud) {
+        Some("O Devin na nuvem não recebe estes itens")
+    } else if is(is_devin_sandbox) {
+        Some("O Devin em sandbox não recebe estes itens")
+    } else {
+        None
+    }
+}
+
+/// Braid does not know where another agent reads the rest, or what its own configuration has. The servers go in
+/// `session/new`, which is the same for all.
+pub(crate) fn takes_only_servers(config: &AcpHarnessConfig) -> bool {
+    config.effective_provider() == AgentProvider::Custom
+}
+
+/// The part of `setup` that this agent takes.
+pub(crate) fn accepted(config: &AcpHarnessConfig, area: Mode, mut setup: Setup) -> Setup {
+    if area != Mode::Code || refuses_items(config).is_some() {
+        return Setup::default();
+    }
+    if !takes_only_servers(config) {
+        return setup;
+    }
+    setup.sent.retain(|entry| sent_server(entry).is_some());
+    Setup {
+        servers: setup.servers,
+        sent: setup.sent,
+        // What a server of a plugin runs.
+        folder: setup.folder,
+        ..Setup::default()
+    }
 }
 
 /// Runs in this computer and reads its files. `--sandbox` does not change it: only the commands of the agent run
@@ -379,64 +412,8 @@ pub fn detect_agents(trust: &AdapterTrustStore) -> Vec<DetectedAgent> {
     detect_agents_with_probe(&EnvProbe::from_system(), trust)
 }
 
-/// The `npx` that starts these servers. The path is empty when none of them needs it.
-pub(crate) fn server_launcher(servers: &[NamedServer]) -> AppResult<PathBuf> {
-    let uses_npx = |server: &NamedServer| matches!(&server.spec, McpSpec::Local { command, .. } if command == "npx");
-    if !servers.iter().any(uses_npx) {
-        return Ok(PathBuf::new());
-    }
-    EnvProbe::from_system()
-        .find_binary(&["npx"])
-        .ok_or_else(|| {
-            AppError::Acp(
-                "Instale o Node.js com npx para conectar os MCPs do Design System.".into(),
-            )
-        })
-}
-
-/// MCP servers of the active Design System. `approvals` are the exact packages that the person
-/// authorized for this session.
-pub(crate) fn toolkit_setup(
-    approvals: &[String],
-    area: Mode,
-    config: &AcpHarnessConfig,
-    offered: &[&ServerSpec],
-    market: &[(String, String)],
-) -> AppResult<Setup> {
-    let mut setup = Setup::default();
-    if approvals.is_empty() {
-        return Ok(setup);
-    }
-    let refused = || {
-        AppError::Acp(
-            "Confirme os MCPs do Design System ativo em Desenvolvedor, com um agente local.".into(),
-        )
-    };
-    if area != Mode::Code || !receives_items(config) {
-        return Err(refused());
-    }
-    for package in approvals {
-        let (name, extra) = if let Some(server) = offered.iter().find(|server| server.package == package) {
-            (server.id, server.args)
-        } else {
-            let (id, _) = market.iter().find(|(_, pinned)| pinned == package).ok_or_else(refused)?;
-            (id.as_str(), &[][..])
-        };
-        let args = ["--yes", package.as_str()].into_iter().chain(extra.iter().copied());
-        setup.servers.push(NamedServer {
-            name: name.to_owned(),
-            spec: McpSpec::Local {
-                command: "npx".into(),
-                args: args.map(str::to_owned).collect(),
-                env: Default::default(),
-            },
-            plugin_root: PathBuf::new(),
-            plugin_data: PathBuf::new(),
-        });
-        let digits = &hex(&Sha256::digest(package))[..12];
-        setup.sent.push(format!("mcp:{name}/mcp:{name}@{digits}"));
-    }
-    Ok(setup)
+pub(crate) fn find_npx() -> Option<PathBuf> {
+    EnvProbe::from_system().find_binary(&["npx"])
 }
 
 fn resolve_adapter_or_npx(

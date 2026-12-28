@@ -327,11 +327,11 @@ A lista de tools e o texto do Designer não mudam. Como `get_implementation_cont
 | Personalização do projeto, só com nomes | `.braid/design-systems.json`, como hoje. Sem ela, o projeto segue o padrão |
 | Fontes e último catálogo | Dados do app, neste computador |
 | Versões aprovadas, hash, origem e aprovação de cada item | Dados do app, no padrão ou no projeto que o personalizou |
-| Se o projeto foi conectado, o botão do MCP do Braid, os itens incluídos do repositório, o **Agora não** e a atualização rejeitada | Dados do app, por projeto |
+| Que perfis do projeto foram conectados e a que padrão, o botão do MCP do Braid, os itens incluídos do repositório, o **Agora não** e a atualização rejeitada | Dados do app, por projeto |
 | Arquivos dos plugins e skills | Dados do app, em pastas por digest |
 | Chaves pedidas por um MCP | Cofre de senhas do sistema |
 
-O repositório continua citando só nomes. Em um projeto personalizado, um item só é enviado quando o repositório o cita **e** ele foi aprovado neste computador. Em um que segue o padrão, valem os itens aprovados no padrão, e só depois de o projeto ser conectado. Se um `git pull` ou o próprio agente ligar um hook que a pessoa desligou, o item aparece como **Precisa de revisão** e fica de fora. O mesmo vale para os itens encontrados no repositório: se o conteúdo mudar depois de incluído, volta para revisão.
+O repositório continua citando só nomes. Em um projeto personalizado, um item só é enviado quando o repositório o cita **e** ele foi aprovado neste computador. Em um que segue o padrão, valem os itens aprovados no padrão, e só depois de o projeto ser conectado. A conexão é de um perfil com o padrão dele: se um `git pull` renomear o perfil ativo, ativar outro ou mudar o padrão de um perfil conhecido, o projeto volta a **Ainda não conectado** até a pessoa conectar. Voltar a um perfil já conectado não pede de novo. Se um `git pull` ou o próprio agente ligar um hook que a pessoa desligou, o item aparece como **Precisa de revisão** e fica de fora. O mesmo vale para os itens encontrados no repositório: se o conteúdo mudar depois de incluído, volta para revisão.
 
 As skills deixam de ser copiadas para `.agents/skills` e `.claude/skills`, inclusive na criação de projetos. As cópias que já existem não são apagadas e aparecem como encontradas no repositório. O app ainda está em desenvolvimento, então não há migração.
 
