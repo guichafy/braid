@@ -11,6 +11,7 @@ use super::format::{
     digest, fold, hex, inside, is_skill_file, join, loads_alone, markdown_name, read_assembled,
     AGENTS, COMMANDS, ENTRY, HOOKS, MANIFESTS, SKILLS,
 };
+use super::repository::reason;
 use super::store::{is_digest, not_saved, PluginStore, TEMPORARY};
 use super::{
     invalid, Content, Item, ItemKind, NamedServer, Package, PackageFile, PackageKind, Selected,
@@ -23,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const PLUGINS: &str = "plugins";
@@ -32,11 +34,105 @@ const SHARED_SKILLS: &str = "shared/.agents/skills";
 const LAYOUT: u32 = 1;
 const SESSION_FILES: &str = "os arquivos da sessão";
 
-/// Writes nothing when no item is on.
+#[cfg(test)]
 pub(crate) fn assemble(store: &PluginStore, selected: &[Selected]) -> AppResult<Setup> {
-    let chosen: Vec<_> = selected.iter().filter_map(Chosen::new).collect();
+    build(store, &selected.iter().collect::<Vec<_>>())?.place(store)
+}
+
+/// A session that was checked and is still in memory.
+#[derive(Default)]
+pub(crate) struct Built {
+    pub setup: Setup,
+    folder: Option<SessionFolder>,
+    /// Where its plugins write.
+    data: Vec<PathBuf>,
+}
+
+impl Built {
+    /// Writes nothing when no item is on.
+    pub fn place(self, store: &PluginStore) -> AppResult<Setup> {
+        let Some(folder) = self.folder else {
+            return Ok(self.setup);
+        };
+        for data in &self.data {
+            store
+                .private_folder(data)
+                .map_err(|_| not_saved(SESSION_FILES))?;
+        }
+        folder.place()?;
+        Ok(Setup {
+            folder: Some(Arc::new(folder)),
+            ..self.setup
+        })
+    }
+}
+
+/// A folder that an agent reads during the whole session, with its content, because the system can empty the
+/// place where it is.
+pub(crate) struct SessionFolder {
+    pub store: PluginStore,
+    pub folder: PathBuf,
+    /// In `folder`.
+    pub name: String,
+    /// The folder whose date tells `remove_stale` that a session is using it.
+    pub dated: PathBuf,
+    pub files: Vec<PackageFile>,
+    /// For errors.
+    pub what: &'static str,
+}
+
+impl SessionFolder {
+    pub fn place(&self) -> AppResult<()> {
+        // Before the check of the content, so that a cleanup in another window leaves the folder alone. A
+        // folder without a new date is not a reason to stop: at worst it is built again.
+        let _ = renew(&self.store, &self.dated);
+        self.store
+            .place(&self.folder, &self.name, &self.files, self.what)
+    }
+
+    /// Builds it again, with the same content, only when something is missing: the session may have written
+    /// other files there and still use them. Tells whether it did.
+    pub fn keep(&self) -> AppResult<bool> {
+        let _ = renew(&self.store, &self.dated);
+        let place = self.folder.join(&self.name);
+        let is_there = |file: &PackageFile| {
+            fs::symlink_metadata(place.join(&file.path)).is_ok_and(|it| it.is_file())
+        };
+        if self.files.iter().all(is_there) {
+            return Ok(false);
+        }
+        self.place().map(|()| true)
+    }
+}
+
+/// Leaves out only the packages that do not fit with the ones before them, with the reason of each one.
+pub(crate) fn build_each(
+    store: &PluginStore,
+    selected: &[Selected],
+) -> (Built, Vec<(String, String)>) {
+    let all: Vec<_> = selected.iter().collect();
+    if let Ok(built) = build(store, &all) {
+        return (built, Vec::new());
+    }
+    let (mut kept, mut left) = (Vec::new(), Vec::new());
+    let mut last = Built::default();
+    for it in all {
+        kept.push(it);
+        match build(store, &kept) {
+            Ok(built) => last = built,
+            Err(error) => {
+                kept.pop();
+                left.push((it.package.key(), reason::<()>(Err(error))));
+            }
+        }
+    }
+    (last, left)
+}
+
+fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Built> {
+    let chosen: Vec<_> = selected.iter().filter_map(|it| Chosen::new(it)).collect();
     if chosen.is_empty() {
-        return Ok(Setup::default());
+        return Ok(Built::default());
     }
     let mut sorted: Vec<_> = chosen.iter().collect();
     sorted.sort_by_cached_key(|it| (it.package.key(), &it.digest));
@@ -77,16 +173,6 @@ pub(crate) fn assemble(store: &PluginStore, selected: &[Selected]) -> AppResult<
 
     check_skills(&files, &plugins)?;
 
-    for plugin in &plugins {
-        store
-            .private_folder(&store.data(&plugin.name))
-            .map_err(|_| not_saved(SESSION_FILES))?;
-    }
-    // Before the check of the content, so that a cleanup in another window leaves the folder alone. A
-    // folder without a new date is not a reason to stop: at worst it is built again.
-    let _ = renew(store, &session);
-    store.place(store.sessions(), &set, &files, SESSION_FILES)?;
-
     let servers = chosen.iter().flat_map(|it| {
         let plugin = it.plugin();
         it.items.iter().filter_map(move |item| match &item.content {
@@ -99,10 +185,11 @@ pub(crate) fn assemble(store: &PluginStore, selected: &[Selected]) -> AppResult<
         spec,
         plugin_root: place(plugin),
         plugin_data: store.data(plugin),
+        project: None,
     });
     let mut sent: Vec<_> = chosen.iter().flat_map(Chosen::sent).collect();
     sent.sort();
-    Ok(Setup {
+    let setup = Setup {
         plugin_dirs: plugins
             .iter()
             .filter(|plugin| !plugin.items.is_empty())
@@ -112,6 +199,18 @@ pub(crate) fn assemble(store: &PluginStore, selected: &[Selected]) -> AppResult<
         servers: servers.collect(),
         sent,
         ..Setup::default()
+    };
+    Ok(Built {
+        setup,
+        data: plugins.iter().map(|it| store.data(&it.name)).collect(),
+        folder: Some(SessionFolder {
+            store: store.clone(),
+            folder: store.sessions().to_owned(),
+            name: set,
+            dated: session,
+            files,
+            what: SESSION_FILES,
+        }),
     })
 }
 
@@ -478,7 +577,7 @@ fn check_skills(files: &[PackageFile], plugins: &[Plugin]) -> AppResult<()> {
 
 fn mismatch(packages: &[&str]) -> AppError {
     invalid(format!(
-        "Não foi possível separar os itens ligados dos desligados em “{}”. Desligue o pacote para abrir a sessão.",
+        "Não foi possível separar os itens ligados dos desligados em “{}”.",
         packages.join("”, “")
     ))
 }

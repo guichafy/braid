@@ -23,7 +23,7 @@ use crate::acp::skills;
 use crate::acp::turn::{self as agent_turn, Mode};
 use crate::browser::{code_browser, visual_review};
 use crate::code_connect::CodeConnectEntry;
-use crate::design_systems::plugins::PluginStore;
+use crate::design_systems::plugins::{self, PluginStore};
 use crate::design_systems::registry::load_shadcn_registry_source;
 use crate::design_systems::token_agent::{build_token_task_instructions, TokenTaskKind};
 use crate::design_systems::tokens_scanner::{scan_repository_tokens, RepoTokensScan};
@@ -103,6 +103,8 @@ pub struct ManagedAppState {
     code_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>>,
     /// What was approved on this computer. `None` when the system has no place for the app data.
     plugins: Option<PluginStore>,
+    /// Finds the program that starts the servers that come from npm.
+    pub(crate) npx: fn() -> Option<std::path::PathBuf>,
 }
 
 impl ManagedAppState {
@@ -133,6 +135,7 @@ impl ManagedAppState {
             mcp_bridge: Default::default(),
             code_bridge: Default::default(),
             plugins,
+            npx: || Some("/bin/npx".into()),
         }
     }
 
@@ -206,12 +209,16 @@ async fn start_project(
     })?;
     let profiles = state.workspace.lock().design_systems.clone();
     let creating = matches!(request, project::ProjectRequest::Create { .. });
+    let plugins = state.plugins.clone();
     let mut workspace = tokio::task::spawn_blocking(move || {
         // The window may have closed. The project is created anyway.
         let workspace = request.load_reporting(&profiles, &|step| drop(on_step.send(step)))?;
         if let Some(root) = workspace.target_repo_path.as_deref().filter(|_| creating) {
             // On failure the project still works: running it asks for confirmation.
             let _ = dev_server::trust_created_project(root);
+            if let Some(store) = &plugins {
+                return Ok(plugins::connect_created(store, workspace));
+            }
         }
         AppResult::Ok(workspace)
     })
@@ -1502,16 +1509,25 @@ async fn acp_connect(
     app: AppHandle,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AcpSessionInfo> {
+    // Temporary: the tab that still sends them is gone in the next change.
+    let _ = (approve_mcps, omit_braid, omit_devtools);
+    let emitter: EventEmitter = Arc::new(move |evt: AcpUiEvent| {
+        let _ = app.emit(event_channel(mode), evt);
+    });
+    let trust = AdapterTrustStore::default_store()?;
+    connect(&state, mode, accepted_devin, &trust, emitter).await
+}
+
+/// The whole connection, apart from the window, so that tests can drive it with a scripted agent.
+async fn connect(
+    state: &ManagedAppState,
+    mode: Mode,
+    accepted_devin: Option<String>,
+    trust: &AdapterTrustStore,
+    emitter: EventEmitter,
+) -> AppResult<AcpSessionInfo> {
     let _turn = state.reserve_turn()?;
-    let bridge = match mode {
-        Mode::Code => &state.code_bridge,
-        Mode::Design => &state.mcp_bridge,
-    };
-    let bridge_tuple = bridge
-        .lock()
-        .as_ref()
-        .map(|b| (b.addr.clone(), b.token.clone()));
-    let (config, cwd, snapshot_path, toolkit) = {
+    let (config, cwd, current) = {
         let ws = state.workspace.lock();
         let cwd = ws
             .target_repo_path
@@ -1520,54 +1536,45 @@ async fn acp_connect(
         if cwd.parent().is_none() {
             return Err(AppError::InvalidInput("Escolha a pasta do projeto antes de conectar. A raiz do disco não é um repositório alvo.".into()));
         }
-        let mut config = ws.acp_config.clone();
-        if mode == Mode::Code && omit_braid == Some(true) {
-            config.attach_mcp_server = false;
-        }
-        let snap = if !config.attach_mcp_server || bridge_tuple.is_some() {
-            None
-        } else {
-            Some(ws.write_mcp_snapshot_file()?)
-        };
-        (config, cwd, snap, design_systems::toolkit::Current::of(&ws))
+        (ws.acp_config.clone(), cwd, plugins::Current::of(&ws))
     };
-    let market = match &state.plugins {
-        Some(store) if approve_mcps.is_some() => design_systems::toolkit::market_servers(&toolkit, store),
-        _ => Vec::new(),
-    };
-
-    let emitter: EventEmitter = Arc::new(move |evt: AcpUiEvent| {
-        let _ = app.emit(event_channel(mode), evt);
-    });
-
-    let devtools = if mode == Mode::Code && omit_devtools != Some(true) {
-        state
-            .preview
-            .lock()
-            .await
-            .as_ref()
-            .and_then(|p| p.server.clone())
-    } else {
-        None
-    };
-    let servers = SessionServers {
-        snapshot: snapshot_path,
-        bridge: bridge_tuple,
+    let mut servers = SessionServers {
         read_only: mode == Mode::Code,
-        devtools,
-        setup: providers::toolkit_setup(
-            &approve_mcps.unwrap_or_default(),
-            mode,
-            &config,
-            &toolkit.servers(),
-            &market,
-        )?,
+        npx: (state.npx)(),
         accepted_devin,
+        ..Default::default()
     };
-    let trust = AdapterTrustStore::default_store()?;
+    // Designer only works through Braid's own server. In Desenvolvedor the project decides.
+    let mut braid = true;
+    if mode == Mode::Code {
+        let (store, config) = (state.plugins.clone(), config.clone());
+        (servers.setup, braid, servers.notices) = design_systems::toolkit::blocking(move || {
+            if let Some(store) = &store {
+                // Without it the project keeps following the default, and the plan tells what is damaged.
+                let _ = plugins::keep_braid(store, &current);
+            }
+            let mut plan = plugins::plan(store.as_ref(), &current, &config)?;
+            let (braid, notices) = (plan.braid, std::mem::take(&mut plan.notices));
+            Ok((plan.place(store.as_ref())?, braid, notices))
+        })
+        .await?;
+        let preview = state.preview.lock().await;
+        servers.devtools = preview.as_ref().and_then(|p| p.server.clone());
+    }
+    if braid {
+        let bridge = match mode {
+            Mode::Code => &state.code_bridge,
+            Mode::Design => &state.mcp_bridge,
+        };
+        let bridge = bridge.lock().as_ref().map(|b| (b.addr.clone(), b.token.clone()));
+        if bridge.is_none() {
+            servers.snapshot = Some(state.workspace.lock().write_mcp_snapshot_file()?);
+        }
+        servers.bridge = bridge;
+    }
     state
         .client(mode)
-        .connect_for_area(config, mode, cwd, servers, &trust, emitter)
+        .connect_for_area(config, mode, cwd, servers, trust, emitter)
         .await
 }
 
@@ -1672,7 +1679,6 @@ async fn send_prompt(
         if !session.connected
             || repo.canonicalize()? != std::path::Path::new(&session.cwd)
             || ws.acp_config.use_mock_agent != session.is_mock
-            || (!ws.acp_config.attach_mcp_server && session.mcp_attached)
         {
             return Err(AppError::Acp("Reconecte o agente ao projeto atual.".into()));
         }
@@ -1734,17 +1740,12 @@ async fn send_prompt(
         if !design && token_task.is_none() {
             if design_systems::shadcn::uses_registry(&ws) {
                 let shadcn = session.has_server("shadcn");
-                let braid = session.mcp_attached && !excluded_resources.iter().any(|id| id == "MCP braid");
-                let omit_shadcn = excluded_resources.iter().any(|id| id == "MCP shadcn");
-                enriched.push_str(&design_systems::shadcn::guidance(&ws, braid, shadcn, omit_shadcn));
+                enriched.push_str(&design_systems::shadcn::guidance(&ws, session.mcp_attached, shadcn));
             }
-            if let Some(store) = &state.plugins {
-                let toolkit = design_systems::toolkit::Current::of(&ws);
-                enriched.push_str(&design_systems::toolkit::guidance(&toolkit, store, &excluded_resources));
-            }
+            enriched.push_str(&design_systems::toolkit::guidance(&session.sent));
         }
         if let Some(kind) = token_task {
-            let task = build_token_task_instructions(&ws, repo, kind);
+            let task = build_token_task_instructions(&ws, repo, kind, session.mcp_attached);
             enriched.push_str(&task.prompt);
             token_baseline = task.baseline;
         } else if !design && session.devtools_attached {
@@ -2049,6 +2050,7 @@ pub fn run() {
         code_bridge: code_bridge.clone(),
         mcp_bridge: mcp_bridge.clone(),
         plugins: PluginStore::default_store().ok(),
+        npx: providers::find_npx,
     };
 
     let images = workspace.clone();
@@ -2198,6 +2200,14 @@ pub fn run() {
             design_systems::marketplace::approve_marketplace_item,
             design_systems::toolkit::get_design_toolkit,
             design_systems::toolkit::set_design_toolkit,
+            plugins::commands::get_agent_setup,
+            plugins::commands::set_package_items,
+            plugins::commands::remove_package,
+            plugins::commands::set_braid_mcp,
+            plugins::commands::set_repository_item,
+            plugins::commands::connect_toolkit,
+            plugins::commands::follow_toolkit_default,
+            plugins::commands::get_agent_delivery,
             design_systems::toolkit::install_design_skill,
             save_design_systems_to_repo,
             set_target_repository,
@@ -2289,7 +2299,6 @@ mod acp_config_tests {
     async fn connected_code(repo: &std::path::Path) -> Arc<ManagedAppState> {
         let mut config = acp::tests::config();
         config.provider = Some(AgentProvider::ClaudeCode);
-        config.attach_mcp_server = false;
         config
             .env
             .insert("BRAID_TEST_STDIO".into(), "claude-code-code".into());

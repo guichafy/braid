@@ -1280,6 +1280,89 @@ export interface DesignToolkit {
   customized: boolean;
 }
 
+export type SetupItemKind = "skill" | "mcp" | "command" | "agent" | "hook";
+
+/** `review`: not approved on this computer, or changed since then. `unsent`: the project does not follow the default yet. */
+export type SetupItemState = "on" | "off" | "review" | "unsent" | "needsKey";
+
+export interface SetupItem {
+  id: string;
+  kind: SetupItemKind;
+  name: string;
+  summary: string;
+  /** What runs, without the values of variables and headers. */
+  detail: string | null;
+  warnings: string[];
+  state: SetupItemState;
+}
+
+export interface SetupPackage {
+  key: string;
+  kind: "plugin" | "skill" | "mcp";
+  name: string;
+  summary: string;
+  /** Empty when nobody approved it here, or when the address can be private. */
+  source: string;
+  version: string;
+  docs: string | null;
+  /** It comes with the app. */
+  builtin: boolean;
+  /** `false` when only its name is known. */
+  known: boolean;
+  items: SetupItem[];
+  /** What the package has and no agent receives. */
+  unsupported: string[];
+}
+
+/** Something that the repository would give to an agent opened outside Braid. */
+export interface RepositoryItem {
+  id: string;
+  kind: "skill" | "mcp" | "hook" | "instructions";
+  name: string;
+  path: string;
+  detail: string;
+  /** Of the content on the screen. Send it back to include the item. */
+  hash: string;
+  /** Why it can never be included as it is. */
+  blocked: string | null;
+  state: "included" | "excluded" | "review";
+}
+
+export interface AgentSetup {
+  /** Name of the Design System that has the default. */
+  designSystem: string;
+  defaultKey: string;
+  connected: boolean;
+  customized: boolean;
+  dismissed: boolean;
+  /** Braid's own MCP server, only in Desenvolvedor. */
+  braid: boolean;
+  /** What is wrong with the app data of the project or of the default, which then shows nothing as approved. */
+  notice: string | null;
+  packages: SetupPackage[];
+  repository: RepositoryItem[];
+  market: DesignToolkit["market"];
+}
+
+export interface DeliveryEntry {
+  /** The same as in `AcpSessionInfo.sent`. */
+  id: string;
+  kind: string;
+  name: string;
+  from: string;
+  /** Why it stays out. `null` for what goes. */
+  reason: string | null;
+}
+
+/** What the next session of Desenvolvedor receives. */
+export interface Delivery {
+  agent: string;
+  /** Something of the person or of the repository can still reach this agent. */
+  partial: boolean;
+  sent: DeliveryEntry[];
+  left: DeliveryEntry[];
+}
+
 export interface DesignSystemProfile {
   id: string;
   name: string;

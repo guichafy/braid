@@ -4,10 +4,10 @@
 //! download URLs.
 use super::plugins::{
     download::{self, get, is_commit, tree},
-    Approval, PackageKind, PluginStore, SetupScope,
+    Approval, Current, Package, PackageKind, PluginStore, SetupScope,
 };
 use super::shadcn_cli::refuse;
-use super::toolkit::{self, Current, Toolkit};
+use super::toolkit::{self, Toolkit};
 use crate::error::{AppError, AppResult};
 use crate::ManagedAppState;
 use futures_util::{stream, StreamExt};
@@ -106,7 +106,7 @@ fn slug(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
-fn version(value: &str) -> bool {
+pub(super) fn version(value: &str) -> bool {
     value.len() < 40
         && value.split('.').count() == 3
         && value
@@ -175,16 +175,32 @@ impl Entry {
 
 /// An approval with its saved files, under the rules of an offer again: the saved data does not prove that they
 /// were followed. `None` for what does not come from here, such as plugins and the skills of the app itself.
-pub(super) fn approved(key: &str, approval: &Approval, store: &PluginStore) -> Option<Entry> {
-    let (kind, id) = match key.split_once(':')? {
-        ("skill", id) => (PackageKind::Skill, id),
-        ("mcp", id) => (PackageKind::Mcp, id),
+fn approved(key: &str, approval: &Approval, store: &PluginStore) -> Option<Entry> {
+    let kind = match key.split_once(':')?.0 {
+        "skill" => PackageKind::Skill,
+        "mcp" => PackageKind::Mcp,
         _ => return None,
     };
     let saved = toolkit::saved(store, kind, approval)?;
-    let package = match kind {
-        PackageKind::Mcp => Some(toolkit::npm_package(&saved)?),
-        _ => None,
+    (saved.key() == key).then(|| entry(approval, &saved))?
+}
+
+/// Whether what was approved can still go to an agent. Plugins are not judged here.
+pub(super) fn accepts(approval: &Approval, saved: &Package) -> bool {
+    entry(approval, saved).is_some() || toolkit::is_offered(approval, saved)
+}
+
+/// Every source with this form is a public repository.
+pub(super) fn is_public(source: &str) -> bool {
+    repository(source).as_deref() == Some(source)
+}
+
+fn entry(approval: &Approval, saved: &Package) -> Option<Entry> {
+    let id = &saved.name;
+    let package = match saved.kind {
+        PackageKind::Mcp => Some(toolkit::npm_package(saved)?),
+        PackageKind::Skill => None,
+        _ => return None,
     };
     let entry = Entry {
         id: id.to_owned(),
@@ -202,7 +218,7 @@ pub(super) fn approved(key: &str, approval: &Approval, store: &PluginStore) -> O
         Some(package) => entry.is_server() && entry.package() == package,
         None => !entry.is_server(),
     };
-    (same && entry.valid()).then(|| Entry { summary: saved.summary, ..entry })
+    (same && entry.valid()).then(|| Entry { summary: saved.summary.clone(), ..entry })
 }
 
 /// `market.json`. Only names what can be approved, so losing it approves nothing.
@@ -257,7 +273,7 @@ impl Catalog {
     /// `approved` is by package key. One whose files changed counts as not approved.
     pub(super) fn view(
         self,
-        chosen: &toolkit::ToolkitChoice,
+        is_active: &dyn Fn(&str) -> bool,
         approved: &BTreeMap<String, Approval>,
         store: &PluginStore,
     ) -> Market {
@@ -275,10 +291,6 @@ impl Catalog {
                 custom: self.added.iter().any(|s| s == id),
             })
             .collect();
-        let is_chosen = |server: bool, id: &String| {
-            let ids = if server { &chosen.servers } else { &chosen.skills };
-            ids.contains(id)
-        };
         // One that is hidden still owns its ID.
         let mut occupied = HashSet::new();
         let mut items = Vec::new();
@@ -287,7 +299,7 @@ impl Catalog {
                 continue;
             };
             occupied.insert((item.server, item.id.clone()));
-            let active = is_chosen(item.server, &item.id);
+            let active = is_active(key);
             if active || self.enabled(&item.source) {
                 items.push(Item { active, ..item });
             }
@@ -309,6 +321,26 @@ impl Catalog {
             }
         }
         Market { sources, items }
+    }
+
+    /// `view` with what the app itself offers, except the plugin that is always there.
+    pub(super) fn view_all(
+        self,
+        is_active: &dyn Fn(&str) -> bool,
+        approved: &BTreeMap<String, Approval>,
+        store: &PluginStore,
+    ) -> Market {
+        let own: Vec<_> = toolkit::offers().filter(|it| self.enabled(&it.source)).collect();
+        let mut market = self.view(is_active, approved, store);
+        for mut item in own {
+            let key = format!("{}:{}", if item.server { "mcp" } else { "skill" }, item.id);
+            item.active = is_active(&key);
+            if let Some(approval) = approved.get(&key) {
+                item.pinned = is_offer_approved(&item, approval, store);
+            }
+            market.items.push(item);
+        }
+        market
     }
 
     fn approved(&self, key: &str, approval: &Approval, store: &PluginStore) -> Option<Item> {
@@ -383,8 +415,14 @@ impl Catalog {
     }
 }
 
+fn is_offer_approved(item: &Item, approval: &Approval, store: &PluginStore) -> bool {
+    let kind = if item.server { PackageKind::Mcp } else { PackageKind::Skill };
+    let saved = toolkit::saved(store, kind, approval);
+    saved.is_some_and(|saved| toolkit::is_offered(approval, &saved))
+}
+
 #[derive(Debug, Serialize)]
-pub(super) struct Market {
+pub(crate) struct Market {
     sources: Vec<Source>,
     items: Vec<Item>,
 }
@@ -398,19 +436,19 @@ struct Source {
 }
 
 #[derive(Debug, Serialize)]
-struct Item {
-    id: String,
-    source: String,
+pub(super) struct Item {
+    pub id: String,
+    pub source: String,
     /// Commit of a skill, or version of a package.
-    version: String,
-    summary: String,
+    pub version: String,
+    pub summary: String,
     /// Of a server, with the exact version.
-    package: Option<String>,
-    docs: String,
-    server: bool,
+    pub package: Option<String>,
+    pub docs: String,
+    pub server: bool,
     /// Approved, with the saved files intact.
-    pinned: bool,
-    active: bool,
+    pub pinned: bool,
+    pub active: bool,
 }
 
 fn field<'a>(body: &'a str, name: &str) -> Option<&'a str> {
@@ -716,7 +754,7 @@ pub async fn approve_marketplace_item(
     approve_item(&state, source, id, version, scope).await
 }
 
-async fn approve_item(
+pub(super) async fn approve_item(
     state: &ManagedAppState,
     source: String,
     id: String,
@@ -724,11 +762,22 @@ async fn approve_item(
     scope: Option<SetupScope>,
 ) -> AppResult<Toolkit> {
     let _turn = state.reserve_turn()?;
+    let asked = scope.is_some();
     let (current, scope) = {
         let ws = state.workspace.lock();
         (Current::of(&ws), toolkit::resolve_scope(&ws, scope)?)
     };
     let store = state.plugins()?;
+    // The old tab does not say the scope, and also approves in a project that is not connected.
+    if asked {
+        current.require_connected(&store, &scope)?;
+    }
+    if let Some(offer) = toolkit::offers().find(|it| it.source == source && it.id == id && it.version == version) {
+        if !store.market()?.enabled(&source) {
+            return Err(invalid());
+        }
+        return toolkit::approve_offer(state, current, scope, &offer).await;
+    }
     let item = store.market()?.offer(&source, &id, &version)?.clone();
     let files = if item.is_server() {
         Vec::new()
@@ -740,22 +789,22 @@ async fn approve_item(
     if !store.market()?.enabled(&source) {
         return Err(invalid());
     }
-    toolkit::approve_after(state, current, scope, move |store, current, scope| {
+    toolkit::approve_after(state, current, scope, move |place, scope| {
         if item.is_server() {
-            return toolkit::approve_server(
-                store, current, scope, &id, &source, &item.package(), &item.summary,
-            );
+            return toolkit::approve_server(place, scope, &id, &source, &item.package(), &item.summary);
         }
         let skill = toolkit::Downloaded { id: &id, source: &source, commit: &version, hash: None };
-        toolkit::approve_skill(store, current, scope, skill, files)
+        toolkit::approve_skill(place, scope, skill, files)
     })
     .await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::toolkit::tests::{tree, Project};
+    use super::super::plugins::{self, McpSpec, NamedServer};
+    use super::toolkit::tests::{approve_server, approve_skill, tree, Project};
     use super::*;
+    use crate::acp::protocol::{AcpHarnessConfig, AgentProvider};
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -774,17 +823,17 @@ mod tests {
         Entry { version: "2.2.4".into(), ..skill(MCP, "memory") }
     }
 
-    fn chosen(servers: &[&str]) -> toolkit::ToolkitChoice {
-        toolkit::ToolkitChoice {
-            skills: vec![],
-            servers: servers.iter().map(|id| (*id).to_owned()).collect(),
-        }
+    fn chosen(servers: &[&str]) -> plugins::Choice {
+        let named = |id: &&str| (format!("mcp:{id}"), Vec::new());
+        plugins::Choice { packages: servers.iter().map(named).collect() }
     }
+
+    const NONE: &dyn Fn(&str) -> bool = &|_| false;
 
     fn approve(project: &Project, item: &Entry) -> BTreeMap<String, Approval> {
         let current = Current::of(&project.open("shadcn-ui"));
         let (store, scope) = (&project.store, project.scope());
-        toolkit::approve_server(store, &current, &scope, &item.id, &item.source, &item.package(), "").unwrap();
+        approve_server(store, &current, &scope, [&item.id, &item.source, &item.package(), ""]).unwrap();
         store.project(&project.repo).unwrap().packages.remove("shadcn-ui").unwrap()
     }
 
@@ -799,13 +848,13 @@ mod tests {
             cached: vec![item.clone()],
             ..Default::default()
         };
-        let view = disabled().view(&chosen(&["memory"]), &approved, &project.store);
+        let view = disabled().view(&|key| key == "mcp:memory", &approved, &project.store);
         assert_eq!(view.items.len(), 1);
         assert!(view.contains_pin("memory", true) && view.items[0].active);
         assert!(!view.sources.iter().find(|s| s.id == MCP).unwrap().enabled);
-        let view = disabled().view(&chosen(&[]), &approved, &project.store);
+        let view = disabled().view(NONE, &approved, &project.store);
         assert!(view.items.is_empty(), "approved, but not in use");
-        let view = disabled().view(&chosen(&["memory"]), &BTreeMap::new(), &project.store);
+        let view = disabled().view(&|key| key == "mcp:memory", &BTreeMap::new(), &project.store);
         assert!(view.items.is_empty());
         item.version = "latest".into();
         assert!(!item.valid());
@@ -827,7 +876,7 @@ mod tests {
             (vec![], "https://github.com/modelcontextprotocol/servers"),
         ] {
             let catalog = Catalog { cached, ..Default::default() };
-            let items = catalog.view(&chosen(&[]), &approved, &project.store).items;
+            let items = catalog.view(NONE, &approved, &project.store).items;
             let [item] = &items[..] else { panic!("one item") };
             assert_eq!(item.package.as_deref(), Some("@modelcontextprotocol/server-memory@2.2.4"));
             assert_eq!((&*item.version, &*item.docs, item.pinned), ("2.2.4", docs, true));
@@ -875,11 +924,21 @@ mod tests {
                 state.packages.clear();
                 Ok(())
             }).unwrap();
+            if scope.is_some() {
+                let error = approve(open(), "2.2.4", scope.clone()).await.unwrap_err().to_string();
+                assert!(error.contains("Use o padrão do shadcn/ui para instalar."), "{error}");
+                assert!(in_project().is_empty());
+                plugins::connect_created(store, project.open("shadcn-ui"));
+            }
             let toolkit = approve(open(), "2.2.4", scope).await.unwrap();
             assert!(serde_json::to_value(toolkit).unwrap()["market"]["items"][0]["pinned"] == true);
             assert!(in_project()["shadcn-ui"].contains_key("mcp:memory") && !in_default());
         }
-        assert!(tree(&project.repo) == before);
+        // The choice of a connected project names it, and nothing else.
+        let added: Vec<_> = tree(&project.repo).into_iter().filter(|it| !before.contains(it)).collect();
+        let text = String::from_utf8(added.iter().filter_map(|it| it.1.clone()).flatten().collect()).unwrap();
+        assert!(text.contains("mcp:memory") && !text.contains("2.2.4"), "{text}");
+        assert!(added.iter().all(|(path, _)| path.starts_with(project.repo.join(".braid"))));
     }
 
     /// The app data is not proof that these rules were followed: they can change with the app.
@@ -903,18 +962,27 @@ mod tests {
             ("tools-mcp", "../tools", "@team/tools-mcp@1.2.3".into(), false),
         ] {
             store.update_project(&project.repo, |state| {
-                state.packages.clear();
+                *state = Default::default();
                 Ok(())
             }).unwrap();
-            toolkit::approve_server(store, &current, &scope, id, source, &package, "").unwrap();
+            approve_server(store, &current, &scope, [id, source, &package, ""]).unwrap();
+            store.update_project(&project.repo, |state| {
+                state.connected = [("shadcn-ui".to_owned(), "shadcn".to_owned())].into();
+                Ok(())
+            }).unwrap();
             let mut ws = project.open("shadcn-ui");
             ws.design_systems.active_mut().agent_toolkit = Some(chosen(&[id]));
             let current = Current::of(&ws);
-            let sent = toolkit::market_servers(&current, store);
+            let agent = AcpHarnessConfig { provider: Some(AgentProvider::ClaudeCode), ..Default::default() };
+            let plan = plugins::plan(Some(store), &current, &agent).unwrap();
+            let sent = plan.place(Some(store)).unwrap().servers;
             let shown = toolkit::describe(&current, store).unwrap();
             let shown = serde_json::to_value(shown).unwrap()["market"]["items"][0]["package"].clone();
             if accepted {
-                assert_eq!(sent, [(id.to_owned(), package.clone())]);
+                let [NamedServer { name, spec: McpSpec::Local { command, args, .. }, .. }] = &sent[..] else {
+                    panic!("one local server");
+                };
+                assert_eq!((&**name, &**command, &args[..]), (id, "npx", &["--yes".to_owned(), package.clone()][..]));
                 assert_eq!(shown, package);
             } else {
                 assert!(sent.is_empty() && shown.is_null(), "{id} {package}");
@@ -1122,7 +1190,7 @@ mod tests {
                 let project = Project::new();
                 let current = Current::of(&project.open("shadcn-ui"));
                 let skill = toolkit::Downloaded { id: &item.id, source: id, commit: &item.version, hash: None };
-                toolkit::approve_skill(&project.store, &current, &project.scope(), skill, files).unwrap();
+                approve_skill(&project.store, &current, &project.scope(), skill, files).unwrap();
                 let market = toolkit::describe(&current, &project.store).unwrap();
                 assert!(serde_json::to_string(&market).unwrap().contains("frontend-design"));
             }

@@ -14,7 +14,7 @@ use super::providers::{is_devin_sandbox, is_local_devin, uses_codex_key, CODEX_K
 use super::turn::Mode;
 use crate::design_systems::plugins::{
     self, digest, hex, not_saved, read_tree, read_up_to, McpSpec, NamedServer, PackageFile,
-    PluginStore, Setup, MAX_BYTES,
+    PluginStore, SessionFolder, Setup, MAX_BYTES,
 };
 use crate::error::{AppError, AppResult};
 use regex::Regex;
@@ -75,9 +75,30 @@ pub(crate) struct Isolation {
     /// They go before the ones of the agent.
     pub args: Vec<String>,
     lock: Option<OwnedMutexGuard<CodexSessions>>,
+    devin: Option<DevinHome>,
+}
+
+/// The configuration folder of a local Devin, which `remove_stale` can take from a session that is open for long.
+struct DevinHome {
+    own: SessionFolder,
+    personal: PathBuf,
+}
+
+impl DevinHome {
+    fn link(&self) -> AppResult<()> {
+        link_entries(&self.personal, &self.own.folder).map_err(|_| not_saved(DEVIN_CONFIG))
+    }
 }
 
 impl Isolation {
+    /// Keeps what the process reads while it is open. Call it before each request.
+    pub fn keep(&self) -> AppResult<()> {
+        match &self.devin {
+            Some(home) if home.own.keep()? => home.link(),
+            _ => Ok(()),
+        }
+    }
+
     /// Call it after the environment of the person, which must not win.
     pub fn apply(&self, command: &mut Command) {
         for name in &self.unset {
@@ -115,9 +136,25 @@ impl Isolation {
 pub(crate) enum MissingInput {
     /// Name of the variable.
     Key(String),
+    /// This computer does not have the program that starts it.
+    Npx,
     HttpUnsupported,
     /// An expression with `${` that is not one of the two known forms.
     Malformed,
+}
+
+impl MissingInput {
+    /// For the person. The names are of the variables, never their values.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Key(name) => format!("Falta a variável {name}."),
+            Self::Npx => "Instale o Node.js, que traz o npx, para usar este MCP.".into(),
+            Self::HttpUnsupported => "O agente não aceita MCPs remotos.".into(),
+            Self::Malformed => {
+                "A configuração cita uma variável em um formato que o Braid não entende.".into()
+            }
+        }
+    }
 }
 
 /// `home` is where the agent looks for personal files, `data` is the app data folder and `cwd` is the real
@@ -210,9 +247,10 @@ async fn prepare_files(
                     limits => limits?,
                 };
                 let shared = shared.as_deref();
-                let folder = devin_home(&store, area, &cwd, &personal, shared, &sent, limits)?;
+                let home = devin_home(&store, area, &cwd, &personal, shared, &sent, limits)?;
                 Ok(Isolation {
-                    env: vec![("XDG_CONFIG_HOME".into(), text(&folder)?.into())],
+                    env: vec![("XDG_CONFIG_HOME".into(), text(&home.own.folder)?.into())],
+                    devin: Some(home),
                     // By default Devin reuses a process in the background, which has another environment.
                     args: vec![PROCESS_MODEL.into(), "in-process".into()],
                     ..Isolation::default()
@@ -304,16 +342,19 @@ pub(crate) fn instructions(setup: &Setup) -> Option<&str> {
     text.filter(|text| !text.trim().is_empty())
 }
 
-/// The server as `session/new` takes it. `key` gives the variables that the person configured.
+/// The server as `session/new` takes it. `npx` is where that program is in this computer. `key` gives the
+/// variables that the person configured.
 pub(crate) fn server_json(
     server: &NamedServer,
-    npx: &Path,
+    npx: Option<&Path>,
     http: bool,
     key: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Value, MissingInput> {
+    let project = server.project.clone().unwrap_or_default();
     let folders = [
         ("CLAUDE_PLUGIN_ROOT", &server.plugin_root),
         ("CLAUDE_PLUGIN_DATA", &server.plugin_data),
+        ("CLAUDE_PROJECT_DIR", &project),
     ]
     .map(|(name, path)| (name, path.to_string_lossy().into_owned()));
     let variable = |name: &str| {
@@ -331,7 +372,7 @@ pub(crate) fn server_json(
     match &server.spec {
         McpSpec::Local { command, args, env } => {
             let command = match command.as_str() {
-                "npx" => npx.to_string_lossy().into_owned(),
+                "npx" => npx.ok_or(MissingInput::Npx)?.to_string_lossy().into_owned(),
                 command => fill(command)?,
             };
             let args = args.iter().map(|arg| fill(arg));
@@ -703,7 +744,7 @@ fn devin_home(
     shared: Option<&Path>,
     sent: &[String],
     limits: Option<Value>,
-) -> AppResult<PathBuf> {
+) -> AppResult<DevinHome> {
     let failed = |_| not_saved(DEVIN_CONFIG);
     let sources = [
         "cursor",
@@ -748,12 +789,21 @@ fn devin_home(
         personal.to_string_lossy()
     ]);
     let folder = store.sessions().join(hex(&Sha256::digest(set.to_string())));
-    // Before the check of the content, so that a cleanup in another window leaves the folder alone.
-    let _ = plugins::renew(store, &folder);
+    let home = DevinHome {
+        own: SessionFolder {
+            store: store.clone(),
+            folder: folder.clone(),
+            name: "devin".into(),
+            dated: folder,
+            files,
+            what: DEVIN_CONFIG,
+        },
+        personal: personal.to_owned(),
+    };
     // Whatever a session wrote there does not reach the next one.
-    store.place(&folder, "devin", &files, DEVIN_CONFIG)?;
-    link_entries(personal, &folder).map_err(failed)?;
-    Ok(folder)
+    home.own.place()?;
+    home.link()?;
+    Ok(home)
 }
 
 /// Links everything of the person except what is of Devin, in its two names, because `git` and `gh` read the same folder.
@@ -923,6 +973,7 @@ mod tests {
             spec,
             plugin_root: "/plugins/probe".into(),
             plugin_data: "/data/probe".into(),
+            project: None,
         }
     }
 
@@ -1766,7 +1817,7 @@ mod tests {
             "BLANK" => Some(" ".to_owned()),
             _ => None,
         };
-        let json_of = |spec| server_json(&server(spec), Path::new("/bin/npx"), true, &key);
+        let json_of = |spec| server_json(&server(spec), Some(Path::new("/bin/npx")), true, &key);
         assert_eq!(
             json_of(local(
                 "npx",
@@ -1819,10 +1870,14 @@ mod tests {
         let mut loose = server(local("node", &["${CLAUDE_PLUGIN_ROOT}"], &[]));
         (loose.plugin_root, loose.plugin_data) = Default::default();
         let missing = Err(MissingInput::Key("CLAUDE_PLUGIN_ROOT".into()));
-        assert_eq!(server_json(&loose, Path::new("npx"), true, &key), missing);
+        assert_eq!(server_json(&loose, None, true, &key), missing);
+        // Only a server of the repository gets the opened folder: an empty one would be the root of the disk.
+        loose.spec = local("node", &["${CLAUDE_PROJECT_DIR}/server.js"], &[]);
+        let missing = Err(MissingInput::Key("CLAUDE_PROJECT_DIR".into()));
+        assert_eq!(server_json(&loose, None, true, &key), missing);
         loose.spec = local("node", &[], &[]);
         let plain = json!({"name": "probe", "command": "node", "args": [], "env": []});
-        assert_eq!(server_json(&loose, Path::new("npx"), true, &key), Ok(plain));
+        assert_eq!(server_json(&loose, None, true, &key), Ok(plain));
     }
 
     #[test]
@@ -1831,7 +1886,7 @@ mod tests {
             url: "https://${HOST:-example.com}/mcp".into(),
             headers: pairs(&[("Authorization", "Bearer ${TOKEN}")]),
         });
-        let npx = Path::new("npx");
+        let npx = None;
         let key = |name: &str| (name == "TOKEN").then(|| "secret".to_owned());
         assert_eq!(
             server_json(&remote, npx, true, &key),

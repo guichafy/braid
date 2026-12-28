@@ -1914,13 +1914,11 @@ test("new projects connect with their toolkit and manage session resources", asy
   expect((await prompts(page)).at(-1).prompt).toBe("Confira a página");
   await openDeveloper(page, "components");
   await button(page, "Skills e MCPs").click();
-  await session.getByLabel("MCP braid").uncheck();
-  await button(session, "Reconectar sem braid").click();
-  await expect(session.getByLabel("MCP braid")).toHaveCount(0);
-  await expect(session.getByLabel("MCP shadcn")).toBeChecked();
+  // The project decides what the session receives, whatever this tab asks for.
   await auto.uncheck();
   await button(session, "Desconectar agente").click();
   await button(session, "Conectar agente").click();
   await expect(session.getByLabel("Skill revisar")).toBeChecked();
-  await expect(session.getByLabel("MCP shadcn")).toHaveCount(0);
+  await expect(session.getByLabel("MCP braid")).toBeChecked();
+  await expect(session.getByLabel("MCP shadcn")).toBeChecked();
 });

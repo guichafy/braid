@@ -179,6 +179,11 @@ fn capabilities(value: &Value, prefix: &str, output: &mut Vec<String>) {
 }
 
 impl SessionDetails {
+    /// MCP servers over HTTP.
+    pub(crate) fn takes_remote_servers(&self) -> bool {
+        self.capabilities.iter().any(|it| it == "mcpCapabilities.http")
+    }
+
     pub(super) fn new(init: &Value, session: &Value) -> Self {
         let mut details = Self {
             options: settings(&session["configOptions"]),

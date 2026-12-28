@@ -93,9 +93,11 @@ export function isDevinSandbox(
   );
 }
 
-/** Whether the plugins, skills and MCP servers that the person turned on are sent. */
+/** Whether something that the person turned on is sent. Personalizado only gets the MCP servers. The same rule as
+ *  `refuses_items` in `src-tauri/src/acp/providers.rs`, which also looks at the program of another provider. */
 export function receivesItems(config: Parameters<typeof isDevinCloud>[0]): boolean {
-  return !config.useMockAgent && !isDevinCloud(config) && !isDevinSandbox(config);
+  const refuses = [config, { ...config, provider: undefined }].some((it) => isDevinCloud(it) || isDevinSandbox(it));
+  return !config.useMockAgent && !refuses;
 }
 
 /** Runs in this computer and reads its files. With `--sandbox` too, which is only for the commands of the agent. */

@@ -2015,7 +2015,11 @@ test("shadcn asks for the install consent of a project that has none, and sends 
 });
 
 test("existing projects keep manual installation and session controls", async ({ page }) => {
-  await page.evaluate(() => { window.localResources = { skills: [{ name: "shadcn", triggers: [] }] }; });
+  await page.evaluate(() => {
+    window.localResources = { skills: [{ name: "shadcn", triggers: [] }] };
+    // The session only receives what the project follows, whatever this tab asks for.
+    window.projectToolkit.connected = [["shadcn", "shadcn"]];
+  });
   await openRegistries(page);
   await button(page, "Skills e MCPs").click();
   const skill = page.getByRole("article", { name: "shadcn" }).first();

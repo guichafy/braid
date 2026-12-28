@@ -219,6 +219,8 @@ fn create(parent: &Path, name: &str, files: ProjectFiles, report: &dyn Fn(Step))
     if let Some(readme) = app.iter_mut().find(|file| file.path == "README.md") {
         readme.bytes.extend(credit.bytes());
     }
+    // The profile comes from the open project, and a customization is only of that one.
+    ds.agent_toolkit = None;
     ds.token_config.target_files = vec![web_app::THEME_FILE.into()];
     let mut profiles = DesignSystemStore::with_builtin_presets();
     profiles.profiles.retain(|p| p.id != ds.id);
@@ -508,6 +510,26 @@ mod tests {
             assert_eq!((frame.width, frame.height), size);
             assert!(frame.children.is_empty());
             assert!(ws.history.by_doc.is_empty());
+        }
+    }
+
+    /// The profiles come from the open project, which can have a set of its own.
+    #[test]
+    fn a_new_project_does_not_inherit_the_set_of_the_open_one() {
+        let mut store = DesignSystemStore::default();
+        for ds in &mut store.profiles {
+            ds.agent_toolkit = Some(Default::default());
+        }
+        let parent = tempfile::tempdir().unwrap();
+        for source in [json!({"mode":"code"}), json!({"mode":"blank", "preset":"mobile"})] {
+            let name = source["mode"].as_str().unwrap().to_owned();
+            let request: ProjectRequest = serde_json::from_value(json!({
+                "kind":"create", "parent":parent.path(), "name":name, "profileId":"shadcn-ui", "source":source
+            })).unwrap();
+            let ws = request.load(&store).unwrap();
+            assert!(ws.active_ds().agent_toolkit.is_none());
+            let written = fs::read_to_string(parent.path().join(name).join(".braid/design-systems.json")).unwrap();
+            assert!(!written.contains("agentToolkit"), "{written}");
         }
     }
 

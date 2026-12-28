@@ -342,14 +342,13 @@ export function installTauri() {
     }
   };
   // `window.devinRepository` is what the open project makes Devin run, in the format of `get_devin_repository`.
-  let acceptedDevin = null;
   const requireAcceptedDevin = (once) => {
     const config = workspace.acpConfig;
     const cloud = config.args.some((arg) => arg.startsWith("--cloud"));
     const isDevin = [config, { ...config, provider: null }].some((it) => inferProvider(it) === "devin");
     const found = window.devinRepository;
     if (!found || config.useMockAgent || cloud || !isDevin) return;
-    if (once === found.hash || (found.remembered && acceptedDevin === found.hash)) return;
+    if (once === found.hash || (found.remembered && projectToolkit().devin === found.hash)) return;
     throw "Este repositório configura o Devin. Confirme antes de conectar.";
   };
   function session(mode, connected = false) {
@@ -367,7 +366,7 @@ export function installTauri() {
       connected, sessionId: connected ? mode : null,
       agentName: agentNameFor(workspace.acpConfig), agentVersion: "1.0.0", protocolVersion: 1,
       isMock, cwd: path, sent: [],
-      mcpLive: connected && !window.mcpDown, mcpAttached: connected && workspace.acpConfig.attachMcpServer !== false,
+      mcpLive: connected && !window.mcpDown, mcpAttached: connected,
       devtoolsAttached: connected && mode === "code" && !isMock && !!browser?.share,
       details: {
         options: connected ? [
@@ -420,6 +419,264 @@ export function installTauri() {
       id, source: id === "shadcn" ? "shadcn-ui/ui" : "modelcontextprotocol/servers", package: pkg, summary: `MCP ${id}`, docs: "https://example.org/docs", warning: null, active: id === "shadcn",
     })),
   };
+  // What the app data has for the open project, the defaults and the repository, as in `ProjectState`,
+  // `DefaultSet` and `repository::scan`. A package also has `on` and `digits`. An item may have `needs`, the name
+  // of a variable, and `remote`. The states that the interface gets are always worked out from them.
+  // What a pull does to the profiles, which are in the repository.
+  window.pullProfiles = (change) => change(workspace);
+  window.toolkitDefaults = {
+    shadcn: { braid: true, packages: { "plugin:shadcn": {
+      key: "plugin:shadcn", kind: "plugin", name: "shadcn", summary: "Skill e MCP oficiais do shadcn/ui.",
+      source: "braid", version: "4.24.1", docs: "https://ui.shadcn.com/docs/skills", builtin: true, known: true,
+      items: [
+        { id: "skill:shadcn", kind: "skill", name: "shadcn", summary: "Skill shadcn", detail: null, warnings: [] },
+        { id: "mcp:shadcn", kind: "mcp", name: "shadcn", summary: "", detail: "npx --yes shadcn@4.24.1 mcp", warnings: [] },
+      ],
+      unsupported: [], on: ["skill:shadcn", "mcp:shadcn"], digits: "0123456789ab",
+    } } },
+  };
+  // `choices` is what the repository has: profile id → package key → ids turned off. The rest is in the app data,
+  // with the profiles that were `customized` here. Each one in `connected` is a profile id and its default key.
+  // `damaged` is for a file that cannot be read, here and in a default.
+  const emptyToolkit = (choices = {}) => ({
+    connected: [], dismissed: [], braid: null, repository: {}, packages: {}, customized: [], devin: null, choices,
+  });
+  window.projectToolkit = emptyToolkit();
+  const projectToolkit = () => window.projectToolkit.damaged ? emptyToolkit(window.projectToolkit.choices) : window.projectToolkit;
+  // Without its choice, a project that was customized uses what is approved in it, and the rest needs a review.
+  const choiceOf = (project, profile) => project.choices[profile] ?? (project.customized.includes(profile)
+    ? Object.fromEntries(Object.keys(project.packages[profile] ?? {}).map((key) => [key, []])) : undefined);
+  window.repositoryItems = [];
+  // Ids, without the digits, of the servers that do not start in the next session.
+  window.failedServers = [];
+  // This computer does not have Node.js.
+  window.withoutNpx = false;
+  window.toolkitRequests = [];
+  const refuse = (text) => { throw "Invalid input: " + text; };
+  const systems = () => {
+    const active = workspace.designSystems.find((ds) => ds.id === workspace.activeDesignSystemId);
+    const keyOf = (ds) => ds.spec === "shadcn-registry" ? "shadcn" : ds.id;
+    const key = keyOf(active);
+    const name = (of) => of === "shadcn" ? "shadcn/ui" : workspace.designSystems.find((ds) => keyOf(ds) === of)?.name;
+    return { profile: active.id, key, name };
+  };
+  const appDefaults = structuredClone(window.toolkitDefaults);
+  // A damaged one starts again with what comes with the app, and with every item off.
+  const restarted = (key) => {
+    const set = structuredClone(appDefaults[key] ?? { braid: true, packages: {} });
+    for (const pkg of Object.values(set.packages)) pkg.on = [];
+    return set;
+  };
+  const defaultSet = (key) => {
+    const set = window.toolkitDefaults[key] ??= { braid: true, packages: {} };
+    return set.damaged ? restarted(key) : set;
+  };
+  const isConnected = (project) => {
+    const { profile, key } = systems();
+    return !!repoPath && project.connected.some(([id, of]) => id === profile && of === key);
+  };
+  // The project uses the default, and it cannot be read.
+  const lostDefault = () => {
+    const { profile, key } = systems();
+    return !!window.toolkitDefaults[key]?.damaged && !choiceOf(projectToolkit(), profile);
+  };
+  // The packages of a scope, in the order of their keys, with the state of each item.
+  function setupPackages(scope) {
+    const { profile, key } = systems();
+    const project = projectToolkit();
+    const isDefault = scope.kind === "default";
+    const choice = isDefault ? undefined : choiceOf(project, profile);
+    const own = isDefault || !repoPath ? {} : project.packages[profile] ?? {};
+    const approved = choice ? own : { ...defaultSet(isDefault ? scope.key : key).packages, ...own };
+    if (!isDefault && lostDefault()) {
+      // The session gets nothing until the default starts again.
+      for (const [id, pkg] of Object.entries(approved)) approved[id] = { ...pkg, on: [] };
+    }
+    const connected = isDefault || isConnected(project);
+    const servers = new Set();
+    return [...new Set([...Object.keys(approved), ...Object.keys(choice ?? {})])].sort().map((id) => {
+      const [kind, name] = id.split(/:(.*)/);
+      const loose = kind === "plugin" ? [] : [id];
+      const pkg = approved[id] ?? {
+        key: id, kind, name, summary: "", source: "", version: "", docs: null, builtin: false, known: false,
+        items: [...new Set([...(choice[id] ?? []), ...loose])].map((item) => ({
+          id: item, kind: item.split(":")[0], name: item.split(/:(.*)/)[1], summary: "", detail: null, warnings: [],
+        })),
+        unsupported: [], on: [], digits: "",
+      };
+      const items = pkg.items.map((item) => {
+        // Approved here, but left out of the choice by someone else.
+        const off = choice && (!choice[id] || choice[id].includes(item.id));
+        let state = !connected ? "unsent" : !pkg.known ? "review" : off ? "off"
+          : pkg.on.includes(item.id) ? "on" : choice ? "review" : "off";
+        if (state === "on" && item.kind === "mcp") {
+          if (servers.has(item.name)) state = "off";
+          servers.add(item.name);
+        }
+        if (state === "on" && item.needs && !workspace.acpConfig.env?.[item.needs]) state = "needsKey";
+        return { ...item, state };
+      });
+      return { ...pkg, items };
+    });
+  }
+  function agentSetup(scope) {
+    const { profile, key, name } = systems();
+    const isDefault = scope.kind === "default";
+    const project = projectToolkit();
+    const of = isDefault ? scope.key : key;
+    if (isDefault && !name(of)) refuse("Escolha um Design System disponível.");
+    const packages = setupPackages(scope);
+    const state = (id) => packages.find((pkg) => pkg.key === id)?.items.find((item) => item.id === id)?.state;
+    const { market, skills, servers } = window.designToolkit;
+    const offers = [
+      ...skills.map((it) => ({ ...it, version: it.commit, package: null, server: false })),
+      ...servers.map((it) => ({ ...it, version: it.package.split("@").at(-1), server: true })),
+    ].filter((it) => it.id !== "shadcn").map(({ id, source, version, summary, package: npm, docs, server }) =>
+      ({ id, source, version, summary, package: npm, docs, server }));
+    const items = [...market.items, ...offers.filter((it) => !market.items.some((old) => old.id === it.id && old.server === it.server))];
+    return structuredClone({
+      designSystem: name(of), defaultKey: of,
+      connected: isDefault || isConnected(project),
+      customized: !isDefault && !!repoPath && !!choiceOf(project, profile),
+      dismissed: !isDefault && project.dismissed.includes(key),
+      braid: (isDefault || !repoPath ? null : project.braid) ?? defaultSet(of).braid,
+      notice: [
+        !isDefault && repoPath && window.projectToolkit.damaged
+          && "O arquivo com as escolhas deste projeto está danificado, e nada aparece como aprovado. Ao mudar algo, o Braid guarda esse arquivo com outro nome e recomeça.",
+        (isDefault ? window.toolkitDefaults[of]?.damaged : lostDefault())
+          && `O arquivo com o padrão do ${name(of)} está danificado, e nada aparece como aprovado. Ao conectar o projeto ou mudar algo, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.`,
+      ].filter(Boolean).join(" ") || null,
+      packages: packages.map(({ on: _on, digits: _digits, ...pkg }) =>
+        ({ ...pkg, items: pkg.items.map(({ needs: _needs, remote: _remote, ...item }) => item) })),
+      repository: isDefault || !repoPath ? [] : window.repositoryItems.map(({ copy, ...item }) => {
+        const accepted = project.repository[item.id] ?? project.repository[copy];
+        return { ...item, state: accepted === undefined ? "excluded" : accepted === item.hash ? "included" : "review" };
+      }),
+      market: { sources: market.sources, items: items.map((item) => {
+        const id = `${item.server ? "mcp" : "skill"}:${item.id}`;
+        return { ...item, pinned: packages.some((pkg) => pkg.key === id && pkg.known), active: ["on", "needsKey"].includes(state(id)) };
+      }) },
+    });
+  }
+  // A change that is refused leaves everything as it was. The first one that is not starts a damaged file again,
+  // and the default only if it `needs` it.
+  function changeToolkit(scope, change, needs = scope.kind === "default") {
+    const before = [window.projectToolkit, window.toolkitDefaults];
+    const key = scope.kind === "default" ? scope.key : systems().key;
+    if (scope.kind !== "default") window.projectToolkit = structuredClone(projectToolkit());
+    if (needs) window.toolkitDefaults = { ...window.toolkitDefaults, [key]: defaultSet(key) };
+    try {
+      return change(window.projectToolkit);
+    } catch (error) {
+      [window.projectToolkit, window.toolkitDefaults] = before;
+      throw error;
+    }
+  }
+  // What `Place` does before it changes an item. Answers the packages and the choice to change.
+  function customize() {
+    const { profile, key } = systems();
+    const project = window.projectToolkit;
+    if (!repoPath) refuse("Selecione um repositório.");
+    if (!isConnected(project)) refuse(`Use o padrão do ${systems().name(key)} para instalar.`);
+    if (!project.choices[profile]) {
+      const packages = setupPackages({ kind: "project" });
+      const own = structuredClone({ ...(project.customized.includes(profile) ? {} : defaultSet(key).packages), ...project.packages[profile] });
+      const choice = Object.fromEntries(packages.map((pkg) =>
+        [pkg.key, pkg.items.filter((item) => item.state === "off").map((item) => item.id)]));
+      for (const pkg of Object.values(own)) pkg.on = pkg.on.filter((id) => !choice[pkg.key]?.includes(id));
+      project.choices[profile] = choice;
+      project.packages[profile] = own;
+    }
+    if (!project.customized.includes(profile)) project.customized.push(profile);
+    return { packages: project.packages[profile] ??= {}, choice: project.choices[profile] };
+  }
+  function setItems(scope, id, on) {
+    const isDefault = scope.kind === "default";
+    const target = isDefault ? { packages: defaultSet(scope.key).packages } : null;
+    const before = setupPackages(scope);
+    const pkg = before.find((it) => it.key === id);
+    if (!isDefault && !isConnected(window.projectToolkit)) customize();
+    if (!pkg) refuse("Este pacote não está mais na lista.");
+    if (!pkg.known) refuse("Revise o pacote de novo antes de mudar os itens dele.");
+    if (!on.every((item) => pkg.items.some((it) => it.id === item))) refuse("Este pacote mudou. Confira os itens e tente novamente.");
+    const { packages, choice } = target ?? customize();
+    const turnedOn = pkg.items.filter((it) => it.kind === "mcp" && on.includes(it.id) && !["on", "needsKey"].includes(it.state));
+    for (const other of before.filter((it) => it.key !== id)) {
+      for (const item of other.items.filter((it) => it.kind === "mcp" && turnedOn.some((mine) => mine.name === it.name))) {
+        // The repository can change the choice, so the approval is taken back too.
+        if (packages[other.key]) packages[other.key].on = packages[other.key].on.filter((it) => it !== item.id);
+        if (choice?.[other.key] && !choice[other.key].includes(item.id)) choice[other.key].push(item.id);
+      }
+    }
+    packages[id].on = [...on];
+    if (choice) choice[id] = pkg.items.map((item) => item.id).filter((item) => !on.includes(item));
+  }
+  function approveInSetup(scope, item) {
+    const id = `${item.server ? "mcp" : "skill"}:${item.id}`;
+    const target = scope.kind === "default" ? null : customize();
+    const packages = target?.packages ?? defaultSet(scope.key).packages;
+    packages[id] = {
+      key: id, kind: item.server ? "mcp" : "skill", name: item.id, summary: item.summary, source: item.source,
+      version: item.version, docs: `https://github.com/${item.source}`, builtin: false, known: true, unsupported: [],
+      items: [{ id, kind: item.server ? "mcp" : "skill", name: item.id, summary: item.summary, warnings: [],
+        detail: item.server ? `npx --yes ${item.package}` : null }],
+      on: [], digits: "0123456789ab",
+    };
+    delete target?.choice[id];
+    setItems(scope, id, [id]);
+  }
+  function agentDelivery() {
+    if (!repoPath) refuse("Selecione um repositório.");
+    const config = workspace.acpConfig;
+    const provider = inferProvider(config);
+    // Another provider can have the same program.
+    const isDevin = [provider, inferProvider({ ...config, provider: null })].includes("devin");
+    const flag = (name) => isDevin && config.args.some((arg) => arg === name || arg.startsWith(name + "="));
+    const refused = config.useMockAgent ? "O simulador não recebe estes itens"
+      : flag("--cloud") ? "O Devin na nuvem não recebe estes itens"
+      : flag("--sandbox") ? "O Devin em sandbox não recebe estes itens" : null;
+    const agent = { devin: "Devin", codex: "Codex" }[provider];
+    const formats = { command: "comandos de plugin", agent: "subagentes de plugin", hook: "hooks" };
+    const notTaken = (kind) => provider === "custom" ? kind === "mcp" ? null : "O agente Personalizado só recebe MCPs"
+      : agent && formats[kind] ? `O ${agent} não recebe ${formats[kind]}` : null;
+    const reasons = { off: "Desligado", review: "Precisa de revisão", unsent: "Não conectado a este projeto" };
+    const setup = agentSetup({ kind: "project" });
+    // A package comes before what the repository has with the same name.
+    const on = setupPackages({ kind: "project" }).flatMap((pkg) => pkg.items).filter((it) => ["on", "needsKey"].includes(it.state));
+    const taken = (item) => !["skill", "mcp"].includes(item.kind) || !on.some((it) => it.kind === item.kind && it.name.toLowerCase() === item.name.toLowerCase())
+      ? null : item.kind === "skill" ? `Já existe uma skill ${item.name} ligada` : `Já existe um MCP ${item.name} ligado`;
+    const failed = sessions.has("code") ? window.failedServers : [];
+    const damaged = window.projectToolkit.damaged ? "as escolhas do projeto" : lostDefault() && "o padrão do Design System";
+    const entries = [
+      { id: "braid/mcp:braid@app", kind: "mcp", name: "Braid", from: "Braid", reason: setup.braid ? null : "Desligado" },
+      ...(damaged ? [{
+        id: "state", kind: "state", name: "Plugins, skills e MCPs", from: "Dados do app",
+        reason: `Não foi possível ler ${damaged} nos dados do app. O arquivo está danificado.`,
+      }] : []),
+      ...(damaged ? [] : setupPackages({ kind: "project" })).flatMap((pkg) => pkg.items.map((item) => ({
+        id: `${pkg.key}/${item.id}@${pkg.digits}`, kind: item.kind, name: item.name, from: pkg.name,
+        reason: reasons[item.state] ?? refused ?? notTaken(item.kind)
+          ?? (item.state === "needsKey" ? `Falta a variável ${item.needs}.` : null)
+          ?? (window.withoutNpx && item.detail?.startsWith("npx ") ? "Instale o Node.js, que traz o npx, para usar este MCP." : null)
+          ?? (item.remote && provider === "custom" && !sessions.has("code")
+            ? "Depende do agente. O Braid só envia um MCP remoto se ele aceitar." : null),
+      }))),
+      ...setup.repository.map((item) => ({
+        id: `repository/${item.id}@${item.hash.slice(0, 12)}`, kind: item.kind, name: item.name, from: "Encontrados no repositório",
+        reason: item.blocked ?? { excluded: "Desligado", review: "Precisa de revisão" }[item.state] ?? taken(item) ?? refused ?? notTaken(item.kind),
+      })),
+      ...(config.useMockAgent || flag("--cloud") || provider === "custom" ? [] : [{
+        id: "personal", kind: "personal", name: "Skills, MCPs e instruções deste computador",
+        from: agentNameFor(config), reason: "Configuração pessoal",
+      }]),
+    ].map((entry) => !entry.reason && failed.includes(entry.id.split("@")[0]) ? { ...entry, reason: "Não iniciou nesta sessão" } : entry);
+    return {
+      agent: config.useMockAgent ? "Simulador" : agentNameFor(config), partial: !config.useMockAgent && provider === "devin",
+      sent: entries.filter((entry) => !entry.reason).sort((a, b) => a.id < b.id ? -1 : 1),
+      left: entries.filter((entry) => entry.reason),
+    };
+  }
+
   window.permissionRequests = [];
   window.permissionResponses = [];
   window.savedConfigs = [];
@@ -812,6 +1069,12 @@ export function installTauri() {
               activeDesignSystemId: profileId } : window.projectDocuments);
           if (creating) (window.devServerPlans ??= {})[repoPath] ??= createdPlan(repoPath);
           openRepository(repoPath);
+          if (creating) {
+            const { profile, key } = systems();
+            // Nothing of the project that was open goes to it.
+            window.toolkitDefaults[key] = defaultSet(key);
+            window.projectToolkit = { ...emptyToolkit(), connected: [[profile, key]], braid: defaultSet(key).braid };
+          }
           return structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
         }
         case "code_experiment_status": {
@@ -1808,8 +2071,12 @@ export function installTauri() {
         case "approve_marketplace_item": {
           const market = window.designToolkit.market;
           const item = market.items.find((i) => i.source === args.source && i.id === args.id && i.version === args.version);
-          if (!item || !market.sources.some((s) => s.enabled && s.id === args.source)) throw new Error("Unavailable");
-          item.pinned = true;
+          const offered = item ?? (args.scope && agentSetup({ kind: "project" }).market.items.find((i) =>
+            i.source === args.source && i.id === args.id && i.version === args.version));
+          if (!offered || !market.sources.some((s) => s.enabled && s.id === args.source)) throw new Error("Unavailable");
+          if (args.scope) changeToolkit(args.scope, () => approveInSetup(args.scope, offered),
+            args.scope.kind === "default" || lostDefault());
+          if (item && args.scope?.kind !== "default") item.pinned = true;
           return structuredClone(window.designToolkit);
         }
         case "refresh_marketplace": {
@@ -1834,6 +2101,63 @@ export function installTauri() {
             for (const entry of toolkit[kind]) entry.active = (args.choice?.[kind] ?? ["shadcn"]).includes(entry.id);
           }
           return structuredClone(toolkit);
+        }
+        case "get_agent_setup": return agentSetup(args.scope);
+        case "get_agent_delivery": return structuredClone(agentDelivery());
+        case "set_package_items":
+        case "remove_package":
+        case "set_braid_mcp":
+        case "set_repository_item":
+        case "connect_toolkit":
+        case "follow_toolkit_default": {
+          window.toolkitRequests.push({ command, ...args });
+          if (window.toolkitFailure) throw window.toolkitFailure;
+          const scope = args.scope ?? { kind: "project" };
+          const needs = scope.kind === "default" || ["connect_toolkit", "follow_toolkit_default"].includes(command)
+            || (["set_package_items", "remove_package"].includes(command) && lostDefault());
+          return changeToolkit(scope, (project) => {
+            if (scope.kind === "project" && !repoPath) refuse("Selecione um repositório.");
+            const { profile, key } = systems();
+            if (command === "set_package_items") setItems(scope, args.key, args.on);
+            else if (command === "set_braid_mcp") (scope.kind === "default" ? defaultSet(scope.key) : project).braid = args.enabled;
+            else if (command === "remove_package") {
+              const found = scope.kind === "default" ? defaultSet(scope.key).packages : null;
+              if (found?.[args.key]?.builtin) refuse("Este plugin acompanha o Braid. Para não usá-lo, desligue os itens dele.");
+              const { packages, choice } = found ? { packages: found } : customize();
+              if (!packages[args.key] && !choice?.[args.key]) refuse("Este pacote não está mais na lista.");
+              delete packages[args.key];
+              delete choice?.[args.key];
+            } else if (command === "set_repository_item") {
+              const item = window.repositoryItems.find((it) => it.id === args.id);
+              const forget = (it) => { delete project.repository[it.id]; delete project.repository[it.copy]; };
+              if (args.included) {
+                if (item?.blocked) refuse(`Este item não pode ser incluído. ${item.blocked}`);
+                if (item?.hash !== args.hash) refuse("Este item mudou no repositório. Confira o conteúdo de novo.");
+                for (const it of window.repositoryItems) {
+                  if (item.kind === "skill" && it.kind === "skill" && it.name.toLowerCase() === item.name.toLowerCase()) delete project.repository[it.id];
+                }
+              }
+              forget(item ?? { id: args.id });
+              if (args.included) project.repository[item.id] = item.hash;
+            } else {
+              if (!isConnected(project)) project.connected.push([profile, key]);
+              project.braid ??= defaultSet(key).braid;
+              if (command === "follow_toolkit_default") {
+                delete project.choices[profile];
+                delete project.packages[profile];
+                project.customized = project.customized.filter((id) => id !== profile);
+              } else if (project.choices[profile] && !project.customized.includes(profile)) {
+                project.customized.push(profile);
+                // Only what this computer already approved for every project.
+                const own = project.packages[profile] ??= {};
+                for (const [id, pkg] of Object.entries(defaultSet(key).packages)) {
+                  const off = project.choices[profile][id];
+                  if (off) own[id] ??= { ...structuredClone(pkg), on: pkg.on.filter((item) => !off.includes(item)) };
+                }
+              }
+            }
+            return agentSetup(scope);
+          }, needs);
         }
         case "install_design_skill":
           window.shadcnRequests.push({ command, ...args });
@@ -1861,7 +2185,7 @@ export function installTauri() {
           if (found && found.hash !== args.hash) {
             throw "Invalid input: A configuração do Devin mudou neste repositório. Confira a lista de novo.";
           }
-          if (found?.remembered) acceptedDevin = found.hash;
+          if (found?.remembered) changeToolkit({ kind: "project" }, (project) => { project.devin = found.hash; });
           return;
         }
         case "acp_connect":
@@ -1871,11 +2195,17 @@ export function installTauri() {
           if (window.connectFailure) throw window.connectFailure;
           if (args.approveMcps) window.shadcnRequests.push({ mode, packages: args.approveMcps });
           const connected = session(mode, true);
-          if (mode === "code" && args.omitBraid) connected.mcpLive = connected.mcpAttached = false;
-          if (mode === "code" && args.omitDevtools) connected.devtoolsAttached = false;
-          sessions.set(mode, { ...connected, sent: [...window.designToolkit.servers,
-            ...window.designToolkit.market.items.filter((i) => i.pinned && i.server)]
-            .filter((server) => args.approveMcps?.includes(server.package)).map((server) => `mcp:${server.id}/mcp:${server.id}@0123456789ab`) });
+          connected.sent = ["braid/mcp:braid@app"];
+          if (mode === "code") {
+            if (!window.projectToolkit.damaged && !window.toolkitDefaults[systems().key]?.damaged) {
+              window.projectToolkit.braid ??= defaultSet(systems().key).braid;
+            }
+            sessions.set(mode, connected);
+            connected.sent = agentDelivery().sent.map((entry) => entry.id);
+            connected.mcpAttached = connected.sent.includes("braid/mcp:braid@app");
+            connected.mcpLive &&= connected.mcpAttached;
+          }
+          sessions.set(mode, connected);
           return sessions.get(mode);
         case "acp_disconnect":
           sessions.delete(mode);

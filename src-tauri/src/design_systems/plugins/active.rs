@@ -3,7 +3,7 @@
 
 use super::store::Approval;
 use super::{ItemKind, Package};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the repository saves for a customized profile: package key → ids of the items turned off.
@@ -13,6 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(rename_all = "camelCase")]
 pub struct Choice {
     pub packages: BTreeMap<String, Vec<String>>,
+}
+
+/// A value of another version of the app follows the default, instead of stopping the whole file.
+pub(crate) fn lenient_choice<'de, D: Deserializer<'de>>(
+    value: D,
+) -> Result<Option<Choice>, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

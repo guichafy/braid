@@ -70,9 +70,10 @@ impl Studio {
         prompt: &str,
         emit: EventEmitter,
     ) -> AppResult<Vec<u8>> {
+        let trust = AdapterTrustStore::default_store()?;
         let result = tokio::select! {
             _ = self.cancel.notified() => Err(invalid("Geração interrompida.")),
-            output = generate(&self.client, config, ds, prompt, emit) => output,
+            output = generate(&self.client, config, ds, prompt, &trust, emit) => output,
         };
         self.client.disconnect().await;
         result
@@ -84,15 +85,11 @@ async fn generate(
     config: AcpHarnessConfig,
     ds: &DesignSystemProfile,
     prompt: &str,
+    trust: &AdapterTrustStore,
     emit: EventEmitter,
 ) -> AppResult<Vec<u8>> {
     if prompt.trim().is_empty() {
         return Err(invalid("Descreva o que o agente deve criar."));
-    }
-    if !config.attach_mcp_server {
-        return Err(invalid(
-            "Ative o MCP nas configurações do agente para gerar o template.",
-        ));
     }
     let dir = tempfile::tempdir()?;
     let mut ws = WorkspaceState::empty();
@@ -105,7 +102,6 @@ async fn generate(
     let workspace = Arc::new(Mutex::new(ws));
     let gate = Arc::new(AtomicBool::new(false));
     let bridge = start_guarded_mcp_bridge(workspace.clone(), |_| {}, gate.clone()).await?;
-    let trust = AdapterTrustStore::default_store()?;
     let servers = SessionServers {
         bridge: Some((bridge.addr.clone(), bridge.token.clone())),
         ..Default::default()
@@ -116,7 +112,7 @@ async fn generate(
             agent_turn::Mode::Design,
             dir.path().into(),
             servers,
-            &trust,
+            trust,
             emit.clone(),
         )
         .await
@@ -279,4 +275,28 @@ pub(crate) async fn save_template(
 #[tauri::command]
 pub(crate) async fn remove_template(id: String) -> AppResult<()> {
     blocking(move || Library::local()?.remove(&id)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::protocol::AgentProvider;
+    use crate::acp::tests::Recorded;
+
+    /// The option does not exist anymore, and a template is only made through Braid's own server.
+    #[tokio::test]
+    async fn a_config_saved_without_the_braid_server_still_generates() {
+        let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
+        agent.config.attach_mcp_server = false;
+        let trust = AdapterTrustStore::with_path(agent.folder.path().join("trust.json"));
+        let (client, ds) = (AcpClientManager::default(), WorkspaceState::empty().active_ds().clone());
+        let config = agent.config.clone();
+        let made = generate(&client, config, &ds, "Um painel", &trust, Arc::new(|_| {})).await;
+        client.disconnect().await;
+        // The scripted agent answers without drawing.
+        assert!(made.unwrap_err().to_string().contains("não criou nenhuma tela"));
+        let servers = agent.requests("session/new")[0]["params"]["mcpServers"].clone();
+        assert_eq!(servers.as_array().unwrap().len(), 1);
+        assert_eq!(servers[0]["name"], "braid");
+    }
 }
