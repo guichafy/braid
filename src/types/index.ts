@@ -1225,7 +1225,6 @@ export interface ShadcnProject {
 export interface ToolkitSkill {
   marketItem?: MarketplaceItem;
   offline: boolean;
-  verified: boolean;
   id: string;
   summary: string;
   source: string;
@@ -1234,7 +1233,8 @@ export interface ToolkitSkill {
   audit: string;
   warning: string | null;
   active: boolean;
-  installed: "yes" | "partial" | "no";
+  /** Approved, with its files saved in the app data. */
+  installed: boolean;
 }
 
 export interface ToolkitServer {
@@ -1255,17 +1255,20 @@ export interface MarketplacePreview {
 }
 
 export interface MarketplaceItem {
-  npm?: string | null;
   id: string;
   source: string;
   version: string;
-  folder: string;
   summary: string;
+  /** npm package of an MCP server, with its exact version. */
+  package: string | null;
+  docs: string;
   active: boolean;
   server: boolean;
-  verified: boolean;
   pinned: boolean;
 }
+
+/** Where an approval goes: the open project, or the default of a Design System on this computer. */
+export type SetupScope = { kind: "project" } | { kind: "default"; key: string };
 
 export interface DesignToolkit {
   market: {
@@ -1275,7 +1278,6 @@ export interface DesignToolkit {
   skills: ToolkitSkill[];
   servers: ToolkitServer[];
   customized: boolean;
-  installer: string;
 }
 
 export interface DesignSystemProfile {

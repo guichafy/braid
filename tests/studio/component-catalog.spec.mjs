@@ -2020,11 +2020,10 @@ test("existing projects keep manual installation and session controls", async ({
   await button(page, "Skills e MCPs").click();
   const skill = page.getByRole("article", { name: "shadcn" }).first();
   await expect(skill).toContainText("Alerta de auditoria");
-  await expect(page.getByRole("article", { name: "outra-skill" })).toHaveCount(0);
-  await button(skill, "Instalar").click();
-  expect(await requests(page)).toEqual([]);
-  await button(skill, "Instalar skill").click();
-  await expect(skill).toContainText("Instalada no projeto");
+  await expect(skill).toContainText("Instalada");
+  await expect(button(skill, "Instalar")).toHaveCount(0);
+  const other = page.getByRole("article", { name: "outra-skill" });
+  await expect(other).toHaveCount(0);
   await button(page, "Conectar com MCPs").click();
   await expect(page.getByRole("region", { name: "MCPs" }).getByText("Enviado à sessão")).toBeVisible();
   const refused = page.getByText("O Braid não consultou o Devin porque este repositório precisa do seu aceite.");
@@ -2041,18 +2040,24 @@ test("existing projects keep manual installation and session controls", async ({
   await own.getByLabel(/outra-skill/).check();
   await own.getByLabel(/^shadcn · MCP/).uncheck();
   await button(own, "Salvar conjunto").click();
-  await expect(page.getByRole("article", { name: "outra-skill" })).toBeVisible();
+  const sent = (await requests(page)).length;
+  await expect(other).toContainText("Não instalada");
+  await button(other, "Instalar").click();
+  await expect(other).toContainText("O repositório do projeto não é alterado.");
+  expect(await requests(page)).toHaveLength(sent);
+  await button(other, "Instalar skill").click();
+  await expect(other).toContainText("Conteúdo conferido");
   await expect(page.getByText("Nenhum MCP neste perfil.")).toBeVisible();
   // The session keeps the server that it already received.
   const mcps = page.getByRole("region", { name: "MCPs" });
   await expect(mcps.getByText(/Fora do conjunto do perfil/)).toBeVisible();
   await expect(button(mcps, "Reconectar sem MCPs do perfil")).toBeVisible();
   await button(own, "Voltar ao padrão").click();
-  await expect(page.getByRole("article", { name: "outra-skill" })).toHaveCount(0);
+  await expect(other).toHaveCount(0);
   expect(await requests(page)).toEqual([
-    { command: "install_design_skill", id: "shadcn" },
     { mode: "code", packages: ["shadcn@4.24.1"] },
     { command: "set_design_toolkit", choice: { skills: ["shadcn", "outra-skill"], servers: [] } },
+    { command: "install_design_skill", id: "outra-skill" },
     { command: "set_design_toolkit", choice: null },
   ]);
 });
@@ -2423,7 +2428,7 @@ test("marketplace filters, installs and activates skills and connects selected M
   expect(await requests(page)).toEqual([]);
   await button(market, "Instalar e ativar").click();
   await button(market, "Instalar skill").click();
-  await expect(market.getByText("Versão oficial verificada")).toBeVisible();
+  await expect(market.getByText("Conteúdo conferido")).toBeVisible();
   await button(market, "Retirar do perfil").click();
   await expect(button(market, "Adicionar ao perfil")).toBeVisible();
   await market.getByLabel("Filtrar marketplace").selectOption("MCPs");
@@ -2446,8 +2451,8 @@ test("trusted sources discover new resources, persist choices and preserve activ
   await button(page, "Skills e MCPs").click();
   await page.evaluate(() => {
     window.marketplaceListings = [
-      { source: "anthropics/skills", id: "frontend-design", folder: "frontend-design", version: "a".repeat(40), summary: "Contraste" },
-      { source: "modelcontextprotocol/servers", server: true, id: "memory", folder: "memory", version: "2.2.4", summary: "Memória" },
+      { source: "anthropics/skills", id: "frontend-design", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Contraste" },
+      { source: "modelcontextprotocol/servers", server: true, id: "memory", package: "@modelcontextprotocol/server-memory@2.2.4", version: "2.2.4", summary: "Memória" },
       { source: "unknown/source", id: "unknown", summary: "Não permitido" },
     ];
   });
@@ -2491,8 +2496,8 @@ test("custom marketplace previews a repository before trusting it and allows rem
   await button(page, "Skills e MCPs").click();
   await page.evaluate(() => {
     window.marketplaceListings = [
-      { source: "team/tools", id: "layout", folder: "layout", version: "a".repeat(40), summary: "Layout" },
-      { source: "team/tools", id: "tools-mcp", server: true, npm: "@team/tools-mcp", version: "1.2.3", summary: "Tools" },
+      { source: "team/tools", id: "layout", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Layout" },
+      { source: "team/tools", id: "tools-mcp", server: true, package: "@team/tools-mcp@1.2.3", version: "1.2.3", summary: "Tools" },
     ];
   });
   await button(page, "Marketplace").click();

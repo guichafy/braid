@@ -1,18 +1,19 @@
-//! Discovery and local approvals are separate. A repository only refers to IDs.
-//! Neither project files nor the webview supply executable packages or download URLs.
-use super::toolkit::{self, Toolkit};
-use crate::acp::config_store::{data_file_path, write_private_atomic};
+//! Discovery and local approvals are separate. The sources and what they offer belong to this computer, in
+//! `PluginStore::market`, and what was approved is in the default or in the project, with its files.
+//! A repository only refers to IDs. Neither project files nor the webview supply executable packages or
+//! download URLs.
+use super::plugins::{
+    download::{self, get, is_commit, tree},
+    Approval, PackageKind, PluginStore, SetupScope,
+};
+use super::shadcn_cli::refuse;
+use super::toolkit::{self, Current, Toolkit};
 use crate::error::{AppError, AppResult};
 use crate::ManagedAppState;
 use futures_util::{stream, StreamExt};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::collections::{BTreeMap, HashSet};
 use tauri::State;
 
 const SHADCN: &str = "shadcn-ui/ui";
@@ -40,7 +41,7 @@ impl Market {
     pub(super) fn contains_pin(&self, id: &str, server: bool) -> bool {
         self.items
             .iter()
-            .any(|i| i.pinned && i.server == server && i.entry.id == id)
+            .any(|i| i.pinned && i.server == server && i.id == id)
     }
 }
 
@@ -97,15 +98,12 @@ fn invalid() -> AppError {
 }
 
 fn slug(name: &str) -> bool {
-    (1..=80).contains(&name.len())
+    // The limit of the name of a package, which is what an approval saves.
+    (1..=64).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
         && name
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-}
-
-fn commit(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 fn version(value: &str) -> bool {
@@ -124,8 +122,6 @@ pub(super) struct Entry {
     pub summary: String,
     folder: String,
     #[serde(default)]
-    pub hash: String,
-    #[serde(default)]
     npm: Option<String>,
 }
 
@@ -139,6 +135,17 @@ impl Entry {
             return format!("{name}@{}", self.version);
         }
         format!("@modelcontextprotocol/server-{}@{}", self.id, self.version)
+    }
+
+    fn docs(&self) -> String {
+        let root = format!("https://github.com/{}", self.source);
+        if self.npm.is_some() {
+            root
+        } else if self.is_server() {
+            format!("{root}/tree/main/src/{}", self.folder)
+        } else {
+            format!("{root}/tree/{}/skills/{}", self.version, self.folder)
+        }
     }
 
     fn valid(&self) -> bool {
@@ -158,52 +165,73 @@ impl Entry {
                     self.id.as_str(),
                     "braid" | "chrome-devtools" | "filesystem" | "sequential-thinking"
                 )
-                && !toolkit::SERVERS.iter().any(|s| s.id == self.id);
+                && !toolkit::offered_servers().any(|s| s.id == self.id);
         }
         (matches!(self.source.as_str(), SHADCN | VERCEL | ANTHROPIC) || custom(&self.source))
-            && commit(&self.version)
-            && !toolkit::SKILLS.iter().any(|s| s.id == self.id)
+            && is_commit(&self.version)
+            && !toolkit::offered_skills().any(|s| s.id == self.id)
     }
 }
 
+/// An approval with its saved files, under the rules of an offer again: the saved data does not prove that they
+/// were followed. `None` for what does not come from here, such as plugins and the skills of the app itself.
+pub(super) fn approved(key: &str, approval: &Approval, store: &PluginStore) -> Option<Entry> {
+    let (kind, id) = match key.split_once(':')? {
+        ("skill", id) => (PackageKind::Skill, id),
+        ("mcp", id) => (PackageKind::Mcp, id),
+        _ => return None,
+    };
+    let saved = toolkit::saved(store, kind, approval)?;
+    let package = match kind {
+        PackageKind::Mcp => Some(toolkit::npm_package(&saved)?),
+        _ => None,
+    };
+    let entry = Entry {
+        id: id.to_owned(),
+        source: approval.source.clone(),
+        version: approval.version.clone(),
+        summary: String::new(),
+        folder: id.to_owned(),
+        // The packages of this source are named after their id.
+        npm: package
+            .filter(|_| approval.source != MCP)
+            .and_then(|package| package.rsplit_once('@'))
+            .map(|(name, _)| name.to_owned()),
+    };
+    let same = match package {
+        Some(package) => entry.is_server() && entry.package() == package,
+        None => !entry.is_server(),
+    };
+    (same && entry.valid()).then(|| Entry { summary: saved.summary, ..entry })
+}
+
+/// `market.json`. Only names what can be approved, so losing it approves nothing.
 #[derive(Default, Serialize, Deserialize)]
-pub(super) struct Store {
-    #[serde(default)]
+#[serde(default)]
+pub(crate) struct Catalog {
+    #[serde(deserialize_with = "readable")]
     added: Vec<String>,
-    #[serde(default)]
+    #[serde(deserialize_with = "readable")]
     preview: Vec<Entry>,
+    #[serde(deserialize_with = "readable")]
     disabled: Vec<String>,
+    #[serde(deserialize_with = "readable")]
     cached: Vec<Entry>,
-    pub pins: Vec<Entry>,
 }
 
-impl Store {
-    fn path(repo: &Path) -> AppResult<PathBuf> {
-        let key = Sha256::digest(repo.as_os_str().as_encoded_bytes());
-        let key: String = key.iter().map(|b| format!("{b:02x}")).collect();
-        data_file_path(&format!("marketplace-v1/{key}.json"))
-    }
+/// Drops the entries that this version of the app cannot read, and not the whole list with them.
+fn readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(list: D) -> Result<Vec<T>, D::Error> {
+    let entries = Vec::<Value>::deserialize(list)?;
+    Ok(entries.into_iter().filter_map(|entry| serde_json::from_value(entry).ok()).collect())
+}
 
-    fn load(repo: &Path) -> AppResult<Self> {
-        let bytes = match fs::read(Self::path(repo)?) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(_) => return Err(invalid()),
-        };
-        let mut data: Self = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        data.added.retain(|id| custom(id));
-        data.preview.retain(Entry::valid);
-        data.pins.retain(Entry::valid);
-        data.cached.retain(Entry::valid);
-        Ok(data)
-    }
-
-    pub fn for_repo(repo: Option<&Path>) -> Self {
-        repo.and_then(|r| Self::load(r).ok()).unwrap_or_default()
-    }
-
-    fn save(&self, repo: &Path) -> AppResult<()> {
-        write_private_atomic(&Self::path(repo)?, &serde_json::to_vec(self)?).map_err(|_| invalid())
+impl Catalog {
+    /// Drops what this version of the app does not accept.
+    pub fn checked(mut self) -> Self {
+        self.added.retain(|id| custom(id));
+        self.preview.retain(Entry::valid);
+        self.cached.retain(Entry::valid);
+        self
     }
 
     fn ids(&self) -> impl Iterator<Item = &str> {
@@ -217,7 +245,22 @@ impl Store {
         self.ids().any(|id| id == source) && !self.disabled.iter().any(|id| id == source)
     }
 
-    pub fn view(self, active: &toolkit::ToolkitChoice, repo: Option<&Path>) -> Market {
+    /// An offer of a source that is on.
+    fn offer(&self, source: &str, id: &str, version: &str) -> AppResult<&Entry> {
+        self.cached
+            .iter()
+            .find(|e| e.source == source && e.id == id && e.version == version)
+            .filter(|_| self.enabled(source))
+            .ok_or_else(invalid)
+    }
+
+    /// `approved` is by package key. One whose files changed counts as not approved.
+    pub(super) fn view(
+        self,
+        chosen: &toolkit::ToolkitChoice,
+        approved: &BTreeMap<String, Approval>,
+        store: &PluginStore,
+    ) -> Market {
         let sources: Vec<_> = self
             .ids()
             .map(|id| Source {
@@ -232,38 +275,111 @@ impl Store {
                 custom: self.added.iter().any(|s| s == id),
             })
             .collect();
-        // A hidden pin still owns its ID in other profiles of the project.
-        let mut occupied = std::collections::HashSet::new();
+        let is_chosen = |server: bool, id: &String| {
+            let ids = if server { &chosen.servers } else { &chosen.skills };
+            ids.contains(id)
+        };
+        // One that is hidden still owns its ID.
+        let mut occupied = HashSet::new();
         let mut items = Vec::new();
-        for (pinned, entries) in [(true, self.pins), (false, self.cached)] {
-            for entry in entries {
-                let server = entry.is_server();
-
-                let available = sources.iter().any(|s| s.enabled && s.id == entry.source);
-                if (!pinned && !available) || !occupied.insert((server, entry.id.clone())) {
-                    continue;
-                }
-                let selected = if server {
-                    &active.servers
-                } else {
-                    &active.skills
-                };
-                if !available && !selected.contains(&entry.id) {
-                    continue;
-                }
-                let verified = pinned
-                    && !server
-                    && repo.is_some_and(|root| toolkit::verified(root, &entry.id, &entry.hash));
+        for (key, approval) in approved {
+            let Some(item) = self.approved(key, approval, store) else {
+                continue;
+            };
+            occupied.insert((item.server, item.id.clone()));
+            let active = is_chosen(item.server, &item.id);
+            if active || self.enabled(&item.source) {
+                items.push(Item { active, ..item });
+            }
+        }
+        for entry in self.cached.iter().filter(|e| self.enabled(&e.source)) {
+            let server = entry.is_server();
+            if occupied.insert((server, entry.id.clone())) {
                 items.push(Item {
-                    verified,
-                    active: pinned && selected.contains(&entry.id),
-                    entry,
+                    id: entry.id.clone(),
+                    source: entry.source.clone(),
+                    version: entry.version.clone(),
+                    summary: entry.summary.clone(),
+                    package: server.then(|| entry.package()),
+                    docs: entry.docs(),
                     server,
-                    pinned,
+                    pinned: false,
+                    active: false,
                 });
             }
         }
         Market { sources, items }
+    }
+
+    fn approved(&self, key: &str, approval: &Approval, store: &PluginStore) -> Option<Item> {
+        let entry = approved(key, approval, store)?;
+        let server = entry.is_server();
+        // Only the offer knows the folder, and the source may not list it anymore.
+        let offer = self.cached.iter().find(|e| {
+            e.source == entry.source && e.id == entry.id && e.is_server() == server
+        });
+        let docs = match offer {
+            Some(offer) => Entry { version: entry.version.clone(), ..offer.clone() }.docs(),
+            None if server => format!("https://github.com/{}", entry.source),
+            None => format!("https://github.com/{}/tree/{}", entry.source, entry.version),
+        };
+        Some(Item {
+            package: server.then(|| entry.package()),
+            id: entry.id,
+            source: entry.source,
+            version: entry.version,
+            summary: entry.summary,
+            docs,
+            server,
+            pinned: true,
+            active: false,
+        })
+    }
+
+    /// What was found in each source. One that the person turned off or removed meanwhile stays like that.
+    /// Answers the sources that failed, which keep the last catalog.
+    fn merge(&mut self, found: Vec<(String, Option<Vec<Entry>>)>) -> Vec<String> {
+        let mut failed = Vec::new();
+        for (id, entries) in found {
+            if !self.enabled(&id) {
+                continue;
+            }
+            if let Some(entries) = entries {
+                self.cached.retain(|entry| entry.source != id);
+                self.cached.extend(entries);
+            } else {
+                failed.push(id);
+            }
+        }
+        failed
+    }
+
+    fn enable_only(&mut self, enabled: &[String]) -> AppResult<()> {
+        if enabled.iter().any(|id| !self.ids().any(|s| s == id)) {
+            return Err(invalid());
+        }
+        self.disabled = self
+            .ids()
+            .filter(|id| !enabled.iter().any(|s| s == id))
+            .map(str::to_owned)
+            .collect();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn trust(&mut self, source: &str) -> AppResult<()> {
+        self.preview = vec![tests::skill(source, "lint")];
+        self.change_source(source.into(), true)
+    }
+
+    #[cfg(test)]
+    pub fn untrust(&mut self, source: &str) -> AppResult<()> {
+        self.change_source(source.into(), false)
+    }
+
+    #[cfg(test)]
+    pub fn offers(&self, source: &str, id: &str) -> bool {
+        self.cached.iter().any(|entry| entry.source == source && entry.id == id)
     }
 }
 
@@ -283,42 +399,18 @@ struct Source {
 
 #[derive(Debug, Serialize)]
 struct Item {
-    #[serde(flatten)]
-    entry: Entry,
+    id: String,
+    source: String,
+    /// Commit of a skill, or version of a package.
+    version: String,
+    summary: String,
+    /// Of a server, with the exact version.
+    package: Option<String>,
+    docs: String,
     server: bool,
+    /// Approved, with the saved files intact.
     pinned: bool,
-    verified: bool,
     active: bool,
-}
-
-fn client() -> AppResult<reqwest::Client> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(14))
-        .user_agent("Braid-Marketplace")
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| invalid())
-}
-
-async fn get(client: &reqwest::Client, url: String, limit: usize) -> Option<Vec<u8>> {
-    let mut response = client.get(url).send().await.ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > limit {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Some(bytes)
-}
-
-async fn tree(client: &reqwest::Client, source: &str, revision: &str) -> Option<Value> {
-    let url = format!("https://api.github.com/repos/{source}/git/trees/{revision}?recursive=1");
-    let tree: Value = serde_json::from_slice(&get(client, url, 6 * 1024 * 1024).await?).ok()?;
-    (tree["truncated"] == false && commit(tree["sha"].as_str()?)).then_some(tree)
 }
 
 fn field<'a>(body: &'a str, name: &str) -> Option<&'a str> {
@@ -426,15 +518,13 @@ async fn resource(
         source: source.into(),
         folder: folder.into(),
         npm: package,
-        hash: String::new(),
     };
     entry.valid().then_some(entry)
 }
 
 async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> {
     if source == UPSTASH {
-        let (name, release) = toolkit::SERVERS
-            .iter()
+        let (name, release) = toolkit::offered_servers()
             .find(|s| s.id == "context7")?
             .package
             .rsplit_once('@')?;
@@ -464,9 +554,8 @@ async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> 
             } else {
                 parts[0] == "skills"
                     && parts[2] == "SKILL.md"
-                    && !toolkit::SKILLS
-                        .iter()
-                        .any(|s| s.source == source && s.path == path)
+                    && !toolkit::offered_skills()
+                        .any(|s| s.source == source && s.folder == parts[1])
             };
             wanted.then(|| path.to_owned())
         })
@@ -482,15 +571,6 @@ async fn discover(client: &reqwest::Client, source: &str) -> Option<Vec<Entry>> 
     (!entries.is_empty()).then_some(entries)
 }
 
-fn repo(state: &ManagedAppState) -> AppResult<PathBuf> {
-    state
-        .workspace
-        .lock()
-        .target_repo_path
-        .clone()
-        .ok_or_else(invalid)
-}
-
 #[derive(Debug, Serialize)]
 pub struct Refresh {
     toolkit: Toolkit,
@@ -499,12 +579,12 @@ pub struct Refresh {
 
 #[tauri::command]
 pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult<Refresh> {
-    let root = repo(&state)?;
-    let original = Store::load(&root)?;
-    let client = client()?;
-    let selected: Vec<_> = original
+    let store = state.plugins()?;
+    let catalog = store.market()?;
+    let client = download::client()?;
+    let selected: Vec<_> = catalog
         .ids()
-        .filter(|id| original.enabled(id))
+        .filter(|id| catalog.enabled(id))
         .map(str::to_owned)
         .collect();
     let results = stream::iter(selected)
@@ -518,27 +598,9 @@ pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult
         .buffered(3)
         .collect::<Vec<_>>()
         .await;
-
-    let ws = state.workspace.lock();
-    if ws.target_repo_path.as_ref() != Some(&root) {
-        return Err(invalid());
-    }
-    let mut store = Store::load(&root)?;
-    let mut failed = Vec::new();
-    for (id, entries) in results {
-        if !store.enabled(&id) {
-            continue;
-        }
-        if let Some(entries) = entries {
-            store.cached.retain(|entry| entry.source != id);
-            store.cached.extend(entries);
-        } else {
-            failed.push(id.to_owned());
-        }
-    }
-    store.save(&root)?;
+    let failed = store.update_market(|catalog| Ok(catalog.merge(results)))?;
     Ok(Refresh {
-        toolkit: toolkit::describe(&ws),
+        toolkit: toolkit::describe_current(&state).await?,
         failed,
     })
 }
@@ -549,19 +611,10 @@ pub async fn set_marketplace_sources(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Toolkit> {
     let _turn = state.reserve_turn()?;
-    let ws = state.workspace.lock();
-    let root = ws.target_repo_path.as_deref().ok_or_else(invalid)?;
-    let mut store = Store::load(root)?;
-    if enabled.iter().any(|id| !store.ids().any(|s| s == id)) {
-        return Err(invalid());
-    }
-    store.disabled = store
-        .ids()
-        .filter(|id| !enabled.iter().any(|s| s == id))
-        .map(str::to_owned)
-        .collect();
-    store.save(root)?;
-    Ok(toolkit::describe(&ws))
+    state
+        .plugins()?
+        .update_market(|catalog| catalog.enable_only(&enabled))?;
+    toolkit::describe_current(&state).await
 }
 
 #[derive(Serialize)]
@@ -576,28 +629,21 @@ pub async fn preview_marketplace_source(
     input: String,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Preview> {
-    let root = repo(&state)?;
+    let store = state.plugins()?;
     let source = repository(&input).ok_or_else(|| {
         AppError::InvalidInput(
             "Informe um repositório público no formato autor/repositório ou um link do GitHub."
                 .into(),
         )
     })?;
-    if Store::load(&root)?.ids().any(|s| s == source) {
-        return Err(AppError::InvalidInput(
-            "Esta fonte já está cadastrada neste projeto.".into(),
-        ));
+    if store.market()?.ids().any(|s| s == source) {
+        return refuse("Esta fonte já está cadastrada neste computador.");
     }
-    let entries = discover(&client()?, &source).await.ok_or_else(|| {
+    let entries = discover(&download::client()?, &source).await.ok_or_else(|| {
         AppError::InvalidInput(
             "Não foi possível localizar recursos compatíveis. Confira o repositório público e a conexão.".into(),
         )
     })?;
-    let ws = state.workspace.lock();
-    if ws.target_repo_path.as_ref() != Some(&root) {
-        return Err(invalid());
-    }
-    let mut store = Store::load(&root)?;
     let mut preview = Preview {
         source,
         skills: vec![],
@@ -610,13 +656,15 @@ pub async fn preview_marketplace_source(
             preview.skills.push(item.id.clone());
         }
     }
-    // The webview can only confirm the selection discovered for this project.
-    store.preview = entries;
-    store.save(&root)?;
+    // The webview can only confirm the selection discovered here.
+    store.update_market(|catalog| {
+        catalog.preview = entries;
+        Ok(())
+    })?;
     Ok(preview)
 }
 
-impl Store {
+impl Catalog {
     fn change_source(&mut self, source: String, add: bool) -> AppResult<()> {
         if !custom(&source) || self.added.contains(&source) == add {
             return Err(invalid());
@@ -649,178 +697,116 @@ pub async fn change_marketplace_source(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Toolkit> {
     let _turn = state.reserve_turn()?;
-    let ws = state.workspace.lock();
-    let root = ws.target_repo_path.as_deref().ok_or_else(invalid)?;
-    let mut store = Store::load(root)?;
-    store.change_source(source, add)?;
-    store.save(root)?;
-    Ok(toolkit::describe(&ws))
+    state
+        .plugins()?
+        .update_market(|catalog| catalog.change_source(source, add))?;
+    toolkit::describe_current(&state).await
 }
 
-async fn download_skill(
-    client: &reqwest::Client,
-    item: &Entry,
-) -> AppResult<Vec<(PathBuf, Vec<u8>)>> {
-    let data = tree(client, &item.source, &item.version)
-        .await
-        .ok_or_else(invalid)?;
-    if data["sha"] != item.version {
-        return Err(invalid());
-    }
-    let prefix = format!("skills/{}/", item.folder);
-    let mut files = Vec::new();
-    let mut total = 0u64;
-    for node in data["tree"].as_array().ok_or_else(invalid)? {
-        let Some(path) = node["path"].as_str().and_then(|p| p.strip_prefix(&prefix)) else {
-            continue;
-        };
-        if node["type"] == "tree" {
-            continue;
-        }
-        let size = node["size"].as_u64().ok_or_else(invalid)?;
-        total = total.checked_add(size).ok_or_else(invalid)?;
-        if !matches!(node["mode"].as_str(), Some("100644" | "100755"))
-            || files.len() >= 300
-            || total > 4 * 1024 * 1024
-            || path.len() > 512
-            || path.split('/').any(|part| {
-                part.is_empty()
-                    || part == "."
-                    || part == ".."
-                    || !part
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-            })
-        {
-            return Err(invalid());
-        }
-        files.push((path.to_owned(), size as usize));
-    }
-    let result = stream::iter(files)
-        .map(|(path, size)| {
-            let url = format!(
-                "https://raw.githubusercontent.com/{}/{}/skills/{}/{}",
-                item.source, item.version, item.folder, path
-            );
-            async move {
-                let bytes = get(client, url, size).await.ok_or_else(invalid)?;
-                if bytes.len() != size {
-                    return Err(invalid());
-                }
-                Ok((PathBuf::from(path), bytes))
-            }
-        })
-        .buffered(6)
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect::<AppResult<Vec<_>>>()?;
-    let main = result
-        .iter()
-        .find(|(p, _)| p == Path::new("SKILL.md"))
-        .ok_or_else(invalid)?;
-    if field(
-        std::str::from_utf8(&main.1).map_err(|_| invalid())?,
-        "name:",
-    ) != Some(&item.id)
-    {
-        return Err(invalid());
-    }
-    Ok(result)
-}
-
-/// The UI confirms an identity already discovered here. Reopening the project uses
-/// this exact commit or npm version, even if the remote marketplace has changed.
+/// The UI confirms an identity already discovered here. The default or the project keeps this exact commit or
+/// npm version, even if the remote marketplace has changed. Without `scope`, it is the open project.
 #[tauri::command]
 pub async fn approve_marketplace_item(
     source: String,
     id: String,
     version: String,
+    scope: Option<SetupScope>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Toolkit> {
-    let _exclusive = super::shadcn_cli::exclusive(&state).await?;
-    let root = repo(&state)?;
-    let store = Store::load(&root)?;
-    if !store.enabled(&source) {
+    approve_item(&state, source, id, version, scope).await
+}
+
+async fn approve_item(
+    state: &ManagedAppState,
+    source: String,
+    id: String,
+    version: String,
+    scope: Option<SetupScope>,
+) -> AppResult<Toolkit> {
+    let _turn = state.reserve_turn()?;
+    let (current, scope) = {
+        let ws = state.workspace.lock();
+        (Current::of(&ws), toolkit::resolve_scope(&ws, scope)?)
+    };
+    let store = state.plugins()?;
+    let item = store.market()?.offer(&source, &id, &version)?.clone();
+    let files = if item.is_server() {
+        Vec::new()
+    } else {
+        let folder = format!("skills/{}", item.folder);
+        download::package(&download::client()?, &source, &version, &folder).await?
+    };
+    // The source may have been turned off or removed meanwhile.
+    if !store.market()?.enabled(&source) {
         return Err(invalid());
     }
-    let mut item = store
-        .cached
-        .into_iter()
-        .find(|s| s.source == source && s.id == id && s.version == version)
-        .ok_or_else(invalid)?;
-    if store
-        .pins
-        .iter()
-        .any(|p| p.id == item.id && p.is_server() == item.is_server() && p.source != item.source)
-    {
-        return Err(AppError::InvalidInput(
-            "Já existe um recurso com este nome aprovado por outra fonte.".into(),
-        ));
-    }
-    if !item.is_server() {
-        let files = download_skill(&client()?, &item).await?;
-        item.hash = toolkit::digest(&files);
-        toolkit::install_files(&root, &item.id, &files)?;
-        if !toolkit::verified(&root, &item.id, &item.hash) {
-            return Err(AppError::InvalidInput(
-                "Já existe uma cópia diferente da skill. As pastas existentes foram preservadas."
-                    .into(),
-            ));
+    toolkit::approve_after(state, current, scope, move |store, current, scope| {
+        if item.is_server() {
+            return toolkit::approve_server(
+                store, current, scope, &id, &source, &item.package(), &item.summary,
+            );
         }
-    }
-    let ws = state.workspace.lock();
-    if ws.target_repo_path.as_ref() != Some(&root) {
-        return Err(invalid());
-    }
-    let mut store = Store::load(&root)?;
-    if !store.enabled(&source) {
-        return Err(invalid());
-    }
-    store
-        .pins
-        .retain(|p| p.id != id || p.is_server() != item.is_server());
-    store.pins.push(item);
-    store.save(&root)?;
-    Ok(toolkit::describe(&ws))
+        let skill = toolkit::Downloaded { id: &id, source: &source, commit: &version, hash: None };
+        toolkit::approve_skill(store, current, scope, skill, files)
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
+    use super::toolkit::tests::{tree, Project};
     use super::*;
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    pub(super) fn skill(source: &str, id: &str) -> Entry {
+        Entry {
+            id: id.into(),
+            source: source.into(),
+            version: COMMIT.into(),
+            summary: String::new(),
+            folder: id.into(),
+            npm: None,
+        }
+    }
+
+    fn memory() -> Entry {
+        Entry { version: "2.2.4".into(), ..skill(MCP, "memory") }
+    }
+
+    fn chosen(servers: &[&str]) -> toolkit::ToolkitChoice {
+        toolkit::ToolkitChoice {
+            skills: vec![],
+            servers: servers.iter().map(|id| (*id).to_owned()).collect(),
+        }
+    }
+
+    fn approve(project: &Project, item: &Entry) -> BTreeMap<String, Approval> {
+        let current = Current::of(&project.open("shadcn-ui"));
+        let (store, scope) = (&project.store, project.scope());
+        toolkit::approve_server(store, &current, &scope, &item.id, &item.source, &item.package(), "").unwrap();
+        store.project(&project.repo).unwrap().packages.remove("shadcn-ui").unwrap()
+    }
 
     #[test]
     fn disabled_sources_hide_offers_but_keep_active_pins() {
-        let mut item = Entry {
-            id: "memory".into(),
-            source: MCP.into(),
-            version: "2.2.4".into(),
-            summary: String::new(),
-            folder: "memory".into(),
-            npm: None,
-            hash: String::new(),
-        };
+        let project = Project::new();
+        let mut item = memory();
         assert!(item.valid());
-        let store = Store {
+        let approved = approve(&project, &item);
+        let disabled = || Catalog {
             disabled: vec![MCP.into()],
-            pins: vec![item.clone()],
             cached: vec![item.clone()],
             ..Default::default()
         };
-        let active = toolkit::ToolkitChoice {
-            skills: vec![],
-            servers: vec!["memory".into()],
-        };
-        let view = store.view(&active, None);
+        let view = disabled().view(&chosen(&["memory"]), &approved, &project.store);
         assert_eq!(view.items.len(), 1);
-        assert!(view.contains_pin("memory", true));
+        assert!(view.contains_pin("memory", true) && view.items[0].active);
         assert!(!view.sources.iter().find(|s| s.id == MCP).unwrap().enabled);
-        let inactive = Store {
-            disabled: vec![MCP.into()],
-            cached: vec![item.clone()],
-            ..Default::default()
-        };
-        assert!(inactive.view(&active, None).items.is_empty());
+        let view = disabled().view(&chosen(&[]), &approved, &project.store);
+        assert!(view.items.is_empty(), "approved, but not in use");
+        let view = disabled().view(&chosen(&["memory"]), &BTreeMap::new(), &project.store);
+        assert!(view.items.is_empty());
         item.version = "latest".into();
         assert!(!item.valid());
         item.source = "invalid/../source".into();
@@ -829,6 +815,224 @@ mod tests {
         item.source = ANTHROPIC.into();
         item.id = "../bad".into();
         assert!(!item.valid());
+    }
+
+    #[test]
+    fn an_approved_version_stays_when_the_source_offers_another_or_goes_away() {
+        let project = Project::new();
+        let approved = approve(&project, &memory());
+        let newer = Entry { version: "2.3.0".into(), ..memory() };
+        for (cached, docs) in [
+            (vec![newer], "https://github.com/modelcontextprotocol/servers/tree/main/src/memory"),
+            (vec![], "https://github.com/modelcontextprotocol/servers"),
+        ] {
+            let catalog = Catalog { cached, ..Default::default() };
+            let items = catalog.view(&chosen(&[]), &approved, &project.store).items;
+            let [item] = &items[..] else { panic!("one item") };
+            assert_eq!(item.package.as_deref(), Some("@modelcontextprotocol/server-memory@2.2.4"));
+            assert_eq!((&*item.version, &*item.docs, item.pinned), ("2.2.4", docs, true));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_offer_is_approved_where_the_person_chose() {
+        let project = Project::new();
+        let (store, before) = (&project.store, tree(&project.repo));
+        store.update_market(|catalog| {
+            catalog.cached = vec![memory()];
+            Ok(())
+        }).unwrap();
+        let state = |ws| ManagedAppState::for_tests(ws, Some(store.clone()));
+        let approve = |state: ManagedAppState, version: &'static str, scope: Option<SetupScope>| async move {
+            approve_item(&state, MCP.into(), "memory".into(), version.into(), scope).await
+        };
+        let in_project = || store.project(&project.repo).unwrap().packages;
+        let in_default = || store.default_set("shadcn").unwrap().packages.contains_key("mcp:memory");
+        let default = |key: &str| Some(SetupScope::Default { key: key.into() });
+        let open = || state(project.open("shadcn-ui"));
+
+        // What was not offered, a default of no profile, no open project, and an agent at work.
+        assert!(approve(open(), "2.2.5", None).await.is_err());
+        assert!(approve(open(), "2.2.4", default("unknown")).await.is_err());
+        let empty = || state(crate::workspace::WorkspaceState::empty());
+        assert!(approve(empty(), "2.2.4", None).await.is_err());
+        let busy = open();
+        let turn = busy.reserve_turn().unwrap();
+        assert!(approve_item(&busy, MCP.into(), "memory".into(), "2.2.4".into(), None).await.is_err());
+        drop(turn);
+        assert!(in_project().is_empty() && !in_default());
+
+        let toolkit = approve(empty(), "2.2.4", default("shadcn")).await.unwrap();
+        assert!(serde_json::to_value(toolkit).unwrap()["market"]["items"][0]["pinned"] == true);
+        assert!(in_project().is_empty() && in_default());
+
+        for scope in [None, Some(SetupScope::Project)] {
+            store.update_default("shadcn", |set| {
+                set.packages.remove("mcp:memory");
+                Ok(())
+            }).unwrap();
+            store.update_project(&project.repo, |state| {
+                state.packages.clear();
+                Ok(())
+            }).unwrap();
+            let toolkit = approve(open(), "2.2.4", scope).await.unwrap();
+            assert!(serde_json::to_value(toolkit).unwrap()["market"]["items"][0]["pinned"] == true);
+            assert!(in_project()["shadcn-ui"].contains_key("mcp:memory") && !in_default());
+        }
+        assert!(tree(&project.repo) == before);
+    }
+
+    /// The app data is not proof that these rules were followed: they can change with the app.
+    #[test]
+    fn an_approval_is_judged_again_when_it_is_read() {
+        let project = Project::new();
+        let current = Current::of(&project.open("shadcn-ui"));
+        let (store, scope) = (&project.store, project.scope());
+        let named = |id: &str| format!("@modelcontextprotocol/server-{id}");
+        for (id, source, package, accepted) in [
+            ("memory", MCP, named("memory@2.2.4"), true),
+            ("tools-mcp", "team/tools", "@team/tools-mcp@1.2.3".into(), true),
+            ("memory", MCP, named("memory@latest"), false),
+            ("memory", MCP, named("memory@^2.2.4"), false),
+            ("memory", MCP, named("memory"), false),
+            ("memory", MCP, named("other@2.2.4"), false),
+            ("braid", MCP, named("braid@1.0.0"), false),
+            ("filesystem", MCP, named("filesystem@1.0.0"), false),
+            ("context7", MCP, named("context7@1.0.0"), false),
+            ("tools", "team/tools", "@team/tools-mcp@1.2.3".into(), false),
+            ("tools-mcp", "../tools", "@team/tools-mcp@1.2.3".into(), false),
+        ] {
+            store.update_project(&project.repo, |state| {
+                state.packages.clear();
+                Ok(())
+            }).unwrap();
+            toolkit::approve_server(store, &current, &scope, id, source, &package, "").unwrap();
+            let mut ws = project.open("shadcn-ui");
+            ws.design_systems.active_mut().agent_toolkit = Some(chosen(&[id]));
+            let current = Current::of(&ws);
+            let sent = toolkit::market_servers(&current, store);
+            let shown = toolkit::describe(&current, store).unwrap();
+            let shown = serde_json::to_value(shown).unwrap()["market"]["items"][0]["package"].clone();
+            if accepted {
+                assert_eq!(sent, [(id.to_owned(), package.clone())]);
+                assert_eq!(shown, package);
+            } else {
+                assert!(sent.is_empty() && shown.is_null(), "{id} {package}");
+            }
+        }
+    }
+
+    /// They only are offers. Losing them must not stop a session that uses what was approved.
+    #[test]
+    fn damaged_sources_do_not_hide_what_was_approved() {
+        let project = Project::new();
+        approve(&project, &memory());
+        let mut ws = project.open("shadcn-ui");
+        ws.design_systems.active_mut().agent_toolkit = Some(chosen(&["memory"]));
+        project.store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
+        let file = project.repo.with_file_name("plugins-v1").join("market.json");
+        std::fs::write(&file, "{").unwrap();
+        let toolkit = toolkit::describe(&Current::of(&ws), &project.store).unwrap();
+        let market = serde_json::to_value(toolkit).unwrap()["market"].clone();
+        assert_eq!(market["items"][0]["id"], "memory");
+        assert_eq!(market["sources"].as_array().unwrap().len(), SOURCES.len());
+        project.store.update_market(|catalog| catalog.enable_only(&[])).unwrap();
+        let toolkit = toolkit::describe(&Current::of(&ws), &project.store).unwrap();
+        assert_eq!(serde_json::to_value(toolkit).unwrap()["market"]["items"][0]["id"], "memory");
+    }
+
+    /// The packages of the app have the same limit, so a longer name would only be refused on approval.
+    #[test]
+    fn a_name_that_cannot_be_approved_is_not_offered() {
+        let (longest, longer) = ("a".repeat(64), "a".repeat(65));
+        assert!(skill("team/tools", &longest).valid());
+        assert!(!skill("team/tools", &longer).valid());
+        let package = |length: usize| format!("{}-mcp", "a".repeat(length - 4));
+        assert_eq!(mcp_id(&package(64)), Some(package(64)));
+        assert_eq!(mcp_id(&package(65)), None);
+    }
+
+    /// They come with the app, and an offer with the same name would take their place.
+    #[test]
+    fn the_names_of_the_app_are_reserved() {
+        let reserved: Vec<_> = toolkit::offered_skills().map(|skill| skill.id).collect();
+        assert!(reserved.contains(&"shadcn"));
+        for id in reserved {
+            for source in [SHADCN, VERCEL, ANTHROPIC, "team/tools"] {
+                assert!(!skill(source, id).valid(), "{source} {id}");
+            }
+        }
+        for id in ["shadcn", "context7", "sequential-thinking", "filesystem", "braid", "chrome-devtools"] {
+            assert!(!Entry { id: id.into(), ..memory() }.valid(), "{id}");
+        }
+        let named = Entry { npm: Some("@shadcn/mcp".into()), version: "1.0.0".into(), ..skill("shadcn/tools", "shadcn-mcp") };
+        assert!(named.valid(), "only the exact name is taken");
+    }
+
+    #[test]
+    fn sources_are_shared_by_every_project() {
+        let project = Project::new();
+        let store = &project.store;
+        store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
+        store.update_market(|catalog| {
+            let others: Vec<_> = catalog.ids().filter(|id| *id != VERCEL).map(str::to_owned).collect();
+            catalog.enable_only(&others)
+        }).unwrap();
+
+        let mut other = project.open("shadcn-base-ui");
+        other.target_repo_path = Some(project.repo.with_file_name("other"));
+        for ws in [project.open("shadcn-ui"), other, crate::workspace::WorkspaceState::empty()] {
+            let current = Current::of(&ws);
+            let market = serde_json::to_value(toolkit::describe(&current, store).unwrap()).unwrap();
+            let source = |id: &str| {
+                let sources = market["market"]["sources"].as_array().unwrap();
+                sources.iter().find(|source| source["id"] == id).unwrap()["enabled"].clone()
+            };
+            assert_eq!((source("team/tools"), source(VERCEL)), (true.into(), false.into()));
+            assert_eq!(market["market"]["items"][0]["id"], "lint");
+        }
+        // Neither the repository nor the state of a project has them.
+        assert!(!project.repo.join(".braid").exists());
+        assert!(!project.repo.with_file_name("plugins-v1").join("projects").exists());
+    }
+
+    #[test]
+    fn a_slow_consultation_does_not_bring_back_a_source() {
+        let mut catalog = Catalog::default();
+        catalog.trust("team/tools").unwrap();
+        catalog.trust("team/other").unwrap();
+        catalog.cached.push(skill(VERCEL, "old"));
+        let found = || {
+            vec![
+                ("team/tools".to_owned(), Some(vec![skill("team/tools", "new")])),
+                ("team/other".to_owned(), Some(vec![skill("team/other", "new")])),
+                (ANTHROPIC.to_owned(), Some(vec![skill(ANTHROPIC, "new")])),
+                (VERCEL.to_owned(), None),
+            ]
+        };
+        // While the consultation was on its way.
+        catalog.change_source("team/tools".into(), false).unwrap();
+        catalog.disabled = vec![ANTHROPIC.into()];
+        assert_eq!(catalog.merge(found()), [VERCEL]);
+        let cached: Vec<_> = catalog.cached.iter().map(|e| (&*e.source, &*e.id)).collect();
+        assert_eq!(cached, [(VERCEL, "old"), ("team/other", "new")]);
+        assert!(!catalog.enabled("team/tools"));
+    }
+
+    #[test]
+    fn only_an_offer_of_an_enabled_source_can_be_approved() {
+        let mut catalog = Catalog { cached: vec![memory()], ..Default::default() };
+        assert!(catalog.offer(MCP, "memory", "2.2.4").is_ok());
+        for (source, id, version) in [
+            (MCP, "memory", "2.2.5"),
+            (MCP, "other", "2.2.4"),
+            (ANTHROPIC, "memory", "2.2.4"),
+        ] {
+            assert!(catalog.offer(source, id, version).is_err());
+        }
+        assert!(catalog.enable_only(&["team/unknown".into()]).is_err());
+        catalog.enable_only(&[]).unwrap();
+        assert!(catalog.offer(MCP, "memory", "2.2.4").is_err());
     }
 
     #[test]
@@ -851,13 +1055,10 @@ mod tests {
         }
         let source = "team/tools".to_owned();
         let item = Entry {
-            source: source.clone(),
-            id: "tools-mcp".into(),
             npm: Some("@team/tools-mcp".into()),
             folder: "root".into(),
             version: "1.2.3".into(),
-            summary: String::new(),
-            hash: String::new(),
+            ..skill(&source, "tools-mcp")
         };
         assert!(item.valid());
         assert_eq!(item.package(), "@team/tools-mcp@1.2.3");
@@ -871,18 +1072,17 @@ mod tests {
         ] {
             assert!(mcp_id(name).is_none());
         }
-        let mut store = Store::default();
-        assert!(store.change_source(source.clone(), true).is_err());
-        store.preview.push(item);
-        assert!(store.change_source("other/source".into(), true).is_err());
-        store.change_source(source.clone(), true).unwrap();
-        assert!(store.enabled(&source));
-        assert!(store.pins.is_empty());
-        assert!(store.change_source(source.clone(), true).is_err());
-        assert!(store.change_source(SHADCN.into(), false).is_err());
-        store.disabled.push(source.clone());
-        store.change_source(source.clone(), false).unwrap();
-        assert!(store.cached.is_empty() && store.disabled.is_empty() && !store.enabled(&source));
+        let mut catalog = Catalog::default();
+        assert!(catalog.change_source(source.clone(), true).is_err());
+        catalog.preview.push(item);
+        assert!(catalog.change_source("other/source".into(), true).is_err());
+        catalog.change_source(source.clone(), true).unwrap();
+        assert!(catalog.enabled(&source));
+        assert!(catalog.change_source(source.clone(), true).is_err());
+        assert!(catalog.change_source(SHADCN.into(), false).is_err());
+        catalog.disabled.push(source.clone());
+        catalog.change_source(source.clone(), false).unwrap();
+        assert!(catalog.cached.is_empty() && catalog.disabled.is_empty() && !catalog.enabled(&source));
     }
 
     #[tokio::test]
@@ -890,7 +1090,7 @@ mod tests {
         if std::env::var_os("BRAID_TEST_MARKETPLACE").is_none() {
             return;
         }
-        let c = client().unwrap();
+        let c = download::client().unwrap();
         for (id, server) in [
             ("vercel-labs/skills", false),
             ("microsoft/playwright-mcp", true),
@@ -907,7 +1107,7 @@ mod tests {
         if std::env::var_os("BRAID_TEST_MARKETPLACE").is_none() {
             return;
         }
-        let c = client().unwrap();
+        let c = download::client().unwrap();
         let mut failed = vec![];
         for (id, _) in SOURCES {
             let Some(r) = discover(&c, id).await else {
@@ -917,14 +1117,14 @@ mod tests {
             eprintln!("{id} {:?}", r.iter().map(|i| &i.id).collect::<Vec<_>>());
             if id == ANTHROPIC {
                 let item = r.iter().find(|i| i.id == "frontend-design").unwrap();
-                let files = download_skill(&c, item).await.unwrap();
-                let repo = tempfile::tempdir().unwrap();
-                toolkit::install_files(repo.path(), &item.id, &files).unwrap();
-                assert!(toolkit::verified(
-                    repo.path(),
-                    &item.id,
-                    &toolkit::digest(&files)
-                ));
+                let folder = format!("skills/{}", item.folder);
+                let files = download::package(&c, id, &item.version, &folder).await.unwrap();
+                let project = Project::new();
+                let current = Current::of(&project.open("shadcn-ui"));
+                let skill = toolkit::Downloaded { id: &item.id, source: id, commit: &item.version, hash: None };
+                toolkit::approve_skill(&project.store, &current, &project.scope(), skill, files).unwrap();
+                let market = toolkit::describe(&current, &project.store).unwrap();
+                assert!(serde_json::to_string(&market).unwrap().contains("frontend-design"));
             }
         }
         assert!(failed.is_empty(), "{failed:?}");

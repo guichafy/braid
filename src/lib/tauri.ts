@@ -52,6 +52,7 @@ import type {
   LintPreset,
   LintReport,
   McpSessionActivity,
+  SetupScope,
   DesignPlan,
   DesignScreen,
   DesignStarted,
@@ -398,8 +399,9 @@ export const api = {
   refreshMarketplace: () => invoke<{ toolkit: DesignToolkit; failed: string[] }>("refresh_marketplace")
     .then(({ toolkit, failed }) => ({ toolkit: withMarketplace(toolkit), failed })),
   setMarketplaceSources: (enabled: string[]) => invoke<DesignToolkit>("set_marketplace_sources", { enabled }).then(withMarketplace),
-  approveMarketplaceItem: ({ id, source, version }: MarketplaceItem) =>
-    invoke<DesignToolkit>("approve_marketplace_item", { id, source, version }).then(withMarketplace),
+  /** Without `scope`, approves in the open project. */
+  approveMarketplaceItem: ({ id, source, version }: MarketplaceItem, scope?: SetupScope) =>
+    invoke<DesignToolkit>("approve_marketplace_item", { id, source, version, scope }).then(withMarketplace),
   getDesignToolkit: () => invoke<DesignToolkit>("get_design_toolkit").then(withMarketplace),
   setDesignToolkit: (choice: { skills: string[]; servers: string[] } | null) =>
     invoke<DesignToolkit>("set_design_toolkit", { choice }).then(withMarketplace),

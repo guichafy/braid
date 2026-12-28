@@ -149,7 +149,10 @@ pub(crate) fn accept(data: &Path, opened: &Path, hash: &str) -> AppResult<()> {
         Some(found) if found.remembered => {
             let repo = opened.canonicalize()?;
             PluginStore::in_data(data)
-                .update_project(&repo, |state| state.devin = Some(found.hash))
+                .update_project(&repo, |state| {
+                    state.devin = Some(found.hash);
+                    Ok(())
+                })
                 .map(drop)
         }
         _ => Ok(()),

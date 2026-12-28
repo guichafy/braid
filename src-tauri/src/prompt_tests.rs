@@ -24,23 +24,7 @@ async fn connected_with(
     let mut workspace = WorkspaceState::empty();
     workspace.target_repo_path = Some(repo.to_path_buf());
     workspace.acp_config = config.clone();
-    let state = Arc::new(ManagedAppState {
-        workspace: Arc::new(Mutex::new(workspace)),
-        design: AcpClientManager::default(),
-        code: AcpClientManager::default(),
-        dev_server: dev_server::DevServerManager::default(),
-        workbench_preview: storybook::preview::WorkbenchPreviewManager::default(),
-        registry_preview: design_systems::registry_preview::RegistryPreviewManager::default(),
-        preview: code_browser::PreviewSlot::default(),
-        reference_cache: visual_review::ReferenceCache::default(),
-        visual_gate: visual_review::Gate::default(),
-        canvas_write: Arc::new(AtomicBool::new(false)),
-        turn: tokio::sync::Mutex::new(()),
-        page_opening: Default::default(),
-        node_modules: Default::default(),
-        mcp_bridge: Default::default(),
-        code_bridge: Default::default(),
-    });
+    let state = Arc::new(ManagedAppState::for_tests(workspace, None));
     let servers = SessionServers {
         bridge: Some(("http://127.0.0.1:1".into(), "token".into())),
         ..Default::default()

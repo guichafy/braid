@@ -675,7 +675,7 @@ fn configured(state: &ManagedAppState) -> AppResult<PathBuf> {
 }
 
 /// Whoever changes files and packages holds both: neither the agent nor an install may run.
-pub(super) async fn exclusive(state: &ManagedAppState) -> AppResult<(tokio::sync::MutexGuard<'_, ()>, tokio::sync::MutexGuard<'_, ()>)> {
+async fn exclusive(state: &ManagedAppState) -> AppResult<(tokio::sync::MutexGuard<'_, ()>, tokio::sync::MutexGuard<'_, ()>)> {
     let turn = state.reserve_turn()?;
     let node_modules = state
         .node_modules
