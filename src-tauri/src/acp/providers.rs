@@ -179,6 +179,31 @@ pub fn display_name(provider: AgentProvider) -> &'static str {
 /// Variables of Configurações that take the place of the account of Codex.
 pub(crate) const CODEX_KEYS: [&str; 2] = ["CODEX_API_KEY", "OPENAI_API_KEY"];
 
+/// Variables with a credential of the provider. The first one is the only field of Configurações, which is
+/// `apiKeyEnv` in `src/agent/providers.ts`.
+fn credentials(provider: AgentProvider) -> &'static [&'static str] {
+    match provider {
+        AgentProvider::Devin => &["WINDSURF_API_KEY", "DEVIN_API_KEY"],
+        AgentProvider::ClaudeCode => &[
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        ],
+        AgentProvider::Codex => &CODEX_KEYS,
+        AgentProvider::Custom => &[],
+    }
+}
+
+/// Whether the variable has a credential of any provider, by the names that this system takes as equal.
+pub(crate) fn is_credential(name: &str) -> bool {
+    let providers = [AgentProvider::Devin, AgentProvider::ClaudeCode, AgentProvider::Codex];
+    providers.into_iter().flat_map(credentials).any(|known| match cfg!(windows) {
+        true => known.eq_ignore_ascii_case(name),
+        false => *known == name,
+    })
+}
+
 /// Whether the sessions of Codex use a key, and not the account.
 pub(crate) fn uses_codex_key(config: &AcpHarnessConfig) -> bool {
     let given = |name: &&str| {
@@ -188,13 +213,18 @@ pub(crate) fn uses_codex_key(config: &AcpHarnessConfig) -> bool {
     config.effective_provider() == AgentProvider::Codex && CODEX_KEYS.iter().any(given)
 }
 
-pub fn auth_login_hint(provider: AgentProvider) -> &'static str {
-    match provider {
-        AgentProvider::Devin => "devin auth login",
-        AgentProvider::ClaudeCode => "claude login",
-        AgentProvider::Codex => "a conta é a do Braid, não a do terminal",
-        AgentProvider::Custom => "Verifique a CLI configurada",
-    }
+/// What the person can do about a refused login. A login in the personal configuration of the agent does not
+/// count here, and Configurações only takes one variable.
+pub fn auth_login_hint(provider: AgentProvider) -> String {
+    let login = match provider {
+        AgentProvider::Devin => "Use devin auth login no terminal",
+        AgentProvider::ClaudeCode => {
+            "O login no settings.json, por env ou apiKeyHelper, não vale no Braid. Use claude login no terminal"
+        }
+        AgentProvider::Codex => "A conta é a do Braid, não a do terminal. Reconecte o agente para entrar",
+        AgentProvider::Custom => return "Verifique o login na CLI configurada.".into(),
+    };
+    format!("{login} ou informe {} em Configurações.", credentials(provider)[0])
 }
 
 pub fn has_model_arg(config: &AcpHarnessConfig) -> bool {
@@ -643,6 +673,31 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// The interface tells the same variable, and each one that it can save is protected.
+    #[test]
+    fn the_key_of_each_provider_is_the_one_of_the_interface() {
+        let interface = include_str!("../../../src/agent/providers.ts");
+        let field = regex::Regex::new(r#"apiKeyEnv: "(\w+)""#).unwrap();
+        let shown: Vec<_> = field.captures_iter(interface).map(|it| it[1].to_owned()).collect();
+        let providers = [AgentProvider::Devin, AgentProvider::ClaudeCode, AgentProvider::Codex];
+        assert_eq!(shown, providers.map(|it| credentials(it)[0]));
+        for name in shown.iter().map(String::as_str).chain(CODEX_KEYS).chain(["ANTHROPIC_AUTH_TOKEN"]) {
+            assert!(is_credential(name), "{name}");
+        }
+        assert!(!is_credential("GITHUB_TOKEN"));
+    }
+
+    /// Another variable has nowhere to be written, so no text can promise it.
+    #[test]
+    fn the_login_hint_names_the_only_field_there_is() {
+        for provider in [AgentProvider::Devin, AgentProvider::ClaudeCode, AgentProvider::Codex] {
+            let hint = auth_login_hint(provider);
+            assert!(hint.ends_with(&format!("informe {} em Configurações.", credentials(provider)[0])), "{hint}");
+        }
+        assert!(auth_login_hint(AgentProvider::ClaudeCode).contains("apiKeyHelper, não vale"));
+        assert!(!auth_login_hint(AgentProvider::Custom).contains("Configurações"));
+    }
+
     fn make_fake_bin(dir: &Path, name: &str) -> PathBuf {
         let path = dir.join(name);
         fs::write(&path, "#!/bin/sh\n").unwrap();
@@ -971,12 +1026,12 @@ mod tests {
         assert_eq!(display_name(AgentProvider::Codex), "Codex");
         assert_eq!(display_name(AgentProvider::Custom), "Personalizado");
 
-        assert_eq!(auth_login_hint(AgentProvider::Devin), "devin auth login");
-        assert_eq!(auth_login_hint(AgentProvider::ClaudeCode), "claude login");
+        assert!(auth_login_hint(AgentProvider::Devin).contains("devin auth login"));
+        assert!(auth_login_hint(AgentProvider::ClaudeCode).contains("claude login"));
         assert!(!auth_login_hint(AgentProvider::Codex).contains("codex login"));
         assert_eq!(
             auth_login_hint(AgentProvider::Custom),
-            "Verifique a CLI configurada"
+            "Verifique o login na CLI configurada."
         );
     }
 

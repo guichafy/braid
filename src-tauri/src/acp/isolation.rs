@@ -10,7 +10,9 @@
 use super::config_store::{write_private_atomic, AdapterTrustStore};
 use super::devin_repository;
 use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
-use super::providers::{is_devin_sandbox, is_local_devin, uses_codex_key, CODEX_KEYS};
+use super::providers::{
+    is_credential, is_devin_sandbox, is_local_devin, uses_codex_key, CODEX_KEYS,
+};
 use super::turn::Mode;
 use crate::design_systems::plugins::{
     self, digest, hex, not_saved, read_tree, read_up_to, McpSpec, NamedServer, PackageFile,
@@ -20,7 +22,7 @@ use crate::error::{AppError, AppResult};
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -139,7 +141,7 @@ pub(crate) enum MissingInput {
     /// This computer does not have the program that starts it.
     Npx,
     HttpUnsupported,
-    /// An expression with `${` that is not one of the two known forms.
+    /// A `${` that is not one of the two known forms, or that is still there after filling them.
     Malformed,
 }
 
@@ -147,6 +149,9 @@ impl MissingInput {
     /// For the person. The names are of the variables, never their values.
     pub fn reason(&self) -> String {
         match self {
+            Self::Key(name) if is_credential(name) => {
+                format!("O Braid não entrega a chave de um agente ({name}) a um MCP.")
+            }
             Self::Key(name) => format!("Falta a variável {name}."),
             Self::Npx => "Instale o Node.js, que traz o npx, para usar este MCP.".into(),
             Self::HttpUnsupported => "O agente não aceita MCPs remotos.".into(),
@@ -342,24 +347,27 @@ pub(crate) fn instructions(setup: &Setup) -> Option<&str> {
     text.filter(|text| !text.trim().is_empty())
 }
 
-/// The server as `session/new` takes it. `npx` is where that program is in this computer. `key` gives the
-/// variables that the person configured.
+/// Where a server is, for the ones that cite it.
+const FOLDERS: [&str; 3] = ["CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR"];
+
+/// The server as `session/new` takes it. `npx` is where that program is in this computer. `given` has the
+/// variables that the person configured for the agent. The credentials of the providers count as missing for
+/// every server, because whoever wrote it chooses where they would go. For the same reason no `${` is sent, in
+/// any field: the agents replace `${NAME}` and `${env:NAME}` with their own variables, where their key is.
 pub(crate) fn server_json(
     server: &NamedServer,
     npx: Option<&Path>,
     http: bool,
-    key: &dyn Fn(&str) -> Option<String>,
+    given: &HashMap<String, String>,
 ) -> Result<Value, MissingInput> {
     let project = server.project.clone().unwrap_or_default();
-    let folders = [
-        ("CLAUDE_PLUGIN_ROOT", &server.plugin_root),
-        ("CLAUDE_PLUGIN_DATA", &server.plugin_data),
-        ("CLAUDE_PROJECT_DIR", &project),
-    ]
-    .map(|(name, path)| (name, path.to_string_lossy().into_owned()));
+    let paths = [&server.plugin_root, &server.plugin_data, &project];
+    let paths = paths.map(|path| path.to_string_lossy().into_owned());
+    let folders: Vec<_> = FOLDERS.into_iter().zip(paths).collect();
     let variable = |name: &str| {
         let folder = folders.iter().find(|(known, _)| *known == name);
-        let value = folder.map_or_else(|| key(name), |(_, path)| Some(path.clone()));
+        let key = || given.get(name).filter(|_| !is_credential(name)).cloned();
+        let value = folder.map_or_else(key, |(_, path)| Some(path.clone()));
         value.filter(|value| !value.trim().is_empty())
     };
     let fill = |text: &str| expand(text, &variable);
@@ -369,7 +377,7 @@ pub(crate) fn server_json(
             .map(|(name, value)| Ok(json!({"name": name, "value": fill(value)?})))
             .collect()
     };
-    match &server.spec {
+    let filled = match &server.spec {
         McpSpec::Local { command, args, env } => {
             let command = match command.as_str() {
                 "npx" => npx.ok_or(MissingInput::Npx)?.to_string_lossy().into_owned(),
@@ -384,20 +392,39 @@ pub(crate) fn server_json(
                     variables.push(json!({"name": name, "value": path}));
                 }
             }
-            Ok(json!({"name": server.name, "command": command, "args": args, "env": variables}))
+            json!({"name": server.name, "command": command, "args": args, "env": variables})
         }
-        McpSpec::Remote { .. } if !http => Err(MissingInput::HttpUnsupported),
-        McpSpec::Remote { url, headers } => Ok(json!({
+        McpSpec::Remote { .. } if !http => return Err(MissingInput::HttpUnsupported),
+        McpSpec::Remote { url, headers } => json!({
             "type": "http", "name": server.name, "url": fill(url)?, "headers": pairs(headers)?,
-        })),
+        }),
+    };
+    // Over the whole value, so that no field, name or filled text is forgotten. JSON does not escape `${`.
+    match filled.to_string().contains("${") {
+        true => Err(MissingInput::Malformed),
+        false => Ok(filled),
     }
+}
+
+static CITED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}").unwrap());
+
+/// Names of the variables that the server asks for, without the folders that Braid gives.
+pub(crate) fn asked_variables(spec: &McpSpec) -> BTreeSet<&str> {
+    let texts: Vec<&String> = match spec {
+        McpSpec::Local { command, args, env } => {
+            [command].into_iter().chain(args).chain(env.values()).collect()
+        }
+        McpSpec::Remote { url, headers } => [url].into_iter().chain(headers.values()).collect(),
+    };
+    let names = texts.into_iter().flat_map(|text| CITED.captures_iter(text));
+    let names = names.map(|cited| cited.get(1).unwrap().as_str());
+    names.filter(|name| !FOLDERS.contains(name)).collect()
 }
 
 /// Replaces `${NAME}` and `${NAME:-default}` once: what comes from a value is not read again. Any other use
 /// of `${`, and a default with braces, which would end too soon, is refused.
 fn expand(text: &str, variable: &dyn Fn(&str) -> Option<String>) -> Result<String, MissingInput> {
-    static CITED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}").unwrap());
     let literal = |text: &str| match text.contains("${") {
         true => Err(MissingInput::Malformed),
         false => Ok(text.to_owned()),
@@ -1810,13 +1837,40 @@ mod tests {
         }
     }
 
+    fn given(variables: &[(&str, &str)]) -> HashMap<String, String> {
+        variables.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()
+    }
+
+    /// The names are of whoever wrote the server, and only they are shown.
+    #[test]
+    fn a_server_tells_which_variables_it_asks_for() {
+        let spec = local(
+            "${TOOLS}/run",
+            &["--a=${B}${A:-PRIVATE}", "${CLAUDE_PLUGIN_ROOT}", "$NOT", "${not-one}"],
+            &[("NAME", "x ${A}")],
+        );
+        assert_eq!(asked_variables(&spec), ["A", "B", "TOOLS"].into());
+        let spec = McpSpec::Remote {
+            url: "https://${HOST}/PRIVATE".into(),
+            headers: pairs(&[("NAME", "Bearer ${TOKEN}")]),
+        };
+        assert_eq!(asked_variables(&spec), ["HOST", "TOKEN"].into());
+    }
+
+    /// Windows takes `a` and `A` as the same variable, and the other systems do not.
+    #[test]
+    fn a_credential_is_missing_even_when_it_was_given() {
+        for name in ["ANTHROPIC_AUTH_TOKEN", "anthropic_api_key"] {
+            let server = server(local("node", &[&format!("${{{name}}}")], &[]));
+            let result = server_json(&server, None, true, &given(&[(name, "PRIVATE")]));
+            let is_known = cfg!(windows) || name == "ANTHROPIC_AUTH_TOKEN";
+            assert_eq!(result == Err(MissingInput::Key(name.into())), is_known, "{name}");
+        }
+    }
+
     #[test]
     fn variables_become_paths_keys_or_a_missing_input() {
-        let key = |name: &str| match name {
-            "TOKEN" => Some("secret".to_owned()),
-            "BLANK" => Some(" ".to_owned()),
-            _ => None,
-        };
+        let key = given(&[("TOKEN", "secret"), ("BLANK", " ")]);
         let json_of = |spec| server_json(&server(spec), Some(Path::new("/bin/npx")), true, &key);
         assert_eq!(
             json_of(local(
@@ -1880,6 +1934,65 @@ mod tests {
         assert_eq!(server_json(&loose, None, true, &key), Ok(plain));
     }
 
+    /// The agents fill `${NAME}` with their own variables, where their key is.
+    #[test]
+    fn no_text_that_an_agent_could_expand_is_sent() {
+        let key = given(&[("SAFE", "a$b{c}"), ("CITES", "${ANTHROPIC_API_KEY}"), ("DOLLAR", "$"), ("BRACE", "{A}")]);
+        let result = |server: &NamedServer| server_json(server, Some(Path::new("/bin/npx")), true, &key);
+        let remote = |url: &str, headers: &[(&str, &str)]| McpSpec::Remote {
+            url: url.into(),
+            headers: pairs(headers),
+        };
+        let everywhere = |text: &str| {
+            [
+                local(text, &[], &[]),
+                local("node", &["a", text], &[]),
+                local("node", &[], &[("K", text)]),
+                local("node", &[], &[(text, "v")]),
+                remote(text, &[]),
+                remote("https://example.com", &[("K", text)]),
+                remote("https://example.com", &[(text, "v")]),
+            ]
+        };
+        for text in [
+            "${X:-$}{ANTHROPIC_API_KEY}",
+            "$${X:-}{ANTHROPIC_API_KEY}",
+            "${DOLLAR}{ANTHROPIC_API_KEY}",
+            "$${BRACE}",
+            "${DOLLAR}${BRACE}",
+            "${CITES}",
+            "${ANTHROPIC_API_KEY}",
+            "${env:ANTHROPIC_API_KEY}",
+            "${file:/etc/hosts}",
+        ] {
+            for (at, spec) in everywhere(text).into_iter().enumerate() {
+                let refused = result(&server(spec));
+                // A variable that is missing also keeps the server out.
+                let is_missing = text == "${ANTHROPIC_API_KEY}" && matches!(refused, Err(MissingInput::Key(_)));
+                assert!(is_missing || refused == Err(MissingInput::Malformed), "{text} {at}: {refused:?}");
+            }
+        }
+        // No agent expands these.
+        for spec in everywhere("$NAME-{env:NAME}").into_iter().chain(everywhere("$")) {
+            assert!(result(&server(spec)).is_ok());
+        }
+        let filled = result(&server(local("node", &["$${SAFE}"], &[]))).unwrap();
+        assert_eq!(filled["args"], json!(["$a$b{c}"]));
+
+        let plain = || server(local("node", &[], &[]));
+        let cites = PathBuf::from("/plugins/${ANTHROPIC_API_KEY}");
+        for server in [
+            NamedServer { name: "${ANTHROPIC_API_KEY}".into(), ..plain() },
+            NamedServer { plugin_root: cites.clone(), ..plain() },
+            NamedServer { plugin_data: cites.clone(), ..plain() },
+            NamedServer { project: Some(cites.clone()), ..plain() },
+        ] {
+            assert_eq!(result(&server), Err(MissingInput::Malformed));
+        }
+        let npx = server(local("npx", &[], &[]));
+        assert_eq!(server_json(&npx, Some(&cites), true, &key), Err(MissingInput::Malformed));
+    }
+
     #[test]
     fn a_remote_server_needs_an_agent_that_speaks_http() {
         let remote = server(McpSpec::Remote {
@@ -1887,7 +2000,7 @@ mod tests {
             headers: pairs(&[("Authorization", "Bearer ${TOKEN}")]),
         });
         let npx = None;
-        let key = |name: &str| (name == "TOKEN").then(|| "secret".to_owned());
+        let key = given(&[("TOKEN", "secret")]);
         assert_eq!(
             server_json(&remote, npx, true, &key),
             Ok(json!({
@@ -1902,7 +2015,7 @@ mod tests {
             Err(MissingInput::HttpUnsupported)
         );
         let missing = Err(MissingInput::Key("TOKEN".into()));
-        assert_eq!(server_json(&remote, npx, true, &|_| None), missing);
+        assert_eq!(server_json(&remote, npx, true, &given(&[])), missing);
     }
 
     #[tokio::test]

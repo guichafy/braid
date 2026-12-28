@@ -103,7 +103,7 @@ _meta: { systemPrompt: { append: texto },
 ```
 
 - [x] **Claude Code, instruções.** (o texto chega ao pedido, e o `CLAUDE.md` não incluído fica de fora) `CLAUDE.md` com uma regra verificável, entregue por `systemPrompt.append`. Passa se a resposta seguir a regra e o `CLAUDE.md` do repositório não entregue não influenciar.
-- [x] **Claude Code, login** por `apiKeyHelper` e por `env` em `~/.claude/settings.json`, simulados com `CLAUDE_CONFIG_DIR` temporário. Se falhar, como é esperado, confirme que a variável em **Configurações** resolve. Isso conta como aprovação.
+- [x] **Claude Code, login** por `apiKeyHelper` e por `env` em `~/.claude/settings.json`, simulados com `CLAUDE_CONFIG_DIR` temporário. Se falhar, como é esperado, confirme que `ANTHROPIC_API_KEY` em **Configurações** resolve. Isso conta como aprovação.
 - [x] **Codex, login.** Com `CODEX_HOME` vazio, `authenticate` com `methodId: "chat-gpt"` abre o navegador, e a sessão seguinte responde. **Peça à pessoa para entrar na conta neste passo.**
 - [x] **Codex, releitura.** Depois de `session/new`, troque `project_doc_max_bytes` no arquivo e envie um pedido. Passa se a sessão aberta mantiver o valor antigo. Se reler, use uma pasta por área e avise que haverá dois logins.
 - [x] **Devin pelo ACP** com a pasta própria e `--process-model in-process`: `session/new` responde, o login continua, e a skill de teste aparece. Registre a posição do argumento em `devin acp`. Registre também se o Devin lê `AGENTS.md` sozinho: a tarefa 5 prevê os dois resultados.
@@ -369,7 +369,7 @@ pub(crate) enum MissingInput { Key(String), HttpUnsupported }
 - No Codex, `session/set_mode` é enviado mesmo quando o modo atual já é o pedido. Com o projeto `untrusted`, pular esse envio deixa **Smart** com `approval_policy = unless-trusted`. São dois pontos em `client.rs`: a negociação do modo na conexão e a troca posterior.
 - No Devin, as instruções vão em um bloco de texto no início do primeiro `session/prompt` de cada sessão, e só dele. A mensagem mostrada no chat não muda.
 - Um servidor remoto só é enviado se o agente anunciar `mcpCapabilities.http`.
-- Uma variável citada no `.mcp.json` do repositório é lida das variáveis do agente em **Configurações**. Sem ela, só aquele MCP fica fora, com o motivo `Falta a variável <NOME>`.
+- Uma variável citada por um MCP, do repositório ou de um pacote, é lida das variáveis do agente em **Configurações**, menos as chaves dos provedores, que nunca vão a um MCP e contam como ausentes. Sem a variável, só aquele MCP fica fora, com o motivo `Falta a variável <NOME>` ou, para uma dessas chaves, que o Braid não a entrega. Um MCP em que ainda reste `${` depois do preenchimento também fica fora, porque o agente poderia trocar a citação.
 - Até a tarefa 9, `acp_connect` converte os MCPs ativos de hoje em `NamedServer` e envia as demais partes de `Setup` vazias.
 - O inventário do Devin roda com o mesmo ambiente. O do Claude Code e o do Codex saem, junto dos leitores de JSON e TOML pessoais em `inventory.rs`.
 
@@ -437,7 +437,7 @@ pub(crate) fn included(root: &Path, accepted: &BTreeMap<String, String>, taken: 
 - `excluded_skills` lista todas as skills de `.agents/skills` e `.codex/skills`, em qualquer nível dentro delas, da pasta aberta até a raiz do Git. As incluídas chegam pela pasta montada, então nenhuma aparece em dobro. Se a busca falhar, só o Codex deixa de conectar.
 - Nomes repetidos nunca personalizam o projeto. Um MCP do repositório com o nome de outro já ligado em um pacote fica fora, com o motivo `Já existe um MCP <nome> ligado`. `braid` e `chrome-devtools` ficam fora com `Nome reservado pelo Braid`.
 - A mesma skill em `.claude/skills` e `.agents/skills`, comum em projetos já criados pelo app, vira um item só quando o conteúdo é igual, com o caminho de `.claude/skills`. O aceite de um caminho vale para a cópia igual no outro. Com conteúdo diferente, são dois itens, e incluir um exclui o outro. Uma skill avulsa aprovada vence a do repositório com o mesmo nome, que fica fora com `Já existe uma skill <nome> ligada`.
-- `detail` de um MCP mostra o programa, o pacote e a contagem de argumentos e de variáveis. O pacote só aparece para `npx` e `uvx`, sem caminho. Todo MCP local traz a frase “O Braid confere esta configuração, mas não o programa que ela inicia.” e, com um gerenciador de pacotes, também “O projeto pode mudar a origem do pacote.” O de um hook mostra o comando, com quebras de linha e caracteres invisíveis marcados, e o aviso “O Braid confere este comando, mas não os scripts que ele chama.”
+- `detail` de um MCP mostra o programa, o pacote, a contagem de argumentos e de variáveis e os nomes das variáveis que ele pede. O pacote só aparece para `npx` e `uvx`, sem caminho. Todo MCP local traz a frase “O Braid confere esta configuração, mas não o programa que ela inicia.” e, com um gerenciador de pacotes, também “O projeto pode mudar a origem do pacote.” O de um hook mostra o comando, com quebras de linha e caracteres invisíveis marcados, e o aviso “O Braid confere este comando, mas não os scripts que ele chama.”
 
 - [ ] **Passo 1: testes que falham:**
 

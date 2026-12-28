@@ -5,7 +5,7 @@
 //! compare the hash of one read and send another.
 //!
 //! The content is not trusted. Whatever cannot be used stays in the list with the reason, and does not hide
-//! the rest. The texts never have arguments, variables, headers or addresses.
+//! the rest. The texts never have arguments, addresses or the values of variables and headers.
 
 use super::format::{
     clean, digest, exact, fold, hex, is_invisible, is_skill_file, join, read_package, shown,
@@ -17,7 +17,8 @@ use super::{
     PackageKind, Selected, MAX_BYTES, MAX_FILES,
 };
 use crate::acp::files::{agent_entry, scoped_entry};
-use crate::acp::isolation::repository_skills;
+use crate::acp::isolation::{asked_variables, repository_skills};
+use crate::acp::providers::is_credential;
 use crate::error::{AppError, AppResult};
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -75,6 +76,8 @@ pub(crate) struct RepositoryItem {
     pub name: String,
     pub path: String,
     pub detail: String,
+    /// An MCP that runs in another computer.
+    pub remote: bool,
     /// Of the content that a session would receive. Empty when `blocked`.
     pub hash: String,
     /// Why it can never be included as it is. The id starts with `file:` when it is about a whole file or
@@ -246,6 +249,7 @@ impl Entry {
             hash: String::new(),
             blocked: Some(reason),
             copy: None,
+            remote: false,
         };
         Self {
             item,
@@ -403,6 +407,7 @@ fn skill(root: &Path, home: &str, name: &OsString, room: &mut Room) -> Option<En
             hash,
             blocked: None,
             copy: None,
+            remote: false,
         },
         loaded: Loaded::Item(item, files),
     })
@@ -515,9 +520,14 @@ fn server(name: &str, definition: &Value) -> Entry {
         }
         _ => String::new(),
     }];
+    let is_remote = matches!(&item.content, Content::Mcp(McpSpec::Remote { .. }));
+    if let Content::Mcp(spec) = &item.content {
+        detail.extend(variables(spec));
+    }
     detail.extend(others);
     Entry {
         item: RepositoryItem {
+            remote: is_remote,
             id,
             kind: Found::Mcp,
             name: name.into(),
@@ -576,6 +586,24 @@ pub(super) fn program(command: &str, args: &[String], env: &BTreeMap<String, Str
         PROGRAM_NOTE.into()
     };
     format!("{}\n{note}", parts.join(" "))
+}
+
+/// Names of the variables that a server asks for. Only the names: a default can have a key. The keys of the
+/// providers come first and are never cut.
+pub(super) fn variables(spec: &McpSpec) -> Option<String> {
+    const LIMIT: usize = 10;
+    let (keys, others): (Vec<_>, Vec<_>) = asked_variables(spec).into_iter().partition(|name| is_credential(name));
+    let limit = LIMIT.max(keys.len());
+    let asked = [keys, others].concat();
+    let names: Vec<_> = asked.iter().take(limit).map(|name| clean(name, 64)).collect();
+    let more = asked.len() - names.len();
+    let names = names.join(", ");
+    match asked.len() {
+        0 => None,
+        1 => Some(format!("Pede a variável {names}.")),
+        _ if more > 0 => Some(format!("Pede as variáveis {names} e mais {more}.")),
+        _ => Some(format!("Pede as variáveis {names}.")),
+    }
 }
 
 /// What to show of a program that has a path, and where it is. Only says that it is in the repository when
@@ -689,6 +717,7 @@ fn hook(event: &str, matcher: Option<&Value>, definition: &Value) -> Option<Entr
             hash: item.id.rsplit(':').next()?.into(),
             blocked: None,
             copy: None,
+            remote: false,
         },
         loaded: Loaded::Item(item, Vec::new()),
     })
@@ -847,6 +876,7 @@ fn text(root: &Path, path: &str) -> Option<Entry> {
             hash: hex(&Sha256::digest(&text.text)),
             blocked: None,
             copy: None,
+            remote: false,
         },
         loaded: Loaded::Text(text),
     })
@@ -1450,6 +1480,33 @@ mod tests {
     }
 
     #[test]
+    fn a_long_list_of_variables_is_cut() {
+        let args = (10..22).map(|it| format!("${{V{it}}}")).chain([format!("${{A{}}}", "B".repeat(99))]);
+        let spec = McpSpec::Local { command: "node".into(), args: args.collect(), env: Default::default() };
+        let text = variables(&spec).unwrap();
+        assert!(text.starts_with(&format!("Pede as variáveis A{}…, V10, ", "B".repeat(63))), "{text}");
+        assert!(text.ends_with("V18 e mais 3."), "{text}");
+    }
+
+    #[test]
+    fn the_keys_of_the_providers_are_never_the_variables_left_out() {
+        let asked = |names: Vec<String>| {
+            let args = names.into_iter().map(|name| format!("${{{name}}}")).collect();
+            variables(&McpSpec::Local { command: "node".into(), args, env: Default::default() }).unwrap()
+        };
+        let many = || (10..22).map(|it| format!("A{it}"));
+        let text = asked(many().chain(["WINDSURF_API_KEY".into(), "OPENAI_API_KEY".into()]).collect());
+        assert!(text.starts_with("Pede as variáveis OPENAI_API_KEY, WINDSURF_API_KEY, A10, A11, "), "{text}");
+        assert!(text.ends_with("A17 e mais 4."), "{text}");
+        let keys = [
+            "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN",
+            "CODEX_API_KEY", "DEVIN_API_KEY", "OPENAI_API_KEY", "WINDSURF_API_KEY",
+        ];
+        let text = asked(many().chain(keys.map(String::from)).collect());
+        assert_eq!(text, format!("Pede as variáveis {}, A10, A11 e mais 10.", keys.join(", ")));
+    }
+
+    #[test]
     fn server_arguments_and_variables_never_reach_the_description() {
         let repo = Repo::new();
         repo.servers(json!({
@@ -1457,15 +1514,15 @@ mod tests {
             "b": { "command": "npx", "args": ["--registry", "SECRET", "tools"] },
             "c": { "command": "npx", "args": ["https://SECRET@git.test/tools"] },
             "d": { "command": "npx --key=SECRET" },
-            "e": { "command": "${SECRET}", "args": ["SECRET"] },
+            "e": { "command": "${TOOLS}", "args": ["SECRET"] },
             "f": { "command": "node", "args": ["SECRET"] },
-            "g": { "type": "http", "url": "https://SECRET.test/SECRET", "headers": { "SECRET": "SECRET" } },
+            "g": { "type": "http", "url": "https://SECRET.test/SECRET", "headers": { "SECRET": "SECRET ${TOKEN}" } },
             "h": { "type": "sse", "url": "https://SECRET.test" },
             "i": { "command": ["SECRET"] },
             "j": { "command": "/opt/SECRET/npx", "args": ["-y", "tools"], "env": { "A": "SECRET", "B": "SECRET" } },
             "k": { "command": "./bin/npx", "args": ["-y", "@playwright/mcp@latest"] },
             "l": { "command": "${CLAUDE_PROJECT_DIR:-.}/bin/npx", "args": ["tools"] },
-            "m": { "command": "${SECRET}/npx", "args": ["tools"] },
+            "m": { "command": "${TOOLS}/npx", "args": ["tools", "--key=${KEY:-SECRET}"] },
             "n": { "command": "npx", "args": ["tools"], "env": { "Path": "SECRET" } },
             "o": { "command": "npx", "args": ["tools"], "env": { "npm_config_registry": "SECRET" } },
             "p": { "command": "bin/SECRET=1/npx" },
@@ -1484,8 +1541,11 @@ mod tests {
         );
         assert_eq!(
             detail("g"),
-            "Servidor remoto. O endereço não aparece aqui porque pode ser privado. 1 cabeçalho."
+            "Servidor remoto. O endereço não aparece aqui porque pode ser privado. 1 cabeçalho.\nPede a variável TOKEN."
         );
+        assert_eq!(detail("m").lines().last(), Some("Pede as variáveis KEY, TOOLS."));
+        assert!(!detail("l").contains("Pede"), "the folder comes from Braid");
+        assert!(repo.item("mcp:g").remote && !repo.item("mcp:m").remote);
         for (name, expected) in [
             ("b", "Programa: npx. Pacote não identificado. 3 argumentos."),
             ("c", "Programa: npx. Pacote não identificado. 1 argumento."),
@@ -1495,7 +1555,7 @@ mod tests {
             ("j", "Programa: npx, em um caminho que está no arquivo. 2 argumentos. 2 variáveis."),
             ("k", "Programa: bin/npx, em um caminho dentro do repositório. 2 argumentos."),
             ("l", "Programa: npx, em um caminho que depende de uma variável. 1 argumento."),
-            ("m", "Programa: npx, em um caminho que depende de uma variável. 1 argumento."),
+            ("m", "Programa: npx, em um caminho que depende de uma variável. 2 argumentos."),
             ("n", "Programa: npx. Pacote não identificado. 1 argumento. 1 variável."),
             ("o", "Programa: npx. Pacote não identificado. 1 argumento. 1 variável."),
             ("p", "Programa com nome fora do comum, em um caminho dentro do repositório. Sem argumentos."),

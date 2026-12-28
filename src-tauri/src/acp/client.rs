@@ -1049,9 +1049,8 @@ impl Connection {
         let mut startup_errors = servers.notices;
         let mut setup = servers.setup;
         let http = init_res["agentCapabilities"]["mcpCapabilities"]["http"] == true;
-        let key = |name: &str| config.env.get(name).cloned();
         setup.servers.retain(|server| {
-            let reason = match isolation::server_json(server, servers.npx.as_deref(), http, &key) {
+            let reason = match isolation::server_json(server, servers.npx.as_deref(), http, &config.env) {
                 Ok(server) => {
                     mcp_servers.push(server);
                     return true;
@@ -1410,11 +1409,7 @@ impl Connection {
                 } else if self.provider == AgentProvider::Codex && !self.signs_in {
                     " Confira a chave de API em Configurações.".into()
                 } else {
-                    format!(
-                        " Verifique a autenticação de {} ({}). O login também pode vir das variáveis do agente em Configurações.",
-                        display_name(self.provider),
-                        auth_login_hint(self.provider)
-                    )
+                    format!(" {}", auth_login_hint(self.provider))
                 };
                 let shown = self
                     .secrets
@@ -2366,13 +2361,13 @@ mod tests {
                 AgentProvider::Codex,
                 true,
                 "Not logged in",
-                "a conta é a do Braid, não a do terminal",
+                "A conta é a do Braid, não a do terminal",
             ),
             (
                 AgentProvider::Custom,
                 false,
                 "Authentication required",
-                "Verifique a CLI configurada",
+                "Verifique o login na CLI configurada",
             ),
         ] {
             let conn = Connection {
@@ -2399,6 +2394,7 @@ mod tests {
             );
             let err = rx.try_recv().unwrap().unwrap_err().to_string();
             assert!(err.contains(expected_hint), "provider={provider:?} err={err}");
+            assert!(!err.contains("variáveis do agente"), "{err}");
             assert_eq!(state.last_rpc_error_code, Some(-32000));
         }
 

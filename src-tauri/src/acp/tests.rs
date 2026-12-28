@@ -1955,6 +1955,119 @@ async fn a_remote_server_reaches_an_agent_that_speaks_http() {
 }
 
 #[tokio::test]
+async fn no_server_receives_the_key_of_a_provider() {
+    let (_dir, trust) = temp_trust();
+    let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
+    let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "WINDSURF_API_KEY"];
+    let env = &mut agent.config.env;
+    env.insert("BRAID_TEST_HTTP".into(), "1".into());
+    env.insert("GIVEN".into(), "given".into());
+    env.extend(keys.map(|name| (name.into(), "PRIVATE".into())));
+    let remote = |url: &str, header: &str| McpSpec::Remote {
+        url: url.into(),
+        headers: [("x-id".into(), header.into())].into(),
+    };
+    let local = |command: &str, args: &[&str], value: &str| McpSpec::Local {
+        command: command.into(),
+        args: args.iter().map(|arg| arg.to_string()).collect(),
+        env: [("ID".into(), value.into())].into(),
+    };
+    let mut specs: Vec<_> = keys
+        .iter()
+        .map(|name| (*name, remote("https://example.com", &format!("Bearer ${{{name}}}"))))
+        .collect();
+    specs.extend([
+        ("ANTHROPIC_API_KEY", remote("https://example.com/${ANTHROPIC_API_KEY}/mcp", "x")),
+        ("ANTHROPIC_API_KEY", local("node", &["--id=${ANTHROPIC_API_KEY}"], "x")),
+        ("ANTHROPIC_API_KEY", local("node", &[], "a-${ANTHROPIC_API_KEY}-b")),
+        ("ANTHROPIC_API_KEY", local("./${ANTHROPIC_API_KEY}/run", &[], "x")),
+    ]);
+    let count = specs.len();
+    let mut names = Vec::new();
+    let mut servers = Vec::new();
+    for (name, spec) in specs {
+        let id = format!("asks-{}", servers.len());
+        servers.push(NamedServer { spec, ..local_server(&id, &[]) });
+        names.push((id, name));
+    }
+    // The author wrote what to use without the variable.
+    servers.push(NamedServer {
+        spec: local("node", &["${ANTHROPIC_API_KEY:-none}"], "${GIVEN}"),
+        ..local_server("ready", &[])
+    });
+    let sent = servers.iter().map(|it| format!("mcp:{0}/mcp:{0}@0", it.name));
+    let setup = Setup { sent: sent.collect(), servers, ..Setup::default() };
+    let session = agent.connect(Mode::Code, setup, &trust).await;
+    let created = agent.requests("session/new")[0]["params"]["mcpServers"].take();
+    assert!(!created.to_string().contains("PRIVATE"), "{created}");
+    assert_eq!(
+        created,
+        json!([{"name": "ready", "command": "node", "args": ["none"], "env": [{"name": "ID", "value": "given"}]}])
+    );
+    assert_eq!(session.sent, ["mcp:ready/mcp:ready@0"]);
+    let events = agent.events.as_mut().unwrap();
+    let errors: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AcpUiEvent::Error { message } => Some(message),
+            _ => None,
+        })
+        .collect();
+    let reasons = names.iter().map(|(id, name)| {
+        format!("O MCP {id} ficou fora desta sessão. O Braid não entrega a chave de um agente ({name}) a um MCP.")
+    });
+    assert_eq!(errors, reasons.collect::<Vec<_>>());
+    assert_eq!(errors.len(), count);
+}
+
+/// The agent reads `${NAME}` from its own variables, so not even the citation can reach it.
+#[tokio::test]
+async fn no_server_receives_a_citation_that_the_agent_could_expand() {
+    let (_dir, trust) = temp_trust();
+    let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
+    let env = &mut agent.config.env;
+    env.insert("BRAID_TEST_HTTP".into(), "1".into());
+    env.insert("GIVEN".into(), "${ANTHROPIC_API_KEY}".into());
+    let remote = |url: &str, header: (&str, &str)| McpSpec::Remote {
+        url: url.into(),
+        headers: [(header.0.into(), header.1.into())].into(),
+    };
+    let local = |command: &str, arg: &str, env: (&str, &str)| McpSpec::Local {
+        command: command.into(),
+        args: vec![arg.into()],
+        env: [(env.0.into(), env.1.into())].into(),
+    };
+    let mut specs = Vec::new();
+    for text in ["${X:-$}{ANTHROPIC_API_KEY}", "$${X:-}{ANTHROPIC_API_KEY}", "${GIVEN}"] {
+        specs.extend([
+            remote(&format!("https://example.com/{text}"), ("x-id", "x")),
+            remote("https://example.com", ("x-id", text)),
+            remote("https://example.com", (text, "x")),
+            local(text, "x", ("ID", "x")),
+            local("node", text, ("ID", "x")),
+            local("node", "x", ("ID", text)),
+            local("node", "x", (text, "x")),
+        ]);
+    }
+    let ids: Vec<_> = (0..specs.len()).map(|at| format!("cites-{at}")).collect();
+    let mut servers: Vec<_> = specs
+        .into_iter()
+        .zip(&ids)
+        .map(|(spec, id)| NamedServer { spec, ..local_server(id, &[]) })
+        .collect();
+    servers.push(local_server("ready", &["$HOME"]));
+    let sent = servers.iter().map(|it| format!("mcp:{0}/mcp:{0}@0", it.name));
+    let setup = Setup { sent: sent.collect(), servers, ..Setup::default() };
+    let session = agent.connect(Mode::Code, setup, &trust).await;
+    let created = agent.requests("session/new")[0]["params"]["mcpServers"].take();
+    assert_eq!(created, json!([{"name": "ready", "command": "node", "args": ["$HOME"], "env": []}]));
+    assert_eq!(session.sent, ["mcp:ready/mcp:ready@0"]);
+    let reasons = ids.iter().map(|id| {
+        format!("O MCP {id} ficou fora desta sessão. A configuração cita uma variável em um formato que o Braid não entende.")
+    });
+    assert_eq!(agent.errors(), reasons.collect::<Vec<_>>());
+}
+
+#[tokio::test]
 async fn a_server_without_its_variable_or_its_protocol_is_left_out_alone() {
     let (_dir, trust) = temp_trust();
     let mut agent = Recorded::new(AgentProvider::Codex, "read-only");

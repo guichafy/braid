@@ -93,7 +93,7 @@ Editar um componente atualiza suas instâncias no mesmo arquivo e nos outros arq
 
 Em **Projetos → Meus templates**, clique em **Criar template**. Você também pode começar em **Começar pelo design → Usar template → Criar template**. Dê um nome e escolha um Design System configurado. Cada perfil tem sua própria lista de templates. Perfis salvos com um template continuam disponíveis no criador mesmo depois de trocar de projeto.
 
-- **Agente de código** · Descreva a tela e clique em **Gerar prévia**. O agente configurado recebe o pedido e o contexto do Design System em uma sessão separada, com um Canvas temporário. Revise as permissões solicitadas. Para experimentar sem credenciais, ative **Usar simulador local** em **Configurar agente**. Mantenha o servidor MCP habilitado em **Configurações**, porque o botão depende dessa opção. Se o Codex ainda não tiver uma conta no Braid, [entre no Codex](code-e-agente.md#entrar-no-codex) no próprio painel da prévia.
+- **Agente de código** · Descreva a tela e clique em **Gerar prévia**. O agente configurado recebe o pedido e o contexto do Design System em uma sessão separada, com um Canvas temporário. Revise as permissões solicitadas. Para experimentar sem credenciais, ative **Usar simulador local** em **Configurar agente**. Se o Codex ainda não tiver uma conta no Braid, [entre no Codex](code-e-agente.md#entrar-no-codex) no próprio painel da prévia.
 - **Arquivo Figma** · Selecione uma cópia local `.fig`. A prévia mostra a primeira camada visível. O template inclui todas as páginas do arquivo e mantém o visual original. Vincular o perfil não converte automaticamente cores ou componentes.
 
 Revise a prévia e clique em **Salvar template**. O template fica selecionado para criar um projeto imediatamente. Você também pode voltar a **Projetos** e escolher o item em **Meus templates** mais tarde. Em **Usar template**, a lista mostra apenas as opções do Design System escolhido.
@@ -321,7 +321,7 @@ Ligar o item **Braid** ou incluir algo do repositório não personaliza o projet
 | --- | --- | --- |
 | **Não enviado** | O perfil ainda não foi conectado neste computador | Use **Usar o padrão do…** |
 | **Precisa de revisão** | Ninguém aprovou o item neste computador, ou o conteúdo mudou desde a sua escolha. O agente não o recebe | Ligue o item, confira o conteúdo e confirme. Para recusar, use **Manter desligado** ou desligue o item do repositório |
-| **Precisa de chave** | Um MCP depende de uma variável que falta. O agente não recebe esse MCP | Por enquanto, desligue o item: ainda não há onde informar a chave. Não a escreva no repositório |
+| **Precisa de chave** | Um MCP depende de uma variável que falta. O agente não recebe esse MCP. A chave do agente informada em **Configurações** não conta: o Braid nunca a entrega a um MCP | Por enquanto, desligue o item: ainda não há onde informar a chave. Não a escreva no repositório |
 | **Não pode ser incluído** | O Braid não consegue entregar esse item do repositório | Leia o motivo no próprio item e corrija o arquivo |
 
 Hooks e itens em revisão sempre mostram o conteúdo antes de ligar. Se ele mudar enquanto a tela está aberta, o Braid recusa a aprovação e mostra o conteúdo atual. Um item que espera revisão continua assim quando você muda outro.

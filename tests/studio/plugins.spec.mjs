@@ -1139,6 +1139,38 @@ test("texts from outside stay inside their place, whole and as text", async ({ p
   expect(await overflow()).toEqual([]);
 });
 
+test("the review says where each server runs and which variables it asks for", async ({ page }) => {
+  const detail = "Servidor remoto. 1 cabeçalho.\nPede a variável TEAM_TOKEN.";
+  await setRepository(page, [
+    repositoryItem("mcp:far", { path: ".mcp.json", detail, remote: true }),
+    repositoryItem("mcp:near", { path: ".mcp.json", detail: "Programa: node." }),
+  ]);
+  await openPlugins(page);
+  await expect(pack(page, "MCP far")).toContainText("Pede a variável TEAM_TOKEN.");
+  const [local, remote] = ["executa um programa neste computador", "recebe o que o agente envia a ele"];
+  for (const [name, note, other] of [["far", remote, local], ["near", local, remote]]) {
+    await toggle(catalog(page), `MCP ${name}`).click();
+    const dialog = dialogOf(page, `Incluir MCP ${name}`);
+    await expect(dialog).toContainText(note);
+    await expect(dialog).not.toContainText(other);
+    if (name === "far") await expect(dialog).toContainText("Pede a variável TEAM_TOKEN.");
+    await button(dialog, "Cancelar").click();
+  }
+});
+
+test("a server that asks for the key of the agent stays out", async ({ page }) => {
+  await page.evaluate(() => window.pullProfiles(({ acpConfig }) => { acpConfig.env = { ANTHROPIC_API_KEY: "given", TEAM_TOKEN: "given" }; }));
+  const server = (name, needs) => repositoryItem(`mcp:${name}`, { path: ".mcp.json", needs });
+  await setRepository(page, [server("asks", "ANTHROPIC_API_KEY"), server("plain", "TEAM_TOKEN")]);
+  await openPlugins(page);
+  for (const name of ["asks", "plain"]) {
+    await toggle(catalog(page), `MCP ${name}`).click();
+    await button(dialogOf(page, `Incluir MCP ${name}`), "Incluir").click();
+  }
+  await expect(pack(page, "MCP asks")).toContainText("Não vai para o agente: O Braid não entrega a chave de um agente (ANTHROPIC_API_KEY) a um MCP.");
+  await expect(pack(page, "MCP plain")).not.toContainText("Não vai para o agente");
+});
+
 test("a server without its key says what is missing", async ({ page }) => {
   await follow(page);
   await addPlugin(page, {
