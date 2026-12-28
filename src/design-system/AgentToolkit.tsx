@@ -9,8 +9,6 @@ import type { AcpHarnessConfig, AgentInventory, DesignToolkit, ProjectSkill, Too
 import { ToolkitMarketplace } from "./ToolkitMarketplace";
 import { button, primary, useAction } from "./registryUi";
 
-const installed = { yes: "Instalada no projeto", partial: "Instalada para parte dos agentes", no: "Não instalada" };
-
 interface Props {
   profile: string;
   repo: string | null;
@@ -46,7 +44,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
     ...(session.devtoolsAttached ? ["chrome-devtools"] : []),
   ];
   const omitted = attached.filter((name) => agent.excluded.includes("MCP " + name));
-  const entries = sessionResources(session, resources, toolkit).filter(({ name, kind, sources }) =>
+  const entries = sessionResources(session, resources).filter(({ name, kind, sources }) =>
     [name, kind, ...sources].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   useEffect(() => {
@@ -113,8 +111,8 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
 
   const confirmation = (skill: ToolkitSkill) => (
     <div role="group" aria-label={`Confirmar ${skill.id}`} className="space-y-2 rounded-lg border border-line bg-workspace p-3">
-      <p>{skill.marketItem ? "O Braid baixa a skill diretamente de" : skill.offline ? "A cópia oficial incluída no Braid vem de" : <>O npx baixa <code>{toolkit?.installer}</code> e a skill de</>} <code>{skill.source}</code>, no commit <code>{skill.commit.slice(0, 7)}</code>.
-        {" "}O Braid confere o conteúdo e copia para <code>.agents/skills</code> e <code>.claude/skills</code> do projeto. Pastas existentes não são alteradas.</p>
+      <p>{skill.offline ? "A cópia oficial incluída no Braid vem de" : "O Braid baixa a skill diretamente de"} <code>{skill.source}</code>, no commit <code>{skill.commit.slice(0, 7)}</code>.
+        {" "}O conteúdo é conferido e guardado nos dados do Braid, neste computador. O repositório do projeto não é alterado.</p>
       <p>Uma skill orienta o agente e pode pedir que ele execute comandos.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button className={primary} disabled={disabled} onClick={() => void run(skill.id, async () => {
@@ -123,9 +121,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
           if (!skill.active) setToolkit(await api.setDesignToolkit(selection("skills", skill.id, true)));
           setRevision((value) => value + 1);
           setConfirming(undefined);
-          if (!updated.skills.find((item) => item.id === skill.id)?.verified)
-            return "As pastas existentes foram preservadas. Há uma cópia diferente da versão oficial.";
-          return `Skill ${skill.id} instalada e verificada. Reconecte o agente para usá-la.`;
+          return `Skill ${skill.id} conferida e instalada.`;
         })}>{pending === skill.id ? "Instalando…" : "Instalar skill"}</button>
         <button className={button} disabled={!!pending} onClick={() => setConfirming(undefined)}>Cancelar</button>
         {skill.audit && link("Ver auditoria", skill.audit)}
@@ -253,8 +249,8 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-mono font-semibold text-ink">{skill.id}</h3>
                 <span className="flex items-center gap-3">
-                  <span className={skill.installed === "yes" ? "text-success" : "text-muted"}>{installed[skill.installed]}</span>
-                  {skill.installed !== "yes" && confirming !== skill.id && (
+                  <span className={skill.installed ? "text-success" : "text-muted"}>{skill.installed ? "Instalada" : "Não instalada"}</span>
+                  {!skill.installed && confirming !== skill.id && (
                     <button className={button} disabled={disabled} onClick={() => setConfirming(skill.id)}>Instalar</button>
                   )}
                 </span>
@@ -264,8 +260,8 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
                   ? "Encontrada no inventário local." : "Ausente do inventário local."}</p>
               )}
               <p>{skill.summary} {link("Documentação", skill.docs)}</p>
-              {skill.installed === "yes" && (
-                <p className="text-muted">{skill.verified ? (skill.marketItem ? "Cópia conferida com a fonte" : "Versão oficial verificada") : "Cópia local diferente da versão do catálogo"} · {skill.source} · {skill.commit.slice(0, 7)}</p>
+              {skill.installed && (
+                <p className="text-muted">Conteúdo conferido · {skill.source} · {skill.commit.slice(0, 7)}</p>
               )}
               {skill.warning && <p className="text-danger">{skill.warning}</p>}
               {confirming === skill.id && confirmation(skill)}

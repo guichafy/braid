@@ -2,44 +2,42 @@
 //!
 //! Built-ins and locally approved resources use exact versions. A profile only names entries:
 //! `.braid/design-systems.json` comes with the repository and must not decide what runs here.
+//! What the person approves goes to the app data, and nothing is written in the repository.
 
-use super::shadcn_cli::{exclusive, refuse};
-use super::{marketplace, npx, shadcn_cli, DesignSystemProfile};
-use crate::acp::files::skill_entry;
-use crate::dev_server::runner::candidate_bin_dirs;
-use crate::error::{AppError, AppResult};
+use super::plugins::{
+    builtin, default_key, download, hex, read_package, Approval, Content, McpSpec, Package,
+    PackageFile, PackageKind, PluginStore, Scope, SetupScope,
+};
+use super::shadcn_cli::refuse;
+use super::{marketplace, shadcn_cli, DesignSystemProfile};
+use crate::error::AppResult;
 use crate::workspace::WorkspaceState;
 use crate::ManagedAppState;
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use tauri::State;
-
-/// Installer of https://skills.sh.
-const INSTALLER: &str = "skills@1.12.2";
-const INSTALL_LIMIT: Duration = Duration::from_secs(3 * 60);
-const MAX_SKILL_FILES: usize = 300;
-const MAX_SKILL_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillSpec {
     pub id: &'static str,
     pub summary: &'static str,
+    /// Comes with the app, so approving it downloads nothing.
     pub offline: bool,
     /// GitHub repository.
     pub source: &'static str,
     pub commit: &'static str,
-    /// `digest` of the files that were read at that commit.
+    /// Inside `skills/`.
     #[serde(skip)]
-    pub(super) path: &'static str,
+    pub(super) folder: &'static str,
+    /// `digest` of the files that were read at that commit.
     #[serde(skip)]
     hash: &'static str,
     pub docs: &'static str,
-    /// Security reports of the installer's directory.
+    /// Security reports of https://skills.sh.
     pub audit: &'static str,
     pub warning: Option<&'static str>,
 }
@@ -57,30 +55,45 @@ pub struct ServerSpec {
 }
 
 static SHADCN: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/marketplace/shadcn");
+/// The built-in plugin, which has the two entries below.
+const SHADCN_PLUGIN: &str = "plugin:shadcn";
 
-pub static SKILLS: [SkillSpec; 3] = [
-    SkillSpec {
-        id: "shadcn",
-        summary: "Busca, instala, corrige e compõe componentes shadcn/ui.",
-        offline: true,
-        source: "shadcn-ui/ui",
-        commit: "7d685c2bd1f478c9227ccf762c5724d98d15bbcd",
-        hash: "a9a802cd4c02465d2c7595eef4e056934a3a25dc143acfa8f9c5fb3418f82567",
-        docs: "https://ui.shadcn.com/docs/skills",
-        audit: "https://skills.sh/shadcn-ui/ui/shadcn",
-        warning: Some("No Claude Code, esta skill libera os comandos npx shadcn@latest sem pedir permissão e executa um deles ao ser carregada. Em 25/12/2026, o instalador exibia para ela um alerta crítico do Socket e risco médio no Snyk. Confira a auditoria antes de instalar."),
-        path: "skills/shadcn/SKILL.md",
-    },
+/// Temporary, with `SHADCN_SERVER`: it leaves together with the old tab, the only one that offers the two apart
+/// from their plugin.
+static SHADCN_SKILL: SkillSpec = SkillSpec {
+    id: "shadcn",
+    summary: "Busca, instala, corrige e compõe componentes shadcn/ui.",
+    offline: true,
+    source: "shadcn-ui/ui",
+    commit: "7d685c2bd1f478c9227ccf762c5724d98d15bbcd",
+    folder: "shadcn",
+    hash: "a9a802cd4c02465d2c7595eef4e056934a3a25dc143acfa8f9c5fb3418f82567",
+    docs: "https://ui.shadcn.com/docs/skills",
+    audit: "https://skills.sh/shadcn-ui/ui/shadcn",
+    warning: Some("No Claude Code, esta skill libera os comandos npx shadcn@latest sem pedir permissão e executa um deles ao ser carregada. Em 25/12/2026, o instalador exibia para ela um alerta crítico do Socket e risco médio no Snyk. Confira a auditoria antes de instalar."),
+};
+
+/// Temporary, like `SHADCN_SKILL`.
+static SHADCN_SERVER: ServerSpec = ServerSpec {
+    id: "shadcn",
+    summary: "Consulta os registries do projeto, exemplos e comandos de instalação.",
+    package: shadcn_cli::PACKAGE,
+    docs: "https://ui.shadcn.com/docs/registry/mcp",
+    warning: None,
+    args: &["mcp"],
+};
+
+static SKILLS: [SkillSpec; 2] = [
     SkillSpec {
         id: "vercel-react-best-practices",
         summary: "Revisa desempenho, carregamento e renderização de aplicações React e Next.js.",
         offline: false,
         source: "vercel-labs/agent-skills",
         commit: "18e8440f8e9eebe072fe1617bf19af957e942a97",
-        hash: "753e8f54d058c608f78e6f2bf337d1a7f64401193971d767c47c013aa034f1cd",
+        folder: "react-best-practices",
+        hash: "7524d94ea263d9a9bba97457903f99de323dc553a542c36361a4cc32f0973794",
         docs: "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices",
         audit: "https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices",
-        path: "skills/react-best-practices/SKILL.md",
         warning: None,
     },
     SkillSpec {
@@ -89,23 +102,15 @@ pub static SKILLS: [SkillSpec; 3] = [
         offline: false,
         source: "vercel-labs/agent-skills",
         commit: "18e8440f8e9eebe072fe1617bf19af957e942a97",
+        folder: "web-design-guidelines",
         hash: "4ab724b345a8e226d851712306c40e701b2a36c004abac32cac4e8831114cfb7",
         docs: "https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines",
         audit: "https://skills.sh/vercel-labs/agent-skills/web-design-guidelines",
-        path: "skills/web-design-guidelines/SKILL.md",
         warning: None,
     },
 ];
 
-pub static SERVERS: [ServerSpec; 3] = [
-    ServerSpec {
-        id: "shadcn",
-        summary: "Consulta os registries do projeto, exemplos e comandos de instalação.",
-        package: shadcn_cli::PACKAGE,
-        docs: "https://ui.shadcn.com/docs/registry/mcp",
-        warning: None,
-        args: &["mcp"],
-    },
+static SERVERS: [ServerSpec; 2] = [
     ServerSpec {
         id: "context7",
         summary: "Busca documentação e exemplos de código para bibliotecas e frameworks.",
@@ -124,12 +129,14 @@ pub static SERVERS: [ServerSpec; 3] = [
     },
 ];
 
+/// Their ids are reserved: no other source can offer a resource with one of them. That of the plugin must stay
+/// reserved when its two temporary entries leave.
 pub(super) fn offered_skills() -> impl Iterator<Item = &'static SkillSpec> {
-    SKILLS.iter()
+    std::iter::once(&SHADCN_SKILL).chain(&SKILLS)
 }
 
-pub(super) fn offered_servers() -> impl Iterator<Item = &'static ServerSpec> {
-    SERVERS.iter()
+pub(crate) fn offered_servers() -> impl Iterator<Item = &'static ServerSpec> {
+    std::iter::once(&SHADCN_SERVER).chain(&SERVERS)
 }
 
 /// Entries chosen by the person for a profile, in place of those of its architecture.
@@ -149,11 +156,15 @@ fn standard(ds: &DesignSystemProfile) -> ToolkitChoice {
     }
 }
 
-/// Bundle the exact reviewed upstream tree so project creation never depends on npm.
-pub(crate) fn official_files(skill: &SkillSpec) -> AppResult<Vec<(PathBuf, Vec<u8>)>> {
-    fn collect(dir: &Dir<'_>, files: &mut Vec<(PathBuf, Vec<u8>)>) {
+/// The exact reviewed upstream tree comes with the app, so that its plugin never depends on the network.
+pub(super) fn official_files() -> AppResult<Vec<PackageFile>> {
+    fn collect(dir: &Dir<'_>, files: &mut Vec<PackageFile>) {
         for file in dir.files() {
-            files.push((file.path().to_owned(), file.contents().to_vec()));
+            files.push(PackageFile {
+                path: file.path().to_owned(),
+                bytes: file.contents().to_vec(),
+                executable: false,
+            });
         }
         for child in dir.dirs() {
             collect(child, files);
@@ -161,49 +172,206 @@ pub(crate) fn official_files(skill: &SkillSpec) -> AppResult<Vec<(PathBuf, Vec<u
     }
     let mut files = Vec::new();
     collect(&SHADCN, &mut files);
-    if !skill.offline || digest(&files) != skill.hash {
+    if digest(&files) != SHADCN_SKILL.hash {
         return refuse("A skill incluída não corresponde à versão oficial do catálogo.");
     }
     Ok(files)
 }
 
-pub(crate) fn active(ws: &WorkspaceState) -> (Vec<&'static SkillSpec>, Vec<&'static ServerSpec>) {
-    for_profile(ws.active_ds())
+/// The open project and its active profile, so that the disk is read without holding the workspace.
+pub(crate) struct Current {
+    repo: Option<PathBuf>,
+    profile: String,
+    default_key: String,
+    chosen: ToolkitChoice,
+    /// Whether the person chose the entries, instead of following the architecture.
+    customized: bool,
 }
 
-/// Ignore names outside the catalog, including when creating a project from a template.
-pub(crate) fn for_profile(ds: &DesignSystemProfile) -> (Vec<&'static SkillSpec>, Vec<&'static ServerSpec>) {
-    let choice = ds.agent_toolkit.clone().unwrap_or_else(|| standard(ds));
-    let chosen = |ids: &[String], id: &str| ids.iter().any(|chosen| chosen == id);
-    (
-        offered_skills().filter(|skill| chosen(&choice.skills, skill.id)).collect(),
-        offered_servers().filter(|server| chosen(&choice.servers, server.id)).collect(),
-    )
+impl Current {
+    pub fn of(ws: &WorkspaceState) -> Self {
+        let ds = ws.active_ds();
+        Self {
+            repo: ws.target_repo_path.clone(),
+            profile: ds.id.clone(),
+            default_key: default_key(ds),
+            chosen: ds.agent_toolkit.clone().unwrap_or_else(|| standard(ds)),
+            customized: ds.agent_toolkit.is_some(),
+        }
+    }
+
+    /// Ignores names outside the catalog.
+    fn skills(&self) -> Vec<&'static SkillSpec> {
+        offered_skills().filter(|skill| self.chosen.skills.iter().any(|id| id == skill.id)).collect()
+    }
+
+    pub fn servers(&self) -> Vec<&'static ServerSpec> {
+        offered_servers().filter(|server| self.chosen.servers.iter().any(|id| id == server.id)).collect()
+    }
+
+    /// By package key: the default of the Design System, and over it what was approved only in this project.
+    fn approved(&self, store: &PluginStore) -> AppResult<BTreeMap<String, Approval>> {
+        let mut approved = store.default_set(&self.default_key)?.packages;
+        if let Some(repo) = &self.repo {
+            approved.extend(store.project(repo)?.packages.remove(&self.profile).unwrap_or_default());
+        }
+        Ok(approved)
+    }
 }
 
-#[cfg(test)]
-fn is_server(name: &str) -> bool {
-    offered_servers().any(|server| server.id == name)
+/// Where an approval goes. Without `scope`, to the open project.
+pub(super) fn resolve_scope(ws: &WorkspaceState, scope: Option<SetupScope>) -> AppResult<Scope> {
+    match scope.unwrap_or_default() {
+        SetupScope::Project => match &ws.target_repo_path {
+            Some(repo) => Ok(Scope::Project(repo.clone())),
+            None => refuse("Selecione um repositório."),
+        },
+        SetupScope::Default { key } => {
+            if !ws.design_systems.profiles.iter().any(|ds| default_key(ds) == key) {
+                return refuse("Escolha um Design System disponível.");
+            }
+            Ok(Scope::Default(key))
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Installed {
-    Yes,
-    /// Only some of the agents can read it.
-    Partial,
-    No,
+/// What was approved, only if the saved files are still the same.
+pub(super) fn saved(store: &PluginStore, kind: PackageKind, approval: &Approval) -> Option<Package> {
+    let mut files = store.load_files(&approval.digest).ok()?;
+    read_package(kind, &mut files, None).ok()
 }
 
-/// Follows links on purpose: many projects point `.claude/skills` to `.agents/skills`.
-fn installed(repo: Option<&Path>, id: &str) -> Installed {
-    let Some(repo) = repo else { return Installed::No };
-    let found = [".agents", ".claude"]
-        .map(|home| repo.join(home).join("skills").join(id).join("SKILL.md").is_file());
-    match found {
-        [true, true] => Installed::Yes,
-        [false, false] => Installed::No,
-        _ => Installed::Partial,
+/// Key of the package that has a skill, and the id of the skill in it.
+fn place(skill: &SkillSpec) -> (String, String) {
+    let item = format!("skill:{}", skill.id);
+    (if skill.offline { SHADCN_PLUGIN.to_owned() } else { item.clone() }, item)
+}
+
+fn is_installed(store: &PluginStore, approved: &BTreeMap<String, Approval>, skill: &SkillSpec) -> bool {
+    let (key, item) = place(skill);
+    approved.get(&key).is_some_and(|approval| {
+        approval.on.contains(&item)
+            // The plugin has a version of its own, and an older one stays until the person changes it.
+            && (skill.offline || approval.version == skill.commit)
+            && store.load_files(&approval.digest).is_ok()
+    })
+}
+
+/// Saves the files and approves them only in `scope`. `approval` still has no digest. The same content again
+/// only turns more items on.
+fn approve(
+    store: &PluginStore,
+    current: &Current,
+    scope: &Scope,
+    key: String,
+    files: &[PackageFile],
+    mut approval: Approval,
+) -> AppResult<()> {
+    approval.digest = store.save_files(files)?;
+    match scope {
+        Scope::Default(default) => store.update_default(default, |set| {
+            put(&mut set.packages, key, approval, &[])
+        }).map(drop),
+        Scope::Project(repo) => store.update_project(repo, |state| {
+            let default = store.default_set(&current.default_key)?.packages;
+            // A name means one thing in the whole project, and not only in this profile.
+            let mut packages = state.packages.remove(&current.profile).unwrap_or_default();
+            let others: Vec<_> = std::iter::once(&default).chain(state.packages.values()).collect();
+            put(&mut packages, key, approval, &others)?;
+            state.packages.insert(current.profile.clone(), packages);
+            Ok(())
+        }).map(drop),
+    }
+}
+
+/// `others` are the approvals that also matter there. The first ones are the default, which `packages` covers:
+/// the same content keeps on what is on in it.
+fn put(
+    packages: &mut BTreeMap<String, Approval>,
+    key: String,
+    mut approval: Approval,
+    others: &[&BTreeMap<String, Approval>],
+) -> AppResult<()> {
+    let known: Vec<_> = packages.get(&key).into_iter().chain(others.iter().filter_map(|it| it.get(&key))).collect();
+    if known.iter().any(|it| it.source != approval.source) {
+        return refuse("Já existe um recurso com este nome aprovado por outra fonte.");
+    }
+    let covered = packages.get(&key).or_else(|| others.first()?.get(&key));
+    if let Some(covered) = covered.filter(|it| it.digest == approval.digest) {
+        approval.on.extend(covered.on.iter().cloned());
+    }
+    packages.insert(key, approval);
+    Ok(())
+}
+
+/// `files` came from `source` at that commit. They must have the skill that was offered and, for the ones of
+/// the catalog, what was read before.
+pub(super) fn approve_skill(
+    store: &PluginStore,
+    current: &Current,
+    scope: &Scope,
+    skill: Downloaded<'_>,
+    mut files: Vec<PackageFile>,
+) -> AppResult<()> {
+    if skill.hash.is_some_and(|hash| digest(&files) != hash) {
+        return refuse("A skill baixada não corresponde à versão conferida pelo Braid. Nada foi instalado.");
+    }
+    let package = read_package(PackageKind::Skill, &mut files, None)?;
+    if package.name != skill.id {
+        return refuse("A skill baixada não é a que foi oferecida. Atualize o marketplace e tente novamente.");
+    }
+    approve(store, current, scope, package.key(), &files, all_on(&package, skill.source, skill.commit))
+}
+
+pub(super) struct Downloaded<'a> {
+    pub id: &'a str,
+    pub source: &'a str,
+    pub commit: &'a str,
+    pub hash: Option<&'a str>,
+}
+
+/// `package` is a name of npm with its exact version. Nothing is downloaded: `npx` does it in a session.
+pub(super) fn approve_server(
+    store: &PluginStore,
+    current: &Current,
+    scope: &Scope,
+    id: &str,
+    source: &str,
+    package: &str,
+    summary: &str,
+) -> AppResult<()> {
+    let servers = serde_json::json!({
+        "mcpServers": { id: { "command": "npx", "args": ["--yes", package] } }
+    });
+    let mut files = vec![PackageFile {
+        path: ".mcp.json".into(),
+        bytes: servers.to_string().into(),
+        executable: false,
+    }];
+    let entry = serde_json::json!({ "description": summary });
+    let read = read_package(PackageKind::Mcp, &mut files, Some(&entry))?;
+    let version = package.rsplit_once('@').map_or("", |(_, version)| version);
+    approve(store, current, scope, read.key(), &files, all_on(&read, source, version))
+}
+
+fn all_on(package: &Package, source: &str, version: &str) -> Approval {
+    Approval {
+        source: source.into(),
+        version: version.into(),
+        digest: String::new(),
+        on: package.items.iter().map(|item| item.id.clone()).collect(),
+    }
+}
+
+/// The npm package of a server saved by `approve_server`.
+pub(super) fn npm_package(package: &Package) -> Option<&str> {
+    let [item] = &package.items[..] else { return None };
+    match &item.content {
+        Content::Mcp(McpSpec::Local { command, args, .. }) if command == "npx" => match &args[..] {
+            [yes, package] if yes == "--yes" => Some(package),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -213,8 +381,8 @@ pub struct SkillStatus {
     #[serde(flatten)]
     spec: &'static SkillSpec,
     active: bool,
-    installed: Installed,
-    verified: bool,
+    /// Approved, with the saved files intact.
+    installed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -233,127 +401,108 @@ pub struct Toolkit {
     market: marketplace::Market,
     skills: Vec<SkillStatus>,
     servers: Vec<ServerStatus>,
-    /// Whether the person chose the entries, instead of following the architecture.
     customized: bool,
-    installer: &'static str,
 }
 
-fn is_verified(root: &Path, spec: &SkillSpec) -> bool {
-    verified(root, spec.id, spec.hash)
+/// Id and exact npm package of the approved servers that the profile uses. One that cannot be read is left
+/// out, and then connecting with it is refused.
+pub(crate) fn market_servers(current: &Current, store: &PluginStore) -> Vec<(String, String)> {
+    let approved = current.approved(store).unwrap_or_default();
+    current.chosen.servers.iter()
+        .filter_map(|id| {
+            let key = format!("mcp:{id}");
+            let server = marketplace::approved(&key, approved.get(&key)?, store)?;
+            Some((id.clone(), server.package()))
+        })
+        .collect()
 }
 
-pub(super) fn verified(root: &Path, id: &str, hash: &str) -> bool {
-    [false, true].into_iter().all(|claude| {
-        let Ok(dir) = skill_entry(root, claude, id) else { return false };
-        read_skill(&dir).is_ok_and(|files| digest(&files) == hash)
-    })
-}
-
-fn choice(ws: &WorkspaceState) -> ToolkitChoice {
-    let ds = ws.active_ds();
-    ds.agent_toolkit.clone().unwrap_or_else(|| standard(ds))
-}
-
-pub(crate) fn market_servers(ws: &WorkspaceState) -> Vec<(String, String)> {
-    let choice = choice(ws);
-    marketplace::Store::for_repo(ws.target_repo_path.as_deref()).pins.into_iter()
-        .filter(|p| p.is_server() && choice.servers.contains(&p.id))
-        .map(|p| (p.id.clone(), p.package())).collect()
-}
-
-pub(super) fn describe(ws: &WorkspaceState) -> Toolkit {
-    let (skills, servers) = active(ws);
-    let repo = ws.target_repo_path.as_deref();
-    let store = marketplace::Store::for_repo(repo);
-    Toolkit {
+pub(super) fn describe(current: &Current, store: &PluginStore) -> AppResult<Toolkit> {
+    let (skills, servers) = (current.skills(), current.servers());
+    let approved = current.approved(store)?;
+    // Offers that cannot be read must not stop a connection that does not need them. Whoever changes them gets
+    // the error.
+    let catalog = store.market().unwrap_or_default();
+    Ok(Toolkit {
         skills: offered_skills()
-            .filter(|spec| store.enabled(spec.source) || skills.iter().any(|s| s.id == spec.id))
+            .filter(|spec| catalog.enabled(spec.source) || skills.iter().any(|s| s.id == spec.id))
             .map(|spec| SkillStatus {
                 spec,
                 active: skills.iter().any(|skill| skill.id == spec.id),
-                installed: installed(repo, spec.id),
-                verified: repo.is_some_and(|root| is_verified(root, spec)),
+                installed: is_installed(store, &approved, spec),
             })
             .collect(),
         servers: offered_servers()
-            .filter(|spec| store.enabled(marketplace::server_source(spec.id)) || servers.iter().any(|s| s.id == spec.id))
+            .filter(|spec| catalog.enabled(marketplace::server_source(spec.id)) || servers.iter().any(|s| s.id == spec.id))
             .map(|spec| ServerStatus {
                 source: marketplace::server_source(spec.id),
                 spec,
                 active: servers.iter().any(|server| server.id == spec.id),
             })
             .collect(),
-        market: store.view(&choice(ws), repo),
-        customized: ws.active_ds().agent_toolkit.is_some(),
-        installer: INSTALLER,
-    }
+        market: catalog.view(&current.chosen, &approved, store),
+        customized: current.customized,
+    })
 }
 
-/// Only names the set of the active profile: a project may keep the skills of an earlier one.
-pub(crate) fn guidance(ws: &WorkspaceState, excluded: &[String]) -> String {
-    let (mut skills, _) = active(ws);
-    skills.retain(|skill| !excluded.iter().any(|name| name == &format!("Skill {}", skill.id)));
-    let selected = choice(ws);
-    let store = marketplace::Store::for_repo(ws.target_repo_path.as_deref());
-    let extra: Vec<_> = store.pins.iter().filter(|p| !p.is_server() && selected.skills.contains(&p.id)
-        && !excluded.contains(&format!("Skill {}", p.id))).map(|p| p.id.as_str()).collect();
-    let mut out = String::new();
-    if !skills.is_empty() || !extra.is_empty() {
-        let names: Vec<_> = skills.iter().map(|skill| skill.id).chain(extra.iter().copied()).collect();
-        out.push_str(&format!(
-            "\nSkills do Design System ativo: {}. Use-as se estiverem disponíveis. ",
-            names.join(", ")
-        ));
-    }
-    let (_, others): (Vec<_>, Vec<_>) = offered_skills()
-        .filter(|skill| installed(ws.target_repo_path.as_deref(), skill.id) != Installed::No)
-        .partition(|skill| skills.iter().any(|active| active.id == skill.id));
-    let names: Vec<_> = others.iter().map(|skill| skill.id)
-        .chain(store.pins.iter().filter(|p| !p.is_server() && !extra.contains(&p.id.as_str()))
-            .map(|p| p.id.as_str())).collect();
-    if !names.is_empty() {
-        out.push_str(&format!(
-            "Nesta sessão, estas skills do projeto não se aplicam: {}. ",
-            names.join(", ")
-        ));
-    }
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    out
+pub(super) async fn describe_current(state: &ManagedAppState) -> AppResult<Toolkit> {
+    let current = Current::of(&state.workspace.lock());
+    let store = state.plugins()?;
+    blocking(move || describe(&current, &store)).await
 }
 
-/// Regular files under `folder`, relative to it. Refuses links and anything unexpectedly large.
-fn read_skill(folder: &Path) -> AppResult<Vec<(PathBuf, Vec<u8>)>> {
-    let unexpected = || AppError::InvalidInput("A skill baixada tem um conteúdo inesperado.".into());
-    let (mut files, mut pending, mut size) = (Vec::new(), vec![folder.to_owned()], 0);
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                pending.push(entry.path());
-                continue;
-            }
-            size += entry.metadata()?.len();
-            if !kind.is_file() || files.len() >= MAX_SKILL_FILES || size > MAX_SKILL_BYTES {
-                return Err(unexpected());
-            }
-            let relative = entry.path().strip_prefix(folder).map_err(|_| unexpected())?.to_owned();
-            files.push((relative, fs::read(entry.path())?));
-        }
-    }
-    if !files.iter().any(|(path, _)| path == Path::new("SKILL.md")) {
-        return Err(unexpected());
-    }
-    Ok(files)
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| {
+        refuse("Não foi possível ler ou gravar os dados do app. Tente de novo.")
+    })
 }
 
-/// Covers every path and content. The installer also declares a hash, but only of its own word.
-pub(super) fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
+/// Approves for the project and the profile that the person saw, after the download that `files` waits for.
+pub(super) async fn approve_after(
+    state: &ManagedAppState,
+    before: Current,
+    scope: Scope,
+    work: impl FnOnce(&PluginStore, &Current, &Scope) -> AppResult<()> + Send + 'static,
+) -> AppResult<Toolkit> {
+    let now = Current::of(&state.workspace.lock());
+    if matches!(scope, Scope::Project(_)) && (now.repo != before.repo || now.profile != before.profile) {
+        return refuse("O projeto ou o Design System mudou. Confira o recurso e tente novamente.");
+    }
+    let store = state.plugins()?;
+    blocking(move || work(&store, &before, &scope)).await?;
+    describe_current(state).await
+}
+
+/// Names the approved skills of the active profile. It runs in every request, so it does not read their files.
+pub(crate) fn guidance(current: &Current, store: &PluginStore, excluded: &[String]) -> String {
+    let approved = current.approved(store).unwrap_or_default();
+    let names: Vec<_> = current.chosen.skills.iter()
+        .filter(|id| {
+            let (key, item) = offered_skills().find(|skill| skill.id == **id).map_or_else(
+                || (format!("skill:{id}"), format!("skill:{id}")),
+                place,
+            );
+            approved.get(&key).is_some_and(|approval| approval.on.contains(&item))
+                && !excluded.contains(&format!("Skill {id}"))
+        })
+        .map(String::as_str)
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nSkills do Design System ativo: {}. Use-as se estiverem disponíveis. \n",
+        names.join(", ")
+    )
+}
+
+/// Covers every path and content, but not the executable bit: the hashes above were read like this.
+fn digest(files: &[PackageFile]) -> String {
     let mut named: Vec<_> = files
         .iter()
-        .map(|(path, bytes)| (path.to_string_lossy().replace('\\', "/"), bytes))
+        .map(|file| (file.path.to_string_lossy().replace('\\', "/"), &file.bytes))
         .collect();
     named.sort();
     let mut hash = Sha256::new();
@@ -361,74 +510,12 @@ pub(super) fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
         hash.update(Sha256::digest(name.as_bytes()));
         hash.update(Sha256::digest(bytes));
     }
-    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// The installer runs outside the project, and only what matches the catalog is copied into it.
-async fn install(dirs: &[PathBuf], repo: &Path, skill: &SkillSpec) -> AppResult<()> {
-    let root = repo.canonicalize()?;
-    if skill.offline {
-        return install_files(&root, skill.id, &official_files(skill)?);
-    }
-    let folder = npx::neutral_folder()?;
-    let source = format!("{}#{}", skill.source, skill.commit);
-    let args = ["add", &source, "--skill", skill.id, "--agent", "claude-code", "codex", "--copy", "--yes"];
-    npx::run(dirs, npx::Run {
-        label: "O instalador de skills",
-        package: INSTALLER,
-        args: args.map(Into::into).into(),
-        root: &root,
-        folder: folder.path(),
-        answer_no: false,
-        limit: INSTALL_LIMIT,
-    })
-    .await?;
-    let files = read_skill(&folder.path().join(".agents/skills").join(skill.id))?;
-    if digest(&files) != skill.hash {
-        return refuse("A skill baixada não corresponde à versão conferida pelo Braid. Nada foi instalado.");
-    }
-    install_files(&root, skill.id, &files)
-}
-
-pub(super) fn install_files(root: &Path, id: &str, files: &[(PathBuf, Vec<u8>)]) -> AppResult<()> {
-    for claude in [false, true] {
-        let home = if claude { ".claude" } else { ".agents" };
-        // Also true when the folder is a link to the one that was just written.
-        if root.join(home).join("skills").join(id).join("SKILL.md").is_file() {
-            continue;
-        }
-        copy(root, claude, id, files).map_err(|_| {
-            AppError::InvalidInput(format!(
-                "Não foi possível gravar em {home}/skills/{}. Confira se a pasta já existe ou é um link.",
-                id
-            ))
-        })?;
-    }
-    Ok(())
-}
-
-/// Leaves either the whole skill or nothing, and never replaces a folder.
-fn copy(root: &Path, claude: bool, id: &str, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
-    let target = skill_entry(root, claude, id)?;
-    let parent = target.parent().ok_or("Invalid repository path")?;
-    if target.exists() {
-        return Err("The folder already exists".into());
-    }
-    let text = |error: std::io::Error| error.to_string();
-    fs::create_dir_all(parent).map_err(text)?;
-    let staging = tempfile::Builder::new().prefix(".braid-").tempdir_in(parent).map_err(text)?;
-    let content = staging.path().join(id);
-    for (relative, bytes) in files {
-        let path = content.join(relative);
-        fs::create_dir_all(path.parent().ok_or("Invalid skill path")?).map_err(text)?;
-        fs::write(path, bytes).map_err(text)?;
-    }
-    fs::rename(content, target).map_err(text)
+    hex(&hash.finalize())
 }
 
 #[tauri::command]
 pub async fn get_design_toolkit(state: State<'_, ManagedAppState>) -> AppResult<Toolkit> {
-    Ok(describe(&state.workspace.lock()))
+    describe_current(&state).await
 }
 
 /// `None` goes back to the set of the architecture.
@@ -439,8 +526,7 @@ pub async fn set_design_toolkit(
 ) -> AppResult<Toolkit> {
     let _turn = state.reserve_turn()?;
     if let Some(choice) = &choice {
-        let ws = state.workspace.lock();
-        let available = describe(&ws);
+        let available = describe_current(&state).await?;
         let known = choice.skills.iter().all(|id| available.skills.iter().any(|s| s.spec.id == id)
             || available.market.contains_pin(id, false))
             && choice.servers.iter().all(|id| available.servers.iter().any(|s| s.spec.id == id)
@@ -449,35 +535,86 @@ pub async fn set_design_toolkit(
             return refuse("Escolha skills e MCPs do catálogo do Braid.");
         }
     }
-    let mut ws = state.workspace.lock();
-    let mut next = ws.design_systems.clone();
-    next.active_mut().agent_toolkit = choice;
-    crate::commit_design_systems(&mut ws, next)?;
-    Ok(describe(&ws))
+    {
+        let mut ws = state.workspace.lock();
+        let mut next = ws.design_systems.clone();
+        next.active_mut().agent_toolkit = choice;
+        crate::commit_design_systems(&mut ws, next)?;
+    }
+    describe_current(&state).await
 }
 
 #[tauri::command]
 pub async fn install_design_skill(id: String, state: State<'_, ManagedAppState>) -> AppResult<Toolkit> {
-    let _exclusive = exclusive(&state).await?;
-    let (repo, skill) = {
+    install_skill(&state, id).await
+}
+
+async fn install_skill(state: &ManagedAppState, id: String) -> AppResult<Toolkit> {
+    let _turn = state.reserve_turn()?;
+    let (current, scope) = {
         let ws = state.workspace.lock();
-        let repo = ws
-            .target_repo_path
-            .clone()
-            .ok_or_else(|| AppError::InvalidInput("Selecione um repositório.".into()))?;
-        let skill = describe(&ws).skills.into_iter().find(|s| s.spec.id == id).map(|s| s.spec);
-        (repo, skill)
+        (Current::of(&ws), resolve_scope(&ws, None)?)
     };
-    let Some(skill) = skill else {
+    let listed = describe_current(state).await?.skills;
+    let Some(skill) = listed.into_iter().find(|s| s.spec.id == id).map(|s| s.spec) else {
         return refuse("Esta skill não faz parte do marketplace.");
     };
-    install(&candidate_bin_dirs(), &repo, skill).await?;
-    Ok(describe(&state.workspace.lock()))
+    if skill.offline {
+        return approve_after(state, current, scope, approve_builtin_skill).await;
+    }
+    let folder = format!("skills/{}", skill.folder);
+    let files = download::package(&download::client()?, skill.source, skill.commit, &folder).await?;
+    approve_after(state, current, scope, move |store, current, scope| {
+        let downloaded = Downloaded { id: skill.id, source: skill.source, commit: skill.commit, hash: Some(skill.hash) };
+        approve_skill(store, current, scope, downloaded, files)
+    })
+    .await
+}
+
+/// Only the skill is turned on, because it is all that the person asked for here.
+fn approve_builtin_skill(store: &PluginStore, current: &Current, scope: &Scope) -> AppResult<()> {
+    let (key, item) = place(&SHADCN_SKILL);
+    for (approval, files) in builtin("shadcn")? {
+        let approval = Approval { on: [item.clone()].into(), ..approval };
+        approve(store, current, scope, key.clone(), &files, approval)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A repository with a skill of its own, and an app data folder apart from it.
+    pub(in crate::design_systems) struct Project {
+        _folder: tempfile::TempDir,
+        pub repo: PathBuf,
+        pub store: PluginStore,
+    }
+
+    impl Project {
+        pub fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let root = folder.path().canonicalize().unwrap();
+            let repo = root.join("repo");
+            fs::create_dir_all(repo.join(".agents/skills/lint")).unwrap();
+            fs::write(repo.join(".agents/skills/lint/SKILL.md"), "of the project").unwrap();
+            Self { store: PluginStore::in_data(&root), _folder: folder, repo }
+        }
+
+        pub fn open(&self, profile: &str) -> WorkspaceState {
+            workspace(profile, &self.repo)
+        }
+
+        pub fn scope(&self) -> Scope {
+            Scope::Project(self.repo.clone())
+        }
+    }
 
     fn workspace(profile: &str, repo: &Path) -> WorkspaceState {
         let mut ws = WorkspaceState::empty();
@@ -486,93 +623,310 @@ mod tests {
         ws
     }
 
-    fn ids(ws: &WorkspaceState) -> (Vec<&'static str>, Vec<&'static str>) {
-        let (skills, servers) = active(ws);
-        (skills.iter().map(|s| s.id).collect(), servers.iter().map(|s| s.id).collect())
-    }
-
-    fn write_skill(folder: &Path) {
-        fs::create_dir_all(folder.join("rules")).unwrap();
-        fs::write(folder.join("SKILL.md"), "skill").unwrap();
-        fs::write(folder.join("rules/a.md"), "rule").unwrap();
-    }
-
     /// A profile of a person, whose architecture brings no skills or servers.
     fn personal(repo: &Path) -> WorkspaceState {
         let mut ws = workspace("shadcn-ui", repo);
-        ws.design_systems.active_mut().spec = "local-custom".into();
+        let ds = ws.design_systems.active_mut();
+        ds.id = "minha-marca".into();
+        ds.spec = "local-custom".into();
+        ws.design_systems.active_id = "minha-marca".into();
         ws
+    }
+
+    fn choose(ws: &mut WorkspaceState, skills: &[&str], servers: &[&str]) {
+        let named = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+        ws.design_systems.active_mut().agent_toolkit =
+            Some(ToolkitChoice { skills: named(skills), servers: named(servers) });
+    }
+
+    fn ids(ws: &WorkspaceState) -> (Vec<&'static str>, Vec<&'static str>) {
+        let current = Current::of(ws);
+        (
+            current.skills().iter().map(|s| s.id).collect(),
+            current.servers().iter().map(|s| s.id).collect(),
+        )
+    }
+
+    fn file(path: &str, text: &str) -> PackageFile {
+        PackageFile { path: path.into(), bytes: text.into(), executable: false }
+    }
+
+    fn lint() -> Vec<PackageFile> {
+        vec![
+            file("SKILL.md", "---\nname: lint\ndescription: Confere o código.\n---\n# Lint\n"),
+            file("rules/a.md", "rule"),
+        ]
+    }
+
+    fn downloaded(hash: Option<&str>) -> Downloaded<'_> {
+        Downloaded { id: "lint", source: "team/tools", commit: COMMIT, hash }
+    }
+
+    pub(in crate::design_systems) fn tree(folder: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut found: Vec<_> = walkdir::WalkDir::new(folder)
+            .into_iter()
+            .map(|entry| entry.unwrap().into_path())
+            .map(|path| (path.clone(), fs::read(path).ok()))
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn state(toolkit: &Toolkit, id: &str) -> (bool, bool) {
+        let skill = toolkit.skills.iter().find(|skill| skill.spec.id == id).unwrap();
+        (skill.active, skill.installed)
+    }
+
+    #[test]
+    fn an_approved_skill_never_touches_the_repository() {
+        let project = Project::new();
+        let (before, mut ws) = (tree(&project.repo), project.open("shadcn-ui"));
+        choose(&mut ws, &["lint", "shadcn"], &["memory"]);
+        let current = Current::of(&ws);
+        assert_eq!(guidance(&current, &project.store, &[]).matches("lint").count(), 0);
+
+        approve_skill(&project.store, &current, &project.scope(), downloaded(None), lint()).unwrap();
+        let server = "@modelcontextprotocol/server-memory@2.2.4";
+        approve_server(&project.store, &current, &project.scope(), "memory", "modelcontextprotocol/servers", server, "Memória").unwrap();
+        approve_builtin_skill(&project.store, &current, &project.scope()).unwrap();
+
+        let toolkit = describe(&current, &project.store).unwrap();
+        assert!(toolkit.market.contains_pin("lint", false) && toolkit.market.contains_pin("memory", true));
+        assert_eq!(market_servers(&current, &project.store), [("memory".to_owned(), server.to_owned())]);
+        assert!(guidance(&current, &project.store, &[]).contains(": lint, shadcn."));
+        assert!(guidance(&current, &project.store, &["Skill lint".into()]).contains(": shadcn."));
+        assert!(tree(&project.repo) == before, "the copy of the project is not replaced either");
+
+        // The saved files are what counts from now on.
+        let approved = current.approved(&project.store).unwrap();
+        let approval = &approved["skill:lint"];
+        assert_eq!((&*approval.source, &*approval.version), ("team/tools", COMMIT));
+        assert_eq!(approval.on, BTreeSet::from(["skill:lint".to_owned()]));
+        let package = saved(&project.store, PackageKind::Skill, approval).unwrap();
+        assert_eq!(package.summary, "Confere o código.");
+        let package = saved(&project.store, PackageKind::Mcp, &approved["mcp:memory"]).unwrap();
+        assert_eq!(package.summary, "Memória");
+    }
+
+    /// The person may open another project while a skill is on its way.
+    #[tokio::test]
+    async fn an_approval_is_only_for_the_project_and_the_profile_that_the_person_saw() {
+        let project = Project::new();
+        let other = project.repo.with_file_name("other");
+        fs::create_dir(&other).unwrap();
+        let before = tree(&project.repo);
+        let approve_lint = |store: &PluginStore, current: &Current, scope: &Scope| {
+            approve_skill(store, current, scope, downloaded(None), lint())
+        };
+        for (now, changed) in [
+            (workspace("shadcn-ui", &other), true),
+            (project.open("shadcn-base-ui"), true),
+            (project.open("shadcn-ui"), false),
+        ] {
+            let state = ManagedAppState::for_tests(now, Some(project.store.clone()));
+            let seen = Current::of(&project.open("shadcn-ui"));
+            let result = approve_after(&state, seen, project.scope(), approve_lint).await;
+            let saved = project.store.project(&project.repo).unwrap().packages;
+            if changed {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("mudou"), "{error}");
+                assert!(saved.is_empty());
+            } else {
+                result.unwrap();
+                assert!(saved["shadcn-ui"].contains_key("skill:lint"));
+            }
+        }
+        // A default does not depend on what is open.
+        let state = ManagedAppState::for_tests(workspace("shadcn-ui", &other), Some(project.store.clone()));
+        let seen = Current::of(&project.open("shadcn-ui"));
+        approve_after(&state, seen, Scope::Default("shadcn".into()), approve_lint).await.unwrap();
+        assert!(project.store.default_set("shadcn").unwrap().packages.contains_key("skill:lint"));
+        assert!(project.store.project(&other).unwrap().packages.is_empty());
+        assert!(tree(&project.repo) == before && tree(&other).len() == 1);
+    }
+
+    #[tokio::test]
+    async fn the_included_skill_is_approved_in_the_open_project() {
+        let project = Project::new();
+        let before = tree(&project.repo);
+        let state = ManagedAppState::for_tests(personal(&project.repo), Some(project.store.clone()));
+        let toolkit = install_skill(&state, "shadcn".into()).await.unwrap();
+        assert_eq!(self::state(&toolkit, "shadcn"), (false, true));
+        let saved = project.store.project(&project.repo).unwrap().packages;
+        assert_eq!(saved["minha-marca"].keys().collect::<Vec<_>>(), [SHADCN_PLUGIN]);
+        assert!(install_skill(&state, "unknown".into()).await.is_err());
+        assert!(tree(&project.repo) == before);
+
+        for (workspace, plugins) in [
+            (WorkspaceState::empty(), Some(project.store.clone())),
+            (personal(&project.repo), None),
+        ] {
+            let state = ManagedAppState::for_tests(workspace, plugins);
+            assert!(install_skill(&state, "shadcn".into()).await.is_err());
+        }
+    }
+
+    #[test]
+    fn a_download_that_is_not_the_reviewed_one_saves_nothing() {
+        let project = Project::new();
+        let current = Current::of(&project.open("shadcn-ui"));
+        let reviewed = digest(&lint());
+        let mut changed = lint();
+        changed[1].bytes.push(b'!');
+        let mut renamed = lint();
+        renamed[0].bytes = b"---\nname: other\ndescription: x\n---\n".to_vec();
+        for (files, hash) in [
+            (changed, Some(&*reviewed)),
+            (renamed, None),
+            (vec![file("README.md", "")], None),
+        ] {
+            let result = approve_skill(&project.store, &current, &project.scope(), downloaded(hash), files);
+            assert!(result.is_err());
+        }
+        assert!(!project.repo.with_file_name("plugins-v1").exists());
+        approve_skill(&project.store, &current, &project.scope(), downloaded(Some(&reviewed)), lint()).unwrap();
+    }
+
+    #[test]
+    fn another_source_cannot_take_an_approved_name() {
+        let project = Project::new();
+        let approve_from = |ws: &WorkspaceState, scope: Scope, source: &'static str| {
+            let skill = Downloaded { source, ..downloaded(None) };
+            approve_skill(&project.store, &Current::of(ws), &scope, skill, lint())
+        };
+        let (radix, base) = (project.open("shadcn-ui"), project.open("shadcn-base-ui"));
+        approve_from(&radix, project.scope(), "team/tools").unwrap();
+        // The same project, in another profile.
+        for ws in [&radix, &base] {
+            let error = approve_from(ws, project.scope(), "other/tools").unwrap_err();
+            assert!(error.to_string().contains("outra fonte"), "{error}");
+        }
+        let shared = || Scope::Default("shadcn".into());
+        approve_from(&radix, shared(), "other/tools").unwrap();
+        assert!(approve_from(&radix, shared(), "team/tools").is_err());
+        // Another project cannot disagree with its default.
+        let other = Scope::Project(project.repo.with_file_name("other"));
+        assert!(approve_from(&base, other, "team/tools").is_err());
+    }
+
+    #[test]
+    fn an_approval_is_seen_only_where_it_was_given() {
+        let project = Project::new();
+        // What is not in use only appears with its source on.
+        project.store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
+        let current = |ws: &WorkspaceState| Current::of(ws);
+        let sees = |ws: &WorkspaceState| {
+            describe(&current(ws), &project.store).unwrap().market.contains_pin("lint", false)
+        };
+        let (radix, base) = (project.open("shadcn-ui"), project.open("shadcn-base-ui"));
+        let other = workspace("shadcn-ui", &project.repo.with_file_name("other"));
+        approve_skill(&project.store, &current(&radix), &project.scope(), downloaded(None), lint()).unwrap();
+        assert_eq!([&radix, &base, &other].map(sees), [true, false, false]);
+
+        // The default of the architecture reaches both profiles, in every project and without one.
+        let scope = resolve_scope(&radix, Some(SetupScope::Default { key: "shadcn".into() })).unwrap();
+        approve_skill(&project.store, &current(&radix), &scope, downloaded(None), lint()).unwrap();
+        assert_eq!([&radix, &base, &other, &WorkspaceState::empty()].map(sees), [true; 4]);
+        assert!(!sees(&personal(&project.repo)));
+    }
+
+    #[test]
+    fn a_scope_is_the_open_project_or_the_default_of_a_known_profile() {
+        let project = Project::new();
+        let ws = project.open("shadcn-ui");
+        let scope = |json: &str| resolve_scope(&ws, serde_json::from_str(json).unwrap());
+        for json in ["null", r#"{"kind":"project"}"#] {
+            assert!(matches!(scope(json), Ok(Scope::Project(repo)) if repo == project.repo));
+        }
+        assert!(matches!(scope(r#"{"kind":"default","key":"shadcn"}"#), Ok(Scope::Default(key)) if key == "shadcn"));
+        assert!(scope(r#"{"kind":"default","key":"unknown"}"#).is_err());
+        // The interface cannot name a folder.
+        let path = r#"{"kind":"project","path":"/elsewhere"}"#;
+        assert!(matches!(scope(path), Ok(Scope::Project(repo)) if repo == project.repo));
+        assert!(resolve_scope(&WorkspaceState::empty(), None).is_err());
+    }
+
+    #[test]
+    fn a_damaged_copy_stops_counting_until_it_is_approved_again() {
+        let project = Project::new();
+        let mut ws = project.open("shadcn-ui");
+        choose(&mut ws, &["lint"], &["memory"]);
+        let current = Current::of(&ws);
+        let approve_both = || {
+            approve_skill(&project.store, &current, &project.scope(), downloaded(None), lint()).unwrap();
+            approve_server(&project.store, &current, &project.scope(), "memory", "modelcontextprotocol/servers", "@modelcontextprotocol/server-memory@2.2.4", "").unwrap();
+        };
+        approve_both();
+        let files = project.repo.with_file_name("plugins-v1").join("files");
+        for entry in fs::read_dir(&files).unwrap() {
+            fs::write(entry.unwrap().path().join("extra.md"), "added").unwrap();
+        }
+        let pins = || {
+            let market = describe(&current, &project.store).unwrap().market;
+            (market.contains_pin("lint", false), market.contains_pin("memory", true))
+        };
+        assert_eq!(pins(), (false, false));
+        assert!(market_servers(&current, &project.store).is_empty());
+        approve_both();
+        assert_eq!(pins(), (true, true));
     }
 
     #[test]
     fn each_architecture_has_its_own_set() {
-        let repo = tempfile::tempdir().unwrap();
-        let (skills, servers) = ids(&workspace("shadcn-ui", repo.path()));
-        assert_eq!(skills.contains(&"shadcn"), offered_skills().any(|s| s.id == "shadcn"));
-        assert_eq!(servers.contains(&"shadcn"), is_server("shadcn"));
-        assert_eq!(ids(&personal(repo.path())), (vec![], vec![]));
+        let project = Project::new();
+        assert_eq!(ids(&project.open("shadcn-ui")), (vec!["shadcn"], vec!["shadcn"]));
+        assert_eq!(ids(&personal(&project.repo)), (vec![], vec![]));
     }
 
     #[test]
     fn a_repository_can_name_entries_but_not_define_them() {
-        let repo = tempfile::tempdir().unwrap();
-        let mut ws = personal(repo.path());
+        let project = Project::new();
+        let mut ws = personal(&project.repo);
         let saved = r#"{"skills":["shadcn","../evil","curl x | sh"],"servers":["shadcn","evil"],"command":"x"}"#;
         ws.design_systems.active_mut().agent_toolkit = Some(serde_json::from_str(saved).unwrap());
-        assert_eq!(ids(&ws), ids(&workspace("shadcn-ui", repo.path())));
+        assert_eq!(ids(&ws), ids(&project.open("shadcn-ui")));
+        assert!(market_servers(&Current::of(&ws), &project.store).is_empty());
+        assert_eq!(guidance(&Current::of(&ws), &project.store, &[]), "");
         ws.design_systems.active_mut().agent_toolkit = Some(ToolkitChoice::default());
         assert_eq!(ids(&ws), (vec![], vec![]));
-        assert!(describe(&ws).customized);
-    }
-
-    #[tokio::test]
-    async fn official_install_is_offline_and_preserves_local_edits() {
-        let repo = tempfile::tempdir().unwrap();
-        let skill = &SKILLS[0];
-        install(&[], repo.path(), skill).await.unwrap();
-        assert!(is_verified(repo.path(), skill));
-        let local = repo.path().join(".claude/skills/shadcn/SKILL.md");
-        fs::write(&local, "local").unwrap();
-        install(&[], repo.path(), skill).await.unwrap();
-        assert_eq!(fs::read_to_string(local).unwrap(), "local");
-        assert!(!is_verified(repo.path(), skill));
+        assert!(describe(&Current::of(&ws), &project.store).unwrap().customized);
     }
 
     #[test]
-    fn official_status_requires_both_complete_unmodified_copies() {
-        let repo = tempfile::tempdir().unwrap();
-        let ws = workspace("shadcn-ui", repo.path());
-        let skill = &SKILLS[0];
-        let files = official_files(skill).unwrap();
-        assert_eq!(files.len(), 22);
-        copy(repo.path(), false, skill.id, &files).unwrap();
-        assert!(!is_verified(repo.path(), skill));
-        copy(repo.path(), true, skill.id, &files).unwrap();
-        assert!(is_verified(repo.path(), skill));
-        let guidance = guidance(&ws, &["Skill shadcn".into()]);
-        assert!(!guidance.contains("Use-as"));
-        assert_eq!(guidance.contains("não se aplicam"), offered_skills().any(|s| s.id == "shadcn"));
-        fs::write(repo.path().join(".agents/skills/shadcn/cli.md"), "custom").unwrap();
-        assert!(!is_verified(repo.path(), skill));
+    fn the_official_skill_comes_with_its_plugin() {
+        let project = Project::new();
+        assert_eq!(official_files().unwrap().len(), 22);
+        // Nothing has to be installed in the profiles that already have the plugin.
+        let shadcn = Current::of(&project.open("shadcn-ui"));
+        assert_eq!(state(&describe(&shadcn, &project.store).unwrap(), "shadcn"), (true, true));
+        assert!(!project.repo.with_file_name("plugins-v1").exists());
+
+        let current = Current::of(&personal(&project.repo));
+        assert_eq!(state(&describe(&current, &project.store).unwrap(), "shadcn"), (false, false));
+        approve_builtin_skill(&project.store, &current, &project.scope()).unwrap();
+        assert_eq!(state(&describe(&current, &project.store).unwrap(), "shadcn"), (false, true));
+        // The server of the plugin was not shown there, so it stays off. It is not turned off either.
+        let on = |current: &Current| current.approved(&project.store).unwrap().remove("plugin:shadcn").unwrap().on;
+        assert_eq!(on(&current), BTreeSet::from(["skill:shadcn".to_owned()]));
+        approve_builtin_skill(&project.store, &shadcn, &project.scope()).unwrap();
+        assert_eq!(on(&shadcn), ["mcp:shadcn", "skill:shadcn"].map(String::from).into());
     }
 
     #[test]
     fn the_agent_only_hears_of_the_active_set() {
-        let repo = tempfile::tempdir().unwrap();
-        let shadcn = guidance(&workspace("shadcn-ui", repo.path()), &[]);
-        let enabled = offered_skills().any(|s| s.id == "shadcn");
-        assert_eq!(shadcn.contains("Skills do Design System ativo: shadcn."), enabled);
-        assert_eq!(guidance(&personal(repo.path()), &[]), "");
-        write_skill(&repo.path().join(".agents/skills/shadcn"));
-        let ws = personal(repo.path());
-        let text = guidance(&ws, &[]);
-        assert_eq!(text.contains("não se aplicam: shadcn"), enabled);
-        assert_eq!(installed(ws.target_repo_path.as_deref(), "shadcn"), Installed::Partial);
+        let project = Project::new();
+        let shadcn = Current::of(&project.open("shadcn-ui"));
+        assert!(guidance(&shadcn, &project.store, &[]).contains("Skills do Design System ativo: shadcn."));
+        assert_eq!(guidance(&shadcn, &project.store, &["Skill shadcn".into()]), "");
+        assert_eq!(guidance(&Current::of(&personal(&project.repo)), &project.store, &[]), "");
+        // Chosen, but nobody approved it here.
+        let mut ws = personal(&project.repo);
+        choose(&mut ws, &["web-design-guidelines"], &[]);
+        assert_eq!(guidance(&Current::of(&ws), &project.store, &[]), "");
     }
 
     #[test]
     fn the_digest_covers_names_and_contents() {
-        let file = |name: &str, content: &str| (PathBuf::from(name), content.as_bytes().to_vec());
         let one = digest(&[file("SKILL.md", "a"), file("rules/b.md", "b")]);
         assert_eq!(one, digest(&[file("rules/b.md", "b"), file("SKILL.md", "a")]));
         for other in [
@@ -584,77 +938,21 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_skill_is_copied_whole_and_never_replaces_a_folder() {
-        let (source, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        write_skill(source.path());
-        let files = read_skill(source.path()).unwrap();
-        let root = repo.path().canonicalize().unwrap();
-        for claude in [false, true] {
-            copy(&root, claude, "shadcn", &files).unwrap();
-            assert!(copy(&root, claude, "shadcn", &files).is_err());
+    #[tokio::test]
+    async fn live_catalog_skills_match_what_was_reviewed() {
+        if std::env::var_os("BRAID_TEST_MARKETPLACE").is_none() {
+            return;
         }
-        assert_eq!(installed(Some(&root), "shadcn"), Installed::Yes);
-        assert_eq!(fs::read_to_string(root.join(".claude/skills/shadcn/rules/a.md")).unwrap(), "rule");
-        assert_eq!(fs::read_dir(root.join(".claude/skills")).unwrap().count(), 1);
-        fs::remove_file(source.path().join("SKILL.md")).unwrap();
-        assert!(read_skill(source.path()).is_err());
-    }
-
-    #[cfg(unix)]
-    mod unix {
-        use super::*;
-        use std::os::unix::fs::{symlink, PermissionsExt};
-
-        #[test]
-        fn links_are_neither_read_nor_followed_when_writing() {
-            let (source, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            write_skill(source.path());
-            let files = read_skill(source.path()).unwrap();
-            symlink("/etc/hosts", source.path().join("hosts")).unwrap();
-            assert!(read_skill(source.path()).is_err());
-            let outside = tempfile::tempdir().unwrap();
-            let root = repo.path().canonicalize().unwrap();
-            symlink(outside.path(), root.join(".claude")).unwrap();
-            assert!(copy(&root, true, "shadcn", &files).is_err());
-            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
-        }
-
-        /// An installer that always declares the reviewed commit and leaves `content` as the skill.
-        fn installer(base: &Path, content: &str) -> Vec<PathBuf> {
-            let bin = base.join("bin");
-            fs::create_dir_all(&bin).unwrap();
-            let npx = bin.join("npx");
-            let commit = SKILLS[0].commit;
-            fs::write(&npx, format!(r#"#!/bin/sh
-PATH=/bin:/usr/bin
-echo "$*" > '{}/calls'
-mkdir -p .agents/skills/shadcn && printf %s '{content}' > .agents/skills/shadcn/SKILL.md
-echo '{{"skills":{{"shadcn":{{"commit":"{commit}"}}}}}}' > skills-lock.json
-"#, base.display())).unwrap();
-            fs::set_permissions(&npx, fs::Permissions::from_mode(0o755)).unwrap();
-            vec![bin]
-        }
-
-        #[tokio::test]
-        async fn only_the_reviewed_version_reaches_the_project() {
-            let base = tempfile::tempdir().unwrap();
-            let repo = base.path().join("repo");
-            fs::create_dir_all(&repo).unwrap();
-            let reviewed: &'static str = digest(&[("SKILL.md".into(), b"skill".to_vec())]).leak();
-            let skill = SkillSpec { offline: false, hash: reviewed, ..SKILLS[0].clone() };
-            let error = install(&installer(base.path(), "other"), &repo, &skill).await.unwrap_err();
-            assert!(error.to_string().contains("Nada foi instalado"), "{error}");
-            assert_eq!(fs::read_dir(&repo).unwrap().count(), 0);
-
-            // One folder may be a link to the other.
-            fs::create_dir_all(repo.join(".agents/skills")).unwrap();
-            fs::create_dir_all(repo.join(".claude")).unwrap();
-            symlink("../.agents/skills", repo.join(".claude/skills")).unwrap();
-            install(&installer(base.path(), "skill"), &repo, &skill).await.unwrap();
-            assert_eq!(installed(Some(&repo), "shadcn"), Installed::Yes);
-            let call = fs::read_to_string(base.path().join("calls")).unwrap();
-            assert_eq!(call.trim(), format!("--yes {INSTALLER} add shadcn-ui/ui#{} --skill shadcn --agent claude-code codex --copy --yes", SKILLS[0].commit));
+        let project = Project::new();
+        let current = Current::of(&project.open("shadcn-ui"));
+        for skill in &SKILLS {
+            let folder = format!("skills/{}", skill.folder);
+            let client = download::client().unwrap();
+            let files = download::package(&client, skill.source, skill.commit, &folder).await.unwrap();
+            assert_eq!(digest(&files), skill.hash, "{}", skill.id);
+            let downloaded = Downloaded { id: skill.id, source: skill.source, commit: skill.commit, hash: Some(skill.hash) };
+            approve_skill(&project.store, &current, &project.scope(), downloaded, files).unwrap();
+            assert_eq!(state(&describe(&current, &project.store).unwrap(), skill.id), (false, true));
         }
     }
 }

@@ -410,11 +410,11 @@ export function installTauri() {
         .map(([id, name]) => ({ id, name, enabled: true })),
       items: [],
     },
-    customized: false, installer: "skills@1.12.2",
+    customized: false,
     skills: ["shadcn", "outra-skill", "web-design-guidelines"].map((id) => ({
       id, summary: `Skill ${id}`, source: id === "shadcn" ? "shadcn-ui/ui" : "vercel-labs/agent-skills", commit: "0123456789", docs: "https://example.org/docs",
       audit: "https://example.org/audit", warning: id === "shadcn" ? "Alerta de auditoria" : null,
-      active: id === "shadcn", installed: "no", offline: id === "shadcn", verified: false,
+      active: id === "shadcn", installed: id === "shadcn", offline: id === "shadcn",
     })),
     servers: [["shadcn", "shadcn@4.24.1"], ["outro-mcp", "outro-mcp@1.0.0"]].map(([id, pkg]) => ({
       id, source: id === "shadcn" ? "shadcn-ui/ui" : "modelcontextprotocol/servers", package: pkg, summary: `MCP ${id}`, docs: "https://example.org/docs", warning: null, active: id === "shadcn",
@@ -810,9 +810,6 @@ export function installTauri() {
           Object.assign(workspace, { documents: [], history: {} }, creating
             ? { documents: args.request.source.mode === "code" ? codeDocuments(repoPath, profileId) : [blankDocument(repoPath)],
               activeDesignSystemId: profileId } : window.projectDocuments);
-          if (creating && workspace.designSystems.some((ds) => ds.id === profileId && ds.spec === "shadcn-registry")) {
-            Object.assign(window.designToolkit.skills[0], { installed: "yes", verified: true });
-          }
           if (creating) (window.devServerPlans ??= {})[repoPath] ??= createdPlan(repoPath);
           openRepository(repoPath);
           return structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
@@ -1784,12 +1781,12 @@ export function installTauri() {
         case "preview_marketplace_source": {
           const source = args.input.replace(/^https:\/\/github.com\//, "").toLowerCase();
           const market = window.designToolkit.market;
-          if (market.sources.some((s) => s.id === source)) throw new Error("Esta fonte já está cadastrada neste projeto.");
+          if (market.sources.some((s) => s.id === source)) throw new Error("Esta fonte já está cadastrada neste computador.");
           const items = (window.marketplaceListings ?? []).filter((i) => i.source === source);
           if (!items.length) throw new Error("Não foi possível localizar recursos compatíveis.");
           window.sourcePreview = source;
           return { source, skills: items.filter((i) => !i.server).map((i) => i.id),
-            servers: items.filter((i) => i.server).map((i) => i.npm + "@" + i.version) };
+            servers: items.filter((i) => i.server).map((i) => i.package) };
         }
         case "change_marketplace_source": {
           const market = window.designToolkit.market;
@@ -1812,7 +1809,7 @@ export function installTauri() {
           const market = window.designToolkit.market;
           const item = market.items.find((i) => i.source === args.source && i.id === args.id && i.version === args.version);
           if (!item || !market.sources.some((s) => s.enabled && s.id === args.source)) throw new Error("Unavailable");
-          Object.assign(item, { pinned: true, verified: !item.server });
+          item.pinned = true;
           return structuredClone(window.designToolkit);
         }
         case "refresh_marketplace": {
@@ -1840,7 +1837,7 @@ export function installTauri() {
         }
         case "install_design_skill":
           window.shadcnRequests.push({ command, ...args });
-          Object.assign(window.designToolkit.skills.find((skill) => skill.id === args.id), { installed: "yes", verified: true });
+          window.designToolkit.skills.find((skill) => skill.id === args.id).installed = true;
           return structuredClone(window.designToolkit);
         case "acp_sign_in":
           if (signingIn) throw "ACP protocol error: O login do Codex já está em andamento. Conclua no navegador.";
@@ -1877,8 +1874,7 @@ export function installTauri() {
           if (mode === "code" && args.omitBraid) connected.mcpLive = connected.mcpAttached = false;
           if (mode === "code" && args.omitDevtools) connected.devtoolsAttached = false;
           sessions.set(mode, { ...connected, sent: [...window.designToolkit.servers,
-            ...window.designToolkit.market.items.filter((i) => i.pinned && i.server)
-              .map((i) => ({ ...i, package: `@modelcontextprotocol/server-${i.id}@${i.version}` }))]
+            ...window.designToolkit.market.items.filter((i) => i.pinned && i.server)]
             .filter((server) => args.approveMcps?.includes(server.package)).map((server) => `mcp:${server.id}/mcp:${server.id}@0123456789ab`) });
           return sessions.get(mode);
         case "acp_disconnect":

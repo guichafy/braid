@@ -1898,7 +1898,7 @@ test("new projects connect with their toolkit and manage session resources", asy
   await button(page, "Skills e MCPs").click();
   const auto = page.getByLabel(/Conectar automaticamente os MCPs/);
   await expect(auto).toBeChecked();
-  await expect(page.getByText(/Versão oficial verificada/)).toBeVisible();
+  await expect(page.getByText(/Conteúdo conferido/)).toBeVisible();
   const session = page.getByRole("region", { name: "Sessão de Desenvolvedor" });
   await button(session, "Conectar agente").click();
   await expect(session.getByLabel("MCP shadcn")).toBeChecked();

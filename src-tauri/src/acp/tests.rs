@@ -1587,15 +1587,15 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
 #[test]
 fn only_servers_approved_for_this_connection_are_sent() {
     use super::providers::toolkit_setup;
-    use crate::design_systems::toolkit::{ServerSpec, SERVERS};
+    use crate::design_systems::toolkit::{offered_servers, ServerSpec};
     let mut cfg = provider_config(AgentProvider::Devin, "code");
-    let offered: Vec<&ServerSpec> = SERVERS.iter().collect();
+    let offered: Vec<&ServerSpec> = offered_servers().collect();
     let approve = |package: &str| vec![package.to_owned()];
     assert!(toolkit_setup(&[], Mode::Code, &cfg, &offered, &[])
         .unwrap()
         .servers
         .is_empty());
-    for server in &SERVERS {
+    for server in &offered {
         let package = approve(server.package);
         let name = server.package.rsplit_once('@').unwrap().0;
         assert!(toolkit_setup(
@@ -1633,7 +1633,7 @@ fn only_servers_approved_for_this_connection_are_sent() {
             .name,
         "memory"
     );
-    let package = approve(SERVERS[0].package);
+    let package = approve(offered[0].package);
     for flag in ["--cloud", "--sandbox"] {
         cfg.args = vec![flag.into()];
         assert!(toolkit_setup(&package, Mode::Code, &cfg, &offered, &[]).is_err());
@@ -2198,7 +2198,8 @@ async fn an_approval_for_one_connection_does_not_reach_the_next() {
     // Not even if it was written by hand.
     PluginStore::in_data(project.data.path())
         .update_project(&project.agent.repo(), |state| {
-            state.devin = Some(hash.clone())
+            state.devin = Some(hash.clone());
+            Ok(())
         })
         .unwrap();
     assert!(project.is_refused(Mode::Code, None).await);

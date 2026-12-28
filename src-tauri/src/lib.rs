@@ -23,6 +23,7 @@ use crate::acp::skills;
 use crate::acp::turn::{self as agent_turn, Mode};
 use crate::browser::{code_browser, visual_review};
 use crate::code_connect::CodeConnectEntry;
+use crate::design_systems::plugins::PluginStore;
 use crate::design_systems::registry::load_shadcn_registry_source;
 use crate::design_systems::token_agent::{build_token_task_instructions, TokenTaskKind};
 use crate::design_systems::tokens_scanner::{scan_repository_tokens, RepoTokensScan};
@@ -100,6 +101,8 @@ pub struct ManagedAppState {
     node_modules: Arc<tokio::sync::Mutex<()>>,
     mcp_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>>,
     code_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>>,
+    /// What was approved on this computer. `None` when the system has no place for the app data.
+    plugins: Option<PluginStore>,
 }
 
 impl ManagedAppState {
@@ -108,6 +111,35 @@ impl ManagedAppState {
             Mode::Design => &self.design,
             Mode::Code => &self.code,
         }
+    }
+
+    /// With nothing connected or running.
+    #[cfg(test)]
+    pub(crate) fn for_tests(workspace: WorkspaceState, plugins: Option<PluginStore>) -> Self {
+        Self {
+            workspace: Arc::new(Mutex::new(workspace)),
+            design: AcpClientManager::default(),
+            code: AcpClientManager::default(),
+            dev_server: dev_server::DevServerManager::default(),
+            workbench_preview: storybook::preview::WorkbenchPreviewManager::default(),
+            registry_preview: design_systems::registry_preview::RegistryPreviewManager::default(),
+            preview: code_browser::PreviewSlot::default(),
+            reference_cache: visual_review::ReferenceCache::default(),
+            visual_gate: visual_review::Gate::default(),
+            canvas_write: Arc::new(AtomicBool::new(false)),
+            turn: tokio::sync::Mutex::new(()),
+            page_opening: Default::default(),
+            node_modules: Default::default(),
+            mcp_bridge: Default::default(),
+            code_bridge: Default::default(),
+            plugins,
+        }
+    }
+
+    pub(crate) fn plugins(&self) -> AppResult<PluginStore> {
+        self.plugins.clone().ok_or_else(|| {
+            AppError::InvalidInput("Pasta de dados locais indisponível neste sistema.".into())
+        })
     }
 
     fn reserve_turn(&self) -> AppResult<tokio::sync::MutexGuard<'_, ()>> {
@@ -1479,7 +1511,7 @@ async fn acp_connect(
         .lock()
         .as_ref()
         .map(|b| (b.addr.clone(), b.token.clone()));
-    let (config, cwd, snapshot_path, offered, market) = {
+    let (config, cwd, snapshot_path, toolkit) = {
         let ws = state.workspace.lock();
         let cwd = ws
             .target_repo_path
@@ -1497,7 +1529,11 @@ async fn acp_connect(
         } else {
             Some(ws.write_mcp_snapshot_file()?)
         };
-        (config, cwd, snap, design_systems::toolkit::active(&ws).1, design_systems::toolkit::market_servers(&ws))
+        (config, cwd, snap, design_systems::toolkit::Current::of(&ws))
+    };
+    let market = match &state.plugins {
+        Some(store) if approve_mcps.is_some() => design_systems::toolkit::market_servers(&toolkit, store),
+        _ => Vec::new(),
     };
 
     let emitter: EventEmitter = Arc::new(move |evt: AcpUiEvent| {
@@ -1523,7 +1559,7 @@ async fn acp_connect(
             &approve_mcps.unwrap_or_default(),
             mode,
             &config,
-            &offered,
+            &toolkit.servers(),
             &market,
         )?,
         accepted_devin,
@@ -1702,7 +1738,10 @@ async fn send_prompt(
                 let omit_shadcn = excluded_resources.iter().any(|id| id == "MCP shadcn");
                 enriched.push_str(&design_systems::shadcn::guidance(&ws, braid, shadcn, omit_shadcn));
             }
-            enriched.push_str(&design_systems::toolkit::guidance(&ws, &excluded_resources));
+            if let Some(store) = &state.plugins {
+                let toolkit = design_systems::toolkit::Current::of(&ws);
+                enriched.push_str(&design_systems::toolkit::guidance(&toolkit, store, &excluded_resources));
+            }
         }
         if let Some(kind) = token_task {
             let task = build_token_task_instructions(&ws, repo, kind);
@@ -2009,6 +2048,7 @@ pub fn run() {
         visual_gate: visual_gate.clone(),
         code_bridge: code_bridge.clone(),
         mcp_bridge: mcp_bridge.clone(),
+        plugins: PluginStore::default_store().ok(),
     };
 
     let images = workspace.clone();
@@ -2256,23 +2296,7 @@ mod acp_config_tests {
         let mut workspace = WorkspaceState::empty();
         workspace.target_repo_path = Some(repo.to_path_buf());
         workspace.acp_config = config.clone();
-        let state = Arc::new(ManagedAppState {
-            workspace: Arc::new(Mutex::new(workspace)),
-            design: AcpClientManager::default(),
-            code: AcpClientManager::default(),
-            dev_server: dev_server::DevServerManager::default(),
-            workbench_preview: storybook::preview::WorkbenchPreviewManager::default(),
-            registry_preview: design_systems::registry_preview::RegistryPreviewManager::default(),
-            preview: code_browser::PreviewSlot::default(),
-            reference_cache: visual_review::ReferenceCache::default(),
-            visual_gate: visual_review::Gate::default(),
-            canvas_write: Arc::new(AtomicBool::new(false)),
-            turn: tokio::sync::Mutex::new(()),
-            page_opening: Default::default(),
-            node_modules: Default::default(),
-            mcp_bridge: Default::default(),
-            code_bridge: Default::default(),
-        });
+        let state = Arc::new(ManagedAppState::for_tests(workspace, None));
         let trust_dir = tempfile::tempdir().unwrap();
         let trust = AdapterTrustStore::with_path(trust_dir.path().join("trust.json"));
         state

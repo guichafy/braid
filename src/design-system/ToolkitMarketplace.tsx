@@ -125,7 +125,7 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
     <section aria-label="Marketplace" className="space-y-3">
       <details open className="rounded-lg border border-line bg-panel p-3">
         <summary className="cursor-pointer font-semibold text-ink">Fontes confiáveis · {enabled.length} de {sources.length} ativas</summary>
-        <p className="mt-2 text-muted">Escolha os catálogos deste projeto. Desativar uma fonte oculta suas ofertas e preserva o perfil e a sessão.</p>
+        <p className="mt-2 text-muted">Escolha os catálogos deste computador. Eles valem para todos os projetos. Desativar uma fonte oculta suas ofertas e preserva o perfil e a sessão.</p>
         <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))]">
           {sources.map(({ id, name, enabled: on, custom }) => {
             const count = catalog.filter((item) => item.source === id).length;
@@ -172,7 +172,7 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
                       {preview.skills.map((id) => <li key={"skill-" + id}>Skill · {id}</li>)}
                       {preview.servers.map((pkg) => <li key={"mcp-" + pkg}>MCP · {pkg}</li>)}
                     </ul>
-                    <p>Confira o autor antes de confiar nesta fonte. Adicioná-la permite novas consultas neste projeto. Cada instalação ou ativação exige sua escolha.</p>
+                    <p>Confira o autor antes de confiar nesta fonte. Adicioná-la permite novas consultas em todos os projetos deste computador. Cada instalação ou ativação exige sua escolha.</p>
                   </div>
                 )}
               </>
@@ -186,7 +186,7 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
             </div>
           </form>
         )}
-        {error && <p role="alert" className="mt-2 text-danger">Não foi possível salvar as fontes deste projeto.</p>}
+        {error && <p role="alert" className="mt-2 text-danger">Não foi possível salvar as fontes deste computador.</p>}
       </details>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="relative min-w-48 flex-1">
@@ -220,7 +220,7 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
           const skill = "installed" in item ? item : null;
           const kind = skill ? "skills" : "servers";
           const Icon = skill ? BookOpen : Plug;
-          const needsInstall = skill && skill.installed !== "yes";
+          const needsInstall = skill && !skill.installed;
           return (
             <article key={kind + item.id} aria-label={`${skill ? "Skill" : "MCP"} ${item.id}`} className="flex gap-3 py-4">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-accent">
@@ -260,7 +260,7 @@ export function ToolkitMarketplace({ toolkit, disabled: locked, update, confirmi
                     </div>
                   </div>
                 )}
-                {skill && skill.installed === "yes" && <p className="text-muted">{skill.verified ? (skill.marketItem ? "Cópia conferida com a fonte" : "Versão oficial verificada") : "Cópia local diferente da versão do catálogo"}</p>}
+                {skill?.installed && <p className="text-muted">Conteúdo conferido</p>}
                 {item.warning && <p className="text-danger">{item.warning}</p>}
                 {skill && confirming === item.id && <fieldset disabled={disabled}>{installation(skill)}</fieldset>}
               </div>

@@ -3,13 +3,17 @@
 
 mod active;
 mod assemble;
+pub(crate) mod download;
 mod format;
 mod repository;
 mod store;
 
 pub(crate) use assemble::{remove_stale, renew};
-pub(crate) use format::{digest, exact, hex, skill_permissions, sorted};
-pub(crate) use store::{is_executable, not_saved, read_tree, read_up_to, PluginStore};
+pub(crate) use format::{digest, exact, hex, read_package, skill_permissions, sorted};
+pub(crate) use store::{
+    builtin, default_key, is_executable, not_saved, read_tree, read_up_to, Approval, PluginStore,
+    Scope, SetupScope,
+};
 
 use crate::error::{AppError, AppResult};
 use serde::Serialize;

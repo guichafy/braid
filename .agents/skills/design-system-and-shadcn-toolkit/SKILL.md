@@ -31,7 +31,7 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
 
 3. **Skills e MCPs por Design System (`toolkit.rs`):**
    - `.braid/design-systems.json` guarda apenas nomes de skills/MCPs; versões, commits e hashes ficam exclusivamente em `toolkit.rs`.
-   - Ao atualizar um commit de skill em `toolkit.rs`, releia todos os arquivos baixados e atualize `hash` com `digest()` real (nunca confie no hash declarado pelo instalador). A cópia para `.agents/skills` e `.claude/skills` nunca substitui pasta existente nem segue symlinks externos.
+   - Ao atualizar um commit de skill em `toolkit.rs`, releia todos os arquivos baixados e atualize `hash` com `digest()` real. A aprovação guarda os arquivos no `PluginStore`, nos dados do app, e nunca grava no repositório.
 
 4. **Temas shadcn e Code Connect (`shadcn_theme.rs`, `code_connect/`):**
    - Sincronização em disco (`allow_disk_sync = true`) só ocorre via ação explícita na UI, nunca pelo MCP de Design (`allow_disk_sync = false`).

@@ -3,7 +3,8 @@
 //! from it.
 //!
 //! `files/<digest>/` has the files of a package. `defaults/` and `projects/` have one JSON file per
-//! Design System key or project path, named by the hash of that text. `data/<plugin>/` is
+//! Design System key or project path, named by the hash of that text. `market.json` has the sources and the
+//! last catalog, which are only offers. `data/<plugin>/` is
 //! where a plugin keeps what it writes, and is never cleaned. The folders of the sessions are in another
 //! place, because they can always be built again.
 //!
@@ -12,6 +13,7 @@
 use super::format::{digest, hex, read_package};
 use super::{check_limits, invalid, is_safe_path, PackageFile, PackageKind, MAX_BYTES, MAX_FILES};
 use crate::acp::config_store::{cache_file_path, data_file_path, write_private_atomic};
+use crate::design_systems::marketplace::Catalog;
 use crate::design_systems::{shadcn_cli, toolkit, DesignSystemProfile};
 use crate::error::{AppError, AppResult};
 use parking_lot::Mutex;
@@ -26,16 +28,21 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Only for this process: with the app opened twice, one can still lose what the other saved.
-static PROJECT_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 const STORE: &str = "plugins-v1";
 const FILES: &str = "files";
 const DEFAULTS: &str = "defaults";
 const PROJECTS: &str = "projects";
 const DATA: &str = "data";
+const MARKET: &str = "market.json";
+/// The last one that could not be read, for who wants to recover something from it.
+const DAMAGED_MARKET: &str = "market.damaged.json";
 /// Starts the name of a folder that is not ready, or is about to be removed.
 pub(super) const TEMPORARY: &str = ".tmp-";
 const MAX_STATE_BYTES: u64 = 1024 * 1024;
+/// Every source adds up to 80 entries, each with its text.
+const MAX_MARKET_BYTES: u64 = 8 * 1024 * 1024;
 /// How many times another process may get in the way while a package is put in place.
 const ATTEMPTS: usize = 5;
 /// Shared by every profile of the shadcn architecture.
@@ -44,12 +51,24 @@ const SHADCN: &str = "shadcn";
 const PACKAGE_FILES: &str = "os arquivos do pacote";
 const DEFAULT_SET: &str = "o padrão do Design System";
 const PROJECT_STATE: &str = "as escolhas do projeto";
+const SOURCES: &str = "as fontes do marketplace";
 
 /// Whose set of packages is read or changed.
 pub(crate) enum Scope {
     Project(PathBuf),
     /// A `default_key`.
     Default(String),
+}
+
+/// What the interface sends in the place of a `Scope`: it never chooses the path of a project.
+#[derive(Default, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SetupScope {
+    #[default]
+    Project,
+    Default {
+        key: String,
+    },
 }
 
 /// Has no `Debug`: the source of a package added by hand can be a private address.
@@ -91,7 +110,8 @@ pub(crate) struct ProjectState {
     pub braid: Option<bool>,
     /// Repository item id → hash that was included.
     pub repository: BTreeMap<String, String>,
-    /// Profile id → approvals, only when customized.
+    /// Profile id → what was approved only in this project. A profile can have approvals here without the person
+    /// having customized its set, and then those of the default also count.
     pub packages: BTreeMap<String, BTreeMap<String, Approval>>,
     /// Profile id → digest of the default last accepted or refused.
     pub seen_default: BTreeMap<String, String>,
@@ -99,6 +119,7 @@ pub(crate) struct ProjectState {
     pub devin: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct PluginStore {
     root: PathBuf,
     sessions: PathBuf,
@@ -238,6 +259,19 @@ impl PluginStore {
         self.save_state(DEFAULTS, key.as_bytes(), set, DEFAULT_SET)
     }
 
+    /// Reads, changes and saves a default, like `update_project`.
+    pub fn update_default(
+        &self,
+        key: &str,
+        change: impl FnOnce(&mut DefaultSet) -> AppResult<()>,
+    ) -> AppResult<DefaultSet> {
+        let _guard = WRITE_LOCK.lock();
+        let mut set = self.default_set(key)?;
+        change(&mut set)?;
+        self.save_default(key, &set)?;
+        Ok(set)
+    }
+
     /// `repo` must be the open project's path, which is already canonical: another spelling is another
     /// project.
     pub fn project(&self, repo: &Path) -> AppResult<ProjectState> {
@@ -255,16 +289,53 @@ impl PluginStore {
 
     /// Reads, changes and saves the state of a project. Everything that changes it must pass here: Designer and
     /// Desenvolvedor can do it at the same time, and `save_project` alone would lose what the other one saved.
+    /// Nothing is saved when `change` refuses.
     pub fn update_project(
         &self,
         repo: &Path,
-        change: impl FnOnce(&mut ProjectState),
+        change: impl FnOnce(&mut ProjectState) -> AppResult<()>,
     ) -> AppResult<ProjectState> {
-        let _guard = PROJECT_WRITE_LOCK.lock();
+        let _guard = WRITE_LOCK.lock();
         let mut state = self.project(repo)?;
-        change(&mut state);
+        change(&mut state)?;
         self.save_project(repo, &state)?;
         Ok(state)
+    }
+
+    /// The sources of this computer and what they offered the last time. A damaged file counts as an empty one,
+    /// because it only has offers, and would otherwise stop every project.
+    pub fn market(&self) -> AppResult<Catalog> {
+        Ok(self.read_market()?.unwrap_or_default())
+    }
+
+    /// `None` when the file is damaged.
+    fn read_market(&self) -> AppResult<Option<Catalog>> {
+        match self.read_json::<Catalog>(&self.root.join(MARKET), MAX_MARKET_BYTES) {
+            Ok(saved) => Ok(Some(saved.map(Catalog::checked).unwrap_or_default())),
+            Err(e) if e.kind() == ErrorKind::InvalidData => Ok(None),
+            Err(_) => Err(not_read(SOURCES)),
+        }
+    }
+
+    /// The only way to change `market.json`, like `update_project`. Answers what `change` does. A damaged file
+    /// is kept under another name, in the place of the previous one.
+    pub fn update_market<T>(
+        &self,
+        change: impl FnOnce(&mut Catalog) -> AppResult<T>,
+    ) -> AppResult<T> {
+        let _guard = WRITE_LOCK.lock();
+        let saved = self.read_market()?;
+        let damaged = saved.is_none();
+        let mut catalog = saved.unwrap_or_default();
+        let answer = change(&mut catalog)?;
+        if damaged {
+            // The folder is checked first, because the path of the file goes through it.
+            self.private_folder(&self.root)
+                .and_then(|()| fs::rename(self.root.join(MARKET), self.root.join(DAMAGED_MARKET)))
+                .map_err(|_| not_saved(SOURCES))?;
+        }
+        self.save_json(&self.root.join(MARKET), MAX_MARKET_BYTES, &catalog, SOURCES)?;
+        Ok(answer)
     }
 
     /// The next version of the app may embed other files, and an approval is only for these.
@@ -402,34 +473,37 @@ impl PluginStore {
         key: &[u8],
         what: &str,
     ) -> AppResult<Option<T>> {
-        let read = || -> io::Result<Option<T>> {
-            if !self.has_folder(&self.root.join(folder))? {
-                return Ok(None);
-            }
-            let path = self.state_path(folder, key);
-            // The read below follows a link put here after this check. That takes someone who can already
-            // write to the app data, and so change the file itself.
-            match metadata(&path)? {
-                None => return Ok(None),
-                Some(found) if !found.is_file() => return Err(refused()),
-                Some(_) => {}
-            }
-            let bytes = read_up_to(&path, MAX_STATE_BYTES)?;
-            // serde also reads a struct from a list, so `[]` would pass for an empty state.
-            if bytes.trim_ascii_start().first() != Some(&b'{') {
-                return Err(refused());
-            }
-            // `refused` because serde has another kind for a file that ends too soon.
-            serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(|_| refused())
-        };
-        read().map_err(|e| match e.kind() {
-            ErrorKind::InvalidData => invalid(format!(
-                "Não foi possível ler {what} nos dados do app. O arquivo está danificado."
-            )),
-            _ => not_read(what),
-        })
+        self.read_json(&self.state_path(folder, key), MAX_STATE_BYTES)
+            .map_err(|e| match e.kind() {
+                ErrorKind::InvalidData => invalid(format!(
+                    "Não foi possível ler {what} nos dados do app. O arquivo está danificado."
+                )),
+                _ => not_read(what),
+            })
+    }
+
+    /// `InvalidData` is a damaged file, or something else in its place.
+
+    fn read_json<T: DeserializeOwned>(&self, path: &Path, limit: u64) -> io::Result<Option<T>> {
+        if !self.has_folder(path.parent().ok_or_else(refused)?)? {
+            return Ok(None);
+        }
+        // The read below follows a link put here after this check. That takes someone who can already
+        // write to the app data, and so change the file itself.
+        match metadata(path)? {
+            None => return Ok(None),
+            Some(found) if !found.is_file() => return Err(refused()),
+            Some(_) => {}
+        }
+        let bytes = read_up_to(path, limit)?;
+        // serde also reads a struct from a list, so `[]` would pass for an empty state.
+        if bytes.trim_ascii_start().first() != Some(&b'{') {
+            return Err(refused());
+        }
+        // `refused` because serde has another kind for a file that ends too soon.
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| refused())
     }
 
     fn save_state(
@@ -439,16 +513,26 @@ impl PluginStore {
         state: &impl Serialize,
         what: &str,
     ) -> AppResult<()> {
+        self.save_json(&self.state_path(folder, key), MAX_STATE_BYTES, state, what)
+    }
+
+    fn save_json(
+        &self,
+        path: &Path,
+        limit: u64,
+        state: &impl Serialize,
+        what: &str,
+    ) -> AppResult<()> {
         let bytes = serde_json::to_vec(state).map_err(|_| not_saved(what))?;
-        if bytes.len() as u64 > MAX_STATE_BYTES {
+        if bytes.len() as u64 > limit {
             return Err(invalid(format!(
                 "Não foi possível guardar {what}: os dados passam do limite de {} MiB.",
-                MAX_STATE_BYTES / (1024 * 1024)
+                limit / (1024 * 1024)
             )));
         }
         let save = || -> AppResult<()> {
-            self.private_folder(&self.root.join(folder))?;
-            write_private_atomic(&self.state_path(folder, key), &bytes)
+            self.private_folder(path.parent().ok_or_else(refused)?)?;
+            write_private_atomic(path, &bytes)
         };
         save().map_err(|_| not_saved(what))
     }
@@ -490,9 +574,9 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
         file(".claude-plugin/plugin.json".into(), manifest.into()),
         file(".mcp.json".into(), servers.into()),
     ];
-    for (path, bytes) in toolkit::official_files(&toolkit::SKILLS[0])? {
-        let path = path.to_string_lossy().replace('\\', "/");
-        files.push(file(format!("skills/shadcn/{path}"), bytes));
+    for skill in toolkit::official_files()? {
+        let path = skill.path.to_string_lossy().replace('\\', "/");
+        files.push(file(format!("skills/shadcn/{path}"), skill.bytes));
     }
     let items = read_package(PackageKind::Plugin, &mut files, None)?.items;
     let approval = Approval {
@@ -727,7 +811,10 @@ mod tests {
         let (_folder, store) = store();
         let repo = Path::new("/repo");
         let state = store
-            .update_project(repo, |state| state.braid = Some(false))
+            .update_project(repo, |state| {
+                state.braid = Some(false);
+                Ok(())
+            })
             .unwrap();
         let path = store.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
         let mut saved: serde_json::Value =
@@ -749,6 +836,7 @@ mod tests {
                     PluginStore::in_data(data)
                         .update_project(repo, |state| {
                             state.dismissed.insert(id.to_string());
+                            Ok(())
                         })
                         .unwrap()
                 });
@@ -756,6 +844,147 @@ mod tests {
         });
         let state = PluginStore::in_data(folder.path()).project(repo).unwrap();
         assert_eq!(state.dismissed.len(), 8);
+    }
+
+    /// Each one also reads and saves a whole file.
+    #[test]
+    fn changes_to_the_sources_and_to_a_default_at_the_same_time_are_all_kept() {
+        let (folder, _) = store();
+        std::thread::scope(|scope| {
+            for id in 0..8 {
+                let data = folder.path();
+                scope.spawn(move || {
+                    let store = PluginStore::in_data(data);
+                    store
+                        .update_market(|catalog| catalog.trust(&format!("team/tools-{id}")))
+                        .unwrap();
+                    store
+                        .update_default("shadcn", |set| {
+                            set.packages.insert(format!("skill:{id}"), approval("a"));
+                            Ok(())
+                        })
+                        .unwrap()
+                });
+            }
+        });
+        let store = PluginStore::in_data(folder.path());
+        let catalog = store.market().unwrap();
+        for id in 0..8 {
+            assert!(catalog.enabled(&format!("team/tools-{id}")), "{id}");
+        }
+        // The one that comes with the app is still there.
+        assert_eq!(store.default_set("shadcn").unwrap().packages.len(), 9);
+    }
+
+    #[test]
+    fn a_refused_change_saves_nothing() {
+        let (_folder, store) = store();
+        let repo = Path::new("/repo");
+        let refuse = || Err(invalid("não"));
+        assert!(store
+            .update_project(repo, |state| {
+                state.braid = Some(true);
+                refuse()
+            })
+            .is_err());
+        assert!(store
+            .update_default("other", |set| {
+                set.braid = false;
+                refuse()
+            })
+            .is_err());
+        assert!(store
+            .update_market(|catalog| catalog.trust("team/tools").and_then(|()| refuse()))
+            .is_err());
+        assert!(!store.root.exists());
+    }
+
+    #[test]
+    fn damaged_sources_are_set_aside_by_the_next_change() {
+        let (_folder, store) = store();
+        let path = store.root.join(MARKET);
+        let names = || {
+            let mut names: Vec<_> = fs::read_dir(&store.root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        for text in ["", "[]", "{"] {
+            store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
+            fs::write(&path, text).unwrap();
+            // Reading, or a change that is refused, leaves everything as it is.
+            assert!(!store.market().unwrap().enabled("team/tools"));
+            assert!(store.update_market(|_| Err::<(), _>(invalid("não"))).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+
+            store.update_market(|catalog| catalog.trust("team/other")).unwrap();
+            store.update_market(|_| Ok(())).unwrap();
+            let market = store.market().unwrap();
+            assert!(market.enabled("team/other") && !market.enabled("team/tools"));
+            assert_eq!(names(), [DAMAGED_MARKET, MARKET], "only the last one is kept");
+            assert_eq!(fs::read_to_string(store.root.join(DAMAGED_MARKET)).unwrap(), text);
+            store.update_market(|catalog| catalog.untrust("team/other")).unwrap();
+        }
+    }
+
+    /// Another version of the app may have written an entry that this one cannot read.
+    #[test]
+    fn an_unreadable_offer_does_not_take_the_others() {
+        let (_folder, store) = store();
+        store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
+        let path = store.root.join(MARKET);
+        let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for (list, other) in [
+            ("cached", serde_json::json!({ "id": 7 })),
+            ("preview", serde_json::json!(null)),
+            ("added", serde_json::json!({ "url": "x" })),
+            ("disabled", serde_json::json!([])),
+        ] {
+            saved[list].as_array_mut().unwrap().insert(0, other);
+        }
+        fs::write(&path, saved.to_string()).unwrap();
+        store.update_market(|catalog| {
+            assert!(catalog.enabled("team/tools"));
+            assert!(catalog.offers("team/tools", "lint"));
+            Ok(())
+        }).unwrap();
+        assert!(!store.root.join(DAMAGED_MARKET).exists());
+    }
+
+    /// Setting it aside must not follow a link, and a file that cannot be read may be fine.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_damaged_file_of_the_app_is_set_aside() {
+        let (folder, store) = store();
+        store.update_market(|catalog| catalog.trust("team/tools")).unwrap();
+        let path = store.root.join(MARKET);
+        let outside = folder.path().join("outside.json");
+        fs::rename(&path, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        let before = fs::read(&outside).unwrap();
+        assert!(!store.market().unwrap().enabled("team/tools"));
+        store.update_market(|_| Ok(())).unwrap();
+        assert_eq!(fs::read(&outside).unwrap(), before);
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+        if fs::read(&path).is_ok() {
+            return; // An administrator reads it anyway.
+        }
+        let message = failure(store.market());
+        assert!(message.contains("as fontes do marketplace") && message.contains("permissões"), "{message}");
+        assert!(store.update_market(|_| Ok(())).is_err());
+
+        // The whole folder is a link.
+        let real = folder.path().join("real");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&path, "{").unwrap();
+        fs::rename(&store.root, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &store.root).unwrap();
+        assert!(store.update_market(|_| Ok(())).is_err());
+        assert_eq!(fs::read_to_string(real.join(MARKET)).unwrap(), "{");
     }
 
     /// Only the marketplace entry says that this is a plugin, and what it has.

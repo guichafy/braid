@@ -5,7 +5,7 @@ Gerencia o workspace (`.fig`, `Biblioteca.ds.fig`, repositório, Design Systems,
 ## Mapa do módulo
 
 - [mod.rs](mod.rs) — `WorkspaceState`, `WorkspaceSnapshot`, `Repository::apply`, snapshot MCP, histórico/modos e gravação `.fig`.
-- [sync.rs](sync.rs), [project.rs](project.rs) e [origin.rs](origin.rs) — diferenças por revisão, abertura/criação (`Step`, skills offline) e créditos em `README.md`.
+- [sync.rs](sync.rs), [project.rs](project.rs) e [origin.rs](origin.rs) — diferenças por revisão, abertura/criação (`Step`) e créditos em `README.md`.
 - [baseline.rs](baseline.rs), [design_start.rs](design_start.rs) e [fig_preview.rs](fig_preview.rs) — marcos por quadro, início por design importado e prévia rápida de `.fig`.
 - [web_app/mod.rs](web_app/mod.rs), [theme.rs](web_app/theme.rs), [scheme.rs](web_app/scheme.rs), [color.rs](web_app/color.rs) — base (`stack_for`/`primitives`), [templates/web/](../../templates/web) e cores/contraste.
 - [web_app/pages.rs](web_app/pages.rs), [design_colors.rs](web_app/design_colors.rs), [imports.rs](web_app/imports.rs), [export.rs](web_app/export.rs) — rotas (`screens`, `Source::Code`), cores do design, checagem de imports (**Design System ativo**) e CSS de **Tokens**.
@@ -15,7 +15,7 @@ Gerencia o workspace (`.fig`, `Biblioteca.ds.fig`, repositório, Design Systems,
 
 ## Invariantes críticos
 
-- **Preparação isolada e criação (`project.rs`):** monte o novo `WorkspaceState` isoladamente antes da troca. Novos arquivos — incluindo `skill.offline` em `.agents/skills` e `.claude/skills` — passam por `Created` (sem sobrescrita/`write_atomic`; em erro, remove só o criado).
+- **Preparação isolada e criação (`project.rs`):** monte o novo `WorkspaceState` isoladamente antes da troca. Novos arquivos passam por `Created` (sem sobrescrita/`write_atomic`; em erro, remove só o criado).
 - **Troca de repositório e baselines.** `Repository::apply` mantém `.fig` abertos e reinicia o MCP e os temas de sessão ao mudar a raiz. Limpa `pending_theme_references` também ao recarregar perfis salvos. Redefine `Bypass` ao sair de um repositório já selecionado. A seleção automática de `shadcn-base-ui` serve apenas como padrão sem perfis salvos. `.fig` ainda sem caminho migram `pending_baseline_roots` no primeiro salvamento, com aviso pós-escrita em caso de falha.
 - **Conflito de disco.** `on_disk` compara com o último hash gravado em `written_files` ou, na ausência dele, com `RawFigArchive::hash`. `mark_document_saved` registra o novo hash em `written_files`. `save_requested` pede confirmação antes de sobrescrever o arquivo do próprio documento se ele mudou no disco.
 - **Camadas do app.** `compose` aplica `common` e `shared/tailwind`. Para shadcn/ui, carrega `shared/shadcn` e a base `stacks/shadcn` (Radix UI) ou `stacks/shadcn-base` (Base UI). Para Tailwind, carrega `stacks/tailwind`. A camada `screens` entra apenas com páginas de design ou ao iniciar por código. Preserve o prefixo `_` em `_gitignore`, `_AGENTS.md` e `_CLAUDE.md`, a biblioteca `Biblioteca.ds.fig` (`has_library`) e a paridade de `stack_for`/`primitives` com `appDetails`. [src/lib/projects.ts](../../../src/lib/projects.ts)
