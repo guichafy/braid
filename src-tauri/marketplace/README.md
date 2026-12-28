@@ -1,10 +1,12 @@
 # Fontes do marketplace
 
+As fontes oferecem skills e MCPs avulsos. Ainda não oferecem plugins.
+
 Em **Desenvolvedor → Componentes → Plugins → Explorar → Gerenciar fontes**, marque as fontes que devem aparecer. O Braid guarda a escolha e a última consulta nos dados locais do aplicativo, em `plugins-v1/market.json`, e elas valem para todos os projetos deste computador. As versões aprovadas ficam na mesma pasta, por projeto e perfil. Nada disso acompanha um clone do repositório.
 
 As versões anteriores guardavam as fontes e as aprovações por projeto, em `marketplace-v1/`. O Braid não lê nem apaga esses arquivos. Depois de atualizar, cadastre as fontes e aprove os recursos de novo.
 
-Se `market.json` estiver danificado, o Braid volta às fontes incluídas no app, os recursos aprovados continuam valendo, e a aba **Plugins** avisa. A próxima mudança ou consulta sua guarda o arquivo danificado como `market.damaged.json`, no lugar do anterior. Cadastre de novo as fontes que você tinha adicionado.
+Se `market.json` estiver danificado, o Braid volta às fontes incluídas no app, os recursos aprovados continuam valendo, e a aba **Plugins** avisa. A próxima mudança ou consulta feita pela pessoa guarda o arquivo danificado como `market.damaged.json`, no lugar do anterior. Cadastre de novo as fontes que você tinha adicionado.
 
 | Fonte | Recursos |
 | --- | --- |
