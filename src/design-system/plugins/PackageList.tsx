@@ -4,7 +4,7 @@ import { activeLabel, isOn, itemName, kindLabel, packageOrigin } from "../../lib
 import { api } from "../../lib/tauri";
 import type { SetupItem, SetupPackage } from "../../types";
 import { ActionButton, Described, Foreign, Lines, PageLink, Refusal, rows, Summary, Switch } from "./controls";
-import { projectScope, type SetupChanges } from "./useAgentSetup";
+import type { SetupChanges } from "./useAgentSetup";
 
 interface Props {
   packages: SetupPackage[];
@@ -47,6 +47,7 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
   const turn = useTurn(pkg, changes, rest.onReview);
   const item = pkg.items[0];
   const canTurn = connected && pkg.known;
+  const inDefault = changes.scope.kind === "default";
   const itemProps = { pkg, connected, locked, changes, all: rest.all, reasons: rest.reasons, onReview: rest.onReview };
   return (
     <article aria-labelledby={heading} className="space-y-2 p-4">
@@ -72,7 +73,7 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
         <Refusal at={pkg.key} failure={changes.failure} />
         {pkg.summary && <Described text={pkg.summary} />}
         {!plugin && item && <ItemNotes {...itemProps} item={item} skipSummary={pkg.summary} />}
-        {!pkg.known && <Unknown pkg={pkg} connected={connected} offered={isOffered(pkg)} approvable={isApprovable(pkg)} />}
+        {!pkg.known && <Unknown pkg={pkg} connected={connected} offered={isOffered(pkg)} approvable={isApprovable(pkg)} inDefault={inDefault} />}
         {!!pkg.unsupported.length && (
           <p className="text-muted">Nenhum agente recebe: <Foreign>{pkg.unsupported.join(", ")}</Foreign>.</p>
         )}
@@ -89,7 +90,11 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
               onClick={() => onExplore(pkg.name)}>Revisar em Explorar</ActionButton>
           )}
           {pkg.docs && <PageLink label="Documentação" name={pkg.name} url={pkg.docs} />}
-          {connected && !(pkg.builtin && pkg.known) && (
+          {inDefault && pkg.builtin && !pkg.known && (
+            <ActionButton className="text-accent hover:underline" label={`Usar o plugin deste Braid: ${pkg.name}`} locked={locked}
+              onClick={() => void changes.change(pkg.key, () => api.acceptBuiltin(changes.scope, pkg.key))}>Usar o plugin deste Braid</ActionButton>
+          )}
+          {connected && !(pkg.builtin && (pkg.known || inDefault)) && (
             <ActionButton className={quiet + " hover:text-danger"} label={`Remover ${pkg.name}`} locked={locked}
               icon={<Trash2 className="size-3.5" aria-hidden="true" />} onClick={() => onRemove(pkg)}>Remover</ActionButton>
           )}
@@ -104,11 +109,11 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
   );
 }
 
-function Unknown({ pkg, connected, offered, approvable }: Record<"connected" | "offered" | "approvable", boolean> & { pkg: SetupPackage }) {
+function Unknown({ pkg, connected, offered, approvable, inDefault }: Record<"connected" | "offered" | "approvable" | "inDefault", boolean> & { pkg: SetupPackage }) {
   if (approvable) return <p>O padrão já tem este item.{connected && " Aprove no começo desta página."}</p>;
   const exit = !connected ? ""
     : offered ? " Revise o item em Explorar para instalá-lo aqui."
-    : pkg.kind === "plugin" ? " Remova o plugin ou volte ao padrão."
+    : pkg.kind === "plugin" ? inDefault ? pkg.builtin ? "" : " Remova o plugin." : " Remova o plugin ou volte ao padrão."
     : " Nenhuma fonte ativa oferece este item. Adicione a fonte em Explorar ou remova o item.";
   return (
     <p className="text-warning">
@@ -175,10 +180,10 @@ function ItemNotes({ pkg, item, all, reasons, locked, changes, onReview, skipSum
 }
 
 /** Changes only `ids`, or every item without them. Hooks, and what is not approved here, go through a review first. */
-function useTurn(pkg: SetupPackage, { change }: SetupChanges, onReview: Props["onReview"]) {
+function useTurn(pkg: SetupPackage, { scope, change }: SetupChanges, onReview: Props["onReview"]) {
   return (at: string, on: boolean, ids?: string[]) => {
     const asked = pkg.items.filter((item) => !ids || ids.includes(item.id));
     if (on && asked.some((item) => !isOn(item) && (item.state === "review" || item.kind === "hook"))) onReview(pkg, ids);
-    else void change(at, () => api.setPackageItems(projectScope, pkg, asked.map((item) => item.id), on));
+    else void change(at, () => api.setPackageItems(scope, pkg, asked.map((item) => item.id), on));
   };
 }

@@ -7,6 +7,7 @@ import type {
   SeenItem,
   SetupItem,
   SetupPackage,
+  ToolkitDefault,
 } from "../types/index.ts";
 
 const kinds: Record<string, string> = {
@@ -135,17 +136,18 @@ export function pendingChanges(
   };
 }
 
-/** By id, how to call each item so that no two have the same name. */
-export function distinctNames(items: Pick<RepositoryItem, "id" | "kind" | "name" | "path">[]): Map<string, string> {
-  const names = new Map(items.map((item) => [item.id, itemName(item)]));
+/** By id, a name for each item. While two are the same, each suffix is added to both. */
+function toldApart<T extends { id: string }>(
+  items: T[],
+  nameOf: (item: T) => string,
+  suffixes: ((item: T, order: number) => string)[],
+): Map<string, string> {
+  const names = new Map(items.map((item) => [item.id, nameOf(item)]));
   const repeated = (id: string) => {
     const name = names.get(id)?.toLowerCase();
     return [...names].filter(([, other]) => other.toLowerCase() === name).map(([other]) => other);
   };
-  for (const suffix of [
-    (item: { path: string }) => ` em ${item.path}`,
-    (_: unknown, order: number) => `, ${order + 1}`,
-  ]) {
+  for (const suffix of suffixes) {
     const same = items.map((item) => repeated(item.id));
     items.forEach((item, index) => {
       if (same[index].length > 1) names.set(item.id, names.get(item.id) + suffix(item, same[index].indexOf(item.id)));
@@ -153,6 +155,20 @@ export function distinctNames(items: Pick<RepositoryItem, "id" | "kind" | "name"
   }
   return names;
 }
+
+const byOrder = (_: unknown, order: number) => `, ${order + 1}`;
+
+/** By id, how to call each item so that no two have the same name. */
+export const distinctNames = (items: Pick<RepositoryItem, "id" | "kind" | "name" | "path">[]) =>
+  toldApart(items, itemName, [(item) => ` em ${item.path}`, byOrder]);
+
+/** By key, how to call each default. The name of a profile comes from the repository, which can give the same one to
+ *  two of them, or the one of shadcn/ui. */
+export const defaultNames = (defaults: ToolkitDefault[]) => toldApart(
+  defaults.map(({ key, name }) => ({ id: key, name })),
+  ({ id, name }) => name || `Perfil ${id}`,
+  [({ id }) => id === "shadcn" ? " · do Braid" : ` · perfil ${id}`, byOrder],
+);
 
 /** By id, how to call each entry of a delivery. The copies of a skill keep the names that the repository list gives them. */
 export function deliveryNames({ sent, left }: Delivery, repository: Parameters<typeof distinctNames>[0]): Map<string, string> {

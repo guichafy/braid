@@ -1318,9 +1318,16 @@ export interface RepositoryItem {
   state: "included" | "excluded" | "review";
 }
 
+/** What the person had on the screen. Going back to the default and answering `defaultUpdate` send it back, because
+ *  another project or profile can have the same default. */
+export interface ShownProject {
+  /** `targetRepoPath` of the workspace on the screen, and not what the backend has open now. */
+  project: string;
+  profile: string;
+}
+
 export interface AgentSetup {
-  /** Id of the active profile. Going back to the default and answering `defaultUpdate` send it back, because two
-   *  profiles can share a default. */
+  /** Id of the active profile, for `ShownProject`. */
   profile: string;
   /** Name of the Design System that has the default. */
   designSystem: string;

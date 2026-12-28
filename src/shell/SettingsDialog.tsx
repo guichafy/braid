@@ -1,5 +1,5 @@
 import { AgentDiagnostic } from "./AgentDiagnostic";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { McpActivity } from "./McpActivity";
 import { ShieldAlert, X } from "lucide-react";
 import {
@@ -26,8 +26,15 @@ import type {
   DetectedAgent,
 } from "../types";
 
+const sections = ["Agente", "Design Systems"] as const;
+export type SettingsSection = (typeof sections)[number];
+
 interface SettingsDialogProps {
   open: boolean;
+  section: SettingsSection;
+  onSection: (section: SettingsSection) => void;
+  /** The section of the Design Systems, which saves by itself. It exists from the first visit until the dialog closes. */
+  defaults: ReactNode;
   config: AcpHarnessConfig;
   session: AcpSessionInfo;
   detectedAgents: DetectedAgent[];
@@ -56,6 +63,9 @@ function installHint(provider: AgentProvider): string {
 
 export function SettingsDialog({
   open,
+  section,
+  onSection,
+  defaults,
   config,
   session,
   detectedAgents,
@@ -67,6 +77,8 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const [visited, setVisited] = useState(false);
+  const inDefaults = section === "Design Systems";
   const formId = useId();
   const initial = permissionSettings(config);
   const savedProvider = initial.provider;
@@ -162,6 +174,8 @@ export function SettingsDialog({
     }
   }, [open]);
 
+  useEffect(() => setVisited((before) => open && (before || inDefaults)), [open, inDefaults]);
+
   // Fallback for light-dismiss in engines (e.g. WebKit/Safari) without native closedby support
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -177,6 +191,8 @@ export function SettingsDialog({
     if (!("closedBy" in HTMLDialogElement.prototype)) {
       let pressedOutside = false;
       const isOutside = (e: PointerEvent) => {
+        // A click in a dialog over this one arrives here too.
+        if (e.target !== dialog) return false;
         const r = dialog.getBoundingClientRect();
         return (
           e.clientX < r.left ||
@@ -292,11 +308,13 @@ export function SettingsDialog({
       ref={dialogRef}
       aria-labelledby={titleId}
       className="braid-dialog"
+      // The same height in every section, also in the one without a footer.
+      style={{ maxWidth: "min(860px, calc(100vw - 32px))", height: 840 }}
       {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-4">
         <h1 id={titleId} className="text-sm font-semibold text-ink">
-          Agente e contexto do projeto
+          Configurações
         </h1>
         <button
           type="button"
@@ -308,7 +326,17 @@ export function SettingsDialog({
         </button>
       </div>
 
-      <div className="braid-scroll space-y-4 overflow-y-auto p-5 text-xs">
+      <div className="flex min-h-0 flex-auto">
+      <div role="group" aria-label="Seções de Configurações" className="flex w-40 shrink-0 flex-col gap-1 border-r border-line bg-workspace p-3 text-xs">
+        {sections.map((name) => (
+          <button key={name} type="button" aria-pressed={section === name} onClick={() => onSection(name)}
+            className="rounded-md px-3 py-2 text-left font-medium text-muted hover:bg-hover hover:text-ink aria-pressed:bg-selected aria-pressed:text-accent">
+            {name}
+          </button>
+        ))}
+      </div>
+      {/* Only hidden, so that what was typed stays. */}
+      <div hidden={inDefaults} className="braid-scroll min-w-0 flex-auto space-y-4 overflow-y-auto p-5 text-xs">
       {/* Apart from the form, which may be waiting for something about the agent. */}
       <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-3">
         <div>
@@ -671,7 +699,11 @@ export function SettingsDialog({
         )}
       </form>
       </div>
-      <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
+      {open && (visited || inDefaults) && (
+        <div hidden={!inDefaults} className="braid-scroll min-w-0 flex-auto overflow-y-auto">{defaults}</div>
+      )}
+      </div>
+      <footer hidden={inDefaults} className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
         {error && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-danger">{error}</p>}
         <button
           type="button"

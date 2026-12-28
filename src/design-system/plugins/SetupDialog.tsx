@@ -1,11 +1,10 @@
 import { isReplaced, itemName, marketKey, packageOrigin } from "../../lib/agentSetup";
 import { api } from "../../lib/tauri";
-import type { AgentSetup, MarketplaceItem, SetupPackage } from "../../types";
+import type { AgentSetup, MarketplaceItem, SetupPackage, SetupScope } from "../../types";
 import { ActionDialog } from "./ActionDialog";
 import { Foreign, PageLink } from "./controls";
 import { ReturnDialog } from "./ReturnDialog";
 import { ReviewDialog } from "./ReviewDialog";
-import { projectScope } from "./useAgentSetup";
 
 /** `shown` is what the person is looking at. It only changes in front of them, after a refusal. */
 export type Asked = { shown: AgentSetup } & (
@@ -13,10 +12,11 @@ export type Asked = { shown: AgentSetup } & (
   | { kind: "repository"; id: string }
   | { kind: "install"; item: MarketplaceItem }
   | { kind: "remove"; pkg: SetupPackage }
-  | { kind: "return" });
+  | { kind: "return"; project: string });
 
 interface Props {
   asked: Asked;
+  scope: SetupScope;
   pending: boolean;
   locked: boolean;
   error: string;
@@ -25,19 +25,21 @@ interface Props {
 }
 
 /** Everything that waits for a confirmation. Sends exactly what is on the screen. */
-export function SetupDialog({ asked, locked, confirm, ...rest }: Props) {
+export function SetupDialog({ asked, scope, locked, confirm, ...rest }: Props) {
   const { shown } = asked;
+  const inDefault = scope.kind === "default";
   if (asked.kind === "return") {
     return (
       <ReturnDialog {...rest} locked={locked} setup={shown}
-        onConfirm={(seen) => confirm(() => api.followDefault(shown.profile, seen))} />
+        onConfirm={(seen) => confirm(() => api.followDefault({ project: asked.project, profile: shown.profile }, seen))} />
     );
   }
   if (asked.kind === "remove") {
     const { pkg } = asked;
     return (
       <ActionDialog {...rest} title={`Remover ${itemName(pkg)}?`} confirm="Remover" locked={locked}
-        onConfirm={() => confirm(() => api.removePackage(projectScope, pkg.key))}>
+        onConfirm={() => confirm(() => api.removePackage(scope, pkg.key))}>
+        {inDefault && <p>Isso vale para todos os projetos deste computador que seguem o padrão.</p>}
         <p>
           {pkg.kind === "plugin" && pkg.items.length
             ? <>O agente deixa de receber: <Foreign>{pkg.items.map(itemName).join(", ")}</Foreign>.</>
@@ -74,7 +76,7 @@ export function SetupDialog({ asked, locked, confirm, ...rest }: Props) {
             </>
           ),
         }]}
-        onConfirm={() => confirm(() => api.approveMarketplaceItem(item, projectScope))}>
+        onConfirm={() => confirm(() => api.approveMarketplaceItem(item, scope))}>
         <p>{server
           ? "O Braid fixa esta versão. O npx baixa e executa o pacote quando o agente conecta."
           : "O Braid baixa a skill do GitHub neste commit, confere o conteúdo e guarda nos dados do app. Os arquivos do repositório não mudam."}</p>
@@ -98,10 +100,10 @@ export function SetupDialog({ asked, locked, confirm, ...rest }: Props) {
   // The only thing to say, in the place of the refusal: there is nothing here to look at again.
   const gone = pkg && asked.ids && isReplaced(pkg, asked.ids)
     ? "Este item mudou. Feche e revise de novo na lista, que já mostra o atual."
-    : "Este item não está mais no projeto.";
+    : `Este item não está mais no ${inDefault ? "padrão" : "projeto"}.`;
   return (
     <ReviewDialog {...rest} error={items.length ? rest.error : gone} title={items.length === 1 ? `Revisar ${itemName(items[0])}` : pkg ? `Revisar ${pkg.name}` : "Revisar itens"}
       items={items.map((item) => ({ ...item, origin: pkg && packageOrigin(pkg) }))} locked={locked || !items.length}
-      onConfirm={() => pkg && confirm(() => api.setPackageItems(projectScope, pkg, items.map((item) => item.id), true))} />
+      onConfirm={() => pkg && confirm(() => api.setPackageItems(scope, pkg, items.map((item) => item.id), true))} />
   );
 }

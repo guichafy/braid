@@ -84,9 +84,9 @@ O que foi incluído de **Encontrados no repositório** e a chave do **Braid** n�
 
 #### Quando o padrão muda
 
-O padrão de um Design System vale para os projetos deste computador que o seguem. Eles recebem a mudança na próxima conexão, sem que o Braid altere os arquivos deles.
+O padrão de um Design System é editado em [**Configurações → Design Systems**](guia-de-uso.md#mudar-o-padrão-de-um-design-system) e vale para os projetos deste computador que o seguem. Eles recebem a mudança na próxima conexão, sem que o Braid altere os arquivos deles.
 
-- **Projeto personalizado:** mantém o que tem até a pessoa aceitar o padrão novo. Aceitar descarta a personalização. Depois de uma recusa, só outra mudança do padrão volta a contar como atualização, mesmo que o perfil use outro padrão por um tempo. Se o padrão ou o perfil ativo mudar antes da resposta, ela é recusada.
+- **Projeto personalizado:** mantém o que tem até a pessoa aceitar o padrão novo. Aceitar descarta a personalização. Depois de uma recusa, só outra mudança do padrão volta a contar como atualização, mesmo que o perfil use outro padrão por um tempo. Se o padrão, o projeto ou o perfil ativo mudar antes da resposta, ela é recusada. Ao personalizar, o Braid registra como estava cada padrão a que o perfil está conectado, para avisar também sobre os que não estão em uso.
 - **Fora da atualização:** o que foi incluído de **Encontrados no repositório** e a chave do **Braid** são escolhas do projeto. O padrão só dá o valor inicial da chave.
 - **Versão nova do plugin que acompanha o app:** atualizar o Braid não troca a versão aprovada. Ela continua valendo até a pessoa aceitar a nova, uma vez para cada padrão. O que estava ligado continua ligado, e o que a versão nova acrescenta entra desligado.
 
@@ -130,7 +130,7 @@ As verificações aprendidas em **Skills do projeto** são outra coisa e ficam s
 
 - O Braid traz os 22 arquivos da [versão oficial](https://github.com/shadcn-ui/ui/tree/7d685c2bd1f478c9227ccf762c5724d98d15bbcd/skills/shadcn) da skill shadcn, sem adaptações, e não precisa de rede para usá-los. Eles vêm aprovados no padrão dos perfis shadcn. A [skill](https://ui.shadcn.com/docs/skills) libera comandos da CLI do shadcn sem pedir permissão no Claude Code, e a aba mostra esse aviso.
 - **Explorar** oferece skills de repositórios públicos e pacotes MCP do npm. As [fontes](../src-tauri/marketplace/README.md) valem para todos os projetos deste computador. Desativar uma preserva os projetos e a sessão.
-- **Instalar** exige um projeto conectado ao padrão. O Braid baixa a pasta da skill direto do GitHub, no commit exibido, confere o conteúdo e guarda nos dados do app. O repositório não muda.
+- **Instalar**, em **Plugins**, exige um projeto conectado ao padrão. O Braid baixa a pasta da skill direto do GitHub, no commit exibido, confere o conteúdo e guarda nos dados do app. O repositório não muda.
 - O Context7 envia consultas ao serviço externo.
 
 #### Dados do conjunto

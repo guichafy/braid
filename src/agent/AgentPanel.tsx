@@ -87,6 +87,8 @@ interface Props {
   onScreenAttached?: (attached: boolean, ticked: boolean) => void;
   /** The switch of Braid's own server in the project. Designer always has it. */
   braidMcp?: boolean;
+  /** Another number when the default of a Design System changed in Settings. */
+  defaultsRevision?: number;
   busyElsewhere: boolean;
   // Why nothing can be sent now, for a reason that is not an agent. The rest of the panel works.
   blocked?: string;
@@ -377,6 +379,7 @@ export function AgentPanel({
   onBrowse,
   onScreenAttached,
   braidMcp = true,
+  defaultsRevision = 0,
   busyElsewhere,
   blocked = "",
   browserOpen,
@@ -843,7 +846,7 @@ export function AgentPanel({
       )}
       {!design && onPlugins && targetRepoPath && !refusesItems(config) && (
         <ToolkitNotice key={JSON.stringify([ds?.id, config.provider, config.binary, config.args])} agent={agent} config={config}
-          usesShadcn={!!workspace.detectedShadcn} visible={visible} wait={wait} covered={asksForAccount || asksForDevin}
+          usesShadcn={!!workspace.detectedShadcn} visible={visible} defaultsRevision={defaultsRevision} wait={wait} covered={asksForAccount || asksForDevin}
           onPlugins={onPlugins} onLeave={focusPage} />
       )}
       {tab === "history" ? (

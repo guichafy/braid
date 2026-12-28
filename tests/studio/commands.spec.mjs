@@ -32,7 +32,7 @@ test("command palette switches workspaces, filters accents and respects modal fo
   await page.keyboard.press("Meta+k");
   await search.fill("configurar");
   await search.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(search).toBeHidden();

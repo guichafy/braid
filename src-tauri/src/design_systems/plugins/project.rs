@@ -73,10 +73,11 @@ impl Current {
         )))
     }
 
-    /// The screen can still have the profile that was active before. Two of them can share a default, and so
-    /// what it shows does not tell them apart.
-    pub(super) fn check_profile(&self, seen: &str) -> AppResult<()> {
-        match self.profile == seen {
+    /// The screen can still have the project or the profile that was open before. Two of them can share a
+    /// default, and so what it shows does not tell them apart.
+    pub(super) fn check_shown(&self, project: &str, profile: &str) -> AppResult<()> {
+        let is_open = self.repo.as_ref().is_some_and(|repo| repo.to_string_lossy() == project);
+        match is_open && self.profile == profile {
             true => Ok(()),
             false => Err(invalid(MOVED)),
         }
@@ -426,13 +427,27 @@ impl Place<'_> {
             *choice = Some(Choice { packages });
         }
         state.customized.insert(current.profile.clone());
-        if state.seen(current).is_none() {
-            // The choice came with the repository. This change does not need the default, so a damaged one stays.
-            if let Ok((set, false)) = self.store.read_default(&current.default_key) {
-                state.see(current, &set);
+        self.see_connected(state);
+        Ok(choice.get_or_insert_default())
+    }
+
+    /// A customized profile leaves every default that it is connected to, and not only the one that it uses now:
+    /// from here on, a change of any of them is an update to answer. No change needs the ones that were not seen
+    /// yet, so a damaged one stays as it is.
+    fn see_connected(&self, state: &mut ProjectState) {
+        let profile = &self.current.profile;
+        if !is_customized(self.current, state) {
+            return;
+        }
+        let seen = state.seen_defaults.entry(profile.clone()).or_default();
+        for (_, key) in state.connected.iter().filter(|(of, _)| of == profile) {
+            if seen.contains_key(key) {
+                continue;
+            }
+            if let Ok((set, false)) = self.store.read_default(key) {
+                seen.insert(key.clone(), set.digest());
             }
         }
-        Ok(choice.get_or_insert_default())
     }
 
     /// Follows the default from now on, or keeps the choice that came with the repository and approves only what
@@ -443,6 +458,7 @@ impl Place<'_> {
             let default = default()?;
             let now = found(self.store, self.current, state, &default)?;
             state.accept(self.current, &default);
+            self.see_connected(state);
             check_seen(&now, &found(self.store, self.current, state, &default)?, seen)
         })
     }

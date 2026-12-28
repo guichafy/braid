@@ -980,7 +980,7 @@ test("distinguishes ACP mode from Manual and confirms Bypass explicitly", async 
   await expect(chat).toContainText("Modo anunciado Code (accept-edits)");
   await button(chat, "Configurar").click();
 
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   const mode = dialog.getByRole("combobox", { name: "Modo de permissão" });
   const confirm = dialog.getByRole("checkbox", { name: /Confirmo o uso de Bypass/ });
   const save = button(dialog, "Salvar configuração");
@@ -1185,7 +1185,7 @@ test("blocks manual Figma comparison on an isolated browser while Canvas agent i
 test("selects Claude Code and Codex with one-time npx confirmation and Bypass gating", async ({ page }) => {
   const settings = page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" });
   await settings.click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   const save = button(dialog, "Salvar configuração");
 
   await dialog.getByRole("radio", { name: /Claude Code/ }).check();
@@ -1248,7 +1248,7 @@ const signIns = (page) => page.evaluate(() => window.signInRequests);
 
 async function configureAgent(page, provider, npx) {
   await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await dialog.getByRole("radio", { name: provider }).check();
   if (npx) await dialog.getByRole("checkbox", { name: `Confirmo executar ${npx} via npx` }).check();
   await button(dialog, "Salvar configuração").click();
@@ -1477,7 +1477,7 @@ test("a session of Codex that loses the account reconnects after the sign-in", a
 test("settings and diagnostics point to the account of Codex in Braid", async ({ page }) => {
   await page.evaluate(() => { window.diagnosedLogin = false; });
   await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await dialog.getByRole("radio", { name: /Codex/ }).check();
   const key = dialog.getByLabel(/CODEX_API_KEY/);
   await expect(dialog).toContainText("CODEX_API_KEY (opcional — sem ela, a conta é pedida ao conectar)");
@@ -1511,7 +1511,7 @@ test("changes session model inline, updates the composer and persists it to sett
   ]);
 
   await button(chat, "Configurar").click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await expect(dialog.getByLabel(/Modelo solicitado/)).toHaveValue("modelo-pro");
   await dialog.getByRole("button", { name: "Fechar configurações" }).click();
   await expect(dialog).toBeHidden();
@@ -1540,7 +1540,7 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
   await openDeveloper(page);
   for (const agent of cases) {
     await settings.click();
-    const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+    const dialog = page.getByRole("dialog", { name: "Configurações" });
     await dialog.getByRole("radio", { name: agent.label }).check();
     await dialog.getByRole("checkbox", { name: agent.npxConfirm }).check();
     await button(dialog, "Salvar configuração").click();

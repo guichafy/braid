@@ -55,6 +55,7 @@ import type {
   SeenItem,
   SetupPackage,
   SetupScope,
+  ShownProject,
   DesignPlan,
   DesignScreen,
   DesignStarted,
@@ -416,12 +417,12 @@ export const api = {
   connectToolkit: (seen: SeenItem[]) => invoke<AgentSetup>("connect_toolkit", { seen }),
   // Only the offer of the chat goes away.
   dismissToolkit: () => invoke<AgentSetup>("dismiss_toolkit"),
-  // `profile` is the one of the setup on the screen, here and in the answer. Another one is refused.
-  followDefault: (profile: string, seen: SeenItem[]) => invoke<AgentSetup>("follow_toolkit_default", { profile, seen }),
+  // `shown` is what is on the screen, here and in the answer. Another project or profile is refused.
+  followDefault: (shown: ShownProject, seen: SeenItem[]) => invoke<AgentSetup>("follow_toolkit_default", { shown, seen }),
   listToolkitDefaults: () => invoke<ToolkitDefault[]>("list_toolkit_defaults"),
   // Accepting is the same as `followDefault`. After a refusal, only another change asks again.
-  answerDefaultUpdate: (profile: string, digest: string, accept: boolean) =>
-    invoke<AgentSetup>("answer_default_update", { profile, digest, accept }),
+  answerDefaultUpdate: (shown: ShownProject, digest: string, accept: boolean) =>
+    invoke<AgentSetup>("answer_default_update", { shown, digest, accept }),
   // Always changes the default, and answers the setup of `scope`.
   acceptBuiltin: (scope: SetupScope, key: string) => invoke<AgentSetup>("accept_builtin_package", { scope, key }),
   getAgentDelivery: () => invoke<Delivery>("get_agent_delivery"),

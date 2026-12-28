@@ -542,7 +542,7 @@ removePackage(scope, key): AgentSetup                     // remove_package
 setBraidMcp(scope, enabled): AgentSetup                 // set_braid_mcp
 setRepositoryItem(id, hash, included): AgentSetup         // set_repository_item
 connectToolkit(): AgentSetup                              // connect_toolkit
-followDefault(profile, seen): AgentSetup                  // follow_toolkit_default, "Voltar ao padrão"
+followDefault(shown, seen): AgentSetup                    // follow_toolkit_default, "Voltar ao padrão"
 getAgentDelivery(): Delivery                              // get_agent_delivery
 acpConnect(mode): AcpSessionInfo                          // approveMcps, omitBraid e omitDevtools saem
 ```
@@ -732,14 +732,15 @@ Branch `feat/design-system-defaults`. Skills: `tauri-ipc-command` e `studio-e2e-
 ```ts
 interface AgentSetup { /* … */ profile: string; defaultUpdate: { digest: string; losing: string[] } | null; builtinUpdate: { key: string; version: string } | null }
 listToolkitDefaults(): { key: string; name: string }[]     // list_toolkit_defaults
-answerDefaultUpdate(profile: string, digest: string, accept: boolean): AgentSetup   // answer_default_update
+answerDefaultUpdate(shown: { project: string; profile: string }, digest: string, accept: boolean): AgentSetup   // answer_default_update
 acceptBuiltin(scope: SetupScope, key: string): AgentSetup          // accept_builtin_package
 ```
 
 - Todos os comandos com `scope` aceitam `default`, sem repositório aberto. Mudar o padrão não reescreve projetos: quem segue lê o conjunto novo na próxima conexão.
 - `defaultUpdate` aparece em um projeto personalizado cujo digest em `seen_defaults`, do perfil e do padrão atuais, difere do digest de agora. Aceitar faz o mesmo que `followDefault`. Recusar registra o digest atual, e só outra mudança avisa de novo. A resposta leva o `digest` que a tela mostrou, porque o padrão pode mudar em **Configurações** com o aviso aberto. Com outro digest, ela é recusada.
 - `seen_defaults` tem um digest por perfil e padrão, como `connected`: o perfil pode trocar de padrão e voltar, e a recusa de um não pode valer para o outro. O nome é novo porque arquivos com `seenDefault`, de texto, seriam lidos como danificados. O campo antigo é ignorado.
-- `answerDefaultUpdate` e `followDefault` levam o `profile` que a tela mostrou, e outro é recusado: dois perfis podem usar o mesmo padrão, com o mesmo digest, e cada um tem a sua personalização.
+- `answerDefaultUpdate` e `followDefault` levam o projeto e o perfil que a tela mostrou (`shown`), e outros são recusados: dois podem usar o mesmo padrão, com o mesmo digest, e cada um tem a sua personalização. O projeto entrou na tarefa 17, para uma resposta não chegar ao projeto que está abrindo.
+- Ao personalizar ou conectar, `seen_defaults` recebe o digest de todo padrão a que o perfil está conectado e que ainda não tem um, também na tarefa 17. Um padrão danificado não recebe, e não impede a mudança.
 - `losing` lista, com os nomes da tela, os pacotes e itens que mudariam. Pode vir vazio ou com nomes repetidos.
 - `builtinUpdate` aparece quando o app traz um digest diferente do aprovado. Até aceitar, vale a versão aprovada, que continua em `files/`. `acceptBuiltin` muda sempre o padrão, o do `scope` ou o do projeto aberto, e responde com o conjunto do `scope`. Só o que estava ligado continua ligado: o que a versão nova acrescenta entra desligado, porque ninguém o revisou.
 - `listToolkitDefaults` traz `shadcn/ui` e os perfis do projeto aberto que não usam shadcn.
@@ -763,17 +764,21 @@ acceptBuiltin(scope: SetupScope, key: string): AgentSetup          // accept_bui
 
 ### Tarefa 17: a tela e os avisos
 
-**Arquivos:** criar `src/shell/ToolkitDefaults.tsx`. Modificar `SettingsDialog.tsx`, `PluginsView.tsx`, `App.tsx` e o mock.
+**Arquivos:** criar `src/shell/ToolkitDefaults.tsx`, `plugins/SetupParts.tsx` (o que as duas telas dividem) e `plugins/UpdateNotices.tsx`. Modificar `SettingsDialog.tsx`, `PluginsView.tsx`, `App.tsx`, o mock e, no Rust, `plugins/commands.rs` e `plugins/project.rs`.
 
+- O diálogo passa a se chamar `Configurações`.
 - **Configurações** ganha um grupo `Seções de Configurações` com `Agente` e `Design Systems`. A segunda reutiliza `PackageList`, **Explorar** e `ReviewDialog` com `scope: { kind: "default", key }`, grava na hora e esconde o rodapé **Salvar configuração**.
 - Trocar de seção mantém o que foi digitado em **Agente**.
 - Texto: `Vale para os projetos deste computador que seguem o padrão.`
 - Em **Plugins**, **Ver padrão** abre essa seção no Design System ativo. O aviso de atualização traz `Atualizar` e `Manter as minhas mudanças`, com a lista do que se perde.
+- `builtinUpdate` tem aviso em **Configurações** e em **Plugins**, com `Atualizar o padrão`. Ele não promete um número de versão, e diz que os itens novos entram desligados.
+- Padrões com o mesmo nome levam o identificador do perfil.
+- Depois de uma mudança, `App.tsx` aumenta uma revisão, e **Plugins** e o chat leem de novo.
 
 - [ ] **Passo 1: testes que falham** em `plugins.spec.mjs`: `the default is edited in Settings without a project`, `a project that follows the default offers to reconnect after a change`, `a customized project can keep its changes and is asked again later`, `a draft of the agent settings survives a visit to Design Systems`.
 - [ ] **Passo 2:** Studio `default`. Esperado: falha.
 - [ ] **Passo 3:** implementar.
-- [ ] **Passo 4:** `pnpm test:studio`. Esperado: passa. Conferir com `studio-ui-visual-qa`.
+- [ ] **Passo 4:** os specs do Studio que abrem **Plugins**, **Configurações** ou o aviso do chat. A suíte completa roda uma vez por PR. Esperado: passa. Conferir com `studio-ui-visual-qa`.
 - [ ] **Passo 5:** atualizar `docs/guia-de-uso.md` e `src/AGENTS.md`. Commit `feat(settings): manage Design System defaults`.
 
 ---

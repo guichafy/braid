@@ -428,6 +428,7 @@ export function installTauri() {
   window.pullProfiles = (change) => change(workspace);
   // The next answers of the backend come without a repository.
   window.leaveRepository = () => { repoPath = null; };
+  window.openedRepository = () => repoPath;
   window.toolkitDefaults = {
     shadcn: { braid: true, packages: { "plugin:shadcn": {
       key: "plugin:shadcn", kind: "plugin", name: "shadcn", summary: "Skill e MCP oficiais do shadcn/ui.",
@@ -596,9 +597,16 @@ export function installTauri() {
   }
   // Of each default that the profile had, the digest when the person last customized or refused it.
   const seenDefault = (project) => project.seenDefaults[systems().profile]?.[systems().key];
-  const seeDefault = (project) => {
-    const { profile, key } = systems();
-    (project.seenDefaults[profile] ??= {})[key] = defaultDigest(key);
+  const seeDefault = (project, key = systems().key) => {
+    (project.seenDefaults[systems().profile] ??= {})[key] = defaultDigest(key);
+  };
+  // The same as `Place::see_connected`.
+  const seeConnected = (project) => {
+    const { profile } = systems();
+    if (!project.customized.includes(profile)) return;
+    for (const [id, key] of project.connected) {
+      if (id === profile && !project.seenDefaults[profile]?.[key] && !window.toolkitDefaults[key]?.damaged) seeDefault(project, key);
+    }
   };
   // The same as `ProjectState::has_update`.
   const hasUpdate = (project) => {
@@ -709,7 +717,7 @@ export function installTauri() {
       project.packages[profile] = own;
     }
     if (!project.customized.includes(profile)) project.customized.push(profile);
-    if (!window.toolkitDefaults[key]?.damaged && !seenDefault(project)) seeDefault(project);
+    seeConnected(project);
     return { packages: project.packages[profile] ??= {}, choice: project.choices[profile] };
   }
   // Only `ids` change: another item that waits for a review still does.
@@ -2259,7 +2267,8 @@ export function installTauri() {
           return changeToolkit(changed, (project) => {
             if (scope.kind === "project" && !repoPath) refuse("Selecione um repositório.");
             const { profile, key } = systems();
-            if (["follow_toolkit_default", "answer_default_update"].includes(command) && args.profile !== profile) {
+            if (["follow_toolkit_default", "answer_default_update"].includes(command)
+              && (args.shown.project !== repoPath || args.shown.profile !== profile)) {
               refuse("O projeto ou o Design System mudou. Confira os itens e tente novamente.");
             }
             if (command === "set_package_items") setItems(scope, args.key, args.digest, args.ids, args.on);
@@ -2299,6 +2308,7 @@ export function installTauri() {
             } else {
               const now = setupPackages(scope);
               (command === "follow_toolkit_default" ? followDefault : acceptDefault)(project);
+              seeConnected(project);
               checkSeen(now, args.seen);
             }
             return agentSetup(scope);

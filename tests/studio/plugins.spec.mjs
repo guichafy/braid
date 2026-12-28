@@ -172,7 +172,7 @@ test("an approval of Devin does not follow the person to another agent", async (
   await button(notice(design), "Conectar mesmo assim").click();
   await approval.held();
   await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await dialog.getByRole("checkbox", { name: /Usar simulador local/ }).check();
   await button(dialog, "Salvar configuração").click();
   await expect(dialog).toBeHidden();
@@ -187,7 +187,7 @@ test("an approval of Devin does not follow the person to another agent", async (
 
 async function configureAgent(page, fill) {
   await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
-  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
   await fill(dialog);
   await button(dialog, "Salvar configuração").click();
   await expect(dialog).toBeHidden();
@@ -308,6 +308,7 @@ const actor = (page) => {
   const call = caller(page);
   const seenIn = (setup) => setup.packages.flatMap((pkg) => pkg.items
     .filter((item) => ["on", "needsKey"].includes(item.state)).map((item) => ({ id: `${pkg.key}/${item.id}`, digest: pkg.digest })));
+  const shown = async (profile) => ({ project: await page.evaluate(() => window.openedRepository()), profile });
   return {
     turn: async (ids, on, of = scope) => {
       const { packages } = await call("get_agent_setup", { scope: of });
@@ -316,11 +317,12 @@ const actor = (page) => {
     },
     connect: async () => call("connect_toolkit", { seen: (await call("get_agent_setup", { scope })).connects }),
     follow: async (profile) => call("follow_toolkit_default", {
-      profile: profile ?? (await call("get_agent_setup", { scope })).profile,
+      shown: await shown(profile ?? (await call("get_agent_setup", { scope })).profile),
       seen: seenIn(await call("get_agent_setup", { scope: defaultScope })),
     }),
     install: ({ id, source, version, package: name }) => call("approve_marketplace_item", { id, source, version, package: name, scope }),
-    answer: ({ profile, defaultUpdate }, accept) => call("answer_default_update", { profile, digest: defaultUpdate.digest, accept }),
+    answer: async ({ profile, defaultUpdate }, accept) =>
+      call("answer_default_update", { shown: await shown(profile), digest: defaultUpdate.digest, accept }),
   };
 };
 const states = (setup) => Object.fromEntries(setup.packages.flatMap((pkg) => pkg.items.map((item) => [item.id, item.state])));
@@ -536,6 +538,24 @@ test("a damaged default is shown and starts again with everything off", async ({
     .toEqual({ ...off, "skill:shadcn": "on", "mcp:outro-mcp": "on" });
   expect((await call("get_agent_setup", { scope })).notice).toBeNull();
   expect((await call("get_agent_setup", { scope: defaultScope })).notice).toContain("padrão do shadcn/ui");
+});
+
+test("a customized profile is asked about every default that it is connected to", async ({ page }) => {
+  const act = actor(page);
+  const uses = (spec) => page.evaluate((next) => window.pullProfiles((ws) => {
+    Object.assign(ws.designSystems[0], { id: "minha-marca", spec: next });
+    ws.activeDesignSystemId = "minha-marca";
+  }), spec);
+  await page.evaluate(() => { window.toolkitDefaults["minha-marca"] = { braid: true, packages: {} }; });
+  for (const spec of ["local-custom", "shadcn-registry"]) {
+    await uses(spec);
+    await act.connect();
+  }
+  await act.turn([MCP], false);
+  await uses("local-custom");
+  expect(await caller(page)("get_agent_setup", { scope })).toMatchObject({ customized: true, defaultUpdate: null });
+  await addPlugin(page, {}, "minha-marca");
+  expect((await caller(page)("get_agent_setup", { scope })).defaultUpdate.losing).toContain("Skill deploy, do plugin team");
 });
 
 test("a change of the default reaches the projects that follow it, and asks the customized ones", async ({ page }) => {
@@ -2424,5 +2444,480 @@ for (const [name, meanwhile] of [
     await expect(group(page, "Encontrados no repositório")).toContainText("docs");
     await twoFrames(page);
     await expect(group(page, "Encontrados no repositório")).not.toBeFocused();
+  });
+}
+
+const settings = (page) => page.getByRole("dialog", { name: "Configurações", exact: true });
+const settingsButton = (page) => button(page, "Configurações do Harness ACP e Workspace");
+const settingsSection = (page, name) => button(settings(page).getByRole("group", { name: "Seções de Configurações" }), name);
+const defaultSelect = (page) => settings(page).getByRole("combobox", { name: "Design System", exact: true });
+const inDefault = (page, name) => settings(page).getByRole("article", { name, exact: true });
+const closeSettings = (page) => button(settings(page), "Fechar configurações").click();
+const saveSettings = (page) => button(settings(page), "Salvar configuração");
+const defaultView = (page, name) => button(settings(page).getByRole("group", { name: "Visões do padrão" }), name);
+const waitsForAgent = "Aguarde o agente terminar para mudar os itens.";
+
+async function openDefaults(page, opener = settingsButton(page)) {
+  await opener.click();
+  await settingsSection(page, "Design Systems").click();
+  await expect(toggle(settings(page), "Braid")).toBeVisible();
+}
+
+/** Turns one item of the plugin of the app on or off, in the default. */
+async function turnInDefault(page, name, on) {
+  const item = toggle(inDefault(page, "shadcn"), name);
+  if (!await item.isVisible()) await button(inDefault(page, "shadcn"), "Itens de shadcn").click();
+  await item.click();
+  await expect(item).toBeChecked({ checked: on });
+}
+
+test("the default is edited in Settings without a project", async ({ page }) => {
+  await page.reload();
+  await addPlugin(page, { on: [] });
+  await openDefaults(page, button(page, "Configurações"));
+  const dialog = settings(page);
+  await expect(dialog).toContainText("Vale para os projetos deste computador que seguem o padrão.");
+  await expect(defaultSelect(page).locator("option:checked")).toHaveText("shadcn/ui");
+  await expect(saveSettings(page)).toBeHidden();
+  // These belong to a project.
+  for (const text of ["Encontrados no repositório", "O que o agente recebe", "Não enviado", "Voltar ao padrão"]) {
+    await expect(dialog).not.toContainText(text);
+  }
+  await turnInDefault(page, "MCP shadcn", false);
+  await toggle(dialog, "Braid").click();
+  await expect(toggle(dialog, "Braid")).not.toBeChecked();
+
+  // What can run is reviewed here too.
+  await button(inDefault(page, "team"), "Itens de team").click();
+  await toggle(inDefault(page, "team"), "Hook Stop").click();
+  await expect(dialogOf(page, "Revisar Hook Stop")).toContainText("./check.sh --all");
+  await button(dialogOf(page, "Revisar Hook Stop"), "Aprovar e ligar").click();
+  await expect(toggle(inDefault(page, "team"), "Hook Stop")).toBeChecked();
+
+  await defaultView(page, "Explorar").click();
+  await button(dialog, "Instalar Skill outra-skill").click();
+  await button(dialogOf(page, "Instalar Skill outra-skill"), "Instalar").click();
+  await expect(inDefault(page, "Skill outra-skill")).toContainText("No padrão");
+  await expect(dialog).not.toContainText("No projeto");
+  await defaultView(page, "Instalados").click();
+  await button(inDefault(page, "team"), "Remover team").click();
+  await button(dialogOf(page, "Remover Plugin team?"), "Remover").click();
+  await expect(inDefault(page, "team")).toHaveCount(0);
+
+  const requests = await toolkitRequests(page);
+  expect(requests.map(({ command }) => command))
+    .toEqual(["set_package_items", "set_braid_mcp", "set_package_items", "approve_marketplace_item", "remove_package"]);
+  for (const request of requests) expect(request.scope).toEqual({ kind: "default", key: "shadcn" });
+  await closeSettings(page);
+  await expect(dialog).toBeHidden();
+
+  await button(page, "Abrir projeto").click();
+  await openPlugins(page);
+  await expect(group(page, "Ainda não conectado").getByRole("listitem"))
+    .toHaveText(["Skill shadcn, do plugin shadcn", "Skill outra-skill"]);
+  await expect(toggle(catalog(page), "Braid")).not.toBeChecked();
+});
+
+test("a project that follows the default offers to reconnect after a change", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await button(bar(page), "Conectar agente").click();
+  await expect(online(page)).toBeAttached();
+  await expect(bar(page)).toHaveCount(0);
+  const see = button(catalog(page), "Ver padrão");
+  await see.click();
+  await expect(settingsSection(page, "Design Systems")).toHaveAttribute("aria-pressed", "true");
+  await turnInDefault(page, "MCP shadcn", false);
+  await page.keyboard.press("Escape");
+  await expect(settings(page)).toBeHidden();
+  await expect(see).toBeFocused();
+  await expect(bar(page)).toContainText("1 mudança ainda não chegou ao agente");
+  await expect(catalog(page)).toContainText("Segue o padrão do shadcn/ui");
+  await expect(pack(page, "shadcn")).toContainText("1 de 2 itens ativos");
+  await expect(group(page, "O padrão do shadcn/ui mudou")).toHaveCount(0);
+  await button(bar(page), "Reconectar").click();
+  await expect(bar(page)).toHaveCount(0);
+  expect(await connections(page)).toBe(2);
+});
+
+/** The project has changes of its own, and then the default gets a plugin. */
+async function customizeAndChange(page) {
+  await actor(page).connect();
+  await actor(page).turn([MCP], false);
+  await addPlugin(page);
+}
+
+test("a customized project can keep its changes and is asked again later", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await button(pack(page, "shadcn"), "Itens de shadcn").click();
+  await toggle(pack(page, "shadcn"), "MCP shadcn").click();
+  await expect(catalog(page)).toContainText("Personalizado neste projeto");
+  await button(catalog(page), "Ver padrão").click();
+  await turnInDefault(page, "Skill shadcn", false);
+  await closeSettings(page);
+  const update = group(page, "O padrão do shadcn/ui mudou");
+  await expect(update.getByRole("listitem")).toHaveText(["Skill shadcn, do plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+  await expect(update).toContainText(".braid/design-systems.json");
+  await review(page, "plugins-default-update");
+  await button(update, "Manter as minhas mudanças").focus();
+  await page.keyboard.press("Enter");
+  await expect(update).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  await expect(catalog(page)).toContainText("Personalizado neste projeto");
+  await expect(toggle(pack(page, "shadcn"), "Skill shadcn")).toBeChecked();
+  await expect(toggle(pack(page, "shadcn"), "MCP shadcn")).not.toBeChecked();
+
+  // Another change asks again. Nothing of the project would change now, and the text says so.
+  await button(catalog(page), "Ver padrão").click();
+  await turnInDefault(page, "Skill shadcn", true);
+  await turnInDefault(page, "MCP shadcn", false);
+  await closeSettings(page);
+  await expect(update).toContainText("Nenhum item muda agora.");
+  await expect(update.getByRole("listitem")).toHaveCount(0);
+
+  // The default changes while the person reads: the answer was not about that.
+  const hook = (id, detail) => ({ id, kind: "hook", name: "Stop", summary: "", detail, warnings: [] });
+  await addPlugin(page, { items: [hook("hook:Stop:1", "Comando: ./a.sh"), hook("hook:Stop:2", "Comando: ./b.sh")], on: ["hook:Stop:1", "hook:Stop:2"] });
+  await button(update, "Atualizar").click();
+  await expect(update.getByRole("alert")).toHaveText("O padrão mudou. Confira os itens de novo.");
+  await expect(update.getByRole("listitem")).toHaveText(["Hook Stop, do plugin team", "Hook Stop, do plugin team"]);
+  await button(update, "Atualizar").click();
+  await expect(update).toHaveCount(0);
+  await expect(catalog(page)).toContainText("Segue o padrão do shadcn/ui");
+  await expect(toggle(catalog(page), "team")).toBeChecked();
+});
+
+test("a draft of the agent settings survives a visit to Design Systems", async ({ page }) => {
+  await settingsButton(page).click();
+  const args = settings(page).getByLabel("Argumentos", { exact: true });
+  await args.fill("acp --sandbox");
+  const position = await args.evaluate((field) => {
+    field.scrollIntoView({ block: "start" });
+    return field.getBoundingClientRect().top;
+  });
+  await settingsSection(page, "Design Systems").click();
+  await expect(args).toBeHidden();
+  await turnInDefault(page, "MCP shadcn", false);
+  await settingsSection(page, "Agente").click();
+  await expect(args).toHaveValue("acp --sandbox");
+  expect(await args.evaluate((field) => field.getBoundingClientRect().top)).toBeCloseTo(position, 0);
+  await saveSettings(page).click();
+  await expect(settings(page)).toBeHidden();
+  expect(await page.evaluate(() => window.savedConfigs.at(-1).args)).toEqual(["acp", "--sandbox"]);
+
+  // Closing leaves a draft behind, in any section.
+  await settingsButton(page).click();
+  await expect(settingsSection(page, "Agente")).toHaveAttribute("aria-pressed", "true");
+  await args.fill("acp --cloud");
+  await settingsSection(page, "Design Systems").click();
+  await closeSettings(page);
+  await settingsButton(page).click();
+  await expect(args).toHaveValue("acp --sandbox");
+});
+
+test("the sections of Settings stay in place when another one opens", async ({ page }) => {
+  await settingsButton(page).click();
+  const boxes = () => Promise.all([settings(page), settingsSection(page, "Design Systems")].map((it) => it.boundingBox()));
+  const before = await boxes();
+  await settingsSection(page, "Design Systems").click();
+  await expect(toggle(settings(page), "Braid")).toBeVisible();
+  expect(await boxes()).toEqual(before);
+});
+
+test("the sections of Settings work with the keyboard, and a review closes before them", async ({ page }) => {
+  await addPlugin(page);
+  await settingsButton(page).click();
+  await settingsSection(page, "Agente").focus();
+  await page.keyboard.press("Tab");
+  await expect(settingsSection(page, "Design Systems")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(settingsSection(page, "Design Systems")).toBeFocused();
+  await expect(settingsSection(page, "Agente")).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle(settings(page), "Braid")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(defaultSelect(page)).toBeFocused();
+  const hook = toggle(inDefault(page, "team"), "Hook Stop");
+  await button(inDefault(page, "team"), "Itens de team").click();
+  await hook.focus();
+  await page.keyboard.press("Space");
+  const dialog = dialogOf(page, "Revisar Hook Stop");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(hook).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(settings(page)).toBeHidden();
+  await expect(settingsButton(page)).toBeFocused();
+});
+
+test("a click outside a review does not close Settings, also without closedby", async ({ page }) => {
+  await page.addInitScript(() => { delete HTMLDialogElement.prototype.closedBy; });
+  await page.reload();
+  await button(page, "Abrir projeto").click();
+  await addPlugin(page);
+  await openDefaults(page);
+  await button(inDefault(page, "team"), "Itens de team").click();
+  await toggle(inDefault(page, "team"), "Hook Stop").click();
+  const dialog = dialogOf(page, "Revisar Hook Stop");
+  await expect(dialog).toBeVisible();
+  // With `closedby` the browser itself knows which one is on top, so this is only about the events.
+  await dialog.evaluate((element) => {
+    for (const type of ["pointerdown", "pointerup"]) element.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: 2, clientY: 2 }));
+  });
+  await expect(settings(page)).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await button(dialog, "Cancelar").click();
+  await settings(page).evaluate((element) => {
+    for (const type of ["pointerdown", "pointerup"]) element.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: 2, clientY: 2 }));
+  });
+  await expect(settings(page)).toBeHidden();
+});
+
+const bringBuiltin = (page) => page.evaluate(() => {
+  const pkg = window.appDefaults.shadcn.packages["plugin:shadcn"];
+  // The same version, with other content.
+  pkg.digest = "ba9876543210";
+  pkg.items.push({ ...pkg.items[0], id: "skill:blocks", name: "blocks" });
+  pkg.on.push("skill:blocks");
+});
+const builtinNotice = "O plugin shadcn mudou neste Braid";
+
+test("the plugin of a new version of the app waits in Settings, and its new items start off", async ({ page }) => {
+  await bringBuiltin(page);
+  await openDefaults(page);
+  const update = settings(page).getByRole("region", { name: builtinNotice });
+  await expect(update).toContainText("itens novos entram desligados, para você ligar");
+  await expect(update).not.toContainText("4.24.1");
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Aguarde a execução atual."; });
+  await button(update, "Atualizar o padrão").click();
+  await expect(update.getByRole("alert")).toHaveText("Aguarde a execução atual.");
+  await page.evaluate(() => { window.toolkitFailure = null; });
+  await button(update, "Atualizar o padrão").click();
+  await expect(update).toHaveCount(0);
+  await button(inDefault(page, "shadcn"), "Itens de shadcn").click();
+  await expect(toggle(inDefault(page, "shadcn"), "Skill shadcn")).toBeChecked();
+  await expect(toggle(inDefault(page, "shadcn"), "Skill blocks")).not.toBeChecked();
+});
+
+test("the plugin of a new version of the app reaches a customized project only by going back", async ({ page }) => {
+  const act = actor(page);
+  await act.connect();
+  await bringBuiltin(page);
+  await openPlugins(page);
+  const update = group(page, builtinNotice);
+  await expect(update).toContainText("todos os projetos deste computador que seguem o padrão do shadcn/ui");
+  await expect(update).not.toContainText("escolhas próprias");
+  await button(pack(page, "shadcn"), "Itens de shadcn").click();
+  await toggle(pack(page, "shadcn"), "MCP shadcn").click();
+  await expect(update).toContainText("só recebe o plugin novo se voltar ao padrão");
+  const changed = group(page, "O padrão do shadcn/ui mudou");
+  await expect(changed).toHaveCount(0);
+  await button(update, "Atualizar o padrão").click();
+  await expect(update).toHaveCount(0);
+  await expect(toggle(pack(page, "shadcn"), "Skill blocks")).toHaveCount(0);
+  await expect(changed.getByRole("listitem")).toHaveText(["Plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+  await button(changed, "Atualizar").click();
+  await expect(toggle(pack(page, "shadcn"), "Skill blocks")).not.toBeChecked();
+  await expect(toggle(pack(page, "shadcn"), "MCP shadcn")).toBeChecked();
+});
+
+test("defaults with the same name are told apart, and each change goes to the chosen one", async ({ page }) => {
+  await page.evaluate(() => window.pullProfiles((ws) => ws.designSystems.push(
+    ...["marca", "outra"].map((id) => ({ ...ws.designSystems[0], id, name: "shadcn/ui", spec: "local-custom" })))));
+  await openDefaults(page);
+  await expect(defaultSelect(page).getByRole("option"))
+    .toHaveText(["shadcn/ui · do Braid", "shadcn/ui · perfil marca", "shadcn/ui · perfil outra"]);
+  await defaultSelect(page).selectOption("shadcn/ui · perfil outra");
+  await expect(inDefault(page, "shadcn")).toHaveCount(0);
+  // Nothing else can be chosen until the change has its answer.
+  const saving = await holdAnswer(page, "set_braid_mcp");
+  await toggle(settings(page), "Braid").click();
+  await saving.held();
+  await expect(defaultSelect(page)).toBeDisabled();
+  await saving.release();
+  await expect(toggle(settings(page), "Braid")).not.toBeChecked();
+  await defaultSelect(page).selectOption("shadcn/ui · do Braid");
+  await expect(toggle(settings(page), "Braid")).toBeChecked();
+  expect((await toolkitRequests(page)).map(({ scope }) => scope)).toEqual([{ kind: "default", key: "outra" }]);
+});
+
+test("the default of the active Design System opens from Plugins", async ({ page }) => {
+  await page.reload();
+  await page.evaluate(() => window.pullProfiles((ws) => ws.designSystems.push(
+    { ...ws.designSystems[0], id: "marca", name: "Marca", spec: "local-custom" })));
+  await button(page, "Abrir projeto").click();
+  const header = page.getByRole("banner");
+  await button(header, "shadcn/ui").click();
+  await header.getByRole("button", { name: /^Marca/ }).click();
+  await openPlugins(page);
+  // Also before the project is connected.
+  await button(catalog(page), "Ver padrão").click();
+  await expect(defaultSelect(page).locator("option:checked")).toHaveText("Marca");
+  await closeSettings(page);
+  // Another way in has nothing to do with that visit.
+  await openDefaults(page);
+  await expect(defaultSelect(page).locator("option:checked")).toHaveText("shadcn/ui");
+});
+
+test("a default waits for the agent, and a refusal is said beside the item", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await button(catalog(page), "Ver padrão").click();
+  await page.evaluate(() => { window.toolkitFailure = "ACP protocol error: Aguarde a execução atual."; });
+  await toggle(inDefault(page, "shadcn"), "shadcn").click();
+  await expect(inDefault(page, "shadcn").getByRole("alert")).toHaveText("Aguarde a execução atual.");
+  await expect(toggle(inDefault(page, "shadcn"), "shadcn")).toBeChecked();
+  await page.evaluate(() => { window.toolkitFailure = null; });
+  await closeSettings(page);
+
+  await openDeveloper(page, "app");
+  const turn = await delay(page, "acp_send_prompt");
+  await prompt(page).fill("Ajuste o botão");
+  await prompt(page).press("Enter");
+  await turn.held();
+  await openPlugins(page);
+  await button(catalog(page), "Ver padrão").click();
+  await expect(settings(page)).toContainText(waitsForAgent);
+  await expect(toggle(inDefault(page, "shadcn"), "shadcn")).toHaveAttribute("aria-disabled", "true");
+  await turn.release();
+  await expect(settings(page)).not.toContainText(waitsForAgent);
+  await toggle(inDefault(page, "shadcn"), "shadcn").click();
+  await expect(toggle(inDefault(page, "shadcn"), "shadcn")).not.toBeChecked();
+});
+
+test("a change of a default that ends later is seen wherever the person went", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await button(catalog(page), "Ver padrão").click();
+  const item = toggle(inDefault(page, "shadcn"), "shadcn");
+  const first = await delay(page, "set_package_items");
+  await item.click();
+  await first.held();
+  await settingsSection(page, "Agente").click();
+  await settingsSection(page, "Design Systems").click();
+  await expect(item).toBeChecked();
+  await expect(item).toHaveAttribute("aria-busy", "true");
+  await first.release();
+  await expect(item).not.toBeChecked();
+
+  // Closed and opened again before the answer.
+  const second = await delay(page, "set_package_items");
+  await item.click();
+  await second.held();
+  await closeSettings(page);
+  await button(catalog(page), "Ver padrão").click();
+  await expect(item).not.toBeChecked();
+  await second.release();
+  await expect(item).toBeChecked();
+
+  const third = await delay(page, "set_package_items");
+  await item.click();
+  await third.held();
+  await closeSettings(page);
+  await expect(toggle(catalog(page), "shadcn")).toBeChecked();
+  await third.release();
+  await expect(toggle(catalog(page), "shadcn")).not.toBeChecked();
+
+  // Nobody is there to read the refusal of the page.
+  await button(catalog(page), "Ver padrão").click();
+  const fourth = await delay(page, "set_package_items");
+  await item.click();
+  await fourth.held();
+  await closeSettings(page);
+  await expect(page.locator("[aria-label='Visões do padrão']")).toHaveCount(0);
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Aguarde a execução atual."; });
+  await fourth.release();
+  await expect(page.getByText("O padrão do Design System não mudou. Aguarde a execução atual.", { exact: true })).toBeVisible();
+  await expect(toggle(catalog(page), "shadcn")).not.toBeChecked();
+});
+
+test("a damaged default is said in Settings and starts again with a change", async ({ page }) => {
+  await page.evaluate(() => { window.toolkitDefaults.shadcn.damaged = true; });
+  await openDefaults(page);
+  await expect(settings(page).getByRole("note")).toContainText("O arquivo com o padrão do shadcn/ui está danificado");
+  const item = toggle(inDefault(page, "shadcn"), "shadcn");
+  await expect(item).not.toBeChecked();
+  await item.click();
+  await expect(item).toBeChecked();
+  await expect(settings(page).getByRole("note")).toHaveCount(0);
+});
+
+test("the plugin of the app whose files are gone comes back from its default", async ({ page }) => {
+  await page.evaluate(() => { window.toolkitDefaults.shadcn.packages["plugin:shadcn"].known = false; });
+  await openDefaults(page);
+  const shadcn = inDefault(page, "shadcn");
+  await expect(shadcn).toContainText("não estão mais neste computador");
+  await expect(shadcn.getByRole("button", { name: /^Remover/ })).toHaveCount(0);
+  await shadcn.getByRole("button", { name: /^Usar o plugin deste Braid/ }).click();
+  await expect(toggle(shadcn, "shadcn")).toBeChecked();
+});
+
+test("a list of defaults that fails can be read again", async ({ page }) => {
+  await page.evaluate(() => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    window.listFailure = "Falha simulada.";
+    tauri.invoke = async (name, ...args) => {
+      if (name === "list_toolkit_defaults" && window.listFailure) throw window.listFailure;
+      return invoke(name, ...args);
+    };
+  });
+  await settingsButton(page).click();
+  await settingsSection(page, "Design Systems").click();
+  await expect(settings(page).getByRole("alert")).toContainText("Falha simulada.");
+  await page.evaluate(() => { window.listFailure = null; });
+  await button(settings(page), "Tentar novamente").click();
+  await expect(toggle(inDefault(page, "shadcn"), "shadcn")).toBeChecked();
+});
+
+test("the chat knows what changed in a default", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await expect(offer(page)).toContainText("Conecte a skill e o MCP oficiais");
+  await openDefaults(page);
+  await turnInDefault(page, "MCP shadcn", false);
+  await closeSettings(page);
+  await expect(offer(page)).toContainText("Conecte a skill oficial");
+});
+
+test("a project that was not connected starts with the Braid of the default, also in the requests", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  for (const request of await colorRequests(page)) expect(request).toContain("get_implementation_context");
+  await openDefaults(page);
+  await toggle(settings(page), "Braid").click();
+  await expect(toggle(settings(page), "Braid")).not.toBeChecked();
+  await closeSettings(page);
+  for (const request of await colorRequests(page)) expect(request).not.toContain("get_implementation_context");
+});
+
+for (const [name, act] of [
+  ["Atualizar", (page) => button(group(page, "O padrão do shadcn/ui mudou"), "Atualizar").click()],
+  ["Manter as minhas mudanças", (page) => button(group(page, "O padrão do shadcn/ui mudou"), "Manter as minhas mudanças").click()],
+  ["Voltar ao padrão", async (page) => {
+    await button(catalog(page), "Voltar ao padrão").click();
+    await button(dialogOf(page, "Voltar ao padrão do shadcn/ui?"), "Voltar ao padrão").click();
+  }],
+]) {
+  test(`${name} does not reach the project that is opening`, async ({ page }) => {
+    await customizeAndChange(page);
+    await openPlugins(page);
+    await expect(group(page, "O padrão do shadcn/ui mudou")).toBeVisible();
+    await page.evaluate(() => { window.dialogPath = "/outro-projeto"; });
+    const opening = await holdAnswer(page, "set_target_repository");
+    await page.getByTitle(/^Trocar repositório de código/).click();
+    await opening.held();
+    // The other one has the same profile and changes of its own, and the page can have read them already.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await twoFrames(page);
+    const theirs = await page.evaluate(() => window.projectToolkit);
+    await act(page);
+    await expect(page.getByRole("alert")).toHaveText("O projeto ou o Design System mudou. Confira os itens e tente novamente.");
+    expect(await page.evaluate(() => window.projectToolkit)).toEqual(theirs);
+    if (name === "Voltar ao padrão") await page.keyboard.press("Escape");
+    await opening.release();
+    await expect(page.getByTitle("Trocar repositório de código · /outro-projeto")).toBeVisible();
+    await openPlugins(page);
+    await act(page);
+    await expect(group(page, "O padrão do shadcn/ui mudou")).toHaveCount(0);
   });
 }

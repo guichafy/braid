@@ -52,7 +52,8 @@ import { PrototypePlayer } from "./prototype/PrototypePlayer";
 import { ClipboardDialog } from "./shell/ClipboardDialog";
 import { DeveloperNav } from "./shell/DeveloperNav";
 import { RunProject } from "./shell/RunProject";
-import { SettingsDialog } from "./shell/SettingsDialog";
+import { SettingsDialog, type SettingsSection } from "./shell/SettingsDialog";
+import { ToolkitDefaults } from "./shell/ToolkitDefaults";
 import { useCodeEditor } from "./shell/EditorDialog";
 import { useReplaceFile } from "./shell/ReplaceFile";
 import { useProfileSwitch } from "./shell/SwitchProfile";
@@ -177,7 +178,12 @@ export default function App() {
   const [designSystemsOpen, setDesignSystemsOpen] = useState(false);
   const [themeScope, setThemeScope] = useState<string>();
   const themeCloseState = useRef<"editing" | "applying" | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Closed without it. `defaultKey` is the default that the person asked to see. */
+  const [settings, setSettings] = useState<{ section: SettingsSection; defaultKey?: string } | null>(null);
+  const openSettings = () => setSettings({ section: "Agente" });
+  // No event tells that a default changed. Only the interface changes it, and who shows it reads it again.
+  const [defaultsRevision, setDefaultsRevision] = useState(0);
+  const defaultsChanged = useCallback(() => setDefaultsRevision((revision) => revision + 1), []);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [playFrom, setPlayFrom] = useState<string | null>(null);
   const [clipboardSourcePath, setClipboardSourcePath] = useState<string | null>(null);
@@ -230,7 +236,7 @@ export default function App() {
     handleAcpConfigChange,
   );
   const agentBusy = canvas.busy || code.busy;
-  const [braidMcp, setBraidMcp] = useBraidSwitch(catalogKey, !!workspace?.targetRepoPath);
+  const [braidMcp, setBraidMcp] = useBraidSwitch(catalogKey, !!workspace?.targetRepoPath, defaultsRevision);
   const inTokens = activeTab === "canvas" && canvasPage === "tokens";
   const editorPage = canvasPage === "canvas" || canvasPage === "prototype" ? canvasPage : null;
   const inCanvasEditor = activeTab === "canvas" && editorPage !== null;
@@ -1476,7 +1482,7 @@ export default function App() {
     inspect: inProject && codeBrowserShared && handleOpenBrowserOrInspect,
     projects: inProject && !agentBusy && (() => setShowProjects(true)),
     resume: showProjects && Boolean(projectPath) && (() => setShowProjects(false)),
-    settings: !agentBusy && (() => setSettingsOpen(true)),
+    settings: !agentBusy && openSettings,
     systems: !agentBusy && (() => setDesignSystemsOpen(true)),
     theme: hasTheme && !agentBusy && (() => setThemeScope(projectScope)),
     play: inProject && !!selectedDoc && !!selectedNode && (() => setPlayFrom(startingScreen(selectedDoc, selectedNode.id))),
@@ -1498,7 +1504,7 @@ export default function App() {
       setSelectedFrameId(frameId);
       setSelectedNodeId(frameId);
     },
-    onOpenSettings: () => setSettingsOpen(true),
+    onOpenSettings: openSettings,
     onMappings: openMappings,
   };
 
@@ -1511,7 +1517,7 @@ export default function App() {
           currentPath={projectPath}
           onResume={() => setShowProjects(false)}
           onStarted={enterProject}
-          onSettings={() => setSettingsOpen(true)}
+          onSettings={openSettings}
           onManageProfiles={() => setDesignSystemsOpen(true)}
         />
       ) : (
@@ -1537,7 +1543,7 @@ export default function App() {
           onOpenDsFig={() => handleOpenFig("design_system")}
           onOpenClipboardModal={() => setClipboardOpen(true)}
           onSelectRepo={handleSelectRepo}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={openSettings}
         />
       )}
 
@@ -1662,6 +1668,7 @@ export default function App() {
                   {...chat}
                   agent={code}
                   braidMcp={braidMcp}
+                  defaultsRevision={defaultsRevision}
                   busyElsewhere={canvas.busy}
                   blocked={codeBlocked}
                   visible={showCodeChat && !codeChatCollapsed}
@@ -1898,7 +1905,9 @@ export default function App() {
                 )}
                 plugins={activeDesignSystem && (
                   <PluginsView
-                    hasRepo={!!workspace.targetRepoPath}
+                    project={workspace.targetRepoPath}
+                    defaultsRevision={defaultsRevision}
+                    onDefault={(defaultKey) => setSettings({ section: "Design Systems", defaultKey })}
                     config={workspace.acpConfig}
                     agent={code}
                     busy={agentBusy}
@@ -2067,16 +2076,23 @@ export default function App() {
 
       {workspace && (
         <SettingsDialog
-          open={settingsOpen}
+          open={!!settings}
+          section={settings?.section ?? "Agente"}
+          onSection={(section) => setSettings((current) => current && { ...current, section })}
+          defaults={
+            <ToolkitDefaults first={settings?.defaultKey} config={workspace.acpConfig} busy={agentBusy}
+              revision={defaultsRevision} onChanged={defaultsChanged}
+              onLost={(message) => notify(`O padrão do Design System não mudou. ${message}`)} />
+          }
           config={workspace.acpConfig}
           session={activeAgent.session}
           detectedAgents={workspace.detectedAgents}
           onInspect={(docId, id) => {
             if (!revealLayer(docId, id)) return notify("A camada não está mais disponível.");
-            setSettingsOpen(false);
+            setSettings(null);
             showView("designer");
           }}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => setSettings(null)}
           onSave={handleSaveAcpConfig}
           editor={codeEditor.link.editor}
           onEditor={codeEditor.choose}
