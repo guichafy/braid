@@ -14,6 +14,7 @@ use super::{check_limits, invalid, is_safe_path, PackageFile, PackageKind, MAX_B
 use crate::acp::config_store::{cache_file_path, data_file_path, write_private_atomic};
 use crate::design_systems::{shadcn_cli, toolkit, DesignSystemProfile};
 use crate::error::{AppError, AppResult};
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -24,6 +25,10 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Only for this process: with the app opened twice, one can still lose what the other saved.
+static PROJECT_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+const STORE: &str = "plugins-v1";
 const FILES: &str = "files";
 const DEFAULTS: &str = "defaults";
 const PROJECTS: &str = "projects";
@@ -90,6 +95,8 @@ pub(crate) struct ProjectState {
     pub packages: BTreeMap<String, BTreeMap<String, Approval>>,
     /// Profile id → digest of the default last accepted or refused.
     pub seen_default: BTreeMap<String, String>,
+    /// Hash of the configuration of Devin in the repository that the person accepted.
+    pub devin: Option<String>,
 }
 
 pub(crate) struct PluginStore {
@@ -125,9 +132,14 @@ impl PluginStore {
     /// breaks if it has a space, as the one of the app data has in macOS, and the one of the cache does not.
     pub fn default_store() -> AppResult<Self> {
         Ok(Self::with_sessions(
-            data_file_path("plugins-v1")?,
+            data_file_path(STORE)?,
             cache_file_path("plugin-sessions")?,
         ))
+    }
+
+    /// For who only needs what is in the app data, whose folder a test replaces.
+    pub fn in_data(data: &Path) -> Self {
+        Self::at(data.join(STORE))
     }
 
     /// Everything in one folder, for tests.
@@ -239,6 +251,20 @@ impl PluginStore {
         self.keep_builtin(state.packages.values().flat_map(BTreeMap::values))?;
         let key = repo.as_os_str().as_encoded_bytes();
         self.save_state(PROJECTS, key, state, PROJECT_STATE)
+    }
+
+    /// Reads, changes and saves the state of a project. Everything that changes it must pass here: Designer and
+    /// Desenvolvedor can do it at the same time, and `save_project` alone would lose what the other one saved.
+    pub fn update_project(
+        &self,
+        repo: &Path,
+        change: impl FnOnce(&mut ProjectState),
+    ) -> AppResult<ProjectState> {
+        let _guard = PROJECT_WRITE_LOCK.lock();
+        let mut state = self.project(repo)?;
+        change(&mut state);
+        self.save_project(repo, &state)?;
+        Ok(state)
     }
 
     /// The next version of the app may embed other files, and an approval is only for these.
@@ -540,7 +566,7 @@ fn write_file(path: &Path, file: &PackageFile) -> io::Result<()> {
 }
 
 /// The size on disk may change after it is checked, so the limit is on what is read.
-pub(super) fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(limit + 1)
@@ -552,12 +578,12 @@ pub(super) fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
-pub(super) fn is_executable(file: &fs::Metadata) -> bool {
+pub(crate) fn is_executable(file: &fs::Metadata) -> bool {
     file.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-pub(super) fn is_executable(_: &fs::Metadata) -> bool {
+pub(crate) fn is_executable(_: &fs::Metadata) -> bool {
     false
 }
 
@@ -694,6 +720,42 @@ mod tests {
 
         assert_eq!(store.save_files(&loaded).unwrap(), id);
         assert_eq!(saved(&store), [id]);
+    }
+
+    #[test]
+    fn a_state_saved_before_a_field_existed_still_loads() {
+        let (_folder, store) = store();
+        let repo = Path::new("/repo");
+        let state = store
+            .update_project(repo, |state| state.braid = Some(false))
+            .unwrap();
+        let path = store.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(saved.as_object_mut().unwrap().remove("devin").is_some());
+        fs::write(&path, saved.to_string()).unwrap();
+        assert!(store.project(repo).unwrap() == state);
+    }
+
+    /// Designer and Desenvolvedor can connect at the same time.
+    #[test]
+    fn changes_to_a_project_at_the_same_time_are_all_kept() {
+        let (folder, _) = store();
+        let repo = Path::new("/repo");
+        std::thread::scope(|scope| {
+            for id in 0..8 {
+                let data = folder.path();
+                scope.spawn(move || {
+                    PluginStore::in_data(data)
+                        .update_project(repo, |state| {
+                            state.dismissed.insert(id.to_string());
+                        })
+                        .unwrap()
+                });
+            }
+        });
+        let state = PluginStore::in_data(folder.path()).project(repo).unwrap();
+        assert_eq!(state.dismissed.len(), 8);
     }
 
     /// Only the marketplace entry says that this is a plugin, and what it has.

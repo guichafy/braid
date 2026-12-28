@@ -14,7 +14,7 @@ Gerencia perfis em 3 camadas, `.braid/design-systems.json`, registries/CLI **sha
 - [marketplace.rs](marketplace.rs), [toolkit.rs](toolkit.rs) — fontes públicas/aprovação ([formatos](../../marketplace/README.md)); catálogo fixo (`SKILLS`, MCPs), `agentToolkit`, `digest` e instalação.
 - [plugins/](plugins/mod.rs) — plugins, skills e MCPs avulsos como um só tipo, `Package`. O app só usa `Setup`, as pastas privadas e a limpeza, em `acp/isolation.rs`.
   - [format.rs](plugins/format.rs) lê e revisa um pacote. O que não é entregue ganha nome em `unsupported`. `read_package` guarda a entrada aceita do marketplace entre os arquivos (`ENTRY`), para o digest cobri-la: salve os arquivos só depois dele.
-  - [store.rs](plugins/store.rs) guarda em `plugins-v1/`, nos dados do app, os arquivos por digest, os padrões, o estado de cada projeto e `data/<plugin>/`.
+  - [store.rs](plugins/store.rs) guarda em `plugins-v1/`, nos dados do app, os arquivos por digest, os padrões, o estado de cada projeto e `data/<plugin>/`. Mude o estado de um projeto só por `update_project`, porque as duas áreas podem gravar ao mesmo tempo. A trava só vale dentro de um processo do app.
   - [active.rs](plugins/active.rs) decide o que está ligado, sem tocar no disco.
   - [repository.rs](plugins/repository.rs) lista o que o repositório traz e entrega só o que foi aceito com o hash atual. Hash e conteúdo saem da mesma leitura: nunca compare uma e envie outra. Mostre comandos com `exact`, porque `clean` esconde quebras de linha e caracteres invisíveis.
   - [assemble.rs](plugins/assemble.rs) monta `plugin-sessions/<digest>/` só com os itens ligados e limpa as pastas sem uso. Ela fica no cache do app, porque o caminho dos dados tem um espaço no macOS e quebraria hooks sem aspas.

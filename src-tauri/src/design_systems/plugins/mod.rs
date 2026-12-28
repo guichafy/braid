@@ -8,8 +8,8 @@ mod repository;
 mod store;
 
 pub(crate) use assemble::{remove_stale, renew};
-pub(crate) use format::{digest, hex};
-pub(crate) use store::{not_saved, read_tree, PluginStore};
+pub(crate) use format::{digest, exact, hex, skill_permissions, sorted};
+pub(crate) use store::{is_executable, not_saved, read_tree, read_up_to, PluginStore};
 
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
@@ -17,8 +17,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-const MAX_FILES: usize = 300;
-const MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_FILES: usize = 300;
+pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// The plugin that Braid writes in a session, with everything that is not a plugin of someone else.
 const OWN: &str = "braid";
 

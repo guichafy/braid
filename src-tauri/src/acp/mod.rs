@@ -2,6 +2,7 @@ pub mod chat_history;
 pub mod client;
 pub mod config_store;
 pub mod details;
+pub(crate) mod devin_repository;
 pub mod diagnostics;
 pub mod inventory;
 pub(crate) mod isolation;

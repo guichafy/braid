@@ -33,6 +33,7 @@ import type {
   ComponentStylePlan,
   CreateDesignSystemInput,
   DesignToolkit,
+  DevinRepository,
   MarketplaceItem,
   MarketplacePreview,
   DetectedShadcnConfig,
@@ -510,12 +511,15 @@ export const api = {
   acpInventory: (sessionId: string) => invoke<AgentInventory>("acp_inventory", { sessionId }),
   acpSetConfigOption: (mode: AgentMode, configId: string, value: string | boolean) =>
     invoke<AcpConfigOptionUpdate>("acp_set_config_option", { mode, configId, value }),
-  acpConnect: (mode: AgentMode, approveMcps?: string[], omitBraid = false, omitDevtools = false) =>
-    invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps, omitBraid, omitDevtools }),
+  /** `acceptedDevin` is the hash of a `DevinRepository`, and only for this connection. */
+  acpConnect: (mode: AgentMode, approveMcps?: string[], omitBraid = false, omitDevtools = false, acceptedDevin?: string) =>
+    invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps, omitBraid, omitDevtools, acceptedDevin }),
   acpDisconnect: (mode: AgentMode) => invoke<void>("acp_disconnect", { mode }),
   /** Resolves when the person ends the login in the browser. */
   acpSignIn: () => invoke<void>("acp_sign_in"),
   acpCancelSignIn: () => invoke<void>("acp_cancel_sign_in"),
+  getDevinRepository: () => invoke<DevinRepository | null>("get_devin_repository"),
+  approveDevinRepository: (hash: string) => invoke<void>("approve_devin_repository", { hash }),
   acpSendPrompt: (
     mode: AgentMode,
     prompt: string,

@@ -2027,8 +2027,15 @@ test("existing projects keep manual installation and session controls", async ({
   await expect(skill).toContainText("Instalada no projeto");
   await button(page, "Conectar com MCPs").click();
   await expect(page.getByRole("region", { name: "MCPs" }).getByText("Enviado à sessão")).toBeVisible();
+  const refused = page.getByText("O Braid não consultou o Devin porque este repositório precisa do seu aceite.");
+  await page.evaluate(() => { window.inventoryFailure = "Este repositório configura o Devin. Confirme antes de conectar."; });
+  await button(page, "Verificar no agente").click();
+  await expect(refused).toBeVisible();
+  await expect(page.getByText("Lista de MCPs locais indisponível.")).toHaveCount(0);
+  await page.evaluate(() => { window.inventoryFailure = null; });
   await button(page, "Verificar no agente").click();
   await expect(skill.getByText("Encontrada no inventário local.")).toBeVisible();
+  await expect(refused).toHaveCount(0);
   await button(page, "Personalizar conjunto").click();
   const own = page.getByRole("region", { name: "Conjunto do perfil" });
   await own.getByLabel(/outra-skill/).check();

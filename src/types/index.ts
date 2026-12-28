@@ -1030,6 +1030,27 @@ export interface AgentInventory {
   servers: { name: string; transport: string | null; enabled: boolean | null }[] | null;
 }
 
+/** What Devin finds in one file, skill or folder of the repository. */
+export interface DevinFinding {
+  path: string;
+  /** In a folder above the opened one. */
+  above: boolean;
+  servers: number;
+  hooks: number;
+  plugins: number;
+  allowsCommands: boolean;
+  /** Why the counts say less than what is there. */
+  note: "link" | "large" | "unread" | "unknown" | "other" | null;
+}
+
+/** What the repository makes a local Devin run as soon as it connects. */
+export interface DevinRepository {
+  findings: DevinFinding[];
+  hash: string;
+  /** Without it, an approval is only for the connection that receives the hash. */
+  remembered: boolean;
+}
+
 export interface AcpSessionInfo {
   connected: boolean;
   sessionId: string | null;

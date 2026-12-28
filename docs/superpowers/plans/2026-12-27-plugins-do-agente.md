@@ -464,18 +464,20 @@ pub(crate) fn included(root: &Path, accepted: &BTreeMap<String, String>, taken: 
 **Produz:**
 
 ```rust
-pub(crate) struct Finding { pub path: String, pub servers: usize, pub hooks: usize, pub plugins: usize, pub allows_commands: bool }
-pub(crate) struct DevinRepository { pub findings: Vec<Finding>, pub hash: String }
-/// None when Devin would find nothing to run or to allow.
+pub(crate) enum Note { Link, Large, Unread, Unknown, Other }
+pub(crate) struct Finding { pub path: String, pub above: bool, pub servers: usize, pub hooks: usize, pub plugins: usize, pub allows_commands: bool, pub note: Option<Note> }
+/// `remembered` is false when the hash does not cover everything, and then the question comes back.
+pub(crate) struct DevinRepository { pub findings: Vec<Finding>, pub hash: String, pub remembered: bool }
+/// None when there is no file in the folders of Devin and no skill that allows commands.
 pub(crate) fn inspect(opened: &Path) -> AppResult<Option<DevinRepository>>
 ```
 
-`getDevinRepository(): DevinRepository | null` (`get_devin_repository`), `approveDevinRepository(hash): void` (`approve_devin_repository`) e `AppError::DevinRepository`, com o texto `Este repositório configura o Devin. Confirme antes de conectar.` `ProjectState` ganha `devin: Option<String>`, o hash aceito.
+`getDevinRepository(): DevinRepository | null` (`get_devin_repository`), `approveDevinRepository(hash): void` (`approve_devin_repository`) e `AppError::DevinRepository`, com o texto `Este repositório configura o Devin. Confirme antes de conectar.` `ProjectState` ganha `devin: Option<String>`, o hash aceito, e `PluginStore::update_project` lê, muda e grava esse estado sob uma trava: a tarefa 9 usa a mesma função. `acp_connect` ganha `acceptedDevin`, o hash aceito só para aquela conexão.
 
 - Procura `.devin` e `.cognition`, sem diferenciar maiúsculas, em cada pasta da aberta até a raiz do Git. Sem Git, só na aberta. Também procura skills de `.agents/skills` com `allowed-tools` ou `permissions` no cabeçalho.
 - **O conteúdo inteiro das pastas entra no hash**, mesmo os arquivos desconhecidos, porque uma versão nova do Devin pode ler outros. `mcpServers` de `config.json` e de `mcp_config.json`, e dos pares `.local`, entram juntos em uma só parte: o próprio Devin move essa chave de um arquivo para o outro.
 - Um link simbólico não é seguido. Ele aparece como `atalho`, e o aceite não é guardado: a pergunta volta a cada conexão. O mesmo vale para uma pasta acima de 300 arquivos ou 4 MiB.
-- `connect_for_area` confere logo antes de iniciar o processo do Devin local, em todas as áreas, e devolve `AppError::DevinRepository` sem iniciar nada. Aprovar outro hash é recusado.
+- `connect_for_area` confere logo antes de iniciar o processo do Devin local, com ou sem `--sandbox` e também como **Personalizado**, em todas as áreas, e devolve `AppError::DevinRepository` sem iniciar nada. Aprovar outro hash é recusado.
 - O aviso usa o texto e os dois botões do desenho. Com `plugins > 0`, acrescenta `O Devin baixa e executa plugins deste repositório. O conteúdo deles pode mudar sem nova pergunta.` Nomes de servidores, comandos e argumentos não aparecem, só contagens e caminhos.
 
 - [ ] **Passo 1: testes que falham:**

@@ -1,23 +1,27 @@
 //! Keeps the personal configuration of the agents, and the one of the repository, out of the sessions.
 //! What replaces it is only the `Setup` that the caller chose. For Devin this is partial: it has no
 //! switch for `.devin` and `.agents`, in the repository and in the home folder, nor for plugins of the account.
+//! `devin_repository.rs` asks the person before Devin runs what the repository configures.
 //!
 //! Each agent has its own switches: Claude Code takes them in `session/new`, Codex reads a home folder and
 //! Devin a configuration folder. Both folders are in the app data. `scripts/check-agent-isolation.mjs`
 //! checks the same switches against the installed agents.
 
 use super::config_store::{write_private_atomic, AdapterTrustStore};
+use super::devin_repository;
 use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
-use super::providers::{is_local_devin, uses_codex_key, CODEX_KEYS};
+use super::providers::{is_devin_sandbox, is_local_devin, uses_codex_key, CODEX_KEYS};
 use super::turn::Mode;
 use crate::design_systems::plugins::{
-    self, digest, hex, not_saved, read_tree, McpSpec, NamedServer, PackageFile, PluginStore, Setup,
+    self, digest, hex, not_saved, read_tree, read_up_to, McpSpec, NamedServer, PackageFile,
+    PluginStore, Setup, MAX_BYTES,
 };
 use crate::error::{AppError, AppResult};
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -194,11 +198,19 @@ async fn prepare_files(
         }
         AgentProvider::Devin if is_local_devin(config) => {
             let personal = personal_config(config, home);
+            let limits = sandbox_file(config, &personal, cwd);
+            let needs_limits = asks_for_sandbox(config, home);
             let store = devin_homes(data);
             let (cwd, shared, sent) =
                 (cwd.to_owned(), setup.shared_dir.clone(), setup.sent.clone());
             blocking(DEVIN_CONFIG, move || {
-                let folder = devin_home(&store, area, &cwd, &personal, shared.as_deref(), &sent)?;
+                let limits = match sandbox_limits(&limits) {
+                    // A broken file must not block a person who does not use the sandbox.
+                    Err(_) if !needs_limits => None,
+                    limits => limits?,
+                };
+                let shared = shared.as_deref();
+                let folder = devin_home(&store, area, &cwd, &personal, shared, &sent, limits)?;
                 Ok(Isolation {
                     env: vec![("XDG_CONFIG_HOME".into(), text(&folder)?.into())],
                     // By default Devin reuses a process in the background, which has another environment.
@@ -435,7 +447,7 @@ fn find_skills(roots: Vec<PathBuf>) -> AppResult<Skills> {
 }
 
 /// From the opened folder up to the root of Git, as Codex does. Without Git, only the opened one.
-fn project_folders(cwd: &Path) -> AppResult<Vec<&Path>> {
+pub(super) fn project_folders(cwd: &Path) -> AppResult<Vec<&Path>> {
     for (above, folder) in cwd.ancestors().enumerate() {
         if readable(folder.join(".git").try_exists())? == Some(true) {
             return Ok(cwd.ancestors().take(above + 1).collect());
@@ -607,14 +619,76 @@ fn devin_homes(data: &Path) -> PluginStore {
 /// Where the person keeps the configuration of other programs. Tests give another `home`, and then the
 /// variable of this process is not about it.
 fn personal_config(config: &AcpHarnessConfig, home: &Path) -> PathBuf {
-    let own = || {
-        let name = std::env::var_os("XDG_CONFIG_HOME");
-        name.filter(|_| dirs::home_dir().as_deref() == Some(home))
-    };
-    let set = config.env.get("XDG_CONFIG_HOME").map(Into::into);
-    let set = set.or_else(own).map(PathBuf::from);
+    let set = variable(config, home, "XDG_CONFIG_HOME").map(PathBuf::from);
     set.filter(|path| path.is_absolute())
         .unwrap_or_else(|| home.join(".config"))
+}
+
+fn variable(config: &AcpHarnessConfig, home: &Path, name: &str) -> Option<OsString> {
+    let own = || {
+        let value = std::env::var_os(name);
+        value.filter(|_| dirs::home_dir().as_deref() == Some(home))
+    };
+    config.env.get(name).map(Into::into).or_else(own)
+}
+
+/// Whether the person turned the sandbox on. An organization can also require it, and the app does not know.
+fn asks_for_sandbox(config: &AcpHarnessConfig, home: &Path) -> bool {
+    let by_variable = || variable(config, home, "DEVIN_SANDBOX").is_some_and(|it| !it.is_empty());
+    is_devin_sandbox(config) || by_variable()
+}
+
+/// Where the person limits the sandbox: only the configuration of the person can have it, and `--config` takes
+/// its place. In Windows, Devin uses another folder and has no sandbox.
+fn sandbox_file(config: &AcpHarnessConfig, personal: &Path, cwd: &Path) -> PathBuf {
+    let mut args = config.args.iter();
+    let given = args.find_map(|arg| arg.strip_prefix("--config="));
+    let mut pairs = config.args.windows(2);
+    let given = given.or_else(|| pairs.find(|it| it[0] == "--config").map(|it| &*it[1]));
+    given.map_or_else(|| personal.join("devin/config.json"), |file| cwd.join(file))
+}
+
+/// The `sandbox` section of the person. Without it, the commands in the sandbox reach every address, so a file
+/// that is not understood is an error. So is a field of another type: Devin may ignore the whole
+/// file that the app writes because of it, and the isolation is there too.
+fn sandbox_limits(file: &Path) -> AppResult<Option<Value>> {
+    let refused = || {
+        AppError::Acp(
+            "Não foi possível ler os limites do sandbox (a seção `sandbox`) na sua configuração do Devin. Sem eles, os comandos do agente teriam acesso a toda a rede. Confira o arquivo indicado em `--config` ou, sem essa opção, o `config.json` pessoal do Devin. Depois, conecte de novo.".into(),
+        )
+    };
+    match fs::metadata(file) {
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None)
+        }
+        Ok(found) if found.is_file() => {}
+        _ => return Err(refused()),
+    }
+    let bytes = read_up_to(file, MAX_BYTES).map_err(|_| refused())?;
+    let mut config = devin_repository::configuration(&bytes).ok_or_else(refused)?;
+    match config.remove("sandbox") {
+        None | Some(Value::Null) => Ok(None),
+        Some(limits) if are_limits(&limits) => Ok(Some(limits)),
+        Some(_) => Err(refused()),
+    }
+}
+
+fn are_limits(limits: &Value) -> bool {
+    let is_list = |it: &Value| {
+        it.as_array()
+            .is_some_and(|all| all.iter().all(Value::is_string))
+    };
+    limits.as_object().is_some_and(|limits| {
+        limits.iter().all(|(name, value)| match &**name {
+            "allowed_domains" | "denied_domains" => is_list(value),
+            "network_mode" => matches!(value.as_str(), Some("full" | "limited")),
+            "excluded" => value
+                .as_object()
+                .is_some_and(|rules| rules.values().all(is_list)),
+            // From another version. Leaving it out could remove a limit without a word.
+            _ => true,
+        })
+    })
 }
 
 /// Sessions that are open together have different folders, also in two copies of the app. A new connection
@@ -628,6 +702,7 @@ fn devin_home(
     personal: &Path,
     shared: Option<&Path>,
     sent: &[String],
+    limits: Option<Value>,
 ) -> AppResult<PathBuf> {
     let failed = |_| not_saved(DEVIN_CONFIG);
     let sources = [
@@ -644,11 +719,13 @@ fn devin_home(
         "cloud",
     ];
     let sources: BTreeMap<_, _> = sources.map(|name| (name, false)).into();
+    let mut config = json!({"version": 1, "read_config_from": sources});
+    if let Some(limits) = limits {
+        config["sandbox"] = limits;
+    }
     let mut files = vec![PackageFile {
         path: "config.json".into(),
-        bytes: json!({"version": 1, "read_config_from": sources})
-            .to_string()
-            .into(),
+        bytes: config.to_string().into(),
         executable: false,
     }];
     if let Some(shared) = shared {
@@ -1518,6 +1595,170 @@ mod tests {
         assert_eq!(Isolation::default().args_with(&args), args);
     }
 
+    /// It runs in this computer, and only its commands are in the sandbox.
+    #[tokio::test]
+    async fn devin_with_a_sandbox_is_isolated_too() {
+        let place = Place::new();
+        let args = ["acp", "--sandbox"].map(str::to_owned);
+        let config = AcpHarnessConfig {
+            args: args.to_vec(),
+            ..config(AgentProvider::Devin)
+        };
+        for area in [Mode::Code, Mode::Design] {
+            let isolation = place.prepare(&config, area, &Setup::default()).await;
+            assert!(value(&isolation, "XDG_CONFIG_HOME").is_some());
+            let args = isolation.args_with(&args);
+            assert_eq!(args, ["--process-model", "in-process", "acp", "--sandbox"]);
+        }
+    }
+
+    fn sandboxed(args: &[&str]) -> AcpHarnessConfig {
+        AcpHarnessConfig {
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            ..config(AgentProvider::Devin)
+        }
+    }
+
+    fn devin_config(isolation: &Isolation) -> (PathBuf, Value) {
+        let folder = PathBuf::from(value(isolation, "XDG_CONFIG_HOME").unwrap());
+        let file = folder.join("devin/config.json");
+        let config = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        (file, config)
+    }
+
+    /// Without them, the commands of the agent would reach every address.
+    #[tokio::test]
+    async fn a_sandbox_keeps_the_limits_of_the_person_and_nothing_else() {
+        let place = Place::new();
+        let text = r#"{
+            // Comments are part of the format.
+            "sandbox": {"allowed_domains": ["example.com"], "denied_domains": ["a.example.com"],
+                "network_mode": "limited", "excluded": {"deny": ["Exec(git tag *)"]}, "future": 1},
+            "mcpServers": {"a": {"command": "PRIVATE"}},
+            "hooks": {"Stop": [{"hooks": [{"command": "PRIVATE"}]}]},
+            "permissions": {"allow": ["PRIVATE"]},
+            "read_config_from": {"cursor": true},
+        }"#;
+        let personal = place.put("home/.config/devin/config.json", text);
+        let expected = json!({
+            "allowed_domains": ["example.com"], "denied_domains": ["a.example.com"],
+            "network_mode": "limited", "excluded": {"deny": ["Exec(git tag *)"]}, "future": 1,
+        });
+        let none = Setup::default();
+        for area in [Mode::Code, Mode::Design] {
+            let isolation = place
+                .prepare(&sandboxed(&["acp", "--sandbox"]), area, &none)
+                .await;
+            let (_, config) = devin_config(&isolation);
+            assert_eq!(config["sandbox"], expected);
+            assert_eq!(config["read_config_from"]["cursor"], false);
+            let mut names: Vec<_> = config.as_object().unwrap().keys().collect();
+            names.sort();
+            assert_eq!(names, ["read_config_from", "sandbox", "version"]);
+        }
+        // An organization can require the sandbox, and the app does not know it.
+        let isolation = place.prepare(&sandboxed(&["acp"]), Mode::Code, &none).await;
+        assert_eq!(devin_config(&isolation).1["sandbox"], expected);
+        assert_eq!(fs::read_to_string(personal).unwrap(), text);
+    }
+
+    #[tokio::test]
+    async fn a_sandbox_without_limits_has_no_section() {
+        let place = Place::new();
+        let sandbox = sandboxed(&["acp", "--sandbox"]);
+        let isolation = place.prepare(&sandbox, Mode::Code, &Setup::default()).await;
+        assert_eq!(devin_config(&isolation).1.get("sandbox"), None);
+        for text in ["{}", r#"{"sandbox": null}"#] {
+            place.put("home/.config/devin/config.json", text);
+            let isolation = place.prepare(&sandbox, Mode::Code, &Setup::default()).await;
+            assert_eq!(devin_config(&isolation).1.get("sandbox"), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_limits_come_from_the_file_that_devin_would_read() {
+        let place = Place::new();
+        let limits = |mode: &str| format!(r#"{{"sandbox":{{"network_mode":"{mode}"}}}}"#);
+        place.put("home/.config/devin/config.json", &limits("full"));
+        let other = place.put("other/devin/config.json", &limits("limited"));
+        place.put("outer/repo/mine.json", &limits("limited"));
+        let mut by_variable = sandboxed(&["acp", "--sandbox"]);
+        let folder = place.root.join("other").to_str().unwrap().to_owned();
+        by_variable.env.insert("XDG_CONFIG_HOME".into(), folder);
+        let other = other.to_str().unwrap();
+        for config in [
+            by_variable,
+            sandboxed(&["--config", other, "acp", "--sandbox"]),
+            sandboxed(&["acp", "--sandbox", &format!("--config={other}")]),
+            // From the opened folder, where Devin starts.
+            sandboxed(&["--config", "mine.json", "acp", "--sandbox"]),
+        ] {
+            let isolation = place.prepare(&config, Mode::Code, &Setup::default()).await;
+            let (_, written) = devin_config(&isolation);
+            assert_eq!(
+                written["sandbox"]["network_mode"], "limited",
+                "{:?}",
+                config.args
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn new_limits_do_not_change_the_folder_of_an_open_session() {
+        let place = Place::new();
+        let sandbox = sandboxed(&["acp", "--sandbox"]);
+        let mut seen = Vec::new();
+        for domains in [r#"["a.com"]"#, r#"["b.com"]"#] {
+            let text = format!(r#"{{"sandbox":{{"denied_domains":{domains}}}}}"#);
+            place.put("home/.config/devin/config.json", &text);
+            let isolation = place.prepare(&sandbox, Mode::Code, &Setup::default()).await;
+            seen.push(devin_config(&isolation));
+        }
+        assert_ne!(seen[0].0, seen[1].0);
+        let first: Value = serde_json::from_slice(&fs::read(&seen[0].0).unwrap()).unwrap();
+        assert_eq!(first["sandbox"]["denied_domains"], json!(["a.com"]));
+    }
+
+    #[tokio::test]
+    async fn limits_that_are_not_understood_only_refuse_a_devin_with_a_sandbox() {
+        let sandbox = sandboxed(&["acp", "--sandbox"]);
+        let mut by_variable = sandboxed(&["acp"]);
+        by_variable.env.insert("DEVIN_SANDBOX".into(), "1".into());
+        for text in [
+            None,
+            Some(""),
+            Some("PRIVATE"),
+            Some(r#"["PRIVATE"]"#),
+            Some(r#"{"sandbox": "PRIVATE"}"#),
+            Some(r#"{"sandbox": {}, "sandbox": {"network_mode": "limited"}}"#),
+            Some(r#"{"sandbox": {"allowed_domains": "PRIVATE"}}"#),
+            Some(r#"{"sandbox": {"denied_domains": [1]}}"#),
+            Some(r#"{"sandbox": {"network_mode": "PRIVATE"}}"#),
+            Some(r#"{"sandbox": {"excluded": {"allow": "PRIVATE"}}}"#),
+        ] {
+            let place = Place::new();
+            match text {
+                Some(text) => drop(place.put("home/.config/devin/config.json", text)),
+                None => fs::create_dir_all(place.home.join(".config/devin/config.json")).unwrap(),
+            }
+            let (home, data, repo) = (&place.home, &place.data, &place.repo);
+            let setup = Setup::default();
+            for config in [&sandbox, &by_variable] {
+                let result = prepare(config, Mode::Code, home, data, repo, &setup).await;
+                let message = result.err().expect(text.unwrap_or("folder")).to_string();
+                assert!(message.contains("sandbox"), "{message}");
+                assert!(!message.contains("PRIVATE") && !message.contains(home.to_str().unwrap()));
+            }
+            // A person who does not use the sandbox is not blocked by it.
+            let isolation = place
+                .prepare(&sandboxed(&["acp"]), Mode::Code, &setup)
+                .await;
+            let (_, config) = devin_config(&isolation);
+            assert_eq!(config.get("sandbox"), None);
+            assert_eq!(config["read_config_from"]["cursor"], false);
+        }
+    }
+
     #[test]
     fn variables_become_paths_keys_or_a_missing_input() {
         let key = |name: &str| match name {
@@ -1635,13 +1876,10 @@ mod tests {
     async fn agents_that_the_app_cannot_isolate_are_left_alone() {
         let place = Place::new();
         let mut configs = vec![config(AgentProvider::Custom)];
-        for flag in ["--cloud", "--sandbox"] {
-            let args = vec!["acp".into(), flag.into()];
-            configs.push(AcpHarnessConfig {
-                args,
-                ..config(AgentProvider::Devin)
-            });
-        }
+        configs.push(AcpHarnessConfig {
+            args: vec!["acp".into(), "--cloud".into()],
+            ..config(AgentProvider::Devin)
+        });
         for config in configs {
             let isolation = place.prepare(&config, Mode::Code, &Setup::default()).await;
             assert!(isolation.env.is_empty() && isolation.args.is_empty());

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Plug, RefreshCw, Settings2 } from "lucide-react";
 import type { AcpHarnessConfig, AcpSessionInfo, AcpSetting, AgentInventory, AgentProvider } from "../types";
 import { api } from "../lib/tauri";
-import { PROVIDERS, supportsLocalInventory } from "./providers";
+import { DEVIN_NOT_ASKED, isDevinRepository, PROVIDERS, supportsLocalInventory } from "./providers";
 import {
   announcedMode,
   choiceName,
@@ -154,6 +154,7 @@ function OptionDetails({
 
 function LocalResources({ sessionId, provider }: { sessionId: string; provider: AgentProvider }) {
   const [inventory, setInventory] = useState<AgentInventory>();
+  const [refused, setRefused] = useState(false);
   const [revision, setRevision] = useState(0);
   const title = "Devin CLI local";
 
@@ -162,8 +163,16 @@ function LocalResources({ sessionId, provider }: { sessionId: string; provider: 
     // Defer until mounted so StrictMode doesn't start duplicate CLI processes.
     const timer = window.setTimeout(() => {
       void api.acpInventory(sessionId).then(
-        (data) => { if (active) setInventory(data); },
-        () => { if (active) setInventory({ provider, skills: null, servers: null }); },
+        (data) => {
+          if (!active) return;
+          setRefused(false);
+          setInventory(data);
+        },
+        (err) => {
+          if (!active) return;
+          setRefused(isDevinRepository(err));
+          setInventory({ provider, skills: null, servers: null });
+        },
       );
     }, 100);
     return () => {
@@ -184,7 +193,7 @@ function LocalResources({ sessionId, provider }: { sessionId: string; provider: 
           <RefreshCw className={!inventory ? "animate-spin" : ""} /> Atualizar
         </button>
       </div>
-      {!inventory ? <small role="status">Consultando skills e servidores MCP…</small> : (
+      {!inventory ? <small role="status">Consultando skills e servidores MCP…</small> : refused ? <p>{DEVIN_NOT_ASKED}</p> : (
         <>
           <small>Configuração local do projeto. O agente pode usar apenas parte desses recursos.</small>
           {inventory.servers ? (

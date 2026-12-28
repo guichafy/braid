@@ -35,9 +35,7 @@ pub struct Server {
 }
 
 pub fn supported(config: &AcpHarnessConfig) -> bool {
-    !config.use_mock_agent
-        && config.effective_provider() == AgentProvider::Devin
-        && !providers::is_devin_cloud(config)
+    providers::is_local_devin(config)
 }
 
 async fn list<T: serde::de::DeserializeOwned>(

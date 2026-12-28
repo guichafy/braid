@@ -226,13 +226,15 @@ pub(crate) fn resolve_devin_binary(config: &AcpHarnessConfig) -> String {
     resolve_devin_binary_with_probe(config, &EnvProbe::from_system())
 }
 
+fn has_cloud_arg(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--cloud" || arg.starts_with("--cloud="))
+}
+
 pub fn is_devin_cloud(config: &AcpHarnessConfig) -> bool {
     !config.use_mock_agent
         && config.effective_provider() == AgentProvider::Devin
-        && config
-            .args
-            .iter()
-            .any(|arg| arg == "--cloud" || arg.starts_with("--cloud="))
+        && has_cloud_arg(&config.args)
 }
 
 pub fn is_devin_sandbox(config: &AcpHarnessConfig) -> bool {
@@ -244,15 +246,26 @@ pub fn is_devin_sandbox(config: &AcpHarnessConfig) -> bool {
             .any(|arg| arg == "--sandbox" || arg.starts_with("--sandbox="))
 }
 
-/// Its files are not the ones of this computer, so it is not isolated and receives no items.
-pub(crate) fn is_remote_devin(config: &AcpHarnessConfig) -> bool {
-    is_devin_cloud(config) || is_devin_sandbox(config)
+/// Whether the plugins, skills and MCP servers that the person turned on are sent. In the cloud, their files do
+/// not exist. With `--sandbox` they do, and not sending them is a choice of the app.
+pub(crate) fn receives_items(config: &AcpHarnessConfig) -> bool {
+    !config.use_mock_agent && !is_devin_cloud(config) && !is_devin_sandbox(config)
 }
 
+/// Runs in this computer and reads its files. `--sandbox` does not change it: only the commands of the agent run
+/// in the sandbox, and not the MCP servers and hooks of the repository.
 pub(crate) fn is_local_devin(config: &AcpHarnessConfig) -> bool {
     !config.use_mock_agent
         && config.effective_provider() == AgentProvider::Devin
-        && !is_remote_devin(config)
+        && !is_devin_cloud(config)
+}
+
+/// Whether what starts is a Devin that runs what the repository configures. Another provider, such as
+/// Personalizado, can have the same program. A wrapper with another name is not recognized.
+pub(crate) fn runs_devin_repository(config: &AcpHarnessConfig, launch: &ResolvedLaunch) -> bool {
+    is_local_devin(config)
+        || (infer_provider(&launch.program, &launch.args) == AgentProvider::Devin
+            && !has_cloud_arg(&launch.args))
 }
 
 pub fn target_acp_mode(config: &AcpHarnessConfig, area: Mode) -> AppResult<Option<&'static str>> {
@@ -399,7 +412,7 @@ pub(crate) fn toolkit_setup(
             "Confirme os MCPs do Design System ativo em Desenvolvedor, com um agente local.".into(),
         )
     };
-    if area != Mode::Code || config.use_mock_agent || is_remote_devin(config) {
+    if area != Mode::Code || !receives_items(config) {
         return Err(refused());
     }
     for package in approvals {

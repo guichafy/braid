@@ -119,7 +119,14 @@ async fn generate(
             &trust,
             emit.clone(),
         )
-        .await?;
+        .await
+        .map_err(|error| match error {
+            // The project has nothing to do with it, so there is nothing to accept there.
+            AppError::DevinRepository => invalid(
+                "A pasta temporária deste computador está em um repositório que configura o Devin. Use outro agente para gerar o template.",
+            ),
+            other => other,
+        })?;
     if !session.mcp_live {
         return Err(invalid(
             "O agente não conseguiu se conectar ao Canvas do template.",

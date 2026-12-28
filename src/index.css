@@ -169,6 +169,14 @@ body,
   }
 }
 
+/* A shadow at the end while there is more to see, because macOS hides the scrollbar. The first layer moves with the
+   content and covers the shadow at the last item. */
+.scroll-more {
+  background:
+    linear-gradient(var(--color-panel), var(--color-panel)) bottom / 100% 14px no-repeat local,
+    linear-gradient(transparent, color-mix(in srgb, var(--scrollbar-thumb) 45%, transparent)) bottom / 100% 10px no-repeat scroll;
+}
+
 /* Accessible high-contrast focus indicators */
 :where(button, a, input, select, textarea, summary, [tabindex="0"]):focus-visible {
   outline: 2px solid var(--color-accent);

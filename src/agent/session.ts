@@ -165,7 +165,7 @@ function permissionAlias(value: string | undefined): AgentPermissionMode | undef
   }
 }
 
-// Migrate the old CLI argument to an ACP request only for local Devin.
+// Migrate the old CLI argument to an ACP request only for Devin, without `--cloud` and `--sandbox`.
 // Other agents own their argument syntax. Preserve their argv verbatim.
 export function permissionSettings(config: AcpHarnessConfig) {
   const { args } = config;
