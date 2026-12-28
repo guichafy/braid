@@ -178,11 +178,23 @@ pub fn display_name(provider: AgentProvider) -> &'static str {
     }
 }
 
+/// Variables of Configurações that take the place of the account of Codex.
+pub(crate) const CODEX_KEYS: [&str; 2] = ["CODEX_API_KEY", "OPENAI_API_KEY"];
+
+/// Whether the sessions of Codex use a key, and not the account.
+pub(crate) fn uses_codex_key(config: &AcpHarnessConfig) -> bool {
+    let given = |name: &&str| {
+        let value = config.env.get(*name);
+        value.is_some_and(|value| !value.trim().is_empty())
+    };
+    config.effective_provider() == AgentProvider::Codex && CODEX_KEYS.iter().any(given)
+}
+
 pub fn auth_login_hint(provider: AgentProvider) -> &'static str {
     match provider {
         AgentProvider::Devin => "devin auth login",
         AgentProvider::ClaudeCode => "claude login",
-        AgentProvider::Codex => "codex login",
+        AgentProvider::Codex => "a conta é a do Braid, não a do terminal",
         AgentProvider::Custom => "Verifique a CLI configurada",
     }
 }
@@ -616,7 +628,10 @@ pub(super) fn diagnostic_paths(
     let cli = match provider {
         AgentProvider::Devin => probe.find_binary(&["devin"]),
         AgentProvider::ClaudeCode => probe.find_binary(&["claude"]),
-        AgentProvider::Codex => probe.find_binary(&["codex"]),
+        AgentProvider::Codex => {
+            let chosen = config.env.get("CODEX_PATH").map(PathBuf::from);
+            chosen.or_else(|| probe.find_binary(&["codex"]))
+        }
         AgentProvider::Custom => None,
     };
     if let Ok(launch) = resolve_launch_with_probe(config, Mode::Design, exe, &probe, trust) {
@@ -968,7 +983,7 @@ mod tests {
 
         assert_eq!(auth_login_hint(AgentProvider::Devin), "devin auth login");
         assert_eq!(auth_login_hint(AgentProvider::ClaudeCode), "claude login");
-        assert_eq!(auth_login_hint(AgentProvider::Codex), "codex login");
+        assert!(!auth_login_hint(AgentProvider::Codex).contains("codex login"));
         assert_eq!(
             auth_login_hint(AgentProvider::Custom),
             "Verifique a CLI configurada"

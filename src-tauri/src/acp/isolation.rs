@@ -8,7 +8,7 @@
 
 use super::config_store::{write_private_atomic, AdapterTrustStore};
 use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
-use super::providers::is_local_devin;
+use super::providers::{is_local_devin, uses_codex_key, CODEX_KEYS};
 use super::turn::Mode;
 use crate::design_systems::plugins::{
     self, digest, hex, not_saved, read_tree, McpSpec, NamedServer, PackageFile, PluginStore, Setup,
@@ -153,7 +153,8 @@ async fn prepare_files(
             ..Isolation::default()
         }),
         AgentProvider::Codex => {
-            let (folder, home) = (data.join("codex-home"), home.to_owned());
+            let key = uses_codex_key(config);
+            let (folder, home) = (codex_home(config, data), home.to_owned());
             let (cwd, shared) = (cwd.to_owned(), setup.shared_dir.clone());
             let excluded = setup.excluded_skills.clone();
             // Before the lock: a link can lead to a network folder that does not answer.
@@ -170,18 +171,23 @@ async fn prepare_files(
                 off.projects.insert(text(&cwd)?.to_owned());
                 // Also replaces where a link led for an earlier session.
                 off.skills.extend(found);
-                let config = codex_config(off, shared.as_deref());
+                let config = codex_config(off, shared.as_deref(), key);
                 let written = private_store(&folder)
                     .private_folder(&folder)
-                    .and_then(|()| remove_codex_leftovers(&folder));
+                    .and_then(|()| remove_codex_leftovers(&folder))
+                    .and_then(|()| {
+                        if key {
+                            refuse_login_file(&folder)
+                        } else {
+                            Ok(())
+                        }
+                    });
                 written.map_err(|_| not_saved(CODEX_CONFIG))?;
                 write_private_atomic(&folder.join("config.toml"), config.as_bytes())
                     .map_err(|_| not_saved(CODEX_CONFIG))?;
                 Ok(Isolation {
-                    env: vec![("CODEX_HOME".into(), text(&folder)?.into())],
-                    unset: vec!["CODEX_CONFIG"],
                     lock: Some(lock),
-                    ..Isolation::default()
+                    ..codex_environment(&folder)?
                 })
             })
             .await
@@ -204,6 +210,30 @@ async fn prepare_files(
         }
         AgentProvider::Devin | AgentProvider::Custom => Ok(Isolation::default()),
     }
+}
+
+/// The one with the key never has a login. Apart, a key cannot replace the account, and the account is there
+/// again when the person removes the key.
+fn codex_home(config: &AcpHarnessConfig, data: &Path) -> PathBuf {
+    data.join(if uses_codex_key(config) {
+        "codex-key-home"
+    } else {
+        "codex-home"
+    })
+}
+
+fn codex_environment(folder: &Path) -> AppResult<Isolation> {
+    Ok(Isolation {
+        env: vec![("CODEX_HOME".into(), text(folder)?.into())],
+        // The second one makes the adapter log in on its own.
+        unset: vec!["CODEX_CONFIG", "DEFAULT_AUTH_REQUEST"],
+        ..Isolation::default()
+    })
+}
+
+/// For a command that only asks about the account of the sessions, without a session.
+pub(crate) fn codex_account(config: &AcpHarnessConfig, data: &Path) -> AppResult<Isolation> {
+    codex_environment(&codex_home(config, data))
 }
 
 /// Parameters of `session/new`, besides the folder and the MCP servers.
@@ -499,13 +529,35 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Codex ignores the whole `config.toml` when it does not know a value there, as an older version does with
+/// `ephemeral`, and would write the key in this file. With a folder in its place, it refuses the key.
+fn refuse_login_file(home: &Path) -> io::Result<()> {
+    let file = home.join("auth.json");
+    if !fs::symlink_metadata(&file).is_ok_and(|found| found.is_dir()) {
+        remove(&file)?;
+        fs::create_dir(&file)?;
+    }
+    Ok(())
+}
+
 /// `shared` is what the session being opened receives. A skill there stays on, although another session
 /// left it out, and it is off again in the next file.
-fn codex_config(off: &CodexOff, shared: Option<&Path>) -> String {
-    let mut config = String::from(
-        "project_doc_max_bytes = 0\n\n[features]\napps = false\nplugins = false\nremote_plugin = false\n\
-         memories = false\nexternal_agent_memory_import = false\n\n",
+fn codex_config(off: &CodexOff, shared: Option<&Path>, key: bool) -> String {
+    let mut config = String::new();
+    if key {
+        config += "cli_auth_credentials_store = \"ephemeral\"\n";
+    }
+    config += concat!(
+        "project_doc_max_bytes = 0\n\n[features]\napps = false\nplugins = false\nremote_plugin = false\n",
+        "memories = false\nexternal_agent_memory_import = false\n\n",
     );
+    if key {
+        // Codex also saves the environment of its commands, in `shell_snapshots`.
+        config += &format!(
+            "[shell_environment_policy]\nexclude = {}\n\n",
+            json!(CODEX_KEYS)
+        );
+    }
     // The adapter trusts a folder without a recorded decision. On Windows it compares the path that the
     // session opens, and Codex the same path without this prefix.
     let plain = off.projects.iter().filter_map(|path| {
@@ -907,6 +959,8 @@ mod tests {
             &[
                 ("CODEX_HOME", "/personal"),
                 ("CODEX_CONFIG", "{\"model\":\"personal\"}"),
+                ("DEFAULT_AUTH_REQUEST", "{\"methodId\":\"api-key\"}"),
+                ("MODEL_PROVIDER", "own"),
                 ("CODEX_API_KEY", "kept"),
             ],
         );
@@ -914,6 +968,8 @@ mod tests {
         assert_eq!(env["CODEX_HOME"].as_deref(), home.to_str());
         // Removed, and not only absent: this process may have it too.
         assert_eq!(env["CODEX_CONFIG"], None);
+        assert_eq!(env["DEFAULT_AUTH_REQUEST"], None);
+        assert_eq!(env["MODEL_PROVIDER"].as_deref(), Some("own"));
         assert_eq!(env["CODEX_API_KEY"].as_deref(), Some("kept"));
         #[cfg(unix)]
         {
@@ -922,6 +978,49 @@ mod tests {
             assert_eq!(mode(&home), 0o700);
             assert_eq!(mode(&home.join("config.toml")), 0o600);
         }
+    }
+
+    #[tokio::test]
+    async fn a_codex_key_never_reaches_the_folder_of_the_account() {
+        let place = Place::new();
+        let account = config(AgentProvider::Codex);
+        let home = |isolation: &Isolation| PathBuf::from(value(isolation, "CODEX_HOME").unwrap());
+        let setup = Setup::default();
+        let own = home(&place.prepare(&account, Mode::Code, &setup).await);
+        let login = place.put("data/codex-home/auth.json", "login");
+        let before = fs::read_to_string(own.join("config.toml")).unwrap();
+        assert!(!before.contains("cli_auth_credentials_store"));
+
+        for name in ["CODEX_API_KEY", "OPENAI_API_KEY"] {
+            let mut keyed = account.clone();
+            keyed.env.insert(name.into(), "sk-PRIVATE".into());
+            // What a session left there must not open the way for a file with the key.
+            fs::create_dir_all(place.data.join("codex-key-home")).unwrap();
+            let _ = fs::remove_dir(place.data.join("codex-key-home/auth.json"));
+            fs::write(place.data.join("codex-key-home/auth.json"), "old").unwrap();
+            let folder = home(&place.prepare(&keyed, Mode::Code, &setup).await);
+            assert_eq!(folder, place.data.join("codex-key-home"));
+            let config = fs::read_to_string(folder.join("config.toml")).unwrap();
+            assert!(config.starts_with("cli_auth_credentials_store = \"ephemeral\"\n"));
+            assert!(config.contains(
+                "[shell_environment_policy]\nexclude = [\"CODEX_API_KEY\",\"OPENAI_API_KEY\"]\n"
+            ));
+            // It has the same isolation.
+            assert!(config.contains("apps = false") && config.contains("\"untrusted\""));
+            assert!(!config.contains("PRIVATE"));
+            assert!(fs::write(folder.join("auth.json"), "key").is_err());
+            place.prepare(&keyed, Mode::Code, &setup).await;
+        }
+        assert_eq!(fs::read_to_string(&login).unwrap(), "login");
+        assert_eq!(fs::read_to_string(own.join("config.toml")).unwrap(), before);
+
+        // Without the key, or with an empty one, the account is used again.
+        let mut empty = account.clone();
+        empty.env.insert("CODEX_API_KEY".into(), " ".into());
+        for config in [account, empty] {
+            assert_eq!(home(&place.prepare(&config, Mode::Code, &setup).await), own);
+        }
+        assert_eq!(fs::read_to_string(&login).unwrap(), "login");
     }
 
     #[tokio::test]

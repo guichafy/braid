@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { autoMcps } from "./toolkit";
-import { isDevinCloud, isDevinSandbox } from "./providers";
+import { isCodexSignIn, isDevinCloud, isDevinSandbox } from "./providers";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread } from "../types";
 import { applyUpdate, buildHistoryContext, deriveChatTitle, NO_ANSWER, type Target, type Turn } from "./turn";
@@ -52,6 +52,12 @@ export function useAgent(
   const [activeChatTitle, setActiveChatTitle] = useState("");
   const [needsHistoryContext, setNeedsHistoryContext] = useState(false);
 
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  /** A login that ended and still has no connection. It is spent on the first try, so a refusal asks again. */
+  const [signedIn, setSignedIn] = useState(false);
+
+  /** What the last connection was asked for, to ask for the same after the sign-in. */
+  const requested = useRef<{ approveMcps?: string[]; omit?: string[] }>({});
   const active = useRef<{ id: string; sent: boolean; cancelled: boolean } | null>(null);
   const sessionRevision = useRef(0);
   const turnsRef = useRef<Turn[]>([]);
@@ -159,6 +165,11 @@ export function useAgent(
   }, [sessionScope]);
 
   useEffect(() => {
+    setNeedsSignIn(false);
+    setSignedIn(false);
+  }, [projectScope, sessionScope]);
+
+  useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
     const subscription = api.listenAcpEvents(mode, (evt) => {
@@ -217,6 +228,7 @@ export function useAgent(
   }
 
   async function connect(approveMcps?: string[], omit: string[] = []) {
+    requested.current = { approveMcps, omit };
     // The event channel can deliver newer session updates before invoke resolves.
     const revision = sessionRevision.current;
     if (approveMcps === undefined && mode === "code" && config && !config.useMockAgent &&
@@ -224,7 +236,15 @@ export function useAgent(
       const toolkit = await api.getDesignToolkit();
       approveMcps = toolkit.servers.filter((server) => server.active).map((server) => server.package);
     }
-    const info = await api.acpConnect(mode, approveMcps, omit.includes("braid"), omit.includes("chrome-devtools"));
+    let info;
+    try {
+      info = await api.acpConnect(mode, approveMcps, omit.includes("braid"), omit.includes("chrome-devtools"));
+      setNeedsSignIn(false);
+    } catch (err) {
+      // Another failure says nothing about the account, and hiding the card would end a login on its way.
+      if (isCodexSignIn(err)) setNeedsSignIn(true);
+      throw err;
+    }
     if (revision === sessionRevision.current) setSession(info);
   }
 
@@ -239,7 +259,7 @@ export function useAgent(
     }
   }
 
-  async function changeConnection(approveMcps?: string[], omit?: string[]) {
+  async function changeConnection(approveMcps?: string[], omit?: string[], reconnect = !!approveMcps) {
     if (busy) return;
     setPhase("connecting");
     try {
@@ -249,13 +269,22 @@ export function useAgent(
         sessionRevision.current++;
         setSession(offline);
       }
-      if (!session.connected || approveMcps) await connect(approveMcps, omit);
+      if (!session.connected || reconnect) await connect(approveMcps, omit);
     } catch (err) {
       notify(String(err));
     } finally {
       setPhase("idle");
     }
   }
+
+  // What was on its way when the login ended may have started before it, and Codex refuses it later.
+  useEffect(() => {
+    if (busy || !signedIn) return;
+    setSignedIn(false);
+    if (session.connected && !needsSignIn) return;
+    setNeedsSignIn(false);
+    void changeConnection(requested.current.approveMcps, requested.current.omit, true);
+  }, [busy, signedIn]);
 
   async function startNewChat() {
     if (busy) return;
@@ -392,6 +421,8 @@ export function useAgent(
       return { kind: "failed", message: `O agente parou antes de terminar: ${result.stopReason}.` };
     } catch (err) {
       if (pending.cancelled) return { kind: "cancelled" };
+      // Codex can also refuse the account in a session that was already open.
+      if (isCodexSignIn(err)) setNeedsSignIn(true);
       const failedTurns = commitTurns((t) =>
         t.map((turn) => (turn.id === id ? { ...turn, error: String(err) } : turn)),
       );
@@ -458,6 +489,11 @@ export function useAgent(
     toggleConnection: () => changeConnection(),
     /** Reconnects with these MCP packages authorized for the new session. */
     connectWith: (packages: string[], omit?: string[]) => changeConnection(packages, omit),
+    /** Codex refused the account of the app. */
+    needsSignIn: needsSignIn && !signedIn,
+    dismissSignIn: () => setNeedsSignIn(false),
+    /** The refused request stays in the chat: the person decides whether to send it again. */
+    connectAfterSignIn: () => setSignedIn(true),
     setConfigOption,
     send,
     cancel,

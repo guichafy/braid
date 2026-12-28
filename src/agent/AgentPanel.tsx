@@ -37,7 +37,8 @@ import { ContextPicker } from "./ContextPicker";
 import { ChatHistoryView } from "./ChatHistoryView";
 import { PermissionActions } from "./PermissionActions";
 import { PreviewModal, type PreviewModalPayload } from "./PreviewModal";
-import { agentDisplayName } from "./providers";
+import { CodexSignIn } from "./CodexSignIn";
+import { agentDisplayName, asksForCodexAccount } from "./providers";
 import { contextWindow, launchOptions, modelWithLevel, permissionModesFor, permissionSettings } from "./session";
 import { SessionPanel } from "./SessionPanel";
 import { artifacts, CONTINUE_REQUEST, formatElapsed, NO_ANSWER, type Turn } from "./turn";
@@ -804,6 +805,11 @@ export function AgentPanel({
           <CodeXml className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="truncate">Designer · repositório somente para leitura</span>
         </div>
+      )}
+      {/* Outside the pages of the chat: opening another one must not end the wait. */}
+      {agent.needsSignIn && asksForCodexAccount(config) && (
+        <CodexSignIn className="shrink-0 border-b border-line px-4 py-3"
+          onSignedIn={agent.connectAfterSignIn} onDismiss={agent.dismissSignIn} />
       )}
       {tab === "history" ? (
         <ChatHistoryView

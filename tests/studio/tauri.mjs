@@ -332,6 +332,15 @@ export function installTauri() {
       image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
     };
   }
+  // `window.codexAccount = false` leaves Codex without an account until `acp_sign_in` ends well.
+  let signingIn = null;
+  const requireCodexAccount = () => {
+    const { useMockAgent, env } = workspace.acpConfig;
+    const key = ["CODEX_API_KEY", "OPENAI_API_KEY"].some((name) => env?.[name]?.trim());
+    if (window.codexAccount === false && !useMockAgent && !key && inferProvider(workspace.acpConfig) === "codex") {
+      throw "Entre na sua conta do Codex pelo Braid para continuar.";
+    }
+  };
   function session(mode, connected = false) {
     const isMock = !!workspace.acpConfig.useMockAgent;
     const defaultModel = "modelo-" + mode;
@@ -377,6 +386,8 @@ export function installTauri() {
 
   window.prompts = [];
   window.shadcnRequests = [];
+  window.signInRequests = [];
+  window.connections = 0;
   window.shadcnProject = {
     package: "shadcn@4.24.1", initCommand: "npx shadcn@4.24.1 init --yes", buildCommand: "npx shadcn@4.24.1 build",
     initBlocked: null, registry: null,
@@ -1459,6 +1470,7 @@ export function installTauri() {
         case "list_templates": return structuredClone(window.personalTemplates ?? []);
         case "prepare_template": {
           const { choice, input, onEvent } = args;
+          if (input.origin === "agent") requireCodexAccount();
           if (studio.generation || !["agent", "figma"].includes(input.origin)) break;
           const id = `draft-${++templateSequence}`;
           studio.prepared.push({ id, choice, input });
@@ -1620,7 +1632,7 @@ export function installTauri() {
           (window.diagnosedProviders ??= []).push(provider);
           const needsApproval = !args.config.useMockAgent && !args.config.binary && workspace.detectedAgents.some((a) => a.provider === provider && a.usesNpxFallback && !a.npxTrusted);
           return { directories: ["/usr/local/bin"], executable: !needsApproval, needsApproval,
-            login: args.config.useMockAgent ? null : true, acp: !needsApproval, version: needsApproval ? null : "1.2.3", mcpTools: 15 };
+            login: args.config.useMockAgent ? null : window.diagnosedLogin !== undefined ? window.diagnosedLogin : true, acp: !needsApproval, version: needsApproval ? null : "1.2.3", mcpTools: 15 };
         }
         case "update_acp_config": {
           const incoming = args.config;
@@ -1818,7 +1830,24 @@ export function installTauri() {
           window.shadcnRequests.push({ command, ...args });
           Object.assign(window.designToolkit.skills.find((skill) => skill.id === args.id), { installed: "yes", verified: true });
           return structuredClone(window.designToolkit);
+        case "acp_sign_in":
+          if (signingIn) throw "ACP protocol error: O login do Codex já está em andamento. Conclua no navegador.";
+          window.signInRequests.push("start");
+          await new Promise((resolve, reject) => {
+            signingIn = { resolve, reject };
+            window.finishSignIn = (error) => error ? reject("ACP protocol error: " + error) : resolve();
+          }).finally(() => { signingIn = null; });
+          window.codexAccount = window.accountAfterSignIn ?? true;
+          return;
+        case "acp_cancel_sign_in":
+          // With none running it does nothing.
+          if (signingIn) window.signInRequests.push("cancel");
+          signingIn?.reject("ACP protocol error: O login do Codex foi cancelado.");
+          return;
         case "acp_connect":
+          window.connections++;
+          requireCodexAccount();
+          if (window.connectFailure) throw window.connectFailure;
           if (args.approveMcps) window.shadcnRequests.push({ mode, packages: args.approveMcps });
           const connected = session(mode, true);
           if (mode === "code" && args.omitBraid) connected.mcpLive = connected.mcpAttached = false;
@@ -1897,6 +1926,7 @@ export function installTauri() {
           return;
         case "acp_send_prompt": {
           window.prompts.push(args);
+          requireCodexAccount();
           const current = sessions.get(mode);
           if (!current) throw new Error("Sessão desconectada");
           if (mode === "code") {

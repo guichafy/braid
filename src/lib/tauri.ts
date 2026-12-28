@@ -513,6 +513,9 @@ export const api = {
   acpConnect: (mode: AgentMode, approveMcps?: string[], omitBraid = false, omitDevtools = false) =>
     invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps, omitBraid, omitDevtools }),
   acpDisconnect: (mode: AgentMode) => invoke<void>("acp_disconnect", { mode }),
+  /** Resolves when the person ends the login in the browser. */
+  acpSignIn: () => invoke<void>("acp_sign_in"),
+  acpCancelSignIn: () => invoke<void>("acp_cancel_sign_in"),
   acpSendPrompt: (
     mode: AgentMode,
     prompt: string,

@@ -7,12 +7,11 @@ use super::{
 use crate::{
     acp::files::scoped_entry,
     design_systems::{
-        npx::ProcessGroup,
         registry::{self, DetectedShadcnConfig},
         shadcn_cli::{self, ItemDetail},
         shadcn_theme::project_css,
     },
-    dev_server::runner::resolve_binary_outside_repo,
+    dev_server::runner::{resolve_binary_outside_repo, ProcessGroup},
     error::{AppError, AppResult},
     storybook::{preview_exports, Role, ScannedComponent},
     workspace::{web_app::scheme::SHADCN_SEMANTIC_DEFAULTS, WorkspaceState},

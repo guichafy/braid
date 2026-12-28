@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, FileUp, LoaderCircle, RefreshCw, ShieldAlert, WandSparkles } from "lucide-react";
+import { CodexSignIn, useCodexSignInWait } from "../agent/CodexSignIn";
 import { PermissionActions } from "../agent/PermissionActions";
+import { asksForCodexAccount, isCodexSignIn } from "../agent/providers";
 import { pathName, suggestedName, type PersonalTemplate, type ProfileOption, type TemplateDraft, type TemplateInput } from "../lib/projects";
 import { api, pickFigFileDialog } from "../lib/tauri";
 import type { AcpUiEvent, WorkspaceSnapshot } from "../types";
@@ -32,6 +34,7 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState("");
   const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const cancelled = useRef(false);
   const review = useRef<HTMLDivElement>(null);
   const config = workspace.acpConfig;
@@ -70,6 +73,10 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
     }
   }
 
+  const signsIn = origin === "agent" && needsSignIn && asksForCodexAccount(config);
+  const waitsSignIn = useCodexSignInWait() && signsIn;
+  const canGenerate = !!prompt.trim() && config.attachMcpServer;
+
   function generate() {
     void run("Gerando prévia…", async () => {
       invalidate();
@@ -78,9 +85,11 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
       setProgress("Conectando ao agente…");
       try {
         const next = await api.prepareTemplate(profile, { origin: "agent", prompt: prompt.trim() }, receive);
+        setNeedsSignIn(false);
         if (cancelled.current) await api.discardTemplate(next.id);
         else setDraft(next);
       } catch (err) {
+        setNeedsSignIn(isCodexSignIn(err));
         if (!cancelled.current) throw err;
       } finally {
         setGenerating(false);
@@ -159,7 +168,7 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
             {draft || origin === "figma" ? (
               <button type="button" className={primary} onClick={save} disabled={!draft}>Salvar template</button>
             ) : (
-              <button type="button" className={primary} onClick={generate} disabled={!prompt.trim() || !config.attachMcpServer}>
+              <button type="button" className={primary} onClick={generate} disabled={!canGenerate || waitsSignIn}>
                 <WandSparkles size={16} />Gerar prévia
               </button>
             )}
@@ -201,6 +210,14 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
               <TemplateCanvas preview={draft.preview} />
               <p className="mt-2 max-w-full truncate text-xs">Será salvo com o perfil {profile.name} neste computador.</p>
             </>
+          ) : signsIn ? (
+            <CodexSignIn className="w-full rounded-lg border border-line bg-panel p-4 shadow-control"
+              onDismiss={() => setNeedsSignIn(false)}
+              onSignedIn={() => {
+                setNeedsSignIn(false);
+                onError("");
+                if (canGenerate) generate();
+              }} />
           ) : (
             <>
               <ProjectArt mode={origin === "figma" ? "figma" : "template"} />

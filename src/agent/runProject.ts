@@ -106,9 +106,9 @@ function shorten(name: string): string {
     : name;
 }
 
-// The kinds of `AppError` in src-tauri/src/error.rs that commands about the project answer with.
+// The kinds of `AppError` in src-tauri/src/error.rs that commands about the project and the sign-in to Codex answer with.
 export function plainError(error: unknown): string {
-  return String(error).replace(/^(Error: )?((Invalid input|I\/O error|Not found):\s*)?/, "");
+  return String(error).replace(/^(Error: )?((Invalid input|I\/O error|Not found|ACP protocol error):\s*)?/, "");
 }
 
 export function phaseLabel(phase: RunPhase, installs = false): string {

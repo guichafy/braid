@@ -34,7 +34,7 @@ export const PROVIDERS = {
     label: "Codex",
     description: "Usa codex-acp ou fallback npx confirmado.",
     apiKeyEnv: "CODEX_API_KEY",
-    loginHint: "codex login",
+    loginHint: "Entrar no Codex, no chat do Braid",
   },
   custom: {
     id: "custom",
@@ -93,6 +93,26 @@ export function isDevinSandbox(
     resolveProvider(config) === "devin" &&
     config.args.some((arg) => arg === "--sandbox" || arg.startsWith("--sandbox="))
   );
+}
+
+/** The same text as `AppError::CodexSignIn` in `src-tauri/src/error.rs`. */
+export const CODEX_SIGN_IN = "Entre na sua conta do Codex pelo Braid para continuar.";
+
+export const isCodexSignIn = (error: unknown) => String(error).includes(CODEX_SIGN_IN);
+
+/** Codex uses the key of the settings, and not the account of the person. */
+export function usesCodexKey(
+  config: Pick<AcpHarnessConfig, "provider" | "binary" | "args" | "useMockAgent" | "env">,
+): boolean {
+  return (
+    !config.useMockAgent &&
+    resolveProvider(config) === "codex" &&
+    ["CODEX_API_KEY", "OPENAI_API_KEY"].some((name) => !!config.env?.[name]?.trim())
+  );
+}
+
+export function asksForCodexAccount(config: Parameters<typeof usesCodexKey>[0]): boolean {
+  return !config.useMockAgent && resolveProvider(config) === "codex" && !usesCodexKey(config);
 }
 
 export function presetConfig(

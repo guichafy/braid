@@ -52,7 +52,7 @@ Construído com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **Tailwin
 - **Rust** estável (`cargo` e `rustc`)
 - **Node.js 22.12+** e **`pnpm`** (CI usa Node.js 24)
 - **Google Chrome** instalado (ou variável `CHROME_PATH` com o caminho absoluto) para o navegador integrado; o pacote `chrome-devtools-mcp` já vem incluído
-- *Opcional:* um agente ACP autenticado — **Devin CLI** (`devin auth login` ou `WINDSURF_API_KEY`), **Claude Code** (`claude login` ou `ANTHROPIC_API_KEY`) ou **Codex** (`CODEX_API_KEY`) — para geração real via ACP
+- *Opcional:* um agente ACP autenticado — **Devin CLI** (`devin auth login` ou `WINDSURF_API_KEY`), **Claude Code** (`claude login` ou `ANTHROPIC_API_KEY`) ou **Codex** (**Entrar no Codex**, no app, ou `CODEX_API_KEY`) — para geração real via ACP
 
 ### Comandos essenciais
 

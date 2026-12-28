@@ -3,7 +3,7 @@
 use super::shadcn_cli::refuse;
 use crate::dev_server::runner::{
     binary_names, find_outside_repo, manager_command, path_outside_repo, sanitize_log_line,
-    signal_process_group, terminate_child,
+    terminate_child, ProcessGroup,
 };
 use crate::error::{AppError, AppResult};
 use std::ffi::OsString;
@@ -53,14 +53,6 @@ fn reason(output: &str) -> String {
     // Only an explained failure is worth its first lines. Otherwise the last ones say more.
     let message = if start > 0 { &message[..message.len().min(3)] } else { &message[message.len().saturating_sub(3)..] };
     ADDRESS.replace_all(&message.join(" "), "[endereço]").into_owned()
-}
-
-// A cancelled view request otherwise drops only npx, leaving its CLI subprocess alive.
-pub(super) struct ProcessGroup(pub Option<u32>);
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        if let Some(pid) = self.0 { signal_process_group(pid, true); }
-    }
 }
 
 /// Returns what the program printed. `run.root` only keeps the programs of the repository out.
