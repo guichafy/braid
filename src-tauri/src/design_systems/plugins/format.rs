@@ -7,7 +7,7 @@
 
 use super::{
     check_limits, invalid, is_safe_path, is_valid_name, Content, Item, ItemKind, McpSpec, Package,
-    PackageFile, PackageKind,
+    PackageFile, PackageKind, OWN,
 };
 use crate::error::{AppError, AppResult};
 use regex::Regex;
@@ -104,29 +104,152 @@ const KNOWN_FIELDS: [&str; 33] = [
     "hooks",
     "mcpServers",
 ];
+/// Fields of a marketplace entry that define items or describe the package.
+const ENTRY_FIELDS: [&str; 8] = [
+    "name",
+    "description",
+    "version",
+    "skills",
+    "commands",
+    "agents",
+    "hooks",
+    "mcpServers",
+];
+/// Where the accepted marketplace entry is kept with the files, so that the digest covers it.
+pub(super) const ENTRY: &str = ".figmify-entry.json";
 /// Servers that Figmify itself provides.
 const RESERVED: [&str; 2] = ["figmify", "chrome-devtools"];
 
-/// `entry` is the plugin's entry in a marketplace. For a loose skill or server it only names or describes it.
+/// `entry` is the package's entry in a marketplace. What the review uses from it is added to `files`, which
+/// are then the ones to digest and save. Later they are read without `entry`, with the same result.
+///
+/// Without `entry`, the author may have put that file there. It is read all the same, because it cannot be
+/// told apart from a saved one, and it has no more power than a manifest: its content is reviewed and hashed.
 pub(crate) fn read_package(
     kind: PackageKind,
-    files: &[PackageFile],
+    files: &mut Vec<PackageFile>,
     entry: Option<&Value>,
 ) -> AppResult<Package> {
-    check_limits(
-        files.len(),
-        files.iter().map(|file| file.bytes.len() as u64).sum(),
-    )?;
-    let files = Files::new(files)?;
-    let entry = entry
-        .map(|entry| object(entry, "a entrada do marketplace"))
-        .transpose()?;
-    match kind {
+    if let Some(entry) = entry {
+        let entry = object(entry, "a entrada do marketplace")?;
+        if let Some(entry) = entry_file(kind, files, entry)? {
+            files.push(entry);
+            // Read from the file even now, so that nothing depends on what it leaves out.
+            let package = read_files(kind, files);
+            if package.is_err() {
+                files.pop();
+            }
+            return package;
+        }
+    }
+    read_files(kind, files)
+}
+
+fn read_files(kind: PackageKind, files: &[PackageFile]) -> AppResult<Package> {
+    let mut files = Files::within_limits(files)?;
+    let entry = files.take_entry()?;
+    let entry = entry.as_ref();
+    let package = match kind {
         PackageKind::Plugin => read_plugin(files, entry),
         PackageKind::Skill => read_skill(files, entry),
         PackageKind::Mcp => read_server(files, entry),
         PackageKind::Repository => Err(invalid("Os itens do repositório não formam um pacote.")),
+    }?;
+    if kind == PackageKind::Plugin && fold(&package.name) == OWN {
+        return Err(invalid(format!(
+            "O plugin “{}” usa um nome reservado pelo Figmify.",
+            package.name
+        )));
     }
+    Ok(package)
+}
+
+/// The part of an entry that changes the result, always written in the same way. The rest is text of the
+/// catalog, and its author can edit it without a new review. `None` when nothing is left.
+fn entry_file(
+    kind: PackageKind,
+    files: &[PackageFile],
+    entry: &Object,
+) -> AppResult<Option<PackageFile>> {
+    let files = Files::within_limits(files)?;
+    if files.spelling.contains_key(&fold(ENTRY)) {
+        return Err(reserved_entry());
+    }
+    let mut kept = Map::new();
+    let mut keep = |key: &str, value: &Value| kept.insert(key.to_owned(), value.clone());
+    match kind {
+        PackageKind::Plugin => {
+            let manifest = files.manifest()?.unwrap_or_default();
+            for (key, value) in entry {
+                let describes = ["name", "description", "version"].contains(&key.as_str());
+                if ENTRY_FIELDS.contains(&key.as_str()) {
+                    if !(describes && manifest.contains_key(key)) {
+                        keep(key, value);
+                    }
+                } else if key == "experimental" {
+                    let inner = value.as_object().into_iter().flatten();
+                    let inner: Object =
+                        inner.filter_map(|(key, value)| named(key, value)).collect();
+                    if !inner.is_empty() {
+                        keep(key, &inner.into());
+                    }
+                } else if let Some((key, value)) = named(key, value) {
+                    keep(&key, &value);
+                }
+            }
+            // Of the origin, only whether it is the root matters. The rest may be an address.
+            if lists_root_skills(entry) {
+                keep("source", &"./".into());
+            }
+        }
+        PackageKind::Skill => {
+            let header = Header::read(&files.text("SKILL.md"));
+            for key in ["name", "description", "version"] {
+                // The skill itself is not asked for its version.
+                let own = header.text(key).filter(|_| key != "version");
+                match entry.get(key) {
+                    Some(value) if own.is_none() || value.as_str() != own.as_deref() => {
+                        keep(key, value);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // The name is the one of the server.
+        _ => {
+            for key in ["description", "version"] {
+                if let Some(value) = entry.get(key) {
+                    keep(key, value);
+                }
+            }
+        }
+    }
+    Ok((!kept.is_empty()).then(|| PackageFile {
+        path: ENTRY.into(),
+        bytes: sorted(&kept.into()).to_string().into(),
+        executable: false,
+    }))
+}
+
+/// A field that is not delivered. The review only says that it is there, so its value is left out.
+fn named(key: &str, value: &Value) -> Option<(String, Value)> {
+    if KNOWN_FIELDS.contains(&key) {
+        return None;
+    }
+    // A null counts as absent for some fields.
+    let value = if value.is_null() {
+        Value::Null
+    } else {
+        true.into()
+    };
+    Some((key.to_owned(), value))
+}
+
+/// Several plugins can share the marketplace root, and each entry lists its own skills there.
+fn lists_root_skills(entry: &Object) -> bool {
+    let source = entry.get("source").and_then(Value::as_str);
+    let skills = entry.get("skills").map(one_or_many).unwrap_or_default();
+    matches!(source, Some("." | "./")) && !skills.is_empty()
 }
 
 /// `read_package` for a plugin that Figmify put together. Each package in it is within the limits, and all
@@ -181,11 +304,7 @@ fn read_plugin(files: Files, entry: Option<&Object>) -> AppResult<Package> {
     for place in PLACES {
         files.check_spelling(place)?;
     }
-    let manifest = MANIFESTS.into_iter().find(|path| files.get(path).is_some());
-    let manifest = match manifest {
-        Some(path) => Some(object(&files.json(path)?, path)?.clone()),
-        None => None,
-    };
+    let manifest = files.manifest()?;
     let sources: Vec<&Object> = manifest.as_ref().into_iter().chain(entry).collect();
     if sources.is_empty() {
         return Err(invalid("O plugin não tem um manifesto plugin.json."));
@@ -285,6 +404,12 @@ struct Files<'a> {
 }
 
 impl<'a> Files<'a> {
+    fn within_limits(files: &'a [PackageFile]) -> AppResult<Self> {
+        let bytes = files.iter().map(|file| file.bytes.len() as u64).sum();
+        check_limits(files.len(), bytes)?;
+        Self::new(files)
+    }
+
     fn new(files: &'a [PackageFile]) -> AppResult<Self> {
         let (mut by_path, mut spelling) = (BTreeMap::new(), BTreeMap::new());
         for file in files {
@@ -346,6 +471,27 @@ impl<'a> Files<'a> {
         }
     }
 
+    fn manifest(&self) -> AppResult<Option<Object>> {
+        let Some(path) = MANIFESTS.into_iter().find(|path| self.get(path).is_some()) else {
+            return Ok(None);
+        };
+        Ok(Some(object(&self.json(path)?, path)?.clone()))
+    }
+
+    /// From here on, it is not one of the files of the package.
+    fn take_entry(&mut self) -> AppResult<Option<Object>> {
+        if !self.spelling.contains_key(&fold(ENTRY)) {
+            return Ok(None);
+        }
+        // A folder, or a name in another letter case.
+        if self.get(ENTRY).is_none() {
+            return Err(reserved_entry());
+        }
+        let entry = object(&self.json(ENTRY)?, ENTRY)?.clone();
+        self.by_path.remove(ENTRY);
+        Ok(Some(entry))
+    }
+
     fn has_skill(&self, folder: &str) -> AppResult<bool> {
         let path = join(folder, "SKILL.md");
         self.check_spelling(&path)?;
@@ -374,10 +520,12 @@ struct Reader<'a> {
     /// By folded id: ids that differ only in case are the same file on macOS.
     items: BTreeMap<String, Item>,
     /// By folded name: the name, the definition when it can be delivered, and the original one.
-    servers: BTreeMap<String, (String, Option<McpSpec>, Value)>,
+    servers: BTreeMap<String, (String, Option<McpSpec>, Object)>,
     /// Files and folders already listed: the default folders do not list them again under another name.
     seen: BTreeSet<(ItemKind, String)>,
     unsupported: BTreeSet<String>,
+    /// The package has the skills of other plugins too.
+    shares_root: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -388,40 +536,50 @@ impl<'a> Reader<'a> {
             servers: BTreeMap::new(),
             seen: BTreeSet::new(),
             unsupported: BTreeSet::new(),
+            shares_root: false,
         }
     }
 
     fn finish(mut self, package: &mut Package) -> AppResult<()> {
-        self.check_nested_skills()?;
+        self.check_other_skills()?;
         package.items = self.items.into_values().collect();
         package.items.sort_by(|a, b| a.id.cmp(&b.id));
         package.unsupported = self.unsupported.into_iter().collect();
         Ok(())
     }
 
-    /// Codex looks for skills at any depth, so one inside another would reach it without being listed.
-    fn check_nested_skills(&mut self) -> AppResult<()> {
-        let folder = |item: &Item| match &item.content {
-            Content::Folder(folder) => folder.to_str().map(str::to_owned),
-            _ => None,
-        };
-        let folders: BTreeSet<_> = self.items.values().filter_map(folder).collect();
-        let root = folders.contains("");
+    /// Codex looks for skills at any depth, so one inside another would reach it without being listed. One in
+    /// a place that is not read is only named.
+    fn check_other_skills(&mut self) -> AppResult<()> {
+        let (mut folders, mut listed) = (BTreeSet::new(), BTreeSet::new());
+        for item in self.items.values() {
+            match &item.content {
+                Content::Folder(folder) => folders.extend(folder.to_str()),
+                Content::File(path) => listed.extend(path.to_str()),
+                _ => {}
+            }
+        }
         for (path, _) in self.files.under("") {
             if !is_skill_file(path) {
                 continue;
             }
             let (inner, _) = path.rsplit_once('/').unwrap_or_default();
             let mut parents = inner.match_indices('/').map(|(end, _)| &inner[..end]);
-            if parents.any(|parent| folders.contains(parent)) {
+            if let Some(outer) = parents.find(|parent| folders.contains(parent)) {
                 return Err(invalid(format!(
-                    "O pacote tem um SKILL.md dentro de outra skill: “{}”.",
-                    shown(path)
+                    "O pacote tem o arquivo “{}” dentro da skill “{}”.",
+                    shown(path),
+                    shown(&join(outer, "SKILL.md"))
                 )));
             }
-            if root && !folders.contains(inner) {
-                self.unsupported.insert(format!("Skill {}", shown(inner)));
+            if folders.contains(inner) || listed.contains(path) {
+                continue;
             }
+            self.unsupported.insert(match inner {
+                _ if self.shares_root => "Outras skills, fora da lista deste plugin".into(),
+                "" => "Skill da raiz do pacote".into(),
+                _ => format!("Skill {}", shown(inner)),
+            });
         }
         Ok(())
     }
@@ -449,16 +607,8 @@ impl<'a> Reader<'a> {
         entry: Option<&Object>,
         plugin: &str,
     ) -> AppResult<()> {
-        // Several plugins can share the marketplace root, and each entry lists its own skills there.
-        let listing = entry.filter(|entry| {
-            matches!(
-                entry.get("source").and_then(Value::as_str),
-                Some("." | "./")
-            ) && entry
-                .get("skills")
-                .is_some_and(|skills| !one_or_many(skills).is_empty())
-        });
-        if let Some(entry) = listing {
+        if let Some(entry) = entry.filter(|entry| lists_root_skills(entry)) {
+            self.shares_root = true;
             return list(entry, "skills")?
                 .into_iter()
                 .try_for_each(|path| self.skill_folder(path, plugin));
@@ -784,9 +934,16 @@ impl<'a> Reader<'a> {
 
     fn server_map(&mut self, servers: &Object, place: &str) -> AppResult<()> {
         for (name, definition) in servers {
-            let spec = server(object(definition, place)?).ok_or_else(|| unreadable(place))?;
+            let definition = object(definition, place)?;
+            let spec = server(definition).ok_or_else(|| unreadable(place))?;
             valid_name(name)?;
             let spec = spec.filter(|_| !RESERVED.contains(&fold(name).as_str()));
+            if let Some(spec) = &spec {
+                for key in fields_left_out(spec, definition) {
+                    self.unsupported
+                        .insert(format!("Campo {} do MCP {name}", shown(key)));
+                }
+            }
             if let Some((known, other, original)) = self.servers.get(&fold(name)) {
                 if known == name && (original == definition || (spec.is_some() && *other == spec)) {
                     continue;
@@ -926,33 +1083,47 @@ fn server(definition: &Object) -> Option<Option<McpSpec>> {
     }
 }
 
-/// The order of the keys depends on the file, so they are sorted before hashing. An approval points to
-/// this id, so it has to be long enough for the author not to find two hooks that share it.
-fn hook_digits(matcher: Option<&str>, hook: &Value) -> String {
-    fn sorted(value: &Value) -> Value {
-        match value {
-            Value::Object(map) => {
-                let map: BTreeMap<_, _> = map
-                    .iter()
-                    .map(|(key, value)| (key, sorted(value)))
-                    .collect();
-                Value::Object(
-                    map.into_iter()
-                        .map(|(key, value)| (key.clone(), value))
-                        .collect(),
-                )
-            }
-            Value::Array(values) => values.iter().map(sorted).collect(),
-            _ => value.clone(),
+/// What a server declares and `McpSpec` does not have. Only the names, because the values may be secrets.
+fn fields_left_out<'d>(spec: &McpSpec, definition: &'d Object) -> impl Iterator<Item = &'d String> {
+    let read: &[&str] = match spec {
+        McpSpec::Local { .. } => &["type", "command", "args", "env"],
+        McpSpec::Remote { .. } => &["type", "url", "headers"],
+    };
+    definition
+        .keys()
+        .filter(move |key| !read.contains(&key.as_str()))
+}
+
+/// The order of the keys depends on the file, so they are sorted before hashing.
+fn sorted(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let map: BTreeMap<_, _> = map
+                .iter()
+                .map(|(key, value)| (key, sorted(value)))
+                .collect();
+            Value::Object(
+                map.into_iter()
+                    .map(|(key, value)| (key.clone(), value))
+                    .collect(),
+            )
         }
+        Value::Array(values) => values.iter().map(sorted).collect(),
+        _ => value.clone(),
     }
+}
+
+/// An approval points to this id, so it has to be long enough for the author not to find two hooks that
+/// share it.
+fn hook_digits(matcher: Option<&str>, hook: &Value) -> String {
     let text = sorted(&json!({ "hook": hook, "matcher": matcher })).to_string();
     hex(&Sha256::digest(text.as_bytes())[..16])
 }
 
 /// What runs, or is allowed to run, just by using a skill or a command.
 fn warnings(text: &str) -> Vec<String> {
-    static BASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bBash\b").unwrap());
+    static SHELL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(?:Bash|PowerShell|Monitor)\b").unwrap());
     // A list of tools without anything that YAML would turn into another text.
     static PLAIN_TOOLS: LazyLock<Regex> = LazyLock::new(|| {
         let item = |text: &str| format!(r#"(?:{text}|"{text}"|'{text}')"#);
@@ -970,8 +1141,8 @@ fn warnings(text: &str) -> Vec<String> {
     let header = Header::read(text);
     let mut out = Vec::new();
     let tools = header.field("allowed-tools").unwrap_or_default();
-    let lists_bash = BASH.is_match(&tools);
-    if lists_bash {
+    let lists_shell = SHELL.is_match(&tools);
+    if lists_shell {
         out.push(format!(
             "Libera comandos do terminal sem pedir permissão. allowed-tools: {}",
             clean(&tools, 600)
@@ -980,7 +1151,7 @@ fn warnings(text: &str) -> Vec<String> {
     if header.field("hooks").is_some() {
         out.push("Define hooks próprios, que executam comandos durante o uso.".into());
     }
-    if !header.clear || !(lists_bash || PLAIN_TOOLS.is_match(&tools)) {
+    if !header.clear || !(lists_shell || PLAIN_TOOLS.is_match(&tools)) {
         out.push(
             "O cabeçalho usa um formato que o Figmify não interpreta. Confira o arquivo.".into(),
         );
@@ -1011,7 +1182,7 @@ struct Header {
 impl Header {
     fn read(text: &str) -> Self {
         static FIELD: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^([A-Za-z][\w-]*):(?: +([^&*!].*)?)?$").unwrap());
+            LazyLock::new(|| Regex::new(r"^([A-Za-z][\w-]*):(?: +([^ &*!].*)?)?$").unwrap());
         let text = text
             .strip_prefix('\u{feff}')
             .unwrap_or(text)
@@ -1200,6 +1371,12 @@ fn unreadable(place: &str) -> AppError {
     ))
 }
 
+fn reserved_entry() -> AppError {
+    invalid(format!(
+        "O pacote usa o nome “{ENTRY}”, reservado pelo Figmify."
+    ))
+}
+
 fn missing(declared: &str) -> AppError {
     invalid(format!(
         "O caminho “{}”, citado pelo manifesto, não existe no pacote.",
@@ -1217,7 +1394,8 @@ fn mixed_up(path: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::super::{Content, McpSpec, Package, PackageFile, PackageKind, MAX_BYTES, MAX_FILES};
-    use super::{digest, read_package};
+    use super::{clean, digest, read_package, ENTRY};
+    use crate::error::AppResult;
     use serde_json::{json, Value};
     use std::path::PathBuf;
 
@@ -1239,12 +1417,21 @@ mod tests {
         json!({ "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": command }] }] })
     }
 
+    /// `read_package` for a test that does not look at the files afterwards.
+    fn parse(
+        kind: PackageKind,
+        files: &[PackageFile],
+        entry: Option<&Value>,
+    ) -> AppResult<Package> {
+        read_package(kind, &mut files.to_vec(), entry)
+    }
+
     fn plugin(files: &[PackageFile]) -> Package {
-        read_package(PackageKind::Plugin, files, None).unwrap()
+        parse(PackageKind::Plugin, files, None).unwrap()
     }
 
     fn failure(files: &[PackageFile], entry: Option<&Value>) -> String {
-        read_package(PackageKind::Plugin, files, entry)
+        parse(PackageKind::Plugin, files, entry)
             .err()
             .expect("the package is refused")
             .to_string()
@@ -1290,7 +1477,7 @@ mod tests {
             "name": "listed", "description": "Entry", "version": "9.0.0",
             "source": "./plugins/tools", "agents": "./agents/reviewer.md"
         });
-        let package = read_package(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+        let package = parse(PackageKind::Plugin, &files, Some(&entry)).unwrap();
         let ids = ids(&package);
         assert_eq!(ids[..2], ["agent:reviewer", "command:audit"]);
         let digits = ids[2].strip_prefix("hook:PreToolUse:").unwrap();
@@ -1508,6 +1695,14 @@ mod tests {
                 "{text:?}"
             );
         }
+        // The other tools that run commands.
+        for tool in ["PowerShell(git *)", "Monitor"] {
+            let found = warnings(&format!("---\nallowed-tools: Read, {tool}\n---\n"));
+            assert!(
+                matches!(found.as_slice(), [one] if one.contains("sem pedir permissão") && one.contains(tool)),
+                "{tool}: {found:?}"
+            );
+        }
         // Hooks of a skill run as well, and are not items.
         assert!(warnings("---\nhooks:\n  Stop:\n    - hooks: []\n---\n")[0].contains("hooks"));
         assert!(warnings(
@@ -1552,6 +1747,9 @@ mod tests {
             // Values and fields written in another way.
             "---\nx: &t Bash\nallowed-tools: *t\n---\n",
             "---\nx:\n  - &-t Bash\nallowed-tools: *-t\n---\n",
+            "---\nx:  &t Bash\n---\n",
+            "---\nx:   *t\n---\n",
+            "---\nx:  !!binary QmFzaA==\n---\n",
             "---\nx:\n  - &t Bash\nallowed-tools: [Read, *t]\n---\n",
             "---\nx:\n  - &t Bash\nallowed-tools:\n  - Read\n  - *t\n---\n",
             "---\nallowed-tools: !!binary QmFzaA==\n---\n",
@@ -1587,14 +1785,14 @@ mod tests {
     #[test]
     fn a_skill_inside_another_is_not_missed() {
         let named = || manifest(json!({ "name": "tools" }));
-        let outer = || file("skills/x/SKILL.md", "");
-        for inner in [
-            "skills/x/a/SKILL.md",
-            "skills/x/a/b/skill.md",
-            "skills/SKILL.md",
+        for (inner, around) in [
+            ("skills/x/a/SKILL.md", "skills/x/SKILL.md"),
+            ("skills/x/a/b/skill.md", "skills/x/SKILL.md"),
+            ("skills/x/SKILL.md", "skills/SKILL.md"),
         ] {
-            let error = failure(&[named(), outer(), file(inner, "")], None);
-            assert!(error.contains("SKILL.md"), "{inner}: {error}");
+            let error = failure(&[named(), file(inner, ""), file(around, "")], None);
+            let expected = format!("“{inner}” dentro da skill “{around}”");
+            assert!(error.contains(&expected), "{inner}: {error}");
         }
         let alone = plugin(&[named(), file("skills/SKILL.md", "")]);
         assert_eq!(ids(&alone), ["skill:skills"]);
@@ -1602,7 +1800,7 @@ mod tests {
         // At the root of the package the others are named, unless they are items themselves.
         let root = || file("SKILL.md", "---\nname: root\n---\n");
         let files = [root(), file("examples/a/SKILL.md", "")];
-        let loose = read_package(PackageKind::Skill, &files, None).unwrap();
+        let loose = parse(PackageKind::Skill, &files, None).unwrap();
         assert_eq!(loose.unsupported, ["Skill examples/a"]);
         let declared = manifest(json!({ "name": "tools", "skills": [".", "./more"] }));
         let package = plugin(&[
@@ -1616,12 +1814,76 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_outside_the_places_that_are_read_is_named() {
+        let package = plugin(&[
+            manifest(json!({ "name": "tools", "commands": "./docs/one/SKILL.md" })),
+            file("SKILL.md", ""),
+            file("skills/a/SKILL.md", ""),
+            file("skills/group/deep/SKILL.md", ""),
+            file("other/deep/skill.md", ""),
+            file("other/deep/notes.md", ""),
+            // These two are listed, although not as skills.
+            file("commands/x/SKILL.md", ""),
+            file("docs/one/SKILL.md", ""),
+        ]);
+        assert_eq!(
+            ids(&package),
+            ["command:SKILL", "command:x.SKILL", "skill:a"]
+        );
+        assert_eq!(
+            package.unsupported,
+            [
+                "Skill da raiz do pacote",
+                "Skill other/deep",
+                "Skill skills/group/deep"
+            ]
+        );
+
+        // The other plugins of the marketplace are there too.
+        let files = [
+            file("skills/one/SKILL.md", ""),
+            file("skills/two/SKILL.md", ""),
+            file("more/three/SKILL.md", ""),
+        ];
+        let entry = json!({ "name": "a", "source": "./", "skills": ["./skills/one"] });
+        let package = parse(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+        assert_eq!(
+            package.unsupported,
+            ["Outras skills, fora da lista deste plugin"]
+        );
+        let package = parse(PackageKind::Plugin, &files[..1], Some(&entry)).unwrap();
+        assert!(package.unsupported.is_empty());
+    }
+
+    #[test]
+    fn fields_of_a_server_that_are_not_delivered_are_named_without_values() {
+        let package = plugin(&[manifest(json!({ "name": "tools", "mcpServers": [
+                {
+                    "docs": { "type": "http", "url": "https://a.example", "command": "s3cret", "alwaysLoad": true },
+                    "db": { "command": "x", "env": {}, "args": [] },
+                    // Named as a whole.
+                    "old": { "type": "sse", "url": "https://a.example", "timeout": 1 }
+                },
+                // The same server, with something more.
+                { "db": { "command": "x", "timeout": "s3cret" } }
+            ] }))]);
+        assert_eq!(ids(&package), ["mcp:db", "mcp:docs"]);
+        assert_eq!(
+            package.unsupported,
+            [
+                "Campo alwaysLoad do MCP docs",
+                "Campo command do MCP docs",
+                "Campo timeout do MCP db",
+                "MCP old",
+            ]
+        );
+    }
+
+    #[test]
     fn a_skill_that_can_install_servers_in_codex_has_a_warning() {
         let read = |path: &str, text: &str| {
             let files = [file("SKILL.md", "---\nname: x\n---\n"), file(path, text)];
-            read_package(PackageKind::Skill, &files, None)
-                .unwrap()
-                .items[0]
+            parse(PackageKind::Skill, &files, None).unwrap().items[0]
                 .warnings
                 .clone()
         };
@@ -1659,7 +1921,7 @@ mod tests {
         let entry = json!({ "name": "tools", "source": "./x", "category": "a", "tags": [], "strict": true });
         let copy = || json!({ "name": "tools" }).to_string();
         let files = [file(MANIFEST, &copy()), file("plugin.json", &copy())];
-        let package = read_package(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+        let package = parse(PackageKind::Plugin, &files, Some(&entry)).unwrap();
         assert!(package.unsupported.is_empty());
     }
 
@@ -1737,7 +1999,7 @@ mod tests {
             file("skills/two/SKILL.md", ""),
         ];
         let read = |entry: Value| {
-            let package = read_package(PackageKind::Plugin, &files, Some(&entry)).unwrap();
+            let package = parse(PackageKind::Plugin, &files, Some(&entry)).unwrap();
             ids(&package).join(" ")
         };
         for source in ["./", "."] {
@@ -1762,7 +2024,7 @@ mod tests {
             file("SKILL.md", "---\nname: x\ndescription: Faz\n---\n"),
             file("a/b.md", ""),
         ];
-        let package = read_package(PackageKind::Skill, &skill, None).unwrap();
+        let package = parse(PackageKind::Skill, &skill, None).unwrap();
         assert_eq!(
             (package.key().as_str(), package.summary.as_str()),
             ("skill:x", "Faz")
@@ -1770,7 +2032,7 @@ mod tests {
         assert_eq!(ids(&package), ["skill:x"]);
         assert!(package.items[0].content == Content::Folder(PathBuf::new()));
 
-        let read = |files: &[PackageFile]| read_package(PackageKind::Mcp, files, None);
+        let read = |files: &[PackageFile]| parse(PackageKind::Mcp, files, None);
         let one = r#"{"mcpServers":{"y":{"command":"y"}}}"#;
         let package = read(&[file(".mcp.json", one)]).unwrap();
         assert_eq!(
@@ -1783,7 +2045,7 @@ mod tests {
             r#"{"y":{"command":"y"},"z":{"command":"z"}}"#
         )])
         .is_err());
-        assert!(read_package(PackageKind::Skill, &[file("a/SKILL.md", "")], None).is_err());
+        assert!(parse(PackageKind::Skill, &[file("a/SKILL.md", "")], None).is_err());
     }
 
     #[test]
@@ -1895,11 +2157,250 @@ mod tests {
     }
 
     #[test]
+    fn text_of_the_author_loses_what_hides_or_reorders_it() {
+        for hidden in [
+            '\u{61c}',
+            '\u{200b}',
+            '\u{200f}',
+            '\u{202a}',
+            '\u{202e}',
+            '\u{2060}',
+            '\u{2069}',
+            '\u{feff}',
+            '\u{e0000}',
+            '\u{e0041}',
+            '\u{e007f}',
+        ] {
+            assert_eq!(clean(&format!("a{hidden}b"), 9), "ab", "{hidden:?}");
+        }
+        assert_eq!(clean(" a\r\n\tb\u{2028}c\u{0}d ", 9), "a b c d");
+        assert_eq!(clean("ação — 漢字 👩", 20), "ação — 漢字 👩");
+        // Hidden characters do not use the limit.
+        assert_eq!(clean("a\u{200b}bc", 2), "ab…");
+    }
+
+    #[test]
+    fn a_plugin_cannot_use_the_name_of_figmify() {
+        for name in ["figmify", "Figmify"] {
+            let files = [manifest(json!({ "name": name }))];
+            let error = failure(&files, None);
+            assert!(
+                error.contains(name) && error.contains("reservado"),
+                "{error}"
+            );
+            assert!(failure(&[], Some(&json!({ "name": name }))).contains("reservado"));
+            assert!(super::read_assembled(&files).is_ok());
+        }
+        // Only plugins share a folder name with the one that Figmify writes.
+        let skill = [file("SKILL.md", "---\nname: figmify\n---\n")];
+        assert!(parse(PackageKind::Skill, &skill, None).is_ok());
+    }
+
+    /// Reads with the entry, and again only with the files that would be saved.
+    fn accepted(
+        kind: PackageKind,
+        files: &[PackageFile],
+        entry: &Value,
+    ) -> (Package, Vec<PackageFile>) {
+        let mut files = files.to_vec();
+        let package = read_package(kind, &mut files, Some(entry)).unwrap();
+        let known = files.clone();
+        let again = read_package(kind, &mut files, None).unwrap();
+        assert!(package == again, "{entry}");
+        assert_eq!(digest(&known), digest(&files));
+        (package, files)
+    }
+
+    #[test]
+    fn a_plugin_reads_the_same_without_its_entry_again() {
+        let files = [
+            file("extra/lint/SKILL.md", ""),
+            file("other/SKILL.md", ""),
+            file("docs/a.md", ""),
+        ];
+        let complete = json!({
+            "name": "tools", "description": "Faz", "version": "1", "source": "./",
+            "skills": ["./extra/lint"], "commands": { "a": { "source": "./docs/a.md" } },
+            "mcpServers": { "db": { "command": "db", "timeout": 1.5 } },
+            "hooks": hooks("check.sh"),
+            "lspServers": { "go": {} }, "channels": null, "novelty": 1, "empty": null,
+            "experimental": { "themes": "./x", "future": 1, "evals": 1 }, "category": "x"
+        });
+        let (package, _) = accepted(PackageKind::Plugin, &files, &complete);
+        assert_eq!(package.items.len(), 4);
+        assert_eq!(
+            package.unsupported,
+            [
+                "Campo empty",
+                "Campo experimental.future",
+                "Campo novelty",
+                "Campo timeout do MCP db",
+                "LSP",
+                "Outras skills, fora da lista deste plugin",
+                "Temas",
+            ]
+        );
+        assert_eq!(package.version.as_deref(), Some("1"));
+
+        // The manifest wins, and an empty list still turns off the skill of the root.
+        let root = [
+            manifest(json!({ "name": "tools", "description": "Manifesto" })),
+            file("SKILL.md", ""),
+        ];
+        let entry = json!({ "name": "listed", "description": "Catálogo", "skills": [] });
+        let (package, _) = accepted(PackageKind::Plugin, &root, &entry);
+        assert_eq!(package.summary, "Manifesto");
+        assert!(package.items.is_empty());
+    }
+
+    #[test]
+    fn a_loose_package_reads_the_same_without_its_entry_again() {
+        let entry =
+            json!({ "name": "lint", "description": "Catálogo", "version": "2", "source": "x" });
+        let skill = [file("SKILL.md", "---\nname: x\ndescription: Faz\n---\n")];
+        let (package, _) = accepted(PackageKind::Skill, &skill, &entry);
+        assert_eq!(package.key(), "skill:lint");
+        let read = (package.summary.as_str(), package.version.as_deref());
+        assert_eq!(read, ("Catálogo", Some("2")));
+
+        let malformed = json!({ "name": "lint", "description": 1 });
+        assert!(parse(
+            PackageKind::Skill,
+            &[file("SKILL.md", "")],
+            Some(&malformed)
+        )
+        .is_err());
+
+        let server = [file(".mcp.json", r#"{"y":{"command":"y"}}"#)];
+        let (package, _) = accepted(PackageKind::Mcp, &server, &entry);
+        assert_eq!(package.key(), "mcp:y");
+        assert_eq!(package.summary, "Catálogo");
+    }
+
+    #[test]
+    fn only_what_the_review_uses_from_an_entry_changes_the_digest() {
+        let of =
+            |kind, files: &[PackageFile], entry: Value| digest(&accepted(kind, files, &entry).1);
+        let files = [file("a/b/SKILL.md", "")];
+        let base = || {
+            json!({
+                "name": "tools", "description": "Faz", "source": { "source": "github", "repo": "a/b" },
+                "skills": "./a", "mcpServers": { "db": { "command": "one" } }, "novelty": 1,
+                "category": "x", "keywords": ["y"]
+            })
+        };
+        let with = |key: &str, value: Value| {
+            let mut entry = base();
+            entry[key] = value;
+            of(PackageKind::Plugin, &files, entry)
+        };
+        let original = of(PackageKind::Plugin, &files, base());
+        for (key, value) in [
+            ("category", json!("z")),
+            ("keywords", json!([])),
+            ("homepage", json!("https://a.example")),
+            ("source", json!("./plugins/tools")),
+            // Only its name is reviewed.
+            ("novelty", json!(2)),
+        ] {
+            assert_eq!(with(key, value), original, "{key}");
+        }
+        for (key, value) in [
+            ("mcpServers", json!({ "db": { "command": "two" } })),
+            ("description", json!("Outra")),
+            ("another", json!(1)),
+            // At the root, only the skills of the list are offered.
+            ("source", json!("./")),
+        ] {
+            assert_ne!(with(key, value), original, "{key}");
+        }
+        assert_eq!(with("source", json!(".")), with("source", json!("./")));
+
+        // An entry that adds nothing leaves the package as it is.
+        let own = [manifest(json!({ "name": "tools", "description": "Faz" }))];
+        let listed = json!({ "name": "x", "description": "y", "source": "./", "tags": [] });
+        assert_eq!(of(PackageKind::Plugin, &own, listed), digest(&own));
+        let skill = [file("SKILL.md", "---\nname: x\ndescription: Faz\n---\n")];
+        let listed = json!({ "name": "x", "description": "Faz" });
+        assert_eq!(of(PackageKind::Skill, &skill, listed), digest(&skill));
+        let server = [file(".mcp.json", r#"{"y":{"command":"y"}}"#)];
+        assert_eq!(
+            of(PackageKind::Mcp, &server, json!({ "name": "z" })),
+            digest(&server)
+        );
+    }
+
+    #[test]
+    fn the_order_of_the_fields_of_an_entry_does_not_matter() {
+        let of = |text: &str| {
+            let entry = serde_json::from_str(text).unwrap();
+            digest(&accepted(PackageKind::Plugin, &[], &entry).1)
+        };
+        assert_eq!(
+            of(r#"{"name":"a","mcpServers":{"b":{"command":"c","args":[]}}}"#),
+            of(r#"{"mcpServers":{"b":{"args":[],"command":"c"}},"name":"a"}"#)
+        );
+    }
+
+    #[test]
+    fn the_place_of_the_entry_is_reserved() {
+        let entry = json!({ "name": "tools" });
+        let written = format!("{ENTRY}/a");
+        for path in [ENTRY, ".Figmify-Entry.JSON", &written] {
+            for kind in [PackageKind::Plugin, PackageKind::Skill] {
+                let mut files = vec![
+                    manifest(json!({ "name": "tools" })),
+                    file("SKILL.md", ""),
+                    file(path, r#"{"name":"other"}"#),
+                ];
+                let error = read_package(kind, &mut files, Some(&entry));
+                let error = error.err().expect(path).to_string();
+                assert!(
+                    error.contains(ENTRY) && error.contains("reservado"),
+                    "{error}"
+                );
+                assert_eq!(files.len(), 3);
+                // Without an entry, only the exact name can be the one that Figmify saved.
+                if path != ENTRY {
+                    assert!(read_package(kind, &mut files, None).is_err(), "{path}");
+                }
+            }
+        }
+        // Not at the root, it is a file like any other.
+        let nested = format!("docs/{ENTRY}");
+        let files = [manifest(json!({ "name": "tools" })), file(&nested, "")];
+        assert!(parse(PackageKind::Plugin, &files, Some(&entry)).is_ok());
+        // What the author puts there is reviewed like a manifest, and never quoted.
+        let error = failure(&[file(ENTRY, "s3cret")], None);
+        assert!(
+            error.contains(ENTRY) && !error.contains("s3cret"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_refused_entry_leaves_the_files_as_they_were() {
+        for entry in [
+            json!({ "skills": 1, "name": "a" }),
+            json!([]),
+            json!({ "name": "a b" }),
+        ] {
+            let mut files = vec![file("docs/a.md", "")];
+            assert!(read_package(PackageKind::Plugin, &mut files, Some(&entry)).is_err());
+            assert_eq!(digest(&files), digest(&[file("docs/a.md", "")]));
+        }
+    }
+
+    #[test]
     fn a_package_over_the_limits_is_refused() {
         let name = || manifest(json!({ "name": "tools" }));
         let mut files = vec![name()];
         files.extend((1..MAX_FILES).map(|index| file(&format!("docs/{index}"), "")));
         plugin(&files);
+        // The entry is saved with them.
+        let entry = |key: &str| json!({ key: { "a": { "command": "a" } } });
+        assert!(parse(PackageKind::Plugin, &files, Some(&entry("author"))).is_ok());
+        assert!(failure(&files, Some(&entry("mcpServers"))).contains("limite"));
         files.push(file("docs/last", ""));
         failure(&files, None);
         failure(

@@ -326,7 +326,7 @@ A lista de tools e o texto do Designer não mudam. Como `get_implementation_cont
 | Fontes e último catálogo | Dados do app, neste computador |
 | Versões aprovadas, hash, origem e aprovação de cada item | Dados do app, no padrão ou no projeto que o personalizou |
 | Se o projeto foi conectado, o botão do MCP do Figmify, os itens incluídos do repositório, o **Agora não** e a atualização rejeitada | Dados do app, por projeto |
-| Arquivos dos plugins e skills | Dados do app, em pastas por commit |
+| Arquivos dos plugins e skills | Dados do app, em pastas por digest |
 | Chaves pedidas por um MCP | Cofre de senhas do sistema |
 
 O repositório continua citando só nomes. Em um projeto personalizado, um item só é enviado quando o repositório o cita **e** ele foi aprovado neste computador. Em um que segue o padrão, valem os itens aprovados no padrão, e só depois de o projeto ser conectado. Se um `git pull` ou o próprio agente ligar um hook que a pessoa desligou, o item aparece como **Precisa de revisão** e fica de fora. O mesmo vale para os itens encontrados no repositório: se o conteúdo mudar depois de incluído, volta para revisão.
@@ -343,7 +343,7 @@ As skills deixam de ser copiadas para `.agents/skills` e `.claude/skills`, inclu
 
 ### Montar a sessão
 
-Antes de conectar, o Figmify confere o hash de cada plugin aprovado e monta uma pasta por plugin nos dados do app, só com os itens ligados. O manifesto original não é copiado: o Figmify escreve um novo, que declara apenas os itens aprovados, e retira os tipos que não usa. O nome original é mantido, porque skills citam umas às outras por `plugin:skill`. Os arquivos de apoio continuam no lugar, porque hooks e skills os usam por `${CLAUDE_PLUGIN_ROOT}`. Os avulsos vão em um plugin chamado `figmify`. Se um hash não bater, aquele plugin não é enviado, e a tela pede uma nova revisão.
+Antes de conectar, o Figmify confere o hash de cada plugin aprovado e monta uma pasta por plugin no cache do sistema, só com os itens ligados. Ela não fica nos dados do app porque, no macOS, esse caminho tem um espaço e quebraria hooks sem aspas. O manifesto original não é copiado: o Figmify escreve um novo, que declara apenas os itens aprovados, e retira os tipos que não usa. O nome original é mantido, porque skills citam umas às outras por `plugin:skill`. Os arquivos de apoio continuam no lugar, porque hooks e skills os usam por `${CLAUDE_PLUGIN_ROOT}`. Os avulsos vão em um plugin chamado `figmify`. Se um hash não bater, aquele plugin não é enviado, e a tela pede uma nova revisão.
 
 | | Claude Code | Codex | Devin local |
 | --- | --- | --- | --- |

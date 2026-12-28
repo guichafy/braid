@@ -138,18 +138,21 @@ pub(crate) enum Content { Folder(PathBuf), File(PathBuf), Hook { event: String, 
 pub(crate) struct Item { pub id: String, pub kind: ItemKind, pub name: String, pub summary: String, pub warnings: Vec<String>, pub content: Content }
 pub(crate) struct Package { pub kind: PackageKind, pub name: String, pub summary: String, pub version: Option<String>, pub items: Vec<Item>, pub unsupported: Vec<String> }
 impl Package { pub fn key(&self) -> String }            // "plugin:shadcn", "skill:x", "mcp:x"
-pub(crate) fn read_package(kind: PackageKind, files: &[PackageFile], entry: Option<&Value>) -> AppResult<Package>
+pub(crate) fn read_package(kind: PackageKind, files: &mut Vec<PackageFile>, entry: Option<&Value>) -> AppResult<Package>  // adds the entry to `files`
 pub(crate) fn digest(files: &[PackageFile]) -> String   // name, bytes and the executable bit
 ```
 
 Regras fixas:
 
 - Um plugin tem manifesto em `.claude-plugin/plugin.json`, `plugin.json` ou `.codex-plugin/plugin.json`, nesta ordem. `entry` é a entrada do marketplace. Itens vêm da união de manifesto, `entry` e pastas padrão, sem repetir. Uma entrada na raiz do marketplace que lista `skills` oferece só essas.
+- Com `entry`, `read_package` acrescenta aos arquivos `.figmify-entry.json`, um JSON canônico só com os campos que mudam o resultado. Assim, o digest e a cópia salva incluem a entrada, e a leitura seguinte, sem `entry`, dá o mesmo pacote. Texto de catálogo e o endereço em `source` ficam de fora. Se nada sobrar, o arquivo não é criado.
+- Um arquivo do autor com esse nome é recusado quando há `entry`. Sem ela, é lido como a entrada, porque uma releitura tem essa mesma forma e o conteúdo é revisado como o de um manifesto. Ele nunca chega à pasta da sessão.
+- Um plugin chamado `figmify`, em qualquer caixa, é recusado.
 - Uma skill avulsa tem `SKILL.md` na raiz. Um MCP avulso tem só `.mcp.json`, com um servidor.
 - Ids: `skill:<pasta>`, `mcp:<nome>`, `command:<nome>`, `agent:<nome>` e `hook:<Evento>:<32 dígitos do sha256 do JSON com matcher e hook>`. Um hook alterado vira outro item.
-- `unsupported` recebe os nomes legíveis: `LSP`, `Monitores`, `Temas`, `Executáveis`, `Estilos de resposta`, `Fluxos de trabalho`, `Configurações do plugin` e os campos desconhecidos do manifesto. Formas que os tipos não comportam, como comandos escritos no manifesto e MCPs com `headersHelper`, entram como `Comando <nome>` e `MCP <nome>`.
+- `unsupported` recebe os nomes legíveis: `LSP`, `Monitores`, `Temas`, `Executáveis`, `Estilos de resposta`, `Fluxos de trabalho`, `Configurações do plugin` e os campos desconhecidos do manifesto. Formas que os tipos não comportam, como comandos escritos no manifesto e MCPs com `headersHelper`, entram como `Comando <nome>` e `MCP <nome>`. Um campo de MCP que não é entregue vira `Campo <campo> do MCP <nome>`, e um `SKILL.md` fora dos lugares lidos vira `Skill <pasta>`. Em uma entrada na raiz do marketplace, uma só linha avisa que há outras skills.
 - MCP chamado `figmify` ou `chrome-devtools` e MCP com transporte `sse` ou `ws` vão para `unsupported` como `MCP <nome>`.
-- `warnings` de uma skill cita `allowed-tools` que libera `Bash` e linhas com `` !`comando` ``.
+- `warnings` de uma skill cita `allowed-tools` que libera `Bash`, `PowerShell` ou `Monitor` e linhas com `` !`comando` ``.
 - `digest` é próprio dos pacotes. `toolkit::digest`, que fixa a skill do shadcn, não muda.
 
 - [ ] **Passo 1: testes que falham** em `format.rs`, com arquivos em memória por um auxiliar `file(path, text)`:
@@ -305,7 +308,7 @@ Regras fixas:
 - `sessions/<digest do conjunto>/plugins/<nome>/` e `sessions/<digest>/shared/.agents/skills/<plugin>--<skill>/`. A pasta é imutável: montada ao lado e movida com `rename`. Se já existir, o conteúdo é conferido antes de reutilizar.
 - O manifesto é novo e só declara o que está ligado. Skills e MCPs avulsos e o pacote `Repository` vão em um plugin `figmify`. Os hooks do repositório continuam usando `${CLAUDE_PROJECT_DIR}`. Um plugin de terceiros com esse nome é recusado.
 - Ficam os arquivos de apoio, com o bit de execução. Saem os itens desligados, os manifestos originais, `.mcp.json` e os tipos não usados. `hooks/hooks.json` é reescrito com os hooks ligados.
-- Em `shared`, `${CLAUDE_PLUGIN_ROOT}` no `SKILL.md` vira o caminho do plugin montado, porque só o Claude Code entende a variável.
+- Em `shared`, `${CLAUDE_PLUGIN_ROOT}` no `SKILL.md` vira o caminho do plugin montado, e `${CLAUDE_SKILL_DIR}`, a pasta da própria skill em `shared`, porque só o Claude Code entende essas variáveis.
 - `assemble` não inclui o pacote `Repository` em `sent`, porque não conhece o hash de cada item. `acp_connect` acrescenta o que falta: `repository/<item>@<12 primeiros dígitos do hash aceito>`, inclusive as instruções, e `figmify/mcp:figmify@app`. O Chrome DevTools não entra, porque depende da prévia.
 - A cópia esvazia as pastas e os arquivos padrão do formato, inclusive `settings.json`, e repõe só os itens ligados. Nada que a revisão não listou pode sobrar em um lugar que o agente lê.
 - `plugin_data` é `data/<nome>/` na raiz do armazenamento.
@@ -790,6 +793,7 @@ pub(crate) async fn resolve(client: &reqwest::Client, listed: &Listed) -> AppRes
 - `anthropics/claude-plugins-official` entra como sexta fonte, com o nome **Plugins da Anthropic**. Antes de fixar, confirme que é o repositório medido no desenho, com 316 plugins.
 - Todo `ref` vira commit pela API antes da revisão. Uma árvore truncada ou acima dos limites é recusada com o motivo.
 - O catálogo mostra os incompatíveis, sem botão de instalar.
+- `Listed.entry` vai inteira para `read_package`, que guarda a entrada aceita com os arquivos salvos: uma entrada que mudou é um pacote que mudou.
 
 - [ ] **Passo 1: testes que falham**, com um `marketplace.json` reduzido em `src-tauri/tests/fixtures/plugins/`, arquivo novo: `each_origin_is_classified_with_its_reason`, `a_command_origin_is_never_run`, `a_catalog_path_cannot_leave_the_repository`, `the_author_text_is_kept_as_text` e, com `FIGMIFY_TEST_MARKETPLACE=1`, `live_official_plugins_are_listed`.
 - [ ] **Passo 2:** Rust `plugins::catalog`. Esperado: falha.
@@ -813,8 +817,12 @@ checkPackageUpdates(scope): { key: string; version: string }[]        // check_p
 - `review_package` baixa, grava em `files/` e devolve um `token` de uso único, guardado no backend e ligado a escopo, digest e origem. A interface nunca envia endereço nem conteúdo.
 - `approve_package` só aceita o digest revisado. Todos os itens vêm marcados, inclusive hooks, exceto MCP com o nome de outro ligado e MCP que pede chave.
 - `changed` lista os ids de hooks e MCPs novos ou diferentes em relação à versão aprovada, comparando o conteúdo e não só o id. Aprovar uma atualização mantém desligado o que estava desligado.
+- A entrada aceita faz parte dos arquivos salvos: se ela mudar, o digest muda e o pacote volta para a revisão, mesmo no mesmo commit.
 - `NeedsKey`: um MCP cujo `env`, `headers` ou `args` cita uma variável sem valor padrão, fora `CLAUDE_PLUGIN_ROOT` e `CLAUDE_PLUGIN_DATA`. Até o PR 6, aparece como **Precisa de chave** e não é enviado.
 - Um MCP em `@latest` ou sem versão é fixado na publicada, conferida no npm. Se não houver versão exata, o item não é aprovado. `review_package` reescreve o servidor com a versão exata em `.mcp.json` **antes** de `save_files`, então o digest cobre o comando que roda. Um servidor declarado no manifesto vai para esse mesmo arquivo.
+- Um servidor declarado na entrada do marketplace é fixado na própria entrada, antes de `read_package`. Fixar só em `.mcp.json` criaria duas definições diferentes, que são recusadas.
+- Uma atualização parte sempre de arquivos baixados de novo. Os salvos já contêm a entrada, e uma segunda é recusada.
+- Um comando ou agente em um arquivo chamado `SKILL.md` aparece como não compatível já na leitura, com teste. Hoje ele passa na revisão e `assemble` recusa o conjunto.
 
 - [ ] **Passo 1: testes que falham:** `only_the_reviewed_content_can_be_approved`, `a_review_token_works_once_and_only_in_its_scope`, `hooks_come_enabled_with_the_plugin`, `an_update_marks_changed_hooks_and_keeps_what_was_off`, `a_server_without_its_key_is_not_sent`, `a_floating_version_is_pinned_before_approval`, que confere os argumentos do servidor em `assemble(...).servers`, e não só na revisão.
 - [ ] **Passo 2:** Rust `plugins::`. Esperado: falha.
