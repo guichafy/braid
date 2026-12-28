@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, Plug, Store } from "lucide-react";
-import { asksForCodexAccount, isDevinCloud, isDevinSandbox, supportsLocalInventory } from "../agent/providers";
+import { asksForCodexAccount, DEVIN_NOT_ASKED, isDevinRepository, receivesItems, runsDevinRepository, supportsLocalInventory } from "../agent/providers";
 import { sentServers } from "../agent/session";
 import { autoMcps, sessionResources, setAutoMcps } from "../agent/toolkit";
 import type { AgentController } from "../agent/useAgent";
@@ -32,11 +32,11 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
   const [confirming, setConfirming] = useState<string>();
   const [skipped, setSkipped] = useState<string[]>([]);
   const [draft, setDraft] = useState<{ skills: string[]; servers: string[] }>();
-  const [inventory, setInventory] = useState<{ id: string; data: AgentInventory }>();
+  const [inventory, setInventory] = useState<{ id: string; data: AgentInventory; refused?: boolean }>();
   const { pending, run, message } = useAction();
   const { session } = agent;
   const disabled = busy || !!pending || !hasRepo;
-  const local = !config.useMockAgent && !isDevinCloud(config) && !isDevinSandbox(config);
+  const local = receivesItems(config);
   const resources = inventory && inventory.id === session.sessionId ? inventory.data : null;
   const inspect = session.connected && session.sessionId && supportsLocalInventory(config) ? session.sessionId : null;
   const sent = sentServers(session);
@@ -55,7 +55,11 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
     const timer = window.setTimeout(() => {
       void api.acpInventory(inspect).then(
         (data) => { if (active) setInventory({ id: inspect, data }); },
-        () => { if (active) setInventory({ id: inspect, data: { provider: config.provider ?? "custom", skills: null, servers: null } }); },
+        (err) => {
+          if (!active) return;
+          const data = { provider: config.provider ?? "custom", skills: null, servers: null };
+          setInventory({ id: inspect, data, refused: isDevinRepository(err) });
+        },
       );
     }, 0);
     return () => { active = false; window.clearTimeout(timer); };
@@ -176,13 +180,16 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
             </div>
           </div>
           {agent.needsSignIn && asksForCodexAccount(config) && <p>Use Entrar no Codex, no chat de Desenvolvedor, para conectar o agente.</p>}
+          {agent.devinRefusals > 0 && runsDevinRepository(config) && <p>Este repositório configura o Devin. Confirme no chat de Desenvolvedor para conectar o agente.</p>}
           {!session.connected ? <p>Conecte o agente para consultar as skills e os MCPs disponíveis, sem enviar um pedido.</p> : (
             <>
               <p>Desmarque os recursos que o agente deve evitar nesta sessão. A escolha orienta os próximos pedidos e mantém as permissões do provedor.</p>
               {inspect && !resources && <p role="status">Consultando recursos locais…</p>}
               {!inspect && <p>Este agente não oferece inventário local.</p>}
-              {resources?.skills === null && <p>Lista de skills locais indisponível.</p>}
-              {resources?.servers === null && <p>Lista de MCPs locais indisponível.</p>}
+              {resources && inventory?.refused ? <p>{DEVIN_NOT_ASKED}</p> : <>
+                {resources?.skills === null && <p>Lista de skills locais indisponível.</p>}
+                {resources?.servers === null && <p>Lista de MCPs locais indisponível.</p>}
+              </>}
               <input type="search" aria-label="Buscar recursos" placeholder="Buscar skill, MCP ou origem" value={query}
                 onChange={(e) => setQuery(e.target.value)} className="w-full rounded-lg border border-line bg-workspace px-3 py-2" />
               <div className="braid-scroll max-h-72 divide-y divide-line overflow-y-auto">

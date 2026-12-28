@@ -1095,7 +1095,7 @@ fn fields_left_out<'d>(spec: &McpSpec, definition: &'d Object) -> impl Iterator<
 }
 
 /// The order of the keys depends on the file, so they are sorted before hashing.
-pub(super) fn sorted(value: &Value) -> Value {
+pub(crate) fn sorted(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
             let map: BTreeMap<_, _> = map
@@ -1163,6 +1163,17 @@ fn warnings(text: &str) -> Vec<String> {
         ));
     }
     out
+}
+
+/// Whether the header of a `SKILL.md` lets the agent skip permission requests, and whether all of the header was
+/// understood. When it was not, the agent may read what is not here.
+pub(crate) fn skill_permissions(text: &str) -> (bool, bool) {
+    let header = Header::read(text);
+    let allows = header.fields.iter().any(|(name, value)| {
+        let name = name.to_lowercase().replace('_', "-");
+        matches!(&*name, "allowed-tools" | "permissions") && !value.is_empty()
+    });
+    (allows, header.clear)
 }
 
 fn summary(text: &str) -> String {
@@ -1282,7 +1293,7 @@ pub(super) fn is_invisible(c: char) -> bool {
 
 /// A command, in one line and as it runs: line breaks, what cannot be seen and a cut are marked, because each
 /// one can make it look harmless.
-pub(super) fn exact(command: &str) -> String {
+pub(crate) fn exact(command: &str) -> String {
     const LIMIT: usize = 2000;
     let command = command.trim_matches([' ', '\t', '\n']);
     let (mut out, mut has_hidden) = (String::new(), false);

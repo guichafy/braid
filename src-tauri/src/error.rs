@@ -28,6 +28,10 @@ pub enum AppError {
     #[error("Entre na sua conta do Codex pelo Braid para continuar.")]
     CodexSignIn,
 
+    /// `DEVIN_REPOSITORY` in `src/agent/providers.ts` has the same text.
+    #[error("Este repositório configura o Devin. Confirme antes de conectar.")]
+    DevinRepository,
+
     #[error("Aguarde a instalação das dependências para enviar o pedido.")]
     InstallRunning,
 

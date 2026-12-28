@@ -75,14 +75,12 @@ export function binaryMatchesProvider(binary: string, provider: AgentProvider): 
   return stem === "codex-acp";
 }
 
+const hasCloudArg = (args: string[]) => args.some((arg) => arg === "--cloud" || arg.startsWith("--cloud="));
+
 export function isDevinCloud(
   config: Pick<AcpHarnessConfig, "provider" | "binary" | "args" | "useMockAgent">,
 ): boolean {
-  return (
-    !config.useMockAgent &&
-    resolveProvider(config) === "devin" &&
-    config.args.some((arg) => arg === "--cloud" || arg.startsWith("--cloud="))
-  );
+  return !config.useMockAgent && resolveProvider(config) === "devin" && hasCloudArg(config.args);
 }
 
 export function isDevinSandbox(
@@ -95,10 +93,34 @@ export function isDevinSandbox(
   );
 }
 
+/** Whether the plugins, skills and MCP servers that the person turned on are sent. */
+export function receivesItems(config: Parameters<typeof isDevinCloud>[0]): boolean {
+  return !config.useMockAgent && !isDevinCloud(config) && !isDevinSandbox(config);
+}
+
+/** Runs in this computer and reads its files. With `--sandbox` too, which is only for the commands of the agent. */
+export function isLocalDevin(config: Parameters<typeof isDevinCloud>[0]): boolean {
+  return !config.useMockAgent && resolveProvider(config) === "devin" && !hasCloudArg(config.args);
+}
+
+/** Whether what starts is a Devin that runs what the repository configures, also as another provider. The same rule
+ *  as `runs_devin_repository` in `src-tauri/src/acp/providers.rs`. */
+export function runsDevinRepository(config: Parameters<typeof isDevinCloud>[0]): boolean {
+  return isLocalDevin(config) || isLocalDevin({ ...config, provider: undefined });
+}
+
 /** The same text as `AppError::CodexSignIn` in `src-tauri/src/error.rs`. */
 export const CODEX_SIGN_IN = "Entre na sua conta do Codex pelo Braid para continuar.";
 
 export const isCodexSignIn = (error: unknown) => String(error).includes(CODEX_SIGN_IN);
+
+/** The same text as `AppError::DevinRepository` in `src-tauri/src/error.rs`. */
+export const DEVIN_REPOSITORY = "Este repositório configura o Devin. Confirme antes de conectar.";
+
+export const isDevinRepository = (error: unknown) => String(error).includes(DEVIN_REPOSITORY);
+
+/** The inventory starts Devin again, and is refused like a connection. */
+export const DEVIN_NOT_ASKED = "O Braid não consultou o Devin porque este repositório precisa do seu aceite.";
 
 /** Codex uses the key of the settings, and not the account of the person. */
 export function usesCodexKey(
@@ -183,5 +205,5 @@ export function canShareCodeBrowser(config: AcpHarnessConfig): boolean {
 
 /** The others only have what the session received. */
 export function supportsLocalInventory(config: AcpHarnessConfig): boolean {
-  return !config.useMockAgent && resolveProvider(config) === "devin" && !isDevinCloud(config);
+  return isLocalDevin(config);
 }

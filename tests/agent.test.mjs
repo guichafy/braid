@@ -29,9 +29,14 @@ import {
 } from "../src/agent/devServer.ts";
 import {
   CODEX_SIGN_IN,
+  DEVIN_REPOSITORY,
   PROVIDERS,
   asksForCodexAccount,
   isCodexSignIn,
+  isDevinRepository,
+  isLocalDevin,
+  receivesItems,
+  runsDevinRepository,
   usesCodexKey,
   agentDisplayName,
   binaryMatchesProvider,
@@ -388,6 +393,38 @@ test("the refusal of Codex is recognized by the text of the backend", () => {
   assert.ok(isCodexSignIn(CODEX_SIGN_IN));
   assert.ok(isCodexSignIn(new Error(CODEX_SIGN_IN)));
   assert.ok(!isCodexSignIn("ACP protocol error: Faça login no Claude Code."));
+});
+
+test("the question about the repository of Devin is recognized by the text of the backend", () => {
+  const errors = readFileSync(new URL("../src-tauri/src/error.rs", import.meta.url), "utf8");
+  assert.equal(errors.match(/#\[error\("([^"]+)"\)\]\s*DevinRepository,/)?.[1], DEVIN_REPOSITORY);
+  assert.ok(isDevinRepository(new Error(DEVIN_REPOSITORY)));
+  assert.ok(!isDevinRepository(CODEX_SIGN_IN));
+});
+
+test("every Devin of this computer asks about the repository", () => {
+  const devin = { provider: "devin", binary: "devin", args: ["acp"], useMockAgent: false };
+  assert.ok(isLocalDevin(devin));
+  assert.ok(!isLocalDevin({ ...devin, useMockAgent: true }));
+  assert.ok(!isLocalDevin({ ...devin, provider: "codex" }));
+  // The sandbox is only for its commands.
+  assert.ok(isLocalDevin({ ...devin, args: ["acp", "--sandbox"] }));
+  assert.ok(!isLocalDevin({ ...devin, args: ["acp", "--cloud"] }));
+  assert.ok(receivesItems(devin));
+  assert.ok(!receivesItems({ ...devin, useMockAgent: true }));
+  for (const arg of ["--cloud", "--sandbox"]) assert.ok(!receivesItems({ ...devin, args: ["acp", arg] }));
+
+  // The program decides the question, and not the name that the person gave to the agent.
+  for (const provider of ["devin", "custom", null]) {
+    const agent = { ...devin, provider, binary: "/opt/bin/devin" };
+    assert.ok(runsDevinRepository(agent));
+    assert.ok(runsDevinRepository({ ...agent, args: ["--sandbox", "acp"] }));
+    assert.ok(!runsDevinRepository({ ...agent, args: ["acp", "--cloud=1"] }));
+    assert.ok(!runsDevinRepository({ ...agent, useMockAgent: true }));
+  }
+  assert.ok(runsDevinRepository({ ...devin, binary: "wrapper" }));
+  assert.ok(!runsDevinRepository({ ...devin, provider: "custom", binary: "wrapper" }));
+  assert.ok(!isLocalDevin({ ...devin, provider: "custom" }));
 });
 
 test("only Codex without a key asks for the account", () => {

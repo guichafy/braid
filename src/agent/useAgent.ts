@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { autoMcps } from "./toolkit";
-import { isCodexSignIn, isDevinCloud, isDevinSandbox } from "./providers";
+import { isCodexSignIn, isDevinRepository, receivesItems } from "./providers";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread } from "../types";
 import { applyUpdate, buildHistoryContext, deriveChatTitle, NO_ANSWER, type Target, type Turn } from "./turn";
@@ -53,10 +53,13 @@ export function useAgent(
   const [needsHistoryContext, setNeedsHistoryContext] = useState(false);
 
   const [needsSignIn, setNeedsSignIn] = useState(false);
-  /** A login that ended and still has no connection. It is spent on the first try, so a refusal asks again. */
-  const [signedIn, setSignedIn] = useState(false);
+  /** Grows with each refusal, to show what the repository has at that moment. 0 with nothing to ask. */
+  const [devinRefusals, setDevinRefusals] = useState(0);
+  /** The person did what a refusal asked, and there is still no connection. It is spent on the first try, so
+   *  another refusal asks again and an approval reaches only one connection. */
+  const [retry, setRetry] = useState<{ acceptedDevin?: string } | null>(null);
 
-  /** What the last connection was asked for, to ask for the same after the sign-in. */
+  /** What the last connection was asked for, to ask for the same after a refusal. */
   const requested = useRef<{ approveMcps?: string[]; omit?: string[] }>({});
   const active = useRef<{ id: string; sent: boolean; cancelled: boolean } | null>(null);
   const sessionRevision = useRef(0);
@@ -166,7 +169,8 @@ export function useAgent(
 
   useEffect(() => {
     setNeedsSignIn(false);
-    setSignedIn(false);
+    setDevinRefusals(0);
+    setRetry(null);
   }, [projectScope, sessionScope]);
 
   useEffect(() => {
@@ -227,22 +231,27 @@ export function useAgent(
     }
   }
 
-  async function connect(approveMcps?: string[], omit: string[] = []) {
+  function noticeRefusal(err: unknown) {
+    if (isCodexSignIn(err)) setNeedsSignIn(true);
+    if (isDevinRepository(err)) setDevinRefusals((count) => count + 1);
+  }
+
+  async function connect(approveMcps?: string[], omit: string[] = [], acceptedDevin?: string) {
     requested.current = { approveMcps, omit };
     // The event channel can deliver newer session updates before invoke resolves.
     const revision = sessionRevision.current;
-    if (approveMcps === undefined && mode === "code" && config && !config.useMockAgent &&
-        !isDevinCloud(config) && !isDevinSandbox(config) && autoMcps(repoPath)) {
+    if (approveMcps === undefined && mode === "code" && config && receivesItems(config) && autoMcps(repoPath)) {
       const toolkit = await api.getDesignToolkit();
       approveMcps = toolkit.servers.filter((server) => server.active).map((server) => server.package);
     }
     let info;
     try {
-      info = await api.acpConnect(mode, approveMcps, omit.includes("braid"), omit.includes("chrome-devtools"));
+      info = await api.acpConnect(mode, approveMcps, omit.includes("braid"), omit.includes("chrome-devtools"), acceptedDevin);
       setNeedsSignIn(false);
+      setDevinRefusals(0);
     } catch (err) {
       // Another failure says nothing about the account, and hiding the card would end a login on its way.
-      if (isCodexSignIn(err)) setNeedsSignIn(true);
+      noticeRefusal(err);
       throw err;
     }
     if (revision === sessionRevision.current) setSession(info);
@@ -259,7 +268,12 @@ export function useAgent(
     }
   }
 
-  async function changeConnection(approveMcps?: string[], omit?: string[], reconnect = !!approveMcps) {
+  async function changeConnection(
+    approveMcps?: string[],
+    omit?: string[],
+    reconnect = !!approveMcps,
+    acceptedDevin?: string,
+  ) {
     if (busy) return;
     setPhase("connecting");
     try {
@@ -269,22 +283,26 @@ export function useAgent(
         sessionRevision.current++;
         setSession(offline);
       }
-      if (!session.connected || reconnect) await connect(approveMcps, omit);
+      if (!session.connected || reconnect) await connect(approveMcps, omit, acceptedDevin);
     } catch (err) {
       notify(String(err));
+      // The approval was only for this connection. It is not sent again, so the question comes back.
+      if (acceptedDevin && !isDevinRepository(err)) setDevinRefusals((count) => count + 1);
     } finally {
       setPhase("idle");
     }
   }
 
-  // What was on its way when the login ended may have started before it, and Codex refuses it later.
+  // What was on its way when the person answered may have started before it, and is refused later.
   useEffect(() => {
-    if (busy || !signedIn) return;
-    setSignedIn(false);
-    if (session.connected && !needsSignIn) return;
+    if (busy || !retry) return;
+    setRetry(null);
+    if (session.connected && !needsSignIn && !devinRefusals) return;
     setNeedsSignIn(false);
-    void changeConnection(requested.current.approveMcps, requested.current.omit, true);
-  }, [busy, signedIn]);
+    setDevinRefusals(0);
+    const { approveMcps, omit } = requested.current;
+    void changeConnection(approveMcps, omit, true, retry.acceptedDevin);
+  }, [busy, retry]);
 
   async function startNewChat() {
     if (busy) return;
@@ -422,7 +440,7 @@ export function useAgent(
     } catch (err) {
       if (pending.cancelled) return { kind: "cancelled" };
       // Codex can also refuse the account in a session that was already open.
-      if (isCodexSignIn(err)) setNeedsSignIn(true);
+      if (pending.sent) noticeRefusal(err);
       const failedTurns = commitTurns((t) =>
         t.map((turn) => (turn.id === id ? { ...turn, error: String(err) } : turn)),
       );
@@ -490,10 +508,15 @@ export function useAgent(
     /** Reconnects with these MCP packages authorized for the new session. */
     connectWith: (packages: string[], omit?: string[]) => changeConnection(packages, omit),
     /** Codex refused the account of the app. */
-    needsSignIn: needsSignIn && !signedIn,
+    needsSignIn: needsSignIn && !retry,
     dismissSignIn: () => setNeedsSignIn(false),
     /** The refused request stays in the chat: the person decides whether to send it again. */
-    connectAfterSignIn: () => setSignedIn(true),
+    connectAfterSignIn: () => setRetry({}),
+    /** The repository configures Devin, which waits for the person. A new number is a new question. */
+    devinRefusals: retry ? 0 : devinRefusals,
+    dismissDevin: () => setDevinRefusals(0),
+    /** `hash` is what the person accepted only for this connection, if that is the case. */
+    connectAfterDevin: (hash?: string) => setRetry({ acceptedDevin: hash }),
     setConfigOption,
     send,
     cancel,

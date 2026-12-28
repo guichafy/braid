@@ -26,13 +26,15 @@ pub type EventEmitter = Arc<dyn Fn(AcpUiEvent) + Send + Sync>;
 
 use super::config_store::AdapterTrustStore;
 use super::details::{Change, SessionDetails};
+use super::devin_repository;
 use super::files::{folded_name, read_scoped_file};
 use super::inventory::{self, Inventory};
 use super::isolation::{self, CodexSessions, Isolation, MissingInput};
 pub(crate) use super::files::write_scoped_file;
 use super::providers::{
-    auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin, is_remote_devin,
-    resolve_launch, server_launcher, target_acp_mode, uses_codex_key, ResolvedLaunch,
+    auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin, receives_items,
+    resolve_launch, runs_devin_repository, server_launcher, target_acp_mode, uses_codex_key,
+    ResolvedLaunch,
 };
 use super::turn::Mode;
 
@@ -426,6 +428,8 @@ struct State {
     child: Option<Child>,
     info: AcpSessionInfo,
     isolation: Arc<Isolation>,
+    /// Hash of what the repository makes Devin run, as the person accepted it.
+    accepted_devin: Option<String>,
     /// For an agent that only reads them in a prompt. Gone after the first one that it reads.
     instructions: Option<String>,
     next_id: u64,
@@ -465,6 +469,8 @@ pub(crate) struct SessionServers {
     pub devtools: Option<Value>,
     /// What the person turned on for this project. Only a local agent of Desenvolvedor receives it.
     pub setup: Setup,
+    /// Hash of the configuration of Devin in the repository that the person accepted for this connection.
+    pub accepted_devin: Option<String>,
 }
 
 #[derive(Default)]
@@ -553,7 +559,7 @@ impl AcpClientManager {
             None
         };
 
-        if area != Mode::Code || launch.is_mock || is_remote_devin(&config) {
+        if area != Mode::Code || !receives_items(&config) {
             servers.setup = Setup::default();
         }
         let npx = server_launcher(&servers.setup.servers)?;
@@ -563,7 +569,14 @@ impl AcpClientManager {
         // Dropped with the handshake, however it ends.
         let lock = isolation.take_lock();
 
-        let mut child = agent_command(&config, &launch, &isolation, &cwd).spawn().map_err(|e| {
+        let mut command = agent_command(&config, &launch, &isolation, &cwd);
+        // The last thing before the process, because the repository can change until then.
+        let accepted_devin = if runs_devin_repository(&config, &launch) {
+            devin_repository::confirm(trust.folder(), &cwd, servers.accepted_devin.take()).await?
+        } else {
+            None
+        };
+        let mut child = command.spawn().map_err(|e| {
             AppError::Acp(format!(
                 "Failed to spawn ACP harness '{}' ({}): {}. Tip: verify {} is installed or enable Mock ACP Harness in Settings.",
                 launch.program,
@@ -588,6 +601,7 @@ impl AcpClientManager {
             state: Mutex::new(State {
                 child: Some(child),
                 isolation: Arc::new(isolation),
+                accepted_devin,
                 instructions: isolation::instructions(&servers.setup)
                     .filter(|_| is_local_devin(&config))
                     .map(str::to_owned),
@@ -812,7 +826,14 @@ impl AcpClientManager {
     /// What a local Devin finds in the environment of the connected session.
     pub async fn inventory(&self, config: &AcpHarnessConfig) -> AppResult<Inventory> {
         let conn = self.connection()?;
-        let isolation = conn.state.lock().isolation.clone();
+        let (isolation, accepted) = {
+            let state = conn.state.lock();
+            (state.isolation.clone(), state.accepted_devin.clone())
+        };
+        // It starts Devin again, in the same folder.
+        if inventory::supported(config) && !devin_repository::is_still(accepted, &conn.cwd).await {
+            return Err(AppError::DevinRepository);
+        }
         Ok(inventory::load(config, &conn.cwd, &isolation).await)
     }
 
@@ -1824,7 +1845,7 @@ mod tests {
     }
 
     #[test]
-    fn permission_modes_apply_only_to_local_devin_and_bypass_does_not_follow_a_repo_switch() {
+    fn permission_modes_skip_the_cloud_and_the_sandbox_and_bypass_does_not_follow_a_repo_switch() {
         let mut config = AcpHarnessConfig::default();
         assert_eq!(
             target_acp_mode(&config, Mode::Code).unwrap(),

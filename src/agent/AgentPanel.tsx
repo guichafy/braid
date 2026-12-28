@@ -38,7 +38,8 @@ import { ChatHistoryView } from "./ChatHistoryView";
 import { PermissionActions } from "./PermissionActions";
 import { PreviewModal, type PreviewModalPayload } from "./PreviewModal";
 import { CodexSignIn } from "./CodexSignIn";
-import { agentDisplayName, asksForCodexAccount } from "./providers";
+import { DevinRepositoryNotice } from "./DevinRepositoryNotice";
+import { agentDisplayName, asksForCodexAccount, runsDevinRepository } from "./providers";
 import { contextWindow, launchOptions, modelWithLevel, permissionModesFor, permissionSettings } from "./session";
 import { SessionPanel } from "./SessionPanel";
 import { artifacts, CONTINUE_REQUEST, formatElapsed, NO_ANSWER, type Turn } from "./turn";
@@ -810,6 +811,10 @@ export function AgentPanel({
       {agent.needsSignIn && asksForCodexAccount(config) && (
         <CodexSignIn className="shrink-0 border-b border-line px-4 py-3"
           onSignedIn={agent.connectAfterSignIn} onDismiss={agent.dismissSignIn} />
+      )}
+      {agent.devinRefusals > 0 && runsDevinRepository(config) && (
+        <DevinRepositoryNotice key={agent.devinRefusals} className="min-h-0 border-b border-line px-4 py-3"
+          onAccepted={agent.connectAfterDevin} onDismiss={agent.dismissDevin} />
       )}
       {tab === "history" ? (
         <ChatHistoryView

@@ -27,7 +27,7 @@ fn is_protected(name: &str) -> bool {
     let folded = folded_name(name);
     matches!(
         folded.as_str(),
-        ".GIT" | ".SSH" | ".DEVIN" | ".CLAUDE" | ".CODEX" | ".VSCODE" | ".MCP.JSON"
+        ".GIT" | ".SSH" | ".DEVIN" | ".COGNITION" | ".CLAUDE" | ".CODEX" | ".VSCODE" | ".MCP.JSON"
     ) || folded.contains(':')
 }
 
@@ -249,6 +249,8 @@ mod tests {
             (".ssh", ".\u{df}h"),
             (".ssh", ".S\u{17f}H"),
             (".vscode", ".v\u{17f}code"),
+            (".devin", ".Devin"),
+            (".cognition", ".Cognition"),
             (".git", ".g\u{200c}it"),
             (".git", "\u{feff}.git"),
         ];

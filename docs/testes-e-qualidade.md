@@ -41,6 +41,8 @@ Os [testes do servidor local](../tests/studio/dev-server.spec.mjs) cobrem o avis
 
 Os [testes do chat](../tests/studio/chat-history.spec.mjs) verificam o isolamento do histórico entre Designer e Desenvolvedor, a retomada do rascunho ao sair dos painéis auxiliares, o cabeçalho em uma linha e o redimensionamento por mouse e teclado sem deslocar as abas de Desenvolvedor.
 
+Os [testes do aceite do Devin](../tests/studio/plugins.spec.mjs) usam IPC simulado para cobrir o cartão do repositório que configura o Devin: recusar, tentar de novo, aceitar, a lista que mudou, a pergunta a cada conexão e a troca de agente. Os testes de Rust em `acp::devin_repository` e `acp::tests` conferem o hash e que o processo não começa antes do aceite.
+
 Os [testes de Rodar projeto](../tests/studio/run-project.spec.mjs) usam IPC simulado para cobrir o botão da barra superior: confirmação com os comandos exibidos, espera pelo agente, cancelamento em cada fase, troca de projeto durante o pedido, falhas, ambiente incompleto, sessão de Desenvolvedor preservada e largura mínima da janela. Também cobrem o início automático: o que o impede, quem o interrompe, a página que ele abre e o compartilhamento lembrado por projeto. A abertura no Chrome real continua em `pnpm test:browser`.
 
 Os [testes de projeto novo](../tests/studio/new-project.spec.mjs) cobrem, também com IPC simulado, a instalação em segundo plano e os cliques em **Rodar projeto** em cada momento dela, a área em que cada projeto abre, o envio bloqueado em **Desenvolvedor** e a confirmação ao trocar o Design System. Eles não instalam pacotes: isso fica com `pnpm test:template`.

@@ -341,6 +341,17 @@ export function installTauri() {
       throw "Entre na sua conta do Codex pelo Braid para continuar.";
     }
   };
+  // `window.devinRepository` is what the open project makes Devin run, in the format of `get_devin_repository`.
+  let acceptedDevin = null;
+  const requireAcceptedDevin = (once) => {
+    const config = workspace.acpConfig;
+    const cloud = config.args.some((arg) => arg.startsWith("--cloud"));
+    const isDevin = [config, { ...config, provider: null }].some((it) => inferProvider(it) === "devin");
+    const found = window.devinRepository;
+    if (!found || config.useMockAgent || cloud || !isDevin) return;
+    if (once === found.hash || (found.remembered && acceptedDevin === found.hash)) return;
+    throw "Este repositório configura o Devin. Confirme antes de conectar.";
+  };
   function session(mode, connected = false) {
     const isMock = !!workspace.acpConfig.useMockAgent;
     const defaultModel = "modelo-" + mode;
@@ -1626,6 +1637,7 @@ export function installTauri() {
           return `${path}/${args.relativePath}`;
         case "acp_status": return sessions.get(mode) ?? session(mode);
         case "acp_inventory":
+          if (window.inventoryFailure) throw window.inventoryFailure;
           return { provider: inferProvider(workspace.acpConfig), servers: [], skills: [], ...window.localResources };
         case "diagnose_agent": {
           const provider = inferProvider(args.config);
@@ -1844,9 +1856,21 @@ export function installTauri() {
           if (signingIn) window.signInRequests.push("cancel");
           signingIn?.reject("ACP protocol error: O login do Codex foi cancelado.");
           return;
+        case "get_devin_repository":
+          if (window.devinRepositoryFailure) throw window.devinRepositoryFailure;
+          return structuredClone(window.devinRepository ?? null);
+        case "approve_devin_repository": {
+          const found = window.devinRepository;
+          if (found && found.hash !== args.hash) {
+            throw "Invalid input: A configuração do Devin mudou neste repositório. Confira a lista de novo.";
+          }
+          if (found?.remembered) acceptedDevin = found.hash;
+          return;
+        }
         case "acp_connect":
           window.connections++;
           requireCodexAccount();
+          requireAcceptedDevin(args.acceptedDevin);
           if (window.connectFailure) throw window.connectFailure;
           if (args.approveMcps) window.shadcnRequests.push({ mode, packages: args.approveMcps });
           const connected = session(mode, true);

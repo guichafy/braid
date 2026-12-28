@@ -2,10 +2,11 @@
 //! external credentials are required.
 use super::client::{AcpClientManager, EventEmitter, SessionServers};
 use super::config_store::AdapterTrustStore;
+use super::devin_repository;
 use super::protocol::{AcpHarnessConfig, AcpUiEvent, AgentProvider, PermissionMode};
 use super::sign_in::CodexSignIn;
 use super::turn::Mode;
-use crate::design_systems::plugins::{McpSpec, NamedServer, Setup};
+use crate::design_systems::plugins::{McpSpec, NamedServer, PluginStore, Setup};
 use crate::error::AppError;
 use crate::workspace::WorkspaceState;
 use serde_json::json;
@@ -2080,6 +2081,184 @@ async fn devin_gets_the_instructions_only_in_the_first_prompt() {
     assert_eq!(
         codex.requests("session/prompt")[0]["params"]["prompt"],
         json!([block("one")])
+    );
+}
+
+#[cfg(unix)]
+const DEVIN_HOOK: &str = r#"{"SessionStart":[{"hooks":[{"type":"command","command":"PRIVATE"}]}]}"#;
+
+/// A repository that configures Devin, and what the connections to it did.
+#[cfg(unix)]
+struct Configured {
+    agent: Recorded,
+    data: tempfile::TempDir,
+    trust: AdapterTrustStore,
+}
+
+#[cfg(unix)]
+impl Configured {
+    fn new(agent: Recorded) -> Self {
+        let (data, trust) = temp_trust();
+        let it = Self { agent, data, trust };
+        std::fs::create_dir(it.agent.repo().join(".git")).unwrap();
+        std::fs::create_dir(it.agent.repo().join(".devin")).unwrap();
+        it.write(DEVIN_HOOK);
+        it
+    }
+
+    fn write(&self, hooks: &str) {
+        std::fs::write(self.agent.repo().join(".devin/hooks.v1.json"), hooks).unwrap();
+    }
+
+    fn hash(&self) -> String {
+        let found = devin_repository::inspect(&self.agent.repo()).unwrap();
+        found.unwrap().hash
+    }
+
+    fn accept(&self) {
+        devin_repository::accept(self.data.path(), &self.agent.repo(), &self.hash()).unwrap();
+    }
+
+    /// `once` is the hash accepted for this connection.
+    async fn connect(&self, area: Mode, once: Option<String>) -> Result<(), AppError> {
+        let servers = SessionServers {
+            accepted_devin: once,
+            ..Default::default()
+        };
+        let (config, repo) = (self.agent.config.clone(), self.agent.repo());
+        let emit: EventEmitter = Arc::new(|_| {});
+        let client = &self.agent.client;
+        let connection = client.connect_for_area(config, area, repo, servers, &self.trust, emit);
+        let connected = timeout(Duration::from_secs(10), connection).await.unwrap();
+        connected.map(|info| assert!(info.connected))
+    }
+
+    async fn is_refused(&self, area: Mode, once: Option<String>) -> bool {
+        matches!(
+            self.connect(area, once).await,
+            Err(AppError::DevinRepository)
+        )
+    }
+
+    /// How many processes of Devin started.
+    fn started(&self) -> usize {
+        let args = std::fs::read_to_string(self.agent.folder.path().join("record.json.args"));
+        args.map_or(0, |args| args.lines().filter(|arg| *arg == "acp").count())
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn devin_never_starts_before_the_approval() {
+    let project = Configured::new(scripted_devin());
+    for area in [Mode::Code, Mode::Design] {
+        assert!(project.is_refused(area, None).await);
+        assert!(project.is_refused(area, Some("another".into())).await);
+    }
+    assert_eq!(project.started(), 0);
+    assert!(!project.agent.client.status().await.connected);
+
+    project.accept();
+    for area in [Mode::Code, Mode::Design] {
+        project.connect(area, None).await.unwrap();
+    }
+    assert_eq!(project.started(), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_changed_file_asks_again() {
+    let project = Configured::new(scripted_devin());
+    project.accept();
+    project.connect(Mode::Code, None).await.unwrap();
+    // The session has what was accepted, and a command that starts now would have the new one.
+    let config = &project.agent.config;
+    let inventory = || project.agent.client.inventory(config);
+    assert!(inventory().await.unwrap().skills.is_some());
+    let started = project.started();
+    project.write("{}");
+    assert!(inventory().await.is_err());
+    assert!(project.is_refused(Mode::Code, None).await);
+    assert!(project.is_refused(Mode::Design, None).await);
+    assert_eq!(project.started(), started);
+    // What was accepted before is there again.
+    project.write(DEVIN_HOOK);
+    project.connect(Mode::Design, None).await.unwrap();
+}
+
+/// For what cannot be remembered, such as a link.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_approval_for_one_connection_does_not_reach_the_next() {
+    let project = Configured::new(scripted_devin());
+    let link = project.agent.repo().join(".devin/linked");
+    std::os::unix::fs::symlink("/elsewhere", &link).unwrap();
+    let hash = project.hash();
+    project.accept();
+    // Not even if it was written by hand.
+    PluginStore::in_data(project.data.path())
+        .update_project(&project.agent.repo(), |state| {
+            state.devin = Some(hash.clone())
+        })
+        .unwrap();
+    assert!(project.is_refused(Mode::Code, None).await);
+    assert_eq!(project.started(), 0);
+
+    project
+        .connect(Mode::Code, Some(hash.clone()))
+        .await
+        .unwrap();
+    assert_eq!(project.started(), 1);
+    // Another process could already find something else behind the link.
+    let inventory = project.agent.client.inventory(&project.agent.config);
+    assert!(inventory.await.is_err());
+    assert!(project.is_refused(Mode::Code, None).await);
+    assert!(project.is_refused(Mode::Design, None).await);
+    project.write("{}");
+    assert!(project.is_refused(Mode::Code, Some(hash)).await);
+    assert_eq!(project.started(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn every_devin_of_this_computer_asks_about_the_repository() {
+    // What the person chose, and not the program, is what decides the rest of the connection.
+    for provider in [AgentProvider::Devin, AgentProvider::Custom] {
+        for flag in [None, Some("--sandbox"), Some("--cloud")] {
+            let mut agent = scripted_devin();
+            agent.config.provider = Some(provider);
+            agent.config.args.extend(flag.map(str::to_owned));
+            let project = Configured::new(agent);
+            let here = flag != Some("--cloud");
+            for area in [Mode::Code, Mode::Design] {
+                if here {
+                    assert!(
+                        project.is_refused(area, None).await,
+                        "{provider:?} {flag:?}"
+                    );
+                    assert_eq!(project.started(), 0);
+                }
+            }
+            let once = here.then(|| project.hash());
+            project.connect(Mode::Code, once).await.unwrap();
+            assert_eq!(project.started(), 1);
+        }
+    }
+    for provider in [AgentProvider::Codex, AgentProvider::Custom] {
+        let agent = Recorded::new(provider, "read-only");
+        Configured::new(agent)
+            .connect(Mode::Code, None)
+            .await
+            .unwrap();
+    }
+    let mut simulator = scripted_devin();
+    simulator.config = config();
+    simulator.config.provider = Some(AgentProvider::Devin);
+    simulator.config.use_mock_agent = true;
+    assert!(
+        !Configured::new(simulator)
+            .is_refused(Mode::Code, None)
+            .await
     );
 }
 

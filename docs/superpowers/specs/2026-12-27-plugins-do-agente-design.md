@@ -83,6 +83,7 @@ Medido em 27/12/2026, em uma pasta temporária, com os adaptadores que o app fix
 | A memória automática do Claude Code chegou ao modelo com `settingSources: []` | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` a retira |
 | O login do Claude Code por `apiKeyHelper` ou por `env` em `settings.json` deixa de valer com o isolamento | A mesma variável em **Configurações** resolve |
 | Ao abrir a sessão, e sem perguntar, o Devin roda MCPs e hooks de `.devin` e `.cognition`, da pasta aberta até a raiz do Git. Ele também baixa e executa os plugins de `requiredPlugins` | Não há opção que impeça. A conexão passa a pedir o seu aceite |
+| Medido em 28/12/2026, com `devin --sandbox --process-model in-process acp` e a pasta de configuração própria: a sessão abre, o login e as skills funcionam, e a configuração pessoal fica fora. O MCP e o hook do repositório rodam | O `--sandbox` roda neste computador e só restringe os comandos do agente. Para o isolamento e o aceite, ele é igual ao Devin sem a opção. O conjunto continua sem ser enviado |
 | No Devin, `permissions.allow` do repositório e uma skill com `allowed-tools` liberam comandos sem pergunta | Entram no mesmo aceite |
 | O Devin aceita `systemPrompt` e o ignora. O texto no início do primeiro pedido funciona | É por ali que ele recebe as instruções incluídas |
 | O Codex recebeu uma skill por `additionalDirectories`, em `<pasta>/.agents/skills` | É o meio de entregar skills a ele |
@@ -243,6 +244,7 @@ O Devin executa estes itens ao conectar, sem perguntar:
 - O aceite vale para aquele conteúdo, neste computador. Uma mudança pergunta de novo na próxima conexão.
 - Se houver `requiredPlugins`, o aviso diz que o Devin baixa e executa plugins, e que o conteúdo deles pode mudar sem nova pergunta.
 - **Agora não** mantém o agente desconectado. Os outros agentes não são afetados.
+- Vale também com `--sandbox` e para um **Personalizado** cujo programa seja `devin`. Um script com outro nome não é reconhecido.
 - A lista veio da versão 3000.18.13. O aviso considera as pastas inteiras, porque uma versão nova do Devin pode ler outros arquivos.
 
 ### Barra de mudanças
@@ -255,7 +257,7 @@ Compara o conjunto atual com o que foi enviado na última conexão e oferece um 
 | --- | --- |
 | Desconectado | A barra oferece **Conectar agente** |
 | Sem repositório | É possível explorar, mas não instalar |
-| Devin na nuvem ou em sandbox | O conjunto não é enviado, e a tela explica |
+| Devin na nuvem ou em sandbox | O conjunto não é enviado, e a tela explica. Em sandbox, o isolamento e o aceite do repositório valem como no Devin local |
 | Codex sem login na pasta do Braid | A tela explica o motivo e oferece entrar na conta. Quem usa chave de API não precisa |
 | Agente **Personalizado** | Recebe só os MCPs. A tela avisa que o Braid não controla a configuração dele |
 | Fonte indisponível | Vale o último catálogo guardado |

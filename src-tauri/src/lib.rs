@@ -1466,6 +1466,7 @@ async fn acp_connect(
     approve_mcps: Option<Vec<String>>,
     omit_braid: Option<bool>,
     omit_devtools: Option<bool>,
+    accepted_devin: Option<String>,
     app: AppHandle,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AcpSessionInfo> {
@@ -1525,6 +1526,7 @@ async fn acp_connect(
             &offered,
             &market,
         )?,
+        accepted_devin,
     };
     let trust = AdapterTrustStore::default_store()?;
     state
@@ -2208,6 +2210,8 @@ pub fn run() {
             acp_disconnect,
             acp::sign_in::acp_sign_in,
             acp::sign_in::acp_cancel_sign_in,
+            acp::devin_repository::get_devin_repository,
+            acp::devin_repository::approve_devin_repository,
             acp_send_prompt,
             acp_cancel_turn,
             acp_respond_permission,
