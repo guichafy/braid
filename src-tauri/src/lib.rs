@@ -2190,6 +2190,7 @@ pub fn run() {
             plugins::commands::set_braid_mcp,
             plugins::commands::set_repository_item,
             plugins::commands::connect_toolkit,
+            plugins::commands::dismiss_toolkit,
             plugins::commands::follow_toolkit_default,
             plugins::commands::get_agent_delivery,
             save_design_systems_to_repo,

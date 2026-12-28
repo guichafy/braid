@@ -1499,7 +1499,7 @@ test("without its MCP server, Desenvolvedor does not say that it is ready", asyn
 });
 
 test("the bar says what reconnecting does", async ({ page }) => {
-  const note = "Reconectar inicia uma nova sessão e mantém o chat visível.";
+  const note = reconnectNote;
   await follow(page);
   await openPlugins(page);
   await expect(bar(page)).not.toContainText(note);
@@ -1513,3 +1513,610 @@ test("the bar says what reconnecting does", async ({ page }) => {
   const [text, action] = [await bar(page).getByText(note).boundingBox(), await reconnect.boundingBox()];
   expect(text.x + text.width).toBeLessThanOrEqual(action.x);
 });
+
+// The notice of the chat of Desenvolvedor.
+const developer = (page) => chat(page, "Desenvolvedor");
+const offer = (page) => developer(page).getByRole("region", { name: "Este projeto usa shadcn/ui" });
+const refusedConnection = (page) => developer(page).getByRole("region", { name: "O agente não conectou" });
+const failedServer = (page) => developer(page).getByRole("region", { name: "MCP do shadcn" });
+const offeredNames = (page) => offer(page).getByRole("group", { name: "Itens que ficam ligados" });
+const reconnectNote = "Reconectar inicia uma nova sessão e mantém o chat visível.";
+const requested = async (page) => (await toolkitRequests(page)).map(({ command }) => command);
+
+/** A closed question about something that is not there: only counts once the setup was read. */
+async function readSetup(page, act) {
+  const answer = await holdAnswer(page, "get_agent_setup");
+  await act();
+  await answer.held();
+  await answer.release();
+}
+
+test("the chat offers the shadcn stack once and nothing runs before the choice", async ({ page }) => {
+  await addPlugin(page);
+  await openDeveloper(page, "app");
+  const card = offer(page);
+  await expect(card).toContainText("Conecte a skill e o MCP oficiais para o agente consultar componentes e registries. O npx baixa shadcn@4.24.1.");
+  await expect(card).toContainText("Também entram: Skill deploy, MCP docs.");
+  await expect(card.getByRole("button")).toHaveText(["Conectar", "Ver detalhes", "Agora não"]);
+  await review(page, "toolkit-offer");
+  await twoFrames(page);
+  expect(await connections(page)).toBe(0);
+  expect(await toolkitRequests(page)).toEqual([]);
+
+  const connecting = await holdAnswer(page, "acp_connect");
+  await button(card, "Conectar").focus();
+  await page.keyboard.press("Enter");
+  await connecting.held();
+  await page.keyboard.press("Enter");
+  await expect(developer(page).getByRole("button", { name: "Conectando…" })).toBeFocused();
+  await connecting.release();
+  await expect(connected(developer(page))).toBeVisible();
+  await expect(card).toHaveCount(0);
+  // The card left with the focus, and the person goes on from the message.
+  await expect(prompt(page)).toBeFocused();
+  expect(await connections(page)).toBe(1);
+  // Only what the card said, with the content that it had.
+  expect(await toolkitRequests(page)).toEqual([{ command: "connect_toolkit", seen: [
+    { id: `${SHADCN}/${SKILL}`, digest: "0123456789ab" }, { id: `${SHADCN}/${MCP}`, digest: "0123456789ab" },
+    { id: "plugin:team/skill:deploy", digest: "abcabcabcabc" }, { id: "plugin:team/mcp:docs", digest: "abcabcabcabc" },
+  ].map((seen) => expect.objectContaining(seen)) }]);
+  // It is not asked again in this project.
+  await openPlugins(page);
+  await expect(pack(page, "shadcn").getByRole("button", { name: "Itens de shadcn" })).toBeVisible();
+  await readSetup(page, () => openDeveloper(page, "app"));
+  await expect(card).toHaveCount(0);
+});
+
+test("dismissing keeps the option in Plugins", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await button(offer(page), "Agora não").click();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(prompt(page)).toBeFocused();
+  expect(await requested(page)).toEqual(["dismiss_toolkit"]);
+  expect(await connections(page)).toBe(0);
+  await openPlugins(page);
+  await expect(group(page, "Ainda não conectado")).toBeVisible();
+  await expect(button(catalog(page), useDefault)).toBeVisible();
+  await readSetup(page, () => openDeveloper(page, "app"));
+  await expect(offer(page)).toHaveCount(0);
+  // It is the answer of the project, and not of the open page.
+  await page.evaluate(() => { window.projectToolkit.dismissed = []; });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(offer(page)).toBeVisible();
+});
+
+test("a server that fails to start can be tried again", async ({ page }) => {
+  await follow(page);
+  await page.evaluate(() => { window.failedServers = ["plugin:shadcn/mcp:shadcn"]; });
+  await openDeveloper(page, "app");
+  await connect(developer(page)).click();
+  const card = failedServer(page);
+  await expect(card).toContainText("O MCP do shadcn não iniciou. O agente segue com a skill e a CLI.");
+  await review(page, "toolkit-failed");
+  // It fails again, and the person can go on trying.
+  await button(card, "Tentar de novo").click();
+  await expect.poll(() => connections(page)).toBe(2);
+  await expect(card).toBeVisible();
+  await page.evaluate(() => { window.failedServers = []; });
+  await button(card, "Tentar de novo").click();
+  await expect(connected(developer(page))).toBeVisible();
+  await expect(card).toHaveCount(0);
+  expect(await connections(page)).toBe(3);
+  expect(await toolkitRequests(page)).toEqual([]);
+});
+
+test("the chat says that AGENTS.md is not included", async ({ page }) => {
+  // Also in a project that the app created, which is already connected.
+  await follow(page);
+  await setRepository(page, [repositoryItem("instructions:AGENTS.md")]);
+  await openDeveloper(page, "app");
+  await expect(offer(page)).toHaveCount(0);
+  const line = button(developer(page), "AGENTS.md não incluído");
+  await review(page, "toolkit-repository");
+  await line.click();
+  const found = group(page, "Encontrados no repositório");
+  await expect(found).toBeFocused();
+  await expect(found).toBeInViewport();
+  await toggle(found, "Instruções AGENTS.md").click();
+  await button(dialogOf(page, "Incluir Instruções AGENTS.md"), "Incluir").click();
+  await expect(toggle(found, "Instruções AGENTS.md")).toBeChecked();
+  await readSetup(page, () => openDeveloper(page, "app"));
+  await expect(line).toHaveCount(0);
+
+  // What changed since the choice is out of the session too.
+  await setRepository(page, [
+    repositoryItem("instructions:AGENTS.md", { hash: "another-hash" }), repositoryItem("mcp:docs"),
+    repositoryItem("instructions:CLAUDE.md", { blocked: "O arquivo passa de 256 KiB." }),
+  ]);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(button(developer(page), "3 itens do repositório não incluídos")).toBeVisible();
+  await setRepository(page, [repositoryItem("mcp:docs")]);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(button(developer(page), "1 item do repositório não incluído")).toBeVisible();
+});
+
+test("the offer turns on only what it said, and says what changed", async ({ page }) => {
+  await addPlugin(page);
+  await openDeveloper(page, "app");
+  const card = offer(page);
+  await expect(card).toContainText("Também entram: Skill deploy, MCP docs.");
+  await changeTeam(page, "two", { item: deletes, on: ["skill:deploy", "skill:delete"] });
+  await button(card, "Conectar").click();
+  await expect(card.getByRole("alert")).toHaveText("O padrão mudou. Confira os itens de novo.");
+  await expect(card).toContainText("Também entram: Skill deploy, Skill delete.");
+  await expect(button(card, "Conectar")).toBeFocused();
+  await twoFrames(page);
+  expect(await connections(page)).toBe(0);
+  await button(card, "Conectar").click();
+  await expect(connected(developer(page))).toBeVisible();
+  expect((await toolkitRequests(page)).map(({ seen }) => seen.at(-1))).toEqual([
+    expect.objectContaining({ id: "plugin:team/mcp:docs", digest: "abcabcabcabc" }),
+    expect.objectContaining({ id: "plugin:team/skill:delete", digest: "two" }),
+  ]);
+});
+
+test("connecting keeps the conversation, and a connection that fails can be tried again", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await prompt(page).fill("Ajuste o botão");
+  await prompt(page).press("Enter");
+  const request = developer(page).getByTitle("Reutilizar pedido").filter({ hasText: "Ajuste o botão" });
+  await expect(request).toBeVisible();
+  await expect(connected(developer(page))).toBeEnabled();
+  await page.evaluate(() => { window.connectFailure = "ACP protocol error: O agente fechou a conexão."; });
+  await button(offer(page), "Conectar").click();
+  const card = refusedConnection(page);
+  await expect(card.getByRole("alert")).toHaveText("O agente fechou a conexão.");
+  await expect(offer(page)).toHaveCount(0);
+  await expect(button(card, "Tentar de novo")).toBeFocused();
+  await expect(request).toBeVisible();
+  await review(page, "toolkit-refused");
+  await page.evaluate(() => { window.connectFailure = null; });
+  await button(card, "Tentar de novo").click();
+  await expect(connected(developer(page))).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(request).toBeVisible();
+  // The choice was already saved.
+  expect(await requested(page)).toEqual(["connect_toolkit"]);
+  expect(await connections(page)).toBe(3);
+  // The new session has the items.
+  await openPlugins(page);
+  await view(page, "O que o agente recebe").click();
+  await expect(group(page, "Vai para o agente")).toContainText("Skill shadcn");
+  await expect(bar(page)).toHaveCount(0);
+});
+
+test("the offer knows what was done in Plugins", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await button(offer(page), "Ver detalhes").click();
+  await expect(view(page, "Instalados")).toHaveAttribute("aria-pressed", "true");
+  await button(catalog(page), useDefault).click();
+  await expect(toggle(catalog(page), "shadcn")).toBeChecked();
+  const answer = await holdAnswer(page, "get_agent_setup");
+  await openDeveloper(page, "app");
+  // Not even before the answer, when a click would connect again.
+  await answer.held();
+  await twoFrames(page);
+  await expect(offer(page)).toHaveCount(0);
+  await answer.release();
+  await expect(offer(page)).toHaveCount(0);
+  expect(await requested(page)).toEqual(["connect_toolkit"]);
+});
+
+test("another profile has its own offer, and only the ones of shadcn/ui have it", async ({ page }) => {
+  await page.reload();
+  await page.evaluate(() => window.pullProfiles((ws) => ws.designSystems.push(
+    { ...ws.designSystems[0], id: "outra", name: "Outra marca" },
+    { ...ws.designSystems[0], id: "propria", name: "Marca própria", spec: "local-custom" },
+  )));
+  await button(page, "Abrir projeto").click();
+  await follow(page);
+  await setRepository(page, [repositoryItem("mcp:docs")]);
+  await openDeveloper(page, "app");
+  const line = button(developer(page), "1 item do repositório não incluído");
+  await expect(line).toBeVisible();
+  await expect(offer(page)).toHaveCount(0);
+  const header = page.getByRole("banner");
+  await button(header, "shadcn/ui").click();
+  await header.getByRole("button", { name: /^Outra marca/ }).click();
+  await expect(offer(page)).toBeVisible();
+  await button(header, "Outra marca").click();
+  await header.getByRole("button", { name: /^Marca própria/ }).click();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(line).toBeVisible();
+});
+
+test("the notices are only for the agent of Desenvolvedor that receives the items", async ({ page }) => {
+  await setRepository(page, [repositoryItem("instructions:AGENTS.md"), repositoryItem("mcp:docs")]);
+  const design = chat(page, "Designer");
+  const all = (area) => area.getByRole("region", { name: "Este projeto usa shadcn/ui" }).or(area.getByRole("button", { name: /não incluído/ }));
+  await openDesigner(page);
+  await expect(prompt(page)).toBeVisible();
+  await twoFrames(page);
+  await expect(all(design)).toHaveCount(0);
+  await openDeveloper(page, "app");
+  const code = developer(page);
+  await expect(all(code)).toHaveCount(2);
+
+  const args = (text) => (dialog) => dialog.getByLabel("Argumentos", { exact: true }).fill(text);
+  for (const text of ["acp --sandbox", "acp --cloud"]) {
+    await configureAgent(page, args(text));
+    await expect(all(code)).toHaveCount(0);
+    await configureAgent(page, args("acp"));
+    await expect(all(code)).toHaveCount(2);
+  }
+  const simulator = (dialog) => dialog.getByRole("checkbox", { name: /Usar simulador local/ });
+  await configureAgent(page, (dialog) => simulator(dialog).check());
+  await expect(all(code)).toHaveCount(0);
+  await configureAgent(page, async (dialog) => {
+    await simulator(dialog).uncheck();
+    await dialog.getByRole("radio", { name: "Personalizado" }).check();
+    await dialog.getByLabel("Executável ACP").fill("/opt/bin/wrapper");
+  });
+  // It only takes servers, so nothing would change with the instructions.
+  await expect(button(code, "1 item do repositório não incluído")).toBeVisible();
+  const card = offer(page);
+  await expect(card).toContainText("Conecte o MCP oficial para o agente consultar componentes e registries.");
+  await expect(card).toContainText("Este agente só recebe MCPs. Ficam ligados só para os outros agentes: Skill shadcn.");
+  await expect(card).not.toContainText("Também entram");
+  await review(page, "toolkit-custom");
+});
+
+test("the offer waits for the agent, and for what it asks first", async ({ page }) => {
+  await configureDevin(page, [finding(".devin/config.json", { hooks: 1 })]);
+  await openDeveloper(page, "app");
+  await button(offer(page), "Conectar").click();
+  // One question at a time.
+  await expect(notice(developer(page))).toBeVisible();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(refusedConnection(page)).toHaveCount(0);
+  await button(notice(developer(page)), "Conectar mesmo assim").click();
+  await expect(connected(developer(page))).toBeVisible();
+  await expect(refusedConnection(page)).toHaveCount(0);
+  expect(await requested(page)).toEqual(["connect_toolkit"]);
+
+  await page.evaluate(() => { Object.assign(window.projectToolkit, { connected: [] }); window.toolkitRequests = []; });
+  const turn = await delay(page, "acp_send_prompt");
+  await prompt(page).fill("Ajuste o botão");
+  await prompt(page).press("Enter");
+  await turn.held();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  for (const name of ["Conectar", "Agora não"]) {
+    await expect(button(offer(page), name)).toHaveAttribute("aria-disabled", "true");
+    await expect(button(offer(page), name)).toHaveAccessibleDescription("Aguarde o agente terminar.");
+    await button(offer(page), name).click({ force: true });
+  }
+  await turn.release();
+  await expect(button(offer(page), "Conectar")).not.toHaveAttribute("aria-disabled", "true");
+  expect(await toolkitRequests(page)).toEqual([]);
+  expect(await connections(page)).toBe(2);
+});
+
+test("a long offer leaves room for the message", async ({ page }) => {
+  await addPlugin(page, { items: Array.from({ length: 60 }, (_, index) => ({
+    id: `skill:revisao-de-acessibilidade-${index}`, kind: "skill", name: `revisao-de-acessibilidade-${index}`, summary: "", detail: null, warnings: [],
+  })), on: Array.from({ length: 60 }, (_, index) => `skill:revisao-de-acessibilidade-${index}`) });
+  await setRepository(page, [repositoryItem("instructions:AGENTS.md")]);
+  await openDeveloper(page, "app");
+  const names = offeredNames(page);
+  for (const control of [button(offer(page), "Conectar"), button(offer(page), "Agora não"), prompt(page), button(developer(page), "Enviar pedido")]) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
+  await names.press("End");
+  await expect(names.getByText("Skill revisao-de-acessibilidade-59", { exact: true })).toBeInViewport({ ratio: 0.9 });
+  await review(page, "toolkit-long");
+});
+
+const addProfile = (page) => page.evaluate(() => window.pullProfiles((ws) =>
+  ws.designSystems.push({ ...ws.designSystems[0], id: "outra", name: "Outra marca" })));
+const install = (page, on) => page.evaluate((status) => window.emitDevServerUpdate({ status }), on ? "installing" : "stopped");
+const installing = "Aguarde a instalação das dependências.";
+const waiting = (page) => developer(page).getByRole("region", { name: "Conexão em espera" });
+
+/** The person chose, and an installation started before the choice was saved. */
+async function connectDuringInstall(page) {
+  const saving = await holdAnswer(page, "connect_toolkit");
+  await button(offer(page), "Conectar").click();
+  await saving.held();
+  await install(page, true);
+  await saving.release();
+  await expect(waiting(page).getByRole("status")).toHaveText(`${installing} A conexão começa em seguida.`);
+}
+
+test("the connection that was asked for goes on in another profile", async ({ page }) => {
+  await page.reload();
+  await addProfile(page);
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page, "app");
+  await connectDuringInstall(page);
+  const header = page.getByRole("banner");
+  await button(header, "shadcn/ui").click();
+  await header.getByRole("button", { name: /^Outra marca/ }).click();
+  await expect(button(header, "Outra marca")).toBeVisible();
+  await expect(waiting(page)).toBeVisible();
+  expect(await connections(page)).toBe(0);
+  await install(page, false);
+  await expect(connected(developer(page))).toBeVisible();
+  expect(await connections(page)).toBe(1);
+  // What was chosen was for the other one.
+  await expect(offer(page)).toBeVisible();
+  expect(await requested(page)).toEqual(["connect_toolkit"]);
+});
+
+for (const [name, change] of [
+  ["agent", (page) => configureAgent(page, (dialog) => dialog.getByLabel("Argumentos", { exact: true }).fill("acp --verbose"))],
+  ["project", (page) => page.evaluate(() => window.emitWorkspaceUpdate({ targetRepoPath: "/projects/other" }))],
+]) {
+  test(`the connection that was asked for does not start in another ${name}`, async ({ page }) => {
+    await openDeveloper(page, "app");
+    // Changed while the choice was still being saved.
+    const saving = await holdAnswer(page, "connect_toolkit");
+    await button(offer(page), "Conectar").click();
+    await saving.held();
+    await change(page);
+    await expect(developer(page).getByRole("button", { name: "Conectando…" })).toHaveCount(0);
+    await saving.release();
+    await twoFrames(page);
+    await expect(connect(developer(page))).toBeEnabled();
+    expect(await connections(page)).toBe(0);
+  });
+}
+
+test("a connection in wait does not come back with its project", async ({ page }) => {
+  const move = (targetRepoPath) => page.evaluate((path) => window.emitWorkspaceUpdate({ targetRepoPath: path }), targetRepoPath);
+  await openDeveloper(page, "app");
+  await connectDuringInstall(page);
+  await move("/projects/other");
+  await expect(waiting(page)).toHaveCount(0);
+  await install(page, false);
+  await move("/projects/Loja");
+  await expect(connect(developer(page))).toBeEnabled();
+  await twoFrames(page);
+  await expect(connect(developer(page))).toBeEnabled();
+  expect(await connections(page)).toBe(0);
+});
+
+for (const [area, open] of [["Desenvolvedor", (page) => openDeveloper(page, "app")], ["Designer", openDesigner]]) {
+  test(`a connection waits for a request in ${area} that started before it, and says so`, async ({ page }) => {
+    await openDeveloper(page, "app");
+    const saving = await holdAnswer(page, "connect_toolkit");
+    await button(offer(page), "Conectar").click();
+    await saving.held();
+    await open(page);
+    const turn = await delay(page, "acp_send_prompt");
+    await prompt(page).fill("Ajuste o botão");
+    await prompt(page).press("Enter");
+    await turn.held();
+    await openDeveloper(page, "app");
+    await saving.release();
+    const card = waiting(page);
+    await expect(card.getByRole("status")).toHaveText("Aguarde o agente terminar. A conexão começa em seguida.");
+    await expect(button(card, "Conectar")).toHaveAttribute("aria-disabled", "true");
+    await expect(card).not.toContainText("Conectando");
+    await review(page, "toolkit-waiting");
+    expect(await connections(page)).toBe(1);
+    await turn.release();
+    await expect.poll(() => connections(page)).toBe(2);
+    await expect(connected(developer(page))).toBeEnabled();
+    await expect(card).toHaveCount(0);
+  });
+}
+
+test("the offer waits for an installation", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await install(page, true);
+  for (const name of ["Conectar", "Agora não"]) {
+    await expect(button(offer(page), name)).toHaveAttribute("aria-disabled", "true");
+    await expect(button(offer(page), name)).toHaveAccessibleDescription(installing);
+    await button(offer(page), name).click({ force: true });
+  }
+  await install(page, false);
+  await button(offer(page), "Conectar").click();
+  await expect(connected(developer(page))).toBeVisible();
+  expect(await requested(page)).toEqual(["connect_toolkit"]);
+});
+
+for (const [name, card, prepare, answer] of [
+  ["Codex", "Entrar no Codex", async (page) => {
+    await page.evaluate(() => { window.codexAccount = false; });
+    await configureAgent(page, async (dialog) => {
+      await dialog.getByRole("radio", { name: /Codex/ }).check();
+      await dialog.getByRole("checkbox", { name: /^Confirmo executar/ }).check();
+    });
+  }, async (page, question) => {
+    // Between the login and the connection there is nothing to ask, and nothing failed.
+    const connecting = await holdAnswer(page, "acp_connect");
+    await button(question, "Entrar").click();
+    await page.evaluate(() => window.finishSignIn());
+    await connecting.held();
+    return connecting.release;
+  }],
+  ["Devin", "Este repositório configura o Devin", (page) => configureDevin(page, [finding(".devin/config.json", { hooks: 1 })]),
+    async (_, question) => button(question, "Agora não").click()],
+]) {
+  test(`the question of ${name} is the only one, and it is not a failure`, async ({ page }) => {
+    await setRepository(page, [repositoryItem("instructions:AGENTS.md")]);
+    await prepare(page);
+    await openDeveloper(page, "app");
+    const line = button(developer(page), "AGENTS.md não incluído");
+    await expect(line).toBeVisible();
+    await button(offer(page), "Conectar").click();
+    const question = developer(page).getByRole("region", { name: card });
+    await expect(question).toBeVisible();
+    await expect(line).toHaveCount(0);
+    const finish = await answer(page, question);
+    await expect(question).toHaveCount(0);
+    await expect(line).toBeVisible();
+    await expect(refusedConnection(page)).toHaveCount(0);
+    await finish?.();
+  });
+}
+
+test("a failure is over when the agent connects in another way", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await page.evaluate(() => { window.connectFailure = "ACP protocol error: O agente fechou a conexão."; });
+  await button(offer(page), "Conectar").click();
+  await expect(refusedConnection(page)).toBeVisible();
+  await page.evaluate(() => { window.connectFailure = null; });
+  await connect(developer(page)).click();
+  await expect(connected(developer(page))).toBeVisible();
+  await expect(refusedConnection(page)).toHaveCount(0);
+});
+
+test("leaving the chat does not end the choice, and nothing old comes back with it", async ({ page }) => {
+  await setRepository(page, [repositoryItem("instructions:AGENTS.md")]);
+  await openDeveloper(page, "app");
+  await expect(button(developer(page), "AGENTS.md não incluído")).toBeVisible();
+  const saving = await holdAnswer(page, "connect_toolkit");
+  await button(offer(page), "Conectar").click();
+  await saving.held();
+  await openDeveloper(page, "components");
+  await saving.release();
+  await expect(online(page)).toBeAttached();
+  expect(await connections(page)).toBe(1);
+  await setRepository(page, []);
+  const answer = await holdAnswer(page, "get_agent_setup");
+  await openDeveloper(page, "app");
+  await answer.held();
+  await twoFrames(page);
+  await expect(button(developer(page), "AGENTS.md não incluído")).toHaveCount(0);
+  await answer.release();
+  await expect(offer(page)).toHaveCount(0);
+});
+
+test("a refusal is not there after leaving the chat", async ({ page }) => {
+  await addPlugin(page);
+  await openDeveloper(page, "app");
+  await expect(offeredNames(page)).toContainText("MCP docs");
+  await changeTeam(page, "two");
+  await button(offer(page), "Conectar").click();
+  await expect(offer(page).getByRole("alert")).toBeVisible();
+  await openDeveloper(page, "components");
+  await openDeveloper(page, "app");
+  await expect(offer(page)).toBeVisible();
+  await expect(offer(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("with a session open, the notice says what reconnecting does", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await expect(offer(page)).toBeVisible();
+  await expect(offer(page)).not.toContainText(reconnectNote);
+  await connect(developer(page)).click();
+  await expect(connected(developer(page))).toBeEnabled();
+  await expect(offer(page)).toContainText(reconnectNote);
+  await expect(button(offer(page), "Conectar")).toHaveAccessibleDescription(reconnectNote);
+  await review(page, "toolkit-reconnect");
+  await page.evaluate(() => { window.failedServers = ["plugin:shadcn/mcp:shadcn"]; });
+  await button(offer(page), "Conectar").click();
+  await expect(button(failedServer(page), "Tentar de novo")).toHaveAccessibleDescription(reconnectNote);
+});
+
+test("the names in the offer can be reached with the keyboard, however few", async ({ page }) => {
+  await addPlugin(page);
+  await openDeveloper(page, "app");
+  await expect(offeredNames(page)).toContainText("Também entram: Skill deploy, MCP docs.");
+  await button(offer(page), "Conectar").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(offeredNames(page)).toBeFocused();
+});
+
+test("the focus stays in the chat when its message is not on the screen", async ({ page }) => {
+  await openDeveloper(page, "app");
+  await button(developer(page), "Sessão ACP").click();
+  await expect(prompt(page)).toHaveCount(0);
+  await button(offer(page), "Agora não").click();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(button(developer(page), "Sessão ACP")).toBeFocused();
+  await expect(developer(page).getByRole("heading", { name: "Sessão ACP" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(prompt(page)).toBeFocused();
+});
+
+for (const [area, open] of [["Desenvolvedor", (page) => openDeveloper(page, "app")], ["Designer", openDesigner]]) {
+  test(`the keyboard scrolls the conversation of ${area} after a click on it`, async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => { window.mockAgentReply = Array.from({ length: 80 }, (_, index) => `Parágrafo ${index}.`).join("\n\n"); });
+    await prompt(page).fill("Explique o projeto");
+    await prompt(page).press("Enter");
+    const message = chat(page, area).getByText("Parágrafo 40.", { exact: true });
+    await expect(connected(chat(page, area))).toBeEnabled();
+    await message.click();
+    const top = () => message.evaluate((element) => element.closest(".agent-stream").scrollTop);
+    const before = await top();
+    await page.keyboard.press("PageDown");
+    await expect.poll(top).toBeGreaterThan(before + 100);
+  });
+}
+
+test("a failure gives way to the offer of another profile", async ({ page }) => {
+  await page.reload();
+  await addProfile(page);
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page, "app");
+  await page.evaluate(() => { window.connectFailure = "ACP protocol error: O agente fechou a conexão."; });
+  await button(offer(page), "Conectar").click();
+  await expect(refusedConnection(page)).toBeVisible();
+  const header = page.getByRole("banner");
+  await button(header, "shadcn/ui").click();
+  await header.getByRole("button", { name: /^Outra marca/ }).click();
+  await expect(offer(page)).toBeVisible();
+  await expect(refusedConnection(page)).toHaveCount(0);
+  await expect(button(offer(page), "Agora não")).toBeEnabled();
+  // The other one still has to connect.
+  await button(header, "Outra marca").click();
+  await header.getByRole("button", { name: /^shadcn\/ui/ }).click();
+  await expect(refusedConnection(page)).toBeVisible();
+});
+
+for (const [name, meanwhile] of [
+  ["another page", async (page) => {
+    await view(page, "Explorar").click();
+    return () => view(page, "Instalados").click();
+  }],
+  ["another section", async (page) => {
+    const sections = page.getByRole("group", { name: "Seções de Componentes" });
+    await button(sections, "No projeto").click();
+    return () => button(sections, "Plugins").click();
+  }],
+  ["a failure", async (page) => {
+    await page.evaluate(() => { window.failSetup = true; });
+    return async () => {
+      await expect(catalog(page).getByRole("alert")).toContainText("Não foi possível ler os plugins deste projeto.");
+      await button(catalog(page), "Tentar novamente").click();
+    };
+  }],
+]) {
+  test(`the way to the repository ends with ${name}`, async ({ page }) => {
+    await setRepository(page, [repositoryItem("instructions:AGENTS.md")]);
+    await openDeveloper(page, "app");
+    const line = button(developer(page), "AGENTS.md não incluído");
+    await expect(line).toBeVisible();
+    // The answers of the setup wait, and the first one can fail.
+    await page.evaluate(() => {
+      const tauri = window.__TAURI_INTERNALS__;
+      const invoke = tauri.invoke;
+      const released = new Promise((resolve) => { window.releaseSetup = resolve; });
+      tauri.invoke = async (command, ...args) => {
+        if (command !== "get_agent_setup") return invoke(command, ...args);
+        await released;
+        if (window.failSetup) {
+          window.failSetup = false;
+          throw "Invalid input: Falha ao ler.";
+        }
+        return invoke(command, ...args);
+      };
+    });
+    await line.click();
+    await expect(view(page, "Instalados")).toHaveAttribute("aria-pressed", "true");
+    const back = await meanwhile(page);
+    await page.evaluate(() => window.releaseSetup());
+    await twoFrames(page);
+    await back();
+    await expect(group(page, "Encontrados no repositório")).toBeVisible();
+    // Nor with what is read later.
+    await setRepository(page, [repositoryItem("mcp:docs")]);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(group(page, "Encontrados no repositório")).toContainText("docs");
+    await twoFrames(page);
+    await expect(group(page, "Encontrados no repositório")).not.toBeFocused();
+  });
+}

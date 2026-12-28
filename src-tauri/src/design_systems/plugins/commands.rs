@@ -472,7 +472,7 @@ async fn delivery(state: &ManagedAppState) -> AppResult<Delivery> {
     let session = client.status().await;
     let answered = Answered {
         http: session.connected.then(|| session.details.takes_remote_servers()),
-        failed: client.failed_servers(),
+        failed: session.failed,
         npx: (state.npx)(),
     };
     let store = state.plugins.clone();
@@ -539,6 +539,12 @@ pub(crate) async fn connect_toolkit(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AgentSetup> {
     connect(&state, seen).await
+}
+
+/// The offer of the chat does not come back in this project. **Plugins** still has it.
+#[tauri::command]
+pub(crate) async fn dismiss_toolkit(state: State<'_, ManagedAppState>) -> AppResult<AgentSetup> {
+    change(&state, SetupScope::Project, |place, _| place.dismiss()).await
 }
 
 #[tauri::command]
@@ -953,6 +959,35 @@ pub(in crate::design_systems) mod tests {
         let sent = without_digits(&screen.sent().await);
         assert_eq!(sent, ["braid/mcp:braid", "plugin:shadcn/mcp:shadcn", "plugin:shadcn/skill:shadcn"]);
         assert!(tree(&screen.repo) == before, "following the default leaves nothing in the repository");
+    }
+
+    #[tokio::test]
+    async fn refusing_the_offer_only_hides_it_in_that_project() {
+        let screen = Screen::new();
+        let before = tree(&screen.repo);
+        let shown = screen.get().await;
+        assert_eq!(shown["dismissed"], json!(false));
+        let setup = screen.change(|place, _| place.dismiss()).await.unwrap();
+        assert_eq!((&setup["dismissed"], &setup["connected"]), (&json!(true), &json!(false)));
+        // Connecting is still possible, and is the same as before.
+        assert_eq!((&setup["connects"], &setup["packages"]), (&shown["connects"], &shown["packages"]));
+        assert_eq!(connects(&setup).len(), ON.len());
+        assert_eq!(screen.sent().await, [SENT_BRAID]);
+        assert!(tree(&screen.repo) == before, "the answer stays in this computer");
+
+        // The app opens again, and other projects still have the offer.
+        let again = state(&screen.agent, &screen.store, &screen.repo);
+        let of = |state: ManagedAppState| async move { json!(describe(&state, SetupScope::Project).await.unwrap()) };
+        assert_eq!(of(again).await["dismissed"], json!(true));
+        assert_eq!(of(screen.another("other")).await["dismissed"], json!(false));
+        // It was about the default of shadcn/ui, which both profiles use, and not about the one of a brand.
+        screen.activate("shadcn-base-ui");
+        assert_eq!(screen.get().await["dismissed"], json!(true));
+        screen.activate("minha-marca");
+        assert_eq!(screen.get().await["dismissed"], json!(false));
+
+        screen.activate("shadcn-ui");
+        assert_eq!(screen.connect().await["connected"], json!(true));
     }
 
     /// `<package>/<item>` of what connecting would turn on.

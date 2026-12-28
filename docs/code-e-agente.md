@@ -72,7 +72,15 @@ O projeto recebe os itens depois de conectado ao padrão do Design System. Os pr
 
 A conexão vale para o perfil e o Design System vistos na tela. Outro perfil do mesmo projeto, inclusive um que chegue por `git pull`, começa sem itens, mesmo que use o mesmo padrão. Voltar a um perfil já conectado não pede nada.
 
-O que foi incluído de **Encontrados no repositório** e a chave do **Braid** não dependem dessa conexão.
+Em um perfil shadcn ainda não conectado, o chat de **Desenvolvedor** mostra o aviso **Este projeto usa shadcn/ui**, um atalho para a mesma ação da aba:
+
+- **Conectar** liga os itens citados no aviso e reconecta o agente. O npx só baixa pacotes depois do clique. Se o padrão mudou com o aviso aberto, nada é ligado e a lista é atualizada. As mensagens continuam visíveis, mas o agente começa uma sessão nova. Se outra tarefa começar antes, a conexão espera por ela e o aviso diz o motivo. Mudar de perfil não cancela essa espera. Mudar de projeto ou de agente cancela.
+- **Ver detalhes** abre **Plugins**.
+- **Agora não** guarda a resposta nos dados do app, para este projeto e o padrão do shadcn/ui. A ação continua em **Plugins**.
+
+Se o projeto foi conectado e o agente não, o aviso mostra o motivo e oferece **Tentar de novo**. Ele dá lugar às perguntas sobre a [conta do Codex](#entrar-no-codex) e o [repositório que configura o Devin](#repositório-que-configura-o-devin). O aviso não aparece em **Designer**, na prévia de templates, no simulador nem no Devin em `--cloud` ou `--sandbox`.
+
+O que foi incluído de **Encontrados no repositório** e a chave do **Braid** não dependem dessa conexão. Enquanto houver algo do repositório que não foi incluído ou que mudou desde a inclusão, uma linha no chat informa, por exemplo, “AGENTS.md não incluído” e leva a essa lista. Ela aparece também em projetos criados pelo Braid. Com um agente **Personalizado**, só os MCPs contam nessa linha, e **Este projeto usa shadcn/ui** separa os itens que ficam ligados só para os outros agentes.
 
 #### O que cada agente recebe
 
@@ -98,7 +106,7 @@ Um item com problema não impede a conexão. **O que o agente recebe** lista o q
 - **Sobra uma citação:** o MCP fica fora se algum texto dele, até um nome, ainda tiver `${` depois de o Braid preencher as variáveis. O agente poderia trocar a citação por uma variável dele. Isso vale também para o valor de uma variável informada em **Configurações**.
 - **Falta o npx:** ficam fora só os MCPs que dependem dele. O npx instala e executa a versão fixada de cada pacote sob demanda.
 - **Os arquivos mudaram:** o pacote fica fora se os arquivos guardados não forem os aprovados ou não puderem ser montados.
-- **O servidor não iniciou:** uma falha informada na negociação gera um aviso e retira só aquele servidor. O Codex recebe até 30 segundos para iniciá-los.
+- **O servidor não iniciou:** uma falha informada na negociação gera um aviso e retira só aquele servidor. O Codex recebe até 30 segundos para iniciá-los. Só ele informa essa falha ao Braid. Por isso, só com ele o chat avisa que o MCP do shadcn não iniciou e oferece **Tentar de novo**, que reconecta o agente.
 
 **Sessão** mostra os servidores enviados. Isso não garante que o provedor tenha iniciado os processos.
 

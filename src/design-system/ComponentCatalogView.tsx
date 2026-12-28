@@ -6,13 +6,16 @@ import type { ComponentCatalog, DesignSystemProfile } from "../types";
 /** The React components of the project, which `CodeWorkspace` shows below the header. */
 export const projectSection = "No projeto";
 
+/** What the agent of Desenvolvedor receives. */
+export const pluginsSection = "Plugins";
+
 /** Without a choice, or when the chosen section stops being offered, the first one is shown. */
 export function catalogSections(chosen: string | null, offered: { registries: boolean; plugins: boolean }) {
   const sections = [
     projectSection,
     ...(offered.registries ? ["Registries"] : []),
     "Composições",
-    ...(offered.plugins ? ["Plugins"] : []),
+    ...(offered.plugins ? [pluginsSection] : []),
   ];
   return { sections, view: chosen && sections.includes(chosen) ? chosen : sections[0] };
 }
@@ -76,7 +79,7 @@ export function ComponentCatalogView({
             onUseInAgent={onUseInAgent} onAdd={onBrowseComponents} />
         </div>
       )}
-      {view === "Plugins" && plugins}
+      {view === pluginsSection && plugins}
     </section>
   );
 }

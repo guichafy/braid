@@ -430,6 +430,14 @@ impl Place<'_> {
         })
     }
 
+    /// The person does not want the offer of this default in this project. They can still connect it.
+    pub fn dismiss(&self) -> AppResult<()> {
+        self.change(|state, _, _| {
+            state.dismissed.insert(self.current.default_key.clone());
+            Ok(())
+        })
+    }
+
     /// Goes back to the default and forgets what was approved only for the active profile. Refuses to turn on
     /// anything that is not in `seen`, which is `None` when there is no screen.
     pub fn follow(&self, seen: Option<&[Seen]>) -> AppResult<()> {

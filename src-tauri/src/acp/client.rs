@@ -429,8 +429,6 @@ struct State {
     isolation: Arc<Isolation>,
     /// What the agent reads from the items during the session.
     folder: Option<Arc<SessionFolder>>,
-    /// Servers that did not start, as they would be in `AcpSessionInfo::sent`.
-    failed: Vec<String>,
     /// Hash of what the repository makes Devin run, as the person accepted it.
     accepted_devin: Option<String>,
     /// For an agent that only reads them in a prompt. Gone after the first one that it reads.
@@ -492,12 +490,6 @@ impl AcpClientManager {
             .lock()
             .clone()
             .ok_or_else(|| AppError::Acp("Connect to an ACP agent first".into()))
-    }
-
-    /// Servers that did not start in the open session, as they would be in `AcpSessionInfo::sent`.
-    pub(crate) fn failed_servers(&self) -> Vec<String> {
-        let active = self.active.lock();
-        active.as_ref().map(|c| c.state.lock().failed.clone()).unwrap_or_default()
     }
 
     pub async fn status(&self) -> AcpSessionInfo {
@@ -1202,10 +1194,11 @@ impl Connection {
             .collect();
         state.early_tool_titles.clear();
 
+        let mut not_started = Vec::new();
         if mcp_attached && failed.contains(BRAID_STARTUP) {
             mcp_attached = false;
             mcp_live = false;
-            state.failed.push(SENT_BRAID.into());
+            not_started.push(SENT_BRAID.to_owned());
             details.mcp_tools.clear();
             if self.area == Mode::Design {
                 return Err(AppError::Acp(
@@ -1221,7 +1214,7 @@ impl Connection {
         for NamedServer { name, .. } in &setup.servers {
             if failed.contains(&format!("mcp__{name}__startup")) {
                 let failed = setup.sent.iter().filter(|it| sent_server(it) == Some(name));
-                state.failed.extend(failed.cloned());
+                not_started.extend(failed.cloned());
                 forget_server(&mut setup.sent, name);
                 startup_errors.push(format!("O MCP {name} não iniciou. Confira o npx e a conexão de rede antes de reconectar."));
             }
@@ -1251,6 +1244,7 @@ impl Connection {
             mcp_live,
             devtools_attached,
             sent: setup.sent,
+            failed: not_started,
         };
         self.check_mode(&info)?;
         state.info = info.clone();

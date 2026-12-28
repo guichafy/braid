@@ -1569,6 +1569,8 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
         .await
         .unwrap();
     assert!(session.connected && session.mcp_live && session.sent == ["braid/mcp:braid@app"]);
+    assert_eq!(session.failed, shadcn_setup().sent);
+    assert_eq!(client.status().await.failed, session.failed);
     assert!(session
         .details
         .mcp_tools

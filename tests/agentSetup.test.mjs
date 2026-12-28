@@ -7,11 +7,14 @@ import {
   isOn,
   isReplaced,
   itemsOn,
+  leftOut,
   marketState,
   packageOrigin,
   pendingChanges,
   returnChanges,
   setupStatus,
+  toolkitFailure,
+  toolkitOffer,
 } from "../src/lib/agentSetup.ts";
 
 const item = (id, state = "on", more = {}) => {
@@ -171,4 +174,89 @@ test("the origin of a package is honest about what is not known or cannot be sho
   // The default has it, and only the project still does not.
   assert.equal(origin({ known: false }), "team/tools · versão 1.0.0");
   assert.equal(origin({ known: false, source: "" }), "A origem não aparece porque pode ser privada · versão 1.0.0");
+});
+
+const connects = (...ids) => ids.map((id) => {
+  const [from, own] = id.split("/");
+  const [kind, name] = own.split(":");
+  return { id, kind, name, from: from.split(":")[1], digest: "abc" };
+});
+const official = (items = [item("skill:shadcn"), item("mcp:shadcn")]) =>
+  pkg("plugin:shadcn", items, { builtin: true, source: "braid", version: "4.24.1" });
+const [skill, mcp] = ["plugin:shadcn/skill:shadcn", "plugin:shadcn/mcp:shadcn"];
+const opened = (more) => setup({ connected: false, packages: [official()], connects: connects(skill, mcp), ...more });
+
+test("the chat offers shadcn/ui only while the project can still be connected", () => {
+  assert.deepEqual(toolkitOffer(opened()), {
+    text: "Conecte a skill e o MCP oficiais para o agente consultar componentes e registries. O npx baixa shadcn@4.24.1.", names: [],
+  });
+  for (const change of [{ connected: true }, { dismissed: true }, { defaultKey: "minha-marca" }, { connects: [] }]) {
+    assert.equal(toolkitOffer(opened(change)), null);
+  }
+});
+
+test("the offer only promises what connecting turns on, and names everything else", () => {
+  const text = (...ids) => toolkitOffer(opened({ connects: connects(...ids) }));
+  assert.deepEqual(text(skill, "plugin:team/hook:Stop", "mcp:memory/mcp:memory"), {
+    text: "Conecte a skill oficial para o agente consultar componentes e registries.",
+    names: [["Também entram, se o agente os aceitar:", ["Hook Stop", "MCP memory"]]],
+  });
+  assert.equal(text(mcp).text, "Conecte o MCP oficial para o agente consultar componentes e registries. O npx baixa shadcn@4.24.1.");
+  assert.deepEqual(text("plugin:team/skill:lint"), {
+    text: "Conecte o projeto ao padrão do shadcn/ui.", names: [["Também entram:", ["Skill lint"]]],
+  });
+  // Another plugin with the same name is not the official one.
+  const other = opened({ packages: [pkg("plugin:shadcn", [item("skill:shadcn")])] });
+  assert.deepEqual(toolkitOffer(other).names, [["Também entram:", ["Skill shadcn", "MCP shadcn"]]]);
+  // The choice of the team counts, even when connecting approves nothing of it.
+  assert.match(toolkitOffer(opened({ customized: true, connects: [] })).text, /revise cada um/);
+});
+
+test("the offer does not say that every agent takes hooks, commands and subagents", () => {
+  const label = (...ids) => toolkitOffer(opened({ connects: connects(skill, mcp, ...ids) })).names[0][0];
+  for (const kind of ["hook", "command", "agent"]) {
+    assert.equal(label("plugin:team/skill:lint", `plugin:team/${kind}:x`), "Também entram, se o agente os aceitar:");
+  }
+  assert.equal(label("plugin:team/skill:lint", "plugin:team/mcp:docs"), "Também entram:");
+});
+
+test("the offer for an agent that only takes MCPs promises nothing else, and still names every item", () => {
+  const offer = (...ids) => toolkitOffer(opened({ connects: connects(...ids) }), true);
+  const rest = "Este agente só recebe MCPs. Ficam ligados só para os outros agentes:";
+  assert.deepEqual(offer(skill, mcp, "plugin:team/hook:Stop", "mcp:memory/mcp:memory"), {
+    text: "Conecte o MCP oficial para o agente consultar componentes e registries. O npx baixa shadcn@4.24.1.",
+    // It says by itself whether it takes a remote one.
+    names: [["Também entram, se o agente os aceitar:", ["MCP memory"]], [rest, ["Skill shadcn", "Hook Stop"]]],
+  });
+  assert.deepEqual(offer(mcp).names, []);
+  // Nothing of it reaches this agent.
+  assert.deepEqual(offer(skill, "plugin:team/command:lint"), {
+    text: "Conecte o projeto ao padrão do shadcn/ui.", names: [[rest, ["Skill shadcn", "Comando lint"]]],
+  });
+  assert.equal(toolkitOffer(opened({ connected: true }), true), null);
+});
+
+test("the failure of the MCP of shadcn is of this session, and says what the agent still has", () => {
+  const now = setup({ packages: [official()] });
+  const failed = [`${mcp}@abc`];
+  assert.equal(toolkitFailure(now, { sent: [`${skill}@abc`], failed }), "O MCP do shadcn não iniciou. O agente segue com a skill e a CLI.");
+  assert.equal(toolkitFailure(now, { sent: [], failed }), "O MCP do shadcn não iniciou. O agente segue com a CLI.");
+  assert.equal(toolkitFailure(now, { sent: [], failed: ["braid/mcp:braid@app", "repository/mcp:shadcn@abc"] }), "");
+  // The person turned it off since then.
+  assert.equal(toolkitFailure(setup({ packages: [official([item("mcp:shadcn", "off")])] }), { sent: [], failed }), "");
+  assert.equal(toolkitFailure(setup({}), { sent: [], failed }), "");
+});
+
+test("what the repository has and is not included takes one line", () => {
+  const found = (id, state = "excluded") => ({ ...item(id), path: id, hash: "a", blocked: null, state });
+  const line = (repository, only) => leftOut({ repository }, only);
+  const agents = found("instructions:AGENTS.md");
+  assert.equal(line([]), "");
+  assert.equal(line([found("skill:a", "included")]), "");
+  assert.equal(line([agents, found("skill:a", "included")]), "AGENTS.md não incluído");
+  assert.equal(line([found("mcp:a", "review")]), "1 item do repositório não incluído");
+  assert.equal(line([agents, found("mcp:a", "review")]), "2 itens do repositório não incluídos");
+  // An agent that only takes servers.
+  assert.equal(line([agents], true), "");
+  assert.equal(line([agents, found("mcp:a")], true), "1 item do repositório não incluído");
 });

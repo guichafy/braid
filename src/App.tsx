@@ -21,7 +21,7 @@ import { DesignSystemsDialog, type ProfileSwitch } from "./design-system/DesignS
 import { PluginsView, type PluginsPage } from "./design-system/plugins/PluginsView";
 import { useBraidSwitch } from "./design-system/plugins/useBraidSwitch";
 import { ShadcnRegistries } from "./design-system/ShadcnRegistries";
-import { catalogSections, ComponentCatalogView, projectSection } from "./design-system/ComponentCatalogView";
+import { catalogSections, ComponentCatalogView, pluginsSection, projectSection } from "./design-system/ComponentCatalogView";
 import type { Part } from "./design-system/ComponentTemplates";
 import { ShadcnThemeDialog } from "./design-system/ShadcnThemeDialog";
 import { TokensView, type FigmaVariableEditInput } from "./design-system/TokensView";
@@ -105,13 +105,15 @@ interface ComponentState {
   location: LibraryLocation;
   section: string | null;
   pluginsPage: PluginsPage;
+  /** Where to go in **Instalados** as soon as it is there. */
+  toRepository: boolean;
   templateName: string;
   parts: Part[];
   unsavedLink: CodeConnectEntry | null;
 }
 
 const freshComponentState = (key: string): ComponentState =>
-  ({ key, installRevision: 0, location: initialLocation, section: null, pluginsPage: "Instalados", templateName: "", parts: [], unsavedLink: null });
+  ({ key, installRevision: 0, location: initialLocation, section: null, pluginsPage: "Instalados", toRepository: false, templateName: "", parts: [], unsavedLink: null });
 
 export interface ProjectStart {
   created: boolean;
@@ -1251,6 +1253,11 @@ export default function App() {
     showView("developer", { codePage: "components" });
   };
 
+  const openPlugins = (toRepository: boolean) => {
+    patchComponents(() => ({ section: pluginsSection, pluginsPage: "Instalados", toRepository }));
+    showView("developer", { codePage: "components" });
+  };
+
   const handleCreateMappingForNode = (node: FigNode) => {
     // A link for the set covers every variant, so the key of this one stays out.
     const set = node.instanceRef?.setName;
@@ -1665,6 +1672,7 @@ export default function App() {
                   onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
                   browserOpen={codeBrowserShared}
                   onMappings={openMappings}
+                  onPlugins={openPlugins}
                   onOpenTokens={() => openTokens()}
                 />
               </>
@@ -1896,6 +1904,8 @@ export default function App() {
                     editorLink={codeEditor.link}
                     page={components.pluginsPage}
                     onPage={(pluginsPage) => patchComponents(() => ({ pluginsPage }))}
+                    toRepository={components.toRepository}
+                    onRepository={() => patchComponents(() => ({ toRepository: false }))}
                     onBraid={setBraidMcp}
                   />
                 )}

@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { itemName } from "../../lib/agentSetup";
+import { itemName, nothingShared, teamChoice } from "../../lib/agentSetup";
 import type { AgentSetup } from "../../types";
 import { primary } from "../registryUi";
 import { ActionButton, Foreign, Refusal } from "./controls";
@@ -20,14 +20,11 @@ export function DefaultCard({ setup, locked, changes, onConnect }: Props) {
   const { connected, customized, connects, designSystem } = setup;
   if (connected && !connects.length) return null;
   const isEmpty = !connects.length;
-  const team = customized
-    ? "A equipe escolheu itens neste repositório, e as escolhas dela continuam. O Braid só pode aprovar neste computador os que o padrão já tem."
-    : "";
   const text = connected
     ? customized
-      ? `${team} Os outros esperam a sua revisão.`
+      ? `${teamChoice} Os outros esperam a sua revisão.`
       : `O padrão do ${designSystem} tem itens que ainda não valem aqui.`
-    : customized ? team : `Este projeto ainda não segue o padrão do ${designSystem}, e o agente não recebe nenhum item dele.`;
+    : customized ? teamChoice : `Este projeto ainda não segue o padrão do ${designSystem}, e o agente não recebe nenhum item dele.`;
   return (
     <section aria-labelledby={heading} className="space-y-3 rounded-xl border border-accent bg-panel p-4">
       <h2 id={heading} className="text-sm font-semibold text-ink">
@@ -36,7 +33,7 @@ export function DefaultCard({ setup, locked, changes, onConnect }: Props) {
       <p>{text}</p>
       {isEmpty ? (
         <p>{customized
-          ? "O padrão não tem nenhum desses itens. Conecte o projeto e revise cada um."
+          ? nothingShared
           : "O padrão está com tudo desligado. Conecte o projeto e ligue o que quiser."}</p>
       ) : (
         <>

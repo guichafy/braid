@@ -25,6 +25,9 @@ interface Props {
   editorLink: EditorLink;
   page: PluginsPage;
   onPage: (page: PluginsPage) => void;
+  /** The person asked for **Encontrados no repositório**, and not only for the page. */
+  toRepository: boolean;
+  onRepository: () => void;
   /** The switch of Braid's own server, which the chat shows too. */
   onBraid: (on: boolean) => void;
 }
@@ -33,17 +36,32 @@ const pages = ["Instalados", "Explorar", "O que o agente recebe"] as const;
 export type PluginsPage = (typeof pages)[number];
 
 /** What Braid sends to the agent of this project. The parent mounts it again for another project or profile. */
-export function PluginsView({ hasRepo, config, agent, busy, editorLink, page, onPage, onBraid }: Props) {
+export function PluginsView({ hasRepo, config, agent, busy, editorLink, page, onPage, toRepository, onRepository, onBraid }: Props) {
   const { setup, loadError, reload, changes, latest, clearFailure } = useAgentSetup(config, busy);
   const delivery = useDelivery(setup, agent.session, config, hasRepo);
   const [query, setQuery] = useState("");
   const [dialog, setDialog] = useState<Asked>();
   const root = useRef<HTMLDivElement>(null);
   const acted = useRef(false);
+  const repository = useRef<HTMLElement>(null);
   const locked = busy || !!changes.pending;
 
   const braid = setup?.braid;
   useEffect(() => { if (braid !== undefined) onBraid(braid); }, [braid, onBraid]);
+
+  // The request is of this visit: only the first reading, in the page that has the list, can answer it.
+  const [seeking, setSeeking] = useState(false);
+  useEffect(() => {
+    if (!toRepository) return;
+    setSeeking(true);
+    onRepository();
+  }, [toRepository]);
+  useEffect(() => {
+    if (!seeking || (!setup && !loadError && page === "Instalados")) return;
+    setSeeking(false);
+    repository.current?.scrollIntoView({ block: "start" });
+    repository.current?.focus({ preventScroll: true });
+  }, [seeking, setup, loadError, page]);
 
   // What had the focus can leave with the change, such as a package that was removed.
   useEffect(() => {
@@ -131,7 +149,7 @@ export function PluginsView({ hasRepo, config, agent, busy, editorLink, page, on
                 {!!loose.length && <PackageList packages={loose} {...list} />}
               </Group>
               {hasRepo && (
-                <Group title="Encontrados no repositório"
+                <Group ref={repository} title="Encontrados no repositório"
                   note={setup.repository.length
                     ? "O agente só recebe o que você incluir."
                     : "Nenhuma skill, MCP, hook ou instrução neste repositório."}>
