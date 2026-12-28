@@ -129,7 +129,7 @@ As verificações aprendidas em **Skills do projeto** são outra coisa e ficam s
 #### Skill oficial e Explorar
 
 - O Braid traz os 22 arquivos da [versão oficial](https://github.com/shadcn-ui/ui/tree/7d685c2bd1f478c9227ccf762c5724d98d15bbcd/skills/shadcn) da skill shadcn, sem adaptações, e não precisa de rede para usá-los. Eles vêm aprovados no padrão dos perfis shadcn. A [skill](https://ui.shadcn.com/docs/skills) libera comandos da CLI do shadcn sem pedir permissão no Claude Code, e a aba mostra esse aviso.
-- **Explorar** oferece skills de repositórios públicos e pacotes MCP do npm. As [fontes](../src-tauri/marketplace/README.md) valem para todos os projetos deste computador. Desativar uma preserva os projetos e a sessão.
+- **Explorar** oferece skills de repositórios públicos e pacotes MCP do npm. Também lista plugins, que ainda não podem ser instalados. As [fontes](../src-tauri/marketplace/README.md) valem para todos os projetos deste computador. Desativar uma preserva os projetos e a sessão.
 - **Instalar**, em **Plugins**, exige um projeto conectado ao padrão. O Braid baixa a pasta da skill direto do GitHub, no commit exibido, confere o conteúdo e guarda nos dados do app. O repositório não muda.
 - O Context7 envia consultas ao serviço externo.
 

@@ -2463,11 +2463,43 @@ test("sources discover new resources, keep their choice and never take what is i
   expect(await sentPackages(page)).toEqual(expect.arrayContaining(["skill frontend-design", "mcp memory"]));
 });
 
+test("plugins of a source are listed without a way to install them", async ({ page }) => {
+  const source = "team/plugins";
+  await page.evaluate((id) => {
+    window.marketplace.sources.push({ id, name: "Plugins da equipe", enabled: true, custom: false });
+  }, source);
+  const plugin = { source, version: null, docs: "https://github.com/team/plugins", blocked: null };
+  await openExplorer(page, [
+    { ...plugin, name: "outra-skill", version: "1.2.0", summary: "<img src=x onerror=alert(1)> **Revisa**" },
+    { ...plugin, name: "xcode", summary: "Compila", blocked: "Executa um comando para ser lido" },
+  ]);
+  const market = page.getByRole("region", { name: "Explorar" });
+  await expect(market.getByRole("status")).toHaveText("5 de 5 recursos");
+  await market.getByLabel("Filtrar por tipo").selectOption("Plugins");
+  await expect(market.getByRole("article")).toHaveCount(2);
+  const row = (name) => market.getByRole("article", { name: `Plugin ${name}`, exact: true });
+  await expect(row("outra-skill")).toContainText("Plugin · team/plugins · versão 1.2.0");
+  await expect(row("outra-skill")).toContainText("<img src=x onerror=alert(1)> **Revisa**");
+  await expect(row("xcode")).toContainText("Não compatível com o Braid: Executa um comando para ser lido.");
+  await expect(market.getByRole("button", { name: /Instalar/ })).toHaveCount(0);
+  await market.getByLabel("Filtrar por tipo").selectOption("Todos");
+  // The skill with the same name is another thing.
+  await install(page, "Skill outra-skill");
+  await expect(row("outra-skill")).not.toContainText("No projeto");
+  await market.getByLabel("Buscar em Explorar").fill("equipe");
+  await expect(market.getByRole("article")).toHaveCount(2);
+  await page.getByText(/^Gerenciar fontes/).click();
+  await page.getByLabel("Plugins da equipe").uncheck();
+  await expect(market.getByText(/Nenhum recurso encontrado/)).toBeVisible();
+});
+
 test("a source of the person is previewed before it is trusted, and can be removed", async ({ page }) => {
   await openExplorer(page, [
     { source: "team/tools", id: "layout", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Layout" },
     { source: "team/tools", id: "tools-mcp", server: true, package: "@team/tools-mcp@1.2.3", version: "1.2.3", summary: "Tools" },
     { source: "team/tools", id: "outra-skill", docs: "https://example.org/docs", version: "b".repeat(40), summary: "Outra" },
+    { source: "team/tools", name: "review", docs: "https://example.org/docs", version: null, summary: "Revisão", blocked: null },
+    { source: "team/tools", name: "from-npm", docs: "https://example.org/docs", version: null, summary: "", blocked: "Distribuído pelo npm" },
   ]);
   const market = page.getByRole("region", { name: "Explorar" });
   await expect(market.getByRole("status")).toHaveText("3 de 3 recursos");
@@ -2487,13 +2519,15 @@ test("a source of the person is previewed before it is trusted, and can be remov
   await check.click();
   await expect(page.getByText("Skill · layout")).toBeVisible();
   await expect(page.getByText("MCP · @team/tools-mcp@1.2.3")).toBeVisible();
+  await expect(page.getByText("Plugin · review")).toBeVisible();
+  await expect(page.getByText("from-npm")).toHaveCount(0);
   await expect(remove).toHaveCount(0);
   await address.fill("team/tools");
   await expect(trust).toHaveCount(0);
   await check.click();
   await trust.click();
   await expect(remove).toBeVisible();
-  await expect(market.getByRole("article")).toHaveCount(3);
+  await expect(market.getByRole("article")).toHaveCount(5);
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
   // A name means one thing in a project.
   await expect(market.getByRole("article", { name: "Skill outra-skill" })).toContainText("O projeto já tem uma skill com este nome, de outra fonte.");

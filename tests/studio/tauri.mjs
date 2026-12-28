@@ -409,6 +409,8 @@ export function installTauri() {
       ["anthropics/skills", "Anthropic"], ["modelcontextprotocol/servers", "Model Context Protocol"]]
       .map(([id, name]) => ({ id, name, enabled: true, custom: false })),
     items: [],
+    // Shown apart, as in `MarketPlugin`. A listing with `blocked`, also null, is one of them.
+    plugins: [],
   };
   // What comes with the app, besides its plugin.
   const appOffers = [
@@ -590,7 +592,7 @@ export function installTauri() {
           package: null, docs: `https://github.com/${item.source}`, audit: null, warning: null, server: false, ...item,
           pinned: packages.some((pkg) => pkg.key === id && pkg.known), active: ["on", "needsKey"].includes(state(id)),
         };
-      }) },
+      }), plugins: market.plugins.filter(enabled) },
       defaultUpdate: canUpdate ? { digest: defaultDigest(of) } : null,
       builtinUpdate: builtin ? { key: builtin.key, version: builtin.version } : null,
     });
@@ -616,8 +618,9 @@ export function installTauri() {
   };
   // A damaged file only has what comes with the app.
   const readMarket = () => window.marketplace.damaged
-    ? { damaged: true, sources: window.marketplace.sources.filter((it) => !it.custom).map((it) => ({ ...it, enabled: true })), items: [] }
+    ? { damaged: true, sources: window.marketplace.sources.filter((it) => !it.custom).map((it) => ({ ...it, enabled: true })), items: [], plugins: [] }
     : window.marketplace;
+  const isPlugin = (listing) => listing.blocked !== undefined;
   // The next change starts it again.
   const changeMarket = (change) => {
     const market = { ...structuredClone(readMarket()), damaged: false };
@@ -2179,7 +2182,9 @@ export function installTauri() {
           if (!items.length) refuse("Não foi possível localizar recursos compatíveis. Confira o repositório público e a conexão.");
           window.sourcePreview = source;
           changeMarket(() => {});
-          return { source, skills: items.filter((i) => !i.server).map((i) => i.id), servers: items.filter((i) => i.server).map((i) => i.package) };
+          const loose = items.filter((i) => !isPlugin(i));
+          return { source, skills: loose.filter((i) => !i.server).map((i) => i.id), servers: loose.filter((i) => i.server).map((i) => i.package),
+            plugins: items.filter((i) => isPlugin(i) && !i.blocked).map((i) => i.name) };
         }
         case "change_marketplace_source": {
           window.toolkitRequests.push({ command, ...args });
@@ -2188,9 +2193,12 @@ export function installTauri() {
           changeMarket((market) => {
             market.sources = market.sources.filter((s) => s.id !== id);
             market.items = market.items.filter((i) => i.source !== id);
+            market.plugins = market.plugins.filter((i) => i.source !== id);
             if (!args.add) return;
             market.sources.push({ id, name: id.split("/")[1], enabled: true, custom: true });
-            market.items.push(...window.marketplaceListings.filter((i) => i.source === id));
+            const found = window.marketplaceListings.filter((i) => i.source === id);
+            market.items.push(...found.filter((i) => !isPlugin(i)));
+            market.plugins.push(...found.filter(isPlugin));
             window.sourcePreview = undefined;
           });
           return null;
@@ -2218,8 +2226,10 @@ export function installTauri() {
           window.marketplaceRefreshes = (window.marketplaceRefreshes ?? 0) + 1;
           if (window.marketplaceOffline) throw new Error("Offline");
           changeMarket((market) => {
-            market.items = (window.marketplaceListings ?? []).filter((i) =>
+            const found = (window.marketplaceListings ?? []).filter((i) =>
               market.sources.some((s) => s.id === i.source && s.enabled));
+            market.items = found.filter((i) => !isPlugin(i));
+            market.plugins = found.filter(isPlugin);
           });
           return window.unavailableSources ?? [];
         }
