@@ -21,6 +21,7 @@ Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENT
 - **Áreas e aterrissagem:** só `showView` e `enterProject` (`App.tsx`) mudam área; só `showView` persiste (`views.ts`). Sem histórico, `useLanding.ts` leva app web sem telas a **Desenvolvedor → App** uma vez por abertura — só sem escolha prévia da pessoa, sem campo focado e sem `<dialog>` aberto.
 - **Design System ativo:** toda troca passa por `handleSelectDesignSystem` + `useProfileSwitch` (`SwitchProfile.tsx`), retorna `{ switched, warning }` e aborta em recusa; criar perfil ou excluir o ativo pula o diálogo e reporta via `lacks`.
 - **Atalhos globais:** `CommandPalette.tsx` escuta `keydown` em captura e ignora `dialog[open]`, `[aria-modal="true"]` ou `header button[aria-expanded="true"]`; `⌘1–7` seguem ativos em campos.
+- **Diálogos de altura automática:** o corpo que rola usa `min-h-0 flex-auto`, nunca `flex-1`, que o WebKit do macOS 26 recolhe.
 - **Editor externo:** `EditorDialog.tsx` e `codeEditor.ts` nunca expõem caminhos de disco nem erros brutos do SO.
 
 ## Validação e skills

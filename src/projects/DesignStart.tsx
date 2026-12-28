@@ -101,7 +101,7 @@ export function DesignStart({ plan, agentName, onApply, onSkip }: Props) {
           O projeto está pronto. Se quiser, o app já pode abrir com as páginas e as cores do arquivo importado.
         </p>
       </div>
-      <div className="braid-scroll min-h-0 flex-1 overflow-y-auto px-6 pb-5">
+      <div className="braid-scroll min-h-0 flex-auto overflow-y-auto px-6 pb-5">
       <fieldset disabled={busy} className="min-w-0 space-y-6 text-[13px] text-body">
         {screens.length > 0 && (
           <section aria-labelledby={`${title}-screens`}>

@@ -31,7 +31,33 @@ export function serveApp(page) {
   });
 }
 
+// The WebKit of macOS 26 collapses, in a dialog with automatic height, the content that starts from a zero
+// basis (`flex-1`): the button that confirms stays in sight without the text that it confirms. No engine that
+// runs these tests does the same, so they look for the cause in every dialog that they open.
+const COLLAPSES = "Collapses in WebKit:";
+function reportCollapsing(prefix) {
+  const { showModal } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function (...args) {
+    showModal.apply(this, args);
+    const { display, flexDirection } = getComputedStyle(this);
+    const height = String(this.computedStyleMap().get("height"));
+    if (display !== "flex" || flexDirection !== "column" || !["auto", "fit-content"].includes(height)) return;
+    for (const child of this.children) {
+      if (parseFloat(getComputedStyle(child).flexBasis) === 0) console.error(prefix, child.className);
+    }
+  };
+}
+
 export const test = base.extend({
+  collapsing: [async ({ page }, use) => {
+    const collapsing = [];
+    page.on("console", (message) => {
+      if (message.text().startsWith(COLLAPSES)) collapsing.push(message.text());
+    });
+    await page.addInitScript(reportCollapsing, COLLAPSES);
+    await use(collapsing);
+    expect(collapsing).toEqual([]);
+  }, { auto: true }],
   violations: [async ({ page }, use) => {
     const violations = [];
     page.on("console", (message) => {
