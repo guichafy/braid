@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/tauri";
 import type { AcpHarnessConfig, AgentDiagnosticReport } from "../types";
-import { PROVIDERS, resolveProvider } from "../agent/providers";
+import { PROVIDERS, resolveProvider, usesCodexKey } from "../agent/providers";
 
 export function AgentDiagnostic({ config, disabled }: { config: AcpHarnessConfig; disabled: boolean }) {
   const [report, setReport] = useState<AgentDiagnosticReport | null>(null);
   const [status, setStatus] = useState<"idle" | "checking" | "failed">("idle");
   const revision = useRef(0);
   const provider = PROVIDERS[resolveProvider(config)];
+  // Codex signs in to the folder of the app, so the login of the terminal does not count.
+  const codex = provider.id === "codex";
   const signature = JSON.stringify(config);
   useEffect(() => {
     ++revision.current;
@@ -41,7 +43,12 @@ export function AgentDiagnostic({ config, disabled }: { config: AcpHarnessConfig
     {report && <div role="status" className="space-y-1">
       <p>Executável · {report.executable ? "Encontrado" : report.needsApproval ? "Aprove o pacote npx e salve antes de testar." : "Verifique a instalação e o caminho informado."}</p>
       {report.directories.length > 0 && <p className="break-words text-muted">Pastas de busca · {report.directories.join(", ")}</p>}
-      <p>Login da CLI · {config.useMockAgent ? "Dispensado" : report.login === null ? "Indisponível" : report.login ? "Ativo" : `Confira o login com ${provider.loginHint}`}</p>
+      <p>{codex ? "Login no Braid" : "Login da CLI"} · {config.useMockAgent ? "Dispensado"
+        : usesCodexKey(config) ? "Dispensado pela chave de API"
+          : report.login === null ? "Indisponível"
+            : report.login ? "Ativo"
+              : codex ? "Conecte o agente e use Entrar no Codex, no chat."
+                : `Confira o login com ${provider.loginHint}`}</p>
       <p>ACP v1 · {report.acp ? "Sessão iniciada" : "Sem sessão. Confira o adaptador e a autenticação."}
         {report.version && ` · versão ${report.version}`}</p>
       <p>Ponte MCP · {report.mcpTools ? `${report.mcpTools} ferramentas e leitura confirmada` : "Falha na leitura local. Confira se o aplicativo pode abrir conexões locais."}</p>

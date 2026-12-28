@@ -3,8 +3,10 @@
 use super::client::{AcpClientManager, EventEmitter, SessionServers};
 use super::config_store::AdapterTrustStore;
 use super::protocol::{AcpHarnessConfig, AcpUiEvent, AgentProvider, PermissionMode};
+use super::sign_in::CodexSignIn;
 use super::turn::Mode;
 use crate::design_systems::plugins::{McpSpec, NamedServer, Setup};
+use crate::error::AppError;
 use crate::workspace::WorkspaceState;
 use serde_json::json;
 use std::sync::Arc;
@@ -499,6 +501,50 @@ fn run_provider_fixture(variant: &str) -> bool {
             }
             true
         }
+        "sign-in" => {
+            let script = std::env::var("BRAID_TEST_SIGN_IN").unwrap();
+            let record = std::path::PathBuf::from(std::env::var_os("BRAID_TEST_RECORD").unwrap());
+            // In place of the server of Codex, which the adapter starts.
+            #[cfg(unix)]
+            #[allow(clippy::zombie_processes)]
+            let server = std::process::Command::new("sleep")
+                .arg("600")
+                .spawn()
+                .unwrap()
+                .id();
+            #[cfg(not(unix))]
+            let server = 0;
+            // Never the value, because the person who runs the tests may have a real one.
+            let keys = ["CODEX_API_KEY", "OPENAI_API_KEY"]
+                .map(|name| std::env::var(name).as_deref() == Ok("sk-PRIVATE"));
+            let mut log = json!({
+                "pids": [std::process::id(), server],
+                "home": std::env::var("CODEX_HOME").ok(),
+                "keys": keys,
+                "requests": [],
+            });
+            while let Some(msg) = next_msg() {
+                let requests = log["requests"].as_array_mut().unwrap();
+                requests.push(json!([msg["method"], msg["params"]]));
+                let partial = record.with_extension("partial");
+                std::fs::write(&partial, log.to_string()).unwrap();
+                std::fs::rename(&partial, &record).unwrap();
+                send(json!({"method": "session/update", "params": {}}));
+                match (msg["method"].as_str().unwrap(), script.as_str()) {
+                    ("initialize", "mute") => {}
+                    ("initialize", _) => {
+                        send(json!({"id": msg["id"], "result": {"protocolVersion": 1}}))
+                    }
+                    (_, "accept") => send(json!({"id": msg["id"], "result": {}})),
+                    (_, "refuse") => send(json!({"id": msg["id"], "error": {
+                        "code": -32603,
+                        "message": "https://auth.example/?token=PRIVATE sk-PRIVATE",
+                    }})),
+                    _ => {}
+                }
+            }
+            true
+        }
         "recorder" => {
             let record = std::path::PathBuf::from(std::env::var_os("BRAID_TEST_RECORD").unwrap());
             let mut log = Vec::new();
@@ -509,6 +555,7 @@ fn run_provider_fixture(variant: &str) -> bool {
             };
             let silent = std::env::var("BRAID_TEST_SILENT").ok();
             let http = std::env::var_os("BRAID_TEST_HTTP").is_some();
+            let unauthenticated = std::env::var("BRAID_TEST_UNAUTHENTICATED").ok();
             while let Some(msg) = next_msg() {
                 let mut failure = None;
                 let options = |mode: &str| {
@@ -536,8 +583,14 @@ fn run_provider_fixture(variant: &str) -> bool {
                         ];
                         entry["env"] = json!(names.map(|name| std::env::var(name).ok()));
                         let capabilities = json!({"mcpCapabilities": {"http": http}});
-                        json!({"protocolVersion": 1, "agentCapabilities": capabilities})
+                        let methods = if unauthenticated.as_deref() == Some("authenticate") {
+                            json!([{"id": "api-key"}])
+                        } else {
+                            json!([])
+                        };
+                        json!({"protocolVersion": 1, "agentCapabilities": capabilities, "authMethods": methods})
                     }
+                    "authenticate" => json!({}),
                     "session/new" => {
                         // The real agent reads it more than once while it starts.
                         let before = read_config();
@@ -584,6 +637,9 @@ fn run_provider_fixture(variant: &str) -> bool {
                         json!({"stopReason": "end_turn"})
                     }
                 };
+                if unauthenticated.as_deref() == msg["method"].as_str() {
+                    failure = Some("Authentication required for sk-PRIVATE");
+                }
                 log.push(entry);
                 // Before the answer, so that the test finds it.
                 let partial = record.with_extension("partial");
@@ -594,7 +650,9 @@ fn run_provider_fixture(variant: &str) -> bool {
                 }
                 send(match failure {
                     Some(message) => {
-                        json!({"id": msg["id"], "error": {"code": -32000, "message": message}})
+                        let code = std::env::var("BRAID_TEST_ERROR_CODE");
+                        let code = code.map_or(-32000, |code| code.parse::<i64>().unwrap());
+                        json!({"id": msg["id"], "error": {"code": code, "message": message}})
                     }
                     None => json!({"id": msg["id"], "result": result}),
                 });
@@ -2086,5 +2144,314 @@ async fn a_first_prompt_that_fails_unanswered_leaves_the_instructions_for_the_ne
             .collect();
         let retry = if answered { 1 } else { 2 };
         assert_eq!(blocks, [2, retry, 1], "{failure}");
+    }
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// An adapter that a sign-in starts, with a process of its own like the server of Codex.
+struct SignIn {
+    manager: Arc<CodexSignIn>,
+    folder: tempfile::TempDir,
+    config: AcpHarnessConfig,
+}
+
+impl SignIn {
+    fn new(script: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let mut config = provider_config(AgentProvider::Codex, "sign-in");
+        let record = folder.path().join("record.json");
+        config.env.insert(
+            "BRAID_TEST_RECORD".into(),
+            record.to_str().unwrap().into(),
+        );
+        config
+            .env
+            .insert("BRAID_TEST_SIGN_IN".into(), script.into());
+        Self {
+            manager: Arc::default(),
+            folder,
+            config,
+        }
+    }
+
+    fn start(
+        &self,
+        trust: &AdapterTrustStore,
+        limit: Duration,
+    ) -> tokio::task::JoinHandle<crate::error::AppResult<()>> {
+        let (manager, config) = (self.manager.clone(), self.config.clone());
+        let trust = AdapterTrustStore::with_path(trust.folder().join("trust.json"));
+        tokio::spawn(async move { manager.run(config, &trust, limit).await })
+    }
+
+    /// What the adapter wrote down, once it has this request.
+    async fn asked(&self, method: &str) -> serde_json::Value {
+        let record = self.folder.path().join("record.json");
+        let found = async {
+            loop {
+                let text = std::fs::read_to_string(&record).unwrap_or_default();
+                if text.contains(method) {
+                    return serde_json::from_str(&text).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(20), found).await.unwrap()
+    }
+}
+
+/// The adapter and the process that it started.
+async fn assert_ended(log: &serde_json::Value) {
+    #[cfg(unix)]
+    for pid in log["pids"].as_array().unwrap() {
+        let ended = async {
+            loop {
+                let mut check = std::process::Command::new("kill");
+                check.args(["-0", &pid.to_string()]);
+                if !check.output().unwrap().status.success() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let ended = timeout(Duration::from_secs(5), ended).await;
+        assert!(ended.is_ok(), "{pid} is still there");
+    }
+    #[cfg(not(unix))]
+    let _ = log;
+}
+
+#[tokio::test]
+async fn sign_in_ends_the_process_when_cancelled() {
+    let (_dir, trust) = temp_trust();
+    let sign_in = SignIn::new("wait");
+    // With none running.
+    sign_in.manager.cancel().await;
+    let running = sign_in.start(&trust, MINUTE);
+    let log = sign_in.asked("authenticate").await;
+    sign_in.manager.cancel().await;
+    assert!(running.is_finished());
+    assert!(running.await.unwrap().is_err());
+    assert_ended(&log).await;
+    // The person can try again at once.
+    let again = sign_in.start(&trust, MINUTE);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!again.is_finished());
+    sign_in.manager.cancel().await;
+    assert!(again.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn sign_in_ends_the_process_when_it_times_out() {
+    let (_dir, trust) = temp_trust();
+    let sign_in = SignIn::new("wait");
+    let running = sign_in.start(&trust, 5 * MINUTE);
+    let log = sign_in.asked("authenticate").await;
+    // The adapter has started, so only the limit is left to wait for.
+    tokio::time::pause();
+    let error = running.await.unwrap().unwrap_err().to_string();
+    tokio::time::resume();
+    assert!(error.contains("tempo"), "{error}");
+    assert_ended(&log).await;
+}
+
+#[tokio::test]
+async fn sign_in_ends_the_process_when_dropped() {
+    let (_dir, trust) = temp_trust();
+    let sign_in = SignIn::new("wait");
+    let running = sign_in.start(&trust, MINUTE);
+    let log = sign_in.asked("authenticate").await;
+    running.abort();
+    assert_ended(&log).await;
+}
+
+#[tokio::test]
+async fn sign_in_uses_the_account_folder_and_hides_what_the_agent_says() {
+    let (dir, trust) = temp_trust();
+    for script in ["accept", "refuse"] {
+        let mut sign_in = SignIn::new(script);
+        for name in ["CODEX_API_KEY", "OPENAI_API_KEY"] {
+            sign_in.config.env.insert(name.into(), "sk-PRIVATE".into());
+        }
+        let done = sign_in.start(&trust, MINUTE).await.unwrap();
+        let log = sign_in.asked("authenticate").await;
+        assert_ended(&log).await;
+        assert_eq!(log["home"], json!(dir.path().join("codex-home")));
+        assert_eq!(log["keys"], json!([false, false]));
+        assert_eq!(
+            log["requests"][1],
+            json!(["authenticate", {"methodId": "chat-gpt"}])
+        );
+        assert_eq!(done.is_ok(), script == "accept", "{done:?}");
+        if let Err(error) = done {
+            let error = error.to_string();
+            assert!(error.contains("Não foi possível entrar"), "{error}");
+            assert!(
+                !error.contains("PRIVATE") && !error.contains("http"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn another_codex_connection_works_while_signing_in() {
+    let (dir, trust) = temp_trust();
+    let sign_in = SignIn::new("wait");
+    let running = sign_in.start(&trust, MINUTE);
+    let log = sign_in.asked("authenticate").await;
+    // Another click does not start another process.
+    let second = sign_in.start(&trust, MINUTE).await.unwrap();
+    assert!(second.unwrap_err().to_string().contains("em andamento"));
+    assert_eq!(sign_in.asked("authenticate").await["pids"], log["pids"]);
+
+    // Written by Codex at any moment of the wait.
+    let login = dir.path().join("codex-home/auth.json");
+    std::fs::write(&login, "login").unwrap();
+    for key in [false, true] {
+        let mut agent = Recorded::new(AgentProvider::Codex, "read-only");
+        if key {
+            let env = &mut agent.config.env;
+            env.insert("CODEX_API_KEY".into(), "sk-PRIVATE".into());
+        }
+        agent.connect(Mode::Code, Setup::default(), &trust).await;
+        // The folder of the sign-in still keeps the login in a file.
+        let config = std::fs::read_to_string(dir.path().join("codex-home/config.toml")).unwrap();
+        assert!(!config.contains("cli_auth_credentials_store"));
+        assert_eq!(std::fs::read_to_string(&login).unwrap(), "login");
+    }
+    assert!(!running.is_finished());
+    sign_in.manager.cancel().await;
+    assert!(running.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn an_adapter_that_does_not_start_lets_the_next_connection_go() {
+    let (_dir, trust) = temp_trust();
+    let sign_in = SignIn::new("mute");
+    let running = sign_in.start(&trust, 5 * MINUTE);
+    let log = sign_in.asked("initialize").await;
+    tokio::time::pause();
+    let error = running.await.unwrap().unwrap_err().to_string();
+    tokio::time::resume();
+    assert!(error.contains("iniciar"), "{error}");
+    assert_ended(&log).await;
+    let mut next = Recorded::new(AgentProvider::Codex, "read-only");
+    next.connect(Mode::Code, Setup::default(), &trust).await;
+}
+
+#[tokio::test]
+async fn an_api_key_never_asks_to_sign_in() {
+    let (dir, trust) = temp_trust();
+    for key in [None, Some("CODEX_API_KEY"), Some("OPENAI_API_KEY")] {
+        for refused in ["session/new", "session/prompt"] {
+            let mut agent = Recorded::new(AgentProvider::Codex, "read-only");
+            let env = &mut agent.config.env;
+            env.insert("BRAID_TEST_UNAUTHENTICATED".into(), refused.into());
+            if let Some(name) = key {
+                env.insert(name.into(), "sk-PRIVATE".into());
+            }
+            let config = agent.config.clone();
+            let servers = SessionServers::default();
+            let emit: EventEmitter = Arc::new(|_| {});
+            let connected = agent
+                .client
+                .connect_for_area(
+                    config,
+                    Mode::Design,
+                    agent.repo(),
+                    servers,
+                    &trust,
+                    emit.clone(),
+                )
+                .await;
+            let error = if refused == "session/new" {
+                connected.unwrap_err()
+            } else {
+                connected.unwrap();
+                agent
+                    .client
+                    .send_prompt("hi".into(), emit)
+                    .await
+                    .unwrap_err()
+            };
+            let text = error.to_string();
+            if key.is_some() {
+                assert!(matches!(error, AppError::Acp(_)));
+                assert!(
+                    text.contains("Confira a chave de API em Configurações"),
+                    "{text}"
+                );
+                assert!(
+                    !text.contains("conta") && !text.contains("PRIVATE"),
+                    "{text}"
+                );
+            } else {
+                assert!(matches!(error, AppError::CodexSignIn));
+                assert_eq!(
+                    text,
+                    "Entre na sua conta do Codex pelo Braid para continuar."
+                );
+            }
+            let folder = if key.is_some() {
+                "codex-key-home"
+            } else {
+                "codex-home"
+            };
+            assert_eq!(
+                agent.requests("initialize")[0]["env"][0],
+                json!(dir.path().join(folder))
+            );
+        }
+    }
+    // Another agent keeps its own error, also without the key.
+    let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
+    let env = &mut agent.config.env;
+    env.insert("ANTHROPIC_API_KEY".into(), " sk-PRIVATE ".into());
+    env.insert("BRAID_TEST_UNAUTHENTICATED".into(), "session/new".into());
+    let refused = agent.client.connect_for_area(
+        agent.config.clone(),
+        Mode::Design,
+        agent.repo(),
+        SessionServers::default(),
+        &trust,
+        Arc::new(|_| {}),
+    );
+    let text = refused.await.unwrap_err().to_string();
+    assert!(
+        text.contains("claude login") && !text.contains("PRIVATE"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_api_key_says_what_to_do_without_showing_it() {
+    let (_dir, trust) = temp_trust();
+    for (code, expected) in [
+        ("-32603", "Pode ser uma versão antiga do Codex"),
+        ("-32000", "Confira a chave de API em Configurações"),
+    ] {
+        let mut agent = Recorded::new(AgentProvider::Codex, "read-only");
+        let env = &mut agent.config.env;
+        env.insert("CODEX_API_KEY".into(), "sk-PRIVATE".into());
+        env.insert("BRAID_TEST_UNAUTHENTICATED".into(), "authenticate".into());
+        env.insert("BRAID_TEST_ERROR_CODE".into(), code.into());
+        let refused = agent.client.connect_for_area(
+            agent.config.clone(),
+            Mode::Design,
+            agent.repo(),
+            SessionServers::default(),
+            &trust,
+            Arc::new(|_| {}),
+        );
+        let text = refused.await.unwrap_err().to_string();
+        assert!(text.contains(expected), "{text}");
+        assert!(!text.contains("PRIVATE"), "{text}");
+        assert_eq!(
+            agent.requests("authenticate")[0]["params"],
+            json!({"methodId": "api-key"})
+        );
+        assert!(agent.requests("session/new").is_empty());
     }
 }

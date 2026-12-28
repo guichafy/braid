@@ -24,6 +24,10 @@ pub enum AppError {
     #[error("ACP protocol error: {0}")]
     Acp(String),
 
+    /// `CODEX_SIGN_IN` in `src/agent/providers.ts` has the same text.
+    #[error("Entre na sua conta do Codex pelo Braid para continuar.")]
+    CodexSignIn,
+
     #[error("Aguarde a instalação das dependências para enviar o pedido.")]
     InstallRunning,
 

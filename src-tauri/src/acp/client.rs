@@ -32,7 +32,7 @@ use super::isolation::{self, CodexSessions, Isolation, MissingInput};
 pub(crate) use super::files::write_scoped_file;
 use super::providers::{
     auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin, is_remote_devin,
-    resolve_launch, server_launcher, target_acp_mode,
+    resolve_launch, server_launcher, target_acp_mode, uses_codex_key, ResolvedLaunch,
 };
 use super::turn::Mode;
 
@@ -289,9 +289,18 @@ fn is_devtools_evaluate_script(title: &str) -> bool {
             && (trimmed.contains("chrome-devtools") || trimmed.contains("chrome_devtools")))
 }
 
-fn has_non_empty_env(env: &HashMap<String, String>, keys: &[&str]) -> bool {
-    keys.iter()
-        .any(|key| env.get(*key).is_some_and(|val| !val.trim().is_empty()))
+fn secrets(config: &AcpHarnessConfig) -> Vec<String> {
+    let secret = |name: &str| {
+        let name = name.to_uppercase();
+        ["KEY", "TOKEN", "SECRET", "PASSWORD"]
+            .iter()
+            .any(|part| name.contains(part))
+    };
+    let given = config.env.iter().filter(|(name, _)| secret(name));
+    let mut values: Vec<_> = given.map(|(_, value)| value.trim().to_owned()).collect();
+    values.retain(|value| !value.is_empty());
+    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    values
 }
 
 fn is_auth_error(error: &Value, message: &str) -> bool {
@@ -440,6 +449,10 @@ struct Connection {
     area: Mode,
     target_mode: Option<&'static str>,
     manual_write_guard: bool,
+    /// Codex without a key: the person can sign in from Braid.
+    signs_in: bool,
+    /// Values of the settings that an agent may repeat in an error, the longest first.
+    secrets: Vec<String>,
     stdin_tx: mpsc::UnboundedSender<String>,
     emit: EventEmitter,
 }
@@ -528,8 +541,7 @@ impl AcpClientManager {
             .map_err(|e| AppError::Acp(format!("Cannot locate current executable path: {}", e)))?;
 
         let launch = resolve_launch(&config, area, &current_exe, trust)?;
-        let has_codex_api_key = provider == AgentProvider::Codex
-            && has_non_empty_env(&config.env, &["CODEX_API_KEY", "OPENAI_API_KEY"]);
+        let has_codex_api_key = uses_codex_key(&config);
         let requested_model = if !launch.is_mock && provider != AgentProvider::Devin {
             config
                 .model
@@ -551,28 +563,7 @@ impl AcpClientManager {
         // Dropped with the handshake, however it ends.
         let lock = isolation.take_lock();
 
-        let mut cmd = Command::new(&launch.program);
-        cmd.args(isolation.args_with(&launch.args))
-            .current_dir(&cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        // Apply user env first so provider safety overrides (e.g. INITIAL_AGENT_MODE=read-only) always win.
-        for (k, v) in &config.env {
-            if !k.trim().is_empty() {
-                cmd.env(k, v);
-            }
-        }
-        for (k, v) in &launch.extra_env {
-            if !k.trim().is_empty() {
-                cmd.env(k, v);
-            }
-        }
-        isolation.apply(&mut cmd);
-
-        let mut child = cmd.spawn().map_err(|e| {
+        let mut child = agent_command(&config, &launch, &isolation, &cwd).spawn().map_err(|e| {
             AppError::Acp(format!(
                 "Failed to spawn ACP harness '{}' ({}): {}. Tip: verify {} is installed or enable Mock ACP Harness in Settings.",
                 launch.program,
@@ -608,6 +599,8 @@ impl AcpClientManager {
             area,
             target_mode,
             manual_write_guard,
+            signs_in: provider == AgentProvider::Codex && !launch.is_mock && !has_codex_api_key,
+            secrets: secrets(&config),
             emit: emitter,
         });
         {
@@ -831,11 +824,59 @@ impl AcpClientManager {
 }
 
 /// Where the agent looks for personal files: the person can point it to another folder.
-fn person_home(config: &AcpHarnessConfig, trust: &AdapterTrustStore) -> PathBuf {
+pub(super) fn person_home(config: &AcpHarnessConfig, trust: &AdapterTrustStore) -> PathBuf {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let set = config.env.get(name).map(PathBuf::from);
     set.filter(|home| home.is_absolute())
         .unwrap_or_else(|| trust.home().to_owned())
+}
+
+pub(super) fn agent_command(
+    config: &AcpHarnessConfig,
+    launch: &ResolvedLaunch,
+    isolation: &Isolation,
+    cwd: &Path,
+) -> Command {
+    let mut cmd = Command::new(&launch.program);
+    cmd.args(isolation.args_with(&launch.args))
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    // Apply user env first so provider safety overrides (e.g. INITIAL_AGENT_MODE=read-only) always win.
+    for (k, v) in &config.env {
+        if !k.trim().is_empty() {
+            cmd.env(k, v);
+        }
+    }
+    for (k, v) in &launch.extra_env {
+        if !k.trim().is_empty() {
+            cmd.env(k, v);
+        }
+    }
+    isolation.apply(&mut cmd);
+    cmd
+}
+
+pub(super) fn initialize_params(writes: bool) -> Value {
+    json!({
+        "protocolVersion": 1,
+        "clientCapabilities": {
+            "fs": {
+                "readTextFile": true,
+                "writeTextFile": writes
+            },
+            "terminal": false,
+            "session": {"configOptions":{"boolean":{}}}
+        },
+        "clientInfo": {
+            "name": "braid",
+            "title": "Braid",
+            "version": env!("CARGO_PKG_VERSION")
+        }
+    })
 }
 
 fn forget_server(sent: &mut Vec<String>, name: &str) {
@@ -882,25 +923,7 @@ impl Connection {
         let attach_mcp_server = config.attach_mcp_server;
         // 1. Handshake: `initialize`
         let init_res = self
-            .rpc(
-                "initialize",
-                json!({
-                    "protocolVersion": 1,
-                    "clientCapabilities": {
-                        "fs": {
-                            "readTextFile": true,
-                            "writeTextFile": self.area == Mode::Code
-                        },
-                        "terminal": false,
-                        "session": {"configOptions":{"boolean":{}}}
-                    },
-                    "clientInfo": {
-                        "name": "braid",
-                        "title": "Braid",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
-                }),
-            )
+            .rpc("initialize", initialize_params(self.area == Mode::Code))
             .await?;
 
         let agent_name = init_res
@@ -929,8 +952,17 @@ impl Connection {
                     .any(|method| method["id"].as_str() == Some("api-key"))
             });
         if !is_mock && has_codex_api_key && offers_api_key_auth {
-            self.rpc("authenticate", json!({"methodId": "api-key"}))
-                .await?;
+            let accepted = self.rpc("authenticate", json!({"methodId": "api-key"}));
+            if let Err(error) = accepted.await {
+                // Codex does not check the key here, and its folder refuses one that would be saved. The code
+                // is the same for any other internal failure.
+                return Err(match self.state.lock().last_rpc_error_code {
+                    Some(-32603) => AppError::Acp(
+                        "O Codex não aceitou a chave. Pode ser uma versão antiga do Codex, que tenta gravá-la neste computador, o que o Braid não permite. Atualize o Codex, confira a chave em Configurações e tente de novo.".into(),
+                    ),
+                    _ => error,
+                });
+            }
         }
 
         // 2. Build embedded MCP server definition for `session/new.mcpServers`
@@ -1313,16 +1345,33 @@ impl Connection {
                     return;
                 }
             }
-            let hint = if is_auth_error(error, message) {
-                format!(
-                    " Verifique a autenticação de {} ({}). O login também pode vir das variáveis do agente em Configurações.",
-                    display_name(self.provider),
-                    auth_login_hint(self.provider)
-                )
+            // The exact refusal of the protocol. Other failures only mention a login, and signing in
+            // again would not solve them.
+            if self.signs_in
+                && code == Some(-32000)
+                && message.starts_with("Authentication required")
+            {
+                Err(AppError::CodexSignIn)
             } else {
-                String::new()
-            };
-            Err(AppError::Acp(format!("{message}{hint}")))
+                let hint = if !is_auth_error(error, message) {
+                    String::new()
+                } else if self.provider == AgentProvider::Codex && !self.signs_in {
+                    " Confira a chave de API em Configurações.".into()
+                } else {
+                    format!(
+                        " Verifique a autenticação de {} ({}). O login também pode vir das variáveis do agente em Configurações.",
+                        display_name(self.provider),
+                        auth_login_hint(self.provider)
+                    )
+                };
+                let shown = self
+                    .secrets
+                    .iter()
+                    .fold(message.to_owned(), |text, secret| {
+                        text.replace(secret, "[oculto]")
+                    });
+                Err(AppError::Acp(format!("{shown}{hint}")))
+            }
         } else if msg["result"].is_object() {
             let mut result = msg["result"].clone();
             if let Some(turn) = turn {
@@ -1819,6 +1868,8 @@ mod tests {
             area: Mode::Code,
             target_mode: Some("accept-edits"),
             manual_write_guard: true,
+            signs_in: false,
+            secrets: Vec::new(),
             stdin_tx,
             emit: Arc::new(move |event| tx.send(event).unwrap()),
         };
@@ -1866,6 +1917,8 @@ mod tests {
             area: Mode::Code,
             target_mode: Some("bypass"),
             manual_write_guard: false,
+            signs_in: false,
+            secrets: Vec::new(),
             stdin_tx: mpsc::unbounded_channel().0,
             emit: Arc::new(|_| {}),
         };
@@ -1885,6 +1938,8 @@ mod tests {
             area: Mode::Code,
             target_mode: None,
             manual_write_guard: false,
+            signs_in: false,
+            secrets: Vec::new(),
             stdin_tx: mpsc::unbounded_channel().0,
             emit: Arc::new(move |event| tx.send(event).unwrap()),
         };
@@ -2236,11 +2291,37 @@ mod tests {
 
     #[test]
     fn on_response_appends_provider_auth_hint_for_auth_errors() {
-        for (provider, expected_hint) in [
-            (AgentProvider::Devin, "devin auth login"),
-            (AgentProvider::ClaudeCode, "claude login"),
-            (AgentProvider::Codex, "codex login"),
-            (AgentProvider::Custom, "Verifique a CLI configurada"),
+        for (provider, signs_in, message, expected_hint) in [
+            (
+                AgentProvider::Devin,
+                false,
+                "Authentication required",
+                "devin auth login",
+            ),
+            (
+                AgentProvider::ClaudeCode,
+                false,
+                "Authentication required",
+                "claude login",
+            ),
+            (
+                AgentProvider::Codex,
+                false,
+                "Authentication required",
+                "Confira a chave de API",
+            ),
+            (
+                AgentProvider::Codex,
+                true,
+                "Not logged in",
+                "a conta é a do Braid, não a do terminal",
+            ),
+            (
+                AgentProvider::Custom,
+                false,
+                "Authentication required",
+                "Verifique a CLI configurada",
+            ),
         ] {
             let conn = Connection {
                 state: Mutex::default(),
@@ -2249,6 +2330,8 @@ mod tests {
                 area: Mode::Code,
                 target_mode: None,
                 manual_write_guard: false,
+                signs_in,
+                secrets: Vec::new(),
                 stdin_tx: mpsc::unbounded_channel().0,
                 emit: Arc::new(|_| {}),
             };
@@ -2260,7 +2343,7 @@ mod tests {
             };
             conn.on_response(
                 &mut state,
-                json!({"id": 7, "error": {"code": -32000, "message": "Authentication required"}}),
+                json!({"id": 7, "error": {"code": -32000, "message": message}}),
             );
             let err = rx.try_recv().unwrap().unwrap_err().to_string();
             assert!(err.contains(expected_hint), "provider={provider:?} err={err}");
@@ -2283,6 +2366,8 @@ mod tests {
                 area: Mode::Code,
                 target_mode: None,
                 manual_write_guard: false,
+                signs_in: false,
+                secrets: Vec::new(),
                 stdin_tx: mpsc::unbounded_channel().0,
                 emit: Arc::new(|_| {}),
             };
@@ -2310,6 +2395,8 @@ mod tests {
                 area: Mode::Code,
                 target_mode: None,
                 manual_write_guard: false,
+                signs_in: false,
+                secrets: Vec::new(),
                 stdin_tx: mpsc::unbounded_channel().0,
                 emit: Arc::new(|_| {}),
             };

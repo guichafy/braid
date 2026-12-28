@@ -401,6 +401,23 @@ pub(crate) fn signal_process_group(pid: u32, _force: bool) {
         .status();
 }
 
+/// A cancelled request otherwise drops only the program, such as npx, leaving its subprocesses alive.
+pub(crate) struct ProcessGroup(pub Option<u32>);
+
+impl ProcessGroup {
+    pub fn kill(&mut self) {
+        if let Some(pid) = self.0.take() {
+            signal_process_group(pid, true);
+        }
+    }
+}
+
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 pub(crate) async fn terminate_child(mut child: Child, pid: Option<u32>) {
     if let Some(pid) = pid {
         signal_process_group(pid, false);

@@ -1242,6 +1242,257 @@ test("selects Claude Code and Codex with one-time npx confirmation and Bypass ga
   });
 });
 
+const signInCopy = "O Braid usa uma configuração do Codex separada da sua. Entre na conta uma vez. O Codex do terminal não muda.";
+const signInCard = (container) => container.getByRole("region", { name: "Entrar no Codex" });
+const signIns = (page) => page.evaluate(() => window.signInRequests);
+
+async function configureAgent(page, provider, npx) {
+  await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
+  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  await dialog.getByRole("radio", { name: provider }).check();
+  if (npx) await dialog.getByRole("checkbox", { name: `Confirmo executar ${npx} via npx` }).check();
+  await button(dialog, "Salvar configuração").click();
+  await expect(dialog).toBeHidden();
+}
+
+async function useCodexWithoutAccount(page) {
+  await page.evaluate(() => { window.codexAccount = false; });
+  await configureAgent(page, /Codex/, "@agentclientprotocol/codex-acp@2.16.1");
+}
+
+test("Codex asks to sign in once and can be cancelled", async ({ page }) => {
+  await useCodexWithoutAccount(page);
+  await openDeveloper(page);
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const card = signInCard(chat);
+  await expect(card).toHaveCount(0);
+  await prompt(page).fill("Crie um botão");
+  await prompt(page).press("Enter");
+  await expect(chat.getByRole("alert").filter({ hasText: "Entre na sua conta do Codex pelo Braid para continuar." })).toBeVisible();
+  await expect(card).toContainText(signInCopy);
+  await review(page, "codex-sign-in");
+
+  await button(card, "Entrar").click();
+  await expect(button(card, "Entrar")).toBeDisabled();
+  await review(page, "codex-sign-in-waiting");
+  // The other area shows the same wait, so nobody starts a second one.
+  await openDesigner(page);
+  const canvas = page.getByRole("region", { name: "Chat de Designer" });
+  await canvas.getByTitle("Conectar agente", { exact: true }).click();
+  await expect(button(signInCard(canvas), "Cancelar")).toBeVisible();
+  await expect(button(signInCard(canvas), "Entrar")).toBeDisabled();
+  await openDeveloper(page);
+  await button(card, "Cancelar").click();
+  await expect(button(card, "Entrar")).toBeEnabled();
+  // Giving up is not an error.
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  expect(await signIns(page)).toEqual(["start", "cancel"]);
+
+  await button(card, "Entrar").click();
+  await page.evaluate(() => window.finishSignIn("O tempo para entrar no Codex acabou. Tente de novo."));
+  await expect(card.getByRole("alert")).toHaveText("O tempo para entrar no Codex acabou. Tente de novo.");
+
+  await button(card, "Entrar").click();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await page.evaluate(() => window.finishSignIn());
+  await expect(card).toHaveCount(0);
+  await expect(chat.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
+  expect(await signIns(page)).toEqual(["start", "cancel", "start", "start"]);
+  // The request waits for the person: it may no longer be what they want.
+  expect(await page.evaluate(() => window.prompts.length)).toBe(0);
+  await button(chat, "Editar pedido").click();
+  await expect(prompt(page)).toHaveValue("Crie um botão");
+
+  // The account is the same in the other area.
+  await openDesigner(page);
+  await expect(signInCard(canvas)).toHaveCount(0);
+  await canvas.getByTitle("Conectar agente", { exact: true }).click();
+  await expect(canvas.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
+  expect(await signIns(page)).toHaveLength(4);
+});
+
+test("the sign-in to Codex goes on in every page of the chat", async ({ page }) => {
+  await useCodexWithoutAccount(page);
+  await openDeveloper(page);
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const card = signInCard(chat);
+  await chat.getByTitle("Ver detalhes da sessão ACP").click();
+  await button(chat, "Conectar agente").last().click();
+  await button(card, "Entrar").click();
+  for (const title of ["Eventos ACP", "Histórico de chats de Desenvolvedor", "Histórico de chats de Desenvolvedor"]) {
+    await chat.getByTitle(title, { exact: true }).click();
+    await expect(button(card, "Cancelar")).toBeVisible();
+  }
+  await expect(prompt(page)).toBeVisible();
+  expect(await signIns(page)).toEqual(["start"]);
+  await page.evaluate(() => window.finishSignIn());
+  await expect(chat.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
+});
+
+async function askForSignIn(page) {
+  await useCodexWithoutAccount(page);
+  await openDeveloper(page);
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  return { chat, card: signInCard(chat), connected: chat.getByTitle("Desconectar agente", { exact: true }) };
+}
+
+test("another connection error does not end the sign-in to Codex", async ({ page }) => {
+  const { chat, card, connected } = await askForSignIn(page);
+  await button(card, "Entrar").click();
+  await page.evaluate(() => { window.connectFailure = "ACP protocol error: falha qualquer"; window.codexAccount = true; });
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await expect(page.getByText("falha qualquer")).toBeVisible();
+  await expect(button(card, "Cancelar")).toBeVisible();
+  expect(await signIns(page)).toEqual(["start"]);
+  // After the login the card has nothing else to ask, even if the connection still fails.
+  await page.evaluate(() => window.finishSignIn());
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => { window.connectFailure = null; });
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await expect(connected).toBeVisible();
+});
+
+for (const kind of ["connection", "request"]) {
+  test(`the sign-in to Codex reconnects after a ${kind} that was on its way`, async ({ page }) => {
+    const { chat, card, connected } = await askForSignIn(page);
+    await button(card, "Entrar").click();
+    // Refused before the login ends, and delivered after it.
+    const answer = await holdAnswer(page, "acp_connect");
+    if (kind === "connection") await chat.getByTitle("Conectar agente", { exact: true }).click();
+    else {
+      await prompt(page).fill("Crie um botão");
+      await prompt(page).press("Enter");
+    }
+    await answer.held();
+    await page.evaluate(() => window.finishSignIn());
+    await expect(card).toHaveCount(0);
+    await answer.release();
+    await expect(connected).toBeVisible();
+    await expect(card).toHaveCount(0);
+    expect(await page.evaluate(() => window.connections)).toBe(3);
+    expect(await signIns(page)).toEqual(["start"]);
+  });
+}
+
+test("a login that Codex still refuses asks again instead of reconnecting forever", async ({ page }) => {
+  const { chat, card } = await askForSignIn(page);
+  await page.evaluate(() => { window.accountAfterSignIn = false; });
+  await button(card, "Entrar").click();
+  const answer = await holdAnswer(page, "acp_connect");
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await answer.held();
+  await page.evaluate(() => window.finishSignIn());
+  await expect(card).toHaveCount(0);
+  await answer.release();
+  await expect(button(card, "Entrar")).toBeEnabled();
+  await twoFrames(page);
+  expect(await page.evaluate(() => window.connections)).toBe(3);
+  expect(await signIns(page)).toEqual(["start"]);
+});
+
+test("the person can start again a sign-in that an earlier page left waiting", async ({ page }) => {
+  // The page that started it is gone, and the backend still waits.
+  await page.evaluate(() => { window.__TAURI_INTERNALS__.invoke("acp_sign_in", {}).catch(() => {}); });
+  const { card, connected } = await askForSignIn(page);
+  await button(card, "Entrar").click();
+  await expect(button(card, "Cancelar")).toBeVisible();
+  await expect.poll(() => signIns(page)).toEqual(["start", "cancel", "start"]);
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await page.evaluate(() => window.finishSignIn());
+  await expect(connected).toBeVisible();
+});
+
+test("giving up while the earlier sign-in still ends does not start another", async ({ page }) => {
+  const { card } = await askForSignIn(page);
+  const ending = await holdAnswer(page, "acp_cancel_sign_in");
+  await button(card, "Entrar").click();
+  await ending.held();
+  await button(card, "Cancelar").click();
+  await ending.release();
+  await expect(button(card, "Entrar")).toBeEnabled();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  expect(await signIns(page)).toEqual([]);
+});
+
+test("the sign-in to Codex keeps the keyboard in the card", async ({ page }) => {
+  const { card } = await askForSignIn(page);
+  const enter = button(card, "Entrar");
+  // A live region is only announced when it was already there.
+  const status = await card.getByRole("status").elementHandle();
+  await enter.focus();
+  await page.keyboard.press("Enter");
+  await expect(button(card, "Cancelar")).toBeVisible();
+  await expect(card.getByRole("status")).toHaveText("Conclua o login no navegador.");
+  await expect(enter).toBeFocused();
+  await expect(enter).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  expect(await signIns(page)).toEqual(["start"]);
+  await page.keyboard.press("Tab");
+  await expect(button(card, "Cancelar")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(button(card, "Cancelar")).toHaveCount(0);
+  await expect(enter).toBeFocused();
+  expect(await status.evaluate((element) => element.isConnected && element.checkVisibility())).toBe(true);
+
+  // Also when the wait ends by itself.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(button(card, "Cancelar")).toBeFocused();
+  await page.evaluate(() => window.finishSignIn("O tempo para entrar no Codex acabou. Tente de novo."));
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(enter).toBeFocused();
+});
+
+test("choosing another agent gives up the sign-in to Codex", async ({ page }) => {
+  await useCodexWithoutAccount(page);
+  await openDeveloper(page);
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await button(signInCard(chat), "Entrar").click();
+  await configureAgent(page, /Claude Code/, "@agentclientprotocol/claude-agent-acp@0.119.2");
+  await expect(signInCard(chat)).toHaveCount(0);
+  expect(await signIns(page)).toEqual(["start", "cancel"]);
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await expect(chat.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
+});
+
+test("a session of Codex that loses the account reconnects after the sign-in", async ({ page }) => {
+  await useCodexWithoutAccount(page);
+  await page.evaluate(() => { window.codexAccount = true; });
+  await openDeveloper(page);
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await expect(chat.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
+  await page.evaluate(() => { window.codexAccount = false; });
+  await prompt(page).fill("Crie um botão");
+  await prompt(page).press("Enter");
+  await button(signInCard(chat), "Entrar").click();
+  await page.evaluate(() => window.finishSignIn());
+  await expect(signInCard(chat)).toHaveCount(0);
+  await expect(chat.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.prompts.length)).toBe(1);
+});
+
+test("settings and diagnostics point to the account of Codex in Braid", async ({ page }) => {
+  await page.evaluate(() => { window.diagnosedLogin = false; });
+  await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
+  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  await dialog.getByRole("radio", { name: /Codex/ }).check();
+  const key = dialog.getByLabel(/CODEX_API_KEY/);
+  await expect(dialog).toContainText("CODEX_API_KEY (opcional — sem ela, a conta é pedida ao conectar)");
+  await expect(key).toHaveAttribute("placeholder", "Deixe vazio para entrar na conta pelo Braid");
+  const diagnostic = dialog.getByRole("region", { name: "Diagnóstico do agente" });
+  await button(diagnostic, "Diagnóstico").click();
+  await expect(diagnostic).toContainText("Login no Braid · Conecte o agente e use Entrar no Codex, no chat.");
+  await key.fill("sk-PRIVATE");
+  await page.evaluate(() => { window.diagnosedLogin = null; });
+  await button(diagnostic, "Diagnóstico").click();
+  await expect(diagnostic).toContainText("Login no Braid · Dispensado pela chave de API");
+  await expect(dialog).not.toContainText("codex login");
+  await expect(dialog).not.toContainText("sk-PRIVATE");
+});
+
 test("changes session model inline, updates the composer and persists it to settings", async ({ page }) => {
   await openDeveloper(page);
   const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });

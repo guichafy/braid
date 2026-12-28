@@ -1475,6 +1475,35 @@ test("routes each permission to the template agent before accepting its draft", 
   expect(await read(page, "personalTemplates")).toMatchObject([{ name: "Acesso", origin: "agent", profileId: "shadcn" }]);
 });
 
+test("the template builder signs in to Codex and goes on with the preview", async ({ page }) => {
+  await page.evaluate(() => { window.codexAccount = false; });
+  await button(page, "Criar template").click();
+  await button(page, "Configurar agente").click();
+  const dialog = page.getByRole("dialog", { name: "Agente e contexto do projeto" });
+  await dialog.getByRole("radio", { name: /Codex/ }).check();
+  await dialog.getByRole("checkbox", { name: "Confirmo executar @agentclientprotocol/codex-acp@2.16.1 via npx" }).check();
+  await button(dialog, "Salvar configuração").click();
+  await expect(dialog).toBeHidden();
+  await page.getByLabel("Nome do template").fill("Acesso");
+  await page.getByLabel("O que o agente deve criar?").fill("Crie um login");
+  await button(page, "Gerar prévia").click();
+
+  const card = page.getByRole("region", { name: "Entrar no Codex" });
+  await button(card, "Entrar").click();
+  await button(card, "Cancelar").click();
+  await button(card, "Entrar").click();
+  // The person can go on writing meanwhile.
+  await page.getByLabel("O que o agente deve criar?").fill("Crie um cadastro");
+  await expect(button(page, "Gerar prévia")).toBeDisabled();
+  expect(await read(page, "signInRequests")).toEqual(["start", "cancel", "start"]);
+  await page.evaluate(() => window.finishSignIn());
+  await expect(card).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => !!window.templateStudio.generation)).toBe(true);
+  expect(await page.evaluate(() => window.templateStudio.prepared)).toMatchObject([{ input: { prompt: "Crie um cadastro" } }]);
+  await page.evaluate(() => window.templateStudio.generation.finish("Cadastro"));
+  await expect(button(page, "Salvar template")).toBeEnabled();
+});
+
 test("discards a late template draft after cancellation without showing or saving it", async ({ page }) => {
   await startTemplateAgent(page);
   await button(page, "Interromper geração").click();

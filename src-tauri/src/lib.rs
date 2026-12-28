@@ -2063,6 +2063,7 @@ pub fn run() {
         .manage(storybook::monitor::CatalogMonitor::default())
         .manage(code_connect::styles::StyleHistory::default())
         .manage(workspace::template_studio::Studio::default())
+        .manage(acp::sign_in::CodexSignIn::default())
         .invoke_handler(tauri::generate_handler![
             get_workspace_state,
             mcp_server::activity::mcp_activity,
@@ -2205,6 +2206,8 @@ pub fn run() {
             acp_inventory,
             acp_connect,
             acp_disconnect,
+            acp::sign_in::acp_sign_in,
+            acp::sign_in::acp_cancel_sign_in,
             acp_send_prompt,
             acp_cancel_turn,
             acp_respond_permission,
@@ -2223,6 +2226,7 @@ pub fn run() {
                 storybook::monitor::replace(app, None);
                 let state = app.state::<ManagedAppState>();
                 tauri::async_runtime::block_on(async {
+                    app.state::<acp::sign_in::CodexSignIn>().cancel().await;
                     state.reset_sessions().await;
                     state.dev_server.stop_if_running(None).await;
                     state.workbench_preview.stop_if_running(None).await;

@@ -655,7 +655,9 @@ export function SettingsDialog({
         {providerMeta.apiKeyEnv && (
           <div>
             <label htmlFor="cfg-apikey" className="block font-medium text-body">
-              <code>{providerMeta.apiKeyEnv}</code> (opcional — usa <code>{providerMeta.loginHint}</code> se vazio)
+              <code>{providerMeta.apiKeyEnv}</code> {provider === "codex"
+                ? "(opcional — sem ela, a conta é pedida ao conectar)"
+                : <>(opcional — usa <code>{providerMeta.loginHint}</code> se vazio)</>}
             </label>
             <input
               id="cfg-apikey"
@@ -664,7 +666,9 @@ export function SettingsDialog({
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               disabled={useMock}
-              placeholder={`Deixe vazio para usar sessão autenticada (${providerMeta.loginHint})`}
+              placeholder={provider === "codex"
+                ? "Deixe vazio para entrar na conta pelo Braid"
+                : `Deixe vazio para usar sessão autenticada (${providerMeta.loginHint})`}
               className="mt-1 w-full rounded-lg border border-line bg-workspace px-2.5 py-2 font-mono text-xs text-ink disabled:opacity-45"
             />
           </div>

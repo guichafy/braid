@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, Plug, Store } from "lucide-react";
-import { isDevinCloud, isDevinSandbox, supportsLocalInventory } from "../agent/providers";
+import { asksForCodexAccount, isDevinCloud, isDevinSandbox, supportsLocalInventory } from "../agent/providers";
 import { sentServers } from "../agent/session";
 import { autoMcps, sessionResources, setAutoMcps } from "../agent/toolkit";
 import type { AgentController } from "../agent/useAgent";
@@ -175,6 +175,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
               </button>
             </div>
           </div>
+          {agent.needsSignIn && asksForCodexAccount(config) && <p>Use Entrar no Codex, no chat de Desenvolvedor, para conectar o agente.</p>}
           {!session.connected ? <p>Conecte o agente para consultar as skills e os MCPs disponíveis, sem enviar um pedido.</p> : (
             <>
               <p>Desmarque os recursos que o agente deve evitar nesta sessão. A escolha orienta os próximos pedidos e mantém as permissões do provedor.</p>

@@ -1,6 +1,7 @@
 import test from "node:test";
 import { sessionResources } from "../src/agent/toolkit.ts";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   buildInspectPrompt,
   elementOverlayBox,
@@ -27,7 +28,11 @@ import {
   vitePreferenceKey,
 } from "../src/agent/devServer.ts";
 import {
+  CODEX_SIGN_IN,
   PROVIDERS,
+  asksForCodexAccount,
+  isCodexSignIn,
+  usesCodexKey,
   agentDisplayName,
   binaryMatchesProvider,
   canShareCodeBrowser,
@@ -375,6 +380,30 @@ test("deriveChatTitle and buildHistoryContext normalize, strip fences, and keep 
   assert.match(tight, /Turnos anteriores omitidos/);
   assert.match(tight, /Ajuste o botão primário/);
   assert.doesNotMatch(tight, /Primeiro pedido antigo/);
+});
+
+test("the refusal of Codex is recognized by the text of the backend", () => {
+  const errors = readFileSync(new URL("../src-tauri/src/error.rs", import.meta.url), "utf8");
+  assert.equal(errors.match(/#\[error\("([^"]+)"\)\]\s*CodexSignIn,/)?.[1], CODEX_SIGN_IN);
+  assert.ok(isCodexSignIn(CODEX_SIGN_IN));
+  assert.ok(isCodexSignIn(new Error(CODEX_SIGN_IN)));
+  assert.ok(!isCodexSignIn("ACP protocol error: Faça login no Claude Code."));
+});
+
+test("only Codex without a key asks for the account", () => {
+  const codex = { provider: "codex", binary: "", args: [], useMockAgent: false, env: {} };
+  assert.ok(asksForCodexAccount(codex));
+  assert.ok(asksForCodexAccount({ ...codex, provider: null, binary: "/opt/codex-acp" }));
+  assert.ok(!asksForCodexAccount({ ...codex, provider: "claude_code" }));
+  assert.ok(!asksForCodexAccount({ ...codex, useMockAgent: true }));
+  for (const name of ["CODEX_API_KEY", "OPENAI_API_KEY"]) {
+    assert.ok(usesCodexKey({ ...codex, env: { [name]: "sk-PRIVATE" } }));
+    assert.ok(!asksForCodexAccount({ ...codex, env: { [name]: "sk-PRIVATE" } }));
+    assert.ok(asksForCodexAccount({ ...codex, env: { [name]: "  " } }));
+    assert.ok(!usesCodexKey({ ...codex, provider: "claude_code", env: { [name]: "sk-PRIVATE" } }));
+  }
+  // The login of the terminal is another one.
+  assert.doesNotMatch(PROVIDERS.codex.loginHint, /codex login/);
 });
 
 test("providers resolve explicitly or by binary, match known executables, and expose neutral metadata", () => {
