@@ -1171,8 +1171,8 @@ impl Connection {
         }
 
         if mcp_attached {
-            details.mcp_tools = if mcp_live && read_only_mcp {
-                crate::mcp_server::code_tool_names()
+            details.mcp_tools = if read_only_mcp {
+                crate::mcp_server::code_tool_names(mcp_live)
             } else {
                 crate::mcp_server::session_tool_names(mcp_live)
             };

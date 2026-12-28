@@ -15,7 +15,7 @@ use std::sync::Weak;
 
 const FILE: &str = "mcp-live-v1.json";
 const MAX_REQUEST: usize = 64 * 1024;
-const ALLOWED: &[&str] = &[
+pub(super) const ALLOWED: &[&str] = &[
     "list_documents",
     "list_frames",
     "query_nodes",

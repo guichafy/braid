@@ -1789,7 +1789,17 @@ export interface DesignGrounding {
     unmatchedProps: string[];
     ambiguousWith: GroundingCandidate[];
     staleOverride: boolean;
+    /** Key in `savedLinks`. With `staleOverride`, `match` is another component. */
+    savedLink?: string;
   }[];
+  savedLinks: Record<string, {
+    component: string;
+    importPath: string;
+    exportType: string;
+    notes?: string;
+    /** A fixed value wins over the prop of Figma. */
+    props: { figmaProp: string; codeProp: string; fixedValue?: string }[];
+  }>;
   tokens: TokenMatch[];
   icons: {
     name: string;

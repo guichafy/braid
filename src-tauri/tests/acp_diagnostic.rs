@@ -16,7 +16,8 @@ async fn guided_diagnostic_handshakes_with_acp_and_reads_empty_mcp_workspace() {
     };
     let report = diagnose(config, exe.into()).await.unwrap();
     assert!(report.executable && report.acp);
-    assert!(report.mcp_tools.unwrap() > 0);
+    // The list of Code, through the real process and the bridge.
+    assert_eq!(report.mcp_tools, Some(8));
     assert_eq!(report.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(report.login, None);
     assert!(!serde_json::to_string(&report).unwrap().contains(exe));

@@ -18,7 +18,8 @@ Leia [src-tauri/src/mcp_server/AGENTS.md](../../../src-tauri/src/mcp_server/AGEN
 ## Passo a passo
 
 1. **Defina o nível de acesso da ferramenta MCP (`src-tauri/src/mcp_server/mod.rs`):**
-   - **Leitura (`Access::ReadOnly`):** disponível em Designer, Desenvolvedor e snapshot de contingência. Nunca faz chamadas de rede nem altera disco/Canvas.
+   - **Leitura (`Access::ReadOnly`):** disponível em Designer, com ou sem a ponte ao vivo. A CLI externa só recebe as de `ALLOWED`. Nunca faz chamadas de rede nem altera disco/Canvas.
+   - **Desenvolvedor (`Access::Code`):** só as ferramentas de `CODE_TOOLS`, a lista fixa que vale em `tools/list`, na chamada por stdio e na ponte. As cinco primeiras também respondem pelo snapshot. Uma ferramenta de leitura nova não entra nela sozinha.
    - **Escrita no Canvas (`Access::Canvas`):** disponível apenas durante um turno de Design (`CanvasAccess` guard ativo). Toda mutação passa por `crate::editor` (`EditorOp` + `HistoryStack` + `library.rs`), usa rótulos `"Agente: ..."` e respeita o teto de 128 camadas por transação. `save_fig_document` fica restrita a `Access::Standalone`, e `apply_shadcn_theme` no MCP força `allow_disk_sync = false`.
    - **Comparação visual em Desenvolvedor:** apenas `compare_preview_to_figma` com `{}` sob `browser::visual_review::Gate` (máx. 6 chamadas por pedido).
 

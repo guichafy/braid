@@ -1777,7 +1777,7 @@ export default function App() {
               onUseInAgent={() => {
                 setSelectedNodeId(selectedFrameId);
                 prepareCodePrompt(
-                  "Revise os desvios de cor do frame em audit_ds_coverage. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.",
+                  "Revise os desvios de cor do frame em tokenDrift, de get_implementation_context. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.",
                   { attach: true },
                 );
               }}

@@ -389,15 +389,15 @@ fn desktop_snapshots_are_read_only_but_standalone_snapshots_stay_editable() {
     let original = std::fs::read(&path).unwrap();
     let mut fallback = Standalone::default();
     let create = json!({"name":"No mutation"});
-    assert!(fallback.call(&path, "list_frames", &json!({})).is_ok());
-    assert!(fallback.call(&path, "create_document", &create).is_err());
+    assert!(fallback.call(&path, "list_frames", &json!({}), Access::Standalone).is_ok());
+    assert!(fallback.call(&path, "create_document", &create, Access::Standalone).is_err());
     let mut loaded = load_workspace_from_snapshot(&path).unwrap();
     assert!(!execute_mcp_tool_on_workspace(&mut loaded, "create_document", &create).1);
     assert_eq!(std::fs::read(&path).unwrap(), original);
 
     persist_standalone_snapshot(&ws, &path).unwrap();
     Standalone::default()
-        .call(&path, "create_document", &create)
+        .call(&path, "create_document", &create, Access::Standalone)
         .unwrap();
     assert_eq!(
         load_workspace_from_snapshot(&path).unwrap().documents.len(),
@@ -500,11 +500,11 @@ fn list_tools_matches_the_transport_authority() {
 }
 
 #[test]
-fn comparison_is_only_advertised_for_live_read_only_sessions() {
+fn comparison_is_only_advertised_for_live_code_sessions() {
     let name = "compare_preview_to_figma";
     for live in [false, true] {
-        for access in [Access::ReadOnly, Access::Canvas, Access::Standalone] {
-            let expected = access == Access::ReadOnly && live;
+        for access in [Access::ReadOnly, Access::Code, Access::Canvas, Access::Standalone] {
+            let expected = access == Access::Code && live;
             let tools = stdio_schemas(access, live);
             let item = tools.as_array().unwrap().iter().find(|t| t["name"] == name);
             assert_eq!(item.is_some(), expected);
@@ -519,7 +519,7 @@ fn comparison_is_only_advertised_for_live_read_only_sessions() {
             }
         }
     }
-    assert!(code_tool_names().iter().any(|tool| tool == name));
+    assert!(code_tool_names(true).iter().any(|tool| tool == name));
     for live in [false, true] {
         assert!(!session_tool_names(live).iter().any(|tool| tool == name));
     }
@@ -623,6 +623,7 @@ fn tool_schemas_avoid_one_of_and_type_variant_props() {
     let sets = [
         ("canvas", stdio_schemas(Access::Canvas, true)),
         ("read_only", stdio_schemas(Access::ReadOnly, true)),
+        ("code", stdio_schemas(Access::Code, true)),
         ("standalone", mcp_tool_schemas()),
     ];
     for (label, schemas) in sets {
@@ -856,8 +857,6 @@ fn shadcn_context_and_paged_catalog_preserve_origins_without_exposing_registry_a
         .unwrap()
         .contains("example.org"));
     let mut saved = load_workspace_from_snapshot(&snapshot).unwrap();
-    assert_eq!(session_tool_names(true).len(), 39);
-    assert_eq!(code_tool_names().len(), 21);
     for state in [&mut ws, &mut saved] {
         let read = |state: &mut WorkspaceState, tool, args: Value| {
             let (text, changed) = dispatch(state, tool, &args, Access::ReadOnly).unwrap();
@@ -1265,7 +1264,7 @@ fn mcp_enforces_canvas_only_theme_depth_128_limit_no_oneof_and_code_readonly_iso
         assert!(!has_one_of_key(&schemas), "Found forbidden oneOf in MCP schema");
     }
 
-    // 4. On Code read-only bridge, all 4 new write tools fail while 2 new read tools succeed
+    // 4. While the Canvas bridge is closed, all 4 new write tools fail and 2 new read tools succeed
     assert!(dispatch(&mut ws, "list_component_sets", &json!({}), Access::ReadOnly).is_ok());
     assert!(dispatch(&mut ws, "list_variable_collections", &json!({}), Access::ReadOnly).is_ok());
     for write_tool in [
@@ -1275,7 +1274,8 @@ fn mcp_enforces_canvas_only_theme_depth_128_limit_no_oneof_and_code_readonly_iso
         "apply_shadcn_theme",
     ] {
         assert!(
-            dispatch(&mut ws, write_tool, &json!({}), Access::ReadOnly).is_err(),
+            dispatch(&mut ws, write_tool, &json!({}), Access::ReadOnly).is_err()
+                && dispatch(&mut ws, write_tool, &json!({}), Access::Code).is_err(),
             "{write_tool} must fail in ReadOnly mode"
         );
     }
@@ -1428,7 +1428,7 @@ fn compact_context_keeps_exact_rows_and_exports_safe_design_jsx() {
         "x",
         "",
         Some((&doc.id, &ir)),
-        &code_tool_names(),
+        &code_tool_names(true),
         "",
     );
     assert!(prompt.contains("row-62-end") && !prompt.contains("IR parcial"));
@@ -1500,21 +1500,19 @@ async fn grounding_is_only_available_on_code_and_never_writes() {
     let expected = crate::code_connect::grounding::report(&ws).unwrap();
     let workspace = Mutex::new(ws);
     let compare: CompareCallback = Arc::new(|| panic!("must not capture"));
-    for tool in ["get_design_grounding", "icon_map"] {
-        assert!(code_tool_names().contains(&tool.to_owned()));
-        assert!(!session_tool_names(true).contains(&tool.to_owned()));
-        let call = async |code: bool| {
-            bridge_response(
-                &workspace, "test", &json!({"token":"test","tool":tool,"args":{}}).to_string(),
-                &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare),
-            ).await
-        };
-        assert!(!call(false).await.ok);
-        let answer = call(true).await;
-        assert!(answer.ok);
-        let data: Value = serde_json::from_str(&answer.text).unwrap();
-        assert_eq!(&data, if tool == "icon_map" { &expected["icons"] } else { &expected });
-    }
+    let tool = "get_design_grounding";
+    assert!(code_tool_names(true).contains(&tool.to_owned()));
+    assert!(!session_tool_names(true).contains(&tool.to_owned()));
+    let call = async |code: bool| {
+        bridge_response(
+            &workspace, "test", &json!({"token":"test","tool":tool,"args":{}}).to_string(),
+            &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare),
+        ).await
+    };
+    assert!(!call(false).await.ok);
+    let answer = call(true).await;
+    assert!(answer.ok);
+    assert_eq!(serde_json::from_str::<Value>(&answer.text).unwrap(), expected);
     assert_eq!(std::fs::read_dir(repo.path()).unwrap().count(), 0);
 }
 
@@ -1532,7 +1530,7 @@ async fn design_diff_is_read_only_and_requires_code_and_exact_selection() {
             &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare),
         ).await
     };
-    assert!(code_tool_names().iter().any(|name| name=="design_diff"));
+    assert!(code_tool_names(true).iter().any(|name| name=="design_diff"));
     assert!(!session_tool_names(true).iter().any(|name| name=="design_diff"));
     assert!(!call(false,args.clone()).await.ok);
     assert!(!call(true,json!({"path":"other"})).await.ok);
@@ -1575,4 +1573,424 @@ fn batch_rolls_back_and_commits_one_canvas_history_entry() {
     assert_eq!(ws.documents[1].pages[0].children[0].name, before);
     args["updates"] = json!(vec![args["updates"][0].clone();129]);
     assert!(dispatch(&mut ws, "batch", &args, Access::Canvas).is_err());
+}
+
+const EIGHT: [&str; 8] = [
+    "list_frames",
+    "get_implementation_context",
+    "get_image_asset",
+    "render_frame_svg",
+    "get_design_tokens",
+    "get_design_grounding",
+    "design_diff",
+    "compare_preview_to_figma",
+];
+
+/// Valid arguments of each tool, so that a refusal never comes from them.
+fn valid_args(ws: &WorkspaceState, tool: &str) -> Value {
+    let doc = &ws.documents[1];
+    let frame = &doc.pages[0].children[0];
+    match tool {
+        "get_image_asset" => {
+            let avatar = &frame.children[0].children[0].children[0];
+            json!({"docId":doc.id,"nodeId":avatar.id,"imageHash":avatar.fills[0].image_hash})
+        }
+        "query_nodes" => json!({"docId":doc.id,"query":"//FRAME"}),
+        "lint_document" | "undo_last_batch" | "conversion_status" => json!({"docId":doc.id}),
+        "create_document" => json!({"name":"Novo.fig"}),
+        "create_frame" => json!({"docId":doc.id,"parentId":frame.id,"name":"Novo"}),
+        "update_node" => json!({"docId":doc.id,"nodeId":frame.id,"name":"Novo"}),
+        "delete_nodes" => json!({"docId":doc.id,"nodeIds":[frame.id]}),
+        "get_frame_ir" | "audit_ds_coverage" | "get_implementation_context" | "render_frame_svg"
+        | "design_diff" | "apply_auto_layout" => json!({"docId":doc.id,"nodeId":frame.id}),
+        _ => json!({}),
+    }
+}
+
+/// Every name that some session offers, or that Code had, apart from the eight.
+fn outside_code() -> Vec<String> {
+    let mut names = session_tool_names(true);
+    names.extend(tool_names(mcp_tool_schemas()));
+    names.extend(["icon_map", "unknown_tool", ""].map(str::to_owned));
+    names.retain(|name| !EIGHT.contains(&name.as_str()));
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[test]
+fn code_sessions_offer_exactly_the_eight_tools() {
+    assert_eq!(code_tool_names(true), EIGHT);
+    for tool in stdio_schemas(Access::Code, true).as_array().unwrap() {
+        assert!(tool["description"].is_string() && tool["inputSchema"]["type"] == "object", "{tool}");
+    }
+    // A client may still know the name of another tool from an earlier session.
+    for name in EIGHT {
+        assert_eq!(stdio_refusal(name, true, true), None, "{name}");
+    }
+    let others = outside_code();
+    assert!(others.len() > 30, "{others:?}");
+    for name in others {
+        assert_eq!(stdio_refusal(&name, true, true), Some(OUTSIDE_CODE), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn the_code_bridge_refuses_every_other_tool_by_name() {
+    let repo = tempfile::tempdir().unwrap();
+    let workspace = || {
+        let mut ws = WorkspaceState::legacy_fixture();
+        ws.target_repo_path = Some(repo.path().to_owned());
+        ws
+    };
+    let captures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let compare: CompareCallback = {
+        let captures = captures.clone();
+        Arc::new(move || {
+            captures.fetch_add(1, Ordering::AcqRel);
+            Box::pin(async { Ok("{}".into()) })
+        })
+    };
+    let call = async |workspace: &Mutex<WorkspaceState>, tool: &str, code: bool, gate: bool| {
+        let args = valid_args(&workspace.lock(), tool);
+        let line = json!({"token":"PRIVATE","tool":tool,"args":args}).to_string();
+        let notify = |_: &WorkspaceState| assert!(!code, "{tool} changed the Canvas");
+        let compare = code.then_some(&compare);
+        bridge_response(workspace, "PRIVATE", &line, &AtomicBool::new(gate), &notify, compare).await
+    };
+
+    let code = Mutex::new(workspace());
+    let before = json!(code.lock().documents);
+    // Whatever the gate of the other area says.
+    for gate in [false, true] {
+        for tool in outside_code() {
+            let answer = call(&code, &tool, true, gate).await;
+            assert!(!answer.ok, "{tool} ran");
+            assert_eq!(answer.text, OUTSIDE_CODE, "{tool}");
+        }
+    }
+    assert_eq!(json!(code.lock().documents), before);
+    assert!(code.lock().history.by_doc.is_empty());
+    assert_eq!(captures.load(Ordering::Acquire), 0);
+    assert_eq!(std::fs::read_dir(repo.path()).unwrap().count(), 0);
+
+    // The same bridge answers its own tools, and the same calls work in Designer.
+    for tool in EIGHT {
+        let answer = call(&code, tool, true, false).await;
+        assert!(answer.ok, "{tool}: {}", answer.text);
+    }
+    assert_eq!(captures.load(Ordering::Acquire), 1);
+    let canvas = Mutex::new(workspace());
+    for tool in [
+        "list_documents", "get_frame_ir", "audit_ds_coverage", "list_variable_collections", "get_code_connect",
+        "get_shadcn_context", "list_components", "get_active_design_system", "list_component_sets", "query_nodes",
+        "lint_document", "create_document", "create_frame", "update_node", "delete_nodes",
+    ] {
+        let answer = call(&canvas, tool, false, true).await;
+        assert!(answer.ok, "{tool}: {}", answer.text);
+    }
+    assert_eq!(canvas.lock().documents.len(), before.as_array().unwrap().len() + 1);
+    assert!(!canvas.lock().history.by_doc.is_empty());
+}
+
+#[test]
+fn the_offline_copy_offers_the_first_five() {
+    assert_eq!(code_tool_names(false), EIGHT[..5]);
+    for name in &EIGHT[..5] {
+        assert_eq!(stdio_refusal(name, true, false), None, "{name}");
+    }
+    for name in &EIGHT[5..] {
+        assert!(stdio_refusal(name, true, false).unwrap().contains("live Code session"), "{name}");
+    }
+    for name in outside_code() {
+        assert_eq!(stdio_refusal(&name, true, false), Some(OUTSIDE_CODE), "{name}");
+    }
+
+    // The copy answers the same as the live session, with the images left in files of their own.
+    let mut live = WorkspaceState::legacy_fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("context.json");
+    persist_read_only_snapshot(&live, &path).unwrap();
+    let mut copy = Standalone::default();
+    for name in &EIGHT[..5] {
+        let args = valid_args(&live, name);
+        let expected = dispatch(&mut live, name, &args, Access::Code).unwrap().0;
+        let answer = copy.call(&path, name, &args, Access::Code).unwrap();
+        // The order of some maps changes from one copy to another.
+        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!(text));
+        assert_eq!(read(&answer), read(&expected), "{name}");
+        if *name == "get_implementation_context" {
+            assert!(read(&answer)["tokenDrift"][0]["nodeId"].is_string());
+        }
+    }
+}
+
+/// The messages of a client, as they come in through stdio.
+#[test]
+fn the_stdio_server_of_code_applies_the_list_to_each_message() {
+    let ws = WorkspaceState::legacy_fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("context.json");
+    // It can be written to, so that only the list of Code stops a call.
+    persist_standalone_snapshot(&ws, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let server = |read_only: bool, bridge: Option<(&str, &str)>| StdioServer {
+        snapshot_path: &path,
+        bridge_addr: bridge.map(|it| it.0.to_owned()),
+        bridge_token: bridge.map(|it| it.1.to_owned()),
+        read_only,
+        standalone: Standalone::default(),
+    };
+    let send = |server: &mut StdioServer, method: &str, params: Value| {
+        let answer = server.answer(&json!({"jsonrpc":"2.0","id":7,"method":method,"params":params})).unwrap();
+        assert_eq!((&answer["jsonrpc"], &answer["id"]), (&json!("2.0"), &json!(7)));
+        answer["result"].clone()
+    };
+    let list = |server: &mut StdioServer| tool_names(send(server, "tools/list", json!({}))["tools"].clone());
+    // The error of the call, if any.
+    let call = |server: &mut StdioServer, tool: &str| {
+        let result = send(server, "tools/call", json!({"name":tool,"arguments":valid_args(&ws, tool)}));
+        (result["isError"] == true).then(|| result["content"][0]["text"].as_str().unwrap().to_owned())
+    };
+    // The client refuses this address before it opens a connection, which tells what reached the bridge.
+    let bridge = Some(("192.0.2.1:9", "PRIVATE"));
+    let reached = Some("The live MCP bridge must be local.");
+
+    let mut live = server(true, bridge);
+    assert_eq!(list(&mut live), EIGHT);
+    for tool in EIGHT {
+        assert_eq!(call(&mut live, tool).as_deref(), reached, "{tool}");
+    }
+    let mut offline = server(true, None);
+    assert_eq!(list(&mut offline), EIGHT[..5]);
+    for tool in &EIGHT[..5] {
+        assert_eq!(call(&mut offline, tool), None, "{tool}");
+    }
+    for tool in &EIGHT[5..] {
+        assert!(call(&mut offline, tool).unwrap().starts_with("A live Code session is required"), "{tool}");
+    }
+    for tool in outside_code() {
+        for server in [&mut live, &mut offline] {
+            assert_eq!(call(server, &tool).as_deref(), Some(OUTSIDE_CODE), "{tool}");
+        }
+        // The copy does not depend on the check that comes before it.
+        let args = valid_args(&ws, &tool);
+        let answer = Standalone::default().call(&path, &tool, &args, Access::Code);
+        assert_eq!(answer.unwrap_err(), OUTSIDE_CODE, "{tool}");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    // A name that is missing is not a way around.
+    assert_eq!(send(&mut offline, "tools/call", json!({}))["isError"], true);
+    // A notification has no answer, and does not run.
+    let silent = json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"list_frames"}});
+    assert!(offline.answer(&silent).is_none());
+    let unknown = offline.answer(&json!({"id":8,"method":"resources/list"})).unwrap();
+    assert_eq!((&unknown["id"], &unknown["error"]["code"]), (&json!(8), &json!(-32601)));
+
+    // The same messages in Designer.
+    let mut canvas = server(false, bridge);
+    assert_eq!(list(&mut canvas), session_tool_names(true));
+    assert_eq!(call(&mut canvas, "create_frame").as_deref(), reached);
+    let mut copy = server(false, None);
+    assert!(list(&mut copy).contains(&"create_document".into()));
+    assert_eq!(call(&mut copy, "create_document"), None);
+    assert_ne!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn design_and_the_external_cli_keep_their_tools() {
+    let canvas = session_tool_names(true);
+    assert_eq!(canvas.len(), 39);
+    // Without a live connection Designer only reads, and with one that is idle it has the same reading tools.
+    let offline = session_tool_names(false);
+    assert_eq!(offline.len(), 17);
+    assert_eq!(external::ALLOWED.len(), 10);
+    assert!(external::ALLOWED.iter().all(|name| offline.iter().any(|tool| tool == name)));
+    let mut ws = WorkspaceState::legacy_fixture();
+    for name in &offline {
+        assert!(canvas.contains(name), "{name}");
+        assert_eq!(stdio_refusal(name, false, true), None, "{name}");
+        assert_eq!(stdio_refusal(name, false, false), None, "{name}");
+        let args = valid_args(&ws, name);
+        // It reads the data of the app, and not only the workspace.
+        if name != "get_project_skills" {
+            assert!(dispatch(&mut ws, name, &args, Access::ReadOnly).is_ok(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn token_drift_comes_only_with_the_first_page() {
+    let mut ws = WorkspaceState::legacy_fixture();
+    let doc = &ws.documents[1];
+    let root = &doc.pages[0].children[0];
+    let mut args = json!({"docId":doc.id,"nodeId":root.id,"limit":2});
+    let audit: Value = serde_json::from_str(&try_execute(&mut ws, "audit_ds_coverage", &args).unwrap().0).unwrap();
+    let drift = audit["driftFindings"].as_array().unwrap();
+    assert!(!drift.is_empty() && drift.len() <= context::MAX_DRIFT);
+    let first = read_context(&mut ws, &args);
+    // The whole selection, and not only the layers of the page.
+    assert_eq!(first["tokenDrift"], audit["driftFindings"]);
+    assert_eq!(first["tokenDriftTotal"], drift.len());
+    args["compact"] = json!(true);
+    assert_eq!(read_context(&mut ws, &args)["tokenDrift"], first["tokenDrift"]);
+    args["offset"] = first["nextOffset"].clone();
+    let second = read_context(&mut ws, &args);
+    assert!(second.get("tokenDrift").is_none() && second.get("tokenDriftTotal").is_none());
+}
+
+#[test]
+fn token_drift_is_bounded_and_tells_how_much_there_is() {
+    let mut ws = WorkspaceState::initialize_with_sample();
+    let doc = &mut ws.documents[1];
+    let root = &mut doc.pages[0].children[0];
+    let mut row = root.clone();
+    row.children.clear();
+    row.strokes.clear();
+    row.fills.truncate(1);
+    row.fills[0].bound_variable = None;
+    root.fills.clear();
+    root.strokes.clear();
+    root.children = (0..300)
+        .map(|n| {
+            let mut row = row.clone();
+            row.id = format!("row-{n}");
+            row
+        })
+        .collect();
+    let mut args = json!({"docId":doc.id,"nodeId":root.id});
+    let page = read_context(&mut ws, &args);
+    assert_eq!(page["tokenDrift"].as_array().unwrap().len(), context::MAX_DRIFT);
+    assert_eq!(page["tokenDrift"][0]["nodeId"], "row-0");
+    assert_eq!(page["tokenDriftTotal"], 300);
+    // What was left out comes with a smaller selection.
+    args["nodeId"] = json!("row-299");
+    let page = read_context(&mut ws, &args);
+    assert_eq!(page["tokenDrift"][0]["nodeId"], "row-299");
+    assert_eq!(page["tokenDriftTotal"], 1);
+    // Nothing to fix is also an answer.
+    crate::editor::ops::find_node_mut(&mut ws.documents[1], "row-299").unwrap().fills.clear();
+    let page = read_context(&mut ws, &args);
+    assert_eq!((&page["tokenDrift"], &page["tokenDriftTotal"]), (&json!([]), &json!(0)));
+}
+
+#[test]
+fn grounding_brings_each_saved_link_once_with_its_identity() {
+    let repo = tempfile::tempdir().unwrap();
+    let mut ws = WorkspaceState::initialize_with_sample();
+    ws.target_repo_path = Some(repo.path().to_owned());
+    // The project has a similar component and one that a link points to. The export of the first link is
+    // gone, and the second one comes from a package, which is not in the scan.
+    let mut similar = ws.active_ds().catalog_components[0].clone();
+    similar.name = "Buttons".into();
+    similar.import_path = "@/shared/buttons".into();
+    similar.export_type = "named".into();
+    let mut found = similar.clone();
+    found.name = "Input".into();
+    found.import_path = "@/components/ui/Input".into();
+    ws.repo_scanned_components = vec![similar, found];
+    let links = &mut ws.active_ds_mut().code_connect.entries;
+    links.truncate(4);
+    let mut ignored = links[0].prop_mappings[1].clone();
+    ignored.figma_prop = "badge".into();
+    ignored.code_prop = " ".into();
+    links[0].prop_mappings.push(ignored);
+    links[0].figma_component_key = Some("team:button".into());
+    links[0].figma_name_pattern = "Button".into();
+    for (link, name) in links[1..3].iter_mut().zip(["Rating", "Stepper"]) {
+        link.figma_component_key = None;
+        link.figma_name_pattern = name.into();
+        link.component_name = name.into();
+        link.import_path = "@team/ui".into();
+        link.prop_mappings.clear();
+        link.notes = None;
+    }
+    // A file edited by hand can repeat an id, and a link that nothing uses is only noise.
+    links[2].id = links[1].id.clone();
+    (links[3].component_name, links[3].import_path) = ("Input".into(), "@/components/ui/Input".into());
+    let mut unused = links[1].clone();
+    unused.id = "unused".into();
+    links.push(unused);
+    let ids: Vec<_> = links.iter().map(|link| link.id.clone()).collect();
+    let input = links[3].figma_name_pattern.clone();
+    let sample = ws.documents.iter().flat_map(|doc| &doc.components).next().unwrap().clone();
+    let named = |name: &str, key: Option<&str>| {
+        let mut component = sample.clone();
+        component.name = name.into();
+        component.component_key = key.map(str::to_owned);
+        component
+    };
+    ws.documents[1].components = vec![
+        named("Size=Small", Some("team:button/small")),
+        named("Size=Large", Some("team:button/large")),
+        named("Button", None),
+        named("Rating", None),
+        named("Stepper", None),
+        named("Nothing like it", None),
+    ];
+
+    let body = code_context::read(&ws, "get_design_grounding", &json!({})).unwrap().unwrap();
+    let report: Value = serde_json::from_str(&body).unwrap();
+    let row = |name: &str| report["components"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap();
+    let link = |name: &str| &report["savedLinks"][row(name)["savedLink"].as_str().unwrap()];
+
+    // What the project has is only similar, and the link says which component the props belong to.
+    assert_eq!(row("Button")["match"]["component"], "Buttons");
+    assert_eq!(row("Button")["staleOverride"], true);
+    // A fixed value wins over the prop of Figma, and a mapping without a prop in the code is not used.
+    let button = json!({
+        "component":"Button","importPath":"@/components/ui/Button","exportType":"named",
+        "notes":"Primary brand action button",
+        "props":[
+            {"figmaProp":"variant","codeProp":"variant","fixedValue":"primary"},
+            {"figmaProp":"label","codeProp":"children"},
+        ],
+    });
+    assert_eq!(link("Button"), &button);
+    // The variants point to the same link, which comes once.
+    for name in ["Size=Small", "Size=Large"] {
+        assert_eq!(row(name)["savedLink"], ids[0], "{name}");
+    }
+    assert_eq!(body.matches("Primary brand action button").count(), 1);
+    for name in ["Rating", "Stepper"] {
+        assert_eq!((&row(name)["match"], &row(name)["staleOverride"]), (&Value::Null, &json!(true)), "{name}");
+        let package = json!({"component":name,"importPath":"@team/ui","exportType":"named","props":[]});
+        assert_eq!(link(name), &package);
+    }
+    assert_eq!(row(&input)["staleOverride"], false);
+    assert_eq!(link(&input)["component"], row(&input)["match"]["component"]);
+    assert!(row("Nothing like it").get("savedLink").is_none());
+    assert_eq!(report["savedLinks"].as_object().unwrap().len(), 4, "{}", report["savedLinks"]);
+    assert!(!body.contains("savedProps"));
+}
+
+#[test]
+fn design_tokens_bring_the_modes_of_each_collection() {
+    let (mut ws, _, _) = shadcn_workspace_with_library();
+    // Another file with a copy of the same library adds nothing, unlike a collection with the same name.
+    let library = ws.documents[0].clone();
+    let theme = library.variable_collections.iter().find(|c| c.name == "Theme").unwrap().clone();
+    let mut other = library.clone();
+    other.id = "other".into();
+    other.variable_collections[0].modes.truncate(1);
+    ws.documents.extend([library.clone(), other.clone()]);
+    let read = |ws: &mut WorkspaceState, access| -> Value {
+        let (text, changed) = dispatch(ws, "get_design_tokens", &json!({}), access).unwrap();
+        assert!(!changed);
+        serde_json::from_str(&text).unwrap()
+    };
+    let bundle = read(&mut ws, Access::Code);
+    let collections = bundle["collections"].as_array().unwrap();
+    assert!(collections.contains(&json!({
+        "name": "Theme", "defaultModeId": theme.default_mode_id, "modes": theme.modes,
+    })));
+    let style = collections.iter().find(|c| c["name"] == "Style").unwrap();
+    assert_eq!(style["modes"].as_array().unwrap().len(), 8);
+    assert!(style["modes"][0]["modeId"].is_string() && style["modes"][0]["name"].is_string());
+    assert_eq!(collections.len(), library.variable_collections.len() + 1);
+    // Nothing else changes, and Designer gets it too.
+    let mut tokens = bundle.clone();
+    tokens.as_object_mut().unwrap().remove("collections");
+    assert_eq!(tokens, json!(ws.design_tokens()));
+    assert_eq!(read(&mut ws, Access::Canvas), bundle);
 }

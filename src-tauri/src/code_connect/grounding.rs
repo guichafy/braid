@@ -1,5 +1,5 @@
 //! Read-only joins. Never expose component source, SVG markup or package contents.
-use super::{component_identity, CodeConnectRegistry};
+use super::{component_identity, CodeConnectEntry, CodeConnectRegistry};
 use crate::{
     acp::files::scoped_entry,
     design_systems::tokens_scanner::scan_repository_tokens,
@@ -9,7 +9,7 @@ use crate::{
     workspace::WorkspaceState,
     ManagedAppState,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -136,8 +136,48 @@ fn component(
         .filter(|_| existing.is_none())
         .map(|(_, c)| describe(c))
         .collect();
-    json!({"name":name,"componentKey":component_key,"match":best.map(describe),"matchedProps":matched,
-        "unmatchedProps":missing,"ambiguousWith":ambiguous,"staleOverride":saved.is_some() && existing.is_none()})
+    let mut row = json!({"name":name,"componentKey":component_key,"match":best.map(describe),"matchedProps":matched,
+        "unmatchedProps":missing,"ambiguousWith":ambiguous,"staleOverride":saved.is_some() && existing.is_none()});
+    if let Some(saved) = saved {
+        row["savedLink"] = json!(link_key(registry, saved));
+    }
+    row
+}
+
+/// The id of the link, as in the components of the implementation context. A file edited by hand can
+/// repeat one, and the row must never point to the link of another component.
+fn link_key(registry: &CodeConnectRegistry, saved: &CodeConnectEntry) -> String {
+    let earlier = registry.entries.iter().take_while(|e| !std::ptr::eq(*e, saved));
+    match earlier.filter(|e| e.id == saved.id).count() {
+        0 => saved.id.clone(),
+        n => format!("{}#{}", saved.id, n + 1),
+    }
+}
+
+/// What the person saved, apart from the rows: the match of a row can be another component, and the
+/// variants share the link. The props are the ones that `resolve_props` uses, where a fixed value wins.
+fn saved_links(registry: &CodeConnectRegistry, rows: &[Value]) -> Map<String, Value> {
+    let used: BTreeSet<_> = rows.iter().filter_map(|row| row["savedLink"].as_str()).collect();
+    let links = registry.entries.iter().map(|saved| (link_key(registry, saved), saved));
+    links
+        .filter(|(key, _)| used.contains(key.as_str()))
+        .map(|(key, saved)| {
+            let mappings = saved.prop_mappings.iter().filter(|m| !m.code_prop.trim().is_empty());
+            let props = mappings.map(|m| {
+                let mut prop = json!({"figmaProp":m.figma_prop,"codeProp":m.code_prop});
+                if let Some(value) = &m.fixed_value {
+                    prop["fixedValue"] = json!(value);
+                }
+                prop
+            });
+            let mut link = json!({"component":saved.component_name,"importPath":saved.import_path,
+                "exportType":saved.export_type,"props":props.collect::<Value>()});
+            if let Some(notes) = &saved.notes {
+                link["notes"] = json!(notes);
+            }
+            (key, link)
+        })
+        .collect()
 }
 
 fn icon_name(s: &str) -> String {
@@ -353,7 +393,8 @@ pub(crate) fn report(ws: &WorkspaceState) -> AppResult<Value> {
         &tokens.tokens,
         &tokens.observed_tokens,
     )?;
-    Ok(json!({"components":components,"tokens":scan.matches,"icons":icon_map(root,icons)}))
+    let links = saved_links(registry, &components);
+    Ok(json!({"components":components,"savedLinks":links,"tokens":scan.matches,"icons":icon_map(root,icons)}))
 }
 
 #[tauri::command]

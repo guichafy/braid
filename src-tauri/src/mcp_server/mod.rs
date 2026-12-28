@@ -107,6 +107,20 @@ struct BridgeResponse {
 }
 
 const COMPARE_PREVIEW: &str = "compare_preview_to_figma";
+
+/// What a Code session gets, whatever else is connected. The first five also work from the offline copy.
+pub(crate) const CODE_TOOLS: [&str; 8] = [
+    "list_frames",
+    "get_implementation_context",
+    "get_image_asset",
+    "render_frame_svg",
+    "get_design_tokens",
+    "get_design_grounding",
+    "design_diff",
+    COMPARE_PREVIEW,
+];
+const OUTSIDE_CODE: &str = "Tool unavailable in Code. Use only the tools listed in this session.";
+
 pub type CompareCallback =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>;
 
@@ -232,6 +246,14 @@ async fn bridge_response(
         }
     };
     let started = std::time::Instant::now();
+    // The bridge itself tells the area. The gate only belongs to the Canvas, which also reads while it is closed.
+    let access = if compare.is_some() {
+        Access::Code
+    } else if allow_design.load(Ordering::Acquire) {
+        Access::Canvas
+    } else {
+        Access::ReadOnly
+    };
     if req.tool == COMPARE_PREVIEW {
         // Run Chrome outside the workspace lock. Each call must acquire fresh
         // pixels and recheck the session, including after cancellation.
@@ -249,7 +271,7 @@ async fn bridge_response(
         };
     }
     let mut ws = workspace.lock();
-    if compare.is_some() {
+    if access == Access::Code {
         if let Some(result) = code_context::read(&ws, &req.tool, &req.args) {
             activity::record(&mut ws, "code", &req.tool, &req.args, started, result.is_ok(), false);
             return match result {
@@ -258,13 +280,8 @@ async fn bridge_response(
             };
         }
     }
-    let access = if allow_design.load(Ordering::Acquire) {
-        Access::Canvas
-    } else {
-        Access::ReadOnly
-    };
     let output = dispatch(&mut ws, &req.tool, &req.args, access);
-    let source = if compare.is_some() { "code" } else { "canvas" };
+    let source = if access == Access::Code { "code" } else { "canvas" };
     activity::record(&mut ws, source, &req.tool, &req.args, started, output.is_ok(), matches!(output, Ok((_, true))));
     match output {
         Ok((text, mutated)) => {
@@ -317,18 +334,13 @@ pub fn run_mcp_server_stdio(
     bridge_token: Option<String>,
     read_only: bool,
 ) -> ! {
-    let mut standalone = Standalone::default();
-    let live_bridge = bridge_addr.as_ref().is_some_and(|s| !s.is_empty())
-        && bridge_token.as_ref().is_some_and(|s| !s.is_empty());
-    // Enforce --read-only even when a client sends a cached write tool by name.
-    let allowed = read_only.then(|| {
-        if live_bridge {
-            code_tool_names()
-        } else {
-            session_tool_names(false)
-        }
-    });
-
+    let mut server = StdioServer {
+        snapshot_path,
+        bridge_addr,
+        bridge_token,
+        read_only,
+        standalone: Standalone::default(),
+    };
     let stdin = io::stdin();
     let mut stdout = io::stdout();
     let mut line = String::new();
@@ -341,113 +353,84 @@ pub fn run_mcp_server_stdio(
         if n == 0 {
             break;
         }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+        let Ok(message) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
         };
-
-        let Some(method) = req.get("method").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let id = req.get("id").cloned();
-        let params = req.get("params").cloned().unwrap_or(Value::Null);
-
-        match method {
-            "initialize" => {
-                if let Some(req_id) = id {
-                    write_mcp(
-                        &mut stdout,
-                        &json!({
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "result": initialize_result(&params, read_only)
-                        }),
-                    );
-                }
-            }
-            "notifications/initialized" => {}
-            "ping" => {
-                if let Some(id) = id {
-                    write_mcp(&mut stdout, &json!({"jsonrpc":"2.0","id":id,"result":{}}));
-                }
-            }
-            "tools/list" => {
-                if let Some(req_id) = id {
-                    // ACP hosts can cache tools across turns. The bridge enforces
-                    // the dynamic Design gate again for every write.
-                    let access = if read_only {
-                        Access::ReadOnly
-                    } else if bridge_addr.is_some() {
-                        Access::Canvas
-                    } else if standalone
-                        .load(snapshot_path)
-                        .is_ok_and(|(ws, _)| ws.mcp_read_only)
-                    {
-                        Access::ReadOnly
-                    } else {
-                        Access::Standalone
-                    };
-                    let tools = stdio_schemas(access, live_bridge);
-                    write_mcp(
-                        &mut stdout,
-                        &json!({
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "result": { "tools": tools }
-                        }),
-                    );
-                }
-            }
-            "tools/call" => {
-                if let Some(req_id) = id {
-                    let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                    let args = params.get("arguments").cloned().unwrap_or(json!({}));
-
-                    // Never replay a failed live request against a stale local copy.
-                    // A timed-out mutation may already have committed in the desktop app.
-                    let output = match (bridge_addr.as_deref(), bridge_token.as_deref()) {
-                        _ if tool_name == COMPARE_PREVIEW && !(read_only && live_bridge) => {
-                            Err("A live Code session is required for visual comparison.".into())
-                        }
-                        _ if allowed
-                            .as_ref()
-                            .is_some_and(|names| !names.iter().any(|name| name == tool_name)) =>
-                        {
-                            Err("Read-only MCP context. Tool unavailable in Code.".into())
-                        }
-                        (Some(addr), Some(token)) => {
-                            call_live_bridge(addr, token, tool_name, &args)
-                        }
-                        (None, None) => standalone.call(snapshot_path, tool_name, &args),
-                        _ => Err("Incomplete live bridge configuration.".into()),
-                    };
-                    write_mcp(
-                        &mut stdout,
-                        &json!({
-                            "jsonrpc":"2.0", "id":req_id, "result":tool_result(tool_name,output)
-                        }),
-                    );
-                }
-            }
-            _ => {
-                if let Some(req_id) = id {
-                    write_mcp(
-                        &mut stdout,
-                        &json!({
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "error": { "code": -32601, "message": format!("Unknown MCP method '{}'", method) }
-                        }),
-                    );
-                }
-            }
+        if let Some(answer) = server.answer(&message) {
+            write_mcp(&mut stdout, &answer);
         }
     }
 
     std::process::exit(0);
+}
+
+struct StdioServer<'a> {
+    snapshot_path: &'a Path,
+    bridge_addr: Option<String>,
+    bridge_token: Option<String>,
+    read_only: bool,
+    standalone: Standalone,
+}
+
+impl StdioServer<'_> {
+    /// The answer to one JSON-RPC message. A notification has none.
+    fn answer(&mut self, message: &Value) -> Option<Value> {
+        let method = message.get("method")?.as_str()?;
+        let id = message.get("id")?;
+        let params = message.get("params").unwrap_or(&Value::Null);
+        let result = match method {
+            "initialize" => initialize_result(params, self.read_only),
+            "notifications/initialized" => return None,
+            "ping" => json!({}),
+            "tools/list" => json!({ "tools": self.tools() }),
+            "tools/call" => {
+                let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                tool_result(tool, self.call(tool, &args))
+            }
+            _ => {
+                let error = json!({ "code": -32601, "message": format!("Unknown MCP method '{method}'") });
+                return Some(json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+            }
+        };
+        Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    }
+
+    fn live(&self) -> bool {
+        let set = |value: &Option<String>| value.as_ref().is_some_and(|s| !s.is_empty());
+        set(&self.bridge_addr) && set(&self.bridge_token)
+    }
+
+    fn tools(&mut self) -> Value {
+        // ACP hosts can cache tools across turns. The bridge enforces
+        // the dynamic Design gate again for every write.
+        let access = if self.read_only {
+            Access::Code
+        } else if self.bridge_addr.is_some() {
+            Access::Canvas
+        } else if self.standalone.load(self.snapshot_path).is_ok_and(|(ws, _)| ws.mcp_read_only) {
+            Access::ReadOnly
+        } else {
+            Access::Standalone
+        };
+        stdio_schemas(access, self.live())
+    }
+
+    fn call(&mut self, tool: &str, args: &Value) -> Result<String, String> {
+        if let Some(reason) = stdio_refusal(tool, self.read_only, self.live()) {
+            return Err(reason.into());
+        }
+        // Never replay a failed live request against a stale local copy.
+        // A timed-out mutation may already have committed in the desktop app.
+        match (self.bridge_addr.as_deref(), self.bridge_token.as_deref()) {
+            (Some(addr), Some(token)) => call_live_bridge(addr, token, tool, args),
+            (None, None) => {
+                let access = if self.read_only { Access::Code } else { Access::Standalone };
+                self.standalone.call(self.snapshot_path, tool, args, access)
+            }
+            _ => Err("Incomplete live bridge configuration.".into()),
+        }
+    }
 }
 
 fn tool_result(tool: &str, output: Result<String, String>) -> Value {
@@ -531,9 +514,9 @@ impl Standalone {
             .as_mut()
             .ok_or_else(|| "Snapshot unavailable".into())
     }
-    fn call(&mut self, path: &Path, tool: &str, args: &Value) -> Result<String, String> {
+    fn call(&mut self, path: &Path, tool: &str, args: &Value, access: Access) -> Result<String, String> {
         let (ws, stamp) = self.load(path)?;
-        let (out, mutated) = try_execute(ws, tool, args)?;
+        let (out, mutated) = dispatch(ws, tool, args, access)?;
         if mutated {
             resolve_cross_file_references(&mut ws.documents);
             if let Err(err) = persist_standalone_snapshot(ws, path) {
@@ -701,8 +684,8 @@ pub(crate) fn session_tool_names(live: bool) -> Vec<String> {
     }))
 }
 
-pub(crate) fn code_tool_names() -> Vec<String> {
-    tool_names(stdio_schemas(Access::ReadOnly, true))
+pub(crate) fn code_tool_names(live: bool) -> Vec<String> {
+    tool_names(stdio_schemas(Access::Code, live))
 }
 
 fn tool_names(schemas: Value) -> Vec<String> {
@@ -714,16 +697,36 @@ fn tool_names(schemas: Value) -> Vec<String> {
         .collect()
 }
 
+/// Enforce the list of the session even when a client sends a cached tool by name.
+fn stdio_refusal(tool: &str, read_only: bool, live: bool) -> Option<&'static str> {
+    if tool == COMPARE_PREVIEW && !(read_only && live) {
+        return Some("A live Code session is required for visual comparison.");
+    }
+    if !read_only || code_tools(live).contains(&tool) {
+        return None;
+    }
+    // The other tools of Code need the open project.
+    let reason = if CODE_TOOLS.contains(&tool) { "A live Code session is required for this tool." } else { OUTSIDE_CODE };
+    Some(reason)
+}
+
+fn code_tools(live: bool) -> &'static [&'static str] {
+    if live { &CODE_TOOLS } else { &CODE_TOOLS[..5] }
+}
+
 fn stdio_schemas(access: Access, live_bridge: bool) -> Value {
-    let compare = access == Access::ReadOnly && live_bridge;
     let mut tools = schemas_for(access);
-    if compare {
-        tools.as_array_mut().unwrap().extend(code_context::schemas());
-        tools.as_array_mut().unwrap().push(json!({
+    if access == Access::Code {
+        let known = tools.as_array_mut().unwrap();
+        known.extend(code_context::schemas());
+        known.push(json!({
             "name": COMPARE_PREVIEW,
             "description": "Compare the shared Chrome tab at scroll origin with animations stabilized 1:1 to the Figma selection attached to this Code turn. Live screenshots may differ. If the samples remain unstable, the measurement is withheld. Do not edit based on motion or scrolling. Returns differing pixel counts, pctAbove16, mean absolute RGB error, affected regions and expected styles. Inspect those regions with Chrome DevTools. After edits, wait for Fast Refresh or live updates and verify the expected DOM or style change in the same tab before measuring again. If unconfirmed, stop corrections and ask the user before reloading. Takes no paths and writes no files.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }));
+        let offered = code_tools(live_bridge).iter();
+        let offered = offered.filter_map(|name| known.iter().find(|tool| tool["name"] == *name).cloned());
+        return offered.collect();
     }
     tools
 }
@@ -794,7 +797,7 @@ fn schemas_for(access: Access) -> Value {
         },
         {
             "name": "get_design_tokens",
-            "description": "Return W3C DTCG tokens, CSS custom properties, and Tailwind v4 @theme extracted from loaded .fig files and active DS. `inUse` marks the tokens that the screens show. The stylesheets only have those, the linked ones and the ones of the Design System.",
+            "description": "Return W3C DTCG tokens, CSS custom properties, and Tailwind v4 @theme extracted from loaded .fig files and active DS. `inUse` marks the tokens that the screens show. The stylesheets only have those, the linked ones and the ones of the Design System. `collections` lists the modes of each variable collection.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -862,7 +865,7 @@ fn schemas_for(access: Access) -> Value {
             }
         }
     ]);
-    if access == Access::ReadOnly {
+    if access == Access::ReadOnly || access == Access::Code {
         return tools;
     }
     let mut writes = json!([
@@ -1198,9 +1201,11 @@ fn try_execute(
     dispatch(ws, tool_name, args, Access::Standalone)
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {
     ReadOnly,
+    /// Desenvolvedor: only `CODE_TOOLS`.
+    Code,
     Canvas,
     Standalone,
 }
@@ -1342,12 +1347,30 @@ fn list_variable_collections_mcp(ws: &WorkspaceState, args: &Value) -> Result<St
     Ok(json!({ "collections": collections }).to_string())
 }
 
+/// The modes behind the `modeValues` of the tokens. The ids are local to each file, so only a collection
+/// that says the same is a repetition.
+fn collection_modes(ws: &WorkspaceState) -> Vec<Value> {
+    let mut found = Vec::new();
+    for collection in ws.documents.iter().flat_map(|doc| &doc.variable_collections) {
+        let item = json!({
+            "name": collection.name, "defaultModeId": collection.default_mode_id, "modes": collection.modes,
+        });
+        if !found.contains(&item) {
+            found.push(item);
+        }
+    }
+    found
+}
+
 fn dispatch(
     ws: &mut WorkspaceState,
     tool_name: &str,
     args: &Value,
     access: Access,
 ) -> Result<(String, bool), String> {
+    if access == Access::Code && !CODE_TOOLS.contains(&tool_name) {
+        return Err(OUTSIDE_CODE.into());
+    }
     if !args.is_object() {
         return Err("Arguments must be a JSON object.".into());
     }
@@ -1487,7 +1510,11 @@ fn dispatch(
             json!(active).to_string()
         }
         "get_code_connect" => json!(ds.code_connect).to_string(),
-        "get_design_tokens" => json!(ws.design_tokens()).to_string(),
+        "get_design_tokens" => {
+            let mut bundle = json!(ws.design_tokens());
+            bundle["collections"] = json!(collection_modes(ws));
+            bundle.to_string()
+        }
         "list_components" => list_components(ws, args)?,
         "list_component_sets" => list_component_sets_mcp(ws, args)?,
         "list_variable_collections" => list_variable_collections_mcp(ws, args)?,
@@ -1500,7 +1527,7 @@ fn dispatch(
         "get_active_design_system" => json!(agent_profile(ds)).to_string(),
         // The only route to any mutation, including future write tools.
         _ => {
-            if ws.mcp_read_only || access == Access::ReadOnly {
+            if ws.mcp_read_only || access == Access::ReadOnly || access == Access::Code {
                 return Err("Read-only MCP context. Canvas edits require an active Design turn on the live bridge.".into());
             }
             if access != Access::Standalone && tool_name == "save_fig_document" {

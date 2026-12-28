@@ -48,7 +48,7 @@ pub(super) fn record(
 ) {
     static TOOLS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
         let mut names = session_tool_names(true);
-        names.extend(code_tool_names());
+        names.extend(code_tool_names(true));
         names
     });
     let Some(known) = TOOLS.iter().find(|x| x.as_str() == tool) else {
@@ -118,6 +118,23 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_tool_refused_in_code_is_recorded_as_a_failure() {
+        let workspace = Mutex::new(WorkspaceState::initialize_with_sample());
+        let compare: CompareCallback = Arc::new(|| panic!("must not capture"));
+        for (tool, ok) in [("list_documents", false), ("list_frames", true), ("private text", false)] {
+            let line = json!({"token":"t","tool":tool,"args":{}}).to_string();
+            let gate = AtomicBool::new(false);
+            let answer = bridge_response(&workspace, "t", &line, &gate, &|_| {}, Some(&compare)).await;
+            assert_eq!(answer.ok, ok, "{tool}");
+        }
+        let calls = json!(workspace.lock().mcp.calls);
+        let seen: Vec<_> = calls.as_array().unwrap().iter()
+            .map(|call| (call["tool"].as_str().unwrap(), call["source"].as_str().unwrap(), call["ok"] == true))
+            .collect();
+        assert_eq!(seen, [("list_frames", "code", true), ("list_documents", "code", false)]);
+    }
 
     #[test]
     fn activity_discards_free_form_fields_and_unknown_tools() {

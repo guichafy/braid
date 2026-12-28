@@ -1096,6 +1096,36 @@ async fn template_agent_creates_an_editable_archive_only_after_consent() {
 }
 
 #[tokio::test]
+async fn a_session_shows_the_tools_that_its_server_accepts() {
+    use crate::mcp_server::{code_tool_names, session_tool_names};
+    let folder = tempfile::tempdir().unwrap();
+    for (area, live, expected) in [
+        ("code", true, code_tool_names(true)),
+        ("code", false, code_tool_names(false)),
+        ("design", true, session_tool_names(true)),
+        ("design", false, session_tool_names(false)),
+    ] {
+        let mut cfg = config();
+        cfg.env.insert("BRAID_TEST_STDIO".into(), area.into());
+        let code = area == "code";
+        let servers = SessionServers {
+            bridge: live.then(|| ("localhost".into(), "PRIVATE".into())),
+            snapshot: (!live).then(|| folder.path().join("context.json")),
+            read_only: code,
+            devtools: code.then(|| json!({"name":"chrome-devtools","command":"node","args":[],"env":[]})),
+            ..Default::default()
+        };
+        let client = AcpClientManager::default();
+        let info = client
+            .connect_with_servers(cfg, folder.path().into(), servers, Arc::new(|_| {}))
+            .await
+            .unwrap();
+        assert_eq!(info.details.mcp_tools, expected, "{area} {live}");
+        client.disconnect().await;
+    }
+}
+
+#[tokio::test]
 async fn concurrent_canvas_and_code_sessions_keep_separate_tools_and_lifetimes() {
     let folder = tempfile::tempdir().unwrap();
     let code = AcpClientManager::default();
@@ -1575,7 +1605,7 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
         .details
         .mcp_tools
         .iter()
-        .any(|n| n == "get_shadcn_context"));
+        .any(|n| n == "get_design_grounding"));
     assert!(std::iter::from_fn(|| rx.try_recv().ok())
         .any(|evt| matches!(evt, AcpUiEvent::Error { message } if message.contains("shadcn"))));
     client.disconnect().await;

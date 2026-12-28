@@ -1,6 +1,8 @@
 # IR compacta e Design-JSX
 
-Em Designer e Desenvolvedor, use `get_implementation_context` com `docId`, `nodeId` e `compact: true`. Percorra `nextOffset` até `null`. Cada página contém até 64 camadas visíveis e seus próprios dicionários. O formato antigo continua disponível omitindo a opção. Em `get_frame_ir`, o padrão continua sendo Markdown.
+Em Designer e Desenvolvedor, use `get_implementation_context` com `docId`, `nodeId` e `compact: true`. Percorra `nextOffset` até `null`. Cada página contém até 64 camadas visíveis e seus próprios dicionários. O formato antigo continua disponível omitindo a opção. Em `get_frame_ir`, disponível em Designer e na CLI externa, o padrão continua sendo Markdown.
+
+A primeira página também traz `tokenDrift`, com os desvios de cor da seleção inteira, inclusive das camadas que vêm nas páginas seguintes. Cada item informa a camada, a cor usada e o token mais próximo. A lista tem até 64 itens, e `tokenDriftTotal` informa quantos existem. Para ver os demais, peça o contexto de uma camada menor.
 
 Para reconstruir uma camada, combine o corpo de `elements[template]` com os campos da ocorrência e substitua cada referência `{"style":"s0"}` pelo valor em `styles.s0`. Junte `textStyle` ao conteúdo e aos trechos de `text`. As coordenadas fracionárias, IDs e relações de parentesco permanecem em cada ocorrência. A contagem acontece depois de extrair corpos repetidos, de modo que um estilo exclusivo do corpo fica nele. Estilos nomeados e pinturas vinculadas continuam identificáveis mesmo com um uso. A resolução das props acontece antes do processamento.
 
@@ -14,10 +16,10 @@ Rode `BRAID_MEASURE_CONTEXT=1 cargo test --locked --manifest-path src-tauri/Carg
 
 | Amostra | Bytes originais | Bytes compactos | Tokens originais | Tokens compactos |
 | --- | ---: | ---: | ---: | ---: |
-| Frame com 63 instâncias de Button e posições fracionárias | 35.242 | 11.583 | 11.144 | 4.170 |
-| Quatro páginas do showcase gerado, 112 camadas visíveis | 95.104 | 79.873 | 31.586 | 26.648 |
+| Frame com 63 instâncias de Button e posições fracionárias | 35.278 | 11.619 | 11.152 | 4.178 |
+| Quatro páginas do showcase gerado, 112 camadas visíveis | 98.739 | 83.508 | 32.662 | 27.724 |
 
-No caso repetitivo, a redução medida foi de 67,1% em bytes e 62,6% em tokens. O teste exige redução de pelo menos 50% em bytes, expande e compara cada linha, confere os vínculos e verifica a última camada na seleção longa enviada ao ACP. A economia depende da repetição. Telas heterogêneas como o showcase usam menos referências.
+No caso repetitivo, a redução medida foi de 67,1% em bytes e 62,5% em tokens. O teste exige redução de pelo menos 50% em bytes, expande e compara cada linha, confere os vínculos e verifica a última camada na seleção longa enviada ao ACP. A economia depende da repetição. Telas heterogêneas como o showcase usam menos referências.
 
 ## Comparação do Dashboard
 
