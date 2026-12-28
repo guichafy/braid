@@ -573,7 +573,7 @@ export function installTauri() {
       packages: shown.map(({ on: _on, ...pkg }) =>
         ({ ...pkg, items: pkg.items.map(({ needs: _needs, remote: _remote, ...item }) => item) })),
       repository: isDefault || !repoPath ? [] : window.repositoryItems.map(({ copy, ...found }) => {
-        const item = { remote: false, ...found };
+        const item = { remote: false, within: [], ...found };
         const accepted = project.repository[item.id] ?? project.repository[copy];
         return { ...item, state: accepted === undefined ? "excluded" : accepted === item.hash ? "included" : "review" };
       }),
@@ -732,6 +732,11 @@ export function installTauri() {
       ? null : item.kind === "skill" ? `Já existe uma skill ${item.name} ligada` : `Já existe um MCP ${item.name} ligado`;
     const failed = sessions.has("code") ? window.failedServers : [];
     const damaged = window.projectToolkit.damaged ? "as escolhas do projeto" : lostDefault() && "o padrão do Design System";
+    // What stays out can still arrive whole, inside another file that goes.
+    const inside = (item) => {
+      const other = setup.repository.find((it) => it.state === "included" && item.within.includes(it.id));
+      return other ? `O conteúdo já vai com ${other.name}` : null;
+    };
     const entries = [
       { id: "braid/mcp:braid@app", kind: "mcp", name: "Braid", from: "Braid", reason: setup.braid ? null : "Desligado" },
       ...(damaged ? [{
@@ -748,7 +753,8 @@ export function installTauri() {
       }))),
       ...setup.repository.map((item) => ({
         id: `repository/${item.id}@${item.hash.slice(0, 12)}`, kind: item.kind, name: item.name, from: "Encontrados no repositório",
-        reason: item.blocked ?? { excluded: "Desligado", review: "Precisa de revisão" }[item.state] ?? taken(item) ?? refused ?? notTaken(item.kind)
+        reason: item.blocked ?? (item.state !== "included" && !refused && !notTaken(item.kind) ? inside(item) : null)
+          ?? { excluded: "Desligado", review: "Precisa de revisão" }[item.state] ?? taken(item) ?? refused ?? notTaken(item.kind)
           ?? (lacks(item) ? lackReason(item.needs) : null),
       })),
       ...(config.useMockAgent || flag("--cloud") || provider === "custom" ? [] : [{

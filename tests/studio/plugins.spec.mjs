@@ -29,6 +29,9 @@ async function configureDevin(page, findings, { hash = "one", remembered = true 
 test.beforeEach(async ({ page }) => {
   await serveApp(page);
   await page.addInitScript(installTauri);
+  await page.addInitScript(() => {
+    window.projectDocuments = { detectedShadcn: { uiAlias: "@/components/ui", registries: [], base: "radix" } };
+  });
   await page.goto(origin);
   await button(page, "Abrir projeto").click();
   await expect(viewSelect(page)).toHaveValue("canvas");
@@ -1639,6 +1642,26 @@ test("dismissing keeps the option in Plugins", async ({ page }) => {
   await expect(offer(page)).toBeVisible();
 });
 
+test("a project without shadcn/ui is only offered the default in Plugins", async ({ page }) => {
+  // The one of shadcn/ui is also the profile of a project that nobody configured, such as one in Vue.
+  await page.reload();
+  await page.evaluate(() => { window.projectDocuments = {}; });
+  await button(page, "Abrir projeto").click();
+  await setRepository(page, [repositoryItem("mcp:docs")]);
+  await readSetup(page, () => openDeveloper(page, "app"));
+  // The rest of the notice goes on.
+  await expect(button(developer(page), "1 item do repositório não incluído")).toBeVisible();
+  await expect(offer(page)).toHaveCount(0);
+  await openPlugins(page);
+  await expect(group(page, "Ainda não conectado")).toBeVisible();
+  await expect(button(catalog(page), useDefault)).toBeVisible();
+  // `shadcn init` ran outside the app.
+  await readSetup(page, () => openDeveloper(page, "app"));
+  await expect(offer(page)).toHaveCount(0);
+  await page.evaluate(() => window.emitCatalogUpdate({ detectedShadcn: { uiAlias: "@/components/ui", registries: [] } }));
+  await expect(offer(page)).toBeVisible();
+});
+
 test("a server that fails to start can be tried again", async ({ page }) => {
   await follow(page);
   await page.evaluate(() => { window.failedServers = ["plugin:shadcn/mcp:shadcn"]; });
@@ -1687,6 +1710,42 @@ test("the chat says that AGENTS.md is not included", async ({ page }) => {
   await setRepository(page, [repositoryItem("mcp:docs")]);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(button(developer(page), "1 item do repositório não incluído")).toBeVisible();
+});
+
+test("the chat and Plugins agree about instructions that another file brings", async ({ page }) => {
+  // As in a project that the app created.
+  await follow(page);
+  const agents = (more) => repositoryItem("instructions:AGENTS.md", { within: ["instructions:CLAUDE.md"], ...more });
+  await setRepository(page, [repositoryItem("instructions:CLAUDE.md"), agents()]);
+  await openDeveloper(page, "app");
+  await button(developer(page), "2 itens do repositório não incluídos").click();
+  const found = group(page, "Encontrados no repositório");
+  const row = found.getByRole("article", { name: "Instruções AGENTS.md" });
+  const says = "O conteúdo já está em CLAUDE.md, que foi incluído.";
+  await expect(row).not.toContainText(says);
+  await toggle(found, "Instruções CLAUDE.md").click();
+  await button(dialogOf(page, "Incluir Instruções CLAUDE.md"), "Incluir").click();
+  await expect(row).toContainText(says);
+  await expect(toggle(found, "Instruções AGENTS.md")).not.toBeChecked();
+  await review(page, "plugins-covered");
+  await view(page, "O que o agente recebe").click();
+  await expect(group(page, "Fica de fora").getByRole("listitem").filter({ hasText: "AGENTS.md" })).toContainText("O conteúdo já vai com CLAUDE.md");
+  await view(page, "Instalados").click();
+  await readSetup(page, () => openDeveloper(page, "app"));
+  await expect(developer(page).getByRole("button", { name: /não incluído/ })).toHaveCount(0);
+
+  // The person had included it before, and the one that brings it is current.
+  await page.evaluate(() => { window.projectToolkit.repository["instructions:AGENTS.md"] = "an-older-hash"; });
+  await openPlugins(page);
+  await expect(row).toContainText(says);
+  await expect(row).not.toContainText("o agente não o recebe");
+  // Now the two changed.
+  await setRepository(page, [repositoryItem("instructions:CLAUDE.md", { hash: "another-hash" }), agents()]);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(row).toContainText("o agente não o recebe");
+  await expect(row).not.toContainText(says);
+  await openDeveloper(page, "app");
+  await expect(button(developer(page), "2 itens do repositório não incluídos")).toBeVisible();
 });
 
 test("the offer turns on only what it said, and says what changed", async ({ page }) => {

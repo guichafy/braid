@@ -86,6 +86,8 @@ pub(crate) struct RepositoryItem {
     /// Id of the same skill in the other folder when it is not an item: it has the same content, is a link
     /// or is gone. Who accepted that id accepted this content, if the hash is the same.
     pub copy: Option<String>,
+    /// Ids of the other instructions that have all of this one, so that it is enough to include one of them.
+    pub within: Vec<String>,
 }
 
 impl RepositoryItem {
@@ -124,13 +126,34 @@ struct Instructions {
     within: Vec<(String, String)>,
 }
 
+impl Instructions {
+    /// The file that only imports this one says the same, in the two directions.
+    fn has(&self, other: &Self) -> bool {
+        self.text == other.text || self.imports(other)
+    }
+
+    fn imports(&self, other: &Self) -> bool {
+        let path = fold(&other.path);
+        self.within.iter().any(|(name, text)| *name == path && *text == other.text)
+    }
+}
+
 struct Entry {
     item: RepositoryItem,
     loaded: Loaded,
 }
 
 pub(crate) fn scan(root: &Path) -> Vec<RepositoryItem> {
-    read(root).into_iter().map(|entry| entry.item).collect()
+    let mut found = read(root);
+    for index in 0..found.len() {
+        let Loaded::Text(own) = &found[index].loaded else {
+            continue;
+        };
+        let others = found.iter().filter(|other| other.item.id != found[index].item.id);
+        let others = others.filter(|other| matches!(&other.loaded, Loaded::Text(text) if text.has(own)));
+        found[index].item.within = others.map(|other| other.item.id.clone()).collect();
+    }
+    found.into_iter().map(|entry| entry.item).collect()
 }
 
 /// `accepted` has the hash of each item id. `taken` holds the ids already enabled by packages, such as
@@ -191,12 +214,11 @@ pub(crate) fn included(
     refused.extend(gone.map(|id| (id.clone(), "Não está mais no repositório".into())));
     // One at a time, so that the file that has the other is still there.
     for index in (0..texts.len()).rev() {
-        let own = (fold(&texts[index].path), texts[index].text.clone());
         let mut others = texts
             .iter()
             .enumerate()
             .filter(|(other, _)| *other != index);
-        if others.any(|(_, other)| other.within.contains(&own)) {
+        if others.any(|(_, other)| other.imports(&texts[index])) {
             texts.remove(index);
         }
     }
@@ -250,6 +272,7 @@ impl Entry {
             blocked: Some(reason),
             copy: None,
             remote: false,
+            within: Vec::new(),
         };
         Self {
             item,
@@ -408,6 +431,7 @@ fn skill(root: &Path, home: &str, name: &OsString, room: &mut Room) -> Option<En
             blocked: None,
             copy: None,
             remote: false,
+            within: Vec::new(),
         },
         loaded: Loaded::Item(item, files),
     })
@@ -536,6 +560,7 @@ fn server(name: &str, definition: &Value) -> Entry {
             hash: hex(&Sha256::digest(sorted(definition).to_string())),
             blocked: None,
             copy: None,
+            within: Vec::new(),
         },
         loaded: Loaded::Item(item, Vec::new()),
     }
@@ -718,6 +743,7 @@ fn hook(event: &str, matcher: Option<&Value>, definition: &Value) -> Option<Entr
             blocked: None,
             copy: None,
             remote: false,
+            within: Vec::new(),
         },
         loaded: Loaded::Item(item, Vec::new()),
     })
@@ -877,6 +903,7 @@ fn text(root: &Path, path: &str) -> Option<Entry> {
             blocked: None,
             copy: None,
             remote: false,
+            within: Vec::new(),
         },
         loaded: Loaded::Text(text),
     })

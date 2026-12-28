@@ -1313,6 +1313,8 @@ export interface RepositoryItem {
   hash: string;
   /** Why it can never be included as it is. */
   blocked: string | null;
+  /** Ids of the other instructions that have all of this one. */
+  within: string[];
   state: "included" | "excluded" | "review";
 }
 
