@@ -57,18 +57,78 @@ Consulte [Pontos de restauração, worktrees e prévias](iteracao-em-code.md) pa
 
 ### Plugins do agente
 
-Cada Design System tem um [padrão de plugins, skills e MCPs](guia-de-uso.md#plugins-de-cada-design-system), e o projeto o segue ou o personaliza em **Componentes → Plugins**. Cada item tem uma versão fixa. O repositório guarda somente os nomes escolhidos, nunca comandos ou endereços.
+Em **Componentes → Plugins**, a pessoa decide o que o agente de **Desenvolvedor** recebe. O [guia de uso](guia-de-uso.md#plugins-de-cada-design-system) mostra as visões, os estados e as ações. Aqui estão as regras por trás delas.
 
-- O Braid traz os 22 arquivos da [versão oficial](https://github.com/shadcn-ui/ui/tree/7d685c2bd1f478c9227ccf762c5724d98d15bbcd/skills/shadcn) da skill shadcn, sem adaptações, e não precisa de rede para usá-los. Eles vêm aprovados nos perfis shadcn. Um pacote só vai para o agente se os arquivos guardados nos dados do app forem os mesmos da aprovação.
-- **Explorar** permite cadastrar, ativar e remover [fontes](../src-tauri/marketplace/README.md), que valem para todos os projetos deste computador. A visão descobre skills em repositórios públicos e valida pacotes MCP no npm. A pesquisa é local. A aprovação fixa o commit ou a versão para o perfil ativo do projeto, neste computador. Desativar uma fonte preserva os projetos e a sessão. O Context7 envia consultas ao serviço externo.
-- **Instalar** exige um projeto que já use o padrão do Design System e mostra a origem, a versão e os avisos antes de baixar. O Braid baixa a pasta da skill direto do GitHub, no commit exibido, confere o conteúdo e guarda nos dados do app. O repositório não muda, e as pastas de skills que já existem nele continuam como estão. A [skill do shadcn](https://ui.shadcn.com/docs/skills) libera comandos da CLI do shadcn sem pedir permissão no Claude Code. A aba mostra esse aviso. O Devin ainda lê as skills de `.agents/skills` do repositório e, fora do `--sandbox`, recebe a lista das que não se aplicam à sessão. Se não for possível montar a lista, o agente conecta e o Braid avisa. O Claude Code e o Codex [começam sem elas](#o-que-a-sessão-não-lê). As verificações aprendidas pelo Braid são outra coisa.
-- Em projetos criados pelo Braid, toda conexão local de Desenvolvedor recebe as skills e os MCPs do conjunto do perfil, inclusive quando o primeiro pedido inicia a sessão. Nos projetos que você só abriu, a sessão começa sem eles. A conexão vale para o perfil e o Design System que você viu: outro perfil do mesmo projeto, inclusive um que chegue por `git pull`, começa sem itens, mesmo que use o mesmo padrão. Um perfil já conectado continua conectado quando você volta a ele. O npx instala e executa a versão fixada de cada pacote sob demanda. As mudanças valem na próxima conexão: a barra da aba conta as que ainda não chegaram ao agente e oferece **Reconectar**. O Braid envia os servidores via ACP e não grava as configurações pessoais do agente. O simulador, o Canvas, os templates e o Devin em cloud ou sandbox não recebem nenhum desses itens. Um agente **Personalizado** recebe só os MCPs, e um MCP remoto só vai se o agente aceitar esse tipo. As skills, os comandos, os subagentes, os hooks e as instruções ficam fora, porque o Braid não sabe de onde esse agente os lê. Os MCPs da configuração pessoal do agente não entram na sessão. Um MCP que precisa de uma variável ausente fica fora sozinho, com o aviso `Falta a variável <NOME>`. Sem o npx neste computador, ficam fora só os MCPs que dependem dele. Um pacote cujos arquivos mudaram ou que não pode ser montado também fica fora sem impedir a conexão. Se os dados do app sobre o projeto estiverem danificados, o agente conecta sem os itens e avisa, e nada do projeto aparece como aprovado. A primeira mudança guarda o arquivo danificado como `*.damaged.json`, no lugar de uma cópia anterior, e recomeça sem aprovações. O Devin volta a perguntar sobre o repositório. Se o arquivo danificado for o do padrão do Design System, os projetos que o seguem também conectam sem os itens. Ele só é trocado, do mesmo jeito, quando você conecta um projeto, volta ao padrão ou muda um item que depende dele. O padrão recomeça com o que acompanha o app, tudo desligado, para você ligar o que quiser. Se o sistema apagar os arquivos da sessão, o Braid os recria com o mesmo conteúdo antes do próximo pedido ou pede para reconectar.
-- **Sessão** mostra os servidores enviados ao agente. Isso não garante que o provedor tenha iniciado os processos. O Codex recebe até 30 segundos para iniciá-los. Uma falha informada na negociação gera um aviso e retira só aquele servidor.
-- **O que o agente recebe** lista o que vai na próxima conexão e o que fica de fora, com o motivo de cada item. O Devin ainda pode usar skills e subagentes de `~/.agents`, regras de `~/.devin` e plugins da conta. O Braid não controla a configuração de um agente **Personalizado**. O inventário local do Devin fica nos detalhes da sessão, no chat.
-- **Encontrados no repositório** mostra skills, MCPs, hooks e instruções que o projeto traz. O agente só recebe o que você incluir depois de revisar. Se o conteúdo mudar, o item volta a **Precisa de revisão**.
-- As verificações aprendidas em **Skills do projeto** são ativadas ou desativadas só no chat, em **Skills**.
-- Reconectar reinicia apenas a sessão de Desenvolvedor e mantém o histórico visível. Ao usar a prévia compartilhada, abra a página antes de conectar os MCPs, pois a troca de página compartilhada pode encerrar a sessão.
-- O pedido ao agente cita só as skills que a sessão recebeu, e só fala das ferramentas do MCP do Braid quando ele foi enviado. O repositório pode citar um nome, mas não aprovar o recurso. Desligar um item também retira a aprovação dele neste computador. Se o arquivo do repositório for editado ou apagado, o item precisa de uma nova revisão e não volta à sessão, nem pelo padrão do Design System.
+#### Quem decide
+
+- **Só vale o que foi aprovado neste computador.** O repositório guarda em `.braid/design-systems.json` apenas os nomes escolhidos, nunca comandos, endereços ou conteúdo. Um nome que chega por `git pull` espera a revisão.
+- **A aprovação é do conteúdo.** Cada item tem uma versão fixa, e o app compara os arquivos guardados com os aprovados antes de cada conexão. Se o conteúdo mudar com a tela aberta, a aprovação é recusada.
+- **Desligar retira a aprovação.** Se o arquivo do repositório voltar a citar o item, ou for editado ou apagado, o item precisa de uma nova revisão. Ele não volta pelo padrão do Design System.
+- **O que o repositório traz começa de fora.** Skills de `.claude/skills` e `.agents/skills`, MCPs de `.mcp.json`, hooks de `.claude/settings.json` e as instruções `CLAUDE.md` e `AGENTS.md` da raiz só vão ao agente depois de incluídos. Se o conteúdo mudar, o Braid pede outra revisão.
+
+#### Conexão por perfil
+
+O projeto recebe os itens depois de conectado ao padrão do Design System. Os projetos criados pelo Braid já nascem conectados. Nos que a pessoa só abriu, a sessão começa sem os itens do padrão.
+
+A conexão vale para o perfil e o Design System vistos na tela. Outro perfil do mesmo projeto, inclusive um que chegue por `git pull`, começa sem itens, mesmo que use o mesmo padrão. Voltar a um perfil já conectado não pede nada.
+
+O que foi incluído de **Encontrados no repositório** e a chave do **Braid** não dependem dessa conexão.
+
+#### O que cada agente recebe
+
+| Agente | Skills | MCPs | Instruções | Comandos, subagentes e hooks |
+| --- | --- | --- | --- | --- |
+| **Claude Code** | Sim | Sim | Sim | Sim |
+| **Codex** | Sim | Sim | Sim | Não |
+| **Devin CLI** local | Sim | Sim | Sim, no primeiro pedido | Não |
+| **Personalizado** | Não | Sim, e os remotos só se o agente aceitar | Não | Não |
+| Simulador e Devin em `--cloud` ou `--sandbox` | Não | Não | Não | Não |
+
+O agente de **Designer** e a prévia de templates também não recebem esses itens. O MCP do Braid é separado: vai sempre para os dois e, em **Desenvolvedor**, segue a chave do item **Braid**.
+
+O Braid envia os servidores via ACP e não grava nada na configuração pessoal do agente. O pedido cita só as skills que a sessão recebeu e só fala das ferramentas do MCP do Braid quando ele foi enviado.
+
+Um agente **Personalizado** não é isolado: além dos MCPs enviados, ele usa a própria configuração, que o Braid não controla. Para os demais, consulte [o que a sessão não lê](#o-que-a-sessão-não-lê).
+
+#### Quando um item fica fora
+
+Um item com problema não impede a conexão. **O que o agente recebe** lista o que vai na próxima conexão e o motivo de cada ausência:
+
+- **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`.
+- **Falta o npx:** ficam fora só os MCPs que dependem dele. O npx instala e executa a versão fixada de cada pacote sob demanda.
+- **Os arquivos mudaram:** o pacote fica fora se os arquivos guardados não forem os aprovados ou não puderem ser montados.
+- **O servidor não iniciou:** uma falha informada na negociação gera um aviso e retira só aquele servidor. O Codex recebe até 30 segundos para iniciá-los.
+
+**Sessão** mostra os servidores enviados. Isso não garante que o provedor tenha iniciado os processos.
+
+O Devin ainda lê as skills de `.agents/skills` do repositório e, fora do `--sandbox`, recebe a lista das que não se aplicam à sessão. É um pedido em texto, não um bloqueio. Se não for possível montar a lista, o agente conecta e o Braid avisa.
+
+#### Mudanças e reconexão
+
+As mudanças valem na próxima conexão. A barra da aba conta as que ainda não chegaram ao agente e oferece **Reconectar**, que inicia uma sessão nova só em **Desenvolvedor** e mantém o histórico visível. Ao usar a prévia compartilhada, abra a página antes de conectar os MCPs, pois a troca de página pode encerrar a sessão.
+
+As verificações aprendidas em **Skills do projeto** são outra coisa e ficam só no chat, em [**Skills**](#skills-e-revisão).
+
+#### Skill oficial e Explorar
+
+- O Braid traz os 22 arquivos da [versão oficial](https://github.com/shadcn-ui/ui/tree/7d685c2bd1f478c9227ccf762c5724d98d15bbcd/skills/shadcn) da skill shadcn, sem adaptações, e não precisa de rede para usá-los. Eles vêm aprovados no padrão dos perfis shadcn. A [skill](https://ui.shadcn.com/docs/skills) libera comandos da CLI do shadcn sem pedir permissão no Claude Code, e a aba mostra esse aviso.
+- **Explorar** oferece skills de repositórios públicos e pacotes MCP do npm. As [fontes](../src-tauri/marketplace/README.md) valem para todos os projetos deste computador. Desativar uma preserva os projetos e a sessão.
+- **Instalar** exige um projeto conectado ao padrão. O Braid baixa a pasta da skill direto do GitHub, no commit exibido, confere o conteúdo e guarda nos dados do app. O repositório não muda.
+- O Context7 envia consultas ao serviço externo.
+
+#### Dados do conjunto
+
+As aprovações, as escolhas e as cópias dos arquivos ficam em `dev.braid.app/plugins-v1`, na pasta de dados do app. As pastas montadas para cada sessão ficam no cache do sistema. Se o sistema as apagar, o Braid as recria com o mesmo conteúdo antes do próximo pedido ou pede para reconectar.
+
+Um arquivo danificado não impede a conexão nem aprova nada:
+
+| Arquivo danificado | O que acontece | Quando recomeça |
+| --- | --- | --- |
+| Do projeto | O agente conecta sem os itens, com aviso, e nada do projeto aparece como aprovado. O Devin volta a perguntar sobre o repositório. | Na primeira mudança, sem aprovações |
+| Do padrão do Design System | Os projetos que o seguem conectam sem os itens. | Ao conectar ou criar um projeto, voltar ao padrão ou mudar um item que depende dele. Volta com o que acompanha o app, tudo desligado, menos o MCP do Braid |
+| Das fontes de **Explorar** | Voltam só as fontes que acompanham o app. As que a pessoa adicionou somem, e o que já foi instalado continua. | Ao atualizar ou mudar as fontes |
+
+O arquivo antigo é guardado como `*.damaged.json`, no lugar de uma cópia anterior.
 
 ### shadcn/ui no agente de Desenvolvedor
 
@@ -280,13 +340,49 @@ Se o resumo cortar um comando do terminal, abra **Ver comando completo**. Para r
 
 ### O que a sessão não lê
 
-Toda conexão local com **Devin CLI**, **Claude Code** ou **Codex**, em Designer, Desenvolvedor ou na prévia de templates, começa sem a configuração pessoal do agente: skills, plugins, MCPs, hooks, instruções e memória. A do repositório também fica fora no Claude Code e no Codex, inclusive `CLAUDE.md`, `AGENTS.md` e as pastas de skills. No **Devin**, o isolamento é parcial. Ainda chegam as skills e os subagentes de `~/.agents`, as regras de `~/.devin`, os plugins da conta e, do repositório, as skills de `.agents/skills` e o que está em `.devin/` e `.cognition/`, inclusive MCPs e hooks. Por isso, o app [pergunta antes de conectar](#repositório-que-configura-o-devin).
+Toda conexão local com **Claude Code**, **Codex** ou **Devin CLI**, em **Designer**, em **Desenvolvedor** ou na prévia de templates, começa sem o que a pessoa configurou para usar o agente fora do Braid: skills, plugins, MCPs, hooks, instruções, memória e regras de permissão. O login do agente continua valendo no Claude Code e no Devin, e o Codex tem [conta própria no Braid](#entrar-no-codex). O Braid não altera `~/.claude`, `~/.codex`, `~/.agents` nem `~/.config`.
 
-- **Claude Code** recebe `settingSources: []` e `strictMcpConfig: true` em `session/new` e roda com `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
-- **Codex** usa `dev.braid.app/codex-home` no lugar de `~/.codex`. O `config.toml` dessa pasta é refeito a cada conexão, com o projeto como não confiável e com as skills encontradas e as memórias do Codex desligadas. Ele também cita os projetos já conectados desde que o app abriu, para o Codex poder reiniciar sem mudar uma sessão aberta. No mesmo momento, o app apaga dali o que outra sessão possa ter deixado: `rules`, `AGENTS.md`, `AGENTS.override.md`, `prompts`, `agents`, `hooks.json`, os perfis `*.config.toml` e as skills, menos as do próprio Codex. Por isso, a escolha de não perguntar de novo por um comando vale só até a próxima conexão do Codex, em qualquer projeto ou área. O [login feito no Braid](#entrar-no-codex) e o histórico das sessões ficam. Se algo não puder ser apagado ou uma pasta de skills não puder ser conferida, o Codex não conecta e o app explica o motivo.
-- **Devin CLI** usa uma pasta de configuração em `dev.braid.app/devin-home`, separada por projeto, por área e a cada abertura do app. O que uma ferramenta criar ali, como a configuração de um primeiro `gh auth login`, não permanece: faça esse login no seu terminal e reconecte o agente. As demais entradas de `~/.config` viram atalhos, menos `devin` e `cognition`, para `git` e `gh` continuarem configurados. Pastas sem uso há 7 dias são removidas quando o app abre. `--config` e `--process-model` são retirados dos argumentos.
+| Agente | Configuração pessoal | Configuração do repositório |
+| --- | --- | --- |
+| **Claude Code** e **Codex** | Fora | Fora, inclusive `CLAUDE.md`, `AGENTS.md`, regras de permissão e pastas de skills. Só entra o que foi [incluído em **Plugins**](#plugins-do-agente) |
+| **Devin CLI** local, com ou sem `--sandbox` | Fora, com as [exceções abaixo](#o-que-ainda-chega-ao-devin) | Parte entra, depois de [uma pergunta](#repositório-que-configura-o-devin) |
+| **Personalizado** e Devin em `--cloud` | Não são isolados | Não são isolados |
 
-O Braid não altera `~/.claude`, `~/.codex`, `~/.agents` nem `~/.config`. O **Devin** com `--sandbox` também roda neste computador e tem o mesmo isolamento: a opção só restringe os comandos do agente. Ele não recebe os MCPs do Design System. Para todo Devin local, o Braid copia da sua configuração do Devin só a seção `sandbox`, porque uma organização pode exigir o sandbox mesmo sem a opção: os domínios permitidos e bloqueados, o modo de rede e os comandos que você deixou rodar fora do sandbox. Ela vem do arquivo de `--config` ou, sem essa opção, do `config.json` pessoal, que o app nunca altera. Se o arquivo existir e não puder ser lido ou entendido, o Devin com `--sandbox` ou `DEVIN_SANDBOX` não conecta, e o app explica o motivo. Sem eles, o Devin conecta sem a seção. As demais regras pessoais, como `Read(...)` em `permissions.deny`, não valem na sessão. **Devin** em `--cloud` e **Personalizado** não são isolados. Um login guardado na configuração pessoal, como `apiKeyHelper` ou `env` do `settings.json` do Claude Code, deixa de valer: informe a variável em **Configurações**.
+**Regras de permissão.** Uma regra pessoal de permitir ou negar, como `Read(...)` em `permissions.deny`, não vale na sessão. No Claude Code e no Codex, as do projeto também não. Vale o [modo escolhido no Braid](#permissões-e-isolamento-dos-agentes-locais). Se você depende de uma regra que nega acesso a um arquivo, não conte com ela aqui.
+
+**Login na configuração pessoal.** Um `apiKeyHelper` ou uma variável de `env` no `settings.json` do Claude Code deixa de valer. Em **Configurações**, é possível informar a chave do provedor, `ANTHROPIC_API_KEY`. Não há campo para outras variáveis.
+
+#### O que ainda chega ao Devin
+
+O isolamento do Devin é parcial. Estas leituras continuam:
+
+- **Da pessoa:** as skills e os subagentes de `~/.agents`, as regras de `~/.devin` e os plugins da conta.
+- **Do repositório:** as skills de `.agents/skills` e o que está em `.devin/` e `.cognition/`, inclusive MCPs, hooks e `permissions`.
+- **Da organização:** as regras de permissão, em todos os modos.
+
+#### Como cada agente é isolado
+
+**Claude Code** recebe `settingSources: []` e `strictMcpConfig: true` em `session/new` e roda com `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
+
+**Codex** usa `dev.braid.app/codex-home` no lugar de `~/.codex`:
+
+- O `config.toml` dessa pasta é refeito a cada conexão, com o projeto como não confiável e com as skills encontradas e as memórias desligadas. Ele também cita os projetos já conectados desde que o app abriu, para o Codex poder reiniciar sem mudar uma sessão aberta.
+- No mesmo momento, o app apaga dali o que outra sessão possa ter deixado: `rules`, `AGENTS.md`, `AGENTS.override.md`, `prompts`, `agents`, `hooks.json`, os perfis `*.config.toml` e as skills, menos as do próprio Codex. Por isso, a escolha de não perguntar de novo por um comando vale só até a próxima conexão do Codex, em qualquer projeto ou área.
+- O [login feito no Braid](#entrar-no-codex) e o histórico das sessões ficam.
+- Se algo não puder ser apagado ou uma pasta de skills não puder ser conferida, o Codex não conecta e o app explica o motivo.
+
+**Devin CLI** usa uma pasta de configuração em `dev.braid.app/devin-home`, separada por projeto, por área e a cada abertura do app:
+
+- O que uma ferramenta criar ali, como a configuração de um primeiro `gh auth login`, não permanece: faça esse login no seu terminal e reconecte o agente.
+- As demais entradas de `~/.config` viram atalhos, menos `devin` e `cognition`, para `git` e `gh` continuarem configurados.
+- Pastas sem uso há 7 dias são removidas quando o app abre.
+- `--config` e `--process-model` são retirados dos argumentos.
+
+**Sandbox do Devin.** Com `--sandbox`, o Devin também roda neste computador e tem o mesmo isolamento: a opção só restringe os comandos do agente.
+
+- Para todo Devin local, o Braid copia da configuração da pessoa só a seção `sandbox`: os domínios permitidos e bloqueados, o modo de rede e os comandos liberados para rodar fora do sandbox. Uma organização pode exigir o sandbox mesmo sem a opção.
+- A seção vem do arquivo de `--config` ou, sem essa opção, do `config.json` pessoal, que o app nunca altera.
+- Se o arquivo existir e não puder ser lido ou entendido, o Devin com `--sandbox` ou `DEVIN_SANDBOX` não conecta, e o app explica o motivo. Sem eles, o Devin conecta sem a seção.
 
 ### Repositório que configura o Devin
 

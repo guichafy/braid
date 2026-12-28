@@ -28,8 +28,11 @@ Leia [src-tauri/src/mcp_server/AGENTS.md](../../../src-tauri/src/mcp_server/AGEN
 
 3. **Alinhe o cliente ACP, prompts e segurança (`src-tauri/src/acp/`):**
    - Em `Mode::Design`, mantenha escrita em disco bloqueada (`fs.writeTextFile = false`, `disallowedTools` no Claude Code, `read-only` no Codex).
-   - Todo acesso a arquivos relativos ao repositório passa por [files.rs](../../../src-tauri/src/acp/files.rs) (comparação Unicode-safe `is_protected` contra `.git`, `.ssh`, `.devin`, `.claude`, `.codex`, `.vscode`, `.mcp.json`).
+   - Todo acesso a arquivos relativos ao repositório passa por [files.rs](../../../src-tauri/src/acp/files.rs) (comparação Unicode-safe `is_protected` contra `.git`, `.ssh`, `.devin`, `.cognition`, `.claude`, `.codex`, `.vscode`, `.mcp.json`).
    - Nunca encaminhe `env`, tokens (`BRAID_MCP_BRIDGE_TOKEN`), URLs/argumentos de MCP ou `_meta` arbitrário para a UI, logs ou [details.rs](../../../src-tauri/src/acp/details.rs)/[inventory.rs](../../../src-tauri/src/acp/inventory.rs).
+   - **Isolamento:** toda conexão local de Devin, Claude Code e Codex passa por `isolation::prepare`, e todo comando que inicia o Devin confere o repositório antes (`devin_repository::confirm` ou, com a sessão aberta, `is_still`). Ao mudar argumentos, ambiente ou versão de um adaptador, confira com `node scripts/check-agent-isolation.mjs`, que abre os agentes instalados.
+   - **Itens da sessão:** só `plugins::plan` decide o que vai ao agente, para a conexão e para **O que o agente recebe**. `AcpSessionInfo::sent` só tem o que foi enviado, e os prompts citam apenas isso.
+   - Ao mudar o que chega ou deixa de chegar a um agente, atualize [O que a sessão não lê](../../../docs/code-e-agente.md#o-que-a-sessão-não-lê).
    - Se a nova ferramenta mudar o fluxo de Designer ou Desenvolvedor, atualize [turn.rs](../../../src-tauri/src/acp/turn.rs) e, se alterar a contagem de ferramentas anunciadas, atualize [src-tauri/src/mcp_server/AGENTS.md](../../../src-tauri/src/mcp_server/AGENTS.md), [README.md](../../../README.md) e [docs/code-e-agente.md](../../../docs/code-e-agente.md) (verificado por `pnpm check:harness`).
 
 4. **Dogfooding local do servidor MCP (diagnóstico sob demanda):**

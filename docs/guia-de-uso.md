@@ -71,7 +71,7 @@ Todo projeto criado já é um app que roda. Ele começa com uma página inicial 
 - **Claro ou escuro:** nos apps com shadcn/ui, a página acompanha a cor de fundo do perfil e fica escura quando ele não tem uma. Nos demais, a página é clara. A tela em branco do Canvas começa escura em todos os perfis e não muda o app.
 - **Dados de exemplo:** enquanto você desenvolve, o app recebe respostas fictícias no lugar da API. Uma chamada sem resposta definida falha e aparece no console do navegador. O `README.md` do projeto mostra onde ficam as respostas e como usar uma API de verdade. A versão de produção não inclui os exemplos. WebSocket, EventSource e chamadas síncronas não recebem respostas de exemplo e vão à rede.
 - **Página em branco no Chrome 159 ou mais recente:** alguns projetos já criados têm em `src/App.tsx` a linha `useEffect(() => window.scrollTo(0, 0), [current]);`, que impede o app de abrir. Troque-a por `useEffect(() => { window.scrollTo(0, 0); }, [current]);`. O Braid não altera o código de um projeto existente.
-- **Sem o Braid:** em outro computador, bastam `npm install` e `npm run dev`. O `AGENTS.md` do projeto mostra a agentes e devs onde fica cada coisa, e o `CLAUDE.md` leva essas instruções ao Claude Code.
+- **Sem o Braid:** em outro computador, bastam `npm install` e `npm run dev`. O `AGENTS.md` do projeto mostra a agentes e devs onde fica cada coisa, e o `CLAUDE.md` leva essas instruções ao Claude Code. Dentro do Braid, o Claude Code e o Codex só recebem esses arquivos se você os [incluir em **Plugins**](#plugins-de-cada-design-system).
 
 #### Começar pelas telas do design
 
@@ -283,19 +283,79 @@ Essas ações usam `shadcn@4.24.1`, baixado pelo npx, e exigem Node.js e rede. V
 | shadcn/ui e perfis `shadcn-registry` | `shadcn` | Skill e MCP `shadcn` |
 | Demais perfis | nenhum | nenhum |
 
-Os projetos criados pelo Braid já seguem o padrão. Nos projetos que você só abriu, e ao trocar para um perfil ainda não conectado, a aba mostra **Ainda não conectado** e os itens que seriam ligados. Clique em **Usar o padrão do shadcn/ui** para começar. A primeira conexão do agente pode baixar os pacotes dos MCPs.
+Os projetos criados pelo Braid já seguem o padrão. Nos demais, a pessoa [conecta o projeto](#conectar-o-projeto-ao-padrão) uma vez.
 
-- **Instalados** lista os plugins, as skills e os MCPs avulsos e o que foi encontrado no repositório. Ligue ou desligue um pacote inteiro ou cada item. Só um MCP fica ligado por nome. Hooks e itens com **Precisa de revisão** mostram o conteúdo antes de ligar. Para recusar um item em revisão, use **Manter desligado**. Um item que espera revisão continua assim quando você muda outro. Se o conteúdo mudar enquanto a tela está aberta, o Braid recusa a aprovação e mostra o conteúdo atual.
-- **Encontrados no repositório** começa com tudo de fora. Revise e inclua o que o agente deve receber. Se o conteúdo mudar, o Braid pede outra revisão.
-- **O que o agente recebe** mostra o que vai na próxima conexão e o que fica de fora, com o motivo.
+#### O que o agente recebe e quem decide
 
-As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem o que você escolheu, uma barra conta as mudanças e oferece **Reconectar**. **Voltar ao padrão** lista o que será perdido antes de desfazer as escolhas. Se o repositório trouxer escolhas da equipe, a aba oferece aprovar de uma vez o que o seu padrão já tem, e o resto espera a sua revisão. As verificações aprendidas continuam no chat, em **Skills**.
+- **Só o que você aprovou neste computador.** O repositório apenas cita nomes. Uma escolha da equipe que chega pelo Git espera a sua revisão.
+- **Nada da sua configuração pessoal vai para o Claude Code e o Codex.** Skills, MCPs, hooks, instruções e memória ficam fora. O que o repositório traz também, até você incluir.
+- **Suas regras de permissão não valem no Claude Code, no Codex nem no Devin local.** Uma regra pessoal que nega acesso a um arquivo não o protege aqui. As do repositório só contam no Devin. Vale o [modo de permissão](code-e-agente.md#permissões-e-isolamento-dos-agentes-locais) escolhido no Braid.
+- **No Devin local, o isolamento é parcial.** Algumas skills, regras e plugins seus e do repositório [ainda chegam](code-e-agente.md#o-que-ainda-chega-ao-devin).
+- **Um agente Personalizado não é isolado.** Ele recebe daqui só os MCPs e continua usando a própria configuração.
+- **O simulador e o Devin com `--cloud` ou `--sandbox`** não recebem os itens desta aba, exceto o **Braid**, quando está ligado.
 
-Em **Explorar**, busque skills e MCPs por nome, autor ou função e filtre por fonte, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. **Instalar** mostra a origem, a versão exata e os avisos. O que você aprova fica nos dados do app, neste computador, e os arquivos do repositório não mudam. Para instalar, o projeto precisa usar o padrão do Design System.
+Duas perguntas podem aparecer no chat ao conectar. O Codex pede para [entrar na conta](code-e-agente.md#entrar-no-codex), porque o Braid não usa o login do terminal. E, quando o repositório configura o Devin, o Braid [pergunta antes de abri-lo](code-e-agente.md#repositório-que-configura-o-devin), porque ele executaria MCPs e hooks sem pedir. Essa pergunta tem limites: leia-os antes de aceitar.
+
+#### As três visões
+
+- **Instalados** mostra os plugins, as skills e os MCPs avulsos e os itens **Encontrados no repositório**, que começam de fora. Ligue ou desligue um pacote inteiro ou cada item. O item **Braid** liga as ferramentas do próprio app. Só um MCP fica ligado por nome.
+- **Explorar** oferece [skills e MCPs para instalar](#explorar-e-instalar).
+- **O que o agente recebe** lista o que vai na próxima conexão e o que fica de fora, com o motivo.
+
+As verificações aprendidas continuam no chat, em **Skills**.
+
+#### Conectar o projeto ao padrão
+
+Em um projeto que você só abriu, a aba mostra **Ainda não conectado** e os itens que seriam ligados. Clique em **Usar o padrão do shadcn/ui**, ou do seu Design System, para começar. Isso é feito uma vez por perfil: ao trocar para outro, a aba pergunta de novo, e voltar a um já conectado não pede nada. A primeira conexão do agente pode baixar os pacotes dos MCPs.
+
+- **Segue o padrão:** o projeto usa os itens do padrão do Design System.
+- **Personalizado neste projeto:** começa quando você muda um item do conjunto. Dali em diante, mudanças no padrão não chegam a este projeto.
+- **Voltar ao padrão** lista o que será perdido antes de desfazer as escolhas. O que você incluiu do repositório continua.
+- **Escolhas da equipe:** a aba oferece aprovar de uma vez o que o seu padrão já tem. O resto espera a sua revisão.
+
+Ligar o item **Braid** ou incluir algo do repositório não personaliza o projeto.
+
+#### Estados dos itens
+
+| Estado | O que significa | Como sair |
+| --- | --- | --- |
+| **Não enviado** | O perfil ainda não foi conectado neste computador | Use **Usar o padrão do…** |
+| **Precisa de revisão** | Ninguém aprovou o item neste computador, ou o conteúdo mudou desde a sua escolha. O agente não o recebe | Ligue o item, confira o conteúdo e confirme. Para recusar, use **Manter desligado** ou desligue o item do repositório |
+| **Precisa de chave** | Um MCP depende de uma variável que falta. O agente não recebe esse MCP | Por enquanto, desligue o item: ainda não há onde informar a chave. Não a escreva no repositório |
+| **Não pode ser incluído** | O Braid não consegue entregar esse item do repositório | Leia o motivo no próprio item e corrija o arquivo |
+
+Hooks e itens em revisão sempre mostram o conteúdo antes de ligar. Se ele mudar enquanto a tela está aberta, o Braid recusa a aprovação e mostra o conteúdo atual. Um item que espera revisão continua assim quando você muda outro.
+
+Se os arquivos aprovados de um pacote mudaram ou sumiram, o próprio pacote oferece as saídas possíveis, como **Revisar em Explorar**, **Remover** ou **Voltar ao padrão**.
+
+#### Levar as mudanças ao agente
+
+As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem o que você escolheu, uma barra conta as mudanças e oferece **Reconectar**. Isso inicia uma nova sessão: as mensagens continuam visíveis, mas o agente recomeça sem o contexto anterior. Com o agente desconectado, a barra oferece **Conectar agente**. Durante um pedido, a aba só permite consultar.
+
+#### Explorar e instalar
+
+Busque skills e MCPs por nome, autor ou função e filtre por fonte, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se a consulta falhar, a fonte exibe **Local** com os dados disponíveis. **Instalar** mostra a origem, a versão exata e os avisos, e exige um projeto já conectado ao padrão.
 
 Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale para todos os projetos deste computador. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos. Para incluir outra, clique em **Adicionar fonte** e cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O ícone de lixeira remove uma fonte sua. Consulte os [formatos aceitos para skills e MCPs](../src-tauri/marketplace/README.md#adicionar-uma-fonte).
 
-Os projetos novos não trazem a skill oficial no repositório. Se um projeto antigo ainda tiver a cópia em `.claude/skills`, o Claude Code aberto no terminal pode executar comandos da CLI do shadcn sem nova confirmação ao carregá-la. Os detalhes da conexão estão em [Plugins do agente](code-e-agente.md#plugins-do-agente).
+#### Onde ficam os dados
+
+O que você aprova fica nos dados do app, neste computador. Os arquivos aprovados não são copiados para o repositório, que guarda só os nomes escolhidos.
+
+Se um desses arquivos estiver danificado, a aba avisa. O agente conecta sem os itens afetados, e nada passa a valer sem a sua aprovação. A próxima mudança guarda o arquivo antigo e recomeça. Veja [o que volta em cada caso](code-e-agente.md#dados-do-conjunto).
+
+Os projetos novos não recebem mais cópias de skills no repositório. Se um projeto antigo ainda tiver a do shadcn em `.claude/skills`, o Claude Code aberto no terminal pode executar comandos da CLI do shadcn sem nova confirmação ao carregá-la.
+
+#### Ainda não disponível
+
+- Instalar plugins em **Explorar**, que hoje oferece só skills e MCPs.
+- **Adicionar** um plugin, uma skill ou um MCP seu. **Adicionar fonte**, que já existe, só inclui um repositório na busca.
+- Editar o padrão de um Design System.
+- Informar as chaves de que um MCP precisa.
+
+As regras completas estão em [Plugins do agente](code-e-agente.md#plugins-do-agente).
+
+#### Importar um registry à mão
 
 A importação manual em **Design Systems** usa um índice `registry.json`, um arquivo ou JSON colado. Caminhos relativos partem do repositório. O índice padrão usa o estilo New York v4. **Aplicar configuração** aproveita os aliases e a base identificada, sem trocar o índice por um modelo de URL. A importação acrescenta sugestões ao perfil e contabiliza somente novos exports. Itens `registry:ui` e `registry:component` podem entrar como sugestões. Blocos, temas e exemplos continuam disponíveis para consulta pelo agente. O índice não comprova que um componente esteja instalado nem define suas props.
 

@@ -32,6 +32,10 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
 3. **Plugins, skills e MCPs do agente (`plugins/`, `marketplace.rs`, `offers.rs`):**
    - `.braid/design-systems.json` guarda apenas nomes. Versões, commits e hashes do que o app oferece ficam em `offers.rs`, e os do que a pessoa aprova, nos dados do app.
    - Ao atualizar um commit de skill em `offers.rs`, releia todos os arquivos baixados e atualize `hash` com `digest()` real. A aprovação guarda os arquivos no `PluginStore`, nos dados do app, e nunca grava no repositório.
+   - O repositório não é confiável: um nome que ele cita só vale depois da revisão neste computador, e a conexão é do par perfil e padrão. Toda aprovação leva o digest do que a tela mostrou e é recusada se ele mudou.
+   - Mude escolhas e aprovações só por `Place` (`plugins/project.rs`) e pelos `update_*` do `PluginStore`. Desligar um item retira a aprovação.
+   - Um item ruim ou um estado danificado fica fora com o motivo e nunca impede a conexão. Teste os dois casos.
+   - Ao mudar um estado ou uma ação da aba, atualize o [guia de uso](../../../docs/guia-de-uso.md#plugins-de-cada-design-system), inclusive a lista do que ainda não está disponível.
 
 4. **Temas shadcn e Code Connect (`shadcn_theme.rs`, `code_connect/`):**
    - Sincronização em disco (`allow_disk_sync = true`) só ocorre via ação explícita na UI, nunca pelo MCP de Design (`allow_disk_sync = false`).
