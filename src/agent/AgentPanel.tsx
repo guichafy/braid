@@ -843,7 +843,7 @@ export function AgentPanel({
       )}
       {!design && onPlugins && targetRepoPath && !refusesItems(config) && (
         <ToolkitNotice key={JSON.stringify([ds?.id, config.provider, config.binary, config.args])} agent={agent} config={config}
-          visible={visible} wait={wait} covered={asksForAccount || asksForDevin}
+          usesShadcn={!!workspace.detectedShadcn} visible={visible} wait={wait} covered={asksForAccount || asksForDevin}
           onPlugins={onPlugins} onLeave={focusPage} />
       )}
       {tab === "history" ? (

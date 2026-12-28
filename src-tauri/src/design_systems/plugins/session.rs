@@ -265,8 +265,17 @@ fn add_repository(
     refused: &dyn Fn(Option<ItemKind>) -> Option<String>,
     lists: &mut Lists,
 ) -> Option<Selected> {
+    let takes_text = refused(None).is_none();
     let mut entry = |id: &str, hash: Option<&String>, reason: Option<String>| {
         let item = items.iter().find(|item| item.id == id);
+        // What stays out can still arrive whole, inside another file that goes.
+        let goes = |id: &String| takes_text && own.sent.iter().any(|(sent, _)| sent == id);
+        let inside = item.and_then(|item| item.within.iter().find(|id| goes(id)));
+        let inside = inside.and_then(|id| items.iter().find(|item| item.id == *id));
+        let reason = reason.map(|reason| match inside {
+            Some(other) => format!("O conteúdo já vai com {}", other.name),
+            None => reason,
+        });
         let hash = hash.or(item.map(|item| &item.hash)).map_or("", |it| it);
         lists.add(DeliveryEntry {
             id: format!("repository/{id}@{}", hash.get(..12).unwrap_or(hash)),
@@ -547,6 +556,48 @@ mod tests {
             assert!(!screen.delivery().await.to_string().contains("PRIVATE"));
             assert!(!screen.get().await.to_string().contains("PRIVATE"));
         }
+    }
+
+    #[tokio::test]
+    async fn instructions_inside_an_included_file_are_not_left_out() {
+        let [claude, agents] = ["instructions:CLAUDE.md", "instructions:AGENTS.md"];
+        let screen = Screen::new();
+        let within = async |id: &str| {
+            let setup = screen.get().await;
+            let item = setup["repository"].as_array().unwrap().iter().find(|it| it["id"] == id).unwrap().clone();
+            item["within"].clone()
+        };
+        let reason = async || screen.left().await.remove("repository/instructions:AGENTS.md");
+        let covered = Some("O conteúdo já vai com CLAUDE.md".to_owned());
+        screen.put("AGENTS.md", "Rules");
+        screen.put("CLAUDE.md", "@AGENTS.md\nOnly here.");
+        assert_eq!((within(agents).await, within(claude).await), (json!([claude]), json!([])));
+        // Nobody included the other one yet.
+        assert_eq!(reason().await.unwrap(), OFF);
+        screen.include(claude).await.unwrap();
+        assert_eq!(reason().await, covered);
+        assert_eq!(without_digits(&screen.sent().await), [SENT_BRAID.split_once('@').unwrap().0, "repository/instructions:CLAUDE.md"]);
+        // An agent that receives neither.
+        screen.state.workspace.lock().acp_config.use_mock_agent = true;
+        assert_eq!(reason().await.unwrap(), OFF);
+        screen.state.workspace.lock().acp_config.use_mock_agent = false;
+
+        // The new content waits for a review in the two files, and one review is enough.
+        screen.include(agents).await.unwrap();
+        assert_eq!(reason().await, None);
+        screen.put("AGENTS.md", "Other rules");
+        assert_eq!(reason().await.unwrap(), "Precisa de revisão");
+        let setup = screen.include(claude).await.unwrap();
+        assert_eq!(repository_state(&setup, agents), "review");
+        assert_eq!(reason().await, covered);
+
+        // The one that only imports the other says the same.
+        screen.put("CLAUDE.md", "@AGENTS.md\n");
+        assert_eq!((within(agents).await, within(claude).await), (json!([claude]), json!([agents])));
+        // Here the import is only text.
+        screen.put("CLAUDE.md", "See @AGENTS.md");
+        assert_eq!((within(agents).await, within(claude).await), (json!([]), json!([])));
+        assert_eq!(reason().await.unwrap(), "Precisa de revisão");
     }
 
     /// The person approves a server without seeing which variable goes in it, so none can take this one.

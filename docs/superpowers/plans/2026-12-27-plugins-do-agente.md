@@ -649,12 +649,12 @@ Branch `feat/lean-braid-mcp`. Skills: `mcp-server-and-acp-change` e `studio-e2e-
 
 **Produz:** `dismissToolkit(): AgentSetup` (`dismiss_toolkit`) e `<ToolkitNotice setup delivery onConnect onDetails onDismiss />`.
 
-- Aparece no Desenvolvedor com `defaultKey === "shadcn"`, agente local, `!connected` e `!dismissed`. Usa o texto e os três botões do desenho. **Conectar** chama `connectToolkit` e reconecta. **Ver detalhes** abre **Plugins**.
+- Aparece no Desenvolvedor com `detectedShadcn` (o `components.json` da pasta aberta), `defaultKey === "shadcn"`, agente local, `!connected` e `!dismissed`. Sem `detectedShadcn`, a ação continua em **Plugins**. Usa o texto e os três botões do desenho. **Conectar** chama `connectToolkit` e reconecta. **Ver detalhes** abre **Plugins**.
 - Se o padrão tiver outros pacotes, a frase `Também entram: <nomes>.` aparece antes dos botões.
 - Se o MCP do shadcn não iniciar, o aviso mostra `O MCP do shadcn não iniciou. O agente segue com a skill e a CLI.` e **Tentar de novo**.
-- Com itens do repositório fora da sessão, uma linha diz `AGENTS.md não incluído` ou `<n> itens do repositório não incluídos` e leva a **Encontrados no repositório**. Vale também para projetos criados pelo app.
+- Com itens do repositório fora da sessão, uma linha diz `AGENTS.md não incluído` ou `<n> itens do repositório não incluídos` e leva a **Encontrados no repositório**. Vale também para projetos criados pelo app. Instruções que outro arquivo incluído e atual já traz inteiras não contam: `RepositoryItem.within` tem os ids desses arquivos, e **Plugins** diz em qual deles o conteúdo está.
 
-- [ ] **Passo 1: testes que falham** em `plugins.spec.mjs`: `the chat offers the shadcn stack once and nothing runs before the choice` (nenhum `acp_connect` nem `connect_toolkit` antes do clique), `dismissing keeps the option in Plugins`, `a server that fails to start can be tried again` e `the chat says that AGENTS.md is not included`.
+- [ ] **Passo 1: testes que falham** em `plugins.spec.mjs`: `the chat offers the shadcn stack once and nothing runs before the choice` (nenhum `acp_connect` nem `connect_toolkit` antes do clique), `dismissing keeps the option in Plugins`, `a project without shadcn/ui is only offered the default in Plugins`, `a server that fails to start can be tried again`, `the chat says that AGENTS.md is not included` e `the chat and Plugins agree about instructions that another file brings`.
 - [ ] **Passo 2:** Studio `chat offers`. Esperado: falha.
 - [ ] **Passo 3:** implementar.
 - [ ] **Passo 4:** Studio `plugins` e Harness. Esperado: passa.

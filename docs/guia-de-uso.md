@@ -308,7 +308,7 @@ As verificações aprendidas continuam no chat, em **Skills**.
 
 Em um projeto que você só abriu, a aba mostra **Ainda não conectado** e os itens que seriam ligados. Clique em **Usar o padrão do shadcn/ui**, ou do seu Design System, para começar. Isso é feito uma vez por perfil: ao trocar para outro, a aba pergunta de novo, e voltar a um já conectado não pede nada. A primeira conexão do agente pode baixar os pacotes dos MCPs.
 
-Nos perfis shadcn, o chat de Desenvolvedor oferece o mesmo no aviso **Este projeto usa shadcn/ui**. **Conectar** liga os itens citados e já reconecta o agente. **Agora não** esconde o aviso neste projeto, e a opção continua na aba. Se o chat disser “AGENTS.md não incluído” ou contar itens do repositório não incluídos, clique na linha para revisá-los.
+Nos perfis shadcn, se o projeto tem o `components.json` na pasta aberta, o chat de Desenvolvedor oferece o mesmo no aviso **Este projeto usa shadcn/ui**. **Conectar** liga os itens citados e já reconecta o agente. **Agora não** esconde o aviso neste projeto, e a opção continua na aba. Se o chat disser “AGENTS.md não incluído” ou contar itens do repositório não incluídos, clique na linha para revisá-los. O que já vem dentro de outro arquivo incluído não entra nessa conta.
 
 - **Segue o padrão:** o projeto usa os itens do padrão do Design System.
 - **Personalizado neste projeto:** começa quando você muda um item do conjunto. Dali em diante, mudanças no padrão não chegam a este projeto.

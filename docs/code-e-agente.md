@@ -72,7 +72,7 @@ O projeto recebe os itens depois de conectado ao padrão do Design System. Os pr
 
 A conexão vale para o perfil e o Design System vistos na tela. Outro perfil do mesmo projeto, inclusive um que chegue por `git pull`, começa sem itens, mesmo que use o mesmo padrão. Voltar a um perfil já conectado não pede nada.
 
-Em um perfil shadcn ainda não conectado, o chat de **Desenvolvedor** mostra o aviso **Este projeto usa shadcn/ui**, um atalho para a mesma ação da aba:
+Se o projeto tem um `components.json` válido na pasta aberta e o perfil shadcn ainda não foi conectado, o chat de **Desenvolvedor** mostra o aviso **Este projeto usa shadcn/ui**, um atalho para a mesma ação da aba. Sem esse arquivo, por exemplo em um projeto Vue comum ou na raiz de um monorepo com o app em uma subpasta, só a ação da aba aparece. O aviso traz:
 
 - **Conectar** liga os itens citados no aviso e reconecta o agente. O npx só baixa pacotes depois do clique. Se o padrão mudou com o aviso aberto, nada é ligado e a lista é atualizada. As mensagens continuam visíveis, mas o agente começa uma sessão nova. Se outra tarefa começar antes, a conexão espera por ela e o aviso diz o motivo. Mudar de perfil não cancela essa espera. Mudar de projeto ou de agente cancela.
 - **Ver detalhes** abre **Plugins**.
@@ -80,7 +80,7 @@ Em um perfil shadcn ainda não conectado, o chat de **Desenvolvedor** mostra o a
 
 Se o projeto foi conectado e o agente não, o aviso mostra o motivo e oferece **Tentar de novo**. Ele dá lugar às perguntas sobre a [conta do Codex](#entrar-no-codex) e o [repositório que configura o Devin](#repositório-que-configura-o-devin). O aviso não aparece em **Designer**, na prévia de templates, no simulador nem no Devin em `--cloud` ou `--sandbox`.
 
-O que foi incluído de **Encontrados no repositório** e a chave do **Braid** não dependem dessa conexão. Enquanto houver algo do repositório que não foi incluído ou que mudou desde a inclusão, uma linha no chat informa, por exemplo, “AGENTS.md não incluído” e leva a essa lista. Ela aparece também em projetos criados pelo Braid. Com um agente **Personalizado**, só os MCPs contam nessa linha, e **Este projeto usa shadcn/ui** separa os itens que ficam ligados só para os outros agentes.
+O que foi incluído de **Encontrados no repositório** e a chave do **Braid** não dependem dessa conexão. Enquanto houver algo do repositório que não foi incluído ou que mudou desde a inclusão, uma linha no chat informa, por exemplo, “AGENTS.md não incluído” e leva a essa lista. Ela aparece também em projetos criados pelo Braid. Um arquivo de instruções não conta quando outro que foi incluído já traz todo o conteúdo dele, como o `CLAUDE.md` que importa o `AGENTS.md`. A lista e **O que o agente recebe** dizem em qual arquivo o conteúdo está. Se esse outro arquivo mudar e esperar uma revisão, os dois voltam a contar. Com um agente **Personalizado**, só os MCPs contam nessa linha, e **Este projeto usa shadcn/ui** separa os itens que ficam ligados só para os outros agentes.
 
 #### O que cada agente recebe
 

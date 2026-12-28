@@ -11,6 +11,8 @@ import type { AgentController } from "./useAgent";
 interface Props {
   agent: AgentController;
   config: AcpHarnessConfig;
+  /** The project really has it, and not only the profile that a project starts with. */
+  usesShadcn: boolean;
   visible: boolean;
   /** Why the backend would refuse changes and connections now. Empty when it would not. */
   wait: string;
@@ -30,14 +32,14 @@ const secondary = `${button} border border-line bg-panel text-body not-aria-disa
  * not start, and what the repository has that is not included. The parent mounts it again for another project,
  * profile or agent.
  */
-export function ToolkitNotice({ agent, config, visible, wait, covered, onPlugins, onLeave }: Props) {
+export function ToolkitNotice({ agent, config, usesShadcn, visible, wait, covered, onPlugins, onLeave }: Props) {
   const { setup, changes } = useAgentSetup(config, !!wait, visible);
   const { session, reconnection } = agent;
   const acted = useRef(false);
   const note = useId();
 
   const onlyServers = resolveProvider(config) === "custom";
-  const offer = setup && toolkitOffer(setup, onlyServers);
+  const offer = setup && toolkitOffer(setup, usesShadcn, onlyServers);
   const failure = setup && session.connected ? toolkitFailure(setup, session) : "";
   // What is on its way comes before the offer of another profile, and a failure does not hide that offer.
   const card = covered ? ""

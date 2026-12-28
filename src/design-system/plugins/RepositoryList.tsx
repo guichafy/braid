@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { Anchor, BookOpen, FileText, Plug, SquareArrowOutUpRight } from "lucide-react";
-import { distinctNames } from "../../lib/agentSetup";
+import { coveredBy, distinctNames } from "../../lib/agentSetup";
 import { api } from "../../lib/tauri";
 import type { EditorLink } from "../../shell/EditorDialog";
 import type { RepositoryItem } from "../../types";
@@ -24,12 +24,18 @@ export function RepositoryList({ items, ...props }: Props) {
   const names = distinctNames(items);
   return (
     <div className={rows}>
-      {items.map((item) => <RepositoryRow key={item.id} item={item} name={names.get(item.id)!} {...props} />)}
+      {items.map((item) => <RepositoryRow key={item.id} item={item} name={names.get(item.id)!}
+        inside={coveredBy(item, items)?.name} {...props} />)}
     </div>
   );
 }
 
-function RepositoryRow({ item, name, locked, changes, reasons, editorLink, onReview }: Omit<Props, "items"> & { item: RepositoryItem; name: string }) {
+function RepositoryRow({ item, name, inside, locked, changes, reasons, editorLink, onReview }: Omit<Props, "items"> & {
+  item: RepositoryItem;
+  name: string;
+  /** The included file that already brings all of it. */
+  inside?: string;
+}) {
   const heading = useId();
   const Icon = icons[item.kind];
   const included = item.state === "included";
@@ -53,7 +59,8 @@ function RepositoryRow({ item, name, locked, changes, reasons, editorLink, onRev
       <div className="space-y-2 pl-7">
         <Refusal at={item.id} failure={changes.failure} />
         {item.blocked && <p className="text-warning"><Foreign>{item.blocked}</Foreign></p>}
-        {item.state === "review" && (
+        {inside && <p>O conteúdo já está em <Foreign>{inside}</Foreign>, que foi incluído.</p>}
+        {item.state === "review" && !inside && (
           <p className="text-warning">
             <span className="font-medium">Precisa de revisão.</span> O conteúdo mudou desde a sua escolha, e o agente não o recebe.
           </p>

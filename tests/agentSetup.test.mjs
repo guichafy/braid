@@ -184,19 +184,23 @@ const connects = (...ids) => ids.map((id) => {
 const official = (items = [item("skill:shadcn"), item("mcp:shadcn")]) =>
   pkg("plugin:shadcn", items, { builtin: true, source: "braid", version: "4.24.1" });
 const [skill, mcp] = ["plugin:shadcn/skill:shadcn", "plugin:shadcn/mcp:shadcn"];
+const offered = (project, onlyServers) => toolkitOffer(project, true, onlyServers);
 const opened = (more) => setup({ connected: false, packages: [official()], connects: connects(skill, mcp), ...more });
 
 test("the chat offers shadcn/ui only while the project can still be connected", () => {
-  assert.deepEqual(toolkitOffer(opened()), {
+  assert.deepEqual(offered(opened()), {
     text: "Conecte a skill e o MCP oficiais para o agente consultar componentes e registries. O npx baixa shadcn@4.24.1.", names: [],
   });
   for (const change of [{ connected: true }, { dismissed: true }, { defaultKey: "minha-marca" }, { connects: [] }]) {
-    assert.equal(toolkitOffer(opened(change)), null);
+    assert.equal(offered(opened(change)), null);
   }
+  // The profile of shadcn/ui is also the one of a project that nobody configured, such as one in Vue.
+  assert.equal(toolkitOffer(opened(), false), null);
+  assert.equal(toolkitOffer(opened({ customized: true }), false), null);
 });
 
 test("the offer only promises what connecting turns on, and names everything else", () => {
-  const text = (...ids) => toolkitOffer(opened({ connects: connects(...ids) }));
+  const text = (...ids) => offered(opened({ connects: connects(...ids) }));
   assert.deepEqual(text(skill, "plugin:team/hook:Stop", "mcp:memory/mcp:memory"), {
     text: "Conecte a skill oficial para o agente consultar componentes e registries.",
     names: [["Também entram, se o agente os aceitar:", ["Hook Stop", "MCP memory"]]],
@@ -207,13 +211,13 @@ test("the offer only promises what connecting turns on, and names everything els
   });
   // Another plugin with the same name is not the official one.
   const other = opened({ packages: [pkg("plugin:shadcn", [item("skill:shadcn")])] });
-  assert.deepEqual(toolkitOffer(other).names, [["Também entram:", ["Skill shadcn", "MCP shadcn"]]]);
+  assert.deepEqual(offered(other).names, [["Também entram:", ["Skill shadcn", "MCP shadcn"]]]);
   // The choice of the team counts, even when connecting approves nothing of it.
-  assert.match(toolkitOffer(opened({ customized: true, connects: [] })).text, /revise cada um/);
+  assert.match(offered(opened({ customized: true, connects: [] })).text, /revise cada um/);
 });
 
 test("the offer does not say that every agent takes hooks, commands and subagents", () => {
-  const label = (...ids) => toolkitOffer(opened({ connects: connects(skill, mcp, ...ids) })).names[0][0];
+  const label = (...ids) => offered(opened({ connects: connects(skill, mcp, ...ids) })).names[0][0];
   for (const kind of ["hook", "command", "agent"]) {
     assert.equal(label("plugin:team/skill:lint", `plugin:team/${kind}:x`), "Também entram, se o agente os aceitar:");
   }
@@ -221,7 +225,7 @@ test("the offer does not say that every agent takes hooks, commands and subagent
 });
 
 test("the offer for an agent that only takes MCPs promises nothing else, and still names every item", () => {
-  const offer = (...ids) => toolkitOffer(opened({ connects: connects(...ids) }), true);
+  const offer = (...ids) => offered(opened({ connects: connects(...ids) }), true);
   const rest = "Este agente só recebe MCPs. Ficam ligados só para os outros agentes:";
   assert.deepEqual(offer(skill, mcp, "plugin:team/hook:Stop", "mcp:memory/mcp:memory"), {
     text: "Conecte o MCP oficial para o agente consultar componentes e registries. O npx baixa shadcn@4.24.1.",
@@ -233,7 +237,7 @@ test("the offer for an agent that only takes MCPs promises nothing else, and sti
   assert.deepEqual(offer(skill, "plugin:team/command:lint"), {
     text: "Conecte o projeto ao padrão do shadcn/ui.", names: [[rest, ["Skill shadcn", "Comando lint"]]],
   });
-  assert.equal(toolkitOffer(opened({ connected: true }), true), null);
+  assert.equal(offered(opened({ connected: true }), true), null);
 });
 
 test("the failure of the MCP of shadcn is of this session, and says what the agent still has", () => {
@@ -248,7 +252,7 @@ test("the failure of the MCP of shadcn is of this session, and says what the age
 });
 
 test("what the repository has and is not included takes one line", () => {
-  const found = (id, state = "excluded") => ({ ...item(id), path: id, hash: "a", blocked: null, state });
+  const found = (id, state = "excluded", within = []) => ({ ...item(id), path: id, hash: "a", blocked: null, state, within });
   const line = (repository, only) => leftOut({ repository }, only);
   const agents = found("instructions:AGENTS.md");
   assert.equal(line([]), "");
@@ -259,4 +263,14 @@ test("what the repository has and is not included takes one line", () => {
   // An agent that only takes servers.
   assert.equal(line([agents], true), "");
   assert.equal(line([agents, found("mcp:a")], true), "1 item do repositório não incluído");
+  // Another file brings it, as in the projects that the app creates, while the person has that one included.
+  const [claude, inside] = ["instructions:CLAUDE.md", (state) => found("instructions:AGENTS.md", state, ["instructions:CLAUDE.md"])];
+  for (const state of ["excluded", "review"]) {
+    assert.equal(line([found(claude, "included"), inside(state)]), "");
+    assert.equal(line([found(claude, "included"), inside(state), found("mcp:a")]), "1 item do repositório não incluído");
+    assert.equal(line([found(claude, "review"), inside(state)]), "2 itens do repositório não incluídos");
+    assert.equal(line([found(claude), inside(state)]), "2 itens do repositório não incluídos");
+  }
+  assert.equal(line([inside("excluded")]), "AGENTS.md não incluído");
+  assert.equal(line([found(claude, "included"), agents]), "AGENTS.md não incluído");
 });

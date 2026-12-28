@@ -64,12 +64,14 @@ const claudeOnly = ["command", "agent", "hook"];
 
 /** What the chat says before **Conectar**: what comes from shadcn, and the names of everything else that would be
  *  turned on, each list with its label. `null` when there is nothing to offer. The choice is for every agent, so one
- *  that only takes servers has the names of the rest too, in a list apart. It can also refuse a remote server. */
+ *  that only takes servers has the names of the rest too, in a list apart. It can also refuse a remote server.
+ *  `usesShadcn` is about the project: its default is the one of shadcn/ui also when nobody chose a profile. */
 export function toolkitOffer(
   { defaultKey, connected, dismissed, customized, connects, packages }: AgentSetup,
+  usesShadcn: boolean,
   onlyServers = false,
 ): { text: string; names: [label: string, items: string[]][] } | null {
-  if (defaultKey !== "shadcn" || connected || dismissed || !(connects.length || customized)) return null;
+  if (!usesShadcn || defaultKey !== "shadcn" || connected || dismissed || !(connects.length || customized)) return null;
   const plugin = packages.find((pkg) => pkg.key === officialPlugin && pkg.builtin);
   const isOfficial = ({ id }: SeenItem) => !!plugin && id.startsWith(`${plugin.key}/`);
   const taken = connects.filter(({ kind }) => !onlyServers || kind === "mcp");
@@ -96,10 +98,15 @@ export function toolkitFailure({ packages }: AgentSetup, { sent, failed }: Pick<
   return `O MCP do shadcn não iniciou. O agente segue com ${of(sent, "skill:shadcn") ? "a skill e a CLI" : "a CLI"}.`;
 }
 
+/** The included file that already has all of these instructions, while they stay out by themselves. */
+export const coveredBy = ({ state, within }: Pick<RepositoryItem, "state" | "within">, repository: RepositoryItem[]) =>
+  state === "included" ? undefined : repository.find((other) => other.state === "included" && within.includes(other.id));
+
 /** What the repository has and the person did not include, or has to review again. Empty when there is nothing.
- *  An agent that only takes servers has no use for the rest. */
+ *  An agent that only takes servers has no use for the rest, and what another file brings is not missing. */
 export function leftOut({ repository }: Pick<AgentSetup, "repository">, onlyServers = false): string {
-  const out = repository.filter(({ kind, state }) => state !== "included" && (!onlyServers || kind === "mcp"));
+  const out = repository.filter((item) =>
+    item.state !== "included" && (!onlyServers || item.kind === "mcp") && !coveredBy(item, repository));
   if (out.length > 1) return `${out.length} itens do repositório não incluídos`;
   if (!out.length) return "";
   return out[0].kind === "instructions" ? `${out[0].name} não incluído` : "1 item do repositório não incluído";

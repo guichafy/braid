@@ -73,6 +73,7 @@ pub(crate) struct SetupRepositoryItem {
     remote: bool,
     hash: String,
     blocked: Option<String>,
+    within: Vec<String>,
     state: &'static str,
 }
 
@@ -301,6 +302,7 @@ fn repository_item(
         remote: item.remote,
         hash: item.hash,
         blocked: item.blocked,
+        within: item.within,
     }
 }
 
