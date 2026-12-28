@@ -94,6 +94,8 @@ test("the form follows the stack of the chosen Design System", async ({ page }) 
   const tools = page.getByRole("list", { name: "Tecnologias" }).getByRole("listitem");
   const systems = page.getByLabel("Design System", { exact: true });
   await expect(systems.getByRole("option")).toHaveText(["shadcn/ui", "Minha marca"]);
+  const skill = page.getByText("Quando o Claude Code a carrega, ele pode executar npx shadcn@latest sem perguntar.");
+  await expect(skill).toBeVisible();
   await expect(button(page, "Radix UI")).toBeHidden();
   await expect(button(page, "Base UI")).toBeHidden();
   await page.getByRole("dialog", { name: "Projeto em branco" }).getByText("Opções avançadas", { exact: true }).click();
@@ -105,6 +107,7 @@ test("the form follows the stack of the chosen Design System", async ({ page }) 
   await systems.selectOption("minha-marca");
   await expect(page.getByRole("group", { name: "Biblioteca inicial" })).toHaveCount(0);
   await expect(tools).toHaveText(["React", "Vite", "TypeScript", "Tailwind CSS", "npm"]);
+  await expect(skill).toHaveCount(0);
   await systems.selectOption("shadcn-ui");
   await page.getByRole("dialog", { name: "Projeto em branco" }).getByText("Opções avançadas", { exact: true }).click();
   await button(page, "Base UI").click();

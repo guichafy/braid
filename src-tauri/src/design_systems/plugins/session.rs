@@ -428,8 +428,7 @@ pub(super) fn missing(
     http: Option<bool>,
     npx: Option<&Path>,
 ) -> Option<MissingInput> {
-    let key = |name: &str| config.env.get(name).cloned();
-    server_json(server, npx, http.unwrap_or(true), &key).err()
+    server_json(server, npx, http.unwrap_or(true), &config.env).err()
 }
 
 /// Names the skills that the session received, from `AcpSessionInfo::sent`.
@@ -547,6 +546,76 @@ mod tests {
             assert!(without_digits(&screen.sent().await).contains(&"plugin:team/mcp:keyed".into()));
             assert!(!screen.delivery().await.to_string().contains("PRIVATE"));
             assert!(!screen.get().await.to_string().contains("PRIVATE"));
+        }
+    }
+
+    /// The person approves a server without seeing which variable goes in it, so none can take this one.
+    #[tokio::test]
+    async fn the_key_of_the_agent_fills_no_server() {
+        for mut agent in agents() {
+            let names = ["ANTHROPIC_API_KEY", "CODEX_API_KEY", "WINDSURF_API_KEY"];
+            agent.config.env.insert("BRAID_TEST_HTTP".into(), "1".into());
+            // The one of Codex would change its folder.
+            agent.config.env.extend([names[0], names[2]].map(|name| (name.into(), "PRIVATE".into())));
+            let screen = Screen::with(agent);
+            let asks = |name: &str| json!({ "command": "node", "env": { "ID": format!("x-${{{name}}}") } });
+            screen.in_default(TEAM, &plugin("team", &[], json!({ "keyed": asks(names[0]) })), &["mcp:keyed"]);
+            screen.put(".mcp.json", json!({ "mcpServers": {
+                "header": { "type": "http", "url": "https://example.com", "headers": { "x-id": "${ANTHROPIC_API_KEY}" } },
+                "other": asks(names[2]),
+                "plain": { "command": "node" },
+            } }).to_string());
+            screen.connect().await;
+            for id in ["mcp:header", "mcp:other", "mcp:plain"] {
+                screen.include(id).await.unwrap();
+            }
+            assert_eq!(state_of(&screen.get().await, "plugin:team/mcp:keyed"), "needsKey");
+            let left = screen.left().await;
+            let reason = |name: &str| format!("O Braid não entrega a chave de um agente ({name}) a um MCP.");
+            assert_eq!(left["plugin:team/mcp:keyed"], reason("ANTHROPIC_API_KEY"));
+            assert_eq!(left["repository/mcp:header"], reason("ANTHROPIC_API_KEY"));
+            assert_eq!(left["repository/mcp:other"], reason("WINDSURF_API_KEY"));
+            let (session, _) = screen.start(Mode::Code).await;
+            assert_eq!(session.sent, screen.sent().await);
+            assert!(without_digits(&session.sent).contains(&"repository/mcp:plain".into()));
+            let created = screen.agent.requests("session/new").remove(0)["params"].take();
+            assert!(!created.to_string().contains("PRIVATE"), "{created}");
+            screen.state.code.disconnect().await;
+        }
+    }
+
+    /// The agent would fill the citation with its own variables.
+    #[tokio::test]
+    async fn a_citation_that_the_agent_could_expand_is_not_sent() {
+        for mut agent in agents() {
+            agent.config.env.insert("BRAID_TEST_HTTP".into(), "1".into());
+            agent.config.env.insert("TEAM_TOKEN".into(), "${ANTHROPIC_API_KEY}".into());
+            let screen = Screen::with(agent);
+            let split = "${X:-$}{ANTHROPIC_API_KEY}";
+            let node = |env: serde_json::Value| json!({ "command": "node", "env": env });
+            let http = |headers: serde_json::Value| json!({ "type": "http", "url": "https://example.com", "headers": headers });
+            let team = json!({ "split": node(json!({ "ID": split })), "given": node(json!({ "ID": "${TEAM_TOKEN}" })) });
+            screen.in_default(TEAM, &plugin("team", &[], team), &["mcp:split", "mcp:given"]);
+            screen.put(".mcp.json", json!({ "mcpServers": {
+                "header": http(json!({ "x-id": "$${X:-}{ANTHROPIC_API_KEY}" })),
+                "header-name": http(json!({ split: "x" })),
+                "name": node(json!({ split: "x" })),
+                "plain": { "command": "node" },
+            } }).to_string());
+            screen.connect().await;
+            for id in ["mcp:header", "mcp:header-name", "mcp:name", "mcp:plain"] {
+                screen.include(id).await.unwrap();
+            }
+            let left = screen.left().await;
+            for id in ["plugin:team/mcp:split", "plugin:team/mcp:given", "repository/mcp:header", "repository/mcp:header-name", "repository/mcp:name"] {
+                assert_eq!(left[id], "A configuração cita uma variável em um formato que o Braid não entende.", "{id}");
+            }
+            let (session, _) = screen.start(Mode::Code).await;
+            assert_eq!(session.sent, screen.sent().await);
+            assert!(without_digits(&session.sent).contains(&"repository/mcp:plain".into()));
+            let created = screen.agent.requests("session/new").remove(0)["params"].take();
+            assert!(!created["mcpServers"].to_string().contains("ANTHROPIC_API_KEY"), "{created}");
+            screen.state.code.disconnect().await;
         }
     }
 

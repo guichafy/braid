@@ -1,7 +1,7 @@
 # Plugins e MCP do agente
 
 - **Data:** 27/12/2026
-- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. Nada foi implementado.
+- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. O PR 1 está na `main`, e o PR 2 é o que traz esta atualização. Os outros quatro estão pendentes.
 - **Plano:** [seis PRs](../plans/2026-12-27-plugins-do-agente.md).
 - **Reúne:** o desenho da aba **Plugins** e o do MCP do Braid enxuto, escrito em outra conversa. Este documento vale no lugar dos dois.
 - **Substitui:** a sub-aba **Skills e MCPs** e a decisão 3 (skills e MCPs por Design System) de [CLI, skills e MCPs do shadcn](2026-12-25-shadcn-cli-skills-mcp-design.md).
@@ -81,7 +81,7 @@ Medido em 27/12/2026, em uma pasta temporária, com os adaptadores que o app fix
 | Com `project_doc_max_bytes` ligado, um `AGENTS.override.md` substituiu o `AGENTS.md`, e os das pastas acima, até a raiz do Git, entraram juntos | O Codex não lê arquivos de instrução. O Braid envia o texto aprovado em `systemPrompt`, que chegou ao pedido |
 | Com a pasta própria vazia, o Codex abriu o navegador, a pessoa entrou na conta e a sessão respondeu | O login separado funciona, uma vez por pasta |
 | A memória automática do Claude Code chegou ao modelo com `settingSources: []` | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` a retira |
-| O login do Claude Code por `apiKeyHelper` ou por `env` em `settings.json` deixa de valer com o isolamento | A mesma variável em **Configurações** resolve |
+| O login do Claude Code por `apiKeyHelper` ou por `env` em `settings.json` deixa de valer com o isolamento | A pessoa usa `claude login` no terminal ou informa `ANTHROPIC_API_KEY` em **Configurações**. Outras variáveis não têm campo lá |
 | Ao abrir a sessão, e sem perguntar, o Devin roda MCPs e hooks de `.devin` e `.cognition`, da pasta aberta até a raiz do Git. Ele também baixa e executa os plugins de `requiredPlugins` | Não há opção que impeça. A conexão passa a pedir o seu aceite |
 | Medido em 28/12/2026, com `devin --sandbox --process-model in-process acp` e a pasta de configuração própria: a sessão abre, o login e as skills funcionam, e a configuração pessoal fica fora. O MCP e o hook do repositório rodam | O `--sandbox` roda neste computador e só restringe os comandos do agente. Para o isolamento e o aceite, ele é igual ao Devin sem a opção. O conjunto continua sem ser enviado |
 | No Devin, `permissions.allow` do repositório e uma skill com `allowed-tools` liberam comandos sem pergunta | Entram no mesmo aceite |
@@ -362,7 +362,7 @@ Antes de conectar, o Braid confere o hash de cada plugin aprovado e monta uma pa
 - As skills do repositório que não foram incluídas também precisam ser desligadas no Codex. No Devin, isso não é possível, e a tela avisa.
 - **(proposta)** No Devin, a pasta própria contém atalhos para o restante de `~/.config`. Sem isso, `git` e `gh` perderiam a configuração nos comandos do agente.
 - Um comando de plugin que cite um MCP pelo nome longo do Claude Code (`mcp__plugin_...`) pode não encontrá-lo, porque o servidor chega pelo ACP com o nome curto.
-- Se o login falhar depois do isolamento, a mensagem aponta as variáveis em **Configurações**.
+- Se o login falhar depois do isolamento, a mensagem diz como entrar e aponta o único campo de **Configurações**, o da chave do provedor.
 
 ### Partes do código
 

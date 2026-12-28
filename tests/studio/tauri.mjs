@@ -484,6 +484,14 @@ export function installTauri() {
     const { profile, key } = systems();
     return !!window.toolkitDefaults[key]?.damaged && !choiceOf(projectToolkit(), profile);
   };
+  // The keys of the providers count as missing, as in `is_credential` of `acp/providers.rs`.
+  const providerKeys = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN",
+    "CODEX_API_KEY", "OPENAI_API_KEY", "WINDSURF_API_KEY", "DEVIN_API_KEY",
+  ];
+  const lacks = ({ needs }) => !!needs && (providerKeys.includes(needs) || !workspace.acpConfig.env?.[needs]);
+  const lackReason = (name) => providerKeys.includes(name)
+    ? `O Braid não entrega a chave de um agente (${name}) a um MCP.` : `Falta a variável ${name}.`;
   // The packages of a scope, in the order of their keys, with the state of each item.
   function setupPackages(scope) {
     const { profile, key } = systems();
@@ -517,8 +525,8 @@ export function installTauri() {
           if (servers.has(item.name)) state = "off";
           servers.add(item.name);
         }
-        if (state === "on" && item.needs && !workspace.acpConfig.env?.[item.needs]) state = "needsKey";
-        return { ...item, state };
+        if (state === "on" && lacks(item)) state = "needsKey";
+        return { remote: false, ...item, state };
       });
       return { ...pkg, items };
     });
@@ -564,7 +572,8 @@ export function installTauri() {
       connects: turnedOn,
       packages: shown.map(({ on: _on, ...pkg }) =>
         ({ ...pkg, items: pkg.items.map(({ needs: _needs, remote: _remote, ...item }) => item) })),
-      repository: isDefault || !repoPath ? [] : window.repositoryItems.map(({ copy, ...item }) => {
+      repository: isDefault || !repoPath ? [] : window.repositoryItems.map(({ copy, ...found }) => {
+        const item = { remote: false, ...found };
         const accepted = project.repository[item.id] ?? project.repository[copy];
         return { ...item, state: accepted === undefined ? "excluded" : accepted === item.hash ? "included" : "review" };
       }),
@@ -732,14 +741,15 @@ export function installTauri() {
       ...(damaged ? [] : setupPackages({ kind: "project" })).flatMap((pkg) => pkg.items.map((item) => ({
         id: `${pkg.key}/${item.id}@${pkg.digest}`, kind: item.kind, name: item.name, from: pkg.name,
         reason: reasons[item.state] ?? refused ?? notTaken(item.kind)
-          ?? (item.state === "needsKey" ? `Falta a variável ${item.needs}.` : null)
+          ?? (item.state === "needsKey" ? lackReason(item.needs) : null)
           ?? (window.withoutNpx && item.detail?.startsWith("npx ") ? "Instale o Node.js, que traz o npx, para usar este MCP." : null)
           ?? (item.remote && provider === "custom" && !sessions.has("code")
             ? "Depende do agente. O Braid só envia um MCP remoto se ele aceitar." : null),
       }))),
       ...setup.repository.map((item) => ({
         id: `repository/${item.id}@${item.hash.slice(0, 12)}`, kind: item.kind, name: item.name, from: "Encontrados no repositório",
-        reason: item.blocked ?? { excluded: "Desligado", review: "Precisa de revisão" }[item.state] ?? taken(item) ?? refused ?? notTaken(item.kind),
+        reason: item.blocked ?? { excluded: "Desligado", review: "Precisa de revisão" }[item.state] ?? taken(item) ?? refused ?? notTaken(item.kind)
+          ?? (lacks(item) ? lackReason(item.needs) : null),
       })),
       ...(config.useMockAgent || flag("--cloud") || provider === "custom" ? [] : [{
         id: "personal", kind: "personal", name: "Skills, MCPs e instruções deste computador",

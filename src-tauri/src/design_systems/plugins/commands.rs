@@ -37,6 +37,8 @@ pub(crate) struct SetupItem {
     summary: String,
     /// What runs.
     detail: Option<String>,
+    /// An MCP that runs in another computer.
+    remote: bool,
     warnings: Vec<String>,
     state: ItemState,
 }
@@ -68,6 +70,7 @@ pub(crate) struct SetupRepositoryItem {
     name: String,
     path: String,
     detail: String,
+    remote: bool,
     hash: String,
     blocked: Option<String>,
     state: &'static str,
@@ -295,6 +298,7 @@ fn repository_item(
         name: item.name,
         path: item.path,
         detail: item.detail,
+        remote: item.remote,
         hash: item.hash,
         blocked: item.blocked,
     }
@@ -317,6 +321,7 @@ fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
             name: item.name.clone(),
             summary: item.summary.clone(),
             detail: detail(item, public),
+            remote: matches!(item.content, Content::Mcp(McpSpec::Remote { .. })),
             warnings: item.warnings.clone(),
             state,
         }
@@ -361,6 +366,15 @@ fn needs_key(item: &Item, config: &AcpHarnessConfig) -> bool {
 
 /// Never the values of variables and headers.
 fn detail(item: &Item, public: bool) -> Option<String> {
+    let asked = match &item.content {
+        Content::Mcp(spec) => repository::variables(spec),
+        _ => None,
+    };
+    let parts: Vec<_> = runs(item, public).into_iter().chain(asked).collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+fn runs(item: &Item, public: bool) -> Option<String> {
     let extra = |count_of: usize, one: &str, many: &str| match count_of {
         0 => String::new(),
         some => format!(" · {}", count(some, one, many)),
@@ -1554,12 +1568,12 @@ pub(in crate::design_systems) mod tests {
         let screen = Screen::new();
         let files = plugin("team", &[], json!({
             "remote": { "type": "http", "url": "https://PRIVATE.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE" } },
-            "local": { "command": "npx", "args": ["--yes", "team@1.0.0", "--token=PRIVATE"], "env": { "TOKEN": "PRIVATE" } },
+            "local": { "command": "npx", "args": ["--yes", "team@1.0.0", "--token=PRIVATE"], "env": { "TOKEN": "${TEAM_TOKEN:-PRIVATE}" } },
         }));
         screen.in_default(TEAM, &files, &["mcp:local", "mcp:remote"]);
         // Values stay out even when anyone can read the package.
         let public = plugin("public", &[], json!({
-            "open": { "type": "http", "url": "https://open.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE" } },
+            "open": { "type": "http", "url": "https://open.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE ${OPEN_TOKEN}" } },
             "tool": { "command": "npx", "args": ["--yes", "tool@1.0.0"], "env": { "TOKEN": "PRIVATE" } },
         }));
         screen.in_default("plugin:public", &public, &["mcp:open", "mcp:tool"]);
@@ -1577,12 +1591,15 @@ pub(in crate::design_systems) mod tests {
         let setup = screen.connect().await;
         assert_eq!(package(&setup, TEAM)["items"].as_array().unwrap().len(), 2);
         assert_eq!(names(&package(&setup, "plugin:public")["items"], "detail"), [
-            "https://open.example/mcp · 1 cabeçalho",
+            "https://open.example/mcp · 1 cabeçalho\nPede a variável OPEN_TOKEN.",
             "npx --yes tool@1.0.0 · 1 variável",
         ]);
         assert!(!setup.to_string().contains("PRIVATE"), "{setup}");
         let details = names(&package(&setup, TEAM)["items"], "detail");
         assert!(details.iter().all(|it| !it.is_empty()), "{details:?}");
+        assert!(details.iter().any(|it| it.ends_with("\nPede a variável TEAM_TOKEN.")), "{details:?}");
+        let remote = |key| package(&setup, key)["items"].as_array().unwrap().iter().map(|it| it["remote"] == true).collect::<Vec<_>>();
+        assert_eq!(remote("plugin:public"), [true, false]);
         // The exact command of a package that anyone can read.
         assert!(names(&package(&setup, PLUGIN)["items"], "detail").contains(&"npx --yes shadcn@4.24.1 mcp".into()));
         assert!(!screen.delivery().await.to_string().contains("PRIVATE"));

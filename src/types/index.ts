@@ -1266,6 +1266,8 @@ export interface SetupItem {
   summary: string;
   /** What runs, without the values of variables and headers. */
   detail: string | null;
+  /** An MCP that runs in another computer. */
+  remote: boolean;
   warnings: string[];
   state: SetupItemState;
 }
@@ -1303,6 +1305,8 @@ export interface RepositoryItem {
   name: string;
   path: string;
   detail: string;
+  /** An MCP that runs in another computer. */
+  remote: boolean;
   /** Of the content on the screen. Send it back to include the item. */
   hash: string;
   /** Why it can never be included as it is. */
