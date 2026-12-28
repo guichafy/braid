@@ -104,6 +104,13 @@ export function runsDevinRepository(config: Parameters<typeof isDevinCloud>[0]):
   return isLocalDevin(config) || isLocalDevin({ ...config, provider: undefined });
 }
 
+/** Nothing that the person turned on is sent to it. The same rule as `refuses_items` in
+ *  `src-tauri/src/acp/providers.rs`: another provider can have the same program. */
+export function refusesItems(config: Parameters<typeof isDevinCloud>[0]): boolean {
+  return config.useMockAgent
+    || [config, { ...config, provider: undefined }].some((agent) => isDevinCloud(agent) || isDevinSandbox(agent));
+}
+
 /** The same text as `AppError::CodexSignIn` in `src-tauri/src/error.rs`. */
 export const CODEX_SIGN_IN = "Entre na sua conta do Codex pelo Braid para continuar.";
 

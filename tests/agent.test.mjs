@@ -34,6 +34,7 @@ import {
   isCodexSignIn,
   isDevinRepository,
   isLocalDevin,
+  refusesItems,
   runsDevinRepository,
   usesCodexKey,
   agentDisplayName,
@@ -420,6 +421,22 @@ test("every Devin of this computer asks about the repository", () => {
   assert.ok(runsDevinRepository({ ...devin, binary: "wrapper" }));
   assert.ok(!runsDevinRepository({ ...devin, provider: "custom", binary: "wrapper" }));
   assert.ok(!isLocalDevin({ ...devin, provider: "custom" }));
+});
+
+test("the agents that receive nothing are the ones of the backend", () => {
+  const devin = { provider: "devin", binary: "devin", args: ["acp"], useMockAgent: false };
+  for (const provider of ["devin", "custom", null]) {
+    const agent = { ...devin, provider, binary: "/opt/bin/devin" };
+    assert.ok(!refusesItems(agent));
+    for (const flag of ["--cloud", "--cloud=1", "--sandbox", "--sandbox=strict"]) {
+      assert.ok(refusesItems({ ...agent, args: ["acp", flag] }), `${provider} ${flag}`);
+    }
+  }
+  for (const provider of ["claude_code", "codex", "custom"]) {
+    const agent = { provider, binary: "wrapper", args: ["--sandbox"], useMockAgent: false };
+    assert.ok(!refusesItems(agent));
+    assert.ok(refusesItems({ ...agent, useMockAgent: true }));
+  }
 });
 
 test("only Codex without a key asks for the account", () => {

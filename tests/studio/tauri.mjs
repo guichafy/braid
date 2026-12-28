@@ -365,7 +365,7 @@ export function installTauri() {
     return {
       connected, sessionId: connected ? mode : null,
       agentName: agentNameFor(workspace.acpConfig), agentVersion: "1.0.0", protocolVersion: 1,
-      isMock, cwd: path, sent: [],
+      isMock, cwd: path, sent: [], failed: [],
       mcpLive: connected && !window.mcpDown, mcpAttached: connected,
       devtoolsAttached: connected && mode === "code" && !isMock && !!browser?.share,
       details: {
@@ -2185,6 +2185,7 @@ export function installTauri() {
         case "remove_package":
         case "set_braid_mcp":
         case "set_repository_item":
+        case "dismiss_toolkit":
         case "connect_toolkit":
         case "follow_toolkit_default": {
           window.toolkitRequests.push({ command, ...args });
@@ -2196,6 +2197,7 @@ export function installTauri() {
             if (scope.kind === "project" && !repoPath) refuse("Selecione um repositório.");
             const { profile, key } = systems();
             if (command === "set_package_items") setItems(scope, args.key, args.digest, args.ids, args.on);
+            else if (command === "dismiss_toolkit") project.dismissed = [...new Set([...project.dismissed, key])];
             else if (command === "set_braid_mcp") (scope.kind === "default" ? defaultSet(scope.key) : project).braid = args.enabled;
             else if (command === "remove_package") {
               const found = scope.kind === "default" ? defaultSet(scope.key).packages : null;
@@ -2266,7 +2268,9 @@ export function installTauri() {
               window.projectToolkit.braid ??= defaultSet(systems().key).braid;
             }
             sessions.set(mode, connected);
-            connected.sent = agentDelivery().sent.map((entry) => entry.id);
+            const { sent, left } = agentDelivery();
+            connected.sent = sent.map((entry) => entry.id);
+            connected.failed = left.filter((entry) => entry.reason === "Não iniciou nesta sessão").map((entry) => entry.id);
             connected.mcpAttached = connected.sent.includes("braid/mcp:braid@app");
             connected.mcpLive &&= connected.mcpAttached;
           }

@@ -14,8 +14,9 @@ export interface SetupChanges {
   change: (at: string, task: () => Promise<AgentSetup>) => Promise<boolean>;
 }
 
-/** The setup of the open project. The parent mounts it again for another project or profile. */
-export function useAgentSetup(config: AcpHarnessConfig, busy: boolean) {
+/** The setup of the open project. The parent mounts it again for another project or profile. While it is not
+ *  `visible`, another page can change the setup, so what was read is forgotten. */
+export function useAgentSetup(config: AcpHarnessConfig, busy: boolean, visible = true) {
   const [setup, setSetup] = useState<AgentSetup>();
   const [loadError, setLoadError] = useState("");
   const [pending, setPending] = useState("");
@@ -26,7 +27,10 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean) {
   const reading = useRef(0);
 
   const latest = useRef<AgentSetup>(undefined);
+  const shown = useRef(visible);
+  shown.current = visible;
   const show = useCallback((next: AgentSetup) => {
+    if (!shown.current) return;
     latest.current = next;
     setSetup((current) => current && JSON.stringify(current) === JSON.stringify(next) ? current : next);
     setLoadError("");
@@ -59,7 +63,7 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean) {
       show(await task());
       done = true;
     } catch (error) {
-      setFailure({ at, message: plainError(error) });
+      if (shown.current) setFailure({ at, message: plainError(error) });
       // What the person saw may be why it was refused.
       readAgain.current = true;
     }
@@ -70,17 +74,23 @@ export function useAgentSetup(config: AcpHarnessConfig, busy: boolean) {
   }, [read, show]);
 
   // The agent, a `git pull` and the settings change what is on the screen too. Reading does not wait for the agent.
-  useEffect(() => void reload(), [config, reload]);
+  useEffect(() => {
+    if (visible) return void reload();
+    reading.current++;
+    setSetup(undefined);
+    setFailure(null);
+  }, [config, reload, visible]);
   const wasBusy = useRef(busy);
   useEffect(() => {
-    if (wasBusy.current && !busy) void reload();
+    if (visible && wasBusy.current && !busy) void reload();
     wasBusy.current = busy;
-  }, [busy, reload]);
+  }, [busy, reload, visible]);
   useEffect(() => {
+    if (!visible) return;
     const again = () => void reload();
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
-  }, [reload]);
+  }, [reload, visible]);
   useEffect(() => () => { reading.current++; }, []);
 
   const changes: SetupChanges = { pending, failure, change };

@@ -1063,6 +1063,8 @@ export interface AcpSessionInfo {
   devtoolsAttached: boolean;
   /** Plugins, skills and MCP servers that this session received: `<package>/<kind>:<name>@<digits>`. */
   sent: string[];
+  /** MCP servers that did not start, as they would be in `sent`. */
+  failed: string[];
   details: {
     options: AcpSetting[];
     commands: { name: string; category: string | null; description?: string | null }[] | null;

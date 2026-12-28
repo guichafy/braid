@@ -39,7 +39,8 @@ import { PermissionActions } from "./PermissionActions";
 import { PreviewModal, type PreviewModalPayload } from "./PreviewModal";
 import { CodexSignIn } from "./CodexSignIn";
 import { DevinRepositoryNotice } from "./DevinRepositoryNotice";
-import { agentDisplayName, asksForCodexAccount, runsDevinRepository } from "./providers";
+import { ToolkitNotice } from "./ToolkitNotice";
+import { agentDisplayName, asksForCodexAccount, refusesItems, runsDevinRepository } from "./providers";
 import { contextWindow, launchOptions, modelWithLevel, permissionModesFor, permissionSettings } from "./session";
 import { SessionPanel } from "./SessionPanel";
 import { artifacts, CONTINUE_REQUEST, formatElapsed, NO_ANSWER, type Turn } from "./turn";
@@ -74,6 +75,8 @@ interface Props {
   onSelectRepo: () => void;
   onImplement?: () => void;
   onMappings?: () => void;
+  /** Opens **Plugins**, maybe at what the repository has. Only the chat of Desenvolvedor has it. */
+  onPlugins?: (toRepository: boolean) => void;
   onOpenTokens?: () => void;
   onClosePanel?: () => void;
   headerStart?: ReactNode;
@@ -364,6 +367,7 @@ export function AgentPanel({
   onSelectRepo,
   onImplement,
   onMappings,
+  onPlugins,
   onOpenTokens,
   onClosePanel,
   headerStart,
@@ -393,6 +397,8 @@ export function AgentPanel({
     needsHistoryContext,
   } = agent;
   const locked = busy || busyElsewhere;
+  /** Why the backend would refuse a connection now. Empty when it would not. */
+  const wait = locked ? "Aguarde o agente terminar." : blocked;
   const { acpConfig: config, documents, targetRepoPath } = workspace;
   const ds = workspace.designSystems.find((d) => d.id === workspace.activeDesignSystemId);
   const mock = session.connected ? session.isMock : config.useMockAgent;
@@ -420,6 +426,7 @@ export function AgentPanel({
   const [skillsError, setSkillsError] = useState("");
   const [childIr, setChildIr] = useState<DesignIRDocument | null>(null);
   const [presets, setPresets] = useState(false);
+  const header = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const stream = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -522,6 +529,11 @@ export function AgentPanel({
       onClearPrefill?.();
     }
   }, [prefill, prefillOptions, onClearPrefill]);
+  // Something else can start while the choice is saved, and a new session would end it.
+  const reconnection = agent.reconnection?.state;
+  useEffect(() => {
+    if (reconnection === "waiting" && !wait) void agent.startReconnection();
+  }, [reconnection, wait]);
   useEffect(() => {
     if (permissions.length) setTab("chat");
   }, [permissions]);
@@ -725,12 +737,19 @@ export function AgentPanel({
     requestAnimationFrame(() => input.current?.focus());
   }
 
+  /** The message is only on the screen with the conversation. The other pages have the button that opened them. */
+  function focusPage() {
+    (input.current ?? header.current?.querySelector<HTMLElement>('[aria-pressed="true"]'))?.focus();
+  }
+
   const requestedModel = launchOptions(config).model;
   const model = session.connected
     ? modelWithLevel(session) ?? "Modelo não informado"
     : requestedModel ? `Solicitado · ${requestedModel}` : null;
   const usage = contextWindow(session)?.percent;
   const area = design ? "Designer" : "Desenvolvedor";
+  const asksForAccount = agent.needsSignIn && asksForCodexAccount(config);
+  const asksForDevin = agent.devinRefusals > 0 && runsDevinRepository(config);
   return (
     <section
       className="agent-root agent-chat"
@@ -741,7 +760,7 @@ export function AgentPanel({
         returnToChat();
       }}
     >
-      <header className="agent-header" aria-label={`Conversas de ${area}`}>
+      <header ref={header} className="agent-header" aria-label={`Conversas de ${area}`}>
         {headerStart}
         <button
           className="chat-history-toggle"
@@ -811,13 +830,18 @@ export function AgentPanel({
         </div>
       )}
       {/* Outside the pages of the chat: opening another one must not end the wait. */}
-      {agent.needsSignIn && asksForCodexAccount(config) && (
+      {asksForAccount && (
         <CodexSignIn className="shrink-0 border-b border-line px-4 py-3"
           onSignedIn={agent.connectAfterSignIn} onDismiss={agent.dismissSignIn} />
       )}
-      {agent.devinRefusals > 0 && runsDevinRepository(config) && (
+      {asksForDevin && (
         <DevinRepositoryNotice key={agent.devinRefusals} className="min-h-0 border-b border-line px-4 py-3"
           onAccepted={agent.connectAfterDevin} onDismiss={agent.dismissDevin} />
+      )}
+      {!design && onPlugins && targetRepoPath && !refusesItems(config) && (
+        <ToolkitNotice key={JSON.stringify([ds?.id, config.provider, config.binary, config.args])} agent={agent} config={config}
+          visible={visible} wait={wait} covered={asksForAccount || asksForDevin}
+          onPlugins={onPlugins} onLeave={focusPage} />
       )}
       {tab === "history" ? (
         <ChatHistoryView

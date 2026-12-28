@@ -413,6 +413,8 @@ export const api = {
   setRepositoryItem: (id: string, hash: string, included: boolean) =>
     invoke<AgentSetup>("set_repository_item", { id, hash, included }),
   connectToolkit: (seen: SeenItem[]) => invoke<AgentSetup>("connect_toolkit", { seen }),
+  // Only the offer of the chat goes away.
+  dismissToolkit: () => invoke<AgentSetup>("dismiss_toolkit"),
   followDefault: (seen: SeenItem[]) => invoke<AgentSetup>("follow_toolkit_default", { seen }),
   getAgentDelivery: () => invoke<Delivery>("get_agent_delivery"),
   importShadcnRegistry: (source: string) =>

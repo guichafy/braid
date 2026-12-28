@@ -3,6 +3,7 @@ import { isCodexSignIn, isDevinRepository } from "./providers";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread } from "../types";
 import { applyUpdate, buildHistoryContext, deriveChatTitle, NO_ANSWER, type Target, type Turn } from "./turn";
+import { plainError } from "./runProject";
 import { offline, sessionEvent } from "./session";
 import type { TurnOutcome } from "../lib/designStart";
 import type { VisualReference } from "./visualReview";
@@ -12,6 +13,14 @@ const INSTALLING = "Aguarde a instalação das dependências";
 
 type Permission = Extract<AcpUiEvent, { eventType: "permission_request" }>;
 type Wire = Extract<AcpUiEvent, { eventType: "raw_wire_log" }>;
+
+/** A new session that the person asked for with a choice about the items of the project, in the project and with the
+ *  agent of `scope`. */
+interface Reconnection {
+  scope: string;
+  state: "waiting" | "connecting" | "failed";
+  error: string;
+}
 
 interface ActiveChatMeta {
   id: string;
@@ -54,6 +63,11 @@ export function useAgent(
   /** The person did what a refusal asked, and there is still no connection. It is spent on the first try, so
    *  another refusal asks again and an approval reaches only one connection. */
   const [retry, setRetry] = useState<{ acceptedDevin?: string } | null>(null);
+
+  const [reconnection, setReconnection] = useState<Reconnection | null>(null);
+  const scope = JSON.stringify([projectScope, sessionScope]);
+  // One of another project or agent can still arrive here, after its choice is saved.
+  const ownReconnection = reconnection?.scope === scope ? reconnection : null;
 
   const active = useRef<{ id: string; sent: boolean; cancelled: boolean } | null>(null);
   const sessionRevision = useRef(0);
@@ -165,7 +179,13 @@ export function useAgent(
     setNeedsSignIn(false);
     setDevinRefusals(0);
     setRetry(null);
+    setReconnection(null);
   }, [projectScope, sessionScope]);
+
+  // It connected in another way.
+  useEffect(() => {
+    if (session.connected) setReconnection((current) => current?.state === "failed" ? null : current);
+  }, [session.connected, session.sessionId]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -288,6 +308,17 @@ export function useAgent(
     setDevinRefusals(0);
     void changeConnection(true, { acceptedDevin: retry.acceptedDevin });
   }, [busy, retry]);
+
+  async function startReconnection() {
+    if (busy || ownReconnection?.state !== "waiting") return;
+    setReconnection({ scope, state: "connecting", error: "" });
+    let error = "";
+    await changeConnection(true, { onError: (err) => {
+      // These two have a card of their own.
+      if (!isCodexSignIn(err) && !isDevinRepository(err)) error = plainError(err);
+    } });
+    setReconnection((current) => current?.state !== "connecting" ? current : error ? { ...current, state: "failed", error } : null);
+  }
 
   async function startNewChat() {
     if (busy) return;
@@ -489,6 +520,11 @@ export function useAgent(
     toggleConnection: () => changeConnection(),
     /** A new session, with what the project has now. The caller shows why it failed. */
     reconnect: (onError: (err: unknown) => void) => changeConnection(true, { onError }),
+    /** The one of `requestReconnection`, until it connects. Another project or agent forgets it. */
+    reconnection: ownReconnection,
+    requestReconnection: () => setReconnection({ scope, state: "waiting", error: "" }),
+    /** Only the panel knows what else has to end before it. */
+    startReconnection,
     /** Codex refused the account of the app. */
     needsSignIn: needsSignIn && !retry,
     dismissSignIn: () => setNeedsSignIn(false),

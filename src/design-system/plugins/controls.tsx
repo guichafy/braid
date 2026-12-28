@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode, type Ref } from "react";
 import { ExternalLink } from "lucide-react";
 import { plainError } from "../../agent/runProject";
 import { api } from "../../lib/tauri";
@@ -91,11 +91,11 @@ export function PageLink({ label, name, url }: { label: string; name: string; ur
   );
 }
 
-/** A region with a heading, a note about what it has, and its rows. */
-export function Group({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+/** A region with a heading, a note about what it has, and its rows. With `ref`, it can receive the focus. */
+export function Group({ title, note, children, ref }: { title: string; note?: ReactNode; children: ReactNode; ref?: Ref<HTMLElement> }) {
   const heading = useId();
   return (
-    <section aria-labelledby={heading} className="space-y-2">
+    <section ref={ref} tabIndex={ref ? -1 : undefined} aria-labelledby={heading} className="space-y-2 outline-none">
       <div>
         <h2 id={heading} className="text-sm font-semibold text-ink">{title}</h2>
         {note && <p className="text-muted">{note}</p>}

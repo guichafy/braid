@@ -52,6 +52,59 @@ export const isReplaced = ({ items }: SetupPackage, ids: string[]) =>
 export const itemsOn = ({ packages }: AgentSetup): SeenItem[] => packages.flatMap((pkg) =>
   pkg.items.filter(isOn).map((item) => ({ id: `${pkg.key}/${item.id}`, digest: pkg.digest })));
 
+/** What connecting does in a project with the choices of a team. */
+export const teamChoice = "A equipe escolheu itens neste repositório, e as escolhas dela continuam. O Braid só pode aprovar neste computador os que o padrão já tem.";
+export const reconnectNote = "Reconectar inicia uma nova sessão e mantém o chat visível.";
+export const nothingShared = "O padrão não tem nenhum desses itens. Conecte o projeto e revise cada um.";
+
+const officialPlugin = "plugin:shadcn";
+
+/** Not every agent takes these. */
+const claudeOnly = ["command", "agent", "hook"];
+
+/** What the chat says before **Conectar**: what comes from shadcn, and the names of everything else that would be
+ *  turned on, each list with its label. `null` when there is nothing to offer. The choice is for every agent, so one
+ *  that only takes servers has the names of the rest too, in a list apart. It can also refuse a remote server. */
+export function toolkitOffer(
+  { defaultKey, connected, dismissed, customized, connects, packages }: AgentSetup,
+  onlyServers = false,
+): { text: string; names: [label: string, items: string[]][] } | null {
+  if (defaultKey !== "shadcn" || connected || dismissed || !(connects.length || customized)) return null;
+  const plugin = packages.find((pkg) => pkg.key === officialPlugin && pkg.builtin);
+  const isOfficial = ({ id }: SeenItem) => !!plugin && id.startsWith(`${plugin.key}/`);
+  const taken = connects.filter(({ kind }) => !onlyServers || kind === "mcp");
+  const others = taken.filter((item) => !isOfficial(item));
+  const rest = connects.filter((item) => !taken.includes(item));
+  const has = (kind: string) => taken.some((item) => isOfficial(item) && item.kind === kind);
+  const what = has("skill") && has("mcp") ? "a skill e o MCP oficiais" : has("skill") ? "a skill oficial" : has("mcp") ? "o MCP oficial" : "";
+  return {
+    text: !connects.length ? nothingShared
+      : !what ? "Conecte o projeto ao padrão do shadcn/ui."
+      : `Conecte ${what} para o agente consultar componentes e registries.${has("mcp") ? ` O npx baixa shadcn@${plugin?.version}.` : ""}`,
+    names: ([
+      [onlyServers || others.some(({ kind }) => claudeOnly.includes(kind)) ? "Também entram, se o agente os aceitar:" : "Também entram:", others],
+      ["Este agente só recebe MCPs. Ficam ligados só para os outros agentes:", rest],
+    ] as const).filter(([, items]) => items.length).map(([label, items]) => [label, items.map(itemName)]),
+  };
+}
+
+/** Empty when the MCP of shadcn is off now, or when it did start in the open session. */
+export function toolkitFailure({ packages }: AgentSetup, { sent, failed }: Pick<AcpSessionInfo, "sent" | "failed">): string {
+  const of = (entries: string[], id: string) => entries.some((entry) => entry.startsWith(`${officialPlugin}/${id}@`));
+  const server = packages.find((pkg) => pkg.key === officialPlugin)?.items.find((item) => item.id === "mcp:shadcn");
+  if (!server || !isOn(server) || !of(failed, server.id)) return "";
+  return `O MCP do shadcn não iniciou. O agente segue com ${of(sent, "skill:shadcn") ? "a skill e a CLI" : "a CLI"}.`;
+}
+
+/** What the repository has and the person did not include, or has to review again. Empty when there is nothing.
+ *  An agent that only takes servers has no use for the rest. */
+export function leftOut({ repository }: Pick<AgentSetup, "repository">, onlyServers = false): string {
+  const out = repository.filter(({ kind, state }) => state !== "included" && (!onlyServers || kind === "mcp"));
+  if (out.length > 1) return `${out.length} itens do repositório não incluídos`;
+  if (!out.length) return "";
+  return out[0].kind === "instructions" ? `${out[0].name} não incluído` : "1 item do repositório não incluído";
+}
+
 /** An entry is `<id>@<digits of its content>`, and a name can have the separator too. */
 function contents(entries: string[]) {
   return new Map(entries.map((entry) => {

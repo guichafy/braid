@@ -97,6 +97,9 @@ pub struct AcpSessionInfo {
     /// What was sent of the plugins, skills and MCP servers, as in `Setup::sent`.
     #[serde(default)]
     pub sent: Vec<String>,
+    /// MCP servers that did not start, as they would be in `sent`.
+    #[serde(default)]
+    pub failed: Vec<String>,
     #[serde(default)]
     pub details: Box<super::details::SessionDetails>,
 }

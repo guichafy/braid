@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { isCodexSignIn, isDevinRepository } from "../../agent/providers";
 import { plainError } from "../../agent/runProject";
 import type { AgentController } from "../../agent/useAgent";
-import { pendingChanges } from "../../lib/agentSetup";
+import { pendingChanges, reconnectNote } from "../../lib/agentSetup";
 import type { Delivery } from "../../types";
 import { primary } from "../registryUi";
 import { ActionButton, Foreign } from "./controls";
@@ -40,7 +40,7 @@ export function ChangeBar({ agent, delivery, locked }: Props) {
         <>
           <div className="min-w-0 flex-1">
             <p className={count ? "font-medium text-ink" : ""}>{text}</p>
-            {!!count && <p id={note} className="text-muted">Reconectar inicia uma nova sessão e mantém o chat visível.</p>}
+            {!!count && <p id={note} className="text-muted">{reconnectNote}</p>}
             {error && <p className="text-danger"><Foreign>{error}</Foreign></p>}
           </div>
           <ActionButton className={primary} locked={locked || connecting} describedBy={count ? note : undefined} onClick={() => {
