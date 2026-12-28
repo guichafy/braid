@@ -4,6 +4,7 @@
 mod active;
 mod assemble;
 mod format;
+mod repository;
 mod store;
 
 pub(crate) use assemble::{remove_stale, renew};

@@ -413,28 +413,30 @@ pub(crate) enum MissingInput { Key(String), HttpUnsupported }
 
 ### Tarefa 7: itens do repositório
 
-**Arquivos:** criar `plugins/repository.rs`.
+**Arquivos:** criar `plugins/repository.rs`. Modificar `acp/files.rs` (`agent_entry`) e `acp/isolation.rs` (`repository_skills`, a mesma busca do Codex).
 
 **Produz:**
 
 ```rust
 pub(crate) enum Found { Skill, Mcp, Hook, Instructions }
-pub(crate) struct RepositoryItem { pub id: String, pub kind: Found, pub name: String, pub path: String, pub detail: String, pub hash: String }
+pub(crate) struct RepositoryItem { pub id: String, pub kind: Found, pub name: String, pub path: String, pub detail: String, pub hash: String, pub blocked: Option<String>, pub copy: Option<String> }   // blocked: why it can never be included; copy: id of the same skill in the other folder
+impl RepositoryItem { pub fn is_current(&self, accepted: &BTreeMap<String, String>) -> Option<bool> }   // None: not accepted; false: needs review
 pub(crate) fn scan(root: &Path) -> Vec<RepositoryItem>
-pub(crate) struct Included { pub selected: Option<Selected>, pub instructions: Option<String>, pub excluded_skills: Vec<PathBuf>, pub refused: Vec<(String, String)> }   // refused: item id, reason
+pub(crate) struct Included { pub selected: Option<Selected>, pub instructions: Option<String>, pub sent: Vec<(String, String)>, pub excluded_skills: AppResult<Vec<PathBuf>>, pub refused: Vec<(String, String)> }   // sent: item id, hash; refused: item id, reason
 /// `taken` holds the ids already enabled by packages, such as "mcp:shadcn" and "skill:lint".
-pub(crate) fn included(root: &Path, accepted: &BTreeMap<String, String>, taken: &BTreeSet<String>) -> AppResult<Included>
+pub(crate) fn included(root: &Path, accepted: &BTreeMap<String, String>, taken: &BTreeSet<String>) -> Included
 ```
 
 - Ids: `skill:.claude/skills/x`, `skill:.agents/skills/x`, `mcp:<nome>`, `hook:<Evento>:<hash>`, `instructions:CLAUDE.md` e `instructions:AGENTS.md`.
+- Um arquivo ou pasta que não pôde ser lido aparece com o id `file:<caminho>` e o motivo em `blocked`. `refused` traz os itens bloqueados e os aceitos que ficaram de fora, e `sent`, os enviados.
 - Um item só entra se o hash atual for igual ao aceito. A leitura e a comparação acontecem na mesma chamada que devolve o conteúdo.
 - Nas instruções, uma linha que é só `@caminho.md` é trocada pelo conteúdo, até 5 níveis e dentro do repositório. O hash cobre o texto expandido. Fora do repositório, a linha fica como está.
-- `instructions` junta os arquivos incluídos, cada um com `# <arquivo>` antes. Os três agentes recebem o mesmo texto.
+- `instructions` junta os arquivos incluídos, cada um com `# <arquivo>` antes. Se um deles importa o outro por inteiro, e os dois foram enviados, o texto vai uma vez só. Os três agentes recebem o mesmo texto.
 - `read_package` recusa `Repository`: este arquivo monta o `Package`. Um nome inválido no `.mcp.json` deixa só aquele item fora, com o motivo.
-- `excluded_skills` lista todas as skills de `.agents/skills` e `.codex/skills`, em qualquer nível dentro delas, da pasta aberta até a raiz do Git. As incluídas chegam pela pasta montada, então nenhuma aparece em dobro.
+- `excluded_skills` lista todas as skills de `.agents/skills` e `.codex/skills`, em qualquer nível dentro delas, da pasta aberta até a raiz do Git. As incluídas chegam pela pasta montada, então nenhuma aparece em dobro. Se a busca falhar, só o Codex deixa de conectar.
 - Nomes repetidos nunca personalizam o projeto. Um MCP do repositório com o nome de outro já ligado em um pacote fica fora, com o motivo `Já existe um MCP <nome> ligado`. `braid` e `chrome-devtools` ficam fora com `Nome reservado pelo Braid`.
-- A mesma skill em `.claude/skills` e `.agents/skills`, comum em projetos já criados pelo app, vira um item só quando o conteúdo é igual, com o caminho de `.claude/skills`. Com conteúdo diferente, são dois itens, e incluir um exclui o outro. Uma skill avulsa aprovada vence a do repositório com o mesmo nome, que fica fora com `Já existe uma skill <nome> ligada`.
-- `detail` de um MCP mostra o programa, o pacote e a contagem de argumentos. O de um hook mostra o comando e o aviso “O Braid confere este comando, mas não os scripts que ele chama.”
+- A mesma skill em `.claude/skills` e `.agents/skills`, comum em projetos já criados pelo app, vira um item só quando o conteúdo é igual, com o caminho de `.claude/skills`. O aceite de um caminho vale para a cópia igual no outro. Com conteúdo diferente, são dois itens, e incluir um exclui o outro. Uma skill avulsa aprovada vence a do repositório com o mesmo nome, que fica fora com `Já existe uma skill <nome> ligada`.
+- `detail` de um MCP mostra o programa, o pacote e a contagem de argumentos e de variáveis. O pacote só aparece para `npx` e `uvx`, sem caminho. Todo MCP local traz a frase “O Braid confere esta configuração, mas não o programa que ela inicia.” e, com um gerenciador de pacotes, também “O projeto pode mudar a origem do pacote.” O de um hook mostra o comando, com quebras de linha e caracteres invisíveis marcados, e o aviso “O Braid confere este comando, mas não os scripts que ele chama.”
 
 - [ ] **Passo 1: testes que falham:**
 
@@ -526,7 +528,7 @@ type SetupScope = { kind: "project" } | { kind: "default"; key: string };
 type ItemState = "on" | "off" | "review" | "unsent" | "needsKey";
 interface SetupItem { id: string; kind: "skill" | "mcp" | "command" | "agent" | "hook"; name: string; summary: string; detail: string | null; warnings: string[]; state: ItemState }
 interface SetupPackage { key: string; kind: "plugin" | "skill" | "mcp"; name: string; summary: string; source: string; version: string; docs: string | null; builtin: boolean; known: boolean; items: SetupItem[]; unsupported: string[] }
-interface RepositoryItem { id: string; kind: "skill" | "mcp" | "hook" | "instructions"; name: string; path: string; detail: string; hash: string; state: "included" | "excluded" | "review" }
+interface RepositoryItem { id: string; kind: "skill" | "mcp" | "hook" | "instructions"; name: string; path: string; detail: string; hash: string; blocked: string | null; state: "included" | "excluded" | "review" }
 interface AgentSetup { designSystem: string; defaultKey: string; connected: boolean; customized: boolean; dismissed: boolean; braid: boolean; packages: SetupPackage[]; repository: RepositoryItem[]; market: DesignToolkit["market"] }
 interface DeliveryEntry { id: string /* same format as AcpSessionInfo.sent */; kind: string; name: string; from: string; reason: string | null }
 interface Delivery { agent: string; partial: boolean; sent: DeliveryEntry[]; left: DeliveryEntry[] }

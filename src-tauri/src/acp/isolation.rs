@@ -399,9 +399,29 @@ fn private_store(folder: &Path) -> PluginStore {
 /// `SKILL.md` files that Codex would find by itself, and the `excluded` ones.
 fn codex_skills(home: &Path, cwd: &Path, excluded: Vec<PathBuf>) -> AppResult<Skills> {
     let mut roots = vec![home.join(".agents/skills")];
-    for folder in project_folders(cwd)? {
-        roots.extend([".agents/skills", ".codex/skills"].map(|name| folder.join(name)));
+    roots.extend(repository_roots(cwd)?);
+    let mut skills = find_skills(roots)?;
+    for path in excluded {
+        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+        skills.insert(text(&path)?.into(), real);
     }
+    Ok(skills)
+}
+
+/// The ones of `codex_skills` that are in the repository, by every path that leads to them.
+pub(crate) fn repository_skills(cwd: &Path) -> AppResult<Vec<PathBuf>> {
+    let skills = find_skills(repository_roots(cwd)?)?;
+    Ok(skills.into_keys().map(PathBuf::from).collect())
+}
+
+fn repository_roots(cwd: &Path) -> AppResult<Vec<PathBuf>> {
+    let folders = project_folders(cwd)?.into_iter();
+    let roots = folders
+        .flat_map(|folder| [".agents/skills", ".codex/skills"].map(|name| folder.join(name)));
+    Ok(roots.collect())
+}
+
+fn find_skills(roots: Vec<PathBuf>) -> AppResult<Skills> {
     let mut search = SkillSearch::default();
     for root in roots {
         // One of them can be a link to another, and then its skills have two paths.
@@ -411,12 +431,7 @@ fn codex_skills(home: &Path, cwd: &Path, excluded: Vec<PathBuf>) -> AppResult<Sk
             search.look_in(&root)?;
         }
     }
-    let mut skills = search.found;
-    for path in excluded {
-        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
-        skills.insert(text(&path)?.into(), real);
-    }
-    Ok(skills)
+    Ok(search.found)
 }
 
 /// From the opened folder up to the root of Git, as Codex does. Without Git, only the opened one.
