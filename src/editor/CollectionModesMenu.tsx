@@ -65,7 +65,7 @@ export function CollectionModesMenu({ collections, frame, onApply }: {
       </button>
       {open && (
         <div role="group" aria-label="Modos das coleções"
-          className="figmify-scroll absolute top-8 right-0 z-40 max-h-80 w-64 space-y-1 overflow-y-auto rounded-xl border border-line bg-panel p-2 text-xs shadow-popover">
+          className="braid-scroll absolute top-8 right-0 z-40 max-h-80 w-64 space-y-1 overflow-y-auto rounded-xl border border-line bg-panel p-2 text-xs shadow-popover">
           {collections.map((collection) => (
             <label key={collection.id} className="flex items-center gap-2 text-[11px] text-muted">
               <span className="min-w-0 flex-1 truncate" title={collection.name}>{collection.name}</span>

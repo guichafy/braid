@@ -107,7 +107,7 @@ const MOCK_INSPECTOR_APP_HTML = `<!doctype html>
       <button id="cta">Comprar</button>
     </main>
     <script>
-      const token = new URLSearchParams(location.search).get("__figmify_token") || "";
+      const token = new URLSearchParams(location.search).get("__braid_token") || "";
       const rects = {
         "repo-app-0": [{ left: 0, top: 0, width: 1440, height: 900 }],
         "repo-christmas-2": [{ left: 830, top: 150, width: 510, height: 216 }],
@@ -133,13 +133,13 @@ const MOCK_INSPECTOR_APP_HTML = `<!doctype html>
       window.addEventListener("message", (event) => {
         const d = event.data;
         if (!d || d.token !== token) return;
-        if (d.type === "figmify:inspector-update") {
+        if (d.type === "braid:inspector-update") {
           pickActive = !!d.pickMode;
           const list = rects[d.componentId] || [];
           const idx = Math.max(0, Math.min(d.instanceIndex || 0, Math.max(0, list.length - 1)));
           const rProps = (propsById[d.componentId] || [])[idx] || [];
           window.parent.postMessage({
-            type: "figmify:inspector-state",
+            type: "braid:inspector-state",
             componentId: d.componentId,
             instanceIndex: idx,
             instanceCount: list.length,
@@ -157,12 +157,12 @@ const MOCK_INSPECTOR_APP_HTML = `<!doctype html>
         e.preventDefault();
         pickActive = false;
         window.parent.postMessage({
-          type: "figmify:inspector-pick",
+          type: "braid:inspector-pick",
           componentId: "repo-button-1",
           instanceIndex: 0,
         }, "*");
       });
-      window.parent.postMessage({ type: "figmify:inspector-ready" }, "*");
+      window.parent.postMessage({ type: "braid:inspector-ready" }, "*");
     </script>
   </body>
 </html>`;
@@ -716,7 +716,7 @@ test("promises to remember the approval only when the configuration can be check
     await button(explorer(page), "Iniciar prévia").first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("o servidor da prévia é encerrado automaticamente");
-    await expect(dialog.getByText("O Figmify lembra esta aprovação")).toHaveCount(approvalLasts ? 1 : 0);
+    await expect(dialog.getByText("O Braid lembra esta aprovação")).toHaveCount(approvalLasts ? 1 : 0);
   }
 });
 
@@ -884,7 +884,7 @@ async function startPreview(page) {
 
 const isolatedDocument = (page, name) => page.frameLocator(`iframe[title="Prévia real do app: ${name}"]`)
   // A preview that mounts again keeps the old drawing until the new one, appended last, is ready.
-  .locator("#__figmify-inspector-host iframe").last().contentFrame();
+  .locator("#__braid-inspector-host iframe").last().contentFrame();
 
 test("previews the Figma variant of a component the app never renders", async ({ page }) => {
   const catalog = await setupSelectProject(page);
@@ -895,7 +895,7 @@ test("previews the Figma variant of a component the app never renders", async ({
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
 
     const trigger = page.frameLocator('iframe[title="Prévia real do app: Select"]')
-      .locator("#__figmify-inspector-host iframe").last().contentFrame().getByRole("button");
+      .locator("#__braid-inspector-host iframe").last().contentFrame().getByRole("button");
     await expect(trigger).toHaveText("Escolha um estado", { timeout: 12000 });
     await expect(trigger).toBeEnabled();
     await expect(page.getByText("Isolado via Vite")).toBeVisible();
@@ -906,7 +906,7 @@ test("previews the Figma variant of a component the app never renders", async ({
     await expect(variants.locator("option")).toHaveText(["state: default", "state: disabled"]);
     await variants.selectOption({ label: "state: disabled" });
     await expect(trigger).toBeDisabled();
-    // A preview that mounts again never takes the focus away from Figmify.
+    // A preview that mounts again never takes the focus away from Braid.
     await variants.focus();
     await variants.selectOption({ label: "state: default" });
     await expect(trigger).toBeEnabled();
@@ -938,7 +938,7 @@ test("gives an isolated inline element the size that a flex parent would", async
     await button(page, "Iniciar prévia real").click();
     await button(page.getByRole("dialog"), "Confiar e iniciar").click();
     const box = page.frameLocator('iframe[title="Prévia real do app: Checkbox"]')
-      .locator("#__figmify-inspector-host iframe").contentFrame().getByRole("checkbox");
+      .locator("#__braid-inspector-host iframe").contentFrame().getByRole("checkbox");
     await expect(box).toBeAttached({ timeout: 12000 });
     await expect.poll(() => box.evaluate((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]))
       .toEqual([16, 16]);
@@ -965,7 +965,7 @@ test("finds an instance that leaves the default variant unwritten", async ({ pag
     await app.locator("html").evaluate(() => window.renderDefaultButton());
     await expect(page.getByLabel("Instância React").locator("option:checked")).toHaveText("Auto · 1/1");
     await expect(page.getByText("Isolado via Vite")).toHaveCount(0);
-    await expect(app.locator("#__figmify-inspector-host iframe")).toHaveCount(0);
+    await expect(app.locator("#__braid-inspector-host iframe")).toHaveCount(0);
   });
 });
 
@@ -1617,7 +1617,7 @@ test("measures unmounted exports and variants in isolated Vite frames with mappe
       el.style.setProperty("--brand-action", "#CC0000");
     });
     const analyze = button(page, "Analisar todos (4)");
-    const frames = page.frameLocator('iframe[title="Prévia real do app: Button"]').locator("#__figmify-inspector-host iframe");
+    const frames = page.frameLocator('iframe[title="Prévia real do app: Button"]').locator("#__braid-inspector-host iframe");
     // Keep one React commit suspended independently of Vite's module cache.
     await html.evaluate(() => { window.holdLazyRender = true; });
     await analyze.click();
@@ -1645,7 +1645,7 @@ test("measures unmounted exports and variants in isolated Vite frames with mappe
     await expect(row("Lazy")).toContainText("#654321");
     expect(await readFile(file, "utf8")).toBe(before);
     expect(await html.evaluate(() => [location.pathname, getComputedStyle(document.body).getPropertyValue("--isolated-only"),
-      document.querySelector("#__figmify-inspector-host").shadowRoot.querySelectorAll("iframe").length]))
+      document.querySelector("#__braid-inspector-host").shadowRoot.querySelectorAll("iframe").length]))
       .toEqual(["/offers", "", 0]);
   });
 });
@@ -1859,7 +1859,7 @@ test("shadcn recovers from an offline directory and lets a registry be seen befo
   await page.evaluate(() => { window.directoryOffline = false; });
   await button(page, "Atualizar diretório").click();
   const community = page.getByRole("listitem", { name: "@community" });
-  await expect(page.getByText(/seleção inicial do Figmify no topo e os demais em ordem alfabética/)).toBeVisible();
+  await expect(page.getByText(/seleção inicial do Braid no topo e os demais em ordem alfabética/)).toBeVisible();
   await expect(community).toContainText("Seleção inicial");
   await expect(community).toContainText("12 itens");
   await expect(page.getByRole("listitem", { name: "@offline" })).toContainText("Indisponível na última checagem");
@@ -2104,12 +2104,12 @@ test("keeps clicks away from the app under the isolated preview, which the perso
       const { left, top, width, height } = el.getBoundingClientRect();
       return document.elementFromPoint(left + width / 2, top + height / 2)?.id;
     });
-    await expect.poll(hitOverAppButton).toBe("__figmify-inspector-host");
+    await expect.poll(hitOverAppButton).toBe("__braid-inspector-host");
 
     await button(page, "Na página").click();
-    await expect(app.locator("#__figmify-inspector-host iframe")).toHaveCount(0);
+    await expect(app.locator("#__braid-inspector-host iframe")).toHaveCount(0);
     await expect(page.getByText(/não está montado/)).toBeVisible();
-    await expect.poll(hitOverAppButton).not.toBe("__figmify-inspector-host");
+    await expect.poll(hitOverAppButton).not.toBe("__braid-inspector-host");
 
     await button(page, "Focar").click();
     await expect(page.getByText("Isolado via Vite")).toBeVisible();
@@ -2224,7 +2224,7 @@ test("react_theme_preview_is_transient", async ({ page }) => {
   await page.evaluate(({ catalog, plan }) => {
     window.workbenchPreviewPlan = plan;
     window.projectDocuments.componentCatalog = catalog;
-    localStorage.setItem('figmify.previewContext.["/projects/Loja","shadcn"]', JSON.stringify({
+    localStorage.setItem('braid.previewContext.["/projects/Loja","shadcn"]', JSON.stringify({
       isolated: false, providers: [{ key: '["Lazy.tsx","ThemeProvider","named"]', props: '{"theme":"dark"}' }],
     }));
   }, { catalog, plan: samplePreviewPlan() });
@@ -2248,7 +2248,7 @@ test("react_theme_preview_is_transient", async ({ page }) => {
     const react = button(modal, "React do projeto");
     await react.click();
     const host = modal.frameLocator("iframe");
-    const isolated = host.locator("#__figmify-inspector-host iframe").last().contentFrame();
+    const isolated = host.locator("#__braid-inspector-host iframe").last().contentFrame();
     const real = isolated.locator("button");
     await expect(real).toHaveCSS("background-color", "rgb(22, 163, 74)", { timeout: 12000 });
     await expect(modal.locator("iframe")).toBeVisible();
@@ -2297,7 +2297,7 @@ test("theme preview checks the manifest and keeps Canvas available on missing ex
     // A slow Vite startup can surface the same warning as a missing export.
     await page.evaluate(() => {
       window.addEventListener("message", ({ data }) => {
-        if (data?.type === "figmify:inspector-state" && data.componentId === "repo-textlayer-3" && data.themeRevision && data.issue) {
+        if (data?.type === "braid:inspector-state" && data.componentId === "repo-textlayer-3" && data.themeRevision && data.issue) {
           window.themePreviewIssue = data.issue;
         }
       });
@@ -2308,7 +2308,7 @@ test("theme preview checks the manifest and keeps Canvas available on missing ex
     await expect(modal.getByLabel("Componente do projeto")).toBeFocused();
     await expect(modal.getByRole("group", { name: "Amostra do Canvas" })).toBeVisible();
     await modal.getByLabel("Componente do projeto").selectOption("repo-button-1");
-    await expect(modal.frameLocator("iframe").locator("#__figmify-inspector-host iframe").last()
+    await expect(modal.frameLocator("iframe").locator("#__braid-inspector-host iframe").last()
       .contentFrame().locator("button")).toHaveCSS("height", "43px", { timeout: 12000 });
     await page.evaluate(() => window.emitWorkspaceUpdate({ targetRepoPath: "/projects/Outro" }));
     await expect(modal).toHaveCount(0);
@@ -2324,7 +2324,7 @@ async function openThemeReact(page) {
   await button(modal, "Iniciar prévia real").click();
   await button(page.getByRole("dialog", { name: /Iniciar prévia real/ }), "Confiar e iniciar").click();
   const frame = modal.locator("iframe");
-  const doc = frame.contentFrame().locator("#__figmify-inspector-host iframe").last().contentFrame();
+  const doc = frame.contentFrame().locator("#__braid-inspector-host iframe").last().contentFrame();
   await expect(frame).toBeVisible({ timeout: 12000 });
   return { modal, frame, doc };
 }
@@ -2585,7 +2585,7 @@ test("library preview drops stale renders", async ({ page }) => {
         const source = document.querySelector('iframe[title="Miniatura do componente"]').contentWindow;
         window.dispatchEvent(new MessageEvent("message", {
           source, origin: new URL(window.workbenchPreviewBaseUrl).origin,
-          data: { type: "figmify:library-result", revision, exportKey, token: window.workbenchPreviewToken, issue: "load" },
+          data: { type: "braid:library-result", revision, exportKey, token: window.workbenchPreviewToken, issue: "load" },
         }));
         await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       }, { revision, exportKey: libraryTree("Atual").exportKey });

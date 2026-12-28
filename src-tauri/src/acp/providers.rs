@@ -762,7 +762,7 @@ mod tests {
         let bin_dir = tempfile::tempdir().unwrap();
         let trust_dir = tempfile::tempdir().unwrap();
         let trust = AdapterTrustStore::with_path(trust_dir.path().join("trust.json"));
-        let current_exe = Path::new("/app/figmify");
+        let current_exe = Path::new("/app/braid");
 
         // Devin local appends --model and --agent-type; --cloud omits them.
         let mut devin = base_config(Some(AgentProvider::Devin), "devin", &["acp"]);
@@ -886,7 +886,7 @@ mod tests {
             resolve_launch_with_probe(&custom, Mode::Code, current_exe, &probe_npx, &fresh_trust)
                 .unwrap();
         assert!(mock_launch.is_mock);
-        assert_eq!(mock_launch.program, "/app/figmify");
+        assert_eq!(mock_launch.program, "/app/braid");
         assert_eq!(mock_launch.args, vec!["--acp-mock-agent"]);
     }
 
@@ -950,7 +950,7 @@ mod tests {
         let trust_dir = tempfile::tempdir().unwrap();
         let trust = AdapterTrustStore::with_path(trust_dir.path().join("trust.json"));
         let probe = EnvProbe::with_dirs(vec![]);
-        let current_exe = Path::new("/app/figmify");
+        let current_exe = Path::new("/app/braid");
 
         for args in [
             &["acp", "--model", "swe-1"][..],

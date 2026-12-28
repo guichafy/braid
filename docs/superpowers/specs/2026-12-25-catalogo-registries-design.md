@@ -6,7 +6,7 @@
 
 ## Intenção
 
-O Figmify foca no shadcn/ui e no ecossistema de registries (Radix, Base UI, Cupertino e outros). Quem usa o app escolhe os registries do projeto e vê o que cada um oferece antes de instalar.
+O Braid foca no shadcn/ui e no ecossistema de registries (Radix, Base UI, Cupertino e outros). Quem usa o app escolhe os registries do projeto e vê o que cada um oferece antes de instalar.
 
 - **Entra:** escolher e remover registries, navegar pelos itens, ver código, pacotes, base e arquivos afetados; projeto novo em Radix ou Base UI conforme o perfil.
 - **Não entra:** renderizar componentes. Isso executa código de terceiros e terá um desenho próprio.

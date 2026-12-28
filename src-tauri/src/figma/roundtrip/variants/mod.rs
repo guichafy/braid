@@ -1,7 +1,7 @@
 //! Figma instances have no child changes on the wire. Their descendants live
 //! under a master on a separate canvas and edits are keyed by override paths.
 use super::*;
-use crate::figma::compat::{bytes_to_hex, get_figmify_plugin_data, sha1_bytes};
+use crate::figma::compat::{bytes_to_hex, get_braid_plugin_data, sha1_bytes};
 use crate::figma::parser::{parse_paints, TextStyle};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -285,7 +285,7 @@ fn stable_key(node: &FigNode, set: &FigNode) -> String {
         }
     }
     let key = format!(
-        "figmify:{}:{}",
+        "braid:{}:{}",
         set.component_key.as_ref().unwrap_or(&set.name),
         node.component_key.as_ref().unwrap_or(if set.is_component_set { &node.name } else { &node.id })
     );
@@ -370,7 +370,7 @@ fn definitions(
         }
         if n.id == set.id || n.node_type == "SYMBOL" {
             if let Some(key) = &n.component_key {
-                set_figmify_plugin_data(change.as_object_mut().unwrap(), "variantKey", key);
+                set_braid_plugin_data(change.as_object_mut().unwrap(), "variantKey", key);
             }
             change["componentKey"] = json!(stable_key(n, set));
             change["publishID"] = change["guid"].clone();
@@ -602,7 +602,7 @@ fn bind<'a>(
     edits.sort_by_key(|edit| order.iter().position(|path| *path == edit["guidPath"]).unwrap_or(order.len()));
     if let Some(entries) = change.get_mut("pluginData").and_then(Value::as_array_mut) {
         entries.retain(|e| {
-            e["pluginID"] != "figmify"
+            !is_braid_entry(e)
                 || !matches!(
                     e["key"].as_str(),
                     Some(
@@ -622,7 +622,7 @@ fn bind<'a>(
         if !link.component_prop_values.is_empty()
             && schema_message_has_field(schema, "NodeChange", "pluginData")
         {
-            set_figmify_plugin_data(
+            set_braid_plugin_data(
                 change.as_object_mut().unwrap(),
                 "componentPropValues",
                 &json!(link.component_prop_values).to_string(),
@@ -1013,7 +1013,7 @@ impl Expander<'_> {
         if change.get("strokePaints").is_none() {
             node.strokes = master.strokes.clone();
         }
-        if change.get("stackMode").is_none() && get_figmify_plugin_data(change, "gridContainer") != Some("true") {
+        if change.get("stackMode").is_none() && get_braid_plugin_data(change, "gridContainer") != Some("true") {
             node.auto_layout = master.auto_layout.clone();
         }
         if node.vector_paths.is_empty() && !master.vector_paths.is_empty() {

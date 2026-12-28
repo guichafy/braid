@@ -1,16 +1,19 @@
-# <img src="src/assets/figmify.svg" width="36" height="36" align="center" alt=""> Figmify
+# <img src="src/assets/braid.svg" width="36" height="36" align="center" alt=""> braid
+
+**Design, code, ship. Woven together.**<br>
+[Design, código e deploy. Entrelaçados.](docs/identidade.md)
 
 Aplicativo desktop para criar e modificar projetos web. Comece por um design, em um arquivo `.fig` local ou em um template, rode o app com um clique e transforme as telas em código com os componentes do seu Design System e a ajuda de um agente.
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="Demonstração do Figmify: Designer, Protótipo navegável, Code Connect, comparação visual com Devin via ACP e Design Tokens" width="100%">
+  <img src="docs/assets/demo.gif" alt="Projetos, Canvas, Protótipo, Code Connect, comparação visual e tokens no Braid" width="100%">
   <br>
-  <sub><em>Designer com cobertura do Design System, reprodução de protótipo, Code Connect, comparação visual 1× em Desenvolvedor com Devin (ACP) e Design Tokens.</em></sub>
+  <sub><em>Projeto de demonstração com dados simulados. Do Canvas à comparação visual no Desenvolvedor.</em></sub>
 </p>
 
-Construído com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **Tailwind CSS v4**. A leitura e gravação do formato binário Kiwi são 100% offline (sem API do Figma), e o aplicativo usa o identificador `dev.figmify.app`, a pasta `.figmify/` e o arquivo `figmify.connect.json`.
+Construído com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **Tailwind CSS v4**. A leitura e gravação do formato binário Kiwi são 100% offline (sem API do Figma), e o aplicativo usa o identificador `dev.braid.app`, a pasta `.braid/` e o arquivo `braid.connect.json`.
 
-## Por dentro do Figmify
+## Por dentro do Braid
 
 | Designer | Code Connect |
 | :---: | :---: |
@@ -18,7 +21,7 @@ Construído com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **Tailwin
 
 | Desenvolvedor, Agente ACP e Comparação 1× | Design Tokens e Drift |
 | :---: | :---: |
-| ![Desenvolvedor com Devin via ACP e comparação visual pixel a pixel](docs/assets/code-compare.png)<br><sub>Chat isolado com Devin (ACP), captura do Chrome compartilhado e diferença visual `4,8% → 0,1%`.</sub> | ![Design Tokens W3C DTCG, Tailwind v4 e detector de drift](docs/assets/tokens.png)<br><sub>Exportação em Tailwind v4 `@theme`, CSS `:root` e W3C DTCG JSON com alerta de valores sem token.</sub> |
+| ![Desenvolvedor com Devin via ACP e comparação visual pixel a pixel](docs/assets/code-compare.png)<br><sub>O modo de comparação sobrepõe a seleção do Figma e a captura do Chrome na mesma escala.</sub> | ![Design Tokens W3C DTCG, Tailwind v4 e detector de drift](docs/assets/tokens.png)<br><sub>Exportação em Tailwind v4 `@theme`, CSS `:root` e W3C DTCG JSON com alerta de valores sem token.</sub> |
 
 ## Principais recursos
 
@@ -77,7 +80,7 @@ pnpm tauri:build
 | `pnpm test:studio` | Build + testes Playwright da interface com IPC Tauri simulado |
 | `pnpm test:rust` / `pnpm test:figma` | Suíte Rust completa / apenas round-trip, imagens e clipboard `.fig` |
 | `pnpm check:harness` | Integridade de `AGENTS.md`, skills e paridade de comandos IPC |
-| `pnpm icons` | Recria os ícones do app após editar `src/assets/figmify.svg` |
+| `pnpm icons` | Recria os ícones do app após editar `src/assets/braid.svg` |
 
 Suítes opcionais (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-refresh`, `pnpm test:compat`), manutenção de fixtures/snapshots e análise estática com Semgrep (`pnpm lint:semgrep`, `pnpm test:semgrep`) estão documentadas em [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md).
 

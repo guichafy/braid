@@ -44,7 +44,7 @@ use trust::TrustStore;
 /// Script that every generated app starts with.
 const CREATED_TARGET: &str = "root:dev";
 
-/// Approves what Figmify itself just wrote: the `dev` script, the install and the preview in
+/// Approves what Braid itself just wrote: the `dev` script, the install and the preview in
 /// Componentes. Only for a folder created in this same request.
 pub(crate) fn trust_created_project(root: &Path) -> AppResult<()> {
     trust_created_project_in(root, &data_dir()?)
@@ -66,7 +66,7 @@ fn trust_created_project_in(root: &Path, data_dir: &Path) -> AppResult<()> {
     approve_root_preview(&root, data_dir)
 }
 
-/// Imports of `profile` that a project created by Figmify lacks. Empty for any other project,
+/// Imports of `profile` that a project created by Braid lacks. Empty for any other project,
 /// whose components are not known.
 pub(crate) fn created_project_lacks(
     profile: &DesignSystemProfile,
@@ -825,7 +825,7 @@ impl DevServerManager {
             let root = canonical.clone();
             let this = self.clone();
             tokio::task::spawn_blocking(move || {
-                // This ends a process that the person started outside Figmify.
+                // This ends a process that the person started outside Braid.
                 this.refuse_if_stopped(stops)?;
                 conflict::release(ticket, &checked).map_err(|stale| AppError::InvalidInput(stale.into()))?;
                 // Shutdown can take several seconds. Do not run a script edited during that wait.
@@ -885,7 +885,7 @@ impl DevServerManager {
             if target.port_blocked {
                 state.push_log(
                     "system",
-                    "Aviso: a porta 1420 é reservada ao Figmify e não pode ser aberta no App."
+                    "Aviso: a porta 1420 é reservada ao Braid e não pode ser aberta no App."
                         .into(),
                 );
             }
@@ -1060,7 +1060,7 @@ where
                             }
                             ServerSignal::BlockedPort(port) => {
                                 let msg = format!(
-                                    "O servidor iniciou na porta {port}, reservada ao Figmify. Configure outra porta para abrir no App."
+                                    "O servidor iniciou na porta {port}, reservada ao Braid. Configure outra porta para abrir no App."
                                 );
                                 state.hint = None;
                                 state.status = DevServerStatus::Running;

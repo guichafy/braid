@@ -1,6 +1,6 @@
 # AGENTS.md
 
-O **Figmify** é um aplicativo desktop Tauri v2 (Rust, React, TypeScript, Vite e Tailwind CSS) para criar e rodar projetos web com **shadcn/ui** (**Radix UI** e **Base UI**). Lê e grava `.fig` offline, oferece edição em **Designer → Canvas** e integra Code Connect e agentes ACP.
+O **Braid** é um aplicativo desktop Tauri v2 (Rust, React, TypeScript, Vite e Tailwind CSS) para criar e rodar projetos web com **shadcn/ui** (**Radix UI** e **Base UI**). Lê e grava `.fig` offline, oferece edição em **Designer → Canvas** e integra Code Connect e agentes ACP.
 
 Ao mudar comportamento, consulte e atualize a documentação da área na mesma mudança. Comece pelo [README](README.md) ou pelo [índice da documentação](docs/README.md).
 
@@ -21,7 +21,7 @@ Leia o `AGENTS.md` local antes de editar.
 
 ### Backend (`src-tauri/`)
 
-- [src-tauri](src-tauri/AGENTS.md) — estado, IPC, `image_protocol.rs`, `figmify-cli`
+- [src-tauri](src-tauri/AGENTS.md) — estado, IPC, `image_protocol.rs`, `braid-cli`
 - [figma](src-tauri/src/figma/AGENTS.md) — Kiwi, parser, round-trip `.fig`, `shadcn_kit`, IR
 - [editor](src-tauri/src/editor/AGENTS.md) — cena, `EditorOp`, histórico, Auto Layout, Variable Modes
 - [acp](src-tauri/src/acp/AGENTS.md) — ACP, arquivos confinados, turnos, skills
@@ -31,7 +31,7 @@ Leia o `AGENTS.md` local antes de editar.
 - [fast_refresh](src-tauri/src/fast_refresh/AGENTS.md) — AST e plugin Vite React
 - [workspace](src-tauri/src/workspace/AGENTS.md) — projetos, apps, `design_start`, iteração, templates
 - [design_systems](src-tauri/src/design_systems/AGENTS.md) — perfis 3 camadas, `shadcn_theme`, registries, toolkit
-- [code_connect](src-tauri/src/code_connect/AGENTS.md) — vínculos (`figmify.connect.json`), descoberta, TSX
+- [code_connect](src-tauri/src/code_connect/AGENTS.md) — vínculos (`braid.connect.json`), descoberta, TSX
 - [storybook](src-tauri/src/storybook/AGENTS.md) — catálogo e prévia Vite com inspetor React
 
 ### Frontend (`src/`) e testes (`tests/`)
@@ -92,15 +92,15 @@ pnpm build && pnpm exec playwright test --config tests/studio/playwright.config.
 - Escreva UI e documentação em português do Brasil, com acentuação e a voz de produto “a pessoa”. Use inglês em identificadores, comentários e nomes de testes. Comente o motivo ou a restrição e siga a formatação do arquivo. Restrinja `cargo fmt` ao código alterado.
 - Mantenha a integração com o Figma offline, sem API ou token. Isole sessões ACP, histórico e permissões de **Designer** e **Desenvolvedor**. O MCP só edita **Designer → Canvas** durante um pedido de **Designer**.
 - Resolva caminhos relativos do repositório via [`src-tauri/src/acp/files.rs`](src-tauri/src/acp/files.rs), sem travessia de diretórios ou links simbólicos. Proteja credenciais, variáveis de ambiente, URLs privadas e argumentos de servidores na UI, nos logs e nos testes.
-- Preserve `dev.figmify.app`, `.figmify/`, `figmify.connect.json`, as chaves `figmify.*`, os metadados `figmify` no `.fig`, as referências em `src-tauri/tests/fixtures/` e os artefatos gerados ou locais, salvo pedido explícito. Nunca regenere referências só para passar um teste. [Arquivos ignorados pelo Git](.gitignore)
+- Preserve `dev.braid.app`, `.braid/`, `braid.connect.json`, as chaves `braid.*`, os metadados `braid` no `.fig`, as referências em `src-tauri/tests/fixtures/` e os artefatos gerados ou locais, salvo pedido explícito. Nunca regenere referências só para passar um teste. [Arquivos ignorados pelo Git](.gitignore)
 
 ## Git
 
-Confira `git status` e preserve alterações existentes. Faça commit e push apenas quando solicitado. Use Conventional Commits em inglês. Nunca versione arquivos `.fig` privados, credenciais ou `.figmify/`.
+Confira `git status` e preserve alterações existentes. Faça commit e push apenas quando solicitado. Use Conventional Commits em inglês. Nunca versione arquivos `.fig` privados, credenciais ou `.braid/`.
 
 ### Fluxo trunk-based
 
-`main` exige histórico linear e pull request. Push direto, force push e exclusão estão bloqueados. [Regra de proteção](https://github.com/guichafy/figmify/settings/rules/30535555)
+`main` exige histórico linear e pull request. Push direto, force push e exclusão estão bloqueados. [Regra de proteção](https://github.com/guichafy/braid/settings/rules/30535555)
 
 1. Se a tarefa já tem branch, continue nela. Ao iniciar outra, use uma árvore de trabalho limpa e crie uma branch curta a partir de `origin/main` atualizado. Abra um PR pequeno com mudança, testes e pendências. Use rascunho enquanto o trabalho estiver incompleto.
 2. Se `main` avançar, atualize `origin/main`, faça rebase e revalide. Use `--force-with-lease` apenas na sua branch e com autorização para reescrever o histórico.

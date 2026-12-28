@@ -2,18 +2,18 @@
 
 ## Usar arquivos sem abrir a janela
 
-Depois de instalar as dependências com `pnpm install --frozen-lockfile`, compile o binário com `cargo build --manifest-path src-tauri/Cargo.toml --locked --bin figmify-cli`. No diretório do projeto que contém o arquivo, use o binário de `src-tauri/target/debug` pelo caminho completo ou adicione a pasta ao PATH.
+Depois de instalar as dependências com `pnpm install --frozen-lockfile`, compile o binário com `cargo build --manifest-path src-tauri/Cargo.toml --locked --bin braid-cli`. No diretório do projeto que contém o arquivo, use o binário de `src-tauri/target/debug` pelo caminho completo ou adicione a pasta ao PATH.
 
 ```sh
-figmify-cli info Telas.fig --root . --json
-figmify-cli tree Telas.fig --root .
-figmify-cli find Telas.fig 'Checkout' --root .
-figmify-cli query Telas.fig '//FRAME[@width < 400]//TEXT' --root . --limit 20 --json
-figmify-cli diff Telas.fig Revisao.fig --root . --node 1:10 --json
-figmify-cli lint Telas.fig --root . --preset accessibility --json
-figmify-cli tokens Telas.fig --root . --json
-figmify-cli export Telas.fig --root . --node 1:10 --out saida/tela.svg
-figmify-cli export Telas.fig --root . --out saida/tokens.json
+braid-cli info Telas.fig --root . --json
+braid-cli tree Telas.fig --root .
+braid-cli find Telas.fig 'Checkout' --root .
+braid-cli query Telas.fig '//FRAME[@width < 400]//TEXT' --root . --limit 20 --json
+braid-cli diff Telas.fig Revisao.fig --root . --node 1:10 --json
+braid-cli lint Telas.fig --root . --preset accessibility --json
+braid-cli tokens Telas.fig --root . --json
+braid-cli export Telas.fig --root . --node 1:10 --out saida/tela.svg
+braid-cli export Telas.fig --root . --out saida/tokens.json
 ```
 
 Cada caminho deve ficar em `--root`. A CLI rejeita travessia, links simbólicos e pastas protegidas. Um destino existente exige `--force`. A saída padrão é JSON identado. Com `--json`, cada resposta ocupa uma linha. Em caso de erro, a CLI usa a saída de erro e retorna código diferente de zero.
@@ -29,7 +29,7 @@ Cada caminho deve ficar em `--root`. A CLI rejeita travessia, links simbólicos 
 
 1. Abra o projeto e entre em **Configurar agente → Atividade MCP**.
 2. Clique em **Ativar MCP externo somente leitura**. A escolha tem efeito imediato. Aplicativos locais executados pela sua conta poderão consultar os documentos abertos, inclusive conteúdo ainda não salvo.
-3. No cliente MCP, selecione o transporte stdio, informe o caminho do executável `figmify-cli` e use `mcp` como único argumento. Inicie a conexão após ativar a sessão.
+3. No cliente MCP, selecione o transporte stdio, informe o caminho do executável `braid-cli` e use `mcp` como único argumento. Inicie a conexão após ativar a sessão.
 4. Clique em **Atualizar atividade** para consultar as últimas 100 chamadas do projeto. Expanda um item para ver parâmetros filtrados e abrir uma camada. Textos enviados, conteúdo de arquivos, argumentos arbitrários e resultados brutos ficam fora do histórico.
 5. Use **Desligar MCP externo** para revogar a sessão. A troca de projeto também revoga o acesso. Depois de reativar, reconecte o cliente.
 

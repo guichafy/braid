@@ -304,7 +304,7 @@ function readable(path: string): string {
   }
 }
 
-const sharingKey = "figmify.browser-sharing";
+const sharingKey = "braid.browser-sharing";
 
 /** Whether the person shares the page of this folder with the agent, or `null` before choosing. */
 export function savedSharing(repoPath: string | null): boolean | null {
@@ -317,17 +317,17 @@ export const forgetSharing = (repoPath: string) => forgetProjectValue(sharingKey
 
 /** Another project may be in this folder now. Forgetting is not enough: a click shares by default. The
  *  first page of a created project was shared without a choice. */
-export function endSharing(repoPath: string, createdByFigmify: boolean) {
-  if (sharesQuietly(savedSharing(repoPath), createdByFigmify)) rememberSharing(repoPath, false);
+export function endSharing(repoPath: string, createdByBraid: boolean) {
+  if (sharesQuietly(savedSharing(repoPath), createdByBraid)) rememberSharing(repoPath, false);
 }
 
 /** The page of a repository that came from elsewhere is only shared by a choice of the person. */
-export const sharesQuietly = (saved: boolean | null, createdByFigmify: boolean): boolean => saved ?? createdByFigmify;
+export const sharesQuietly = (saved: boolean | null, createdByBraid: boolean): boolean => saved ?? createdByBraid;
 
 /** Whether a page that opens without a click is shared with the agent. A connected session is never ended. */
-export const opensShared = ({ saved, createdByFigmify, localAgent, connected }: {
+export const opensShared = ({ saved, createdByBraid, localAgent, connected }: {
   saved: boolean | null;
-  createdByFigmify: boolean;
+  createdByBraid: boolean;
   localAgent: boolean;
   connected: boolean;
-}): boolean => localAgent && !connected && sharesQuietly(saved, createdByFigmify);
+}): boolean => localAgent && !connected && sharesQuietly(saved, createdByBraid);

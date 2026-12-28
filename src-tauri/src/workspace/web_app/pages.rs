@@ -137,7 +137,7 @@ export const routes: Route[] = [
 ];
 ```
 
-- Mantenha a declaração de `Route` que já está no arquivo. Escreva `path` e `name` como texto entre aspas, sem variáveis, funções, `...` nem `routes.push`: a página inicial e o seletor de telas do Figmify leem essa lista.
+- Mantenha a declaração de `Route` que já está no arquivo. Escreva `path` e `name` como texto entre aspas, sem variáveis, funções, `...` nem `routes.push`: a página inicial e o seletor de telas do Braid leem essa lista.
 - `src/App.tsx` abre a página do endereço depois de `#` e, sem endereço, mostra a lista. Ligue uma página a outra com `<a href="#/endereco">`.
 - Ao remover uma página, tire-a também de `src/routes.ts`.
 - Leve para `src/components/` o que se repete entre as páginas, como menu e cabeçalho.

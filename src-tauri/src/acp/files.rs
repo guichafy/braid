@@ -31,7 +31,7 @@ fn is_protected(name: &str) -> bool {
     ) || folded.contains(':')
 }
 
-/// Folder of a skill from Figmify's own catalog. Agents and the interface never choose it: this is
+/// Folder of a skill from Braid's own catalog. Agents and the interface never choose it: this is
 /// the only way into `.claude`, which stays protected for every path that they send.
 pub(crate) fn skill_entry(cwd: &Path, claude: bool, id: &str) -> Result<PathBuf, String> {
     skill_file_entry(cwd, claude, id, Path::new(""))
@@ -163,7 +163,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("usual"), "x").unwrap();
-        let written = write_scoped_file(root.path(), "figmify.connect.json", "{}").unwrap();
+        let written = write_scoped_file(root.path(), "braid.connect.json", "{}").unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&written), mode(&root.path().join("usual")));
     }

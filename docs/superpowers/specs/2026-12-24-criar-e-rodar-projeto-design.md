@@ -8,7 +8,7 @@ O que está marcado com **(proposta)** foi sugerido por mim e aceito na aprovaç
 
 ## Intenção
 
-O Figmify deve facilitar a criação e a modificação de projetos web NPM para dois públicos: devs frontend e designers ou PMs. Hoje **Criar projeto** grava `Telas.fig`, o perfil em `.figmify/design-systems.json` e, em um exemplo, `Biblioteca.ds.fig`. Não há `package.json`, então nada pode ser instalado, iniciado ou visualizado.
+O Braid deve facilitar a criação e a modificação de projetos web NPM para dois públicos: devs frontend e designers ou PMs. Hoje **Criar projeto** grava `Telas.fig`, o perfil em `.braid/design-systems.json` e, em um exemplo, `Biblioteca.ds.fig`. Não há `package.json`, então nada pode ser instalado, iniciado ou visualizado.
 
 Depois desta entrega, criar um projeto resulta em um app que abre no **Navegador** com um clique, sem terminal e sem agente configurado.
 
@@ -33,7 +33,7 @@ Depois desta entrega, criar um projeto resulta em um app que abre no **Navegador
 
 - O primeiro clique falhar por uma dependência que mudou depois do lançamento.
 - O designer precisar interpretar um script, uma porta ou um PID para ver o app.
-- O dev encontrar arquivos que só funcionam com o Figmify aberto.
+- O dev encontrar arquivos que só funcionam com o Braid aberto.
 - Gravar por cima de arquivos existentes.
 - Executar código de um repositório externo sem confirmação.
 
@@ -49,7 +49,7 @@ Depois desta entrega, criar um projeto resulta em um app que abre no **Navegador
 
 ### Criar
 
-O formulário continua com nome, local, Design System e tela inicial. Abaixo do botão aparece: “O Figmify cria um app React e instala as dependências. A instalação usa a internet.” Um **Ver detalhes** recolhido mostra tecnologias, gerenciador e pastas.
+O formulário continua com nome, local, Design System e tela inicial. Abaixo do botão aparece: “O Braid cria um app React e instala as dependências. A instalação usa a internet.” Um **Ver detalhes** recolhido mostra tecnologias, gerenciador e pastas.
 
 O projeto abre no Canvas, como hoje, e a instalação começa em segundo plano **(proposta)**. O app só abre quando a pessoa clica em **Rodar projeto**. Sem internet, a criação termina normalmente e a instalação pode ser repetida depois.
 
@@ -65,7 +65,7 @@ O botão fica na barra superior, visível em **Canvas & IR** e em **Code**.
 | Rodando | **Ver app** | Reiniciar, Parar |
 | Dependências mudaram | **Atualizar e rodar** | Mostra as bibliotecas novas e confirma |
 | Falhou | Causa em linguagem comum | Tentar novamente, Ver detalhes |
-| Sem app no projeto | O botão não aparece | O **Navegador** mostra “Esta pasta não tem um app web que o Figmify consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.” |
+| Sem app no projeto | O botão não aparece | O **Navegador** mostra “Esta pasta não tem um app web que o Braid consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.” |
 
 - **Ver detalhes** abre a saída atual do servidor, que passa a incluir a instalação. Comando, porta e instâncias do Vite continuam ali.
 - Ao ficar pronto, o app abre em **Code → Navegador**. Se a pessoa cancelar ou trocar de projeto durante a preparação, nada é aberto.
@@ -77,9 +77,9 @@ O botão fica na barra superior, visível em **Canvas & IR** e em **Code**.
 ### Quando as dependências precisam ser instaladas
 
 - Sem `node_modules`, a instalação é necessária.
-- Com `node_modules` e sem registro do Figmify, o projeto conta como instalado. É o caso de repositórios que o dev já usa.
-- O Figmify também reconhece instalações feitas no terminal ou pelo agente, consultando o estado que o próprio gerenciador mantém, quando existir.
-- **Atualizar e rodar** só aparece quando uma dependência declarada está ausente ou não atende à versão pedida. Se não for possível verificar, o Figmify tenta iniciar e oferece a instalação se falhar.
+- Com `node_modules` e sem registro do Braid, o projeto conta como instalado. É o caso de repositórios que o dev já usa.
+- O Braid também reconhece instalações feitas no terminal ou pelo agente, consultando o estado que o próprio gerenciador mantém, quando existir.
+- **Atualizar e rodar** só aparece quando uma dependência declarada está ausente ou não atende à versão pedida. Se não for possível verificar, o Braid tenta iniciar e oferece a instalação se falhar.
 
 ### Página inicial do app
 
@@ -88,28 +88,28 @@ Mostra o nome do projeto, componentes do Design System e uma pequena lista carre
 ### Abrir um projeto existente
 
 - Sem `.fig` e com um servidor detectado, o projeto abre em **Code**. Nos demais casos, abre no Canvas, como hoje.
-- Em repositórios que o Figmify não criou, a primeira execução pede uma confirmação única, que cobre instalar e iniciar. O texto principal é “Este projeto vai executar código neste computador. Continue se você confia na origem.” Os comandos ficam visíveis logo abaixo.
+- Em repositórios que o Braid não criou, a primeira execução pede uma confirmação única, que cobre instalar e iniciar. O texto principal é “Este projeto vai executar código neste computador. Continue se você confia na origem.” Os comandos ficam visíveis logo abaixo.
 
 ### Verificação do ambiente
 
-Acontece antes de instalar e ao clicar em **Rodar projeto**. A versão mínima do Node.js vale para projetos criados pelo Figmify. Em repositórios existentes, exige apenas que o Node.js exista e mostra a versão pedida pelo projeto se ele falhar.
+Acontece antes de instalar e ao clicar em **Rodar projeto**. A versão mínima do Node.js vale para projetos criados pelo Braid. Em repositórios existentes, exige apenas que o Node.js exista e mostra a versão pedida pelo projeto se ele falhar.
 
 | Falta | Mensagem | Ação |
 | --- | --- | --- |
-| Node.js ausente ou, em projeto criado pelo Figmify, antigo | “Para rodar projetos, instale o Node.js 22.12 ou mais recente.” | Abrir a página oficial, Verificar novamente |
+| Node.js ausente ou, em projeto criado pelo Braid, antigo | “Para rodar projetos, instale o Node.js 22.12 ou mais recente.” | Abrir a página oficial, Verificar novamente |
 | Gerenciador do repositório | Nome do gerenciador exigido pelo projeto | Abrir a página oficial, Verificar novamente |
 | Google Chrome | “O app está rodando. Instale o Google Chrome para vê-lo aqui.” | Abrir a página oficial, Copiar endereço |
 
-O Figmify não instala esses programas. A falta do agente não impede criar nem rodar.
+O Braid não instala esses programas. A falta do agente não impede criar nem rodar.
 
 ## Projeto gerado
 
 ```text
 meu-projeto/
 ├── Telas.fig
-├── .figmify/design-systems.json
+├── .braid/design-systems.json
 ├── AGENTS.md              convenções para agentes e devs
-├── README.md              como rodar sem o Figmify
+├── README.md              como rodar sem o Braid
 ├── api/openapi.yaml       contrato, com o exemplo
 ├── package.json
 ├── package-lock.json
@@ -123,10 +123,10 @@ meu-projeto/
 ```
 
 - **Gerenciador:** npm, porque acompanha o Node.js **(proposta)**. As versões ficam travadas no `package-lock.json` do modelo.
-- **Independência:** `npm install` e `npm run dev` funcionam sem o Figmify. O projeto não depende de pacotes do Figmify.
+- **Independência:** `npm install` e `npm run dev` funcionam sem o Braid. O projeto não depende de pacotes do Braid.
 - **Nome:** o nome da pasta permanece como digitado. O `name` do `package.json` recebe uma versão válida para npm, com um valor padrão quando não sobrar nenhum caractere aceito.
 - **`AGENTS.md`:** informa onde ficam componentes, tokens, contrato e mocks, para o agente configurado seguir a mesma estrutura.
-- **`.gitignore`:** inclui `node_modules`, `dist`, `.env.local` e as prévias em `.figmify/`. O perfil continua versionável.
+- **`.gitignore`:** inclui `node_modules`, `dist`, `.env.local` e as prévias em `.braid/`. O perfil continua versionável.
 - **Fast Refresh:** o plugin já vem configurado.
 
 ### Design Systems
@@ -141,17 +141,17 @@ meu-projeto/
 
 Todo import do catálogo e do Code Connect do perfil escolhido, quando for um dos incluídos, deve existir no projeto gerado, com as variantes e props descritas. `asChild` e `render` devem funcionar onde o perfil os promete.
 
-Em um perfil personalizado, a página inicial usa HTML simples com o tema. Se o perfil citar imports ausentes, **Ver detalhes** lista o que falta. O Figmify não adiciona pacotes de terceiros por conta própria **(proposta)**.
+Em um perfil personalizado, a página inicial usa HTML simples com o tema. Se o perfil citar imports ausentes, **Ver detalhes** lista o que falta. O Braid não adiciona pacotes de terceiros por conta própria **(proposta)**.
 
-**Trocar o Design System depois:** a barra superior lista todos os perfis, mas o app foi criado com a base de um deles. Ao escolher outro, o Figmify informa quantos componentes desse perfil faltam: “N componentes de X não existem neste projeto, e nada será convertido.” A pessoa pode continuar ou cancelar. Criar um perfil ou excluir o ativo também troca o perfil: nesses casos o gerenciador não pergunta, mas informa o que falta.
+**Trocar o Design System depois:** a barra superior lista todos os perfis, mas o app foi criado com a base de um deles. Ao escolher outro, o Braid informa quantos componentes desse perfil faltam: “N componentes de X não existem neste projeto, e nada será convertido.” A pessoa pode continuar ou cancelar. Criar um perfil ou excluir o ativo também troca o perfil: nesses casos o gerenciador não pergunta, mas informa o que falta.
 
 `theme.css` recebe a cor da marca, uma cor de texto legível sobre ela e os `referenceTokens` do perfil. No Material, a cor da marca também alimenta o tema do MUI. Nomes de variáveis e valores são validados antes de entrar no CSS, e um valor inválido é omitido. O `tokenConfig` do novo projeto aponta para esse arquivo.
 
 ### Base dos mocks
 
 - A interceptação ocorre dentro da página e cobre `fetch` e `XMLHttpRequest`. Usa `@mswjs/interceptors`, confirmada em um experimento com Vite 8.
-- **Por que não service worker:** em um teste com WKWebView, fora do Figmify, ele funcionou na página aberta diretamente, mas não assumiu um iframe como o da prévia de **Componentes**.
-- **O que foi testado:** `fetch`, `XMLHttpRequest` e Axios funcionaram no Chrome aberto direto no servidor de desenvolvimento e na prévia de **Componentes**, com `base` `/` e `/loja/`. A prévia usou o executor real do Figmify, no Chrome e em um iframe dentro de um WKWebView. Sem os mocks, as mesmas chamadas foram à rede ou falharam. Na janela do Figmify, o **Navegador** e a prévia de **Componentes** também mostraram os dados de exemplo (25/12/2026).
+- **Por que não service worker:** em um teste com WKWebView, fora do Braid, ele funcionou na página aberta diretamente, mas não assumiu um iframe como o da prévia de **Componentes**.
+- **O que foi testado:** `fetch`, `XMLHttpRequest` e Axios funcionaram no Chrome aberto direto no servidor de desenvolvimento e na prévia de **Componentes**, com `base` `/` e `/loja/`. A prévia usou o executor real do Braid, no Chrome e em um iframe dentro de um WKWebView. Sem os mocks, as mesmas chamadas foram à rede ou falharam. Na janela do Braid, o **Navegador** e a prévia de **Componentes** também mostraram os dados de exemplo (25/12/2026).
 - Um plugin do Vite insere os mocks no início do `head` e declara a biblioteca em `optimizeDeps.include`. Sem essa declaração, abrir o servidor e a prévia ao mesmo tempo às vezes impediu os mocks de carregar, e as chamadas foram à rede sem nenhuma mensagem do app: o console do navegador só mostrou um erro 504. Por isso, se os mocks não carregarem, o app avisa no console.
 - Os mocks iniciam antes da primeira renderização, só em desenvolvimento, e ficam fora do build de produção.
 - `VITE_API_MODE=mock` é o padrão em desenvolvimento. `real` desliga a interceptação.
@@ -166,7 +166,7 @@ Esta entrega muda contratos de [product-decisions.md](../../product-decisions.md
 
 **1. Confirmação na primeira execução** (**Servidor local em Code** e **Catálogo e prévia de componentes**)
 
-- **Alternativa A, manter como hoje:** o designer vê até duas confirmações com comandos para um código que o próprio Figmify gravou.
+- **Alternativa A, manter como hoje:** o designer vê até duas confirmações com comandos para um código que o próprio Braid gravou.
 - **Alternativa B, recomendada:** um projeto recém-criado nasce aprovado para instalar, iniciar e abrir a prévia de **Componentes**. A aprovação usa os registros locais já existentes e cai quando os scripts ou a configuração verificados mudam. Repositórios externos continuam exigindo confirmação.
 
 **2. Abertura do Chrome** (**Servidor local em Code**, que hoje preenche o endereço sem abrir)
@@ -176,8 +176,8 @@ Esta entrega muda contratos de [product-decisions.md](../../product-decisions.md
 
 Regras que valem em qualquer alternativa:
 
-- A aprovação da instalação fica vinculada às dependências, aos scripts do `package.json`, ao arquivo de travamento e ao gerenciador. Se algo mudar, inclusive por ação do agente, o Figmify mostra o que mudou e pede confirmação.
-- Em um projeto criado pelo Figmify, essa confirmação é escrita em linguagem comum, como “O projeto passou a usar 1 biblioteca: zod.”, e também renova a aprovação da prévia de **Componentes**, desde que `vite.config.ts` e `dev-mocks.ts` ainda sejam os originais.
+- A aprovação da instalação fica vinculada às dependências, aos scripts do `package.json`, ao arquivo de travamento e ao gerenciador. Se algo mudar, inclusive por ação do agente, o Braid mostra o que mudou e pede confirmação.
+- Em um projeto criado pelo Braid, essa confirmação é escrita em linguagem comum, como “O projeto passou a usar 1 biblioteca: zod.”, e também renova a aprovação da prévia de **Componentes**, desde que `vite.config.ts` e `dev-mocks.ts` ainda sejam os originais.
 - A primeira instalação do modelo desativa scripts de instalação. Em repositórios externos, vale o comportamento do gerenciador, sob confirmação.
 - O executável vem do ambiente do usuário, nunca de dentro do repositório. Os argumentos são fixos e não passam por shell.
 - A saída segue os limites e a ocultação de credenciais do servidor atual.
@@ -218,11 +218,11 @@ A nova suíte fica fora de `pnpm test:ci`, como `test:fast-refresh`, e roda em u
 2. O mesmo projeto roda com `npm install` e `npm run dev` em outro computador.
 3. Um repositório NPM clonado roda após uma única confirmação.
 4. Sem internet, Node.js ou Chrome, a pessoa sabe o que falta e consegue tentar de novo.
-5. Nenhum arquivo existente é substituído e nenhum processo iniciado pelo Figmify sobra ao sair.
+5. Nenhum arquivo existente é substituído e nenhum processo iniciado pelo Braid sobra ao sair.
 
 ## O que fica a critério de quem implementar
 
-Divisão interna dos módulos, nomes de comandos e tipos, limites de tempo da instalação, aparência exata da página inicial e formato do registro da última instalação feita pelo Figmify.
+Divisão interna dos módulos, nomes de comandos e tipos, limites de tempo da instalação, aparência exata da página inicial e formato do registro da última instalação feita pelo Braid.
 
 ## Pendências
 

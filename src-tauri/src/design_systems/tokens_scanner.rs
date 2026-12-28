@@ -20,7 +20,7 @@ const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MAX_REPO_TOKENS: usize = 300;
 const IGNORED_DIRS: &[&str] = &[
     ".git",
-    ".figmify",
+    ".braid",
     ".next",
     ".nuxt",
     ".svelte-kit",
@@ -53,7 +53,7 @@ pub struct RepoTokensScan {
     pub repo_path: String,
     pub detected_format: String,
     pub detected_mode_strategy: String,
-    /// The strategy that the selectors in the CSS show, exports of Figmify included. The detected one
+    /// The strategy that the selectors in the CSS show, exports of Braid included. The detected one
     /// ignores exports, so the two differ when the saved configuration is out of date.
     #[serde(skip)]
     pub written_mode_strategy: Option<String>,
@@ -694,7 +694,7 @@ mod tests {
 
     // The export writes every mode of the file, even when the project has only one.
     #[test]
-    fn exports_of_figmify_do_not_change_the_saved_strategy() {
+    fn exports_of_braid_do_not_change_the_saved_strategy() {
         let mut token = DesignToken::profile_token("bg", "bg", "--bg", "Base", "color", "#FFFFFF", "DS.fig");
         token.mode_values = BTreeMap::from([("Light".into(), "#FFFFFF".into()), ("Dark".into(), "#111111".into())]);
         for saved in ["none", "class-dark", "data-theme", "media"] {

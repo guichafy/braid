@@ -40,7 +40,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
   const inspect = session.connected && session.sessionId && supportsLocalInventory(config) ? session.sessionId : null;
   const attached = [
     ...session.designMcps,
-    ...(session.mcpAttached ? ["figmify"] : []),
+    ...(session.mcpAttached ? ["braid"] : []),
     ...(session.devtoolsAttached ? ["chrome-devtools"] : []),
   ];
   const omitted = attached.filter((name) => agent.excluded.includes("MCP " + name));
@@ -107,8 +107,8 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
 
   const confirmation = (skill: ToolkitSkill) => (
     <div role="group" aria-label={`Confirmar ${skill.id}`} className="space-y-2 rounded-lg border border-line bg-workspace p-3">
-      <p>{skill.marketItem ? "O Figmify baixa a skill diretamente de" : skill.offline ? "A cópia oficial incluída no Figmify vem de" : <>O npx baixa <code>{toolkit?.installer}</code> e a skill de</>} <code>{skill.source}</code>, no commit <code>{skill.commit.slice(0, 7)}</code>.
-        {" "}O Figmify confere o conteúdo e copia para <code>.agents/skills</code> e <code>.claude/skills</code> do projeto. Pastas existentes não são alteradas.</p>
+      <p>{skill.marketItem ? "O Braid baixa a skill diretamente de" : skill.offline ? "A cópia oficial incluída no Braid vem de" : <>O npx baixa <code>{toolkit?.installer}</code> e a skill de</>} <code>{skill.source}</code>, no commit <code>{skill.commit.slice(0, 7)}</code>.
+        {" "}O Braid confere o conteúdo e copia para <code>.agents/skills</code> e <code>.claude/skills</code> do projeto. Pastas existentes não são alteradas.</p>
       <p>Uma skill orienta o agente e pode pedir que ele execute comandos.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button className={primary} disabled={disabled} onClick={() => void run(skill.id, async () => {
@@ -128,7 +128,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
   );
 
   return (
-    <div className="figmify-scroll min-h-0 flex-1 overflow-y-auto text-xs text-body">
+    <div className="braid-scroll min-h-0 flex-1 overflow-y-auto text-xs text-body">
       <div className="mx-auto flex max-w-3xl flex-col gap-5 p-5 leading-relaxed">
         {message}
         <div>
@@ -182,7 +182,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
               {resources?.servers === null && <p>Lista de MCPs locais indisponível.</p>}
               <input type="search" aria-label="Buscar recursos" placeholder="Buscar skill, MCP ou origem" value={query}
                 onChange={(e) => setQuery(e.target.value)} className="w-full rounded-lg border border-line bg-workspace px-3 py-2" />
-              <div className="figmify-scroll max-h-72 divide-y divide-line overflow-y-auto">
+              <div className="braid-scroll max-h-72 divide-y divide-line overflow-y-auto">
                 {entries.map(({ kind, name, sources }) => {
                   const id = kind + " " + name;
                   return (
@@ -202,7 +202,7 @@ export function AgentToolkit({ profile, repo, config, agent, busy }: Props) {
               </div>
               {!!omitted.length && toolkit && (
                 <div className="space-y-2">
-                  <p>Para retirar da conexão os MCPs enviados pelo Figmify, reconecte. O chat será mantido e as preferências desta sessão serão limpas.</p>
+                  <p>Para retirar da conexão os MCPs enviados pelo Braid, reconecte. O chat será mantido e as preferências desta sessão serão limpas.</p>
                   <button className={button} disabled={disabled} onClick={() => void agent.connectWith(
                     servers.filter(({ id }) => session.designMcps.includes(id) && !omitted.includes(id)).map(({ package: pkg }) => pkg),
                     omitted,

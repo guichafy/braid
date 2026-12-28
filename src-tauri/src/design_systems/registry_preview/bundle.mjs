@@ -40,7 +40,7 @@ if (icons.size) {
 }
 
 const isolate = {
-  name: "figmify",
+  name: "braid",
   setup(builder) {
     builder.onResolve({ filter: /.*/ }, async args => {
       if (args.pluginData?.resolved || args.importer.startsWith(app + "/node_modules/")) return;

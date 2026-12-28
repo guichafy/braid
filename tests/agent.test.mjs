@@ -259,7 +259,7 @@ test("preview coalesces motion while preserving clicks, scroll distance and keyb
 
 test("Vite preferences are isolated by project and repository and exclude process details", () => {
   const key = vitePreferenceKey("/projects/Store", "/repos/UI");
-  assert.match(key, /^figmify\.vite\.v1\.[a-f0-9]{16}$/);
+  assert.match(key, /^braid\.vite\.v1\.[a-f0-9]{16}$/);
   assert.equal(key, vitePreferenceKey("/projects/Store", "/repos/UI"));
   assert.notEqual(key, vitePreferenceKey("/projects/Admin", "/repos/UI"));
   assert.notEqual(key, vitePreferenceKey("/projects/Store", "/repos/Other"));
@@ -360,7 +360,7 @@ test("deriveChatTitle and buildHistoryContext normalize, strip fences, and keep 
       ...base,
       id: "t2",
       request: "Ajuste o botão primário",
-      response: "Ajustei o espaçamento e a cor do botão.\n```figmify-token-proposal\n{}\n```",
+      response: "Ajustei o espaçamento e a cor do botão.\n```braid-token-proposal\n{}\n```",
       files: ["src/Button.tsx"],
     },
   ];
@@ -369,7 +369,7 @@ test("deriveChatTitle and buildHistoryContext normalize, strip fences, and keep 
   assert.match(full, /\[Turno 2 · Alvo: Card\]/);
   assert.match(full, /Arquivos: src\/Button\.tsx/);
   assert.doesNotMatch(full, /const huge/);
-  assert.doesNotMatch(full, /figmify-token-proposal/);
+  assert.doesNotMatch(full, /braid-token-proposal/);
 
   const tight = buildHistoryContext(turns, 220);
   assert.match(tight, /Turnos anteriores omitidos/);
@@ -787,9 +787,9 @@ test("session resources merge origins and keep skills distinct from MCPs", () =>
   };
   const items = sessionResources(session, inventory);
   assert.deepEqual(items.map(({ kind, name }) => kind + " " + name), [
-    "MCP chrome-devtools", "MCP docs", "MCP figmify", "MCP shadcn", "Skill layout", "Skill review", "Skill shadcn",
+    "MCP braid", "MCP chrome-devtools", "MCP docs", "MCP shadcn", "Skill layout", "Skill review", "Skill shadcn",
   ]);
-  assert.deepEqual([...items[3].sources], ["Enviado pelo Figmify", "Habilitado no provedor"]);
+  assert.deepEqual([...items[3].sources], ["Enviado pelo Braid", "Habilitado no provedor"]);
   assert.deepEqual([...items[5].sources], ["Anunciada pelo agente", "ui"]);
   assert.deepEqual([...items[6].sources], ["Anunciada pelo agente", "agents"]);
 });

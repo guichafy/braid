@@ -238,7 +238,7 @@ function Source({
             : "Carregando arquivo…"}
         </p>
       ) : (
-        <div className="repo-code figmify-scroll" role="region" tabIndex={0} aria-label="Conteúdo do arquivo">
+        <div className="repo-code braid-scroll" role="region" tabIndex={0} aria-label="Conteúdo do arquivo">
           <pre aria-hidden="true">{numbers}</pre>
           <pre>
             <HighlightedCode code={text} language={language} />
@@ -299,7 +299,7 @@ function Explorer({
             <RefreshCw />
           </button>
         </div>
-        <nav className="repo-tree figmify-scroll" aria-label="Pastas e arquivos">
+        <nav className="repo-tree braid-scroll" aria-label="Pastas e arquivos">
           <FileTree
             path=""
             selected={selected}

@@ -243,7 +243,7 @@ export function isLivePreviewRunning(
 export function buildWorkbenchAppUrl(baseUrl: string, token: string): string {
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const url = new URL(`${cleanBase}/`);
-  url.searchParams.set("__figmify_token", token);
+  url.searchParams.set("__braid_token", token);
   return url.toString();
 }
 

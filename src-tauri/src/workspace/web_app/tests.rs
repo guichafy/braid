@@ -980,7 +980,7 @@ fn other_repositories_and_files_are_exported_as_they_are() {
     assert_ne!(export(&bundle.css_variables), bundle.css_variables);
 }
 
-// The limits are the ones of every other file of the repository that Figmify inspects.
+// The limits are the ones of every other file of the repository that Braid inspects.
 #[test]
 fn apps_whose_files_cannot_be_inspected_are_exported_as_they_are() {
     let ds = builtin("shadcn-ui");

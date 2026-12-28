@@ -22,7 +22,7 @@ interface Props {
 export const HighlightedCode = memo(function HighlightedCode({ code, language, className }: Props) {
   const result = useMemo(() => highlightCode(code, language), [code, language]);
   const highlighted = !result.skippedReason;
-  const mergedClass = ["figmify-code", highlighted ? "hljs" : "", className ?? ""]
+  const mergedClass = ["braid-code", highlighted ? "hljs" : "", className ?? ""]
     .filter(Boolean)
     .join(" ");
 

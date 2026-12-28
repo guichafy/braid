@@ -285,7 +285,7 @@ function ThemeEditor({
         <span>Prévia ao vivo</span> · {shown.style} · Botões de {shown.metrics.sizeControlMd} px · {shown.metrics.fontSans}
       </p>
       {shown.metrics.fontSans !== "system-ui" && shown.metrics.fontSans !== "Inter" && isFontMissing(shown.metrics.fontSans) &&
-        <p className="break-words text-warning">{shown.metrics.fontSans} indisponível. A amostra usa {shown.metrics.fontSans === "JetBrains Mono" ? "a fonte monoespaçada do sistema" : "Figmify Inter"}.</p>}
+        <p className="break-words text-warning">{shown.metrics.fontSans} indisponível. A amostra usa {shown.metrics.fontSans === "JetBrains Mono" ? "a fonte monoespaçada do sistema" : "Braid Inter"}.</p>}
       <p>Os modos Claro e Escuro mudam só a prévia.</p>
     </div>}
   </>;
@@ -334,7 +334,7 @@ function ThemeEditor({
                 </button>)}
             </div>
             <div ref={controls} role="tabpanel" aria-label={tab}
-              className="figmify-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              className="braid-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
               {!advanced && !saved && <>
                 {session.state && <p className="text-xs text-body">Volte a Avançado para concluir ou cancelar a importação.</p>}
                 <div inert={!!session.state}><ThemeGallery editor={editor} preview={preview} /></div>
@@ -385,7 +385,7 @@ function ThemeEditor({
               )}
             </div>
           </div>
-          <section aria-label={react ? "Prévia React do projeto" : "Prévia do Canvas"} className="figmify-scroll min-w-0 space-y-2.5 overflow-y-auto bg-workspace px-6 py-4">
+          <section aria-label={react ? "Prévia React do projeto" : "Prévia do Canvas"} className="braid-scroll min-w-0 space-y-2.5 overflow-y-auto bg-workspace px-6 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div role="group" aria-label="Origem da prévia" className="flex gap-1 rounded-lg border border-line bg-panel p-1">
                 {["Canvas", "React do projeto"].map((name, index) =>

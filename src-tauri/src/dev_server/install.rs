@@ -34,7 +34,7 @@ pub(crate) struct InstallPlan {
     pub display_command: String,
     /// Whether installing this exact revision is approved.
     pub trusted: bool,
-    /// Figmify created the project in this folder, on this computer.
+    /// Braid created the project in this folder, on this computer.
     pub created: bool,
     pub revision: String,
     /// Hash of every manifest and package manager configuration, without the locks.
@@ -57,12 +57,12 @@ pub struct PendingInstall {
     pub revision: String,
 }
 
-/// An approval that was valid before Figmify itself changed the packages.
+/// An approval that was valid before Braid itself changed the packages.
 pub(crate) struct HeldApproval {
     settings: String,
 }
 
-/// What Figmify wrote when it created the project.
+/// What Braid wrote when it created the project.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Original {
@@ -79,7 +79,7 @@ struct InstallEntry {
     /// Set while an install runs. Still set later when it was interrupted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     started_at: Option<DateTime<Utc>>,
-    /// Revision left by the last install that finished through Figmify.
+    /// Revision left by the last install that finished through Braid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     installed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,7 +155,7 @@ impl InstallStore {
         self.load().ok()?.entries.remove(&Self::key(root).ok()?)
     }
 
-    /// Whether Figmify created the project in this folder, even if it has changed since. Unlike in
+    /// Whether Braid created the project in this folder, even if it has changed since. Unlike in
     /// a plan, not being able to read the ledger is an error.
     pub(super) fn is_created(&self, root: &Path) -> AppResult<bool> {
         let key = Self::key(root)?;
@@ -182,7 +182,7 @@ impl InstallStore {
     }
 
     /// The confirmation of a created project speaks of new libraries, so it can only cover the
-    /// preview while the code that Vite runs in Node is the one Figmify wrote.
+    /// preview while the code that Vite runs in Node is the one Braid wrote.
     fn renew_preview(&self, root: &Path, revision: &str, original: &Original) {
         let (Ok(root), Some(data_dir)) = (root.canonicalize(), self.path.parent()) else {
             return;
@@ -196,7 +196,7 @@ impl InstallStore {
         }
     }
 
-    /// Approves a project that Figmify has just written and marks this folder as created.
+    /// Approves a project that Braid has just written and marks this folder as created.
     pub(crate) fn approve_created(&self, root: &Path, revision: &str) -> AppResult<()> {
         let key = Self::key(root)?;
         let preview_config = preview_config(root).ok_or_else(|| {
@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(lacks(&project.root).unwrap(), missing);
         assert_eq!(created_project_lacks_in(&own, &project.root, data).unwrap(), Vec::<String>::new());
 
-        // Still the project that Figmify created after the person changes and approves it.
+        // Still the project that Braid created after the person changes and approves it.
         project.add_dependency();
         let install = project.target().install;
         project.store().approve(&project.root, &install.revision).unwrap();
@@ -675,7 +675,7 @@ mod tests {
     fn design_files_are_not_part_of_the_revision() {
         let project = Created::new();
         put(&project.root, "Telas.fig", "outra tela");
-        put(&project.root, ".figmify/design-systems.json", "{}");
+        put(&project.root, ".braid/design-systems.json", "{}");
         put(&project.root, "src/App.tsx", "export default () => null;");
         assert!(project.target().install.trusted);
     }
@@ -1252,7 +1252,7 @@ mod tests {
     }
 
     #[test]
-    fn packages_confirmed_in_figmify_keep_the_approval_of_the_install() {
+    fn packages_confirmed_in_braid_keep_the_approval_of_the_install() {
         let fixture = Fixture::external();
         assert!(fixture.approve().trusted);
         let store = fixture.store();

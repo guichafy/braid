@@ -51,7 +51,7 @@ export interface LastScreen {
   frameId: string;
 }
 
-const lastScreensKey = "figmify.last-screens";
+const lastScreensKey = "braid.last-screens";
 
 function lastScreens(): LastScreen[] {
   try {

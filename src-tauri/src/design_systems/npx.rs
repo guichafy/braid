@@ -1,4 +1,4 @@
-//! Runs a program from npm in a version fixed by Figmify, away from what the repository configures.
+//! Runs a program from npm in a version fixed by Braid, away from what the repository configures.
 
 use super::shadcn_cli::refuse;
 use crate::dev_server::runner::{

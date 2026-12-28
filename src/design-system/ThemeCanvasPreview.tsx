@@ -11,7 +11,7 @@ export function themeBackground(hex: string) {
 export function themeFontFamily(font: string) {
   return font === "JetBrains Mono"
     ? '"JetBrains Mono", ui-monospace, monospace'
-    : `${font}, "Figmify Inter", sans-serif`;
+    : `${font}, "Braid Inter", sans-serif`;
 }
 
 function SemanticSample({ colors, token }: { colors: Record<string, string>; token?: string }) {

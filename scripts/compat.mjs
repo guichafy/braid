@@ -3,13 +3,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export function compatibilityInputs(env) {
-  const figma = join(homedir(), "Figmify-Compat-Figma");
-  const original = env.FIGMIFY_FIG ?? join(figma, "Travel Website Landing Page (Community).fig");
+  const figma = join(homedir(), "Braid-Compat-Figma");
+  const original = env.BRAID_FIG ?? join(figma, "Travel Website Landing Page (Community).fig");
   return {
-    FIGMIFY_FIG: original,
-    FIGMIFY_SOURCE_FIG: env.FIGMIFY_SOURCE_FIG ?? original,
-    FIGMIFY_SELECTION_FIG: env.FIGMIFY_SELECTION_FIG ?? join(figma, "selecao.fig"),
-    FIGMIFY_CLIPBOARD: env.FIGMIFY_CLIPBOARD ?? join(figma, "selecao.clipboard.html"),
+    BRAID_FIG: original,
+    BRAID_SOURCE_FIG: env.BRAID_SOURCE_FIG ?? original,
+    BRAID_SELECTION_FIG: env.BRAID_SELECTION_FIG ?? join(figma, "selecao.fig"),
+    BRAID_CLIPBOARD: env.BRAID_CLIPBOARD ?? join(figma, "selecao.clipboard.html"),
   };
 }
 

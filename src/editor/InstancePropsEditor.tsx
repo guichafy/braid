@@ -207,7 +207,7 @@ function InstanceSwapPicker({
                 className="w-full rounded-md border border-line bg-workspace py-1 pr-2 pl-6 text-[10px] text-ink placeholder:text-muted focus:border-accent focus:outline-none"
               />
             </div>
-            <div className="figmify-scroll grid max-h-44 grid-cols-2 gap-1 overflow-y-auto">
+            <div className="braid-scroll grid max-h-44 grid-cols-2 gap-1 overflow-y-auto">
               {filtered.map((opt) => {
                 const selected =
                   opt.value === currentValue ||

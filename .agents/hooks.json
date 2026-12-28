@@ -1,5 +1,5 @@
 {
-  "figmify-protected-actions": {
+  "braid-protected-actions": {
     "PreToolUse": [
       {
         "matcher": "run_command|write_file|edit_file",
@@ -13,7 +13,7 @@
       }
     ]
   },
-  "figmify-harness-integrity": {
+  "braid-harness-integrity": {
     "Stop": [
       {
         "type": "command",

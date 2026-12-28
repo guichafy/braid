@@ -104,7 +104,7 @@ export function registerTypography(boxes: TextBox[], response: Typography) {
 export function fontStack(family: string) {
   const match = resolutions.get(family);
   const name = (match?.resolved ?? family).replace(/["\\\r\n]/g, "");
-  return (match?.bundled ? '"Figmify Inter", ' : "") + `"${name}", system-ui, sans-serif`;
+  return (match?.bundled ? '"Braid Inter", ' : "") + `"${name}", system-ui, sans-serif`;
 }
 
 export const italicText = (text: TextStyle, style?: StyledTextSegment) =>

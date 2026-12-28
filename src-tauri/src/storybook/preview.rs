@@ -3,7 +3,7 @@
 //! - Detection is 100% static (reads `package.json`, `vite.config.*`, `index.html` and entry files
 //!   exclusively through `crate::acp::files::scoped_entry`, never executing repository code).
 //! - Execution requires explicit user approval once per `(repo, project_root, config fingerprint)`,
-//!   persisted as SHA-256 hashes only under `dev.figmify.app/workbench-preview-trust-v1.json`.
+//!   persisted as SHA-256 hashes only under `dev.braid.app/workbench-preview-trust-v1.json`.
 //! - Never writes or modifies any file inside the target repository: the runner script and
 //!   component allowlist manifest live in an isolated temporary directory and mount a virtual Vite
 //!   preview route over `127.0.0.1` on an ephemeral port protected by a per-session token.
@@ -40,7 +40,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 const WORKBENCH_PREVIEW_EVENT: &str = "workbench-preview:updated";
-const READY_MARKER: &str = "FIGMIFY_WORKBENCH_READY ";
+const READY_MARKER: &str = "BRAID_WORKBENCH_READY ";
 const MAX_MANIFEST_BYTES: u64 = 512 * 1024;
 const MAX_LOG_LINES: usize = 200;
 const MAX_WORKSPACE_PACKAGES: usize = 24;
@@ -209,7 +209,7 @@ struct RunningPreview {
     reader_tasks: Vec<JoinHandle<()>>,
     waiter_task: Option<JoinHandle<()>>,
     manifest_path: PathBuf,
-    /// Never written to. The runner ends when it closes, which the system does even when Figmify
+    /// Never written to. The runner ends when it closes, which the system does even when Braid
     /// crashes and nothing here runs.
     _stdin: Option<ChildStdin>,
     _temp_dir: TempDir,
@@ -700,7 +700,7 @@ where
                     if ready.port == 1420 || ready.port == 0 {
                         st.status = WorkbenchPreviewStatus::Error;
                         st.error = Some(
-                            "A prévia real tentou usar uma porta inválida ou reservada ao Figmify."
+                            "A prévia real tentou usar uma porta inválida ou reservada ao Braid."
                                 .into(),
                         );
                     } else {
@@ -953,7 +953,7 @@ fn inspect_workbench_preview_with_store(
         let verified = files_digest(repo_root, &configs);
 
         let mut hash = Sha256::new();
-        hash.update(b"figmify-workbench-preview-v3:");
+        hash.update(b"braid-workbench-preview-v3:");
         hash.update(project_rel.as_bytes());
         hash.update(b"\0");
         hash.update(pkg_text.as_bytes());
@@ -976,7 +976,7 @@ fn inspect_workbench_preview_with_store(
         let mut warnings = Vec::new();
         if trust_fingerprint.is_none() {
             warnings.push(
-                "Não foi possível conferir toda a configuração do Vite. O Figmify pedirá esta confirmação sempre que a prévia iniciar."
+                "Não foi possível conferir toda a configuração do Vite. O Braid pedirá esta confirmação sempre que a prévia iniciar."
                     .into(),
             );
         }
@@ -1045,7 +1045,7 @@ fn inspect_seen(repo_root: &Path, revision: &str) -> Result<WorkbenchPreviewPlan
 }
 
 /// Approves the preview of the app at the repository root as it is now. `data_dir` holds the
-/// approval ledgers. The caller must know that the Vite configuration is the one Figmify wrote.
+/// approval ledgers. The caller must know that the Vite configuration is the one Braid wrote.
 pub(crate) fn approve_root_preview(repo_root: &Path, data_dir: &Path) -> AppResult<()> {
     let plan =
         inspect_workbench_preview_with_store(repo_root, None).map_err(AppError::InvalidInput)?;
@@ -1123,7 +1123,7 @@ fn write_manifest(manifest_path: &Path, manifest: &PreviewManifest) -> AppResult
 
 fn prepare_temp_runtime(manifest: &PreviewManifest) -> AppResult<(TempDir, PathBuf, PathBuf)> {
     let temp_dir = tempfile::Builder::new()
-        .prefix("figmify-workbench-")
+        .prefix("braid-workbench-")
         .tempdir()
         .map_err(|e| AppError::InvalidInput(format!("Não foi possível criar pasta temporária: {e}")))?;
     let runner_path = temp_dir.path().join("runner.mjs");
@@ -1297,7 +1297,7 @@ mod tests {
         assert!(!inspect().trusted);
     }
 
-    /// Vite follows links and reads what Figmify could not, so nothing says what would run.
+    /// Vite follows links and reads what Braid could not, so nothing says what would run.
     #[cfg(unix)]
     #[test]
     fn a_configuration_that_cannot_be_checked_is_never_trusted() {
@@ -1375,7 +1375,7 @@ mod tests {
     #[test]
     fn simultaneous_approvals_in_a_new_folder_are_all_kept() {
         let data = tempfile::tempdir().unwrap();
-        let path = data.path().join("dev.figmify.app").join(LEDGER_FILE);
+        let path = data.path().join("dev.braid.app").join(LEDGER_FILE);
         let repos: Vec<_> = (0..16).map(|index| PathBuf::from(format!("/repo-{index}"))).collect();
         let start = std::sync::Barrier::new(repos.len());
         let approved = std::thread::scope(|scope| {
@@ -1424,7 +1424,7 @@ mod tests {
     #[test]
     fn parses_ready_marker_and_normalizes_base_path() {
         let ready =
-            parse_ready_marker(r#"FIGMIFY_WORKBENCH_READY {"port":54321,"base":"/app/"}"#).unwrap();
+            parse_ready_marker(r#"BRAID_WORKBENCH_READY {"port":54321,"base":"/app/"}"#).unwrap();
         assert_eq!(ready.port, 54321);
         assert_eq!(normalize_base_suffix(&ready.base), "/app");
         assert_eq!(normalize_base_suffix("/"), "");
@@ -1497,13 +1497,13 @@ mod tests {
 
         // Reject missing/invalid token on manifest route.
         let unauth = client
-            .get(format!("{base}/__figmify_workbench/manifest.json"))
+            .get(format!("{base}/__braid_workbench/manifest.json"))
             .send()
             .await
             .unwrap();
         assert_eq!(unauth.status(), reqwest::StatusCode::FORBIDDEN);
 
-        let library_url = format!("{base}/__figmify_workbench/library.html");
+        let library_url = format!("{base}/__braid_workbench/library.html");
         let unauth = client.get(&library_url).send().await.unwrap();
         assert_eq!(unauth.status(), reqwest::StatusCode::FORBIDDEN);
         let library = client
@@ -1513,18 +1513,18 @@ mod tests {
             .unwrap();
         assert_eq!(library.status(), reqwest::StatusCode::OK);
         let html = library.text().await.unwrap();
-        assert!(html.contains("/@figmify-workbench/library.js"));
-        assert!(!html.contains("/@figmify-workbench/inspector.js"));
+        assert!(html.contains("/@braid-workbench/library.js"));
+        assert!(!html.contains("/@braid-workbench/inspector.js"));
 
         // Serve the real index.html with the non-invasive React inspector injected.
         let html_resp = client.get(format!("{base}/")).send().await.unwrap();
         assert_eq!(html_resp.status(), reqwest::StatusCode::OK);
         let html = html_resp.text().await.unwrap();
-        assert!(html.contains("/@figmify-workbench/inspector.js"));
+        assert!(html.contains("/@braid-workbench/inspector.js"));
 
         let manifest_resp = client
             .get(format!(
-                "{base}/__figmify_workbench/manifest.json?token={token}"
+                "{base}/__braid_workbench/manifest.json?token={token}"
             ))
             .send()
             .await
@@ -1539,7 +1539,7 @@ mod tests {
 
         // Verify virtual inspector module compiles cleanly through Vite.
         let inspector_resp = client
-            .get(format!("{base}/@figmify-workbench/inspector.js"))
+            .get(format!("{base}/@braid-workbench/inspector.js"))
             .send()
             .await
             .unwrap();
@@ -1547,14 +1547,14 @@ mod tests {
         let inspector_js = inspector_resp.text().await.unwrap();
         assert!(inspector_js.contains("scanMountedComponents"));
 
-        // It serves for as long as Figmify lives, and not longer, even when nobody can stop it.
+        // It serves for as long as Braid lives, and not longer, even when nobody can stop it.
         let wait = |seconds| std::time::Duration::from_secs(seconds);
         assert!(tokio::time::timeout(wait(2), child.wait()).await.is_err());
         drop(stdin);
         let ended = tokio::time::timeout(wait(10), child.wait()).await;
         if ended.is_err() {
             terminate_child(child, pid).await;
-            panic!("the runner outlived Figmify: {}", errors.await.unwrap());
+            panic!("the runner outlived Braid: {}", errors.await.unwrap());
         }
     }
 }

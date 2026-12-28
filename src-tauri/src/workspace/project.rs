@@ -229,7 +229,7 @@ fn create(parent: &Path, name: &str, files: ProjectFiles, report: &dyn Fn(Step))
     contents.extend(screen.map(|bytes| ("Telas.fig".to_owned(), bytes)));
     contents.extend(library.map(|bytes| ("Biblioteca.ds.fig".to_owned(), bytes)));
     contents.push((
-        ".figmify/design-systems.json".into(),
+        ".braid/design-systems.json".into(),
         serde_json::to_vec_pretty(&profiles)?,
     ));
     contents.extend(app.into_iter().map(|file| (file.path, file.bytes)));

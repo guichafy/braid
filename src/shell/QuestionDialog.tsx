@@ -21,7 +21,7 @@ export function QuestionDialog({ title, children, actions, onCancel }: Props) {
   return (
     <dialog
       ref={dialog}
-      className="figmify-dialog"
+      className="braid-dialog"
       aria-labelledby={heading}
       onCancel={(event) => {
         event.preventDefault();

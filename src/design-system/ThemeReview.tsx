@@ -20,7 +20,7 @@ export function ThemeReview({ preview, source, canvasOnly }: {
           <p className="break-words text-[11px] text-muted">{changes[0]}</p>
           {changes.length > 1 && <details className="mt-1 text-[11px]">
             <summary className="cursor-pointer text-accent">Ver detalhes ({changes.length - 1})</summary>
-            <div className="figmify-scroll max-h-40 overflow-y-auto">
+            <div className="braid-scroll max-h-40 overflow-y-auto">
               {changes.slice(1).map((item) => <p key={item} className="break-words py-0.5">{item}</p>)}
             </div>
           </details>}
@@ -39,7 +39,7 @@ export function ThemeReview({ preview, source, canvasOnly }: {
       <p className="text-xs text-muted">A densidade altera as medidas vinculadas ao estilo {preview.style} {place}. Desfaça no documento da biblioteca{library && ", em Designer"}.</p>
     )}
     {library && preview.changes.length > 0 && (
-      <p className="text-xs text-muted">Ao aplicar, o Figmify salva os arquivos .fig do projeto que só tiverem mudanças do tema. Os demais ficam para revisar em Designer.</p>
+      <p className="text-xs text-muted">Ao aplicar, o Braid salva os arquivos .fig do projeto que só tiverem mudanças do tema. Os demais ficam para revisar em Designer.</p>
     )}
     <ThemeChanges preview={preview} />
   </div>;

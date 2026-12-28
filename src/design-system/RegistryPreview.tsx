@@ -72,7 +72,8 @@ function Surface({ tree, send }: { tree: ExampleNode | null; send: (bounds: Prev
       current.current.send(hidden, null);
     };
   }, []);
-  return <div ref={ref} aria-label="Prévia externa" className="absolute inset-0" />;
+  // Keep the rectangular native view inside the card's rounded corners.
+  return <div ref={ref} aria-label="Prévia externa" className="absolute inset-1" />;
 }
 
 function primary(choices: LocalGroup[], name: string) {
@@ -185,7 +186,7 @@ export function RegistryPreview({ scope, card, back, location, onNavigate, agent
       <Surface tree={"tree" in example ? example.tree : null} send={(bounds, tree) => send(bounds, tree, generation)} />
       {"issue" in example && <span>{example.issue}</span>}
     </>} />;
-  return <article aria-label={card.key} className="figmify-scroll space-y-4 overflow-auto p-5">
+  return <article aria-label={card.key} className="braid-scroll space-y-4 overflow-auto p-5">
     {back}
     <header className="flex flex-wrap items-center gap-2">
       <h1 className="break-all text-xl font-semibold text-ink">{card.name}</h1>
@@ -198,7 +199,7 @@ export function RegistryPreview({ scope, card, back, location, onNavigate, agent
     {offer && <div className="max-w-2xl space-y-3 rounded-xl border border-line bg-panel p-4">
       <div className="flex flex-wrap items-center gap-2"><strong>{card.key}</strong>{appearance}</div>
       <p className="break-words">Dependências · {offer.dependencies.join(", ")}</p>
-      <p>Ao autorizar, o Figmify baixa as dependências e executa código de terceiros em um ambiente isolado.
+      <p>Ao autorizar, o Braid baixa as dependências e executa código de terceiros em um ambiente isolado.
         A autorização vale só para esta prévia e não instala o item no projeto.</p>
       <code className="block text-muted">Revisão {offer.revision.slice(0, 12)}</code>
       {offer.choices.length > 1 && <label className="flex flex-wrap items-center gap-2">Componente

@@ -235,7 +235,7 @@ function ContextPopup({ id, anchor, documents, sets, docId, selection, frame, on
           : catalog.items.length + " itens disponíveis"}
       </div>
       <div ref={list} id={id + "-items"} role="tree" aria-label="Itens dos arquivos"
-        className="figmify-scroll overflow-y-auto overscroll-contain"
+        className="braid-scroll overflow-y-auto overscroll-contain"
         onMouseDown={event => event.preventDefault()}
         onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
         <div role="presentation" className="relative" style={{ height: rows.length * height }}>

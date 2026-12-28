@@ -16,11 +16,11 @@ function Changes({ diff, name, onClose, onSave, onImplement }: Props) {
   const total = diff.added.length + diff.removed.length + diff.changed.length;
   return (
     <dialog ref={dialog} onClose={onClose} aria-labelledby="design-changes-title"
-      className="figmify-dialog w-[680px] max-w-[95vw] p-5 text-xs text-body">
+      className="braid-dialog w-[680px] max-w-[95vw] p-5 text-xs text-body">
       <h2 id="design-changes-title" className="text-base font-semibold text-ink">Comparar alterações</h2>
       <p className="mt-2 break-words">{name} · {total === 0 ? "Nenhuma alteração desde o baseline." :
         `${diff.added.length} inclusões · ${diff.removed.length} remoções · ${diff.changed.length} alterações`}</p>
-      <ul className="figmify-scroll my-4 max-h-[50vh] space-y-2 overflow-auto break-words">
+      <ul className="braid-scroll my-4 max-h-[50vh] space-y-2 overflow-auto break-words">
         {diff.added.map((node) => <li key={node.id} className="text-success">Incluída · {node.path}</li>)}
         {diff.removed.map((node) => <li key={node.id} className="text-warning">Removida · {node.path}</li>)}
         {diff.changed.map((node) => (

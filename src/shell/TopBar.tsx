@@ -1,6 +1,6 @@
 import { commands } from "../lib/commands";
 import { useRef, useState, type ReactNode } from "react";
-import logo from "../assets/figmify.svg";
+import logo from "../assets/braid.svg";
 import {
   Check,
   ChevronDown,
@@ -46,11 +46,11 @@ function agentStatus(agent: AgentController) {
   return "";
 }
 
-export function FigmifyBrand() {
+export function BraidBrand() {
   return (
-    <div className="flex shrink-0 items-center gap-2.5 text-[18px] font-semibold tracking-[-0.04em] text-ink">
-      <img src={logo} alt="" className="size-7 rounded-[7px]" />
-      <span>Figmify</span>
+    <div className="flex shrink-0 items-center gap-2 text-[22px] font-bold tracking-[-0.04em] text-ink">
+      <img src={logo} alt="" className="size-7" />
+      <span>braid</span>
     </div>
   );
 }
@@ -99,8 +99,8 @@ export function TopBar({
       <div className="flex min-w-0 items-center gap-2 xl:gap-4">
         <button type="button" onClick={onProjects} disabled={agentBusy}
           className="flex shrink-0 items-center gap-2 rounded-lg py-1 text-xs min-[1350px]:pr-1.5 font-medium text-body hover:bg-hover hover:text-ink"
-          title={agentBusy ? "Aguarde o agente para trocar de projeto" : "Projetos do Figmify — abrir ou criar um projeto"}>
-          <img src={logo} alt="" className="size-7 rounded-[7px]" />
+          title={agentBusy ? "Aguarde o agente para trocar de projeto" : "Projetos do Braid — abrir ou criar um projeto"}>
+          <img src={logo} alt="" className="size-7" />
           <span className="sr-only min-[1350px]:not-sr-only">{commands.projects.label}</span>
         </button>
         <span className="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
@@ -134,7 +134,7 @@ export function TopBar({
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-edge"
               style={{
-                backgroundColor: activeDesignSystem?.brandColor ?? "#6366F1",
+                backgroundColor: activeDesignSystem?.brandColor ?? "var(--color-accent)",
               }}
               aria-hidden="true"
             />

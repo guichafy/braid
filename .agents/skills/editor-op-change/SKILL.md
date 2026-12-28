@@ -9,7 +9,7 @@ description: >-
 
 # Criar ou alterar operação do Editor (`EditorOp`)
 
-Garante que toda mutação visual no Figmify permaneça consistente entre Canvas, Undo/Redo, bibliotecas `.ds.fig`, Auto Layout, servidor MCP e gravação `.fig`.
+Garante que toda mutação visual no Braid permaneça consistente entre Canvas, Undo/Redo, bibliotecas `.ds.fig`, Auto Layout, servidor MCP e gravação `.fig`.
 
 ## Pré-condições
 

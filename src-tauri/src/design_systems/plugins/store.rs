@@ -61,8 +61,8 @@ pub(crate) struct Approval {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct DefaultSet {
-    /// Initial value of Figmify's own server in a project.
-    pub figmify: bool,
+    /// Initial value of Braid's own server in a project.
+    pub braid: bool,
     /// By `Package::key`.
     pub packages: BTreeMap<String, Approval>,
 }
@@ -70,7 +70,7 @@ pub(crate) struct DefaultSet {
 impl Default for DefaultSet {
     fn default() -> Self {
         Self {
-            figmify: true,
+            braid: true,
             packages: BTreeMap::new(),
         }
     }
@@ -83,7 +83,7 @@ pub(crate) struct ProjectState {
     pub connected: BTreeSet<String>,
     pub dismissed: BTreeSet<String>,
     /// `None` until the first connection copies the initial value.
-    pub figmify: Option<bool>,
+    pub braid: Option<bool>,
     /// Repository item id → hash that was included.
     pub repository: BTreeMap<String, String>,
     /// Profile id → approvals, only when customized.
@@ -105,7 +105,7 @@ struct Expected<'a> {
 }
 
 impl DefaultSet {
-    /// Tells whether the packages changed since a project last saw them. `figmify` stays out because it
+    /// Tells whether the packages changed since a project last saw them. `braid` stays out because it
     /// is only an initial value. Fields are named one by one, so that a new one does not change the
     /// digests that projects already keep.
     pub fn digest(&self) -> String {
@@ -326,7 +326,7 @@ impl PluginStore {
         Err(not_saved(what))
     }
 
-    /// `folder` and the ones above it that only Figmify uses, starting by the outermost. The others belong to
+    /// `folder` and the ones above it that only Braid uses, starting by the outermost. The others belong to
     /// the system, and may be links.
     fn own_folders<'p>(&self, folder: &'p Path) -> Vec<&'p Path> {
         let outermost = if folder.starts_with(&self.root) {
@@ -470,7 +470,7 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
     }
     let items = read_package(PackageKind::Plugin, &mut files, None)?.items;
     let approval = Approval {
-        source: "figmify".into(),
+        source: "braid".into(),
         version: version.into(),
         digest: digest(&files),
         on: items.into_iter().map(|item| item.id).collect(),
@@ -662,7 +662,7 @@ mod tests {
 
     fn set(digest: &str) -> DefaultSet {
         DefaultSet {
-            figmify: false,
+            braid: false,
             packages: [("plugin:shadcn".to_owned(), approval(digest))].into(),
         }
     }
@@ -912,7 +912,7 @@ mod tests {
     #[test]
     fn the_folders_of_sessions_are_in_the_cache() {
         let store = PluginStore::default_store().unwrap();
-        let app = Path::new("dev.figmify.app");
+        let app = Path::new("dev.braid.app");
         let cache = dirs::cache_dir().unwrap();
         assert_eq!(store.sessions(), cache.join(app).join("plugin-sessions"));
         let data = dirs::data_local_dir().unwrap().join(app);
@@ -941,12 +941,12 @@ mod tests {
     fn the_builtin_default_is_the_shadcn_plugin_with_skill_and_server() {
         let (_folder, store) = store();
         let set = store.default_set("shadcn").unwrap();
-        assert!(set.figmify);
+        assert!(set.braid);
         assert_eq!(set.packages.keys().collect::<Vec<_>>(), ["plugin:shadcn"]);
         let approval = &set.packages["plugin:shadcn"];
         assert_eq!(
             (&*approval.source, &*approval.version),
-            ("figmify", "4.24.1")
+            ("braid", "4.24.1")
         );
         assert_eq!(
             approval.on,
@@ -967,7 +967,7 @@ mod tests {
         assert!(files.iter().any(|file| file.path == skill));
 
         let other = store.default_set("other").unwrap();
-        assert!(other.figmify && other.packages.is_empty());
+        assert!(other.braid && other.packages.is_empty());
         assert!(!store.root.exists(), "reading writes nothing");
     }
 
@@ -1013,7 +1013,7 @@ mod tests {
             "db43c82488bcbeaf230d348e1098419920417d6fd2262d3d78eff49817f517dd"
         );
         let mut same = base.clone();
-        same.figmify = !base.figmify;
+        same.braid = !base.braid;
         assert_eq!(same.digest(), base.digest());
 
         let changes: [fn(&mut Approval); 5] = [
@@ -1041,7 +1041,7 @@ mod tests {
         let repo = Path::new("/projetos/Loja");
         let state = ProjectState {
             connected: ["shadcn".to_owned()].into(),
-            figmify: Some(false),
+            braid: Some(false),
             packages: [("shadcn-ui".to_owned(), set("a").packages)].into(),
             seen_default: [("shadcn-ui".to_owned(), "b".to_owned())].into(),
             ..Default::default()
@@ -1062,7 +1062,7 @@ mod tests {
         )
         .unwrap();
         let set = store.default_set("other").unwrap();
-        assert!(set.figmify);
+        assert!(set.braid);
         assert!(set.packages["mcp:a"] == Approval::default());
     }
 

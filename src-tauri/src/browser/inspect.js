@@ -9,7 +9,7 @@
     if (hops > 16) return null;
     for (const node of root.elementsFromPoint(px, py)) {
       if (node.getRootNode() !== root || node === node.ownerDocument.documentElement ||
-          node.closest("#__figmify-inspector-host,[data-figmify-inspector]")) continue;
+          node.closest("#__braid-inspector-host,[data-braid-inspector]")) continue;
       const win = node.ownerDocument.defaultView;
       const style = win.getComputedStyle(node);
       const rect = node.getBoundingClientRect();

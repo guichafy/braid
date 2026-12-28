@@ -1,5 +1,5 @@
 //! Local trust ledger for repository dev-server commands.
-//! Stores only SHA-256 hashes and approval timestamps under `dev.figmify.app`.
+//! Stores only SHA-256 hashes and approval timestamps under `dev.braid.app`.
 //! Never persists repository paths, scripts, or environment values.
 
 use crate::error::{AppError, AppResult};
@@ -42,7 +42,7 @@ pub(crate) fn data_dir() -> AppResult<PathBuf> {
     let base = dirs::data_local_dir().ok_or_else(|| {
         AppError::InvalidInput("Pasta de dados locais indisponível neste sistema.".into())
     })?;
-    Ok(base.join("dev.figmify.app"))
+    Ok(base.join("dev.braid.app"))
 }
 
 /// Held while a ledger is read, changed and written, so that no approval is lost. Creating a project

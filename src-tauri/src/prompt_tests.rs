@@ -20,7 +20,7 @@ async fn connected_with(
     emitter: EventEmitter,
 ) -> Arc<ManagedAppState> {
     let mut config = acp::tests::config();
-    config.env.insert("FIGMIFY_TEST_STDIO".into(), script.into());
+    config.env.insert("BRAID_TEST_STDIO".into(), script.into());
     let mut workspace = WorkspaceState::empty();
     workspace.target_repo_path = Some(repo.to_path_buf());
     workspace.acp_config = config.clone();

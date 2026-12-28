@@ -14,7 +14,7 @@
 
 - Textos da interface em pt-BR; identificadores, comentários e nomes de testes em inglês.
 - `Layers` e `Assets`: largura de 240 a 480 px, padrão 280, sem persistência.
-- Sem mudanças no backend, no `.fig` ou em chaves `figmify.*`.
+- Sem mudanças no backend, no `.fig` ou em chaves `braid.*`.
 - Preservar os rótulos acessíveis: `Copiar página {página} de {arquivo} para o Figma`, `Remover documento {arquivo}`, `Novo arquivo .fig`.
 - O chat permanece montado ao trocar de aba e depois das linhas de camadas no DOM.
 - Sem commits: o repositório só permite commit quando pedido.

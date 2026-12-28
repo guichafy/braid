@@ -16,7 +16,7 @@ export async function projectFiles(root) {
 
 export async function withReactPreview(page, catalog, run, { themeButton = false, library = false } = {}) {
   // Resolve Vite and React from the existing workspace, with a disposable app root.
-  const temp = await mkdtemp(resolve(".figmify-react-test-"));
+  const temp = await mkdtemp(resolve(".braid-react-test-"));
   const dir = join(temp, "app");
   let child;
   try {
@@ -173,7 +173,7 @@ export async function withReactPreview(page, catalog, run, { themeButton = false
       { cwd: dir, stdio: ["pipe", "pipe", "ignore"] });
     const lines = createInterface({ input: child.stdout });
     for await (const line of lines) {
-      if (!line.startsWith("FIGMIFY_WORKBENCH_READY ")) continue;
+      if (!line.startsWith("BRAID_WORKBENCH_READY ")) continue;
       const { port, base } = JSON.parse(line.slice(line.indexOf("{")));
       const origin = `http://127.0.0.1:${port}`;
       const baseUrl = origin + base.replace(/\/$/, "");

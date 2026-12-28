@@ -61,7 +61,7 @@ export function ComponentTemplates({ storageKey, components, profile, onUseInAge
   const selected = components.find((c) => c.id === chosen) ?? components[0];
   return (
     <div className="flex min-h-0 flex-1 text-xs text-body">
-      <aside className="figmify-scroll w-64 shrink-0 overflow-auto border-r border-line bg-panel p-3">
+      <aside className="braid-scroll w-64 shrink-0 overflow-auto border-r border-line bg-panel p-3">
         <button className={action} onClick={() => { setName(""); change([]); }}><Plus size={14} />Novo template</button>
         <h2 className="mb-2 mt-5 font-semibold text-muted">Salvos neste dispositivo ({saved.length})</h2>
         {saved.map((item) => (
@@ -79,7 +79,7 @@ export function ComponentTemplates({ storageKey, components, profile, onUseInAge
           </div>
         ))}
       </aside>
-      <section aria-label="Composição do template" className="figmify-scroll min-w-0 flex-1 overflow-auto p-5">
+      <section aria-label="Composição do template" className="braid-scroll min-w-0 flex-1 overflow-auto p-5">
         <div className="flex flex-wrap items-center gap-2">
           <input aria-label="Nome do template" placeholder="Nome do template" value={name} maxLength={80}
             className="min-w-36 flex-1 rounded-lg border border-line bg-panel px-3 py-2" onChange={(e) => { setName(e.target.value); setMessage(""); }} />
@@ -108,7 +108,7 @@ export function ComponentTemplates({ storageKey, components, profile, onUseInAge
         </div>
         {message && <p role="status" className="mb-3 text-accent">{message}</p>}
         {conflict && <p role="alert">Escolha uma única origem para cada nome de componente.</p>}
-        <div className="figmify-canvas-grid space-y-3 rounded-xl border border-line p-4">
+        <div className="braid-canvas-grid space-y-3 rounded-xl border border-line p-4">
           <p className="text-muted">Prévia simulada · {parts.length} {parts.length === 1 ? "componente" : "componentes"}</p>
           {!parts.length && <p className="py-16 text-center">Adicione componentes para montar um conjunto reutilizável.</p>}
           {parts.map((part, i) => (

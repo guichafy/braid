@@ -316,14 +316,14 @@ export function DevServerTrustDialog({ controller, repoPath }: DialogProps) {
       ? ["A pasta node_modules não foi encontrada. Se o comando falhar, instale as dependências do projeto antes."]
       : []),
     ...(confirmTarget.portBlocked
-      ? ["A porta 1420 é reservada ao Figmify. Configure outra porta para abrir o projeto no App."]
+      ? ["A porta 1420 é reservada ao Braid. Configure outra porta para abrir o projeto no App."]
       : []),
   ];
 
   return (
     <dialog
       ref={dialog}
-      className="figmify-dialog"
+      className="braid-dialog"
       aria-labelledby="dev-server-trust-title"
       onCancel={(event) => {
         if (pending) {
@@ -333,7 +333,7 @@ export function DevServerTrustDialog({ controller, repoPath }: DialogProps) {
         dismissConfirm();
       }}
     >
-      <div className="figmify-scroll space-y-4 overflow-y-auto p-6 text-[13px] leading-relaxed text-body">
+      <div className="braid-scroll space-y-4 overflow-y-auto p-6 text-[13px] leading-relaxed text-body">
         <div>
           <h2 id="dev-server-trust-title" className="text-base font-semibold text-ink">
             Iniciar servidor de desenvolvimento ({confirmTarget.frameworkLabel})
@@ -375,7 +375,7 @@ export function DevServerTrustDialog({ controller, repoPath }: DialogProps) {
         )}
 
         <p className="text-xs text-muted">
-          O Figmify lembra esta aprovação neste computador enquanto o script do projeto não mudar.
+          O Braid lembra esta aprovação neste computador enquanto o script do projeto não mudar.
           Ao trocar de projeto ou fechar o aplicativo, o servidor é encerrado automaticamente.
         </p>
       </div>
@@ -533,7 +533,7 @@ export function DevServerOutputPanel({ controller, onOpenBrowser, children }: Ou
                 <legend className="mb-1.5 font-semibold text-ink">
                   Escolha uma das {candidates.length} instâncias deste projeto
                 </legend>
-                <div className="figmify-scroll max-h-32 space-y-1 overflow-y-auto">
+                <div className="braid-scroll max-h-32 space-y-1 overflow-y-auto">
                   {candidates.map((item) => (
                     <label
                       key={item.id}
@@ -564,7 +564,7 @@ export function DevServerOutputPanel({ controller, onOpenBrowser, children }: Ou
                 <p className="font-mono text-[11px] text-muted">{conflict.url} · PID {conflict.pid}</p>
               </>
             )}
-            <p className="text-body">Ao conectar, o Figmify lembrará esta instância e ativará a reconexão automática. O terminal mantém o controle do Vite.</p>
+            <p className="text-body">Ao conectar, o Braid lembrará esta instância e ativará a reconexão automática. O terminal mantém o controle do Vite.</p>
           </div>
           <div className="flex items-center gap-2 font-medium">
             <button
@@ -619,7 +619,7 @@ export function DevServerOutputPanel({ controller, onOpenBrowser, children }: Ou
         <dialog
           key={conflict.id}
           ref={releaseDialog}
-          className="figmify-dialog"
+          className="braid-dialog"
           aria-labelledby="release-port-title"
           aria-describedby="release-port-description"
           onCancel={(event) => { if (controller.pending) event.preventDefault(); }}
@@ -630,7 +630,7 @@ export function DevServerOutputPanel({ controller, onOpenBrowser, children }: Ou
               Liberar a porta {conflict.port}?
             </h2>
             <p id="release-port-description">
-              O Figmify vai encerrar o processo Node.js <strong>(PID {conflict.pid})</strong> deste
+              O Braid vai encerrar o processo Node.js <strong>(PID {conflict.pid})</strong> deste
               projeto e executar <code>{selectedTarget?.displayCommand}</code> novamente.
               Outras abas e ferramentas que usam esse servidor perderão a conexão.
             </p>
@@ -671,7 +671,7 @@ export function DevServerOutputPanel({ controller, onOpenBrowser, children }: Ou
         tabIndex={0}
         hidden={available}
         aria-label="Logs do servidor local"
-        className="figmify-scroll min-h-0 flex-1 overflow-y-auto bg-workspace px-3 py-2 font-mono text-[11px] leading-relaxed"
+        className="braid-scroll min-h-0 flex-1 overflow-y-auto bg-workspace px-3 py-2 font-mono text-[11px] leading-relaxed"
       >
         {logs.length === 0 ? (
           <p className="text-muted">Nenhuma saída registrada ainda.</p>

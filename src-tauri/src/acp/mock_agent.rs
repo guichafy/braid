@@ -28,14 +28,14 @@ fn mock_config_options(current_model: &str) -> Value {
     json!([{
         "id":"model", "name":"Modelo", "category":"model", "type":"select",
         "currentValue": current_model,
-        "options":[{"value":"figmify-local", "name":"Simulação local"}]
+        "options":[{"value":"braid-local", "name":"Simulação local"}]
     }])
 }
 
 fn run(mut reader: impl BufRead, mut stdout: impl Write) -> io::Result<()> {
     let mut cwd = PathBuf::new();
     let mut server = None;
-    let mut current_model = "figmify-local".to_owned();
+    let mut current_model = "braid-local".to_owned();
     let mut next_request = 1000;
     while let Some(msg) = read_message(&mut reader)? {
         let Some(method) = msg["method"].as_str() else {
@@ -46,7 +46,7 @@ fn run(mut reader: impl BufRead, mut stdout: impl Write) -> io::Result<()> {
         let result = match method {
             "initialize" => json!({
                 "protocolVersion":1, "agentCapabilities":{},
-                "agentInfo":{"name":"figmify-acp-simulator","title":"Simulador local","version":env!("CARGO_PKG_VERSION")}
+                "agentInfo":{"name":"braid-acp-simulator","title":"Simulador local","version":env!("CARGO_PKG_VERSION")}
             }),
             "session/new" => {
                 cwd = PathBuf::from(params["cwd"].as_str().unwrap_or("."));
@@ -54,7 +54,7 @@ fn run(mut reader: impl BufRead, mut stdout: impl Write) -> io::Result<()> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .find(|server| server["name"] == "figmify")
+                    .find(|server| server["name"] == "braid")
                     .cloned();
                 json!({
                     "sessionId": format!("sim-{}",uuid::Uuid::new_v4()),
@@ -238,7 +238,7 @@ impl<R: BufRead, W: Write> MockTurn<'_, R, W> {
         };
         self.update(json!({"sessionUpdate":"tool_call_update","toolCallId":tool["toolCallId"],"status":status,"title":title}))?;
         self.stream(&text)?;
-        if let Some(frame) = created.filter(|_| prompt.contains("\n### Figmify · três etapas\n")) {
+        if let Some(frame) = created.filter(|_| prompt.contains("\n### Braid · três etapas\n")) {
             self.stream(if draft.verified(endpoint, &frame) {
                 " Conferi a estrutura do frame pelo MCP. Revise o resultado visual no Canvas."
             } else {
@@ -318,7 +318,7 @@ impl<R: BufRead, W: Write> MockTurn<'_, R, W> {
         cwd: &std::path::Path,
         server: Option<&Value>,
     ) -> io::Result<&'static str> {
-        let guided = prompt.contains("\n### Figmify · três etapas\n");
+        let guided = prompt.contains("\n### Braid · três etapas\n");
         if guided {
             let stages = if prompt.starts_with(super::DESIGN_PREFIX) {
                 ["Estrutura e Auto Layout", "Conteúdo e componentes", "Verificar o Canvas"]
@@ -346,7 +346,7 @@ impl<R: BufRead, W: Write> MockTurn<'_, R, W> {
             return Ok("end_turn");
         }
         let selection = prompt.lines().find_map(|line| {
-            serde_json::from_str::<Value>(line.strip_prefix("Figmify target: ")?).ok()
+            serde_json::from_str::<Value>(line.strip_prefix("Braid target: ")?).ok()
         });
         if selection.is_none() && prompt.starts_with("Pedido do usuário\n") {
             self.stream("Para testar o simulador, selecione um frame e marque Anexar. O agente também pode trabalhar sem uma seleção.")?;
@@ -488,11 +488,11 @@ mod tests {
     }
 
     #[test]
-    fn initializes_as_figmify_simulator_and_handles_set_config_option() {
+    fn initializes_as_braid_simulator_and_handles_set_config_option() {
         let input = [
             json!({"id":1, "method":"initialize", "params":{}}),
             json!({"id":2, "method":"session/new", "params":{"cwd":"."}}),
-            json!({"id":3, "method":"session/set_config_option", "params":{"sessionId":"sim","configId":"model","value":"figmify-alt"}}),
+            json!({"id":3, "method":"session/set_config_option", "params":{"sessionId":"sim","configId":"model","value":"braid-alt"}}),
             json!({"id":4, "method":"session/set_config_option", "params":{"sessionId":"sim","configId":"unknown","value":"x"}}),
             json!({"id":5, "method":"session/set_config_option", "params":{"sessionId":"sim","configId":"model","value":""}}),
         ]
@@ -506,14 +506,14 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(replies.len(), 5);
-        assert_eq!(replies[0]["result"]["agentInfo"]["name"], "figmify-acp-simulator");
+        assert_eq!(replies[0]["result"]["agentInfo"]["name"], "braid-acp-simulator");
         assert_eq!(
             replies[1]["result"]["configOptions"][0]["currentValue"],
-            "figmify-local"
+            "braid-local"
         );
         assert_eq!(
             replies[2]["result"]["configOptions"][0]["currentValue"],
-            "figmify-alt"
+            "braid-alt"
         );
         assert_eq!(replies[3]["error"]["code"], -32602);
         assert_eq!(replies[4]["error"]["code"], -32602);

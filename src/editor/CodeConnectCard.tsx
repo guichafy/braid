@@ -52,7 +52,7 @@ export function CodeConnectCard({ node, registry, profile, onCopy, copied, onCre
             </button>
           </div>
           <p className="mt-1 truncate font-mono text-[10px] text-body">{entry.importPath}</p>
-          <div className="figmify-canvas-grid mt-2.5 flex items-center justify-center rounded-lg border border-line p-3">
+          <div className="braid-canvas-grid mt-2.5 flex items-center justify-center rounded-lg border border-line p-3">
             <DesignSystemPreview componentName={entry.componentName} props={previewProps} profile={profile} compact />
           </div>
           <button

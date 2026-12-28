@@ -6,13 +6,13 @@
 
 ## O que foi verificado
 
-A CLI foi medida na versão `4.24.1`, fora do Claude Code e em projetos criados pelo Figmify.
+A CLI foi medida na versão `4.24.1`, fora do Claude Code e em projetos criados pelo Braid.
 
 | Item | Situação encontrada |
 | --- | --- |
-| Registry | O Figmify consome registries, mas a página pedida trata de **criar e publicar** um. Um `registry.json` com `include` virava um componente inexistente no catálogo, `new-york` aparecia sem a base (`radix`) e `http://localhost`, usado no guia, era recusado. |
+| Registry | O Braid consome registries, mas a página pedida trata de **criar e publicar** um. Um `registry.json` com `include` virava um componente inexistente no catálogo, `new-york` aparecia sem a base (`radix`) e `http://localhost`, usado no guia, era recusado. |
 | Aba **Inspect** | Repete medidas que **Design** já mostra. O cartão do **Code Connect** só existia ali e mostrava termos internos, como `unresolved_external`. |
-| Skills | O Figmify só detectava a skill do shadcn. A instalação era um rascunho para o chat, e nenhum outro Design System tinha skills. |
+| Skills | O Braid só detectava a skill do shadcn. A instalação era um rascunho para o chat, e nenhum outro Design System tinha skills. |
 | MCP | Só o servidor do shadcn, preso ao código. O Material UI também publica um servidor e skills oficiais. |
 | CLI | Nenhum comando era executado pelo app. Busca, instalação e inicialização eram textos para o agente. |
 
@@ -41,13 +41,13 @@ Sem `--overwrite`, o executor responde "não" às perguntas, e os arquivos exist
 
 ### 2. Projeto novo continua com o modelo embutido
 
-O app continua sendo gravado pelo Figmify, sem rede e com versões exatas, como em [Criar e rodar projeto](2026-12-24-criar-e-rodar-projeto-design.md). Rodar `init` na criação traria versões abertas, uma fonte e uma paleta que não são do perfil. O app shadcn passa a nascer **pronto para a CLI**: `components.json` completo e o script `npm run shadcn -- <comando>`, com a mesma versão, para a pessoa e para o agente.
+O app continua sendo gravado pelo Braid, sem rede e com versões exatas, como em [Criar e rodar projeto](2026-12-24-criar-e-rodar-projeto-design.md). Rodar `init` na criação traria versões abertas, uma fonte e uma paleta que não são do perfil. O app shadcn passa a nascer **pronto para a CLI**: `components.json` completo e o script `npm run shadcn -- <comando>`, com a mesma versão, para a pessoa e para o agente.
 
 `init` fica para repositórios que ainda não têm `components.json`.
 
 ### 3. Skills e MCPs por Design System
 
-O catálogo fica no código (`design_systems/toolkit.rs`), com versão ou commit fixos. O perfil guarda somente identificadores: `.figmify/design-systems.json` vem do repositório e não pode definir comandos, argumentos nem endereços.
+O catálogo fica no código (`design_systems/toolkit.rs`), com versão ou commit fixos. O perfil guarda somente identificadores: `.braid/design-systems.json` vem do repositório e não pode definir comandos, argumentos nem endereços.
 
 | Design System | Skills | MCPs |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ O catálogo fica no código (`design_systems/toolkit.rs`), com versão ou commit
 
 Em **Skills e MCPs**, a pessoa pode mudar o conjunto do perfil ativo. Sem escolha explícita, vale o padrão da arquitetura.
 
-- **Skills** são instaladas no projeto (`.agents/skills` e `.claude/skills`) depois de uma confirmação, com `skills@1.12.2` em uma pasta temporária. O Figmify calcula o hash dos arquivos, compara com o do catálogo e copia o resultado, sem substituir nada. A confirmação avisa que a skill do shadcn libera `npx shadcn@latest` sem perguntar no Claude Code e que o instalador exibe alertas de auditoria para ela.
+- **Skills** são instaladas no projeto (`.agents/skills` e `.claude/skills`) depois de uma confirmação, com `skills@1.12.2` em uma pasta temporária. O Braid calcula o hash dos arquivos, compara com o do catálogo e copia o resultado, sem substituir nada. A confirmação avisa que a skill do shadcn libera `npx shadcn@latest` sem perguntar no Claude Code e que o instalador exibe alertas de auditoria para ela.
 - **MCPs** seguem com autorização por sessão, para a versão exata. O agente recebe a orientação de usar somente a documentação do MCP do Material UI: `generateReactCode` envia o pedido, e pode enviar o desenho, para um serviço externo.
 
 ### 4. Aba Inspect

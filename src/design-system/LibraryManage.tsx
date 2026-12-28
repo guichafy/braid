@@ -25,17 +25,17 @@ export function LibraryManage({ groups, library, onChange, onClose }: Props) {
     finally { setSaving(false); }
   }
   const matches = groups.filter(({ root }) => (root.name + " " + root.filePath).toLowerCase().includes(query.toLowerCase()));
-  return <dialog ref={dialog} aria-label="Gerenciar biblioteca" className="figmify-dialog gap-4 p-5!"
+  return <dialog ref={dialog} aria-label="Gerenciar biblioteca" className="braid-dialog gap-4 p-5!"
     onKeyDown={e => e.stopPropagation()} onCancel={e => saving ? e.preventDefault() : onClose()}>
     <div className="flex items-center justify-between gap-2">
       <h2 className="text-base font-semibold">Gerenciar biblioteca</h2>
       <button className={control} disabled={saving} onClick={onClose}>Fechar</button>
     </div>
-    <p className="text-muted">As escolhas valem para este projeto e perfil neste computador. Use Automático para voltar à detecção do Figmify.</p>
+    <p className="text-muted">As escolhas valem para este projeto e perfil neste computador. Use Automático para voltar à detecção do Braid.</p>
     <input type="search" aria-label="Buscar arquivo ou export" placeholder="Buscar arquivo ou export…"
       className="rounded-lg border border-line bg-workspace p-2" value={query} onChange={e => setQuery(e.target.value)} />
     {failed && <p role="alert" className="text-danger">Não foi possível salvar. Confira se o export ainda existe.</p>}
-    <ul className="figmify-scroll divide-y divide-line overflow-y-auto">
+    <ul className="braid-scroll divide-y divide-line overflow-y-auto">
       {matches.map(({ key, root, reason, visible }) => <li key={key} className="flex items-center gap-3 py-3 pr-1">
         <div className="min-w-0 flex-1 wrap-anywhere">
           <strong>{root.name}</strong> · {root.exportType === "default" ? "Padrão" : "Nomeado"}

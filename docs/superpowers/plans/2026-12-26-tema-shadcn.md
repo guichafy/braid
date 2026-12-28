@@ -12,7 +12,7 @@
 
 ## Restrições gerais
 
-- UI e documentação em pt-BR. Identificadores, comentários e nomes de testes em inglês. Preservar identificadores, chaves existentes e referências de teste do Figmify.
+- UI e documentação em pt-BR. Identificadores, comentários e nomes de testes em inglês. Preservar identificadores, chaves existentes e referências de teste do Braid.
 - Figma offline. Preservar Radix UI e Base UI, coleções independentes, aliases e fórmulas. A ponte MCP de Design permanece em memória, com `allow_disk_sync = false`. Nenhuma alteração nos componentes instalados ou instalação automática.
 - Todo caminho relativo usa `src-tauri/src/acp/files.rs`. Usar gravação atômica por arquivo. Nunca enviar CSS bruto importado ao iframe, executar flags, buscar URLs coladas ou persistir dados de acesso.
 - Para cada alteração IPC indicada abaixo, atualizar em conjunto `src-tauri/src/lib.rs`, `src/lib/tauri.ts`, `src/types/index.ts` e `tests/studio/tauri.mjs`. Usar camelCase, registrar novos comandos, manter `invokeWithWorkspace` na aplicação e tirar leitura pesada da thread principal. Rodar `pnpm check:harness`.
@@ -111,7 +111,7 @@ Usar os nomes abaixo nas tarefas. Os filtros Rust devem executar os testes indic
 
 - [x] Criar `sync_preflight_rejects_stale_files` e `sync_failure_restores_previous_files`. Usar diretórios temporários com as duas bases, destino externo sem importação comprovada, configuração inválida, arquivo ausente, link simbólico, edição concorrente e erro induzido na segunda gravação. Conferir disco, memória e histórico.
 - [x] Rodar Motor e Studio. Confirmar que o fluxo atual não detecta todas as divergências.
-- [x] Só preparar escrita mediante escolha explícita. Conferir `tailwind.css`, `cssVariables`, carga da folha e propriedade do destino. Nos projetos gerados, revisar `src/styles/theme.css`, `.figmify/design-systems.json`, configuração, eventuais backups do perfil e HTML efetivamente alterados. Em projeto externo com destino ambíguo, liberar Canvas e cópia de CSS e explicar o impedimento.
+- [x] Só preparar escrita mediante escolha explícita. Conferir `tailwind.css`, `cssVariables`, carga da folha e propriedade do destino. Nos projetos gerados, revisar `src/styles/theme.css`, `.braid/design-systems.json`, configuração, eventuais backups do perfil e HTML efetivamente alterados. Em projeto externo com destino ambíguo, liberar Canvas e cópia de CSS e explicar o impedimento.
 - [x] Preservar classes do HTML quando o usuário não pediu alteração, base local, registries e campos desconhecidos. Atualizar estilo e ícones apenas quando escolhidos. Não executar migração de TSX ou instalação. Reutilizar o gerador das declarações CSS para copiar e gravar, distinguindo o complemento Tailwind da folha do projeto.
 - [x] Sob a reserva de turno, conferir as versões novamente, preparar os arquivos e manter os originais para recuperação. Em erro, restaurar gravações próprias sem apagar edição concorrente e descartar o estado preparado. Comunicar quais arquivos exigem recuperação se ela falhar. Não prometer atomicidade de vários arquivos em caso de interrupção do processo.
 - [x] Repetir Motor, Editor e Studio. Confirmar lista real de arquivos, aviso de que desfazer não reverte disco, mudança apenas de código sem histórico falso e ausência de escrita ao cancelar. Atualizar `docs/temas-e-formulas.md` com o contrato entregue.
@@ -172,7 +172,7 @@ Usar os nomes abaixo nas tarefas. Os filtros Rust devem executar os testes indic
 
 **Arquivos.** Criar `src-tauri/src/design_systems/shadcn_theme/saved.rs` e `src/design-system/SavedThemes.tsx`. Alterar o motor, a galeria, o diálogo, IPC e `tests/studio/shadcn-canvas.spec.mjs`.
 
-**Interface.** `list_saved_shadcn_themes()` e `update_saved_shadcn_themes({ revision, operation })` retornam `SavedThemeCatalog`. Operações `saveCopy`, `rename`, `favorite` e `delete`. Proposta de arquivo por repositório em `.figmify/shadcn-themes.json`, versão 1. Identificar entradas por ID estável e favoritos por origem e ID. Sem repositório, manter a coleção só na sessão.
+**Interface.** `list_saved_shadcn_themes()` e `update_saved_shadcn_themes({ revision, operation })` retornam `SavedThemeCatalog`. Operações `saveCopy`, `rename`, `favorite` e `delete`. Proposta de arquivo por repositório em `.braid/shadcn-themes.json`, versão 1. Identificar entradas por ID estável e favoritos por origem e ID. Sem repositório, manter a coleção só na sessão.
 
 - [x] Criar `saved_themes_are_project_scoped`. Salvar e reabrir preserva paleta dos dois modos, estilo, medidas, fonte e sombras. Cobrir nomes vazios e repetidos, troca de projeto, favorito de catálogo, exclusão cancelada, arquivo inválido, edição concorrente e falha de escrita.
 - [x] Rodar Motor e Studio e confirmar a falta do catálogo persistente.
@@ -186,7 +186,7 @@ Usar os nomes abaixo nas tarefas. Os filtros Rust devem executar os testes indic
 
 **Arquivos.** Criar `src/design-system/ThemeReactPreview.tsx`. Integrar com `src/design-system/useWorkbenchPreview.tsx`, `src/design-system/LiveComponentPreview.tsx`, o diálogo e `src-tauri/src/storybook/workbench_runner.mjs`. Testar em `tests/studio/live-react.mjs`, `tests/studio/component-catalog.spec.mjs` e no cenário de tema. Preservar o fluxo de aprovação de `src-tauri/src/storybook/preview.rs`.
 
-**Interface.** `ThemePreviewOverrides` contém modo observado, valores CSS permitidos e identificador da revisão. Enviar opcionalmente no comando autenticado `figmify:inspector-update` para um documento isolado dedicado ao modal.
+**Interface.** `ThemePreviewOverrides` contém modo observado, valores CSS permitidos e identificador da revisão. Enviar opcionalmente no comando autenticado `braid:inspector-update` para um documento isolado dedicado ao modal.
 
 - [x] Criar `react_theme_preview_is_transient` usando `withReactPreview`. Um botão real consome a nova cor, mantém a altura definida pelo TSX e retorna ao normal após fechar. Testar recusa de aprovação, export ausente, HMR, troca de projeto e outra sessão de Code Connect montada.
 - [x] Rodar React. Confirmar que o componente ainda não recebe o rascunho.

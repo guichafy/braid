@@ -295,15 +295,15 @@ pub(crate) fn negotiate_protocol_version(requested: Option<&str>) -> &'static st
 fn initialize_result(params: &Value, read_only: bool) -> Value {
     let version = negotiate_protocol_version(params.get("protocolVersion").and_then(Value::as_str));
     let instructions = if read_only {
-        "Read-only Figmify MCP context for inspecting designs, tokens, and Code Connect mappings. Start with list_frames, get_active_design_system, and get_implementation_context (paginating nextOffset until null); check get_code_connect, list_components, and get_shadcn_context before editing code."
+        "Read-only Braid MCP context for inspecting designs, tokens, and Code Connect mappings. Start with list_frames, get_active_design_system, and get_implementation_context (paginating nextOffset until null); check get_code_connect, list_components, and get_shadcn_context before editing code."
     } else {
-        "Figmify MCP server for inspecting designs and editing layers on the active Canvas. Inspect list_frames, list_component_sets, list_variable_collections, and get_design_tokens first; prefer compose_frame with Auto Layout, semantic tokens, and real library instances, and verify results with get_implementation_context."
+        "Braid MCP server for inspecting designs and editing layers on the active Canvas. Inspect list_frames, list_component_sets, list_variable_collections, and get_design_tokens first; prefer compose_frame with Auto Layout, semantic tokens, and real library instances, and verify results with get_implementation_context."
     };
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": {} },
         "serverInfo": {
-            "name": "figmify",
+            "name": "braid",
             "version": env!("CARGO_PKG_VERSION")
         },
         "instructions": instructions
@@ -755,7 +755,7 @@ fn schemas_for(access: Access) -> Value {
         },
         {
             "name": "get_project_skills",
-            "description": "List enabled Figmify checks learned for this repository and active design system.",
+            "description": "List enabled Braid checks learned for this repository and active design system.",
             "inputSchema": {"type":"object","properties":{}}
         },
         {
@@ -770,7 +770,7 @@ fn schemas_for(access: Access) -> Value {
         },
         {
             "name": "list_frames",
-            "description": "List all loaded .fig documents, pages, and top-level frames in the Figmify workspace.",
+            "description": "List all loaded .fig documents, pages, and top-level frames in the Braid workspace.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {

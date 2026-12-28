@@ -394,7 +394,7 @@ export function DesignSystemsDialog({
       ref={dialogRef}
       aria-labelledby={titleId}
       style={{ maxWidth: "min(960px, calc(100vw - 32px))" }}
-      className="figmify-dialog"
+      className="braid-dialog"
       {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
@@ -438,7 +438,7 @@ export function DesignSystemsDialog({
               <p className="mt-2 text-muted">Referência para os agentes de Designer e Desenvolvedor.</p>
             </section>
           )}
-          <ul aria-label="Design Systems disponíveis" className="figmify-scroll flex-1 space-y-1.5 overflow-y-auto">
+          <ul aria-label="Design Systems disponíveis" className="braid-scroll flex-1 space-y-1.5 overflow-y-auto">
             {options.map((p) => {
               const isSelected = mode === "edit" && selectedId === p.id;
               const isActive = activeId === p.id || (!!activeLibrary && !!shadcnLibrary(p));
@@ -485,7 +485,7 @@ export function DesignSystemsDialog({
         {/* Right 3-Layer Editor Form */}
         <form
           onSubmit={handleSave}
-          className="figmify-scroll flex flex-1 flex-col gap-4 overflow-y-auto p-5 text-xs"
+          className="braid-scroll flex flex-1 flex-col gap-4 overflow-y-auto p-5 text-xs"
         >
           {(feedback || warning) && (
             <div role="status" className="sticky top-0 z-10 space-y-2 break-words rounded-lg bg-panel">
@@ -573,7 +573,7 @@ export function DesignSystemsDialog({
                   ))}
                 </div>
               ) : (
-                <p className="text-[11px] text-muted">Nenhuma biblioteca identificada. O Figmify verifica os imports e a configuração do projeto automaticamente.</p>
+                <p className="text-[11px] text-muted">Nenhuma biblioteca identificada. O Braid verifica os imports e a configuração do projeto automaticamente.</p>
               )}
             </section>
           )}
@@ -843,7 +843,7 @@ export function DesignSystemsDialog({
               rows={4}
               value={promptGuidelines}
               onChange={(e) => setPromptGuidelines(e.target.value)}
-              className="figmify-scroll mt-1 w-full rounded-xl border border-line bg-workspace p-2.5 font-mono text-[11px] leading-relaxed text-body"
+              className="braid-scroll mt-1 w-full rounded-xl border border-line bg-workspace p-2.5 font-mono text-[11px] leading-relaxed text-body"
             />
           </div>
 

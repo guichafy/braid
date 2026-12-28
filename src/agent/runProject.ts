@@ -151,14 +151,14 @@ export function missingTools({ node, manager }: EnvironmentReport): (ToolStatus 
   return missing;
 }
 
-// Apps created by Figmify only run with a version that works, so there it explains nothing.
+// Apps created by Braid only run with a version that works, so there it explains nothing.
 export function nodeNote(target: DevServerTarget | null, environment: EnvironmentReport | null): string {
   const node = environment?.node;
   if (!node?.required || !target || target.install.created) return "";
   return `O projeto pede Node.js ${node.required}. Versão em uso: ${node.version ?? "desconhecida"}.`;
 }
 
-const scriptsKey = "figmify.project-scripts";
+const scriptsKey = "braid.project-scripts";
 
 /** The script of this folder that the person ran last, or `null` before the first time. */
 export function lastScript(repoPath: string): string | null {

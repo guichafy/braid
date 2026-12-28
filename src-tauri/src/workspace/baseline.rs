@@ -229,11 +229,11 @@ fn key(value: &str) -> String {
 fn saved_path(root: &Path, path: &Path, node_id: &str) -> String {
     let source = path.strip_prefix(root).unwrap_or(path);
     let hash = key(&format!("{}\0{node_id}", source.to_string_lossy()));
-    format!(".figmify/baselines/{hash}.json")
+    format!(".braid/baselines/{hash}.json")
 }
 
 fn pending_folder(doc_id: &str) -> String {
-    format!(".figmify/baselines/pending-{}", key(doc_id))
+    format!(".braid/baselines/pending-{}", key(doc_id))
 }
 
 fn pending_name(node_id: &str) -> String {
@@ -446,7 +446,7 @@ mod tests {
         check(&ws, 0, "First");
         check(&ws, 1, "Second");
         assert_eq!(
-            fs::read_dir(repo.path().join(".figmify/baselines"))
+            fs::read_dir(repo.path().join(".braid/baselines"))
                 .unwrap()
                 .count(),
             2
@@ -555,7 +555,7 @@ mod tests {
         save(&mut ws, "reopened", &id).unwrap();
         assert_eq!(diff(&ws, "reopened", &id).unwrap().unwrap(), unchanged);
         assert_eq!(
-            fs::read_dir(repo.path().join(".figmify/baselines"))
+            fs::read_dir(repo.path().join(".braid/baselines"))
                 .unwrap()
                 .count(),
             1
@@ -563,7 +563,7 @@ mod tests {
         #[cfg(unix)]
         {
             let other = tempfile::tempdir().unwrap();
-            std::os::unix::fs::symlink(repo.path(), other.path().join(".figmify")).unwrap();
+            std::os::unix::fs::symlink(repo.path(), other.path().join(".braid")).unwrap();
             ws.target_repo_path = Some(other.path().to_owned());
             assert!(save(&mut ws, "reopened", &id).is_err());
             assert!(diff(&ws, "reopened", &id).is_err());

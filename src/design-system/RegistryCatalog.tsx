@@ -87,7 +87,7 @@ export function RegistryCatalog({ source, project, chosen, reviewing, installs, 
           <p role="alert" className="break-words text-warning">Sem resposta de {page.failed.join(", ")}. Os outros registries aparecem abaixo.</p>
         )}
         {error && <p role="alert" className="break-words text-danger">{error}</p>}
-        <div className="figmify-scroll min-h-0 flex-1 overflow-y-auto">
+        <div className="braid-scroll min-h-0 flex-1 overflow-y-auto">
           {items.length > 0 && (
             <ul aria-label="Itens encontrados" className="divide-y divide-line rounded-lg border border-line">
               {items.map((item) => (
@@ -116,7 +116,7 @@ export function RegistryCatalog({ source, project, chosen, reviewing, installs, 
           ". Mostre os identificadores completos, exemplos e dependências das melhores opções. Somente consulta, sem instalar ou editar arquivos."
         )}>Pedir ao agente</button>
       </div>
-      <div className="figmify-scroll min-w-0 flex-1 overflow-y-auto p-5">
+      <div className="braid-scroll min-w-0 flex-1 overflow-y-auto p-5">
         {open
           ? <ItemDetail key={`${open} ${installs}`} id={open} project={project} chosen={chosen.includes(open)} reviewing={reviewing}
               onChoose={(on) => onChoose(open, on)} onReview={() => onReview([open])} />
@@ -203,7 +203,7 @@ function ItemDetail({ id, project, chosen, reviewing, onChoose, onReview }: Deta
             </select>
           )}
           {file?.content
-            ? <pre className="figmify-scroll max-h-[32rem] overflow-auto rounded-lg border border-line bg-panel p-3 text-[11px] leading-relaxed">
+            ? <pre className="braid-scroll max-h-[32rem] overflow-auto rounded-lg border border-line bg-panel p-3 text-[11px] leading-relaxed">
                 <HighlightedCode code={file.content} language={detectLanguageFromPath(file.path)} />
               </pre>
             : <p>O registry não publicou código para este item.</p>}

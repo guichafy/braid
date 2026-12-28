@@ -103,7 +103,7 @@ if (import.meta.filename === process.argv[1]) {
     const [command, ...args] = [...timed, binary, "community_template_journey", "--ignored", "--nocapture"];
     const run = spawnSync(command, args, {
       encoding: "utf8", maxBuffer: 1 << 28,
-      env: { ...process.env, FIGMIFY_FIG: file, FIGMIFY_AUDIT_OUT: out },
+      env: { ...process.env, BRAID_FIG: file, BRAID_AUDIT_OUT: out },
     });
     if (run.error) throw run.error;
     if (run.status !== 0) {

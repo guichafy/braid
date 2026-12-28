@@ -7,12 +7,12 @@ use std::collections::HashSet;
 use std::io::{ErrorKind, Read};
 use uuid::Uuid;
 
-const FILE: &str = ".figmify/shadcn-themes.json";
+const FILE: &str = ".braid/shadcn-themes.json";
 const LIMIT: usize = 1024 * 1024;
 
 fn invalid() -> AppError {
     AppError::InvalidInput(
-        "Catálogo de temas inválido ou incompatível. Confira .figmify/shadcn-themes.json.".into(),
+        "Catálogo de temas inválido ou incompatível. Confira .braid/shadcn-themes.json.".into(),
     )
 }
 
@@ -79,7 +79,7 @@ struct Theme {
 #[derive(Clone, Copy, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Origin {
-    Figmify,
+    Braid,
     Shadcn,
     Saved,
 }
@@ -186,7 +186,7 @@ impl ThemeFile {
         let mut seen = HashSet::new();
         for entry in &self.favorites {
             let valid = match entry.origin {
-                Origin::Figmify => matches!(entry.id.as_str(), "vega" | "nova" | "maia" | "lyra"),
+                Origin::Braid => matches!(entry.id.as_str(), "vega" | "nova" | "maia" | "lyra"),
                 Origin::Shadcn => {
                     entry.id == "shadcn-default"
                         || presets::official().iter().any(|p| p.id == entry.id)
@@ -321,7 +321,7 @@ pub(crate) fn update(
             return Err(conflict());
         }
         write_scoped_bytes(root, FILE, &bytes).map_err(|_| {
-            AppError::InvalidInput("Não foi possível gravar .figmify/shadcn-themes.json.".into())
+            AppError::InvalidInput("Não foi possível gravar .braid/shadcn-themes.json.".into())
         })?;
     } else {
         ws.session_themes.file = catalog.file.clone();
@@ -370,7 +370,7 @@ mod tests {
         ws.target_repo_path = Some(a.path().into());
         let empty = list(&ws).unwrap();
         assert!(!empty.temporary && empty.file.themes.is_empty());
-        assert!(!a.path().join(".figmify").exists());
+        assert!(!a.path().join(".braid").exists());
         let copy = save(&ws, "   ");
         assert!(update(&mut ws, &empty.revision, copy).is_err());
         let mut library = crate::editor::create_blank_document(
@@ -562,13 +562,13 @@ mod tests {
         ws.target_repo_path = Some(repo.path().into());
         let catalog = list(&ws).unwrap();
         let copy = save(&ws, "Mar");
-        fs::write(repo.path().join(".figmify"), "preservar").unwrap();
+        fs::write(repo.path().join(".braid"), "preservar").unwrap();
         assert!(update(&mut ws, &catalog.revision, copy).is_err());
         assert_eq!(
-            fs::read_to_string(repo.path().join(".figmify")).unwrap(),
+            fs::read_to_string(repo.path().join(".braid")).unwrap(),
             "preservar"
         );
-        fs::remove_file(repo.path().join(".figmify")).unwrap();
+        fs::remove_file(repo.path().join(".braid")).unwrap();
         assert!(list(&ws).unwrap().file.themes.is_empty());
     }
 }

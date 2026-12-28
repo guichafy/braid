@@ -60,14 +60,14 @@ async function loadVite(rootDir) {
   }
 }
 
-const LIBRARY_HTML = "/__figmify_workbench/library.html";
-const LIBRARY_URL = "/@figmify-workbench/library.js";
-const LIBRARY_ID = "\0figmify-workbench:library.js";
-const ISOLATED_HTML = "/__figmify_workbench/isolated.html";
-const ISOLATED_URL = "/@figmify-workbench/isolated.js";
-const ISOLATED_ID = "\0figmify-workbench:isolated.js";
-const INSPECTOR_URL = "/@figmify-workbench/inspector.js";
-const INSPECTOR_ID = "\0figmify-workbench:inspector.js";
+const LIBRARY_HTML = "/__braid_workbench/library.html";
+const LIBRARY_URL = "/@braid-workbench/library.js";
+const LIBRARY_ID = "\0braid-workbench:library.js";
+const ISOLATED_HTML = "/__braid_workbench/isolated.html";
+const ISOLATED_URL = "/@braid-workbench/isolated.js";
+const ISOLATED_ID = "\0braid-workbench:isolated.js";
+const INSPECTOR_URL = "/@braid-workbench/inspector.js";
+const INSPECTOR_ID = "\0braid-workbench:inspector.js";
 
 // Serialized into the inspector module. Only return unambiguous opaque sRGB colors.
 function readComponentColors(root, plan) {
@@ -572,7 +572,7 @@ async function renderIsolated(job, React, createRoot) {
     if (!value) throw new Error();
     return value;
   }
-  // Dialogs and menus focus themselves. This disposable document must never take the focus of Figmify.
+  // Dialogs and menus focus themselves. This disposable document must never take the focus of Braid.
   HTMLElement.prototype.focus = () => {};
   try {
     mount = await copyProjectTheme();
@@ -665,7 +665,7 @@ async function renderLibrary(job, React, createRoot, finish) {
   let issue = "load";
   try {
     const host = window.parent.frames[job.hostIndex];
-    const response = await fetch(CONFIG.basePrefix + "/__figmify_workbench/manifest.json?token=" +
+    const response = await fetch(CONFIG.basePrefix + "/__braid_workbench/manifest.json?token=" +
       encodeURIComponent(job.token), { cache: "no-store" });
     if (!response.ok) throw new Error();
     const { components } = await response.json();
@@ -758,9 +758,9 @@ history.replaceState(null, "", location.pathname);
 function receive(event) {
   const job = event.data;
   if (event.source !== parent || !isAllowedOrigin(event.origin) || !token ||
-      job?.type !== "figmify:library-render" || token !== job.token) return;
+      job?.type !== "braid:library-render" || token !== job.token) return;
   window.removeEventListener("message", receive);
-  const finish = issue => parent.postMessage({ type: "figmify:library-result", token, issue,
+  const finish = issue => parent.postMessage({ type: "braid:library-result", token, issue,
     revision: job.revision, exportKey: job.tree.exportKey }, event.origin);
   void renderLibrary(job, React, createRoot, finish);
 }
@@ -783,7 +783,7 @@ ${copyProjectTheme.toString()}
 ${applyThemePreview.toString()}
 ${composeExample.toString()}
 ${renderIsolated.toString()}
-const job = window.frameElement?.figmifyJob;
+const job = window.frameElement?.braidJob;
 if (job) renderIsolated(job, React, createRoot).then(job.finish, () => job.finish({ issue: "render" }));
 `;
 }
@@ -807,16 +807,16 @@ function measureIsolated(shell, component, query, plan, providers, signal) {
     const timer = setTimeout(cancel, 5000);
     signal.addEventListener("abort", cancel, { once: true });
     function finish(result) {
-      if (!frame.figmifyJob) return;
+      if (!frame.braidJob) return;
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
-      const { unmount } = frame.figmifyJob;
-      delete frame.figmifyJob;
+      const { unmount } = frame.braidJob;
+      delete frame.braidJob;
       try { unmount?.(); } catch { /* Discard the document even if an effect cleanup throws. */ }
       frame.remove();
       resolve(result);
     }
-    frame.figmifyJob = {
+    frame.braidJob = {
       ...moduleEntry(component), providers,
       props: query.props, plan, finish,
     };
@@ -841,7 +841,7 @@ let sourceTimer = 0;
 
 // The box of a preview also keeps clicks away from the app underneath.
 function dropPreviewBox(box) {
-  try { box?.firstChild?.figmifyJob?.unmount?.(); } catch { /* The document is discarded anyway. */ }
+  try { box?.firstChild?.braidJob?.unmount?.(); } catch { /* The document is discarded anyway. */ }
   box?.remove();
 }
 
@@ -892,7 +892,7 @@ function syncPreview(component) {
   void (async () => {
     try {
       const response = await fetch(CONFIG.basePrefix + CONFIG.isolatedHtml, {
-        headers: { "X-Figmify-Token": TOKEN }, cache: "no-store", redirect: "error",
+        headers: { "X-Braid-Token": TOKEN }, cache: "no-store", redirect: "error",
       });
       if (!response.ok) throw new Error();
       const shell = await response.text();
@@ -907,7 +907,7 @@ function syncPreview(component) {
       const background = getComputedStyle(document.body).backgroundColor;
       frame.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none";
       frame.style.background = background && background !== "rgba(0, 0, 0, 0)" ? background : "#fff";
-      frame.figmifyJob = {
+      frame.braidJob = {
         ...moduleEntry(component), providers, keep: true,
         themeOverrides: state.themeOverrides,
         props: state.isolate.props, content: state.isolate.content, width: state.isolate.width, height: state.isolate.height, finish: done,
@@ -967,11 +967,11 @@ async function measureLinks(data) {
   });
   if (queue.length) {
     let done = results.length - queue.length;
-    const progress = () => notifyParent({ type: "figmify:linked-progress", requestId: data.requestId, done });
+    const progress = () => notifyParent({ type: "braid:linked-progress", requestId: data.requestId, done });
     progress();
     try {
       const response = await fetch(CONFIG.basePrefix + CONFIG.isolatedHtml, {
-        headers: { "X-Figmify-Token": TOKEN }, cache: "no-store", redirect: "error", signal,
+        headers: { "X-Braid-Token": TOKEN }, cache: "no-store", redirect: "error", signal,
       });
       if (!response.ok) throw new Error();
       const shell = await response.text();
@@ -994,7 +994,7 @@ async function measureLinks(data) {
   }
   if (signal.aborted) return;
   activeScan = null;
-  notifyParent({ type: "figmify:linked-results", requestId: data.requestId, results });
+  notifyParent({ type: "braid:linked-results", requestId: data.requestId, results });
 }
 
 function exportKey(comp) {
@@ -1012,7 +1012,7 @@ function isAllowedOrigin(origin) {
 
 function buildInspectorSource(basePrefix) {
   const configJson = JSON.stringify({ basePrefix, isolatedHtml: ISOLATED_HTML });
-  return `// Figmify Live React Component Inspector (React DevTools-style Fiber overlay).
+  return `// Braid Live React Component Inspector (React DevTools-style Fiber overlay).
 // Runs inside the real application without mutating repository files or leaking styles.
 
 const CONFIG = ${configJson};
@@ -1020,18 +1020,18 @@ ${readComponentColors.toString()}
 ${readComponentMetrics.toString()}
 ${readComponentStyles.toString()}
 ${readLinkedStyles.toString()}
-const TOKEN_STORAGE_KEY = "__figmify_workbench_token";
+const TOKEN_STORAGE_KEY = "__braid_workbench_token";
 
 function readAndCleanToken() {
   const url = new URL(window.location.href);
-  const fromQuery = url.searchParams.get("__figmify_token");
+  const fromQuery = url.searchParams.get("__braid_token");
   if (fromQuery) {
     try {
       sessionStorage.setItem(TOKEN_STORAGE_KEY, fromQuery);
     } catch {
       // Ignore storage restrictions.
     }
-    url.searchParams.delete("__figmify_token");
+    url.searchParams.delete("__braid_token");
     try {
       window.history.replaceState(window.history.state, "", url.toString());
     } catch {
@@ -1185,12 +1185,12 @@ function serializeRuntimeProps(fiber) {
 }
 
 function createOverlayRoot() {
-  const existing = document.getElementById("__figmify-inspector-host");
+  const existing = document.getElementById("__braid-inspector-host");
   if (existing && existing.shadowRoot) {
     return existing.shadowRoot;
   }
   const host = document.createElement("div");
-  host.id = "__figmify-inspector-host";
+  host.id = "__braid-inspector-host";
   host.style.cssText =
     "position:fixed;inset:0;pointer-events:none;z-index:2147483647;margin:0;padding:0;border:0;";
   const shadow = host.attachShadow({ mode: "open" });
@@ -1298,7 +1298,7 @@ function indexManifest(components) {
 }
 
 function matchExactExport(fiber) {
-  const registry = globalThis[Symbol.for("figmify.vite.exports")];
+  const registry = globalThis[Symbol.for("braid.vite.exports")];
   return state.byExport.get(registry?.get(fiber.elementType) || registry?.get(fiber.type));
 }
 
@@ -1308,7 +1308,7 @@ function matchExactExport(fiber) {
 function matchManifestComponent(fiber, meta) {
   const exact = matchExactExport(fiber);
   if (exact) return exact;
-  const loaded = globalThis[Symbol.for("figmify.vite.loaded")];
+  const loaded = globalThis[Symbol.for("braid.vite.loaded")];
   return state.byName.get(meta.name)?.find((comp) => !loaded?.has(exportKey(comp))) || null;
 }
 
@@ -1429,7 +1429,7 @@ function renderOverlayAndNotify(shouldScroll) {
       exportKey(component) !== state.themeOverrides.componentKey)) {
     clearPreview();
     if (state.manifestLoaded) notifyParent({
-      type: "figmify:inspector-state", componentId: compId, isolated: true, issue: "load",
+      type: "braid:inspector-state", componentId: compId, isolated: true, issue: "load",
       requestId: state.requestId, themeRevision: state.themeOverrides.revision,
     });
     return;
@@ -1442,7 +1442,7 @@ function renderOverlayAndNotify(shouldScroll) {
     if (!result && previous) return;
     const reading = result?.read?.(state.stylePlan);
     notifyParent({
-      type: "figmify:inspector-state",
+      type: "braid:inspector-state",
       componentId: compId,
       instanceIndex: 0,
       instanceCount: count,
@@ -1544,7 +1544,7 @@ function renderOverlayAndNotify(shouldScroll) {
   const measured = state.comparison && activeMetrics?.singleRoot
     ? readComponentStyles(activeMetrics.primaryEl, state.stylePlan) : null;
   notifyParent({
-    type: "figmify:inspector-state",
+    type: "braid:inspector-state",
     componentId: compId,
     instanceIndex: safeIndex,
     instanceCount: count,
@@ -1636,7 +1636,7 @@ function onPickClick(event) {
     state.selectedInstanceIndex = picked.instanceIndex;
     lastScrolledKey = picked.componentId + ":" + picked.instanceIndex;
     notifyParent({
-      type: "figmify:inspector-pick",
+      type: "braid:inspector-pick",
       componentId: picked.componentId,
       instanceIndex: picked.instanceIndex,
     });
@@ -1651,7 +1651,7 @@ async function fetchManifest() {
   try {
     const res = await fetch(
       CONFIG.basePrefix +
-        "/__figmify_workbench/manifest.json?token=" +
+        "/__braid_workbench/manifest.json?token=" +
         encodeURIComponent(TOKEN),
       { cache: "no-store" },
     );
@@ -1671,20 +1671,20 @@ window.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || data.token !== TOKEN) return;
 
-  if (data.type === "figmify:library-watch" && !state.watching) {
+  if (data.type === "braid:library-watch" && !state.watching) {
     state.watching = true;
     let signature = sourceRevision + themeSignature();
     setInterval(() => {
       const next = sourceRevision + themeSignature();
       if (next === signature) return;
       signature = next;
-      window.parent.postMessage({ type: "figmify:library-refresh", token: TOKEN }, event.origin);
+      window.parent.postMessage({ type: "braid:library-refresh", token: TOKEN }, event.origin);
     }, 300);
-  } else if (data.type === "figmify:measure-links" && state.comparison && Array.isArray(data.queries)) {
+  } else if (data.type === "braid:measure-links" && state.comparison && Array.isArray(data.queries)) {
     void measureLinks(data);
-  } else if (data.type === "figmify:cancel-links" && activeScan?.requestId === data.requestId) {
+  } else if (data.type === "braid:cancel-links" && activeScan?.requestId === data.requestId) {
     activeScan?.controller.abort();
-  } else if (data.type === "figmify:inspector-update") {
+  } else if (data.type === "braid:inspector-update") {
     state.comparison = data.comparison || null;
     state.unwritten = data.unwritten || null;
     state.isolate = data.isolate || null;
@@ -1706,7 +1706,7 @@ window.addEventListener("message", (event) => {
     if (changedSelection) lastScrolledKey = "";
     scanMountedComponents();
     renderOverlayAndNotify(changedSelection);
-  } else if (data.type === "figmify:inspector-rescan") {
+  } else if (data.type === "braid:inspector-rescan") {
     lastScrolledKey = "";
     clearPreview();
     void fetchManifest();
@@ -1714,7 +1714,7 @@ window.addEventListener("message", (event) => {
 });
 
 // A hot update reaches the app but not the document of the isolated preview.
-import.meta.hot?.on("figmify:source-changed", () => {
+import.meta.hot?.on("braid:source-changed", () => {
   clearTimeout(sourceTimer);
   sourceTimer = setTimeout(() => {
     sourceRevision++;
@@ -1729,7 +1729,7 @@ document.addEventListener("mousemove", onPickMove, true);
 document.addEventListener("click", onPickClick, true);
 
 const observer = new MutationObserver((mutations) => {
-  const relevant = mutations.some((m) => m.target?.id !== "__figmify-inspector-host");
+  const relevant = mutations.some((m) => m.target?.id !== "__braid-inspector-host");
   if (relevant) scheduleRescan(false);
 });
 
@@ -1770,7 +1770,7 @@ function boot() {
   setTimeout(() => scheduleRescan(true), 180);
   setTimeout(() => scheduleRescan(false), 600);
   setTimeout(() => scheduleRescan(false), 1400);
-  notifyParent({ type: "figmify:inspector-ready" });
+  notifyParent({ type: "braid:inspector-ready" });
 }
 
 if (document.readyState === "loading") {
@@ -1781,7 +1781,7 @@ if (document.readyState === "loading") {
 `;
 }
 
-function figmifyInspectorPlugin() {
+function braidInspectorPlugin() {
   let basePrefix = "";
   let manifestTime;
   const byFile = new Map();
@@ -1801,7 +1801,7 @@ function figmifyInspectorPlugin() {
   }
 
   return {
-    name: "figmify-workbench-inspector",
+    name: "braid-workbench-inspector",
     enforce: "pre",
     configResolved(config) {
       const raw = config.base || "/";
@@ -1816,8 +1816,8 @@ function figmifyInspectorPlugin() {
       const registrations = components.map(({ name, filePath, exportType }) => {
         const key = JSON.stringify([filePath, name, exportType]);
         return `if (typeof ${name} === "function" || (typeof ${name} === "object" && ${name})) {
-          (globalThis[Symbol.for("figmify.vite.exports")] ??= new WeakMap()).set(${name}, ${JSON.stringify(key)});
-          (globalThis[Symbol.for("figmify.vite.loaded")] ??= new Set()).add(${JSON.stringify(key)});
+          (globalThis[Symbol.for("braid.vite.exports")] ??= new WeakMap()).set(${name}, ${JSON.stringify(key)});
+          (globalThis[Symbol.for("braid.vite.loaded")] ??= new Set()).add(${JSON.stringify(key)});
         }`;
       });
       return { code: code + "\n;" + registrations.join("\n"), map: null };
@@ -1852,7 +1852,7 @@ function figmifyInspectorPlugin() {
     configureServer(server) {
       server.watcher.on("change", (file) => {
         if (/\.(?:[cm]?[jt]sx?|css|json)$/.test(file)) {
-          server.ws.send({ type: "custom", event: "figmify:source-changed" });
+          server.ws.send({ type: "custom", event: "braid:source-changed" });
         }
       });
       server.middlewares.use(async (req, res, next) => {
@@ -1860,7 +1860,7 @@ function figmifyInspectorPlugin() {
           const url = new URL(req.url || "/", "http://127.0.0.1");
           const library = url.pathname === basePrefix + LIBRARY_HTML;
           if (library || url.pathname === basePrefix + ISOLATED_HTML) {
-            if (!tokenMatches(library ? url.searchParams.get("token") : req.headers["x-figmify-token"])) {
+            if (!tokenMatches(library ? url.searchParams.get("token") : req.headers["x-braid-token"])) {
               res.statusCode = 403;
               res.end("Forbidden");
               return;
@@ -1873,7 +1873,7 @@ function figmifyInspectorPlugin() {
             res.end(html);
             return;
           }
-          const manifestRoute = `${basePrefix}/__figmify_workbench/manifest.json`;
+          const manifestRoute = `${basePrefix}/__braid_workbench/manifest.json`;
           if (url.pathname === manifestRoute) {
             if (!tokenMatches(url.searchParams.get("token"))) {
               res.statusCode = 403;
@@ -1896,7 +1896,7 @@ function figmifyInspectorPlugin() {
           next(err);
           return;
         }
-        // Allow framing the local preview server inside Figmify's WebView.
+        // Allow framing the local preview server inside Braid's WebView.
         const origWriteHead = res.writeHead.bind(res);
         res.writeHead = (...args) => {
           res.removeHeader("X-Frame-Options");
@@ -1920,7 +1920,7 @@ const shutdown = async () => {
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
-// Figmify holds the other end of the input. The system closes it even when Figmify crashes, which
+// Braid holds the other end of the input. The system closes it even when Braid crashes, which
 // would leave this server running with nobody to stop it.
 process.stdin.on("close", shutdown).on("error", () => {}).resume();
 
@@ -1978,11 +1978,11 @@ server = await vite.createServer({
   optimizeDeps: { include: componentPackages() },
   clearScreen: false,
   server: serverConfig,
-  plugins: [figmifyInspectorPlugin()],
+  plugins: [braidInspectorPlugin()],
 });
 
 await server.listen();
 const address = server.httpServer?.address();
 const port = typeof address === "object" && address ? address.port : 0;
 const base = server.config.base || "/";
-console.log(`FIGMIFY_WORKBENCH_READY ${JSON.stringify({ port, base })}`);
+console.log(`BRAID_WORKBENCH_READY ${JSON.stringify({ port, base })}`);

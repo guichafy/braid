@@ -62,7 +62,7 @@ export function LibraryHost({ session, children }: { session: WorkbenchPreviewSn
     const origin = new URL(url).origin;
     function receive(event: MessageEvent) {
       if (event.source === ref.current?.contentWindow && event.origin === origin &&
-          event.data?.type === "figmify:library-refresh" && event.data.token === token) refresh(n => n + 1);
+          event.data?.type === "braid:library-refresh" && event.data.token === token) refresh(n => n + 1);
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
@@ -70,7 +70,7 @@ export function LibraryHost({ session, children }: { session: WorkbenchPreviewSn
   const frame = url && loaded === url ? ref.current?.contentWindow ?? null : null;
   return <Host.Provider value={{ frame, token, generation, enqueue, failed: !!url && !frame && failed === url }}>
     {url && <iframe key={url} ref={ref} title="Contexto da biblioteca" hidden inert tabIndex={-1} src={url} onLoad={event => {
-      event.currentTarget.contentWindow?.postMessage({ type: "figmify:library-watch", token }, new URL(url).origin);
+      event.currentTarget.contentWindow?.postMessage({ type: "braid:library-watch", token }, new URL(url).origin);
       setLoaded(url);
       refresh(n => n + 1);
     }} />}
@@ -107,7 +107,7 @@ function Mount({ tree, revision, context, mode, base, token, frame, enqueue }: P
     function receive(event: MessageEvent) {
       const data = event.data;
       if (event.source !== ref.current?.contentWindow || event.origin !== origin ||
-          data?.type !== "figmify:library-result" || data.token !== token ||
+          data?.type !== "braid:library-result" || data.token !== token ||
           data.revision !== revision || data.exportKey !== tree.exportKey) return;
       window.clearTimeout(timer);
       done();
@@ -134,11 +134,11 @@ function Mount({ tree, revision, context, mode, base, token, frame, enqueue }: P
     <iframe ref={ref} title={tile ? "Miniatura do componente" : "Prévia do componente"}
       className="block h-full w-full border-0" inert={tile} tabIndex={tile ? -1 : 0}
       style={{ pointerEvents: tile || !ready ? "none" : undefined, visibility: ready ? "visible" : "hidden" }}
-      src={base.replace(/\/$/, "") + "/__figmify_workbench/library.html?token=" + encodeURIComponent(token)}
+      src={base.replace(/\/$/, "") + "/__braid_workbench/library.html?token=" + encodeURIComponent(token)}
       onLoad={event => {
         const hostIndex = Array.from(window.frames).indexOf(frame);
         event.currentTarget.contentWindow?.postMessage({
-          type: "figmify:library-render", token, tree, revision, mode, context, hostIndex,
+          type: "braid:library-render", token, tree, revision, mode, context, hostIndex,
         }, origin);
       }} />
   </>;

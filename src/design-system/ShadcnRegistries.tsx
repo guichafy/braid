@@ -75,7 +75,7 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate, on
   );
   if (!project) {
     return (
-      <div className="figmify-scroll min-h-0 flex-1 overflow-y-auto text-xs text-body">
+      <div className="braid-scroll min-h-0 flex-1 overflow-y-auto text-xs text-body">
         {message && <div className="p-3 pb-0">{message}</div>}
         {projectPage}
       </div>
@@ -94,7 +94,7 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate, on
     <div className="flex min-h-0 flex-1 text-xs text-body">
       <aside className="flex w-48 shrink-0 flex-col gap-3 border-r border-line bg-panel p-3">
         <h2 className="font-semibold text-ink">Registries do projeto</h2>
-        <div className="figmify-scroll min-h-0 flex-1 overflow-y-auto" role="group" aria-label="Registries do projeto">
+        <div className="braid-scroll min-h-0 flex-1 overflow-y-auto" role="group" aria-label="Registries do projeto">
           {others.length > 0 && entry("Todos", null)}
           {entry(official, official)}
           {others.map((name) => entry(name, name))}
@@ -154,7 +154,7 @@ export function ShadcnRegistries({ project, hasRepo, busy, onDraft, onUpdate, on
           </div>
         )}
         {source === undefined && !plan && (
-          <div className="figmify-scroll min-h-0 flex-1 overflow-y-auto">
+          <div className="braid-scroll min-h-0 flex-1 overflow-y-auto">
             {view.page === "start" && (
               <p className="p-5 leading-relaxed text-muted">Escolha um registry para ver os itens, ou adicione outros do diretório do shadcn.
                 {" "}As consultas usam a CLI do shadcn, baixada pelo npx.</p>

@@ -23,7 +23,7 @@ export function MissingImports({ profile, revision }: Props) {
 
   if (found?.profile !== profile || !found.imports.length) return null;
   return (
-    <div className="figmify-scroll max-h-20 shrink-0 overflow-y-auto border-b border-line px-3 py-2">
+    <div className="braid-scroll max-h-20 shrink-0 overflow-y-auto border-b border-line px-3 py-2">
       <p className="wrap-anywhere text-warning">Importações de {profile.name} que não existem neste projeto</p>
       <ul className="mt-1 flex flex-wrap gap-x-4 font-mono text-[11px] text-body">
         {found.imports.map((path) => <li key={path} className="wrap-anywhere">{visibleCommand(path)}</li>)}

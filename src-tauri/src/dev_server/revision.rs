@@ -124,13 +124,13 @@ impl Revision {
         // A missing file has no record at all, so it never matches an empty one.
         let tag: &[u8] = if inputs.complete { b"complete" } else { b"incomplete" };
         let mut all: Vec<&[u8]> = vec![
-            b"figmify-install-v1",
+            b"braid-install-v1",
             root.as_os_str().as_encoded_bytes(),
             manager.binary_name().as_bytes(),
             tag,
         ];
-        let mut manifests: Vec<&[u8]> = vec![b"figmify-install-manifests-v1", tag];
-        let mut settings: Vec<&[u8]> = vec![b"figmify-install-settings-v1", tag];
+        let mut manifests: Vec<&[u8]> = vec![b"braid-install-manifests-v1", tag];
+        let mut settings: Vec<&[u8]> = vec![b"braid-install-settings-v1", tag];
         for (path, digest) in &inputs.files {
             let record = [path.as_bytes(), digest.as_bytes()];
             all.extend(record);

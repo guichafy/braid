@@ -207,11 +207,11 @@ fn screens(ws: &WorkspaceState, doc: &ParsedFigDocument) -> Vec<Value> {
 }
 
 #[test]
-#[ignore = "FIGMIFY_FIG"]
+#[ignore = "BRAID_FIG"]
 fn community_template_journey() {
     let source = PathBuf::from(
-        std::env::var_os("FIGMIFY_FIG")
-            .expect("Defina FIGMIFY_FIG com o caminho de um .fig local."),
+        std::env::var_os("BRAID_FIG")
+            .expect("Defina BRAID_FIG com o caminho de um .fig local."),
     );
     let temp = tempfile::tempdir().unwrap();
     let mut clock = Clock(BTreeMap::new());
@@ -236,7 +236,7 @@ fn community_template_journey() {
     // What a command costs: opening the project sends all of it, and an edit only what changed.
     let first = clock.time("firstUpdate", || bytes(&ws.to_full_update()));
     // For looking into a layer, or for opening the real document in the interface.
-    if let Some(path) = std::env::var_os("FIGMIFY_AUDIT_SNAPSHOT") {
+    if let Some(path) = std::env::var_os("BRAID_AUDIT_SNAPSHOT") {
         std::fs::write(path, serde_json::to_vec(&ws.to_snapshot()).unwrap()).unwrap();
     }
     let image_bytes: usize = doc.images.values().map(String::len).sum();
@@ -368,7 +368,7 @@ fn community_template_journey() {
         },
     });
     let text = serde_json::to_string_pretty(&report).unwrap();
-    match std::env::var_os("FIGMIFY_AUDIT_OUT") {
+    match std::env::var_os("BRAID_AUDIT_OUT") {
         Some(out) => std::fs::write(out, text).unwrap(),
         None => println!("{text}"),
     }

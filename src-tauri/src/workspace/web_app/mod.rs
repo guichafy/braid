@@ -22,7 +22,7 @@ use theme::{brand, package_name, readable_on, theme_css};
 
 pub(crate) use design_colors::{look, with_design_colors, Look};
 pub(crate) use imports::unresolved_imports;
-pub(crate) use export::{complete_export, is_figmify_app};
+pub(crate) use export::{complete_export, is_braid_app};
 pub(crate) use pages::{pages_for, Page};
 pub(crate) use theme::THEME_FILE;
 
@@ -152,7 +152,7 @@ fn compose(name: &str, ds: &DesignSystemProfile, home: impl FnOnce(&mut Files)) 
     Ok(files.map(|(path, bytes)| WebFile { path, bytes }).collect())
 }
 
-/// The script keeps the version that Figmify itself runs.
+/// The script keeps the version that Braid itself runs.
 const SHADCN_GUIDE: &str = r#"
 ## Componentes do shadcn/ui
 

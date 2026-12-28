@@ -68,7 +68,7 @@ const useDomCanvas = (page) =>
 const drawn = (page, id) => page.locator(`[data-fig-layer="${id}"]`).first();
 
 async function review(page, view) {
-  const dir = process.env.FIGMIFY_STUDIO_SCREENSHOTS;
+  const dir = process.env.BRAID_STUDIO_SCREENSHOTS;
   if (!dir) return;
   const shot = (theme) => page.screenshot({
     path: join(dir, `layers-${page.viewportSize().width}-${view}-${theme}.png`), animations: "disabled",
@@ -114,7 +114,7 @@ test("a project opens on a screen instead of the cover and later on the last scr
     await button(page, "Abrir projeto").click();
     await page.getByRole("tab", { name: "Layers" }).click();
   };
-  await page.evaluate(() => localStorage.removeItem("figmify.last-screens"));
+  await page.evaluate(() => localStorage.removeItem("braid.last-screens"));
   await reopen();
   await expect(row(page, "Painel")).toHaveAttribute("aria-current", "true");
   await row(page, "Perfil").click();

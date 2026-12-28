@@ -26,7 +26,7 @@ Este plano cita funções e componentes, não linhas, porque o rebase as desloca
 - **Figma offline**, conversas e permissões de Canvas e Code separadas, e nenhuma escrita do agente do Canvas no repositório.
 - Todo caminho relativo do projeto passa por `src-tauri/src/acp/files.rs`. Nenhum arquivo existente é substituído na criação.
 - O início automático nunca abre diálogo, nunca instala por conta própria e não se repete se falhar.
-- Não renomear identificadores, chaves `figmify.*` existentes nem fixtures. As chaves novas são as deste plano.
+- Não renomear identificadores, chaves `braid.*` existentes nem fixtures. As chaves novas são as deste plano.
 - Cada comando IPC novo ou alterado muda junto em `src-tauri/src/lib.rs`, `src/lib/tauri.ts`, `src/types/index.ts` e `tests/studio/tauri.mjs`, seguido de `pnpm check:harness`.
 - Ler o `AGENTS.md` do módulo e ativar a skill indicada antes de editar. A documentação do comportamento muda na mesma tarefa.
 - Cada tarefa termina em um ponto de commit com a mensagem sugerida. **Só faça commit se a pessoa autorizar.**
@@ -98,7 +98,7 @@ Os testes do Studio clicam em **Canvas & IR**, **Code**, **Navegador** e **Code 
 export function readProjectValue(key: string, project: string): unknown;
 export function saveProjectValue(key: string, project: string, value: string | boolean): void;
 
-// views.ts — chave "figmify.project-views"
+// views.ts — chave "braid.project-views"
 export type ProjectView = "designer" | "developer";
 export type ProjectOrigin = "open" | "design" | "code";
 export function initialView(input: {
@@ -258,8 +258,8 @@ export function quietStep(state: {
   environment: EnvironmentReport | null;
 }): QuietStep;
 
-// browser.ts — chave "figmify.browser-sharing"
-export function sharesQuietly(saved: boolean | null, createdByFigmify: boolean): boolean; // saved ?? createdByFigmify
+// browser.ts — chave "braid.browser-sharing"
+export function sharesQuietly(saved: boolean | null, createdByBraid: boolean): boolean; // saved ?? createdByBraid
 
 // useRunProject.ts
 interface OpenRequest { /* campos atuais */ quiet: boolean }
@@ -272,7 +272,7 @@ interface RunController {
 ```
 
 - `useRunProject` recebe `developerVisible: boolean`, igual a `activeTab === "code"`. Não usar a visibilidade de `CodeWorkspace`, que também aparece em Vínculos.
-- O último script que a pessoa rodou fica em `figmify.project-scripts`. Se ele deixou de ser aprovado, `quietTarget` ainda o devolve, e o resultado é `skip`. Nunca trocar por outro script aprovado. Sem último script, devolve o único aprovado ou, se nenhum for, o recomendado. Com vários aprovados, devolve `null`.
+- O último script que a pessoa rodou fica em `braid.project-scripts`. Se ele deixou de ser aprovado, `quietTarget` ainda o devolve, e o resultado é `skip`. Nunca trocar por outro script aprovado. Sem último script, devolve o único aprovado ou, se nenhum for, o recomendado. Com vários aprovados, devolve `null`.
 - `reconnecting` vem de `reconnectId`, em `useDevServer`, e não da preferência guardada. Um Vite lembrado que está desligado não segura o início.
 - `useDevServer` hoje deixa `discovered` falso quando a leitura do projeto falha. Trocar por `discovery`, para a falha não virar espera sem fim.
 - O início automático é armado uma vez, quando Desenvolvedor aparece pela primeira vez, e continua se a pessoa for a Designer durante a instalação.
@@ -399,7 +399,7 @@ pub(crate) fn create_base_library(
 
 Regras de `read_project_theme`:
 
-- Parte de `tailwind_css`, por `scoped_entry`, e segue `@import` relativo de `.css` em um nível. Os arquivos do próprio Figmify têm as cores em `./theme.css`. Limite de 256 KiB por arquivo.
+- Parte de `tailwind_css`, por `scoped_entry`, e segue `@import` relativo de `.css` em um nível. Os arquivos do próprio Braid têm as cores em `./theme.css`. Limite de 256 KiB por arquivo.
 - Vale o que está em `:root`, `.dark`, `:root.dark` e `[data-theme="dark"]`, dentro ou fora de `@layer base`. `@theme`, `@media` e outros seletores são ignorados. A última declaração vence.
 - O modo escuro parte de `:root` com `.dark` por cima, como no navegador. Só depois `var(--x)` é resolvido em cada modo, até 8 passos, e os dois saem completos em `css`.
 - `0 0% 100%` vira `hsl(0 0% 100%)`, porque `Color::parse` exige a função.
@@ -426,7 +426,7 @@ fn reads_the_css_of_a_real_project() {
 }
 ```
 
-  E ainda: `dark_can_change_only_the_raw_variable`, em que `.dark` redefine só `--marca` e `--primary` muda nesse modo; `reads_the_app_that_figmify_writes`, com um projeto criado em cada base; `gives_up_without_colors`, para arquivo ausente, vazio, com ciclo de `var()` e com `tailwind.css` ausente no `components.json`; `never_leaves_the_project`, para `@import "../../fora.css"` e link simbólico.
+  E ainda: `dark_can_change_only_the_raw_variable`, em que `.dark` redefine só `--marca` e `--primary` muda nesse modo; `reads_the_app_that_braid_writes`, com um projeto criado em cada base; `gives_up_without_colors`, para arquivo ausente, vazio, com ciclo de `var()` e com `tailwind.css` ausente no `components.json`; `never_leaves_the_project`, para `@import "../../fora.css"` e link simbólico.
 - [ ] Escrever em `base_library.rs`:
   - `the_base_starts_with_the_theme_of_the_project`: `--primary`, nos dois modos, e o raio da biblioteca reaberta do disco são os do CSS, o documento abre sem pendências, e os bytes dos arquivos do projeto não mudam.
   - `an_existing_library_is_opened_and_never_replaced`: os bytes continuam iguais, e `theme` é `Existing`.
@@ -508,7 +508,7 @@ pub(crate) fn editor_url(editor: CodeEditor, path: &Path, line: Option<u32>, col
 ```
 
 ```ts
-// codeEditor.ts — chave "figmify.editor"
+// codeEditor.ts — chave "braid.editor"
 export type CodeEditor = "vscode" | "cursor" | "zed" | "webstorm";
 export function parseSourceLocation(text: string): { path: string; line?: number; column?: number } | null;
 ```

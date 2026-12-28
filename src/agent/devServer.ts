@@ -34,7 +34,7 @@ export interface InstallPlan {
   displayCommand: string;
   // Whether installing this exact revision is approved.
   trusted: boolean;
-  // Figmify created the project in this folder, on this computer.
+  // Braid created the project in this folder, on this computer.
   created: boolean;
   revision: string;
 }
@@ -157,7 +157,7 @@ export function vitePreferenceKey(project: string, repo: string): string {
   for (const byte of new TextEncoder().encode(JSON.stringify([project, repo]))) {
     hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   }
-  return "figmify.vite.v1." + hash.toString(16).padStart(16, "0");
+  return "braid.vite.v1." + hash.toString(16).padStart(16, "0");
 }
 
 export function parseVitePreference(raw: string | null): VitePreference | null {

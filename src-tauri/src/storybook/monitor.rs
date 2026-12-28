@@ -190,7 +190,7 @@ mod tests {
         for file in [
             "node_modules/a.ts",
             ".git/file.ts",
-            ".figmify/a.js",
+            ".braid/a.js",
             "dist/a.js",
             "a.test.tsx",
             "a.stories.tsx",

@@ -295,7 +295,7 @@ export function SettingsDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      className="figmify-dialog"
+      className="braid-dialog"
       {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-4">
@@ -312,7 +312,7 @@ export function SettingsDialog({
         </button>
       </div>
 
-      <div className="figmify-scroll space-y-4 overflow-y-auto p-5 text-xs">
+      <div className="braid-scroll space-y-4 overflow-y-auto p-5 text-xs">
       {/* Apart from the form, which may be waiting for something about the agent. */}
       <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-3">
         <div>
@@ -442,7 +442,7 @@ export function SettingsDialog({
 
           <p className="text-[11px] text-muted">
             {provider === "devin"
-              ? <>O Figmify usa <code>devin acp</code> por padrão. Trocar de agente ou alterar os argumentos fecha o navegador local.</>
+              ? <>O Braid usa <code>devin acp</code> por padrão. Trocar de agente ou alterar os argumentos fecha o navegador local.</>
               : provider === "custom"
                 ? "Os argumentos são enviados literalmente ao binário informado. Trocar de agente ou alterar os argumentos fecha o navegador local."
                 : detected?.adapterPath
@@ -459,7 +459,7 @@ export function SettingsDialog({
           {requiresNpxApproval && detected?.npxPackage && (
             <div className="space-y-2 rounded-lg border border-warning/35 bg-warning/10 p-2.5 text-warning">
               <p className="text-[11px]">
-                O Figmify executará o comando:
+                O Braid executará o comando:
               </p>
               <pre className="overflow-x-auto rounded bg-panel px-2 py-1.5 font-mono text-[11px] text-ink">
                 <code>npx -y {detected.npxPackage}</code>
@@ -608,15 +608,15 @@ export function SettingsDialog({
             ) : permissions.permissionMode ? (
               <>
                 {permissionArg && (
-                  <p>Modo definido em Argumentos. Ao salvar, o Figmify transfere <code>--permission-mode</code> para este seletor.</p>
+                  <p>Modo definido em Argumentos. Ao salvar, o Braid transfere <code>--permission-mode</code> para este seletor.</p>
                 )}
                 <p className={permissions.permissionMode === "bypass" ? "text-warning" : "text-body"}>
                   {modeMeta[permissions.permissionMode].description}
                 </p>
                 <p>
                   {provider === "devin"
-                    ? "Vale em Designer e Desenvolvedor até fechar o Figmify. A configuração global do Devin permanece igual."
-                    : "Vale até fechar o Figmify. No Designer, a escrita no repositório permanece bloqueada para isolar o design."}
+                    ? "Vale em Designer e Desenvolvedor até fechar o Braid. A configuração global do Devin permanece igual."
+                    : "Vale até fechar o Braid. No Designer, a escrita no repositório permanece bloqueada para isolar o design."}
                 </p>
                 {permissions.permissionMode === "bypass" && (
                   <p className="font-medium text-warning">Ao trocar de repositório, a permissão volta a Manual.</p>
@@ -679,7 +679,7 @@ export function SettingsDialog({
           />
           <div>
             <div className="font-semibold text-ink">
-              Conectar o servidor MCP do Figmify
+              Conectar o servidor MCP do Braid
             </div>
             <p className="mt-0.5 text-[11px] text-muted">
               Em Desenvolvedor, o agente consulta camadas, imagens, tokens, Code Connect e skills. Em Designer, o chat edita o documento pela ponte local. O executável externo mantém suas próprias permissões no computador.

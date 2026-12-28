@@ -37,7 +37,7 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
       "<script>window.xssRan = true</script>\n\n",
       "```tsx\nexport function PrimaryButton() {\n  return <button className=\"btn\">Salvar</button>;\n}\n```\n\n",
       "```\n```\n\n",
-      "```figmify-token-proposal\n{\"format\":\"shadcn-css-vars\",\"targetFiles\":[\"src/index.css\"],\"mappings\":[]}\n```\n\n",
+      "```braid-token-proposal\n{\"format\":\"shadcn-css-vars\",\"targetFiles\":[\"src/index.css\"],\"mappings\":[]}\n```\n\n",
       "```ts\nconst unclosedStreamingFence = true;",
     ];
     window.replyHold = new Promise((resolve) => { window.finishReply = resolve; });
@@ -345,7 +345,7 @@ test("the isolated Code environment requires review to apply or discard", async 
   await page.evaluate(() => {
     window.gitEnabled = true;
     window.experimentFiles = [
-      { path: ".figmify/design-systems.json", kind: "modified" },
+      { path: ".braid/design-systems.json", kind: "modified" },
       { path: "new.tsx", kind: "added" },
     ];
     window.confirmAnswer = true;
@@ -360,7 +360,7 @@ test("the isolated Code environment requires review to apply or discard", async 
   await page.evaluate(() => { window.confirmAnswer = true; });
   await button(page, "Aplicar no projeto original").click();
   await expect(button(page, "Experimentar em worktree isolado")).toBeVisible();
-  expect(await page.evaluate(() => window.confirmRequests.at(-1)?.message)).toContain("Alterado · .figmify/design-systems.json");
+  expect(await page.evaluate(() => window.confirmRequests.at(-1)?.message)).toContain("Alterado · .braid/design-systems.json");
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["start", "apply"]);
 });
 
@@ -1225,7 +1225,7 @@ test("leaving the address field without writing returns to the screens", async (
 const editorButton = (container) => button(container, "Abrir no editor");
 const editorQuestion = (page) => page.getByRole("dialog", { name: "Em qual editor abrir?" });
 const opened = (page) => page.evaluate(() => window.openedInEditor);
-const savedEditor = (page) => page.evaluate(() => localStorage.getItem("figmify.editor"));
+const savedEditor = (page) => page.evaluate(() => localStorage.getItem("braid.editor"));
 
 /** Opens a file in Arquivos and returns its section. */
 async function openCard(page) {
@@ -1236,7 +1236,7 @@ async function openCard(page) {
 }
 
 async function useEditor(page, editor) {
-  await page.evaluate((id) => localStorage.setItem("figmify.editor", id), editor);
+  await page.evaluate((id) => localStorage.setItem("braid.editor", id), editor);
   await page.reload();
   await button(page, "Abrir projeto").click();
 }
@@ -1427,7 +1427,7 @@ test("Configurações chooses the editor at once, whatever the form of the agent
 });
 
 test("an editor that does not open is named, and the path can be copied", async ({ page }) => {
-  await page.evaluate(() => localStorage.setItem("figmify.editor", "zed"));
+  await page.evaluate(() => localStorage.setItem("braid.editor", "zed"));
   await page.reload();
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } });

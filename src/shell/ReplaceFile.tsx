@@ -29,7 +29,7 @@ export function useReplaceFile() {
           { label: "Salvar como…", choose: () => question.answer("saveAs") },
         ]}
       >
-        O arquivo mudou depois que o Figmify o abriu ou salvou. Salvar agora substitui a versão mais nova.
+        O arquivo mudou depois que o Braid o abriu ou salvou. Salvar agora substitui a versão mais nova.
         Para manter as duas, use <strong className="font-medium text-ink">Salvar como…</strong>.
       </QuestionDialog>
     ),

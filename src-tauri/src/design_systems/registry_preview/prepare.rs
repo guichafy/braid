@@ -1,4 +1,4 @@
-//! Registry sources are data for the browser bundler. Only Figmify-owned inputs may be executed here.
+//! Registry sources are data for the browser bundler. Only Braid-owned inputs may be executed here.
 use super::{
     changed,
     library_store::{self, digest, Evidence, Origin},

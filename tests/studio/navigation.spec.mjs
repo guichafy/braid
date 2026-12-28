@@ -13,7 +13,7 @@ const prompt = (page) => page.getByRole("textbox", { name: "Pedido ao agente" })
 const bar = (page) => page.getByRole("banner");
 
 async function review(page, view) {
-  const dir = process.env.FIGMIFY_STUDIO_SCREENSHOTS;
+  const dir = process.env.BRAID_STUDIO_SCREENSHOTS;
   if (dir) {
     const name = `studio-${page.viewportSize().width}-${view}.png`;
     await page.screenshot({ path: join(dir, name), animations: "disabled" });
@@ -124,7 +124,7 @@ test("the top bar keeps the tools of each view and shows the shared ones in both
     button(header, "Rodar projeto"),
     header.getByTitle(/repositório/),
     button(header, "Paleta de comandos"),
-    header.getByRole("group", { name: "Aparência do Figmify" }),
+    header.getByRole("group", { name: "Aparência do Braid" }),
   ];
   await page.evaluate(() => {
     window.devServerPlan = {
@@ -439,7 +439,7 @@ test("Code chat shows the saved Chrome capture inline and opens it in a lightbox
   await button(browser, "Página inteira").click();
   await button(page, "Enviar pedido").click();
   const log = page.getByRole("log");
-  await expect(log).toContainText(".figmify/preview-studio.png");
+  await expect(log).toContainText(".braid/preview-studio.png");
   const chrome = log.getByRole("img", { name: "Captura do Chrome" });
   const report = log.getByLabel("Comparação visual com o Figma");
   await expect(chrome).toHaveAttribute("src", saved);
@@ -956,7 +956,7 @@ test("navigates a local site without a frame and prepares a DevTools review", as
   await button(page, "Enviar pedido").click();
   await expect(browser).toContainText("DevTools MCP enviado à sessão");
   await expect(model).toBeVisible();
-  await expect(log).toContainText(".figmify/preview-studio.png");
+  await expect(log).toContainText(".braid/preview-studio.png");
   await expect(log.getByRole("img", { name: "Captura do Chrome" })).toBeVisible();
   await button(browser, "Fechar preview local").click();
   await expect(model).toBeHidden();

@@ -1,4 +1,4 @@
-//! Completes the stylesheets exported from Tokens. The default target in an app created by Figmify is
+//! Completes the stylesheets exported from Tokens. The default target in an app created by Braid is
 //! its theme file, which also has the brand and only colors that are legible on the page.
 use super::color::Color;
 use super::scheme::{self, shown, Theme};
@@ -15,8 +15,8 @@ const MAX_THEME_BYTES: u64 = 8 * 1024 * 1024;
 
 const START: &str = "\n\n/* What the app needs from this file besides the tokens. */\n";
 
-/// True only when `root` matches the concrete layout of an app created by Figmify.
-pub(crate) fn is_figmify_app(root: &Path) -> bool {
+/// True only when `root` matches the concrete layout of an app created by Braid.
+pub(crate) fn is_braid_app(root: &Path) -> bool {
     App::read(root).is_some()
 }
 
@@ -68,7 +68,7 @@ fn needed(export: &str, theme: &Theme) -> String {
         .collect()
 }
 
-/// An app created by Figmify, as its files are now.
+/// An app created by Braid, as its files are now.
 struct App {
     stack: Stack,
     /// `None` when a person made it switch modes.

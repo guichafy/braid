@@ -28,15 +28,15 @@ export function ProjectArt({ mode }: { mode: ProjectSource["mode"] | "design" })
   }
   if (mode === "design") {
     return (
-      <div className="project-art figmify-canvas-grid" aria-hidden="true">
+      <div className="project-art braid-canvas-grid" aria-hidden="true">
         <div className="relative flex items-end gap-3">
           <div className="h-[92px] w-[96px] rounded-md border-[1.5px] border-accent bg-panel p-2 shadow-control">
             <div className="mb-2 h-1.5 w-10 rounded-sm bg-accent/60" />
-            <div className="h-9 rounded bg-component/20" />
+            <div className="h-9 rounded bg-chart-1" />
             <div className="mt-2 h-3 w-12 rounded bg-action" />
           </div>
           <div className="h-[72px] w-[42px] rounded-md border border-accent/30 bg-panel p-1.5 shadow-control">
-            <div className="h-6 rounded bg-success/25" />
+            <div className="h-6 rounded bg-chart-2" />
             <div className="mt-1.5 h-1 rounded bg-accent/30" />
             <div className="mt-1 h-1 w-5 rounded bg-accent/30" />
           </div>
@@ -47,7 +47,7 @@ export function ProjectArt({ mode }: { mode: ProjectSource["mode"] | "design" })
   }
   if (mode === "blank") {
     return (
-      <div className="project-art figmify-canvas-grid" aria-hidden="true">
+      <div className="project-art braid-canvas-grid" aria-hidden="true">
         <div className="relative grid h-[82px] w-[134px] place-items-center border-[1.5px] border-accent bg-panel text-accent">
           {["-top-1 -left-1", "-top-1 -right-1", "-bottom-1 -left-1", "-bottom-1 -right-1"].map(position =>
             <span key={position} className={`absolute size-[7px] border border-accent bg-panel ${position}`} />
@@ -60,30 +60,30 @@ export function ProjectArt({ mode }: { mode: ProjectSource["mode"] | "design" })
   }
   if (mode === "template") {
     return (
-      <div className="project-art bg-component/8" aria-hidden="true">
-        <div className="relative mr-4 h-[92px] w-[146px] overflow-hidden rounded-lg border border-component/25 bg-panel shadow-control">
-          <div className="flex h-[17px] items-center gap-[3px] border-b border-component/15 pl-2">
-            {[1, 2, 3].map(n => <span key={n} className="size-1 rounded-full bg-component/40" />)}
+      <div className="project-art bg-surface" aria-hidden="true">
+        <div className="relative mr-4 h-[92px] w-[146px] overflow-hidden rounded-lg border border-edge/25 bg-panel shadow-control">
+          <div className="flex h-[17px] items-center gap-[3px] border-b border-edge/15 pl-2">
+            {[1, 2, 3].map(n => <span key={n} className="size-1 rounded-full bg-chart-2" />)}
           </div>
           <div className="flex h-full">
-            <div className="w-8 space-y-1.5 bg-component/10 px-1.5 pt-2">
-              <div className="h-1 rounded bg-component/70" />
-              <div className="h-1 rounded bg-component/25" />
-              <div className="h-1 rounded bg-component/25" />
+            <div className="w-8 space-y-1.5 bg-surface px-1.5 pt-2">
+              <div className="h-1 rounded bg-chart-5" />
+              <div className="h-1 rounded bg-chart-1" />
+              <div className="h-1 rounded bg-chart-1" />
             </div>
             <div className="flex-1 p-2">
-              <div className="mb-2 h-1.5 w-11 rounded-sm bg-component/60" />
-              <div className="flex h-11 items-end gap-1 rounded bg-component/10 px-2 py-1.5">
+              <div className="mb-2 h-1.5 w-11 rounded-sm bg-chart-5" />
+              <div className="flex h-11 items-end gap-1 rounded bg-surface px-2 py-1.5">
                 {[32, 57, 43, 80, 68, 98, 78].map(h =>
-                  <span key={h} className="flex-1 rounded-t-[2px] bg-component/60" style={{ height: `${h}%` }} />
+                  <span key={h} className="flex-1 rounded-t-[2px] bg-chart-3" style={{ height: `${h}%` }} />
                 )}
               </div>
             </div>
           </div>
         </div>
-        <div className="absolute top-1/2 left-1/2 flex translate-x-1 translate-y-3 gap-1.5 rounded-lg border border-component/15 bg-panel p-2 shadow-popover">
-          {["#7945D8", "#A58CF3", "#5C8DFF", "#43C9AD"].map(color =>
-            <span key={color} style={{ background: color }} className="size-3.5 rounded-full" />
+        <div className="absolute top-1/2 left-1/2 flex translate-x-1 translate-y-3 gap-1.5 rounded-lg border border-edge/15 bg-panel p-2 shadow-popover">
+          {["bg-chart-5", "bg-chart-3", "bg-chart-1", "bg-action"].map(color =>
+            <span key={color} className={`size-3.5 rounded-full ${color}`} />
           )}
         </div>
       </div>

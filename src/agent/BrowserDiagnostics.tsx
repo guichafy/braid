@@ -25,7 +25,7 @@ export function BrowserDiagnostics({ entries, send, sendToAgent, busy }: {
             <strong>Erros recentes</strong>
             <button type="button" onClick={() => setOpen(false)}>Fechar</button>
           </div>
-          <ol className="figmify-scroll max-h-40 overflow-y-auto">
+          <ol className="braid-scroll max-h-40 overflow-y-auto">
             {lines.map((line, index) => <li className="py-1" key={index}>{line}</li>)}
             {!lines.length && <li>Nenhum erro registrado.</li>}
           </ol>

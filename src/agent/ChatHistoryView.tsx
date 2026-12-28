@@ -150,7 +150,7 @@ export function ChatHistoryView({
         </p>
       ) : (
         <ul
-          className="figmify-scroll min-h-0 space-y-1 overflow-y-auto pb-3"
+          className="braid-scroll min-h-0 space-y-1 overflow-y-auto pb-3"
           aria-label={design ? "Conversas salvas em Designer" : "Conversas salvas em Desenvolvedor"}
         >
           {filtered.map((item) => {

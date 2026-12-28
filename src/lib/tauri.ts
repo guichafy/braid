@@ -93,7 +93,7 @@ type CatalogUpdate = Pick<WorkspaceSnapshot,
 let received: Received | null = null;
 
 /** The images of a file have an address each. The window asks only for the ones it draws. */
-const figImageUrl = (docId: string, hash: string) => convertFileSrc(`${docId}/${hash}`, "figmify-image");
+const figImageUrl = (docId: string, hash: string) => convertFileSrc(`${docId}/${hash}`, "braid-image");
 
 /** The whole project after an answer that carries only what changed. */
 async function receive(answer: WorkspaceSnapshot | WorkspaceUpdate): Promise<WorkspaceSnapshot> {
@@ -348,7 +348,7 @@ export const api = {
   syncFigmaTokensToDs: () => invokeWorkspace("sync_figma_tokens_to_ds"),
   setActiveDesignSystem: (profileId: string) =>
     afterSharedPage(() => invokeWorkspace("set_active_design_system", { profileId })),
-  /** Imports that a project created by Figmify lacks. Empty for any other project. */
+  /** Imports that a project created by Braid lacks. Empty for any other project. */
   unresolvedProfileImports: (profileId: string) =>
     invoke<string[]>("unresolved_profile_imports", { profileId }),
   createDesignSystem: (input: CreateDesignSystemInput) =>
@@ -495,8 +495,8 @@ export const api = {
   acpInventory: (sessionId: string) => invoke<AgentInventory>("acp_inventory", { sessionId }),
   acpSetConfigOption: (mode: AgentMode, configId: string, value: string | boolean) =>
     invoke<AcpConfigOptionUpdate>("acp_set_config_option", { mode, configId, value }),
-  acpConnect: (mode: AgentMode, approveMcps?: string[], omitFigmify = false, omitDevtools = false) =>
-    invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps, omitFigmify, omitDevtools }),
+  acpConnect: (mode: AgentMode, approveMcps?: string[], omitBraid = false, omitDevtools = false) =>
+    invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps, omitBraid, omitDevtools }),
   acpDisconnect: (mode: AgentMode) => invoke<void>("acp_disconnect", { mode }),
   acpSendPrompt: (
     mode: AgentMode,

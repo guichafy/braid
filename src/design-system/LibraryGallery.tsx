@@ -7,7 +7,7 @@ import type { useLibraryIndex } from "./useLibraryIndex";
 import type { LibraryView } from "./ComponentExplorer";
 
 export const control = "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 font-medium hover:border-accent disabled:opacity-50";
-export const stage = "figmify-canvas-grid relative flex items-center justify-center overflow-hidden text-center text-muted [&>span]:px-3";
+export const stage = "braid-canvas-grid relative flex items-center justify-center overflow-hidden text-center text-muted [&>span]:px-3";
 const filters = [[null, "Todos"], ["installed", "Instalados"], ["available", "Disponíveis"], ["local", "Locais"]] as const;
 
 export function linksOf(links: CodeConnectEntry[], component: ScannedComponent) {
@@ -118,7 +118,7 @@ export function LibraryGallery({ registry, cards, links, partial, projectName, o
     </div>
 
     <ul ref={grid} aria-label="Galeria de componentes"
-      className="figmify-scroll grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto px-4 pt-1 pb-5 @min-[670px]:grid-cols-3 @4xl:px-6 @min-[960px]:grid-cols-4">
+      className="braid-scroll grid min-h-0 flex-1 auto-rows-max grid-cols-2 content-start gap-3 overflow-y-auto px-4 pt-1 pb-5 @min-[670px]:grid-cols-3 @4xl:px-6 @min-[960px]:grid-cols-4">
       {shown.map(card => {
         const linked = card.group && [card.group.root, ...card.group.parts].some(c => linksOf(links, c).length);
         return <li key={card.key} className="relative overflow-hidden rounded-xl border border-line bg-panel hover:border-accent focus-within:border-accent focus-within:ring-2 focus-within:ring-accent">

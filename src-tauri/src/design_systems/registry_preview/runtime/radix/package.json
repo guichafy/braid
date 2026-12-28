@@ -1,5 +1,5 @@
 {
-  "name": "figmify-preview-radix",
+  "name": "braid-preview-radix",
   "private": true,
   "dependencies": {
     "class-variance-authority": "0.7.1",

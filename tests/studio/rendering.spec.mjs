@@ -145,8 +145,8 @@ test("both Canvas engines break the lines of a text at the same points", async (
     const scale = image.width / 400;
     return Object.fromEntries(names.map((name, i) => [name, Array.from({ length: 5 }, (_, row) => {
       const [left, top] = [(i % 2) * 200, Math.floor(i / 2) * 75 + row * 15];
-      const area = ctx.getImageData((left + 5) * scale, (top + 1) * scale, 190 * scale, 13 * scale);
-      // The edges of the cell belong to the frame of the selection.
+      // At fractional zoom, avoid selection handles and descenders from the preceding line.
+      const area = ctx.getImageData((left + 7) * scale, Math.round((top + 4) * scale), 186 * scale, 7 * scale);
       const inked = [];
       for (let at = 0; at < area.data.length; at += 4) if (area.data[at] < 215) inked.push((at / 4) % area.width);
       return inked.length ? [Math.round(Math.min(...inked) / scale), Math.round(Math.max(...inked) / scale)] : null;
@@ -196,7 +196,7 @@ test("native lines and substitutions reach both Canvas engines and SVG without r
   await expect.poll(() => page.evaluate(() => window.nativePaint.length)).toBeGreaterThanOrEqual(2);
   const [first, second] = await page.evaluate(() => window.nativePaint.slice(-2));
   expect(second[1] - first[1]).toBeCloseTo(15);
-  expect(first[2]).toContain("Figmify Inter");
+  expect(first[2]).toContain("Braid Inter");
   await canvas.getByTitle(/Alternar engine|alternar para DOM/).click();
   const runs = canvas.locator('[data-fig-layer="native"] [data-text-line]');
   await expect(runs).toHaveText(["Alpha", "Beta"]);
@@ -206,7 +206,7 @@ test("native lines and substitutions reach both Canvas engines and SVG without r
   await expect.poll(() => page.evaluate(() => window.exportedAssets.length)).toBe(1);
   const svg = await page.evaluate(() => window.exportedAssets[0].payload);
   const xml = svg.startsWith("<") ? svg : Buffer.from(svg, "base64").toString("utf8");
-  expect(xml).toContain("Figmify Inter");
+  expect(xml).toContain("Braid Inter");
   expect(xml).toMatch(/>Alpha <\/tspan>.*>Beta<\/tspan>/);
   expect(external).toEqual([]);
 });

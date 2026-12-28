@@ -17,7 +17,7 @@ Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENT
 - **Tema vs `.fig`:** cores da casca vêm de `index.css` (`:root[data-theme="dark"]`); tintas/tokens `.fig` são independentes. Preserve `@source not "../src-tauri/templates"` para o Tailwind do estúdio não escanear templates.
 - **Tipografia de prosa.** Mantenha as regras compartilhadas em `@layer components` e o espaçamento vertical unidirecional via `margin-block-start`. Preserve os escapes `.not-typeset` e `[data-not-typeset]`. [typeset.css](typeset.css)
 - **Documentos não salvos e disco.** Consulte `unsavedDocuments` (`lib/projects.ts`) e confirme antes de descartar mudanças. Trate conflitos ao salvar `.fig` via `ReplaceFile.tsx`.
-- Preserve as chaves `figmify.*` de `localStorage` sem pedido explícito de alteração.
+- Preserve as chaves `braid.*` de `localStorage` sem pedido explícito de alteração.
 - **Áreas e aterrissagem:** só `showView` e `enterProject` (`App.tsx`) mudam área; só `showView` persiste (`views.ts`). Sem histórico, `useLanding.ts` leva app web sem telas a **Desenvolvedor → App** uma vez por abertura — só sem escolha prévia da pessoa, sem campo focado e sem `<dialog>` aberto.
 - **Design System ativo:** toda troca passa por `handleSelectDesignSystem` + `useProfileSwitch` (`SwitchProfile.tsx`), retorna `{ switched, warning }` e aborta em recusa; criar perfil ou excluir o ativo pula o diálogo e reporta via `lacks`.
 - **Atalhos globais:** `CommandPalette.tsx` escuta `keydown` em captura e ignora `dialog[open]`, `[aria-modal="true"]` ou `header button[aria-expanded="true"]`; `⌘1–7` seguem ativos em campos.

@@ -38,7 +38,7 @@ test("ordinary paste and incomplete markers stay with the focused control", () =
 test("a local paste never reports a new copy from Figma", async () => {
   const { clipboardSource } = await import("../src/lib/figmaClipboard.ts");
   const scene = fileKey => `<!--(figmeta)${btoa(JSON.stringify({ fileKey, dataType: "scene" }))}(/figmeta)-->${selection}`;
-  assert.equal(clipboardSource(scene("figmify-31e036fd")), "Figmify");
+  assert.equal(clipboardSource(scene("braid-31e036fd")), "Braid");
   assert.equal(clipboardSource(scene("a2G9zuJ0LdKq3iD1nqQpvf")), "Figma");
   assert.equal(clipboardSource(scene("unknown")), null);
   assert.equal(clipboardSource(selection), null);

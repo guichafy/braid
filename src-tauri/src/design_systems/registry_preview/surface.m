@@ -136,7 +136,7 @@ void *ff_preview_start(void *parent, const char *document, const char *revision,
         "{\"trigger\":{\"url-filter\":\"^about:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
         "{\"trigger\":{\"url-filter\":\"^data:\",\"resource-type\":[\"image\",\"font\"]},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
     __weak FFPreview *weak = preview;
-    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"figmify-preview-v1"
+    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"braid-preview-v1"
         encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
         [weak load:html rules:error ? nil : list];
     }];

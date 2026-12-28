@@ -1,5 +1,5 @@
 //! Both suites exercise the same parser, export and re-import paths.
-use figmify_lib::figma::{
+use braid_lib::figma::{
     image_recovery::{missing, read_fig_images},
     parser::{
         parse_fig_file_with_archive, parse_figma_clipboard, DocumentRole, FigNode,

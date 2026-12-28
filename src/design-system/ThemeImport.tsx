@@ -83,7 +83,7 @@ export function ThemeImport({ kind, session, incorporate, preview }: {
         <div className="space-y-2 rounded-lg border border-line bg-workspace p-2">
           <h3 className="font-semibold">Conferir importação</h3>
           {result.sourceVersion && <p>Configuração personalizada · {result.sourceVersion}. Usamos as paletas do kit local. Menus e cores de gráficos ficam fora da importação.</p>}
-          <div className="figmify-scroll max-h-40 overflow-y-auto break-words">
+          <div className="braid-scroll max-h-40 overflow-y-auto break-words">
             {result.radiusSource === "style" && <p>Raio · do estilo</p>}
             {keys.map((key) => result[key] && <p key={key}>{fields[key]} · {result[key]}</p>)}
             {([["Claro", result.lightCss], ["Escuro", result.darkCss]] as const).map(([mode, values]) =>
@@ -109,7 +109,7 @@ export function ThemeImport({ kind, session, incorporate, preview }: {
             <p>Sombras da biblioteca. Os ajustes anteriores serão descartados.</p>
             {preview && <details className="mt-1">
               <summary className="cursor-pointer">Cores completadas</summary>
-              <div className="figmify-scroll max-h-32 overflow-y-auto break-words">
+              <div className="braid-scroll max-h-32 overflow-y-auto break-words">
                 {([["Claro", preview.lightCss ?? preview.lightTokens, result.lightCss],
                   ["Escuro", preview.darkCss ?? preview.darkTokens, result.darkCss]] as const).map(([mode, colors, imported]) =>
                   Object.entries(colors).map(([key, value]) => !imported[key] &&

@@ -22,7 +22,7 @@ Remover a sub-aba **Componentes** de **Code → Componentes**. O Code Connect pa
 
 ## Fora do escopo
 
-Backend, MCP `list_components`, formato do `figmify.connect.json` e o nome da aba **Componentes**.
+Backend, MCP `list_components`, formato do `braid.connect.json` e o nome da aba **Componentes**.
 
 ## Tarefas
 

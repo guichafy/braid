@@ -16,7 +16,7 @@ export const CODE_EDITORS: readonly { id: CodeEditor; name: string }[] = [
 
 export const editorName = (editor: CodeEditor): string => CODE_EDITORS.find(({ id }) => id === editor)!.name;
 
-const KEY = "figmify.editor";
+const KEY = "braid.editor";
 
 /** The editor chosen on this computer, for every project. */
 export function savedEditor(): CodeEditor | null {

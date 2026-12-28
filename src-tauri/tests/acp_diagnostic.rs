@@ -1,5 +1,5 @@
 //! Test both stdio transports using the real desktop binary without a developer login.
-use figmify_lib::acp::{
+use braid_lib::acp::{
     diagnostics::diagnose,
     protocol::{AcpHarnessConfig, AgentProvider},
 };
@@ -7,7 +7,7 @@ use figmify_lib::acp::{
 #[tokio::test]
 #[ignore = "launches the local simulator and a loopback bridge"]
 async fn guided_diagnostic_handshakes_with_acp_and_reads_empty_mcp_workspace() {
-    let exe = env!("CARGO_BIN_EXE_figmify");
+    let exe = env!("CARGO_BIN_EXE_braid");
     let config = AcpHarnessConfig {
         provider: Some(AgentProvider::Custom),
         binary: exe.into(),

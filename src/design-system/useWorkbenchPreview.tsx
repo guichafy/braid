@@ -137,7 +137,7 @@ export function useWorkbenchPreview(enabled: boolean, catalogRevision?: number |
   const trustDialog = (
     <dialog
       ref={trustDialogRef}
-      className="figmify-dialog"
+      className="braid-dialog"
       aria-labelledby={titleId}
       onKeyDown={(event) => event.stopPropagation()}
       onCancel={(event) => {
@@ -152,7 +152,7 @@ export function useWorkbenchPreview(enabled: boolean, catalogRevision?: number |
     >
       {livePreview?.plan && (
         <>
-          <div className="figmify-scroll space-y-4 overflow-y-auto p-6 text-[13px] leading-relaxed text-body">
+          <div className="braid-scroll space-y-4 overflow-y-auto p-6 text-[13px] leading-relaxed text-body">
             <div>
               <h2
                 id={titleId}
@@ -216,7 +216,7 @@ export function useWorkbenchPreview(enabled: boolean, catalogRevision?: number |
 
             <p className="text-xs text-muted">
               {livePreview.plan.approvalLasts && <>
-                O Figmify lembra esta aprovação neste computador enquanto{" "}
+                O Braid lembra esta aprovação neste computador enquanto{" "}
                 <code>package.json</code> e a configuração do Vite não mudarem.{" "}
               </>}
               Ao trocar de projeto ou fechar o aplicativo, o servidor da prévia é

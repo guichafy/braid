@@ -34,7 +34,7 @@ function MissingFontsDialog({ fonts, onInspectNode, onClose }: MissingFontsProps
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => dialog.current?.showModal(), []);
   return (
-    <dialog ref={dialog} aria-labelledby="missing-fonts-title" className="figmify-dialog text-xs" style={{ maxWidth: "min(520px, calc(100vw - 32px))" }} onClose={onClose}>
+    <dialog ref={dialog} aria-labelledby="missing-fonts-title" className="braid-dialog text-xs" style={{ maxWidth: "min(520px, calc(100vw - 32px))" }} onClose={onClose}>
       <div className="flex shrink-0 items-start gap-3 px-5 pt-5 pb-4">
         <Type className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
         <div className="min-w-0 space-y-1.5">
@@ -48,7 +48,7 @@ function MissingFontsDialog({ fonts, onInspectNode, onClose }: MissingFontsProps
           <X size={16} aria-hidden="true" />
         </button>
       </div>
-      <ul className="figmify-scroll min-h-0 overflow-y-auto border-y border-line">
+      <ul className="braid-scroll min-h-0 overflow-y-auto border-y border-line">
         {fonts.map((font) => (
           <li key={font.family} className="border-b border-line last:border-b-0">
             <button type="button" title="Mostrar um dos textos no Canvas"
@@ -69,7 +69,7 @@ function MissingFontsDialog({ fonts, onInspectNode, onClose }: MissingFontsProps
         ))}
       </ul>
       <p className="shrink-0 px-5 py-4 leading-relaxed text-muted">
-        Para ver o desenho original, instale as fontes no computador e reabra o Figmify. O agente também recebe esta lista e sugere os pacotes para o app, sem instalar nada sem a sua autorização.
+        Para ver o desenho original, instale as fontes no computador e reabra o Braid. O agente também recebe esta lista e sugere os pacotes para o app, sem instalar nada sem a sua autorização.
       </p>
     </dialog>
   );

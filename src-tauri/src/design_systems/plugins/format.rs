@@ -1,5 +1,5 @@
 //! Reads a package from its files, in the format of https://code.claude.com/docs/en/plugins-reference.
-//! The files come from third parties: whatever cannot be understood is an error, and whatever Figmify
+//! The files come from third parties: whatever cannot be understood is an error, and whatever Braid
 //! does not deliver is named, so that the review never misses a part.
 //!
 //! Errors reach the interface. They name files and items, never values, and drop the text of `serde_json`,
@@ -116,9 +116,9 @@ const ENTRY_FIELDS: [&str; 8] = [
     "mcpServers",
 ];
 /// Where the accepted marketplace entry is kept with the files, so that the digest covers it.
-pub(super) const ENTRY: &str = ".figmify-entry.json";
-/// Servers that Figmify itself provides.
-const RESERVED: [&str; 2] = ["figmify", "chrome-devtools"];
+pub(super) const ENTRY: &str = ".braid-entry.json";
+/// Servers that Braid itself provides.
+const RESERVED: [&str; 2] = ["braid", "chrome-devtools"];
 
 /// `entry` is the package's entry in a marketplace. What the review uses from it is added to `files`, which
 /// are then the ones to digest and save. Later they are read without `entry`, with the same result.
@@ -157,7 +157,7 @@ fn read_files(kind: PackageKind, files: &[PackageFile]) -> AppResult<Package> {
     }?;
     if kind == PackageKind::Plugin && fold(&package.name) == OWN {
         return Err(invalid(format!(
-            "O plugin “{}” usa um nome reservado pelo Figmify.",
+            "O plugin “{}” usa um nome reservado pelo Braid.",
             package.name
         )));
     }
@@ -252,7 +252,7 @@ fn lists_root_skills(entry: &Object) -> bool {
     matches!(source, Some("." | "./")) && !skills.is_empty()
 }
 
-/// `read_package` for a plugin that Figmify put together. Each package in it is within the limits, and all
+/// `read_package` for a plugin that Braid put together. Each package in it is within the limits, and all
 /// of them may pass those together.
 pub(super) fn read_assembled(files: &[PackageFile]) -> AppResult<Package> {
     read_plugin(Files::new(files)?, None)
@@ -1153,7 +1153,7 @@ fn warnings(text: &str) -> Vec<String> {
     }
     if !header.clear || !(lists_shell || PLAIN_TOOLS.is_match(&tools)) {
         out.push(
-            "O cabeçalho usa um formato que o Figmify não interpreta. Confira o arquivo.".into(),
+            "O cabeçalho usa um formato que o Braid não interpreta. Confira o arquivo.".into(),
         );
     }
     for found in INLINE.captures_iter(text).chain(BLOCK.captures_iter(text)) {
@@ -1373,7 +1373,7 @@ fn unreadable(place: &str) -> AppError {
 
 fn reserved_entry() -> AppError {
     invalid(format!(
-        "O pacote usa o nome “{ENTRY}”, reservado pelo Figmify."
+        "O pacote usa o nome “{ENTRY}”, reservado pelo Braid."
     ))
 }
 
@@ -1635,7 +1635,7 @@ mod tests {
                 "https://user:secret@example.com/remote.mcpb?token=secret",
                 "https://example.com/not%20valid.dxt",
                 {
-                    "Figmify": { "command": "x" },
+                    "Braid": { "command": "x" },
                     "chrome-devtools": { "command": "x" },
                     "old": { "type": "sse", "url": "https://a.example" },
                     "socket": { "type": "ws", "url": "wss://a.example" },
@@ -1651,7 +1651,7 @@ mod tests {
         assert_eq!(
             package.unsupported,
             [
-                "MCP Figmify",
+                "MCP Braid",
                 "MCP chrome-devtools",
                 "MCP db",
                 "MCP helper",
@@ -2180,8 +2180,8 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_cannot_use_the_name_of_figmify() {
-        for name in ["figmify", "Figmify"] {
+    fn a_plugin_cannot_use_the_name_of_braid() {
+        for name in ["braid", "Braid"] {
             let files = [manifest(json!({ "name": name }))];
             let error = failure(&files, None);
             assert!(
@@ -2191,8 +2191,8 @@ mod tests {
             assert!(failure(&[], Some(&json!({ "name": name }))).contains("reservado"));
             assert!(super::read_assembled(&files).is_ok());
         }
-        // Only plugins share a folder name with the one that Figmify writes.
-        let skill = [file("SKILL.md", "---\nname: figmify\n---\n")];
+        // Only plugins share a folder name with the one that Braid writes.
+        let skill = [file("SKILL.md", "---\nname: braid\n---\n")];
         assert!(parse(PackageKind::Skill, &skill, None).is_ok());
     }
 
@@ -2346,7 +2346,7 @@ mod tests {
     fn the_place_of_the_entry_is_reserved() {
         let entry = json!({ "name": "tools" });
         let written = format!("{ENTRY}/a");
-        for path in [ENTRY, ".Figmify-Entry.JSON", &written] {
+        for path in [ENTRY, ".Braid-Entry.JSON", &written] {
             for kind in [PackageKind::Plugin, PackageKind::Skill] {
                 let mut files = vec![
                     manifest(json!({ "name": "tools" })),
@@ -2360,7 +2360,7 @@ mod tests {
                     "{error}"
                 );
                 assert_eq!(files.len(), 3);
-                // Without an entry, only the exact name can be the one that Figmify saved.
+                // Without an entry, only the exact name can be the one that Braid saved.
                 if path != ENTRY {
                     assert!(read_package(kind, &mut files, None).is_err(), "{path}");
                 }

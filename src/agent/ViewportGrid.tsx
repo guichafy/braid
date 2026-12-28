@@ -61,7 +61,7 @@ export function ViewportGrid({ id, active, url, sizes, onSizes, close }: {
         <button type="submit" disabled={widths.every((w, i) => w === sizes[i])}>Aplicar</button>
         <button type="button" className="ml-auto" onClick={close}>Tela única</button>
       </form>
-      <div className="figmify-scroll flex min-h-0 flex-1 items-start gap-3 overflow-auto bg-canvas p-3">
+      <div className="braid-scroll flex min-h-0 flex-1 items-start gap-3 overflow-auto bg-canvas p-3">
         {error ? (
           <div className="flex items-center gap-3 text-warning" role="alert">
             {error} <button onClick={() => setRetry(retry + 1)}>Tentar novamente</button>

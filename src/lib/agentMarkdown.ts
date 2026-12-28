@@ -9,7 +9,7 @@ interface MarkdownNode {
 
 /**
  * Remark plugin that hides what an ACP answer should not show:
- * - The internal `figmify-token-proposal` blocks, even when the agent did not close them.
+ * - The internal `braid-token-proposal` blocks, even when the agent did not close them.
  * - While the answer is still arriving, a last block that was not closed yet, so that partial code
  *   does not flash. A finished answer shows it: hiding it would lose what the agent wrote.
  *
@@ -28,7 +28,7 @@ export function agentFences({ streaming = false }: { streaming?: boolean } = {})
         return false;
       }
       // The answer can end in the middle of the name of the internal block.
-      return streaming || (language.startsWith("figmify-") && TOKEN_PROPOSAL_FENCE.startsWith(language));
+      return streaming || (language.startsWith("braid-") && TOKEN_PROPOSAL_FENCE.startsWith(language));
     };
     const prune = (node: MarkdownNode) => {
       if (!node.children) return;

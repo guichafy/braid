@@ -53,7 +53,7 @@ export function exportNodeToSvg(
     const existing = defsMap.get(key);
     if (existing) return existing;
 
-    const id = `figmify-grad-${defSeq++}`;
+    const id = `braid-grad-${defSeq++}`;
     const stopsXml = p.gradientStops
       .map(
         (s) =>
@@ -79,7 +79,7 @@ export function exportNodeToSvg(
     const split = splitAtMask(children);
     const below = (split?.below ?? children).map((c) => renderNode(c, false)).join("");
     if (!split) return below;
-    const id = `figmify-mask-${defSeq++}`;
+    const id = `braid-mask-${defSeq++}`;
     const [x, y, w, h] = layerBounds(split.mask);
     // Figma masks use the transparency of the layer. SVG would use its brightness.
     defs.push(
@@ -114,7 +114,7 @@ export function exportNodeToSvg(
       const url = images?.[paint.imageHash!];
       if (!url) return null;
       // A pattern follows the actual shape, including ellipse avatars and rounded corners.
-      const id = `figmify-image-${defSeq++}`;
+      const id = `braid-image-${defSeq++}`;
       const fit = paint.imageScaleMode === "FIT" ? "meet" : "slice";
       defs.push(
         `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${h}">` +
@@ -206,7 +206,7 @@ export function exportNodeToSvg(
 
     let clipAttr = "";
     if (node.clipsContent && node.children.length > 0) {
-      const clipId = `figmify-clip-${defSeq++}`;
+      const clipId = `braid-clip-${defSeq++}`;
       const rx = Math.min(node.cornerRadius || 0, Math.min(w, h) / 2);
       defs.push(`<clipPath id="${clipId}"><rect width="${w}" height="${h}" rx="${rx}" /></clipPath>`);
       clipAttr = ` clip-path="url(#${clipId})"`;

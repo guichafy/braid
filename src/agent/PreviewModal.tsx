@@ -148,7 +148,7 @@ export function PreviewModal({ payload, onClose }: PreviewModalProps) {
       ref={dialogRef}
       aria-labelledby={titleId}
       style={{ maxWidth: "min(1120px, calc(100vw - 32px))", width: "100%" }}
-      className="figmify-dialog"
+      className="braid-dialog"
       {...({ closedby: "any" } as Record<string, string>)}
     >
       {payload && (
@@ -214,7 +214,7 @@ export function PreviewModal({ payload, onClose }: PreviewModalProps) {
 
           <div
             ref={stageRef}
-            className="agent-board figmify-canvas-grid figmify-scroll min-h-0 flex-1"
+            className="agent-board braid-canvas-grid braid-scroll min-h-0 flex-1"
           >
             {payload.kind === "figma" ? (
               <div

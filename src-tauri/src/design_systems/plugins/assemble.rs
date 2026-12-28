@@ -281,7 +281,7 @@ fn plugins<'a>(chosen: &[&Chosen<'a>]) -> AppResult<Vec<Plugin<'a>>> {
         let key = fold(name);
         if key == OWN {
             return Err(invalid(format!(
-                "O plugin “{name}” usa um nome reservado pelo Figmify. Desligue este plugin."
+                "O plugin “{name}” usa um nome reservado pelo Braid. Desligue este plugin."
             )));
         }
         let plugin = Plugin {
@@ -1063,12 +1063,12 @@ mod tests {
         assert_eq!(
             names(&session(&setup)),
             [
-                "plugins/figmify/.claude-plugin/plugin.json",
-                "plugins/figmify/skills/lint/SKILL.md",
+                "plugins/braid/.claude-plugin/plugin.json",
+                "plugins/braid/skills/lint/SKILL.md",
                 "plugins/tools/.claude-plugin/plugin.json",
                 "plugins/tools/SKILL.md",
                 "plugins/tools/notes.md",
-                "shared/.agents/skills/figmify--lint/SKILL.md",
+                "shared/.agents/skills/braid--lint/SKILL.md",
                 "shared/.agents/skills/tools--tools/SKILL.md",
                 "shared/.agents/skills/tools--tools/notes.md",
             ]
@@ -1205,7 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn loose_skills_and_servers_share_the_figmify_plugin() {
+    fn loose_skills_and_servers_share_the_braid_plugin() {
         let (_folder, root) = root();
         let lint = loose_skill(
             "lint",
@@ -1251,23 +1251,23 @@ mod tests {
         let setup = assemble(&at(&root), &chosen).unwrap();
 
         let session = session(&setup);
-        let place = session.join("plugins/figmify");
+        let place = session.join("plugins/braid");
         assert_eq!(setup.plugin_dirs, std::slice::from_ref(&place));
         assert_eq!(
             names(&session),
             [
-                "plugins/figmify/.claude-plugin/plugin.json",
-                "plugins/figmify/hooks/hooks.json",
-                "plugins/figmify/skills/deploy/SKILL.md",
-                "plugins/figmify/skills/deploy/a.md",
-                "plugins/figmify/skills/lint/SKILL.md",
-                "plugins/figmify/skills/lint/agents/grader.md",
-                "plugins/figmify/skills/lint/bin/run",
-                "shared/.agents/skills/figmify--deploy/SKILL.md",
-                "shared/.agents/skills/figmify--deploy/a.md",
-                "shared/.agents/skills/figmify--lint/SKILL.md",
-                "shared/.agents/skills/figmify--lint/agents/grader.md",
-                "shared/.agents/skills/figmify--lint/bin/run",
+                "plugins/braid/.claude-plugin/plugin.json",
+                "plugins/braid/hooks/hooks.json",
+                "plugins/braid/skills/deploy/SKILL.md",
+                "plugins/braid/skills/deploy/a.md",
+                "plugins/braid/skills/lint/SKILL.md",
+                "plugins/braid/skills/lint/agents/grader.md",
+                "plugins/braid/skills/lint/bin/run",
+                "shared/.agents/skills/braid--deploy/SKILL.md",
+                "shared/.agents/skills/braid--deploy/a.md",
+                "shared/.agents/skills/braid--lint/SKILL.md",
+                "shared/.agents/skills/braid--lint/agents/grader.md",
+                "shared/.agents/skills/braid--lint/bin/run",
             ]
         );
         assert_eq!(
@@ -1375,7 +1375,7 @@ mod tests {
             selected
         };
         let cases: [(Vec<Selected>, &str); 5] = [
-            (vec![reserved("Figmify")], "“Figmify”"),
+            (vec![reserved("Braid")], "“Braid”"),
             (vec![small("tools"), small("Tools")], "“Tools”"),
             (
                 vec![loose_skill("lint", vec![]), loose_skill("Lint", vec![])],
@@ -1393,7 +1393,7 @@ mod tests {
         let both = [loose_server("docs"), loose_server("Docs")];
         assert_eq!(assemble(&at(&root), &both).unwrap().servers.len(), 2);
         // Nothing of it is delivered.
-        let mut unused = reserved("figmify");
+        let mut unused = reserved("braid");
         unused.on.clear();
         assert!(assemble(&at(&root), &[unused, small("tools")]).is_ok());
     }
@@ -1481,7 +1481,7 @@ mod tests {
         let session = session(&setup);
         assert_eq!(session.parent(), Some(&*sessions));
         assert_eq!(setup.shared_dir, Some(session.join("shared")));
-        assert_eq!(setup.servers[0].plugin_data, root.join("data/figmify"));
+        assert_eq!(setup.servers[0].plugin_data, root.join("data/braid"));
         assert!(root.join("data/tools").is_dir());
         assert!(!root.join("sessions").exists());
         #[cfg(unix)]

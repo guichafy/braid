@@ -119,7 +119,7 @@ export function LibraryDetail({ group, card, location, onNavigate, back, control
     onUseInAgent?.(jsx ? `${request}\n${context}\n${jsx}` : request);
   }
   const menu = "flex w-full items-center gap-2 rounded-md p-2 text-left hover:bg-hover";
-  return <div className="figmify-scroll flex-1 overflow-y-auto p-4 @4xl:px-6">
+  return <div className="braid-scroll flex-1 overflow-y-auto p-4 @4xl:px-6">
     <div className="mx-auto max-w-6xl space-y-4">
       <div className="flex flex-wrap items-center gap-2">{back}<span className="flex-1" />{controls}</div>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -197,7 +197,7 @@ export function LibraryDetail({ group, card, location, onNavigate, back, control
       </div>}
       {message && <p role="status">{message}</p>}
     </div>
-    {local && <dialog ref={confirm} className="figmify-dialog gap-4 p-5!" aria-label="Adicionar à composição" onKeyDown={e => e.stopPropagation()}>
+    {local && <dialog ref={confirm} className="braid-dialog gap-4 p-5!" aria-label="Adicionar à composição" onKeyDown={e => e.stopPropagation()}>
       <h2 className="text-base font-semibold">Adicionar {selected.name} à composição</h2>
       {exampleNode ?
         <p>O template recebe apenas o export selecionado, as propriedades simples e o texto. Para manter os filhos configurados, copie o JSX completo.</p> :

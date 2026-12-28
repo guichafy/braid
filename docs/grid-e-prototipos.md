@@ -6,7 +6,7 @@ No inspetor de **Design**, ative **Auto Layout** e escolha **Grid**. Em **Coluna
 
 Ajuste **Entre colunas** e **Entre linhas** independentemente. Selecione uma camada filha em **Fluxo** para escolher a coluna e a linha iniciais e quantas células ocupar. Em **Automática**, o Taffy escolhe a posição livre. **Livre** retira a camada do fluxo. O inspetor aceita até 128 trilhas por eixo e extensões de 1 a 128. Uma trilha proporcional precisa de um valor positivo.
 
-O backend calcula as caixas que DOM/SVG e Skia desenham. O arquivo usa o modo nativo `GRID`, mapas de posição e dimensionamento, intervalos, âncoras e extensões. Redimensionar a trilha mantém a identidade das células vinculadas. Em esquemas antigos sem suporte nativo, o Figmify guarda os dados nos metadados do plugin. A edição cobre medidas fixas, proporcionais e ajuste ao conteúdo. O inspetor não edita separadamente limites mínimos e máximos de uma mesma trilha.
+O backend calcula as caixas que DOM/SVG e Skia desenham. O arquivo usa o modo nativo `GRID`, mapas de posição e dimensionamento, intervalos, âncoras e extensões. Redimensionar a trilha mantém a identidade das células vinculadas. Em esquemas antigos sem suporte nativo, o Braid guarda os dados nos metadados do plugin. A edição cobre medidas fixas, proporcionais e ajuste ao conteúdo. O inspetor não edita separadamente limites mínimos e máximos de uma mesma trilha.
 
 ## Usar a biblioteca durante a reprodução
 

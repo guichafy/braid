@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Evoluir o harness ACP do Figmify para suportar **Devin CLI**, **Claude Code** (`claude-agent-acp`) e **Codex** (`codex-acp`) com máximo reuso arquitetural e paridade completa de MCPs, skills, inventário local, permissões, isolamento de Design e interface neutra.
+**Goal:** Evoluir o harness ACP do Braid para suportar **Devin CLI**, **Claude Code** (`claude-agent-acp`) e **Codex** (`codex-acp`) com máximo reuso arquitetural e paridade completa de MCPs, skills, inventário local, permissões, isolamento de Design e interface neutra.
 
-**Architecture:** Um único cliente ACP v1 (`AcpClientManager`), um único servidor MCP embutido (`mcp_server`) e uma única UI passam a ser guiados por um registro declarativo de provedores (`src-tauri/src/acp/providers.rs` + espelho puro `src/agent/providers.ts`). Especificidades de detecção, lançamento híbrido (adaptador local → fallback `npx` pinado com confiança SHA-256), autenticação `api-key`, isolamento do modo Design (`disallowedTools` / `read-only` / `fs.writeTextFile=false`), inventário local e rótulos ficam encapsuladas por provedor, enquanto `session/set_config_option` habilita negociação de modelo/modo e troca inline no `SessionPanel` com persistência segura em `dev.figmify.app/acp-config-v1.json`.
+**Architecture:** Um único cliente ACP v1 (`AcpClientManager`), um único servidor MCP embutido (`mcp_server`) e uma única UI passam a ser guiados por um registro declarativo de provedores (`src-tauri/src/acp/providers.rs` + espelho puro `src/agent/providers.ts`). Especificidades de detecção, lançamento híbrido (adaptador local → fallback `npx` pinado com confiança SHA-256), autenticação `api-key`, isolamento do modo Design (`disallowedTools` / `read-only` / `fs.writeTextFile=false`), inventário local e rótulos ficam encapsuladas por provedor, enquanto `session/set_config_option` habilita negociação de modelo/modo e troca inline no `SessionPanel` com persistência segura em `dev.braid.app/acp-config-v1.json`.
 
 **Tech Stack:** Rust (Tauri v2, Tokio, `serde_json`, `sha2`, `tempfile`, `dirs`), ACP v1 (JSON-RPC 2.0 sobre stdio), MCP `2025-11-25`, React 19, TypeScript 5.8, Tailwind CSS v4, Node test runner (`--experimental-strip-types`), Playwright.
 
@@ -20,13 +20,13 @@
 - **Idioma e estilo:** textos da interface e documentação em português do Brasil com acentuação correta; identificadores, comentários de código e nomes de testes em inglês; não rodar `cargo fmt` no projeto inteiro.
 - **Compatibilidade Node strip-types:** `src/agent/providers.ts` e `src/agent/session.ts` devem permanecer puros (sem JSX, sem `enum`, usando `import type` e extensão `.ts` nos imports relativos).
 - **Fronteira IPC e Semgrep:** `invoke`/`listen` apenas em `src/lib/tauri.ts`; comandos Tauri com I/O são `async` com `spawn_blocking`; paridade estrita entre `src-tauri/src/lib.rs`, `src/lib/tauri.ts` e `tests/studio/tauri.mjs` validada por `pnpm check:harness`.
-- **Identificadores imutáveis:** preservar `dev.figmify.app`, `.figmify/`, `figmify.connect.json`, chaves `figmify.*` e metadados `figmify` no `.fig`.
+- **Identificadores imutáveis:** preservar `dev.braid.app`, `.braid/`, `braid.connect.json`, chaves `braid.*` e metadados `braid` no `.fig`.
 
 ## Review Focus
 
 1. **Arquivo `acp-config-v1.json` corrompido ou adulterado manualmente com `"bypass"` ou `"env"`:** no arranque, JSON inválido faz fallback seguro para detecção automática sem pânico; `"bypass"` é sempre rebaixado para `"manual"` e `"env"` nunca é carregado do disco. *(Coberto na Task 1.)*
 2. **Sobrescrever `Executável ACP` com binário desconhecido (ex.: `outro-agente`) enquanto um preset com `Bypass` ou `npx` estava ativo:** alterna `provider` para `Custom`, remove `permissionMode`, nunca envia `_meta` proprietário (`claudeCode`/`mcpStartupAwaitTimeoutMs`), nunca aciona `npx` nem inventário de outro provedor. *(Coberto nas Tasks 1, 3 e 8.)*
-3. **Adaptador enviando edição em um único `tool_call` já concluído com `locations` (sem `tool_call_update`) ou falhando `mcp__figmify__startup` no `session/new`:** `Turn::record` contabiliza `changedFiles: true` e `completedTools >= 1` (mantendo prévia automática e `skills.rs`), enquanto falha `mcp__figmify__startup` aborta `acp_connect` em Design e rebaixa `mcpLive`/`mcpAttached` com aviso em Code. *(Coberto na Task 3.)*
+3. **Adaptador enviando edição em um único `tool_call` já concluído com `locations` (sem `tool_call_update`) ou falhando `mcp__braid__startup` no `session/new`:** `Turn::record` contabiliza `changedFiles: true` e `completedTools >= 1` (mantendo prévia automática e `skills.rs`), enquanto falha `mcp__braid__startup` aborta `acp_connect` em Design e rebaixa `mcpLive`/`mcpAttached` com aviso em Code. *(Coberto na Task 3.)*
 4. **Symlink escapando do repositório, arquivo >1 MiB ou segredos em `.claude/` / `.codex/` / `.mcp.json` / `SKILL.md` durante inventário local:** entradas perigosas ou malformadas são ignoradas sem quebrar o restante do inventário e zero segredos/caminhos/URLs/args aparecem na saída. *(Coberto na Task 4.)*
 5. **Chamar `acp_set_config_option` com `configId: "mode"`, durante turno ativo, ou em simulador/`Devin --cloud`:** alteração de `mode` é recusada; chamada concorrente com turno falha via `reserve_turn()`; troca de modelo em simulador ou `Devin --cloud` nunca sobrescreve `acp-config-v1.json`. *(Coberto nas Tasks 3 e 5.)*
 
@@ -37,7 +37,7 @@
 | Arquivo | Ação | Responsabilidade |
 | --- | --- | --- |
 | `src-tauri/src/acp/providers.rs` | Criar | `AgentProvider`, `DetectedAgent`, `ResolvedLaunch`, detecção de adaptadores/CLIs/`npx`, resolução de comando/env, mapeamento de `PermissionMode` por `(AgentProvider, Mode)` e rótulos/auth. |
-| `src-tauri/src/acp/config_store.rs` | Criar | Persistência atômica `dev.figmify.app/acp-config-v1.json` (sem `env` nem `Bypass`) e registro de confiança SHA-256 `dev.figmify.app/acp-adapter-trust-v1.json` para fallback `npx`. |
+| `src-tauri/src/acp/config_store.rs` | Criar | Persistência atômica `dev.braid.app/acp-config-v1.json` (sem `env` nem `Bypass`) e registro de confiança SHA-256 `dev.braid.app/acp-adapter-trust-v1.json` para fallback `npx`. |
 | `src-tauri/src/acp/protocol.rs` | Modificar | `AgentProvider` em `AcpHarnessConfig`, campo transitório `approve_npx_fallback`, inferência retroativa de provedor e re-exportação de tipos. |
 | `src-tauri/src/acp/files.rs` | Modificar | Bloquear `.claude` e `.codex` em `scoped_entry`. |
 | `src-tauri/src/acp/details.rs` | Modificar | `Setting.option_type` (`"select"`/`"boolean"`), `Command.description`, helpers de lookup de opção (`model`/`mode`/`by_id`) e atualização por retorno de `session/set_config_option`. |
@@ -123,7 +123,7 @@ Expected: FAIL (módulos `providers`/`config_store` ausentes e `.claude`/`.codex
 - Em `src-tauri/src/acp/files.rs`, incluir `".claude" | ".codex"` no `matches!` de `scoped_entry`.
 - Em `src-tauri/src/acp/protocol.rs`, adicionar `AgentProvider`, campos `provider` e `approve_npx_fallback` em `AcpHarnessConfig`, e `effective_provider(&self)`.
 - Em `src-tauri/src/acp/providers.rs`, implementar busca de executáveis (em `PATH` + `~/.local/bin`, `~/.devin/bin`, `~/.claude/local`, `~/.npm-global/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, com sufixos `.exe`/`.cmd` no Windows), `detect_agents`, `resolve_launch` (com helper testável aceitando um `EnvProbe` / paths injetados nos testes), `target_acp_mode`, `enforces_manual_write_guard`, `auth_login_hint` e `display_name`.
-- Em `src-tauri/src/acp/config_store.rs`, implementar `AdapterTrustStore` (`dev.figmify.app/acp-adapter-trust-v1.json`) e `ConfigStore` (`dev.figmify.app/acp-config-v1.json`) com gravação atômica (`NamedTempFile::new_in` + `persist`) e `Mutex` estático de escrita.
+- Em `src-tauri/src/acp/config_store.rs`, implementar `AdapterTrustStore` (`dev.braid.app/acp-adapter-trust-v1.json`) e `ConfigStore` (`dev.braid.app/acp-config-v1.json`) com gravação atômica (`NamedTempFile::new_in` + `persist`) e `Mutex` estático de escrita.
 
 - [x] **Step 4: Rodar testes da Task 1 para confirmar aprovação**
 
@@ -200,9 +200,9 @@ Adicionar testes cobrindo:
    - `permission_input` aceita `command` como array (`["npm", "test", "--", "a b"]`) e `cmd` como string, redigindo segredos além do limite de preview e respeitando 256 KiB.
    - `evaluate_script` expõe `full_function` para `Calling evaluate_script from chrome-devtools` (Devin), `mcp__chrome-devtools__evaluate_script` (Claude Code), `chrome-devtools/evaluate_script` e `chrome_devtools__evaluate_script` (Codex).
    - `Turn::record` *(Review Focus #3)*: um único evento `tool_call` com `status: "completed"` e `locations: [{"path":"src/App.tsx"}]` (sem `kind` e sem `tool_call_update`) produz `completedTools == 1` e `changedFiles == true`; já `kind: "read"` com `locations` mantém `changedFiles == false`.
-3. `tests.rs` — novas fixtures `FIGMIFY_TEST_STDIO` para:
+3. `tests.rs` — novas fixtures `BRAID_TEST_STDIO` para:
    - **`claude-code` (Design e Code):** verifica `fs.writeTextFile == false` em Design + `_meta.claudeCode.options.disallowedTools` + `allowDangerouslySkipPermissions: false`, negociação de modo `default`/`acceptEdits` via `session/set_config_option` (untagged v1, sem `type: "id"`), negociação de modelo `claude-sonnet-4-6` via `session/set_config_option` (sem `--model` no argv!), `available_commands_update` com `description`, `set_config_option` inline recusando `mode` *(Review Focus #5)* e atualizando `model`/`effort`/`fast` (com `type: "boolean"` para `fast`).
-   - **`codex` (Design, Code e `authenticate`):** verifica `authenticate` com `{"methodId":"api-key"}` quando `CODEX_API_KEY` está no `env` e `authMethods` anuncia `"api-key"` (com wire log contendo apenas `#N authenticate`, sem a chave!), `_meta.mcpStartupAwaitTimeoutMs == 5000`, `INITIAL_AGENT_MODE=read-only` em Design, `session/set_config_option` de modo (`read-only` / `workspace-write` / `agent` / `agent-full-access`) e modelo, e **falha `mcp__figmify__startup`** *(Review Focus #3)* abortando `acp_connect` em Design e rebaixando `mcpLive`/`mcpAttached` com evento `Error` em Code (e `mcp__chrome-devtools__startup` rebaixando `devtoolsAttached`).
+   - **`codex` (Design, Code e `authenticate`):** verifica `authenticate` com `{"methodId":"api-key"}` quando `CODEX_API_KEY` está no `env` e `authMethods` anuncia `"api-key"` (com wire log contendo apenas `#N authenticate`, sem a chave!), `_meta.mcpStartupAwaitTimeoutMs == 5000`, `INITIAL_AGENT_MODE=read-only` em Design, `session/set_config_option` de modo (`read-only` / `workspace-write` / `agent` / `agent-full-access`) e modelo, e **falha `mcp__braid__startup`** *(Review Focus #3)* abortando `acp_connect` em Design e rebaixando `mcpLive`/`mcpAttached` com evento `Error` em Code (e `mcp__chrome-devtools__startup` rebaixando `devtoolsAttached`).
    - **`custom-agent`** *(Review Focus #2)*: verifica que `Custom` não envia `_meta.claudeCode` nem `_meta.mcpStartupAwaitTimeoutMs` nem chama `session/set_mode`.
 
 - [x] **Step 2: Rodar testes para confirmar falha**
@@ -220,7 +220,7 @@ Expected: FAIL.
     1. Enviar `clientCapabilities.fs.writeTextFile: self.area == Mode::Code`.
     2. Inspecionar `init_res["authMethods"]`; se `provider == Codex`, `config.env` tiver `CODEX_API_KEY` ou `OPENAI_API_KEY` não vazio e `authMethods` listar `"api-key"`, chamar `self.rpc("authenticate", json!({"methodId": "api-key"}))`.
     3. Montar `params` de `session/new` com `_meta` específico por provedor (`ClaudeCode` / `Codex`, nada para `Devin` / `Custom`).
-    4. Capturar `mcp__figmify__startup` e `mcp__chrome-devtools__startup` com `status == "failed"` em `State::early_mcp_failures` enquanto `!state.info.connected`; ao concluir `session/new`, aplicar regras de falha (erro em Design se `figmify` falhou; rebaixar flags + `AcpUiEvent::Error` em Code).
+    4. Capturar `mcp__braid__startup` e `mcp__chrome-devtools__startup` com `status == "failed"` em `State::early_mcp_failures` enquanto `!state.info.connected`; ao concluir `session/new`, aplicar regras de falha (erro em Design se `braid` falhou; rebaixar flags + `AcpUiEvent::Error` em Code).
     5. Negociar `target_mode` via `session/set_config_option` (se opção `mode` veio em `configOptions`, formato v1 untagged) ou fallback `session/set_mode` (`modeId`), atualizando `details`.
     6. Para provedores que não passam `--model` na linha de comando (`!Devin`), negociar `config.model` via `session/set_config_option` (opção `model`, formato v1 untagged) ou fallback `session/set_model` (`modelId`).
   - Implementar `AcpClientManager::set_config_option(config_id, value)`: recusar se `!connected`, se `details.is_mode_option(config_id)` ou se opção desconhecida; enviar `type: "boolean"` quando `option_type == "boolean"`, senão untagged v1 `{ sessionId, configId, value }`; atualizar `state.info.details` e emitir `AcpUiEvent::SessionChanged`.
@@ -294,7 +294,7 @@ Expected: PASS.
 
 Adicionar/atualizar testes verificando:
 1. `code_browser::tests::simulator_and_cloud_never_receive_the_local_browser`: `can_share` retorna `true` para `Devin` local, `ClaudeCode`, `Codex` e `Custom`, e `false` para `use_mock_agent: true` e `Devin` com `--cloud` (e `true` se `Custom` tiver `--cloud` ou não interferir em Claude/Codex).
-2. `mock_agent.rs`: responde `session/set_config_option` para `model` atualizando `configOptions` e recusa `configId` desconhecido com `-32602`; `agentInfo.name` é `"figmify-acp-simulator"`.
+2. `mock_agent.rs`: responde `session/set_config_option` para `model` atualizando `configOptions` e recusa `configId` desconhecido com `-32602`; `agentInfo.name` é `"braid-acp-simulator"`.
 3. `workspace/mod.rs`: `WorkspaceState::empty_with(config_store, trust_store)` carrega config salva (rebaixando `Bypass` → `Manual` e descartando `env`), e sem config salva escolhe o primeiro adaptador nativo disponível ou cai no simulador sem acionar `npx`.
 4. `lib.rs` (`acp_set_config_option` via função interna testável `set_session_config_option` — *Review Focus #5*):
    - Recusa `config_id == "mode"`.
@@ -313,7 +313,7 @@ Expected: FAIL (novos campos/assinaturas ainda não ligados).
 - Em `workspace/mod.rs`: trocar `devin_detected`/`devin_path` por `detected_agents: Vec<DetectedAgent>`; manter `WorkspaceState::empty()` puro/determinístico para testes (usando `providers::detect_agents(&AdapterTrustStore::default_store())` sem ler o `acp-config-v1.json` real da máquina) e expor `WorkspaceState::for_desktop()` (chamado no boot em `lib.rs`) + `WorkspaceState::empty_with(config_store, trust_store)` para carregar `ConfigStore` e testar ambos deterministicamente.
 - Em `code_browser.rs`: atualizar `can_share(config)` para `!config.use_mock_agent && !crate::acp::providers::is_devin_cloud(config)`.
 - Em `template_studio.rs`: passar `Mode::Design` e `&AdapterTrustStore::default_store()` ao conectar o cliente do template (mantendo `config.reset_bypass()`).
-- Em `mock_agent.rs` e `mock_preview.rs`: suportar `session/set_config_option` e neutralizar textos `"Devin"` → `"o agente"` / `"figmify-acp-simulator"`.
+- Em `mock_agent.rs` e `mock_preview.rs`: suportar `session/set_config_option` e neutralizar textos `"Devin"` → `"o agente"` / `"braid-acp-simulator"`.
 - Em `lib.rs`:
   - Em `update_acp_config`: se `config.approve_npx_fallback` for `true` e o provedor tiver pacote `npx` aplicável, gravar aprovação via `AdapterTrustStore::default_store().approve(pkg)` em `spawn_blocking`; limpar `approve_npx_fallback = false`; comparar `previous` vs `config` ignorando apenas `permission_mode` para `reset_preview`; gravar em `ConfigStore` via `spawn_blocking`; re-detectar `detected_agents` e retornar `AcpConfigUpdate`.
   - Em `acp_connect`: passar `mode` e `&AdapterTrustStore::default_store()` para `connect_with_servers`.

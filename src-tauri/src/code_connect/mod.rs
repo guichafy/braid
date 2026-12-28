@@ -1,4 +1,4 @@
-//! Local Code Connect Registry (`figmify.connect.json`) — 100% independent of Figma Dev Mode.
+//! Local Code Connect Registry (`braid.connect.json`) — 100% independent of Figma Dev Mode.
 //!
 //! Maps Figma `componentKey`s and canonical names to React/TypeScript Design System components,
 //! props and slots, with automatic repository component discovery.
@@ -411,14 +411,14 @@ impl CodeConnectRegistry {
         self.entries.len() < before
     }
 
-    /// Load `figmify.connect.json` from a repository directory if it exists.
+    /// Load `braid.connect.json` from a repository directory if it exists.
     pub fn load_from_repo(repo_dir: &Path) -> AppResult<Option<Self>> {
         // A cloned repository must not make the app read through a link to a file outside it.
-        let path = crate::acp::files::scoped_entry(repo_dir, "figmify.connect.json").map_err(|error| {
-            let linked = std::fs::symlink_metadata(repo_dir.join("figmify.connect.json"))
+        let path = crate::acp::files::scoped_entry(repo_dir, "braid.connect.json").map_err(|error| {
+            let linked = std::fs::symlink_metadata(repo_dir.join("braid.connect.json"))
                 .is_ok_and(|meta| meta.is_symlink());
             AppError::InvalidInput(if linked {
-                "O arquivo figmify.connect.json do projeto precisa ser um arquivo comum, não um link."
+                "O arquivo braid.connect.json do projeto precisa ser um arquivo comum, não um link."
                     .into()
             } else {
                 error
@@ -432,10 +432,10 @@ impl CodeConnectRegistry {
         Ok(Some(parsed))
     }
 
-    /// Save `figmify.connect.json` to a repository directory.
+    /// Save `braid.connect.json` to a repository directory.
     pub fn save_to_repo(&self, repo_dir: &Path) -> AppResult<String> {
         let pretty = serde_json::to_string_pretty(self)?;
-        let path = crate::acp::files::write_scoped_file(repo_dir, "figmify.connect.json", &pretty)
+        let path = crate::acp::files::write_scoped_file(repo_dir, "braid.connect.json", &pretty)
             .map_err(AppError::InvalidInput)?;
         Ok(path.to_string_lossy().into_owned())
     }
@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn exporting_replaces_the_file_instead_of_truncating_it() {
         let repo = tempfile::tempdir().unwrap();
-        let path = repo.path().join("figmify.connect.json");
+        let path = repo.path().join("braid.connect.json");
         let peer = repo.path().join("peer.json");
         std::fs::write(&peer, "original").unwrap();
         std::fs::hard_link(&peer, &path).unwrap();
@@ -611,12 +611,12 @@ mod tests {
         let repo = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         CodeConnectRegistry::sample_acme_registry().save_to_repo(other.path()).unwrap();
-        let link = repo.path().join("figmify.connect.json");
-        for target in ["figmify.connect.json", "missing.json"] {
+        let link = repo.path().join("braid.connect.json");
+        for target in ["braid.connect.json", "missing.json"] {
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(other.path().join(target), &link).unwrap();
             let error = CodeConnectRegistry::load_from_repo(repo.path()).unwrap_err().to_string();
-            assert!(error.contains("figmify.connect.json"), "{error}");
+            assert!(error.contains("braid.connect.json"), "{error}");
         }
         std::fs::remove_file(&link).unwrap();
         assert!(CodeConnectRegistry::load_from_repo(repo.path()).unwrap().is_none());

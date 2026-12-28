@@ -69,7 +69,7 @@ function InlineCodeBlock({
           {copied ? "Copiado" : "Copiar"}
         </button>
       </div>
-      <pre className="figmify-scroll">
+      <pre className="braid-scroll">
         <HighlightedCode code={code} language={language} />
       </pre>
     </div>
@@ -125,12 +125,12 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, streaming, n
             return <InlineCodeBlock language={language} code={code} notify={notify} />;
           }
           return (
-            <pre className="figmify-scroll">
+            <pre className="braid-scroll">
               <code>{code}</code>
             </pre>
           );
         }
-        return <pre className="figmify-scroll">{children}</pre>;
+        return <pre className="braid-scroll">{children}</pre>;
       },
       code: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
         <code className={className ? `agent-md-inline-code ${className}` : "agent-md-inline-code"}>
@@ -161,7 +161,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, streaming, n
         <span className="agent-md-img-fallback">{alt ? `[Imagem: ${alt}]` : "[Imagem]"}</span>
       ),
       table: ({ children }: { children?: React.ReactNode }) => (
-        <div className="agent-md-table-wrap figmify-scroll">
+        <div className="agent-md-table-wrap braid-scroll">
           <table>{children}</table>
         </div>
       ),

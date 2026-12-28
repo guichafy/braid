@@ -1,46 +1,56 @@
 @import "tailwindcss";
 @import "./typeset.css";
-/* Files of the apps Figmify creates, with their own styles. */
+/* Files of the apps Braid creates, with their own styles. */
 @source not "../src-tauri/templates";
 
 @font-face {
-  font-family: "Figmify Inter";
+  font-family: "Braid Inter";
   src: url("../src-tauri/fonts/Inter.ttf") format("truetype");
   font-weight: 100 900;
   font-display: swap;
 }
 
-/* Figmify chrome only. Figma paints and the exported design tokens belong to the document. */
+/* Braid chrome only. Figma paints and the exported design tokens belong to the document. */
 @theme static {
-  --color-workspace: #f6f7fa;
+  --font-sans: "Braid Inter", system-ui, sans-serif;
+  /* Mira control and card radii. */
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 12px;
+  --color-workspace: #fafaf9;
   --color-panel: #ffffff;
-  --color-surface: #f2f4f8;
-  --color-hover: #e9ecf4;
-  --color-line: #e0e3ec;
-  --color-edge: #c8cedc;
-  --color-ink: #171a26;
-  --color-body: #363e52;
-  --color-muted: #5d667a;
-  --color-accent: #4338ca;
-  --color-action: #483be8;
-  --color-action-hover: #372bd1;
-  --color-selected: #eef0ff;
+  --color-surface: #f5f5f4;
+  --color-hover: #e7e5e4;
+  --color-line: #e7e5e4;
+  --color-edge: #d6d3d1;
+  --color-ink: #1c1917;
+  --color-body: #44403c;
+  --color-muted: #57534e;
+  --color-accent: #a83700;
+  --color-action: #c2410c;
+  --color-action-hover: #9a3412;
+  --color-selected: #ffedd5;
+  --color-chart-1: #d6d3d1;
+  --color-chart-2: #a8a29e;
+  --color-chart-3: #78716c;
+  --color-chart-4: #57534e;
+  --color-chart-5: #44403c;
   --color-component: #7541bf;
   --color-success: #087454;
   --color-warning: #915000;
   --color-danger: #bb2b45;
-  --color-canvas: #f2f4f9;
-  --color-dot: #cdd2df;
-  --shadow-popover: 0 12px 32px #151c3c1a, 0 2px 6px #151c3c0a;
-  --shadow-control: 0 1px 3px #12183c16, 0 0 0 1px #151c3c09;
+  --color-canvas: #f5f5f4;
+  --color-dot: #d6d3d1;
+  --shadow-popover: 0 12px 32px #1c19171a, 0 2px 6px #1c19170a;
+  --shadow-control: 0 1px 3px #1c191716, 0 0 0 1px #1c191709;
 }
 
 :root {
   color-scheme: light;
   accent-color: var(--color-action);
-  --scrollbar-thumb: #848e9f;
+  --scrollbar-thumb: #78716c;
   --scrollbar-track: transparent;
-  --backdrop: rgb(17 22 46 / 30%);
+  --backdrop: rgb(28 25 23 / 30%);
   /* Syntax highlighting tokens calibrated for >= 4.5:1 contrast on light surfaces */
   --syntax-keyword: #a626a4;
   --syntax-string: #0a6c44;
@@ -60,28 +70,33 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-workspace: #16171c;
-  --color-panel: #1f2026;
-  --color-surface: #282a32;
-  --color-hover: #333640;
-  --color-line: #363942;
-  --color-edge: #4f5462;
-  --color-ink: #f4f5f8;
-  --color-body: #d6dae3;
-  --color-muted: #a5adbd;
-  --color-accent: #a5a8ff;
-  --color-action: #584cf2;
-  --color-action-hover: #493de0;
-  --color-selected: #282b52;
+  --color-workspace: #100f0e;
+  --color-panel: #1c1917;
+  --color-surface: #292524;
+  --color-hover: #3b3735;
+  --color-line: #35312f;
+  --color-edge: #57534e;
+  --color-ink: #fafaf9;
+  --color-body: #e7e5e4;
+  --color-muted: #b4aeaa;
+  --color-accent: #ff9a52;
+  --color-action: #c2410c;
+  --color-action-hover: #d0470c;
+  --color-selected: #432311;
+  --color-chart-1: #44403c;
+  --color-chart-2: #57534e;
+  --color-chart-3: #78716c;
+  --color-chart-4: #a8a29e;
+  --color-chart-5: #d6d3d1;
   --color-component: #c5a6ff;
   --color-success: #6dddb5;
   --color-warning: #ffc37b;
   --color-danger: #ff95a5;
-  --color-canvas: #181920;
-  --color-dot: #353944;
+  --color-canvas: #151312;
+  --color-dot: #3b3735;
   --shadow-popover: 0 14px 38px #0005, 0 2px 6px #0002;
   --shadow-control: 0 1px 3px #0004, 0 0 0 1px #ffffff0a;
-  --scrollbar-thumb: #778090;
+  --scrollbar-thumb: #8b8580;
   --backdrop: rgb(0 0 0 / 54%);
   /* Syntax highlighting tokens calibrated for >= 4.5:1 contrast on dark surfaces */
   --syntax-keyword: #d2a8ff;
@@ -107,11 +122,16 @@ body,
   margin: 0;
   background-color: var(--color-workspace);
   color: var(--color-ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
 @layer base {
+  ::selection {
+    background: var(--color-selected);
+    color: var(--color-accent);
+  }
+
   button:enabled, select:enabled, summary {
     cursor: pointer;
   }
@@ -127,24 +147,24 @@ body,
 }
 
 /* Modern scrollbar styling with accessible >= 3:1 contrast and legacy WebKit fallback */
-.figmify-scroll {
+.braid-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 @supports not (scrollbar-color: auto) {
-  .figmify-scroll {
+  .braid-scroll {
     scrollbar-width: auto;
   }
-  .figmify-scroll::-webkit-scrollbar {
+  .braid-scroll::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
-  .figmify-scroll::-webkit-scrollbar-thumb {
+  .braid-scroll::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
     border-radius: 999px;
   }
-  .figmify-scroll::-webkit-scrollbar-track {
+  .braid-scroll::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
   }
 }
@@ -156,11 +176,11 @@ body,
 }
 
 /* Native <dialog> modal styling (Modern Web Guidance) */
-dialog.figmify-dialog {
+dialog.braid-dialog {
   margin: auto;
   padding: 0;
   border: 1px solid var(--color-line);
-  border-radius: 16px;
+  border-radius: var(--radius-2xl);
   background: var(--color-panel);
   color: var(--color-ink);
   max-width: min(680px, calc(100vw - 32px));
@@ -169,16 +189,16 @@ dialog.figmify-dialog {
   box-shadow: var(--shadow-popover);
 }
 
-dialog.figmify-dialog[open] {
+dialog.braid-dialog[open] {
   display: flex;
   flex-direction: column;
 }
 
-dialog.figmify-dialog:modal {
+dialog.braid-dialog:modal {
   overscroll-behavior: contain;
 }
 
-dialog.figmify-dialog::backdrop {
+dialog.braid-dialog::backdrop {
   background: var(--backdrop);
   backdrop-filter: blur(3px);
   overflow: hidden;
@@ -191,7 +211,7 @@ dialog.figmify-dialog::backdrop {
 }
 
 /* A masked group lets the pointer through, but its layers still receive it. */
-.figmify-play [data-fig-mask] [data-fig-layer] {
+.braid-play [data-fig-mask] [data-fig-layer] {
   pointer-events: auto;
 }
 
@@ -214,126 +234,126 @@ dialog.figmify-dialog::backdrop {
 }
 
 /* Subtle dot grid for Figma canvas viewport */
-.figmify-canvas-grid {
+.braid-canvas-grid {
   background-color: var(--color-canvas);
   background-image: radial-gradient(var(--color-dot) 0.8px, transparent 1px);
   background-size: 20px 20px;
 }
 
 /* Figma-style precision cursors for the infinite canvas */
-.figmify-cursor-select {
+.braid-cursor-select {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Cpath d='M4 2.5L4 17.5L8.2 13.4L11.2 19.2L13.5 18L10.6 12.4L16 12.2L4 2.5Z' fill='%23111827' stroke='%23FFFFFF' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 4 2, default;
 }
 
-.figmify-cursor-hand {
+.braid-cursor-hand {
   cursor: grab;
 }
 
-.figmify-cursor-hand-grabbing {
+.braid-cursor-hand-grabbing {
   cursor: grabbing;
 }
 
-.figmify-cursor-measure {
+.braid-cursor-measure {
   cursor: crosshair;
 }
 
-.figmify-cursor-zoom-in {
+.braid-cursor-zoom-in {
   cursor: zoom-in;
 }
 
-.figmify-cursor-zoom-out {
+.braid-cursor-zoom-out {
   cursor: zoom-out;
 }
 
 /* Shared syntax highlighting styles (lowlight / highlight.js token classes) */
-.figmify-code {
+.braid-code {
   color: var(--color-ink);
 }
 
-.figmify-code .hljs-comment,
-.figmify-code .hljs-quote {
+.braid-code .hljs-comment,
+.braid-code .hljs-quote {
   color: var(--syntax-comment);
   font-style: italic;
 }
 
-.figmify-code .hljs-keyword,
-.figmify-code .hljs-selector-tag,
-.figmify-code .hljs-type,
-.figmify-code .hljs-doctag,
-.figmify-code .hljs-template-tag {
+.braid-code .hljs-keyword,
+.braid-code .hljs-selector-tag,
+.braid-code .hljs-type,
+.braid-code .hljs-doctag,
+.braid-code .hljs-template-tag {
   color: var(--syntax-keyword);
 }
 
-.figmify-code .hljs-string,
-.figmify-code .hljs-regexp,
-.figmify-code .hljs-selector-attr,
-.figmify-code .hljs-selector-pseudo {
+.braid-code .hljs-string,
+.braid-code .hljs-regexp,
+.braid-code .hljs-selector-attr,
+.braid-code .hljs-selector-pseudo {
   color: var(--syntax-string);
 }
 
-.figmify-code .hljs-number,
-.figmify-code .hljs-literal,
-.figmify-code .hljs-symbol,
-.figmify-code .hljs-bullet,
-.figmify-code .hljs-link {
+.braid-code .hljs-number,
+.braid-code .hljs-literal,
+.braid-code .hljs-symbol,
+.braid-code .hljs-bullet,
+.braid-code .hljs-link {
   color: var(--syntax-number);
 }
 
-.figmify-code .hljs-title,
-.figmify-code .hljs-section,
-.figmify-code .hljs-selector-id,
-.figmify-code .hljs-selector-class {
+.braid-code .hljs-title,
+.braid-code .hljs-section,
+.braid-code .hljs-selector-id,
+.braid-code .hljs-selector-class {
   color: var(--syntax-title);
 }
 
-.figmify-code .hljs-attr,
-.figmify-code .hljs-attribute,
-.figmify-code .hljs-property,
-.figmify-code .hljs-built_in {
+.braid-code .hljs-attr,
+.braid-code .hljs-attribute,
+.braid-code .hljs-property,
+.braid-code .hljs-built_in {
   color: var(--syntax-attr);
 }
 
-.figmify-code .hljs-name,
-.figmify-code .hljs-tag {
+.braid-code .hljs-name,
+.braid-code .hljs-tag {
   color: var(--syntax-tag);
 }
 
-.figmify-code .hljs-variable,
-.figmify-code .hljs-template-variable,
-.figmify-code .hljs-params {
+.braid-code .hljs-variable,
+.braid-code .hljs-template-variable,
+.braid-code .hljs-params {
   color: var(--syntax-variable);
 }
 
-.figmify-code .hljs-meta {
+.braid-code .hljs-meta {
   color: var(--syntax-meta);
 }
 
-.figmify-code .hljs-punctuation,
-.figmify-code .hljs-operator {
+.braid-code .hljs-punctuation,
+.braid-code .hljs-operator {
   color: var(--syntax-punctuation);
 }
 
-.figmify-code .hljs-addition {
+.braid-code .hljs-addition {
   color: var(--syntax-addition);
   background: var(--syntax-addition-bg);
 }
 
-.figmify-code .hljs-deletion {
+.braid-code .hljs-deletion {
   color: var(--syntax-deletion);
   background: var(--syntax-deletion-bg);
 }
 
-.figmify-code .hljs-emphasis {
+.braid-code .hljs-emphasis {
   font-style: italic;
 }
 
-.figmify-code .hljs-strong {
+.braid-code .hljs-strong {
   font-weight: 600;
 }
 
 @media (forced-colors: active) {
-  .figmify-code .hljs-addition,
-  .figmify-code .hljs-deletion {
+  .braid-code .hljs-addition,
+  .braid-code .hljs-deletion {
     background: transparent;
   }
 }

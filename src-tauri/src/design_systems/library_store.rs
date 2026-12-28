@@ -360,7 +360,7 @@ impl Store {
             .filter(|_| {
                 ws.target_repo_path
                     .as_deref()
-                    .is_some_and(web_app::is_figmify_app)
+                    .is_some_and(web_app::is_braid_app)
             })
             .and_then(web_app::template_components);
         // Only matching revisions can compete for a destination. A verified write

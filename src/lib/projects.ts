@@ -153,7 +153,7 @@ export function unsavedDocuments(workspace: Pick<WorkspaceSnapshot, "history" | 
   return workspace.documents.filter(doc => !doc.filePath || workspace.history?.[doc.id]?.dirty);
 }
 
-const hiddenNoticesKey = "figmify.hidden-image-notices";
+const hiddenNoticesKey = "braid.hidden-image-notices";
 
 function hiddenNotices(): string[] {
   try {
@@ -177,7 +177,7 @@ export function hideImageNotice(project: string, file: string) {
   }
 }
 
-const recentsKey = "figmify.recent-projects";
+const recentsKey = "braid.recent-projects";
 
 export function recentProjects(): string[] {
   try {

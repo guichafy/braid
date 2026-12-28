@@ -124,7 +124,7 @@ pub(super) fn scan(
     let mut remaining = MAX_BYTES;
     let mut walker = WalkDir::new(root).follow_root_links(false).into_iter();
     let mut count = 0;
-    // The profile is the only exception. Never descend into .figmify, even in an experiment.
+    // The profile is the only exception. Never descend into .braid, even in an experiment.
     if scope == Scope::Experiment {
         if let Some((version, bytes)) = read(scope, root, PROFILES_FILE)? {
             remaining -= bytes.len() as u64;

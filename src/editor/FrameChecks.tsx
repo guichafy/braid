@@ -48,7 +48,7 @@ export function FrameChecks({ docId, frameIr, onEdit, inspect }: CheckActions & 
         <span role="status" className="text-muted">{error ? "Não foi possível verificar o frame." : !report ? "Verificando…"
           : !report.total ? "Nenhuma pendência." : `Mostrando ${report.findings.length} de ${report.total}`}</span>
       </header>
-      <ul className="figmify-scroll max-h-[380px] divide-y divide-line overflow-auto">
+      <ul className="braid-scroll max-h-[380px] divide-y divide-line overflow-auto">
         {report?.findings.map((item) => (
           <li key={item.nodeId + item.rule} className="flex items-center gap-3 pr-5 hover:bg-surface">
             <button type="button" className="flex min-w-0 flex-1 items-center gap-3 px-5 py-3 text-left" onClick={() => inspect(item.nodeId)}>

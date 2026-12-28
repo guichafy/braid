@@ -332,7 +332,7 @@ fn same_export(a: &ScannedComponent, b: &ScannedComponent) -> bool {
     a.name == b.name && a.import_path == b.import_path && a.export_type == b.export_type
 }
 
-pub(crate) const PROFILES_FILE: &str = ".figmify/design-systems.json";
+pub(crate) const PROFILES_FILE: &str = ".braid/design-systems.json";
 
 fn profiles_path(dir: &Path) -> AppResult<PathBuf> {
     crate::acp::files::scoped_entry(dir, PROFILES_FILE)
@@ -675,7 +675,7 @@ impl DesignSystemStore {
 
     pub fn save_to_path(&self, dir: &Path) -> AppResult<PathBuf> {
         let path = profiles_path(dir)?;
-        let target_dir = path.parent().expect("scoped .figmify path");
+        let target_dir = path.parent().expect("scoped .braid path");
         std::fs::create_dir_all(target_dir)?;
         let mut next = tempfile::NamedTempFile::new_in(target_dir)?;
         next.write_all(&serde_json::to_vec_pretty(self)?)?;
@@ -699,7 +699,7 @@ impl DesignSystemStore {
             let mut backup = tempfile::Builder::new()
                 .prefix("design-systems-backup-")
                 .suffix(".json")
-                .tempfile_in(path.parent().expect("scoped .figmify path"))?;
+                .tempfile_in(path.parent().expect("scoped .braid path"))?;
             backup.write_all(raw)?;
             backup.keep().map_err(|e| e.error)?;
         }
@@ -1660,7 +1660,7 @@ mod tests {
         let original = store.save_to_path(outside.path()).unwrap();
         for directory_link in [true, false] {
             let repo = tempfile::tempdir().unwrap();
-            let folder = repo.path().join(".figmify");
+            let folder = repo.path().join(".braid");
             if directory_link {
                 symlink(original.parent().unwrap(), &folder).unwrap();
             } else {

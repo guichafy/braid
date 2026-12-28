@@ -72,7 +72,7 @@ A spec diz que confirmar uma dependência nova renova todas as aprovações do p
 
 | Onde | Como |
 | --- | --- |
-| Chrome | Navegador do Figmify, em `pnpm tauri:dev` |
+| Chrome | Navegador do Braid, em `pnpm tauri:dev` |
 | Prévia de **Componentes** | **Iniciar prévia real** no mesmo app |
 | Prévia com `base: "/loja/"` | **Iniciar prévia real** no mesmo app |
 | Montagem isolada | **Analisar todos**, com um componente ausente da página que chama a API ao montar |
@@ -265,7 +265,7 @@ Regras: sem `node_modules` na raiz nem no pacote, `Missing`. Com `.pnp.cjs` ou `
 | Teste | Situação | Esperado |
 | --- | --- | --- |
 | `missing_without_node_modules` | só `package.json` | `Missing` |
-| `terminal_install_counts_as_ready` | pacotes corretos, sem registro do Figmify | `Ready` |
+| `terminal_install_counts_as_ready` | pacotes corretos, sem registro do Braid | `Ready` |
 | `new_dependency_is_listed` | `zod` declarado e ausente | `Outdated`, `["zod"]` |
 | `range_mismatch_is_outdated` | `react` `^19.0.0`, instalado 18.3.1 | `Outdated`, `["react"]` |
 | `pnpm_workspace_links_are_ready` | link real de `apps/web/node_modules/next` para `node_modules/.pnpm/…` na raiz | `Ready` |
@@ -313,7 +313,7 @@ pub(crate) fn trust_created_project(root: &Path) -> AppResult<()>; // dev_server
 
 `DevServerTarget` ganha `install: InstallPlan`, e `dependencies_installed` passa a ser `state != Missing`.
 
-- **Registro:** `dev.figmify.app/install-trust-v1.json`, com o mesmo formato e limite de `TrustStore`. Cada entrada guarda `fingerprint`, `approved_at`, `started_at` opcional, `created` e, nos criados, os hashes da revisão e do `vite.config` originais.
+- **Registro:** `dev.braid.app/install-trust-v1.json`, com o mesmo formato e limite de `TrustStore`. Cada entrada guarda `fingerprint`, `approved_at`, `started_at` opcional, `created` e, nos criados, os hashes da revisão e do `vite.config` originais.
 - **Revisão:** hash da raiz canônica, do gerenciador, dos `package.json` da raiz e dos workspaces e do lock.
 - **Instalação interrompida:** `begin` grava `started_at`, e `finish` o remove. `finish` só aprova a revisão resultante se `manifests` não mudou, já que o gerenciador pode atualizar o lock. Um `package.json` editado durante a instalação exige nova confirmação. Com `started_at` presente, o estado é `Missing`, exceto se `node_modules/.package-lock.json`, `.modules.yaml`, `.yarn-integrity` ou `.yarn-state.yml` for mais novo que ele, sinal de que alguém concluiu no terminal.
 - **Quando confirmar:** `needs_approval` é `!target.trusted || (will_install && !install.trusted)`, com `will_install` igual a `force_install` ou estado `Missing` ou `Outdated`. Dependências já instaladas no terminal não pedem confirmação, porque nada será instalado.
@@ -404,7 +404,7 @@ Em `tauri.ts`: `runProject(targetId, revision, installRevision, approve, forceIn
 | --- | --- |
 | `ENOTFOUND`, `EAI_AGAIN`, `ETIMEDOUT`, `ECONNREFUSED`, `ERR_SOCKET_TIMEOUT` | “Não foi possível baixar as dependências. Confira a internet e tente novamente.” |
 | `ENOSPC` | “Não há espaço em disco para instalar as dependências.” |
-| `EACCES`, `EPERM` | “O Figmify não tem permissão para gravar na pasta do projeto.” |
+| `EACCES`, `EPERM` | “O Braid não tem permissão para gravar na pasta do projeto.” |
 | Outro | “Não foi possível instalar as dependências. Veja os detalhes.” |
 
 Para testar sem internet, isolar a execução atrás de uma função que recebe o executável e o `PATH`, e usar um programa falso gravado em pasta temporária.
@@ -516,12 +516,12 @@ Mensagem: `feat(shell): run and view the project from the top bar`
 
 **Consome:** `installDependencies`, `landsInCode` e `unresolved_imports`.
 
-**Produz:** o comando `unresolved_profile_imports(profile_id: String) -> Vec<String>`, em `tauri.ts` como `unresolvedProfileImports(profileId)`. Retorna lista vazia quando o projeto não foi criado pelo Figmify.
+**Produz:** o comando `unresolved_profile_imports(profile_id: String) -> Vec<String>`, em `tauri.ts` como `unresolvedProfileImports(profileId)`. Retorna lista vazia quando o projeto não foi criado pelo Braid.
 
-- **Formulário:** sob o botão, “O Figmify cria um app React e instala as dependências. A instalação usa a internet.” **Ver detalhes** lista React, Vite, TypeScript, npm e as pastas principais.
+- **Formulário:** sob o botão, “O Braid cria um app React e instala as dependências. A instalação usa a internet.” **Ver detalhes** lista React, Vite, TypeScript, npm e as pastas principais.
 - **Após criar:** abre no Canvas e chama `installDependencies` uma vez. Ambiente incompleto ou falha não interrompe a edição; o botão mostra **Tentar novamente**.
 - **Após abrir:** com `landsInCode`, vai para **Code → Navegador**. Caso contrário, Canvas.
-- **Sem app:** o **Navegador** mostra “Esta pasta não tem um app web que o Figmify consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.”
+- **Sem app:** o **Navegador** mostra “Esta pasta não tem um app web que o Braid consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.”
 - **Durante a instalação:** o envio em **Code** fica desabilitado com “Aguarde a instalação das dependências.” O Canvas continua livre.
 - **Trocar de perfil:** se houver imports ausentes, confirmar com o título “Trocar o Design System?” e o texto “N componentes de X não existem neste projeto, e nada será convertido.” Os botões são **Trocar mesmo assim** e **Cancelar**. A regra vale para a barra superior e para o gerenciador, pois ambos usam `handleSelectDesignSystem`.
 - **Ver detalhes:** quando o próprio perfil ativo cita imports ausentes, a saída do projeto os lista.
@@ -540,7 +540,7 @@ Mensagem: `feat(projects): prepare new apps and open web repositories in Code`
 **Arquivos:** `README.md`, `docs/{README,product-decisions,guia-de-uso,code-e-agente,testes-e-qualidade}.md` e os `AGENTS.md` da raiz, de `src-tauri/`, `workspace/`, `dev_server/`, `storybook/`, `src/`, `src/agent/`, `src/projects/` e `tests/`.
 
 - [ ] **Passo 1:** em `product-decisions.md`, registrar os dois contratos aprovados: projetos criados nascem confiáveis até scripts, dependências ou configuração mudarem; **Rodar projeto** abre o app e preserva a sessão conectada. Acrescentar o modelo embutido, a base dos mocks e a exclusão entre instalação e agente.
-- [ ] **Passo 2:** no README e no `package.json`, apresentar o Figmify como ferramenta para criar e modificar projetos web, com `.fig` e agente como meios. Atualizar os guias e incluir `pnpm test:template` na tabela de validação do `AGENTS.md`, dizendo que fica fora de `test:ci`.
+- [ ] **Passo 2:** no README e no `package.json`, apresentar o Braid como ferramenta para criar e modificar projetos web, com `.fig` e agente como meios. Atualizar os guias e incluir `pnpm test:template` na tabela de validação do `AGENTS.md`, dizendo que fica fora de `test:ci`.
 - [ ] **Passo 3:** rodar o conjunto final. Os dois primeiros disputam CPU e portas, então não rodam juntos.
   - `pnpm test:ci`
   - `pnpm test:template`
@@ -548,7 +548,7 @@ Mensagem: `feat(projects): prepare new apps and open web repositories in Code`
   - `pnpm lint:semgrep`
 - [ ] **Passo 4:** conferir em `pnpm tauri:dev`, marcando o que não foi possível testar:
   1. criar “Portal da Ação” com cada perfil incluído, rodar e ver o app;
-  2. fechar o Figmify durante a instalação, reabrir e rodar;
+  2. fechar o Braid durante a instalação, reabrir e rodar;
   3. abrir um repositório npm e um pnpm clonados;
   4. criar sem internet e tentar de novo com ela;
   5. rodar com uma conversa de **Code** conectada e confirmar que ela continua;

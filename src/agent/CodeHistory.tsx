@@ -32,7 +32,7 @@ export function CheckpointCard({ point }: { point: CodeCheckpoint }) {
       await api.restoreCodeCheckpoint(point.id);
       setRestored(true);
       setMessage("Arquivos restaurados.");
-      window.dispatchEvent(new Event("figmify:code-restored"));
+      window.dispatchEvent(new Event("braid:code-restored"));
     } catch (err) { setMessage(String(err)); }
     finally { setPending(false); }
   }
@@ -41,7 +41,7 @@ export function CheckpointCard({ point }: { point: CodeCheckpoint }) {
     <div className="my-2 space-y-1.5 rounded-lg border border-line bg-surface p-2 text-xs">
       <details>
         <summary>{point.files.length === 1 ? "1 arquivo alterado" : `${point.files.length} arquivos alterados`} neste pedido</summary>
-        <ul className="figmify-scroll max-h-40 overflow-auto">
+        <ul className="braid-scroll max-h-40 overflow-auto">
           {describe(point.files).map((label) => <li className="break-all py-1" key={label}>{label}</li>)}
         </ul>
       </details>

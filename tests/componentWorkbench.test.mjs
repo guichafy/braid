@@ -118,7 +118,7 @@ test("keeps App.tsx in project group even when profile packageScope is broad", (
 test("builds root app URL and computes stable context/focus transforms without iframe reflow", () => {
   assert.equal(
     buildWorkbenchAppUrl("http://127.0.0.1:54321/", "tok123"),
-    "http://127.0.0.1:54321/?__figmify_token=tok123",
+    "http://127.0.0.1:54321/?__braid_token=tok123",
   );
 
   const context = computeInspectorTransform({

@@ -332,7 +332,7 @@ export function LayerTree({
           </div>
 
           {sidebarTab === "assets" ? (
-        <div className="figmify-scroll flex flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
+        <div className="braid-scroll flex flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
           <div className="flex items-center justify-between rounded-lg border border-line bg-workspace px-2.5 py-2">
             <div className="flex min-w-0 items-center gap-2">
               <span
@@ -392,7 +392,7 @@ export function LayerTree({
                         draggable
                         onDragStart={(e) => {
                           e.dataTransfer.setData(
-                            "application/x-figmify-library-symbol",
+                            "application/x-braid-library-symbol",
                             JSON.stringify({
                               symbolDocId: item.docId,
                               symbolNodeId: item.defaultSymbolId,
@@ -471,7 +471,7 @@ export function LayerTree({
                     draggable
                     onDragStart={(e) => {
                       e.dataTransfer.setData(
-                        "application/x-figmify-ds-component",
+                        "application/x-braid-ds-component",
                         JSON.stringify({
                           componentName: asset.componentName,
                           figmaName: asset.figmaName,

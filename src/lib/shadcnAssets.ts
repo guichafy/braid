@@ -299,7 +299,7 @@ export function hasLibraryDocument(documents: ParsedFigDocument[]): boolean {
   return documents.some((doc) => doc.role === "design_system");
 }
 
-/** Figmify only has a library for the included profiles, the ones of `has_library` in the backend. */
+/** Braid only has a library for the included profiles, the ones of `has_library` in the backend. */
 export function canAttachLibrary(profileId: string | undefined, documents: ParsedFigDocument[]): boolean {
   return (profileId === "shadcn-ui" || profileId === "shadcn-base-ui") && !hasLibraryDocument(documents);
 }

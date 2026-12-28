@@ -14,7 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-const APP_DATA_DIR: &str = "dev.figmify.app";
+const APP_DATA_DIR: &str = "dev.braid.app";
 const TRUST_FILE_NAME: &str = "acp-adapter-trust-v1.json";
 const CONFIG_FILE_NAME: &str = "acp-config-v1.json";
 const TRUST_LEDGER_VERSION: u32 = 1;
