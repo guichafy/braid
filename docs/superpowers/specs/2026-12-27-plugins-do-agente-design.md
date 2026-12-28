@@ -1,7 +1,7 @@
 # Plugins e MCP do agente
 
 - **Data:** 27/12/2026
-- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. O PR 1 está na `main`, e o PR 2 é o que traz esta atualização. Os outros quatro estão pendentes.
+- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. Os PRs 1 e 2 estão na `main`, e o PR 3 é o que traz esta atualização. Os outros três estão pendentes.
 - **Plano:** [seis PRs](../plans/2026-12-27-plugins-do-agente.md).
 - **Reúne:** o desenho da aba **Plugins** e o do MCP do Braid enxuto, escrito em outra conversa. Este documento vale no lugar dos dois.
 - **Substitui:** a sub-aba **Skills e MCPs** e a decisão 3 (skills e MCPs por Design System) de [CLI, skills e MCPs do shadcn](2026-12-25-shadcn-cli-skills-mcp-design.md).
@@ -89,6 +89,7 @@ Medido em 27/12/2026, em uma pasta temporária, com os adaptadores que o app fix
 | O Codex recebeu uma skill por `additionalDirectories`, em `<pasta>/.agents/skills` | É o meio de entregar skills a ele |
 | No Devin, uma pasta de configuração própria removeu os MCPs e as skills de outros agentes e manteve o login. Continuaram as skills de `~/.agents/skills`, os subagentes de `~/.agents/agents`, as regras de `~/.devin` e o plugin da conta | O isolamento do Devin é parcial, e a tela precisa dizer isso |
 | O marketplace oficial da Anthropic tem 316 plugins em um único `marketplace.json`. 260 apontam para outro repositório, 55 para uma pasta do próprio e 1 para um comando | A busca lê um arquivo por fonte. O conteúdo de cada plugin só é consultado em **Revisar** |
+| Medido em 28/12/2026, com um servidor local que exige a credencial: o MCP e a CLI do shadcn 4.24.1 a leem de `.env.local`, na pasta aberta. O MCP foi iniciado também pelo app, no Claude Code e no Devin | Registries privados funcionam pelo MCP, e a tela não precisa de aviso. Um monorepo com o arquivo em outra pasta não foi testado |
 
 No código atual:
 
@@ -103,7 +104,7 @@ No código atual:
 
 A documentação do shadcn ([skills](https://ui.shadcn.com/docs/skills), [MCP para registries](https://ui.shadcn.com/docs/registry/mcp) e [MCP](https://ui.shadcn.com/docs/mcp), lidas em 27/12/2026) trata skill e MCP como complementares: a skill traz o contexto do projeto e as regras de composição, e o MCP busca e instala itens de registries.
 
-**Falta verificar:** se o MCP do shadcn lê credenciais de registries privados em `.env.local`, no PR 3. As medições estão em `scripts/check-agent-isolation.mjs`. O script termina com `FALHOU` na configuração do repositório no Devin, que é o caso do aceite.
+As medições de isolamento estão em `scripts/check-agent-isolation.mjs`. O script termina com `FALHOU` na configuração do repositório no Devin, que é o caso do aceite.
 
 ## Caminhos considerados
 
@@ -387,7 +388,7 @@ Uma entrega, um plano e seis PRs. Cada um deixa o app funcionando e atualiza os 
 0. **Verificações pendentes**, sem PR: o login do Codex na pasta própria, o Devin isolado pelo ACP, a entrega das instruções ao Claude Code e o login dele por `apiKeyHelper` ou por variáveis em `~/.claude/settings.json`. Se alguma falhar, o desenho volta para você antes do código.
 1. **Formato e montagem.** Leitura de plugins, armazenamento, hash e montagem da sessão, com o plugin do shadcn. Ainda sem uso na tela.
 2. **Isolamento e aba Plugins.** **Instalados**, a ação para conectar um projeto aberto, itens do repositório, o aceite da configuração do Devin, botão do MCP do Braid, **O que o agente recebe**, barra de mudanças e a barra sem **Catálogo**. A busca atual de skills e MCPs continua funcionando em **Explorar**. O isolamento e os itens do repositório entram juntos. Sem isso, quem usa `CLAUDE.md` ou `.mcp.json` os perderia sem ter como incluir de volta.
-3. **Aviso no chat e MCP enxuto.** O aviso **Conectar**, as 8 tools, as orientações e o teste de `.env.local` com registries privados. Se o MCP não ler esse arquivo, a tela informa a limitação. Entram juntos para nenhum projeto ficar sem o Braid e sem o shadcn.
+3. **Aviso no chat e MCP enxuto.** O aviso **Conectar**, as 8 tools, as orientações e o teste de `.env.local` com registries privados. O MCP lê esse arquivo, então a tela não ganhou aviso. Entram juntos para nenhum projeto ficar sem o Braid e sem o shadcn.
 4. **Padrão em Configurações.** Edição, atualização automática e aviso ao projeto personalizado. Até aqui, vale o padrão fixo do Braid.
 5. **Plugins de terceiros.** Plugins em **Explorar**, **Revisar**, instalação, itens internos, hooks e atualização.
 6. **Adicionar à mão.** MCP por pacote npm ou endereço, skill por repositório e chaves no cofre do sistema.
