@@ -597,6 +597,11 @@ fn run_provider_fixture(variant: &str) -> bool {
                         let before = read_config();
                         std::thread::sleep(Duration::from_millis(200));
                         entry["codexConfig"] = json!([before, read_config()]);
+                        if let Ok(title) = std::env::var("BRAID_TEST_NOT_STARTED") {
+                            let update = json!({"sessionUpdate": "tool_call", "toolCallId": "startup", "title": title, "status": "failed"});
+                            let params = json!({"sessionId": "recorded", "update": update});
+                            send(json!({"method": "session/update", "params": params}));
+                        }
                         json!({"sessionId": "recorded", "configOptions": options(&mode)})
                     }
                     "session/set_config_option" => {

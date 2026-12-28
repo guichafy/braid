@@ -832,9 +832,21 @@ pub(in crate::design_systems) mod tests {
         }
 
         pub async fn ask(&self, mode: Mode) -> Result<String, String> {
+            self.ask_about(mode, None, None).await
+        }
+
+        /// `target` has the ids of a document and of the screen attached from it.
+        pub async fn ask_about(
+            &self,
+            mode: Mode,
+            kind: Option<&str>,
+            target: Option<(String, String)>,
+        ) -> Result<String, String> {
             let emit = Arc::new(|_| {});
             let text = "Crie um botão".to_owned();
-            let sent = crate::send_prompt(&self.state, mode, text, None, None, None, None, None, emit);
+            let (doc, node) = target.unzip();
+            let kind = kind.map(str::to_owned);
+            let sent = crate::send_prompt(&self.state, mode, text, doc, node, None, kind, None, emit);
             sent.await.map_err(|error| error.to_string())?;
             let prompts = self.agent.requests("session/prompt");
             let blocks = prompts.last().unwrap()["params"]["prompt"].as_array().unwrap();
@@ -1301,7 +1313,7 @@ pub(in crate::design_systems) mod tests {
         // The request names what the session has, and nothing else.
         let text = screen.ask(Mode::Code).await.unwrap();
         assert!(text.contains("Skills desta sessão: deploy, lint, shadcn."), "{text}");
-        assert!(text.contains("O MCP shadcn foi solicitado"));
+        assert!(text.contains("use a skill shadcn e o MCP shadcn"), "{text}");
         screen.state.code.disconnect().await;
 
         // Turned off, it does not reach the next session.
@@ -1309,7 +1321,7 @@ pub(in crate::design_systems) mod tests {
         screen.set(PLUGIN, &[]).await.unwrap();
         screen.start(Mode::Code).await;
         let text = screen.ask(Mode::Code).await.unwrap();
-        assert!(text.contains("Skills desta sessão: deploy.") && text.contains("Sem o MCP shadcn"), "{text}");
+        assert!(text.contains("Skills desta sessão: deploy.") && !text.contains("MCP shadcn"), "{text}");
     }
 
     #[tokio::test]
@@ -1332,7 +1344,7 @@ pub(in crate::design_systems) mod tests {
         let screen = full(Recorded::new(AgentProvider::ClaudeCode, "default"), true).await;
         screen.start(Mode::Code).await;
         let text = screen.ask(Mode::Code).await.unwrap();
-        assert!(text.contains("get_shadcn_context") && text.contains("MCP do Braid"));
+        assert!(text.contains("MCP do Braid"), "{text}");
         screen.state.code.disconnect().await;
         screen.change(|place, scope| place.set_braid(scope, false)).await.unwrap();
         screen.start(Mode::Code).await;
@@ -1348,6 +1360,127 @@ pub(in crate::design_systems) mod tests {
                 assert!(!text.contains(&tool), "{kind:?} {tool}");
             }
         }
+    }
+
+    const FIGMA_ONLY: &str = "O MCP do Braid traz telas, tokens e vínculos do Figma. Use-o só se o pedido precisar deles.";
+    const OLD_INSTRUCTIONS: &str = "Se as instruções do repositório citarem tools do Braid que não estão na sessão, vale a lista atual.";
+    const PRIMITIVES: &str = "use `asChild` for polymorphic composition";
+
+    /// `has` tells whether the session has the official skill, the shadcn server and the one of Braid.
+    fn names_only(text: &str, has: [bool; 3], context: &str) {
+        let [skill, server, braid] = has;
+        assert_eq!(text.contains("a skill shadcn"), skill, "{context} {text}");
+        assert_eq!(text.contains(PRIMITIVES), !skill, "{context} {text}");
+        assert_eq!(text.contains("o MCP shadcn"), server, "{context} {text}");
+        assert_eq!(text.contains("use a CLI, com search e view"), !skill && !server, "{context} {text}");
+        assert_eq!(text.contains(FIGMA_ONLY), braid, "{context} {text}");
+        assert_eq!(text.contains("MCP do Braid"), braid, "{context} {text}");
+        assert!(text.contains("`npx shadcn@4.24.1`") && text.contains("This is the default library."), "{context} {text}");
+        for tool in crate::mcp_server::code_tool_names(true).iter().chain(&crate::mcp_server::session_tool_names(true)) {
+            assert!(!text.contains(tool.as_str()), "{context} {tool}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_names_only_what_the_session_has() {
+        let screen = Screen::new();
+        screen.put("AGENTS.md", "Consulte `get_code_connect`.");
+        // It has the same name, and nobody knows what it explains.
+        screen.put(".claude/skills/shadcn/SKILL.md", "---\nname: shadcn\ndescription: x\n---\n");
+        screen.connect().await;
+        for (skill, server, braid) in [(true, true, true), (true, false, true), (false, true, true), (false, false, true), (true, true, false), (false, false, false)] {
+            let mut on = Vec::new();
+            on.extend(skill.then_some("skill:shadcn"));
+            on.extend(server.then_some("mcp:shadcn"));
+            screen.set(PLUGIN, &on).await.unwrap();
+            screen.change(move |place, scope| place.set_braid(scope, braid)).await.unwrap();
+            screen.start(Mode::Code).await;
+            let text = screen.ask(Mode::Code).await.unwrap();
+            let context = format!("{skill} {server} {braid}");
+            names_only(&text, [skill, server, braid], &context);
+            assert_eq!(text.to_lowercase().contains("skill"), skill, "{context} {text}");
+            assert!(!text.contains("instruções do repositório"), "{context} {text}");
+        }
+
+        screen.include("skill:.claude/skills/shadcn").await.unwrap();
+        screen.include("instructions:AGENTS.md").await.unwrap();
+        screen.start(Mode::Code).await;
+        let text = screen.ask(Mode::Code).await.unwrap();
+        names_only(&text, [false; 3], "the skill of the project");
+        assert!(text.contains("Skills desta sessão: shadcn.") && text.contains(OLD_INSTRUCTIONS), "{text}");
+        screen.state.code.disconnect().await;
+    }
+
+    /// Any of these files may be older than the list of tools.
+    #[tokio::test]
+    async fn the_instructions_of_the_repository_bring_one_warning_about_old_tools() {
+        for included in [&[][..], &["CLAUDE.md"], &["AGENTS.md"], &["CLAUDE.md", "AGENTS.md"]] {
+            let screen = Screen::new();
+            screen.connect().await;
+            for file in ["CLAUDE.md", "AGENTS.md"] {
+                screen.put(file, &format!("Regras de {file}."));
+            }
+            for file in included {
+                screen.include(&format!("instructions:{file}")).await.unwrap();
+            }
+            screen.start(Mode::Code).await;
+            let text = screen.ask(Mode::Code).await.unwrap();
+            assert_eq!(text.matches(OLD_INSTRUCTIONS).count(), usize::from(!included.is_empty()), "{included:?} {text}");
+            assert_eq!(text.matches("vale a lista atual").count(), usize::from(!included.is_empty()), "{included:?} {text}");
+            screen.state.code.disconnect().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_did_not_start_or_a_custom_agent_changes_the_request() {
+        for (title, has) in [("mcp__shadcn__startup", [true, false, true]), ("mcp__braid__startup", [true, true, false])] {
+            let mut agent = Recorded::new(AgentProvider::Codex, "read-only");
+            agent.config.env.insert("BRAID_TEST_NOT_STARTED".into(), title.into());
+            let screen = Screen::with(agent);
+            screen.connect().await;
+            let (session, errors) = screen.start(Mode::Code).await;
+            assert_eq!((session.failed.len(), errors.len()), (1, 1), "{title} {errors:?}");
+            names_only(&screen.ask(Mode::Code).await.unwrap(), has, title);
+            screen.state.code.disconnect().await;
+        }
+        let screen = Screen::with(Recorded::new(AgentProvider::Custom, "default"));
+        screen.connect().await;
+        screen.start(Mode::Code).await;
+        names_only(&screen.ask(Mode::Code).await.unwrap(), [false, true, true], "Personalizado");
+        screen.state.code.disconnect().await;
+    }
+
+    /// The changes of a frame and the token task also have no screen in the text, for reasons of their own.
+    #[tokio::test]
+    async fn a_request_with_data_of_its_own_is_not_one_without_a_screen() {
+        let screen = Screen::new();
+        screen.put("AGENTS.md", "Regras.");
+        screen.connect().await;
+        screen.include("instructions:AGENTS.md").await.unwrap();
+        let target = {
+            let mut ws = screen.state.workspace.lock();
+            ws.documents = WorkspaceState::initialize_with_sample().documents;
+            let doc = ws.documents[1].id.clone();
+            crate::workspace::baseline::save(&mut ws, &doc, "2:18").unwrap();
+            (doc, "2:18".to_owned())
+        };
+        screen.start(Mode::Code).await;
+        for (kind, attached, general) in [
+            (None, true, true),
+            (Some("design_diff"), true, true),
+            (Some("tokens_configure"), false, false),
+            (Some("tokens_suggest"), false, false),
+        ] {
+            let text = screen.ask_about(Mode::Code, kind, attached.then(|| target.clone())).await.unwrap();
+            assert!(text.contains("Use o MCP do Braid apenas para leitura.") && !text.contains(FIGMA_ONLY), "{kind:?} {text}");
+            assert_eq!(text.contains("Braid target:"), attached, "{kind:?}");
+            for only_general in ["use a skill shadcn e o MCP shadcn", OLD_INSTRUCTIONS] {
+                assert_eq!(text.contains(only_general), general, "{kind:?} {text}");
+            }
+            // The token task gets the whole profile, as Designer does.
+            assert_eq!(text.contains(PRIMITIVES), !general, "{kind:?} {text}");
+        }
+        screen.state.code.disconnect().await;
     }
 
     #[tokio::test]

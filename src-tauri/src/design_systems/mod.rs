@@ -187,6 +187,16 @@ impl DesignSystemProfile {
     /// Generate precise technical API rules derived automatically from Layer 2 (`spec`)
     /// and Layer 3 (`primitives`) so Devin CLI never confuses Radix `asChild` vs Base UI `render`.
     pub fn build_acp_context_block(&self) -> String {
+        self.context_block(false)
+    }
+
+    /// The block of a request of Desenvolvedor. `skill` tells whether the session has the official shadcn
+    /// skill, which already explains `asChild` and `render`.
+    pub(crate) fn code_context_block(&self, skill: bool) -> String {
+        self.context_block(skill && self.spec == "shadcn-registry")
+    }
+
+    fn context_block(&self, skill_explains: bool) -> String {
         let spec_note = match self.spec.as_str() {
             "shadcn-registry" => format!(
                 "Open-code shadcn Registry (`components.json`, local UI primitives under `{}`{})",
@@ -211,6 +221,8 @@ impl DesignSystemProfile {
         };
 
         let primitives_note = match self.primitives.as_str() {
+            "base-ui" if skill_explains => "Base UI (`@base-ui/react`).",
+            "radix-ui" if skill_explains => "Radix UI.",
             "proprietary" => "Proprietary Design System primitives: follow strictly the component props documented in Code Connect and the component catalog; do NOT assume Radix `asChild` or Base UI `render`.",
             "base-ui" => "Base UI (`@base-ui/react`): use the `render` prop for polymorphic composition (DO NOT use Radix `asChild`), and style states with `data-open`, `data-checked`, `data-disabled`.",
             "radix-ui" => "Radix UI: use `asChild` for polymorphic composition and `data-[state=...]` attributes for state styling.",
@@ -1555,6 +1567,31 @@ mod tests {
             created.catalog_components[0].import_path,
             "@studio/ui/button"
         );
+    }
+
+    #[test]
+    fn the_official_skill_replaces_only_the_use_of_radix_and_base() {
+        let mut ds = DesignSystemStore::default().active().clone();
+        ds.prompt_guidelines = "Use a marca.".into();
+        ds.token_config.notes = Some("Notas dos tokens.".into());
+        for (primitives, name, usage) in [
+            ("radix-ui", "Radix UI", Some(": use `asChild` for polymorphic composition and `data-[state=...]` attributes for state styling")),
+            ("base-ui", "Base UI (`@base-ui/react`)", Some(": use the `render` prop for polymorphic composition (DO NOT use Radix `asChild`), and style states with `data-open`, `data-checked`, `data-disabled`")),
+            // The skill does not explain these.
+            ("react-aria", "React Aria Components: prefer `onPress`", None),
+            ("native", "Native semantic HTML5", None),
+            ("proprietary", "Proprietary Design System primitives", None),
+        ] {
+            ds.primitives = primitives.into();
+            let full = ds.build_acp_context_block();
+            assert!(full.contains(&format!("`{primitives}` — {name}{}", usage.unwrap_or_default())), "{full}");
+            assert_eq!(ds.code_context_block(false), full);
+            // Only that sentence goes: brand, tokens, guidelines, package and imports are the same.
+            assert_eq!(ds.code_context_block(true), full.replace(usage.unwrap_or("-"), if usage.is_some() { "" } else { "-" }));
+        }
+        ds.primitives = "radix-ui".into();
+        ds.spec = "npm-package".into();
+        assert_eq!(ds.code_context_block(true), ds.build_acp_context_block());
     }
 
     #[test]

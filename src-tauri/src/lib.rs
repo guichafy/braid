@@ -1702,13 +1702,20 @@ async fn send_prompt(
             .filter(|name| token_task.is_none() || name.as_str() != "get_design_grounding")
             .cloned()
             .collect();
-        let ds_header = ws.active_ds().build_acp_context_block();
+        let general = !design && token_task.is_none();
+        let ds_header = if general {
+            ws.active_ds().code_context_block(session.has_item(design_systems::shadcn::SKILL))
+        } else {
+            ws.active_ds().build_acp_context_block()
+        };
         let mut enriched = if analysis {
             agent_turn::analysis_prompt(
                 &prompt,
                 &ds_header,
                 target.as_ref().map(|(doc, ir)| (doc.as_str(), ir)),
             )
+        } else if general && target.is_none() {
+            agent_turn::detached_prompt(&prompt, &ds_header, &tools)
         } else {
             agent_turn::prompt(
                 mode,
@@ -1729,12 +1736,16 @@ async fn send_prompt(
             enriched.push_str(&skills::multi_pass(mode, session.mcp_attached,
                 session.devtools_attached && session.mcp_live && visual_reference.is_some() && target.is_some()));
         }
-        if !design && token_task.is_none() {
-            if design_systems::shadcn::uses_registry(&ws) {
-                let shadcn = session.has_server("shadcn");
-                enriched.push_str(&design_systems::shadcn::guidance(&ws, session.mcp_attached, shadcn));
-            }
+        if general {
+            enriched.push_str(&design_systems::shadcn::guidance(
+                &ws,
+                session.has_item(design_systems::shadcn::SKILL),
+                session.has_server("shadcn"),
+            ));
             enriched.push_str(&plugins::guidance(&session.sent));
+            if session.sent.iter().any(|entry| entry.starts_with("repository/instructions:")) {
+                enriched.push_str(agent_turn::OLD_INSTRUCTIONS);
+            }
         }
         if let Some(kind) = token_task {
             let task = build_token_task_instructions(&ws, repo, kind, &tools);

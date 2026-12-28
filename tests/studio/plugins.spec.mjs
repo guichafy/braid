@@ -1498,6 +1498,60 @@ test("without its MCP server, Desenvolvedor does not say that it is ready", asyn
   await expect(server).toHaveText("Figma configurado");
 });
 
+/** What each of the two places of Tokens asks Desenvolvedor about the colors of the frame. */
+async function colorRequests(page) {
+  const asked = [];
+  const read = async () => {
+    await expect(prompt(page)).toHaveValue(/sinalize cores sem correspondência/);
+    await expect(chat(page, "Desenvolvedor").getByRole("checkbox", { name: "Anexar" })).toBeChecked();
+    asked.push(await prompt(page).inputValue());
+    await prompt(page).fill("");
+  };
+  await openDesigner(page, "tokens");
+  await button(page, "Revisar frame no código").click();
+  await read();
+  await openDesigner(page, "tokens");
+  const design = chat(page, "Designer");
+  if (!await design.isVisible()) await button(page, "Configurar com agente").click();
+  const option = button(design, "Revisar cores sem token no frame (em Desenvolvedor)");
+  if (!await option.isVisible()) await button(design, "Sugestões de pedido").click();
+  await option.click();
+  await read();
+  return asked;
+}
+
+test("the review of colors names a tool only when Desenvolvedor has the Figma tools", async ({ page }) => {
+  const withTool = "Revise os desvios de cor do frame em tokenDrift, de get_implementation_context. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.";
+  const without = "Revise as cores sem token no frame anexado e compare-as com os tokens do projeto. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.";
+  await button(page, "Criar tela em branco").click();
+  expect(await colorRequests(page)).toEqual([withTool, withTool]);
+
+  // Before connecting, the switch of the project tells.
+  const turn = async (on) => {
+    await openPlugins(page);
+    await toggle(catalog(page), "Braid").click();
+    await expect(toggle(catalog(page), "Braid")).toBeChecked({ checked: on });
+  };
+  await turn(false);
+  expect(await colorRequests(page)).toEqual([without, without]);
+
+  // Then it is the session, also when the server of a project that has it did not start.
+  await turn(true);
+  await page.evaluate(() => { window.failedServers = ["braid/mcp:braid"]; });
+  await openDeveloper(page, "app");
+  await connect(developer(page)).click();
+  await expect(connected(developer(page))).toBeVisible();
+  expect(await colorRequests(page)).toEqual([without, without]);
+
+  await page.evaluate(() => { window.failedServers = []; });
+  await openDeveloper(page, "app");
+  await connected(developer(page)).click();
+  await connect(developer(page)).click();
+  await expect(connected(developer(page))).toBeVisible();
+  await turn(false);
+  expect(await colorRequests(page)).toEqual([withTool, withTool]);
+});
+
 test("the bar says what reconnecting does", async ({ page }) => {
   const note = reconnectNote;
   await follow(page);

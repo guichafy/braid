@@ -698,11 +698,11 @@ pub(crate) const CODE_TOOLS: [&str; 8] = ["list_frames", "get_implementation_con
 
 **Arquivos:** modificar `mcp_server/mod.rs` (`initialize_result` e descrições), `acp/turn.rs`, `design_systems/shadcn.rs`, `design_systems/mod.rs` (`build_acp_context_block`) e `templates/web/common/_AGENTS.md`.
 
-- Instruções do servidor no Desenvolvedor: `Figma data of this project: screens, assets, tokens and links to code. Use it when the request involves a Figma screen, token or linked component. For shadcn/ui components and registries, use the shadcn skill and MCP.`
+- Instruções do servidor no Desenvolvedor: `Figma data of this project: screens, assets, tokens and links to code. Use it when the request involves a Figma screen, token or linked component. For shadcn/ui components and registries, use the shadcn skill and MCP when this session has them.`
 - Pedido sem tela, com o MCP: `O MCP do Braid traz telas, tokens e vínculos do Figma. Use-o só se o pedido precisar deles.` Sem o MCP, nada é citado.
 - `shadcn::guidance(ws, shadcn: bool)`, com `true` quando o MCP do shadcn está na sessão, perde os dados do projeto e `get_shadcn_context`, e manda usar a skill e o MCP, ou `npx shadcn@4.24.1` quando faltarem. Continuam a versão fixa, `--dry-run`, `--diff`, a autorização antes de instalar ou substituir e o conteúdo externo tratado como dado.
 - Com shadcn, o bloco do perfil mantém marca, tokens e diretrizes e perde a explicação dos primitivos. No Designer e em `template_studio.rs`, continua inteiro. O corte vale só para o pedido do Desenvolvedor, e o teste de `iteration/experiment.rs` não muda.
-- Se `session.sent` tiver `repository/instructions:AGENTS.md`: `Se um AGENTS.md citar tools do Braid que não estão na sessão, vale a lista atual.`
+- Se `session.sent` tiver algum `repository/instructions:*`, como `CLAUDE.md` ou `AGENTS.md`, uma única vez: `Se as instruções do repositório citarem tools do Braid que não estão na sessão, vale a lista atual.`
 - O modelo `_AGENTS.md` perde a seção **Integração com o Braid (MCP)**. Projetos existentes não são alterados.
 
 - [ ] **Passo 1: testes que falham** em `turn.rs` e `shadcn.rs`: `a_request_without_a_screen_orders_no_braid_tool`, `without_the_braid_server_no_tool_is_named`, `shadcn_guidance_names_the_skill_the_server_and_the_pinned_cli`, `design_guidance_is_unchanged` (compara com o texto atual, copiado para o teste) e `new_projects_have_no_braid_section`.

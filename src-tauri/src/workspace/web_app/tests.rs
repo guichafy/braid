@@ -280,6 +280,19 @@ fn profiles_choose_their_stack() {
 }
 
 #[test]
+fn new_projects_have_no_braid_section() {
+    for ds in profiles() {
+        for files in [render("Loja", &ds).unwrap(), render_code("Loja", &ds).unwrap()] {
+            let guide = text(&files, "AGENTS.md");
+            assert!(guide.contains("## Dados") && guide.contains("\n\n## Antes de concluir\n"), "{guide}");
+            for word in ["Integração com o Braid", "MCP", "get_"] {
+                assert!(!guide.contains(word), "{}: {word}", ds.id);
+            }
+        }
+    }
+}
+
+#[test]
 fn personal_apps_start_without_components() {
     let plain = render("Loja", &personal()).unwrap();
     assert!(!plain

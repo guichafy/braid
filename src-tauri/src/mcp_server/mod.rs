@@ -312,7 +312,7 @@ pub(crate) fn negotiate_protocol_version(requested: Option<&str>) -> &'static st
 fn initialize_result(params: &Value, read_only: bool) -> Value {
     let version = negotiate_protocol_version(params.get("protocolVersion").and_then(Value::as_str));
     let instructions = if read_only {
-        "Read-only Braid MCP context for inspecting designs, tokens, and Code Connect mappings. Start with list_frames, get_active_design_system, and get_implementation_context (paginating nextOffset until null); check get_code_connect, list_components, and get_shadcn_context before editing code."
+        "Figma data of this project: screens, assets, tokens and links to code. Use it when the request involves a Figma screen, token or linked component. For shadcn/ui components and registries, use the shadcn skill and MCP when this session has them."
     } else {
         "Braid MCP server for inspecting designs and editing layers on the active Canvas. Inspect list_frames, list_component_sets, list_variable_collections, and get_design_tokens first; prefer compose_frame with Auto Layout, semantic tokens, and real library instances, and verify results with get_implementation_context."
     };
@@ -718,6 +718,9 @@ fn stdio_schemas(access: Access, live_bridge: bool) -> Value {
     let mut tools = schemas_for(access);
     if access == Access::Code {
         let known = tools.as_array_mut().unwrap();
+        let context = context::code_schema();
+        let same = known.iter_mut().find(|tool| tool["name"] == context["name"]);
+        *same.expect("get_implementation_context is a read tool") = context;
         known.extend(code_context::schemas());
         known.push(json!({
             "name": COMPARE_PREVIEW,
