@@ -79,6 +79,7 @@ import type {
   SavedThemeOperation,
   ThemeContext,
   ThemeScope,
+  ToolkitDefault,
   ShadcnThemeInput,
   ShadcnThemePreview,
   ThemeImportKind,
@@ -415,7 +416,14 @@ export const api = {
   connectToolkit: (seen: SeenItem[]) => invoke<AgentSetup>("connect_toolkit", { seen }),
   // Only the offer of the chat goes away.
   dismissToolkit: () => invoke<AgentSetup>("dismiss_toolkit"),
-  followDefault: (seen: SeenItem[]) => invoke<AgentSetup>("follow_toolkit_default", { seen }),
+  // `profile` is the one of the setup on the screen, here and in the answer. Another one is refused.
+  followDefault: (profile: string, seen: SeenItem[]) => invoke<AgentSetup>("follow_toolkit_default", { profile, seen }),
+  listToolkitDefaults: () => invoke<ToolkitDefault[]>("list_toolkit_defaults"),
+  // Accepting is the same as `followDefault`. After a refusal, only another change asks again.
+  answerDefaultUpdate: (profile: string, digest: string, accept: boolean) =>
+    invoke<AgentSetup>("answer_default_update", { profile, digest, accept }),
+  // Always changes the default, and answers the setup of `scope`.
+  acceptBuiltin: (scope: SetupScope, key: string) => invoke<AgentSetup>("accept_builtin_package", { scope, key }),
   getAgentDelivery: () => invoke<Delivery>("get_agent_delivery"),
   importShadcnRegistry: (source: string) =>
     invokeWithWorkspace<ImportRegistryResponse>("import_shadcn_registry", { source }),

@@ -28,7 +28,10 @@ interface Props {
 export function SetupDialog({ asked, locked, confirm, ...rest }: Props) {
   const { shown } = asked;
   if (asked.kind === "return") {
-    return <ReturnDialog {...rest} locked={locked} setup={shown} onConfirm={(seen) => confirm(() => api.followDefault(seen))} />;
+    return (
+      <ReturnDialog {...rest} locked={locked} setup={shown}
+        onConfirm={(seen) => confirm(() => api.followDefault(shown.profile, seen))} />
+    );
   }
   if (asked.kind === "remove") {
     const { pkg } = asked;

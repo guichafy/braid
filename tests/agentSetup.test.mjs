@@ -26,7 +26,7 @@ const pkg = (key, items, more = {}) => ({
   docs: null, builtin: false, known: true, items, unsupported: [], ...more,
 });
 const setup = (more) => ({
-  designSystem: "shadcn/ui", defaultKey: "shadcn", connected: true, customized: false, dismissed: false, braid: true,
+  profile: "shadcn-ui", designSystem: "shadcn/ui", defaultKey: "shadcn", connected: true, customized: false, dismissed: false, braid: true,
   notice: null, connects: [], packages: [], repository: [], market: { sources: [], items: [], damaged: false }, ...more,
 });
 const delivery = (...ids) => ({

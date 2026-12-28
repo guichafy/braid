@@ -82,6 +82,14 @@ Se o projeto foi conectado e o agente não, o aviso mostra o motivo e oferece **
 
 O que foi incluído de **Encontrados no repositório** e a chave do **Braid** não dependem dessa conexão. Enquanto houver algo do repositório que não foi incluído ou que mudou desde a inclusão, uma linha no chat informa, por exemplo, “AGENTS.md não incluído” e leva a essa lista. Ela aparece também em projetos criados pelo Braid. Um arquivo de instruções não conta quando outro que foi incluído já traz todo o conteúdo dele, como o `CLAUDE.md` que importa o `AGENTS.md`. A lista e **O que o agente recebe** dizem em qual arquivo o conteúdo está. Se esse outro arquivo mudar e esperar uma revisão, os dois voltam a contar. Com um agente **Personalizado**, só os MCPs contam nessa linha, e **Este projeto usa shadcn/ui** separa os itens que ficam ligados só para os outros agentes.
 
+#### Quando o padrão muda
+
+O padrão de um Design System vale para os projetos deste computador que o seguem. Eles recebem a mudança na próxima conexão, sem que o Braid altere os arquivos deles.
+
+- **Projeto personalizado:** mantém o que tem até a pessoa aceitar o padrão novo. Aceitar descarta a personalização. Depois de uma recusa, só outra mudança do padrão volta a contar como atualização, mesmo que o perfil use outro padrão por um tempo. Se o padrão ou o perfil ativo mudar antes da resposta, ela é recusada.
+- **Fora da atualização:** o que foi incluído de **Encontrados no repositório** e a chave do **Braid** são escolhas do projeto. O padrão só dá o valor inicial da chave.
+- **Versão nova do plugin que acompanha o app:** atualizar o Braid não troca a versão aprovada. Ela continua valendo até a pessoa aceitar a nova, uma vez para cada padrão. O que estava ligado continua ligado, e o que a versão nova acrescenta entra desligado.
+
 #### O que cada agente recebe
 
 | Agente | Skills | MCPs | Instruções | Comandos, subagentes e hooks |
@@ -134,7 +142,7 @@ Um arquivo danificado não impede a conexão nem aprova nada:
 | Arquivo danificado | O que acontece | Quando recomeça |
 | --- | --- | --- |
 | Do projeto | O agente conecta sem os itens, com aviso, e nada do projeto aparece como aprovado. O Devin volta a perguntar sobre o repositório. | Na primeira mudança, sem aprovações |
-| Do padrão do Design System | Os projetos que o seguem conectam sem os itens. | Ao conectar ou criar um projeto, voltar ao padrão ou mudar um item que depende dele. Volta com o que acompanha o app, tudo desligado, menos o MCP do Braid |
+| Do padrão do Design System | Os projetos que o seguem conectam sem os itens. | Ao conectar ou criar um projeto, voltar ao padrão, mudar o próprio padrão ou um item que depende dele. Volta com o que acompanha o app, tudo desligado, menos o MCP do Braid |
 | Das fontes de **Explorar** | Voltam só as fontes que acompanham o app. As que a pessoa adicionou somem, e o que já foi instalado continua. | Ao atualizar ou mudar as fontes |
 
 O arquivo antigo é guardado como `*.damaged.json`, no lugar de uma cópia anterior.

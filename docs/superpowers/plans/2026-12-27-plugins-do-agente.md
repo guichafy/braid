@@ -192,7 +192,7 @@ pub(crate) struct ProjectState {
     pub repository: BTreeMap<String, String>,   // repository item id → hash that was included
     pub packages: BTreeMap<String, BTreeMap<String, Approval>>, // profile id → approvals, only when customized
     pub customized: BTreeSet<String>,         // profile ids that do not follow the default if their choice is erased
-    pub seen_default: BTreeMap<String, String>, // profile id → digest of the default last accepted or refused
+    pub seen_defaults: BTreeMap<String, BTreeMap<String, String>>, // profile id → default key → digest last customized or refused
 }
 pub(crate) struct PluginStore { root: PathBuf }
 impl PluginStore {
@@ -542,7 +542,7 @@ removePackage(scope, key): AgentSetup                     // remove_package
 setBraidMcp(scope, enabled): AgentSetup                 // set_braid_mcp
 setRepositoryItem(id, hash, included): AgentSetup         // set_repository_item
 connectToolkit(): AgentSetup                              // connect_toolkit
-followDefault(): AgentSetup                               // follow_toolkit_default, "Voltar ao padrão"
+followDefault(profile, seen): AgentSetup                  // follow_toolkit_default, "Voltar ao padrão"
 getAgentDelivery(): Delivery                              // get_agent_delivery
 acpConnect(mode): AcpSessionInfo                          // approveMcps, omitBraid e omitDevtools saem
 ```
@@ -550,7 +550,7 @@ acpConnect(mode): AcpSessionInfo                          // approveMcps, omitBr
 - `connectToolkit` conecta o projeto ao padrão. Em um projeto sem personalização, também grava o padrão atual com `save_default`, para que uma versão nova do app não troque o pacote sozinha. Em um clone com personalização, mantém a escolha e aprova só o que o padrão já aprovou. `followDefault` conecta e apaga a personalização do perfil ativo, no repositório e nos dados do app.
 - Instalar ou mudar um item exige o projeto conectado. Antes disso, **Explorar** mostra `Use o padrão do <Design System> para instalar.`
 - O texto de `shadcn::guidance` e de `acp/turn.rs` passa a olhar as tools e os itens da sessão, no lugar das exclusões. Sem o MCP do Braid, nenhuma tool dele é citada.
-- A primeira mudança em um projeto que segue o padrão o personaliza: copia as aprovações do padrão, grava `Choice` no repositório e registra `seen_default`. `setBraidMcp` e `setRepositoryItem` não personalizam.
+- A primeira mudança em um projeto que segue o padrão o personaliza: copia as aprovações do padrão, grava `Choice` no repositório e registra `seen_defaults`. `setBraidMcp` e `setRepositoryItem` não personalizam.
 - `connectToolkit` e o primeiro `acp_connect` gravam o valor inicial de `braid` no projeto. Depois disso, o padrão não o altera.
 - `removePackage` no projeto tira o nome da `Choice`. Ligar um MCP desliga o de mesmo nome em outro pacote.
 - `setRepositoryItem` recusa um hash diferente do atual: a pessoa aprovou outro conteúdo.
@@ -730,16 +730,18 @@ Branch `feat/design-system-defaults`. Skills: `tauri-ipc-command` e `studio-e2e-
 **Produz:**
 
 ```ts
-interface AgentSetup { /* … */ defaultUpdate: { losing: string[] } | null; builtinUpdate: { key: string; version: string } | null }
+interface AgentSetup { /* … */ profile: string; defaultUpdate: { digest: string; losing: string[] } | null; builtinUpdate: { key: string; version: string } | null }
 listToolkitDefaults(): { key: string; name: string }[]     // list_toolkit_defaults
-answerDefaultUpdate(accept: boolean): AgentSetup            // answer_default_update
-acceptBuiltin(key: string): AgentSetup                      // accept_builtin_package
+answerDefaultUpdate(profile: string, digest: string, accept: boolean): AgentSetup   // answer_default_update
+acceptBuiltin(scope: SetupScope, key: string): AgentSetup          // accept_builtin_package
 ```
 
 - Todos os comandos com `scope` aceitam `default`, sem repositório aberto. Mudar o padrão não reescreve projetos: quem segue lê o conjunto novo na próxima conexão.
-- `defaultUpdate` aparece em um projeto personalizado cujo `seen_default` difere do digest atual. Aceitar faz o mesmo que `followDefault`. Recusar registra o digest atual, e só outra mudança avisa de novo.
-- `losing` lista, com os nomes da tela, os pacotes e itens que mudariam.
-- `builtinUpdate` aparece quando o app traz um digest diferente do aprovado. Até aceitar, vale a versão aprovada, que continua em `files/`.
+- `defaultUpdate` aparece em um projeto personalizado cujo digest em `seen_defaults`, do perfil e do padrão atuais, difere do digest de agora. Aceitar faz o mesmo que `followDefault`. Recusar registra o digest atual, e só outra mudança avisa de novo. A resposta leva o `digest` que a tela mostrou, porque o padrão pode mudar em **Configurações** com o aviso aberto. Com outro digest, ela é recusada.
+- `seen_defaults` tem um digest por perfil e padrão, como `connected`: o perfil pode trocar de padrão e voltar, e a recusa de um não pode valer para o outro. O nome é novo porque arquivos com `seenDefault`, de texto, seriam lidos como danificados. O campo antigo é ignorado.
+- `answerDefaultUpdate` e `followDefault` levam o `profile` que a tela mostrou, e outro é recusado: dois perfis podem usar o mesmo padrão, com o mesmo digest, e cada um tem a sua personalização.
+- `losing` lista, com os nomes da tela, os pacotes e itens que mudariam. Pode vir vazio ou com nomes repetidos.
+- `builtinUpdate` aparece quando o app traz um digest diferente do aprovado. Até aceitar, vale a versão aprovada, que continua em `files/`. `acceptBuiltin` muda sempre o padrão, o do `scope` ou o do projeto aberto, e responde com o conjunto do `scope`. Só o que estava ligado continua ligado: o que a versão nova acrescenta entra desligado, porque ninguém o revisou.
 - `listToolkitDefaults` traz `shadcn/ui` e os perfis do projeto aberto que não usam shadcn.
 
 - [ ] **Passo 1: testes que falham:**

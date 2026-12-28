@@ -46,7 +46,7 @@ const MAX_MARKET_BYTES: u64 = 8 * 1024 * 1024;
 /// How many times another process may get in the way while a package is put in place.
 const ATTEMPTS: usize = 5;
 /// Shared by every profile of the shadcn architecture.
-const SHADCN: &str = "shadcn";
+pub(super) const SHADCN: &str = "shadcn";
 
 /// Source of the packages that come with the app. No repository has this name.
 pub(super) const BUILTIN: &str = "braid";
@@ -120,8 +120,9 @@ pub(crate) struct ProjectState {
     /// Profiles that the person customized here. Without the choice of one of them, which a pull can erase, the
     /// default must not bring back what was turned off or removed.
     pub customized: BTreeSet<String>,
-    /// Profile id → digest of the default last accepted or refused.
-    pub seen_default: BTreeMap<String, String>,
+    /// Profile id → default key → digest of that default when the person last customized or refused it. Files of
+    /// before have `seenDefault`, with one digest per profile, which cannot tell of which default it is.
+    pub seen_defaults: BTreeMap<String, BTreeMap<String, String>>,
     /// Hash of the configuration of Devin in the repository that the person accepted.
     pub devin: Option<String>,
 }
@@ -274,13 +275,11 @@ impl PluginStore {
             Err(e) if e.kind() == ErrorKind::InvalidData => true,
             Err(_) => return Err(not_read(DEFAULT_SET)),
         };
-        let mut set = DefaultSet::default();
-        for (approval, mut files) in builtin(key)? {
-            let package = read_package(PackageKind::Plugin, &mut files, None)?;
-            let on = if is_damaged { BTreeSet::new() } else { approval.on };
-            set.packages.insert(package.key(), Approval { on, ..approval });
+        let mut packages = builtin_approvals(key)?;
+        if is_damaged {
+            packages.values_mut().for_each(|it| it.on.clear());
         }
-        Ok((set, is_damaged))
+        Ok((DefaultSet { packages, ..Default::default() }, is_damaged))
     }
 
     fn default_path(&self, key: &str) -> PathBuf {
@@ -608,6 +607,15 @@ pub(crate) fn builtin(key: &str) -> AppResult<Vec<(Approval, Vec<PackageFile>)>>
         return Ok(Vec::new());
     }
     Ok(vec![shadcn_plugin()?])
+}
+
+/// What a default starts with in this version of the app, by `Package::key`.
+pub(super) fn builtin_approvals(key: &str) -> AppResult<BTreeMap<String, Approval>> {
+    let packages = builtin(key)?.into_iter().map(|(approval, mut files)| {
+        let package = read_package(PackageKind::Plugin, &mut files, None)?;
+        Ok((package.key(), approval))
+    });
+    packages.collect()
 }
 
 /// The JSON files are fixed text: the digest must not change from one build to the next.
@@ -1418,7 +1426,7 @@ mod tests {
             connected: [("shadcn-ui".to_owned(), "shadcn".to_owned())].into(),
             braid: Some(false),
             packages: [("shadcn-ui".to_owned(), set("a").packages)].into(),
-            seen_default: [("shadcn-ui".to_owned(), "b".to_owned())].into(),
+            seen_defaults: [("shadcn-ui".to_owned(), [("shadcn".to_owned(), "b".to_owned())].into())].into(),
             ..Default::default()
         };
         store.save_project(repo, &state).unwrap();
@@ -1439,6 +1447,26 @@ mod tests {
         let set = store.default_set("other").unwrap();
         assert!(set.braid);
         assert!(set.packages["mcp:a"] == Approval::default());
+    }
+
+    /// Another type under the same name would make the whole file damaged.
+    #[test]
+    fn a_project_with_one_seen_default_per_profile_keeps_its_approvals() {
+        let (_folder, store) = store();
+        let repo = Path::new("/repo");
+        let saved = ProjectState {
+            connected: [("shadcn-ui".to_owned(), "shadcn".to_owned())].into(),
+            packages: [("shadcn-ui".to_owned(), set("a").packages)].into(),
+            customized: ["shadcn-ui".to_owned()].into(),
+            devin: Some("accepted".into()),
+            ..Default::default()
+        };
+        store.save_project(repo, &saved).unwrap();
+        let path = store.state_path(PROJECTS, b"/repo");
+        let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file["seenDefault"] = serde_json::json!({ "shadcn-ui": "b" });
+        fs::write(&path, file.to_string()).unwrap();
+        assert!(store.read_project(repo).unwrap().expect("not damaged") == saved);
     }
 
     #[test]
