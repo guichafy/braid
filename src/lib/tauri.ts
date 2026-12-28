@@ -1,4 +1,3 @@
-import { withMarketplace } from "../agent/toolkit";
 import type { TextBox, Typography } from "./textLayout";
 import type { BrowserAction, BrowserFrame, InspectedElement, OpenBrowser } from "../agent/browser";
 import type { ConflictAction, DevServerSnapshot, EnvironmentReport } from "../agent/devServer";
@@ -34,7 +33,6 @@ import type {
   ComponentStylePlan,
   CreateDesignSystemInput,
   Delivery,
-  DesignToolkit,
   DevinRepository,
   MarketplaceItem,
   MarketplacePreview,
@@ -54,6 +52,8 @@ import type {
   LintPreset,
   LintReport,
   McpSessionActivity,
+  SeenItem,
+  SetupPackage,
   SetupScope,
   DesignPlan,
   DesignScreen,
@@ -396,28 +396,24 @@ export const api = {
     invokeWorkspace("init_shadcn_project", { confirmedInstall }),
   buildShadcnRegistry: () => invoke<OwnRegistry>("build_shadcn_registry"),
   previewMarketplaceSource: (input: string) => invoke<MarketplacePreview>("preview_marketplace_source", { input }),
-  changeMarketplaceSource: (source: string, add: boolean) =>
-    invoke<DesignToolkit>("change_marketplace_source", { source, add }).then(withMarketplace),
-  refreshMarketplace: () => invoke<{ toolkit: DesignToolkit; failed: string[] }>("refresh_marketplace")
-    .then(({ toolkit, failed }) => ({ toolkit: withMarketplace(toolkit), failed })),
-  setMarketplaceSources: (enabled: string[]) => invoke<DesignToolkit>("set_marketplace_sources", { enabled }).then(withMarketplace),
-  /** Without `scope`, approves in the open project. */
-  approveMarketplaceItem: ({ id, source, version }: MarketplaceItem, scope?: SetupScope) =>
-    invoke<DesignToolkit>("approve_marketplace_item", { id, source, version, scope }).then(withMarketplace),
-  getDesignToolkit: () => invoke<DesignToolkit>("get_design_toolkit").then(withMarketplace),
-  setDesignToolkit: (choice: { skills: string[]; servers: string[] } | null) =>
-    invoke<DesignToolkit>("set_design_toolkit", { choice }).then(withMarketplace),
-  installDesignSkill: (id: string) => invoke<DesignToolkit>("install_design_skill", { id }).then(withMarketplace),
+  // These three are about this computer. Read the setup again to see what changed.
+  changeMarketplaceSource: (source: string, add: boolean) => invoke<void>("change_marketplace_source", { source, add }),
+  setMarketplaceSources: (enabled: string[]) => invoke<void>("set_marketplace_sources", { enabled }),
+  /** Answers the sources that did not answer. */
+  refreshMarketplace: () => invoke<string[]>("refresh_marketplace"),
+  // These approve only what the person saw, and the backend refuses anything else.
+  approveMarketplaceItem: ({ id, source, version, package: pkg }: MarketplaceItem, scope: SetupScope) =>
+    invoke<AgentSetup>("approve_marketplace_item", { id, source, version, package: pkg, scope }),
   getAgentSetup: (scope: SetupScope) => invoke<AgentSetup>("get_agent_setup", { scope }),
-  // `on` is the whole list of the items of the package that stay on.
-  setPackageItems: (scope: SetupScope, key: string, on: string[]) =>
-    invoke<AgentSetup>("set_package_items", { scope, key, on }),
+  // Only `ids` change. An item that waits for a review and is not in it still waits.
+  setPackageItems: (scope: SetupScope, { key, digest }: SetupPackage, ids: string[], on: boolean) =>
+    invoke<AgentSetup>("set_package_items", { scope, key, digest, ids, on }),
   removePackage: (scope: SetupScope, key: string) => invoke<AgentSetup>("remove_package", { scope, key }),
   setBraidMcp: (scope: SetupScope, enabled: boolean) => invoke<AgentSetup>("set_braid_mcp", { scope, enabled }),
   setRepositoryItem: (id: string, hash: string, included: boolean) =>
     invoke<AgentSetup>("set_repository_item", { id, hash, included }),
-  connectToolkit: () => invoke<AgentSetup>("connect_toolkit"),
-  followDefault: () => invoke<AgentSetup>("follow_toolkit_default"),
+  connectToolkit: (seen: SeenItem[]) => invoke<AgentSetup>("connect_toolkit", { seen }),
+  followDefault: (seen: SeenItem[]) => invoke<AgentSetup>("follow_toolkit_default", { seen }),
   getAgentDelivery: () => invoke<Delivery>("get_agent_delivery"),
   importShadcnRegistry: (source: string) =>
     invokeWithWorkspace<ImportRegistryResponse>("import_shadcn_registry", { source }),
@@ -527,8 +523,7 @@ export const api = {
   acpSetConfigOption: (mode: AgentMode, configId: string, value: string | boolean) =>
     invoke<AcpConfigOptionUpdate>("acp_set_config_option", { mode, configId, value }),
   /** `acceptedDevin` is the hash of a `DevinRepository`, and only for this connection. */
-  acpConnect: (mode: AgentMode, approveMcps?: string[], omitBraid = false, omitDevtools = false, acceptedDevin?: string) =>
-    invoke<AcpSessionInfo>("acp_connect", { mode, approveMcps, omitBraid, omitDevtools, acceptedDevin }),
+  acpConnect: (mode: AgentMode, acceptedDevin?: string) => invoke<AcpSessionInfo>("acp_connect", { mode, acceptedDevin }),
   acpDisconnect: (mode: AgentMode) => invoke<void>("acp_disconnect", { mode }),
   /** Resolves when the person ends the login in the browser. */
   acpSignIn: () => invoke<void>("acp_sign_in"),
@@ -543,7 +538,6 @@ export const api = {
     visualReference?: VisualReference,
     taskKind?: AgentTaskKind,
     historyContext?: string | null,
-    excludedResources?: string[],
   ) =>
     invoke<AgentResult>("acp_send_prompt", {
       mode,
@@ -553,7 +547,6 @@ export const api = {
       visualReference: visualReference ?? null,
       taskKind: taskKind ?? null,
       historyContext: historyContext ?? null,
-      ...(excludedResources?.length ? { excludedResources } : {}),
     }),
   acpCancelTurn: (mode: AgentMode) => invoke<void>("acp_cancel_turn", { mode }),
   acpRespondPermission: (mode: AgentMode, requestId: string, optionId: string | null) =>

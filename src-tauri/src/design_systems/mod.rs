@@ -11,6 +11,7 @@ pub(crate) mod guide;
 pub(crate) mod library_store;
 pub mod marketplace;
 mod npx;
+mod offers;
 pub(crate) mod own_registry;
 pub(crate) mod plugins;
 pub mod registry;
@@ -19,7 +20,6 @@ pub mod shadcn;
 pub mod shadcn_cli;
 pub mod shadcn_theme;
 pub mod token_agent;
-pub mod toolkit;
 mod token_join;
 pub mod tokens_scanner;
 

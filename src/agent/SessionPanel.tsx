@@ -229,6 +229,8 @@ function LocalResources({ sessionId, provider }: { sessionId: string; provider: 
 }
 
 interface SessionProps extends Props {
+  /** Whether the session has Braid's own server, or would have it. */
+  mcp: boolean;
   busy: boolean;
   connect: () => void;
   settings: () => void;
@@ -239,6 +241,7 @@ interface SessionProps extends Props {
 export function SessionPanel({
   session,
   config,
+  mcp,
   busy,
   connect,
   settings,
@@ -253,7 +256,6 @@ export function SessionPanel({
   const context = contextWindow(session);
   const model = modelOption(session);
   const skills = commands?.filter(isSkillCommand);
-  const mcp = connected ? session.mcpAttached : config.attachMcpServer;
 
   return (
     <div className="session-info">

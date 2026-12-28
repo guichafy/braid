@@ -13,7 +13,7 @@ Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENT
 ## Contratos transversais
 
 - **IPC centralizado (verificado por Semgrep):** chame `invoke`, `listen` e `@tauri-apps/api/window` só em `lib/tauri.ts`, em paridade com `src-tauri/src/lib.rs` e [tests/studio/tauri.mjs](../tests/studio/tauri.mjs). Exceções não-IPC: `@tauri-apps/api/app` (`ThemeSwitch.tsx`) e `@tauri-apps/plugin-dialog` (`ProjectHome.tsx`).
-- **Node `--experimental-strip-types`.** `src/lib/*.ts`, módulos puros de `src/agent/` (incluindo `toolkit.ts`) e `src/canvas/tiles.ts` rodam direto no Node (`pnpm test`). Use `import type` e extensão `.ts` em imports relativos de valores. Evite `enum`, `namespace` e JSX nesses módulos.
+- **Node `--experimental-strip-types`.** `src/lib/*.ts`, módulos puros de `src/agent/` e `src/canvas/tiles.ts` rodam direto no Node (`pnpm test`). Use `import type` e extensão `.ts` em imports relativos de valores. Evite `enum`, `namespace` e JSX nesses módulos.
 - **Tema vs `.fig`:** cores da casca vêm de `index.css` (`:root[data-theme="dark"]`); tintas/tokens `.fig` são independentes. Preserve `@source not "../src-tauri/templates"` para o Tailwind do estúdio não escanear templates.
 - **Tipografia de prosa.** Mantenha as regras compartilhadas em `@layer components` e o espaçamento vertical unidirecional via `margin-block-start`. Preserve os escapes `.not-typeset` e `[data-not-typeset]`. [typeset.css](typeset.css)
 - **Documentos não salvos e disco.** Consulte `unsavedDocuments` (`lib/projects.ts`) e confirme antes de descartar mudanças. Trate conflitos ao salvar `.fig` via `ReplaceFile.tsx`.

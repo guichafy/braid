@@ -7,12 +7,12 @@ import type { ComponentCatalog, DesignSystemProfile } from "../types";
 export const projectSection = "No projeto";
 
 /** Without a choice, or when the chosen section stops being offered, the first one is shown. */
-export function catalogSections(chosen: string | null, offered: { registries: boolean; toolkit: boolean }) {
+export function catalogSections(chosen: string | null, offered: { registries: boolean; plugins: boolean }) {
   const sections = [
     projectSection,
     ...(offered.registries ? ["Registries"] : []),
     "Composições",
-    ...(offered.toolkit ? ["Skills e MCPs"] : []),
+    ...(offered.plugins ? ["Plugins"] : []),
   ];
   return { sections, view: chosen && sections.includes(chosen) ? chosen : sections[0] };
 }
@@ -30,7 +30,7 @@ interface ComponentCatalogViewProps {
   onParts: (parts: Part[]) => void;
   onBrowseComponents: () => void;
   registries?: React.ReactNode;
-  toolkit?: React.ReactNode;
+  plugins?: React.ReactNode;
 }
 
 export function ComponentCatalogView({
@@ -46,9 +46,9 @@ export function ComponentCatalogView({
   onParts,
   onBrowseComponents,
   registries,
-  toolkit,
+  plugins,
 }: ComponentCatalogViewProps) {
-  const { sections, view } = catalogSections(section, { registries: !!registries, toolkit: !!toolkit });
+  const { sections, view } = catalogSections(section, { registries: !!registries, plugins: !!plugins });
   const components = useMemo(() => {
     const grouped = groupWorkbenchComponents(catalog.localComponents, activeDesignSystem);
     return [...grouped.designSystem, ...grouped.project];
@@ -58,7 +58,6 @@ export function ComponentCatalogView({
     <section aria-label="Componentes"
       className={view === projectSection ? "flex shrink-0 flex-col" : "flex flex-1 flex-col overflow-hidden"}>
       <div className="flex flex-wrap items-center gap-3 border-b border-line bg-panel px-5 py-3">
-        <h1 className="text-sm font-semibold text-ink">Catálogo</h1>
         <div role="group" aria-label="Seções de Componentes" className="flex rounded-lg bg-workspace p-1 text-xs">
           {sections.map((label) => (
             <button key={label} aria-pressed={view === label} onClick={() => onSection(label)}
@@ -77,7 +76,7 @@ export function ComponentCatalogView({
             onUseInAgent={onUseInAgent} onAdd={onBrowseComponents} />
         </div>
       )}
-      {view === "Skills e MCPs" && toolkit}
+      {view === "Plugins" && plugins}
     </section>
   );
 }

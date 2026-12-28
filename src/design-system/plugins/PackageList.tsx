@@ -1,0 +1,184 @@
+import { useId, useState } from "react";
+import { BookOpen, ChevronRight, Package, Plug, Trash2 } from "lucide-react";
+import { activeLabel, isOn, itemName, kindLabel, packageOrigin } from "../../lib/agentSetup";
+import { api } from "../../lib/tauri";
+import type { SetupItem, SetupPackage } from "../../types";
+import { ActionButton, Described, Foreign, Lines, PageLink, Refusal, rows, Summary, Switch } from "./controls";
+import { projectScope, type SetupChanges } from "./useAgentSetup";
+
+interface Props {
+  packages: SetupPackage[];
+  /** Also the ones of other lists, which can have an MCP server with the same name. */
+  all: SetupPackage[];
+  connected: boolean;
+  locked: boolean;
+  changes: SetupChanges;
+  /** Why something that is on stays out, by `<package>/<item>`. */
+  reasons: Map<string, string>;
+  /** Whether the default can approve something of it now. */
+  isApprovable: (pkg: SetupPackage) => boolean;
+  /** Whether **Explorar** has it, for a package that this computer does not know. */
+  isOffered: (pkg: SetupPackage) => boolean;
+  onExplore: (name: string) => void;
+  /** Turns these items on after the person sees what they are. Without `ids`, every one that the package has. */
+  onReview: (pkg: SetupPackage, ids?: string[]) => void;
+  onRemove: (pkg: SetupPackage) => void;
+}
+
+const icons = { plugin: Package, skill: BookOpen, mcp: Plug };
+const quiet = "inline-flex items-center gap-1 rounded text-muted hover:text-ink";
+
+/** What the project has, each one with its items. */
+export function PackageList({ packages, ...props }: Props) {
+  return (
+    <div className={rows}>
+      {packages.map((pkg) => <PackageRow key={pkg.key} pkg={pkg} {...props} />)}
+    </div>
+  );
+}
+
+function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, onExplore, onRemove, ...rest }: Omit<Props, "packages"> & { pkg: SetupPackage }) {
+  const heading = useId();
+  const list = useId();
+  const plugin = pkg.kind === "plugin";
+  const [open, setOpen] = useState(() => pkg.items.some((item) => !["on", "off"].includes(item.state)));
+  const Icon = icons[pkg.kind];
+  const active = pkg.items.some(isOn);
+  const turn = useTurn(pkg, changes, rest.onReview);
+  const item = pkg.items[0];
+  const canTurn = connected && pkg.known;
+  const itemProps = { pkg, connected, locked, changes, all: rest.all, reasons: rest.reasons, onReview: rest.onReview };
+  return (
+    <article aria-labelledby={heading} className="space-y-2 p-4">
+      <div className="flex items-start gap-3">
+        <Icon className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <h3 id={heading} className="text-sm font-semibold text-ink"><Foreign>{pkg.name}</Foreign></h3>
+          <p className="text-muted">
+            {kindLabel(pkg.kind)} · <Foreign>{packageOrigin(pkg)}</Foreign>
+            {plugin && connected && pkg.known && activeLabel(pkg) && <> · {activeLabel(pkg)}</>}
+          </p>
+        </div>
+        {!connected ? <span className="shrink-0 text-muted">Não enviado</span> : canTurn && (plugin
+          ? !!pkg.items.length && (
+            <Switch label={pkg.name} checked={active} locked={locked} busy={changes.pending === pkg.key}
+              onChange={(on) => turn(pkg.key, on)} />
+          ) : (
+            <Switch label={itemName(pkg)} checked={active} locked={locked} busy={changes.pending === pkg.key}
+              onChange={(on) => turn(pkg.key, on)} />
+          ))}
+      </div>
+      <div className="space-y-2 pl-7">
+        <Refusal at={pkg.key} failure={changes.failure} />
+        {pkg.summary && <Described text={pkg.summary} />}
+        {!plugin && item && <ItemNotes {...itemProps} item={item} skipSummary={pkg.summary} />}
+        {!pkg.known && <Unknown pkg={pkg} connected={connected} offered={isOffered(pkg)} approvable={isApprovable(pkg)} />}
+        {!!pkg.unsupported.length && (
+          <p className="text-muted">Nenhum agente recebe: <Foreign>{pkg.unsupported.join(", ")}</Foreign>.</p>
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          {plugin && !!pkg.items.length && (
+            <button type="button" aria-expanded={open} aria-controls={list} aria-label={`Itens de ${pkg.name}`}
+              className={quiet} onClick={() => setOpen(!open)}>
+              <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
+              {pkg.items.length === 1 ? "1 item" : `${pkg.items.length} itens`}
+            </button>
+          )}
+          {connected && !pkg.known && isOffered(pkg) && (
+            <ActionButton className="text-accent hover:underline" label={`Revisar ${pkg.name} em Explorar`}
+              onClick={() => onExplore(pkg.name)}>Revisar em Explorar</ActionButton>
+          )}
+          {pkg.docs && <PageLink label="Documentação" name={pkg.name} url={pkg.docs} />}
+          {connected && !(pkg.builtin && pkg.known) && (
+            <ActionButton className={quiet + " hover:text-danger"} label={`Remover ${pkg.name}`} locked={locked}
+              icon={<Trash2 className="size-3.5" aria-hidden="true" />} onClick={() => onRemove(pkg)}>Remover</ActionButton>
+          )}
+        </div>
+        {plugin && (
+          <ul id={list} hidden={!open} className="space-y-3 border-l border-line pl-4 pt-1">
+            {pkg.items.map((it) => <ItemRow key={it.id} {...itemProps} item={it} />)}
+          </ul>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function Unknown({ pkg, connected, offered, approvable }: Record<"connected" | "offered" | "approvable", boolean> & { pkg: SetupPackage }) {
+  if (approvable) return <p>O padrão já tem este item.{connected && " Aprove no começo desta página."}</p>;
+  const exit = !connected ? ""
+    : offered ? " Revise o item em Explorar para instalá-lo aqui."
+    : pkg.kind === "plugin" ? " Remova o plugin ou volte ao padrão."
+    : " Nenhuma fonte ativa oferece este item. Adicione a fonte em Explorar ou remova o item.";
+  return (
+    <p className="text-warning">
+      {pkg.version
+        ? "Os arquivos aprovados mudaram ou não estão mais neste computador, e o agente não os recebe."
+        : "O repositório cita este nome, e o Braid não tem o conteúdo neste computador."}
+      {exit}
+    </p>
+  );
+}
+
+type ItemProps = Pick<Props, "all" | "connected" | "locked" | "changes" | "reasons" | "onReview"> & { pkg: SetupPackage; item: SetupItem };
+
+function ItemRow(props: ItemProps) {
+  const { pkg, item, connected, locked, changes } = props;
+  const at = `${pkg.key}/${item.id}`;
+  const turn = useTurn(pkg, changes, props.onReview);
+  return (
+    <li className="space-y-1">
+      <div className="flex items-start gap-3">
+        <p className="min-w-0 flex-1 font-medium text-ink"><Foreign>{itemName(item)}</Foreign></p>
+        {!connected ? <span className="shrink-0 text-muted">Não enviado</span> : pkg.known && (
+          <Switch label={itemName(item)} checked={isOn(item)} locked={locked} busy={changes.pending === at}
+            onChange={(on) => turn(at, on, [item.id])} />
+        )}
+      </div>
+      <ItemNotes {...props} />
+      <Refusal at={at} failure={changes.failure} />
+    </li>
+  );
+}
+
+/** What runs, what to look out for, and why it is not simply on or off. */
+function ItemNotes({ pkg, item, all, reasons, locked, changes, onReview, skipSummary }: ItemProps & { skipSummary?: string }) {
+  const turn = useTurn(pkg, changes, onReview);
+  const rival = item.kind === "mcp" && !isOn(item) && all.find((other) => other.key !== pkg.key
+    && other.items.some((it) => it.kind === "mcp" && it.name === item.name && isOn(it)));
+  return (
+    <>
+      {item.summary && item.summary !== skipSummary && <Summary kind={item.kind} text={item.summary} />}
+      {item.detail && <Lines text={item.detail} className="font-mono text-[11px] text-muted" />}
+      {!!item.warnings.length && (
+        <ul className="list-disc space-y-0.5 pl-4 text-warning">
+          {item.warnings.map((warning, index) => <li key={index}><Foreign>{warning}</Foreign></li>)}
+        </ul>
+      )}
+      {item.state === "review" && pkg.known && (
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="font-medium text-warning">Precisa de revisão</span>
+          <ActionButton className="text-accent hover:underline" label={`Manter desligado: ${itemName(item)}`} locked={locked}
+            onClick={() => turn(pkg.kind === "plugin" ? `${pkg.key}/${item.id}` : pkg.key, false, [item.id])}>Manter desligado</ActionButton>
+        </p>
+      )}
+      {item.state === "needsKey" && (
+        <p className="text-warning">
+          <span className="font-medium">Precisa de chave.</span>{" "}
+          <Foreign>{reasons.get(`${pkg.key}/${item.id}`) ?? "Este MCP depende de uma variável que não foi informada."}</Foreign>
+          {" "}Sem ela, o agente não recebe este MCP.
+        </p>
+      )}
+      {rival && <p className="text-muted">Já existe um MCP com este nome ligado, em <Foreign>{rival.name}</Foreign>. Ligar este desliga o outro.</p>}
+    </>
+  );
+}
+
+/** Changes only `ids`, or every item without them. Hooks, and what is not approved here, go through a review first. */
+function useTurn(pkg: SetupPackage, { change }: SetupChanges, onReview: Props["onReview"]) {
+  return (at: string, on: boolean, ids?: string[]) => {
+    const asked = pkg.items.filter((item) => !ids || ids.includes(item.id));
+    if (on && asked.some((item) => !isOn(item) && (item.state === "review" || item.kind === "hook"))) onReview(pkg, ids);
+    else void change(at, () => api.setPackageItems(projectScope, pkg, asked.map((item) => item.id), on));
+  };
+}

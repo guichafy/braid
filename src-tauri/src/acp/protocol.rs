@@ -42,8 +42,6 @@ pub struct AcpHarnessConfig {
     pub agent_type: Option<String>,
     /// When true, spawns Braid's built-in ACP v1 stdio simulator (uses the real JSON-RPC stdio client)
     pub use_mock_agent: bool,
-    /// Pass Braid's embedded MCP server inside `session/new.mcpServers`
-    pub attach_mcp_server: bool,
     /// Optional extra environment variables (e.g. WINDSURF_API_KEY)
     pub env: HashMap<String, String>,
     /// One-shot consent flag carried only in save payloads to trust the pinned npx fallback.
@@ -75,7 +73,6 @@ impl Default for AcpHarnessConfig {
             model: None,
             agent_type: None,
             use_mock_agent: false,
-            attach_mcp_server: true,
             env: HashMap::new(),
             approve_npx_fallback: false,
         }

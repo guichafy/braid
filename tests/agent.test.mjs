@@ -1,5 +1,4 @@
 import test from "node:test";
-import { sessionResources } from "../src/agent/toolkit.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
@@ -35,7 +34,6 @@ import {
   isCodexSignIn,
   isDevinRepository,
   isLocalDevin,
-  receivesItems,
   runsDevinRepository,
   usesCodexKey,
   agentDisplayName,
@@ -410,15 +408,6 @@ test("every Devin of this computer asks about the repository", () => {
   // The sandbox is only for its commands.
   assert.ok(isLocalDevin({ ...devin, args: ["acp", "--sandbox"] }));
   assert.ok(!isLocalDevin({ ...devin, args: ["acp", "--cloud"] }));
-  assert.ok(receivesItems(devin));
-  assert.ok(!receivesItems({ ...devin, useMockAgent: true }));
-  // Only the MCP servers.
-  assert.ok(receivesItems({ ...devin, provider: "custom", binary: "wrapper", args: ["--sandbox"] }));
-  for (const provider of ["devin", "custom", null]) {
-    const agent = { ...devin, provider, binary: "/opt/bin/devin" };
-    assert.ok(receivesItems(agent));
-    for (const arg of ["--cloud", "--sandbox=1"]) assert.ok(!receivesItems({ ...agent, args: ["acp", arg] }));
-  }
 
   // The program decides the question, and not the name that the person gave to the agent.
   for (const provider of ["devin", "custom", null]) {
@@ -482,7 +471,6 @@ test("providers resolve explicitly or by binary, match known executables, and ex
     model: "swe-1.5",
     agentType: "review",
     useMockAgent: false,
-    attachMcpServer: true,
     env: { WINDSURF_API_KEY: "SECRET" },
     approveNpxFallback: true,
   };
@@ -494,7 +482,6 @@ test("providers resolve explicitly or by binary, match known executables, and ex
   assert.equal(claudePreset.model, null);
   assert.equal(claudePreset.agentType, null);
   assert.equal(claudePreset.approveNpxFallback, false);
-  assert.equal(claudePreset.attachMcpServer, true);
   assert.deepEqual(claudePreset.env, {});
 
   const smartDevin = { ...devinCfg, permissionMode: "smart" };
@@ -593,7 +580,6 @@ test("multi-provider permissions and launchOptions preserve custom args verbatim
       model: provider === "claude_code" ? "sonnet" : "gpt-5",
       agentType: "ignored",
       useMockAgent: false,
-      attachMcpServer: true,
       env: { ANTHROPIC_API_KEY: "PRIVATE", CODEX_API_KEY: "PRIVATE" },
     };
     assert.equal(permissionSettings(baseCfg).permissionMode, "manual");
@@ -628,7 +614,6 @@ test("multi-provider permissions and launchOptions preserve custom args verbatim
     model: "my-model",
     agentType: "ignored",
     useMockAgent: false,
-    attachMcpServer: true,
     env: { TOKEN: "PRIVATE" },
   };
   const customPerms = permissionSettings(customCfg);
@@ -842,25 +827,4 @@ test("the screen at `/` is the home page of the app", () => {
     assert.equal(currentRoute(page, routes, app), null, page);
     assert.equal(screenName(page, routes, app), name, page);
   }
-});
-
-test("session resources merge origins and keep skills distinct from MCPs", () => {
-  const session = {
-    mcpAttached: true, mcpLive: true, devtoolsAttached: true, sent: ["braid/mcp:braid@app", "plugin:shadcn/mcp:shadcn@0123456789ab", "plugin:shadcn/skill:shadcn@0123456789ab"],
-    details: {
-      commands: [{ name: "$shadcn" }, { name: "help" }, { name: "/review", category: "skills" }],
-      plugins: [{ name: "ui", skills: ["review", "layout"] }],
-    },
-  };
-  const inventory = {
-    skills: [{ name: "Shadcn", provider: "agents" }],
-    servers: [{ name: "shadcn", enabled: true }, { name: "docs", enabled: false }],
-  };
-  const items = sessionResources(session, inventory);
-  assert.deepEqual(items.map(({ kind, name }) => kind + " " + name), [
-    "MCP braid", "MCP chrome-devtools", "MCP docs", "MCP shadcn", "Skill layout", "Skill review", "Skill shadcn",
-  ]);
-  assert.deepEqual([...items[3].sources], ["Enviado pelo Braid", "Habilitado no provedor"]);
-  assert.deepEqual([...items[5].sources], ["Anunciada pelo agente", "ui"]);
-  assert.deepEqual([...items[6].sources], ["Anunciada pelo agente", "agents"]);
 });

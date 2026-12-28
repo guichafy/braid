@@ -894,7 +894,6 @@ async fn design_turn_blocks_file_writes_even_from_external_agents() {
     timeout(Duration::from_secs(5), async {
         let temp = tempfile::tempdir().unwrap();
         let mut config = config();
-        config.attach_mcp_server = false;
         config
             .env
             .insert("BRAID_TEST_STDIO".into(), "force-write".into());
@@ -1003,7 +1002,6 @@ async fn design_requires_consent_then_creates_editable_ds_instances_over_mcp() {
 async fn session_details_survive_handshake_updates_and_reset_on_disconnect() {
     let temp = tempfile::tempdir().unwrap();
     let mut config = config();
-    config.attach_mcp_server = false;
     config
         .env
         .insert("BRAID_TEST_STDIO".into(), "details".into());
@@ -1141,7 +1139,6 @@ async fn concurrent_canvas_and_code_sessions_keep_separate_tools_and_lifetimes()
 fn provider_config(provider: AgentProvider, variant: &str) -> AcpHarnessConfig {
     let mut cfg = config();
     cfg.provider = Some(provider);
-    cfg.attach_mcp_server = false;
     cfg.env
         .insert("BRAID_TEST_STDIO".into(), variant.into());
     cfg
@@ -1414,7 +1411,6 @@ async fn codex_mcp_startup_failures_abort_design_and_downgrade_code() {
         // Design + braid startup failure -> hard error
         let (_trust_dir, trust) = temp_trust();
         let mut design_cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-braid");
-        design_cfg.attach_mcp_server = true;
         design_cfg
             .env
             .insert("BRAID_TEST_EXPECTED_MODE".into(), "read-only".into());
@@ -1439,7 +1435,6 @@ async fn codex_mcp_startup_failures_abort_design_and_downgrade_code() {
         // Code + braid startup failure -> connects with mcpLive/mcpAttached false + Error event
         let (_trust_dir2, trust2) = temp_trust();
         let mut code_cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-braid");
-        code_cfg.attach_mcp_server = true;
         code_cfg
             .env
             .insert("BRAID_TEST_EXPECTED_MODE".into(), "workspace-write".into());
@@ -1550,7 +1545,6 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
     let (_dir, trust) = temp_trust();
     let client = AcpClientManager::default();
     let mut cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-shadcn");
-    cfg.attach_mcp_server = true;
     cfg.env.insert(
         "BRAID_TEST_EXPECTED_MODE".into(),
         "workspace-write".into(),

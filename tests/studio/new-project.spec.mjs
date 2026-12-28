@@ -1884,41 +1884,31 @@ for (const [profile, documents] of [["shadcn-ui", 1], ["shadcn", 0]]) {
   });
 }
 
-test("new projects connect with their toolkit and manage session resources", async ({ page }) => {
+test("new projects follow the default, and the first request sends it", async ({ page }) => {
   await page.evaluate(() => {
     window.installSteps = ["done"];
-    window.localResources = {
-      skills: [{ name: "revisar", triggers: [] }],
-      servers: [{ name: "documentacao", enabled: true, transport: "stdio" }],
+    window.connectArguments = [];
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    tauri.invoke = (command, args) => {
+      if (command === "acp_connect") window.connectArguments.push(args);
+      return invoke(command, args);
     };
-    window.projectRules = [{ id: "layout", title: "Conferir layout", instruction: "Revise as margens.", enabled: true }];
   });
   await create(page);
   await openDeveloper(page, "components");
-  await button(page, "Skills e MCPs").click();
-  const auto = page.getByLabel(/Conectar automaticamente os MCPs/);
-  await expect(auto).toBeChecked();
-  await expect(page.getByText(/Conteúdo conferido/)).toBeVisible();
-  const session = page.getByRole("region", { name: "Sessão de Desenvolvedor" });
-  await button(session, "Conectar agente").click();
-  await expect(session.getByLabel("MCP shadcn")).toBeChecked();
-  await expect(session.getByLabel("MCP documentacao")).toBeChecked();
-  await session.getByLabel("Skill revisar").uncheck();
-  await expect(button(session, "Limpar restrições (1)")).toBeVisible();
-  await page.getByLabel(/Conferir layout/).uncheck();
-  expect((await read(page, "projectRules"))[0].enabled).toBe(false);
+  await button(page, "Plugins").click();
+  const plugins = page.getByRole("region", { name: "Componentes", exact: true });
+  await expect(plugins).toContainText("Segue o padrão do shadcn/ui");
+  await expect(plugins.getByRole("switch", { name: "shadcn", exact: true })).toBeChecked();
+  await expect(plugins).not.toContainText("Ainda não conectado");
   await openDeveloper(page, "app");
   await chat(page).fill("Confira a página");
   await send(page).click();
-  await expect.poll(async () => (await read(page, "prompts")).at(-1)?.excludedResources).toEqual(["Skill revisar"]);
-  expect((await prompts(page)).at(-1).prompt).toBe("Confira a página");
+  await expect.poll(async () => (await prompts(page)).at(-1)?.prompt).toBe("Confira a página");
+  expect((await read(page, "prompts")).at(-1)).not.toHaveProperty("excludedResources");
+  // The app decides what the session receives, so the interface only says for whom it is.
+  expect(await read(page, "connectArguments")).toEqual([{ mode: "code" }]);
   await openDeveloper(page, "components");
-  await button(page, "Skills e MCPs").click();
-  // The project decides what the session receives, whatever this tab asks for.
-  await auto.uncheck();
-  await button(session, "Desconectar agente").click();
-  await button(session, "Conectar agente").click();
-  await expect(session.getByLabel("Skill revisar")).toBeChecked();
-  await expect(session.getByLabel("MCP braid")).toBeChecked();
-  await expect(session.getByLabel("MCP shadcn")).toBeChecked();
+  await expect(plugins.getByRole("status").filter({ hasText: /mudan|desconectado/ })).toHaveCount(0);
 });

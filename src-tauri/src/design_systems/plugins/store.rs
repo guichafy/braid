@@ -14,7 +14,7 @@ use super::format::{digest, hex, read_package};
 use super::{check_limits, invalid, is_safe_path, PackageFile, PackageKind, MAX_BYTES, MAX_FILES};
 use crate::acp::config_store::{cache_file_path, data_file_path, write_private_atomic};
 use crate::design_systems::marketplace::Catalog;
-use crate::design_systems::{shadcn_cli, toolkit, DesignSystemProfile};
+use crate::design_systems::{offers, shadcn_cli, DesignSystemProfile};
 use crate::error::{AppError, AppResult};
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
@@ -64,10 +64,9 @@ pub(crate) enum Scope {
 }
 
 /// What the interface sends in the place of a `Scope`: it never chooses the path of a project.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-pub enum SetupScope {
-    #[default]
+pub(crate) enum SetupScope {
     Project,
     Default {
         key: String,
@@ -367,14 +366,14 @@ impl PluginStore {
     /// The sources of this computer and what they offered the last time. A damaged file counts as an empty one,
     /// because it only has offers, and would otherwise stop every project.
     pub fn market(&self) -> AppResult<Catalog> {
-        Ok(self.read_market()?.unwrap_or_default())
+        Ok(self.read_market()?.0)
     }
 
-    /// `None` when the file is damaged.
-    fn read_market(&self) -> AppResult<Option<Catalog>> {
+    /// Also whether the file is damaged.
+    pub(super) fn read_market(&self) -> AppResult<(Catalog, bool)> {
         match self.read_json::<Catalog>(&self.root.join(MARKET), MAX_MARKET_BYTES) {
-            Ok(saved) => Ok(Some(saved.map(Catalog::checked).unwrap_or_default())),
-            Err(e) if e.kind() == ErrorKind::InvalidData => Ok(None),
+            Ok(saved) => Ok((saved.map(Catalog::checked).unwrap_or_default(), false)),
+            Err(e) if e.kind() == ErrorKind::InvalidData => Ok((Catalog::default(), true)),
             Err(_) => Err(not_read(SOURCES)),
         }
     }
@@ -386,11 +385,9 @@ impl PluginStore {
         change: impl FnOnce(&mut Catalog) -> AppResult<T>,
     ) -> AppResult<T> {
         let _guard = WRITE_LOCK.lock();
-        let saved = self.read_market()?;
-        let damaged = saved.is_none();
-        let mut catalog = saved.unwrap_or_default();
+        let (mut catalog, is_damaged) = self.read_market()?;
         let answer = change(&mut catalog)?;
-        if damaged {
+        if is_damaged {
             self.set_aside(&self.root.join(MARKET), &self.root.join(DAMAGED_MARKET), SOURCES)?;
         }
         self.save_json(&self.root.join(MARKET), MAX_MARKET_BYTES, &catalog, SOURCES)?;
@@ -632,7 +629,7 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
         file(".claude-plugin/plugin.json".into(), manifest.into()),
         file(".mcp.json".into(), servers.into()),
     ];
-    for skill in toolkit::official_files()? {
+    for skill in offers::official_files()? {
         let path = skill.path.to_string_lossy().replace('\\', "/");
         files.push(file(format!("skills/shadcn/{path}"), skill.bytes));
     }

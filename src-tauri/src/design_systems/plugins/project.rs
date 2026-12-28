@@ -17,10 +17,12 @@ use crate::design_systems::marketplace;
 use crate::error::AppResult;
 use crate::workspace::WorkspaceState;
 use parking_lot::Mutex;
+use serde::Deserialize;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+const GONE: &str = "Este pacote não está mais na lista.";
 const REVIEW: &str = "Revise o pacote de novo antes de mudar os itens dele.";
 
 /// The open project and its active profile, so that the disk is read without holding the workspace.
@@ -79,14 +81,14 @@ impl Current {
     }
 }
 
-/// The profiles that share a default do not share a name.
+/// The profiles that share a default do not share a name. The one of a profile can come from the repository.
 pub(super) fn system_name(ws: &WorkspaceState, key: &str) -> String {
     if key == "shadcn" {
         return "shadcn/ui".into();
     }
     let profiles = &ws.design_systems.profiles;
     let owner = profiles.iter().find(|ds| default_key(ds) == key);
-    owner.map_or_else(String::new, |ds| ds.name.clone())
+    owner.map_or_else(String::new, |ds| shown(&ds.name))
 }
 
 /// A package that a scope names, with the state of its items.
@@ -104,6 +106,11 @@ pub(super) struct Found {
 impl Found {
     pub fn state(&self, id: &str) -> ItemState {
         self.states.get(id).copied().unwrap_or(ItemState::Off)
+    }
+
+    /// Of the files that were approved. Empty when nobody approved it.
+    pub fn digest(&self) -> &str {
+        self.approval.as_ref().map_or("", |it| &it.digest)
     }
 
     /// The ids that a choice has to name for the package to stay as it is.
@@ -262,8 +269,52 @@ pub(super) fn approvals(
     Ok(all)
 }
 
+/// How a project is with this state and this default.
+pub(super) fn found(
+    store: &PluginStore,
+    current: &Current,
+    state: &ProjectState,
+    default: &DefaultSet,
+) -> AppResult<Vec<Found>> {
+    let approved = approvals(current, state, || Ok(default.clone()))?;
+    let connected = is_connected(current, state);
+    Ok(read(store, connected, choice(current, state).as_ref(), &approved))
+}
+
+/// What is on in `next` and is not in `now`. The same item of other files counts.
+pub(super) fn turned_on<'a>(now: &[Found], next: &'a [Found]) -> Vec<(&'a Found, &'a Item)> {
+    let new = next.iter().flat_map(|it| {
+        let before = now.iter().find(|old| old.key == it.key && old.digest() == it.digest());
+        let is_on = |of: &Found, item: &Item| of.state(&item.id) == ItemState::On;
+        let items = it.package.items.iter().filter(move |item| is_on(it, item));
+        let items = items.filter(move |item| !before.is_some_and(|old| is_on(old, item)));
+        items.map(move |item| (it, item))
+    });
+    new.collect()
+}
+
+/// The default can change after the screen was read, and the person only agreed to what was there.
+fn check_seen(now: &[Found], next: &[Found], seen: &[Seen]) -> AppResult<()> {
+    let was_seen = |(it, item): &(&Found, &Item)| {
+        let id = format!("{}/{}", it.key, item.id);
+        seen.iter().any(|seen| seen.id == id && seen.digest == it.digest())
+    };
+    match turned_on(now, next).iter().all(was_seen) {
+        true => Ok(()),
+        false => Err(invalid("O padrão mudou. Confira os itens de novo.")),
+    }
+}
+
 pub(super) fn is_connected(current: &Current, state: &ProjectState) -> bool {
     state.connected.contains(&current.connection())
+}
+
+/// An item that the screen said would be on, with the content that the person saw.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Seen {
+    /// `<package>/<item>`.
+    pub id: String,
+    pub digest: String,
 }
 
 type ReadDefault<'a> = &'a dyn Fn() -> AppResult<DefaultSet>;
@@ -368,85 +419,32 @@ impl Place<'_> {
     }
 
     /// Follows the default from now on, or keeps the choice that came with the repository and approves only what
-    /// the default already has.
-    pub fn connect(&self) -> AppResult<()> {
+    /// the default already has. Refuses to turn on anything that is not in `seen`.
+    pub fn connect(&self, seen: &[Seen]) -> AppResult<()> {
+        self.keep_default()?;
+        self.change(|state, _, default| {
+            let default = default()?;
+            let now = found(self.store, self.current, state, &default)?;
+            state.accept(self.current, &default);
+            check_seen(&now, &found(self.store, self.current, state, &default)?, seen)
+        })
+    }
+
+    /// Goes back to the default and forgets what was approved only for the active profile. Refuses to turn on
+    /// anything that is not in `seen`, which is `None` when there is no screen.
+    pub fn follow(&self, seen: Option<&[Seen]>) -> AppResult<()> {
         self.keep_default()?;
         self.change(|state, choice, default| {
             let default = default()?;
-            self.start(state, &default);
-            let is_new = !is_customized(self.current, state);
-            if let Some(choice) = choice.as_ref().filter(|_| is_new) {
-                let own = state.packages.entry(self.current.profile.clone());
-                let own = own.or_default();
-                for (key, approval) in default.packages.clone() {
-                    if let Some(off) = choice.packages.get(&key) {
-                        own.entry(key).or_insert(without(approval, off));
-                    }
-                }
-                state.see(self.current, &default);
-                state.customized.insert(self.current.profile.clone());
-            }
-            Ok(())
-        })
-    }
-
-    /// Goes back to the default and forgets what was approved only for the active profile.
-    pub fn follow(&self) -> AppResult<()> {
-        self.keep_default()?;
-        self.change(|state, choice, default| {
-            let default = default()?;
-            self.start(state, &default);
+            let now = found(self.store, self.current, state, &default)?;
+            state.start(self.current, &default);
             state.forget(self.current);
             *choice = None;
-            Ok(())
-        })
-    }
-
-    /// Temporary: “Voltar ao padrão” of the old tab, where a project does not have to be connected.
-    pub fn forget(&self) -> AppResult<()> {
-        self.change(|state, choice, _| {
-            state.forget(self.current);
-            *choice = None;
-            Ok(())
-        })
-    }
-
-    /// Temporary: the whole choice of the old tab at once. `new` are the items that the person has just turned
-    /// on, and `approved` is what comes with some of them. A name that was already there is not an approval.
-    pub fn choose(
-        &self,
-        packages: BTreeMap<String, Vec<String>>,
-        new: &[(String, String)],
-        approved: Vec<(String, Approval)>,
-    ) -> AppResult<()> {
-        self.change(|state, choice, default| {
-            let offered = self.offered(state, choice, default)?;
-            self.customize(state, choice, default)?.packages = packages.clone();
-            for (key, approval) in &approved {
-                state.check_source(&offered, key, approval)?;
-            }
-            let own = state.packages.entry(self.current.profile.clone());
-            let own = own.or_default();
-            for (key, approval) in own.iter_mut() {
-                match packages.get(key) {
-                    Some(off) => approval.on.retain(|id| !off.contains(id)),
-                    None => approval.on.clear(),
-                }
-            }
-            for (key, id) in new {
-                let Some(approval) = own.get_mut(key) else {
-                    continue;
-                };
-                // An item of a plugin only comes back this way if it was reviewed before with it.
-                let known = offered.get(key).filter(|it| it.digest == approval.digest);
-                if key == id || known.is_some_and(|it| it.on.contains(id)) {
-                    approval.on.insert(id.clone());
-                }
-            }
-            for (key, approval) in approved {
-                put(own, key, approval);
-            }
-            Ok(())
+            let Some(seen) = seen else {
+                return Ok(());
+            };
+            let next = Current { choice: None, ..self.current.clone() };
+            check_seen(&now, &found(self.store, &next, state, &default)?, seen)
         })
     }
 
@@ -456,18 +454,41 @@ impl Place<'_> {
         self.store.update_default(key, |_| Ok(())).map(drop)
     }
 
-    fn start(&self, state: &mut ProjectState, default: &DefaultSet) {
-        state.connected.insert(self.current.connection());
-        state.braid.get_or_insert(default.braid);
-    }
-
-    /// `on` is the whole list of the items that stay on.
-    pub fn set_items(&self, scope: &Scope, key: &str, on: &[String]) -> AppResult<()> {
-        let on: BTreeSet<_> = on.iter().cloned().collect();
+    /// Turns only `ids` on or off: another item that waits for a review still does. `digest` is the one of the
+    /// content that the person saw.
+    pub fn set_items(
+        &self,
+        scope: &Scope,
+        key: &str,
+        digest: &str,
+        ids: &[String],
+        is_on: bool,
+    ) -> AppResult<()> {
+        // The items that are on after it, and the ones that wait.
+        let next = |found: &[Found]| {
+            let it = found.iter().find(|it| it.key == key);
+            let it = it.ok_or_else(|| invalid(GONE))?;
+            if it.files.is_none() {
+                return Err(invalid(REVIEW));
+            }
+            if it.digest() != digest || !ids.iter().all(|id| it.states.contains_key(id)) {
+                return Err(invalid("Este pacote mudou. Confira o conteúdo de novo."));
+            }
+            let in_state = |state: ItemState| {
+                let items = it.states.iter().filter(move |(_, it)| **it == state);
+                items.map(|(id, _)| id).filter(|id| !ids.contains(id)).cloned()
+            };
+            let mut on: BTreeSet<_> = in_state(ItemState::On).collect();
+            if is_on {
+                on.extend(ids.iter().cloned());
+            }
+            Ok((on, in_state(ItemState::Review).collect::<BTreeSet<_>>()))
+        };
         match scope {
             Scope::Default(default) => {
                 let change = |set: &mut DefaultSet| {
                     let found = read(self.store, true, None, &set.packages);
+                    let (on, _) = next(&found)?;
                     let taken = turn_on(&found, key, &on)?;
                     for (key, id) in taken {
                         if let Some(other) = set.packages.get_mut(&key) {
@@ -487,13 +508,14 @@ impl Place<'_> {
                 let own = state.packages.entry(self.current.profile.clone());
                 let own = own.or_default();
                 let found = read(self.store, true, Some(choice), own);
-                use_only(&found, choice, own, key, on)
+                let (on, waiting) = next(&found)?;
+                use_only(&found, choice, own, key, on, &waiting)
             }),
         }
     }
 
     pub fn remove(&self, scope: &Scope, key: &str) -> AppResult<()> {
-        let missing = || invalid("Este pacote não está mais na lista.");
+        let missing = || invalid(GONE);
         match scope {
             Scope::Default(default) => {
                 let change = |set: &mut DefaultSet| {
@@ -521,8 +543,8 @@ impl Place<'_> {
     }
 
     /// The person reviewed `key`, whose files are saved, and `approval.on` is what they turned on. The same
-    /// content keeps what was already on. A connected project also uses it from now on, in the same change, so
-    /// that a failure does not leave approved what the person saw refused.
+    /// content keeps what was already on. A project also uses it from now on, in the same change, so that a
+    /// failure does not leave approved what the person saw refused.
     pub fn approve(&self, scope: &Scope, key: &str, mut approval: Approval) -> AppResult<()> {
         if let Scope::Default(default) = scope {
             let change = |set: &mut DefaultSet| {
@@ -534,38 +556,31 @@ impl Place<'_> {
         }
         self.change(|state, choice, default| {
             let current = self.current;
+            current.check_connected(state)?;
             let offered = self.offered(state, choice, default)?;
             state.check_source(&offered, key, &approval)?;
-            if !is_connected(current, state) {
-                let covered = offered.get(key).filter(|it| it.digest == approval.digest);
-                let covered = covered.filter(|_| !is_customized(current, state));
-                let own = state.packages.entry(current.profile.clone()).or_default();
-                if let Some(covered) = covered.filter(|_| !own.contains_key(key)) {
-                    // Connecting later would not add them to an approval that is already there.
-                    let off = match choice {
-                        Some(choice) => choice.packages.get(key),
-                        None => Some(&Vec::new()),
-                    };
-                    approval.on.extend(off.map(|off| without(covered.clone(), off).on).unwrap_or_default());
-                }
-                put(own, key.into(), approval);
-                return Ok(());
-            }
             let choice = self.customize(state, choice, default)?;
             let own = state.packages.entry(current.profile.clone()).or_default();
+            let mut before = BTreeMap::new();
             if own.get(key).is_some_and(|it| it.digest == approval.digest) {
                 let found = read(self.store, true, Some(choice), own);
-                let items = found.iter().find(|it| it.key == key);
-                let states = items.into_iter().flat_map(|it| &it.states);
-                let on = states.filter(|(_, state)| **state == ItemState::On);
+                before = found.into_iter().find(|it| it.key == key).map(|it| it.states).unwrap_or_default();
+                let on = before.iter().filter(|(_, state)| **state == ItemState::On);
                 approval.on.extend(on.map(|(id, _)| id.clone()));
             }
             let on = approval.on.clone();
             own.insert(key.into(), approval);
             // Not on yet, so it takes the name of a server from the others, as when the person turns it on.
-            choice.packages.remove(key);
+            let named = choice.packages.remove(key);
             let found = read(self.store, true, Some(choice), own);
-            use_only(&found, choice, own, key, on)
+            // What the choice wants and the person left out still waits. A new package has nothing to wait for.
+            let items = found.iter().filter(|it| it.key == key).flat_map(|it| &it.package.items);
+            let waiting = items.map(|item| item.id.clone()).filter(|id| {
+                let is_wanted = named.as_ref().is_some_and(|off| !off.contains(id));
+                is_wanted && before.get(id) != Some(&ItemState::Off)
+            });
+            let waiting = waiting.collect();
+            use_only(&found, choice, own, key, on, &waiting)
         })
     }
 
@@ -626,14 +641,8 @@ impl Place<'_> {
 /// Checks what the person turned on in a package. Answers the servers of the others that give their name to it.
 fn turn_on(found: &[Found], key: &str, on: &BTreeSet<String>) -> AppResult<Vec<(String, String)>> {
     let package = found.iter().find(|it| it.key == key);
-    let package = package.ok_or_else(|| invalid("Este pacote não está mais na lista."))?;
-    if package.files.is_none() {
-        return Err(invalid(REVIEW));
-    }
+    let package = package.ok_or_else(|| invalid(GONE))?;
     let items = &package.package.items;
-    if !on.iter().all(|id| items.iter().any(|item| item.id == *id)) {
-        return Err(invalid("Este pacote mudou. Confira os itens e tente novamente."));
-    }
     let new = items.iter().filter(|item| {
         item.kind == ItemKind::Mcp && on.contains(&item.id) && package.state(&item.id) != ItemState::On
     });
@@ -647,13 +656,15 @@ fn turn_on(found: &[Found], key: &str, on: &BTreeSet<String>) -> AppResult<Vec<(
     Ok(same.collect())
 }
 
-/// Leaves only `on` of a package on, in the choice and in the approval.
+/// Leaves only `on` of a package on, in the choice and in the approval. The choice names the others as off,
+/// except the ones in `waiting`.
 fn use_only(
     found: &[Found],
     choice: &mut Choice,
     own: &mut BTreeMap<String, Approval>,
     key: &str,
     on: BTreeSet<String>,
+    waiting: &BTreeSet<String>,
 ) -> AppResult<()> {
     for (key, id) in turn_on(found, key, &on)? {
         if let Some(other) = own.get_mut(&key) {
@@ -666,7 +677,7 @@ fn use_only(
     }
     let items = found.iter().find(|it| it.key == key);
     let items = items.into_iter().flat_map(|it| &it.package.items);
-    let off = items.filter(|item| !on.contains(&item.id));
+    let off = items.filter(|item| !on.contains(&item.id) && !waiting.contains(&item.id));
     let off = off.map(|item| item.id.clone()).collect();
     choice.packages.insert(key.into(), off);
     if let Some(approval) = own.get_mut(key) {
@@ -708,7 +719,7 @@ pub(crate) fn connect_created(store: &PluginStore, workspace: WorkspaceState) ->
         store,
         current: &current,
     };
-    let _ = place.follow();
+    let _ = place.follow(None);
     workspace.into_inner()
 }
 
@@ -732,6 +743,29 @@ pub(super) fn is_builtin(approval: &Approval) -> bool {
 }
 
 impl ProjectState {
+    fn start(&mut self, current: &Current, default: &DefaultSet) {
+        self.connected.insert(current.connection());
+        self.braid.get_or_insert(default.braid);
+    }
+
+    /// What connecting does here. The screen also uses it, to list what would be turned on before the person
+    /// agrees.
+    pub(super) fn accept(&mut self, current: &Current, default: &DefaultSet) {
+        self.start(current, default);
+        let is_new = !is_customized(current, self);
+        let Some(choice) = current.choice.as_ref().filter(|_| is_new) else {
+            return;
+        };
+        let own = self.packages.entry(current.profile.clone()).or_default();
+        for (key, approval) in default.packages.clone() {
+            if let Some(off) = choice.packages.get(&key) {
+                own.entry(key).or_insert(without(approval, off));
+            }
+        }
+        self.see(current, default);
+        self.customized.insert(current.profile.clone());
+    }
+
     /// Goes back to the default in the active profile.
     fn forget(&mut self, current: &Current) {
         self.packages.remove(&current.profile);
@@ -774,17 +808,151 @@ mod tests {
         let setup = screen.get().await;
         assert_eq!(state_of(&setup, "plugin:team/skill:added"), "off");
         // The repository does not list it as off, which is not an approval.
-        screen.change(|place, _| {
-            place.choose([(TEAM.to_owned(), Vec::new())].into(), &[], Vec::new())
-        }).await.unwrap();
+        screen.set(TEAM, &["skill:lint"]).await.unwrap();
+        list_nothing_off(&screen);
         let setup = screen.get().await;
         assert_eq!(state_of(&setup, "plugin:team/skill:lint"), "on");
         assert_eq!(state_of(&setup, "plugin:team/skill:added"), "review");
         assert_eq!(screen.left().await["plugin:team/skill:added"], "Precisa de revisão");
-        assert_eq!(without_digits(&screen.sent().await), ["braid/mcp:braid", "plugin:team/skill:lint"]);
+        let sent = without_digits(&screen.sent().await);
+        assert!(sent.contains(&"plugin:team/skill:lint".into()) && !sent.contains(&"plugin:team/skill:added".into()));
     }
 
-    /// Task 8 records approvals without a choice: they count together with the ones of the default.
+    /// Nobody can approve what they did not see, even with the same names.
+    #[tokio::test]
+    async fn a_change_is_only_for_the_content_that_was_seen() {
+        let screen = Screen::new();
+        let version = |text: &str| {
+            let mut files = plugin("team", &["lint", "test"], json!({}));
+            files.push(file("scripts/check.sh", text));
+            files
+        };
+        let digest = |setup: &Value| text(&package(setup, TEAM)["digest"]);
+        screen.in_default(TEAM, &version("one"), &["skill:lint"]);
+        let seen = |setup: &Value| -> Vec<Seen> { serde_json::from_value(setup["connects"].clone()).unwrap() };
+        let one = seen(&screen.get().await);
+        // Another project approved other files, with the same items.
+        screen.in_default(TEAM, &version("two"), &["skill:lint"]);
+        let old = one.clone();
+        let refused = screen.change(move |place, _| place.connect(&old)).await.unwrap_err();
+        assert!(refused.contains("mudou"), "{refused}");
+        assert!(screen.saved().connected.is_empty());
+        // Or turned another one on.
+        let two = seen(&screen.get().await);
+        screen.in_default(TEAM, &version("two"), &["skill:lint", "skill:test"]);
+        assert!(screen.change(move |place, _| place.connect(&two)).await.is_err());
+        // Less than what was seen is not a surprise.
+        let all = seen(&screen.get().await);
+        screen.in_default(TEAM, &version("two"), &["skill:lint"]);
+        let setup = screen.change(move |place, _| place.connect(&all)).await.unwrap();
+        assert_eq!(state_of(&setup, "plugin:team/skill:test"), "off");
+
+        let old = digest(&setup);
+        screen.in_default(TEAM, &version("three"), &["skill:lint"]);
+        let before = (json!(screen.saved()), tree(&screen.repo));
+        let ids = || ["skill:test".to_owned()];
+        let late = old.clone();
+        let refused = screen.change(move |place, scope| place.set_items(scope, TEAM, &late, &ids(), true)).await.unwrap_err();
+        assert!(refused.contains("Este pacote mudou"), "{refused}");
+        assert!(before == (json!(screen.saved()), tree(&screen.repo)));
+        let default = Scope::Default("shadcn".into());
+        assert!(screen.change(move |place, _| place.set_items(&default, TEAM, &old, &ids(), true)).await.is_err());
+        let setup = screen.turn(TEAM, &["skill:test"], true).await.unwrap();
+        assert_eq!(state_of(&setup, "plugin:team/skill:test"), "on");
+
+        // Going back turns on what the default has now, and that is what the person has to see.
+        let seen = screen.default_on().await;
+        screen.in_default(TEAM, &version("four"), &["skill:lint"]);
+        let refused = screen.change(move |place, _| place.follow(Some(&seen))).await.unwrap_err();
+        assert!(refused.contains("mudou"), "{refused}");
+        assert!(screen.choice().is_some());
+        assert_eq!(screen.follow().await.unwrap()["customized"], false);
+    }
+
+    /// The team reads the choice too, and an item that nobody looked at is not a decision.
+    #[tokio::test]
+    async fn a_change_leaves_what_waits_for_a_review_as_it_is() {
+        let screen = Screen::new();
+        let files = plugin("team", &["lint", "test", "ship"], json!({ "docs": { "command": "docs" } }));
+        let all = ["mcp:docs", "skill:lint", "skill:ship", "skill:test"];
+        screen.connect().await;
+        screen.in_project(TEAM, &files, &["skill:lint", "mcp:docs"]);
+        let off = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let named = |screen: &Screen| screen.choice().unwrap().packages[TEAM].clone();
+        let approved = |screen: &Screen| screen.saved().packages["shadcn-ui"][TEAM].on.clone();
+        screen.turn(TEAM, &["skill:ship"], false).await.unwrap();
+        assert_eq!(named(&screen), off(&["skill:ship", "skill:test"]));
+        // The team wants `test`.
+        let team = |ids: &[&str]| {
+            let list = off(ids);
+            edit(&screen, |choice| drop(choice.as_mut().unwrap().packages.insert(TEAM.into(), list)));
+        };
+        team(&["skill:ship"]);
+        for (item, on, listed) in [("skill:lint", false, &["skill:lint", "skill:ship"][..]), ("skill:lint", true, &["skill:ship"])] {
+            let setup = screen.turn(TEAM, &[item], on).await.unwrap();
+            assert_eq!(state_of(&setup, "plugin:team/skill:test"), "review");
+            assert_eq!(named(&screen), off(listed));
+            assert!(!approved(&screen).contains("skill:test"));
+        }
+        let saved = DesignSystemStore::load_from_path(&screen.repo).unwrap().unwrap();
+        assert_eq!(saved.active().agent_toolkit.as_ref().unwrap().packages[TEAM], off(&["skill:ship"]));
+        // Declining it is a decision only about it.
+        let setup = screen.turn(TEAM, &["skill:test"], false).await.unwrap();
+        assert_eq!(state_of(&setup, "plugin:team/skill:test"), "off");
+        assert_eq!(state_of(&setup, "plugin:team/skill:lint"), "on");
+        assert_eq!(named(&screen), off(&["skill:ship", "skill:test"]));
+        team(&["skill:ship"]);
+
+        // Another server takes the name. That one is off, because only one can have it.
+        screen.in_project("plugin:other", &plugin("other", &[], json!({ "docs": { "command": "docs" } })), &[]);
+        let setup = screen.turn("plugin:other", &["mcp:docs"], true).await.unwrap();
+        assert_eq!(named(&screen), off(&["skill:ship", "mcp:docs"]));
+        assert!(approved(&screen) == ids(&["skill:lint"]));
+        assert_eq!(state_of(&setup, "plugin:team/skill:test"), "review");
+
+        // The same content approved again, with one more item.
+        let approval = screen.approval(&files, &["skill:ship"]);
+        let setup = screen.change(|place, scope| place.approve(scope, TEAM, approval)).await.unwrap();
+        assert_eq!(state_of(&setup, "plugin:team/skill:test"), "review");
+        assert_eq!(named(&screen), off(&["mcp:docs"]));
+        assert!(approved(&screen) == ids(&["skill:lint", "skill:ship"]));
+
+        // Without the choice, what is not approved waits, and still does after the next change.
+        edit(&screen, |choice| *choice = None);
+        let setup = screen.turn(TEAM, &["skill:lint"], false).await.unwrap();
+        assert_eq!(named(&screen), off(&["skill:lint"]));
+        for id in ["mcp:docs", "skill:test"] {
+            assert_eq!(state_of(&setup, &format!("{TEAM}/{id}")), "review");
+        }
+        // The switch of the whole plugin is about every item.
+        screen.turn(TEAM, &all, false).await.unwrap();
+        assert_eq!(BTreeSet::from_iter(named(&screen)), ids(&all));
+        assert!(approved(&screen).is_empty());
+        team(&["skill:ship"]);
+        screen.turn(TEAM, &all, true).await.unwrap();
+        assert!(named(&screen).is_empty() && approved(&screen) == ids(&all));
+    }
+
+    /// A package that the choice names for the first time here, or in another version.
+    #[tokio::test]
+    async fn approving_keeps_what_the_choice_has_off_and_reviews_the_rest() {
+        let screen = Screen::new();
+        screen.connect().await;
+        let files = plugin("team", &["lint", "test", "ship"], json!({}));
+        let approval = |on: &[&str]| screen.approval(&files, on);
+        // Nobody chose anything yet, so what was left out is off.
+        let first = approval(&["skill:lint"]);
+        let setup = screen.change(|place, scope| place.approve(scope, TEAM, first)).await.unwrap();
+        assert_eq!(state_of(&setup, "plugin:team/skill:test"), "off");
+        screen.change(|place, scope| place.remove(scope, TEAM)).await.unwrap();
+        edit(&screen, |choice| drop(choice.as_mut().unwrap().packages.insert(TEAM.into(), vec!["skill:ship".into()])));
+        let second = approval(&["skill:lint"]);
+        let setup = screen.change(|place, scope| place.approve(scope, TEAM, second)).await.unwrap();
+        let states = ["lint", "ship", "test"].map(|name| state_of(&setup, &format!("plugin:team/skill:{name}")));
+        assert_eq!(states, ["on", "off", "review"]);
+    }
+
+    /// Approvals without a choice count together with the ones of the default.
     #[tokio::test]
     async fn the_first_change_loses_no_approval_of_the_project() {
         let screen = Screen::new();
@@ -824,6 +992,9 @@ mod tests {
         let setup = screen.connect().await;
         assert_eq!(state_of(&setup, "plugin:team/skill:lint"), "on");
         assert_eq!(screen.saved().connected, connections(&["minha-marca", "shadcn-ui"]));
+        // Its name comes from the repository.
+        screen.state.workspace.lock().design_systems.active_mut().name = "Marca\n\u{202e}da equipe".into();
+        assert_eq!(screen.get().await["designSystem"], "Marca da equipe");
     }
 
     /// The id of the active profile and what its default is come from the repository.
@@ -946,7 +1117,7 @@ mod tests {
         assert_eq!(state_of(&setup, &hook), "review");
         assert!(screen.choice().is_some());
         // Only the person goes back to the default.
-        let setup = screen.change(|place, _| place.follow()).await.unwrap();
+        let setup = screen.follow().await.unwrap();
         assert_eq!((&setup["customized"], state_of(&setup, &hook)), (&json!(false), "on".into()));
     }
 
@@ -984,7 +1155,7 @@ mod tests {
         let offers = screen.get().await["market"]["items"].as_array().unwrap().clone();
         let offer = offers.iter().find(|it| it["id"] == "context7").unwrap();
         let text = |field: &str| offer[field].as_str().unwrap().to_owned();
-        marketplace::approve_item(&screen.state, text("source"), text("id"), text("version"), None).await.unwrap();
+        marketplace::approve_item(&screen.state, text("source"), text("id"), text("version"), Some(text("package")), super::super::SetupScope::Project).await.unwrap();
         assert!(approved("plugin:three").is_empty());
 
         list_nothing_off(&screen);

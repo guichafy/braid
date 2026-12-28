@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewSelect } from "./app.mjs";
+import { test, expect, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewSelect } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -293,14 +293,34 @@ test("the resources of the session say when Devin was not asked", async ({ page 
   await expect(code).not.toContainText(refused);
 });
 
-// No screen uses these commands yet. The ones that come next trust that the mock follows the rules of the app.
+// The tests of the screen, below, trust that the mock follows the rules of the app.
 const scope = { kind: "project" };
 const caller = (page) => (command, args) => page.evaluate(([name, given]) =>
   window.__TAURI_INTERNALS__.invoke(name, given).catch((error) => String(error)), [command, args ?? {}]);
+const defaultScope = { kind: "default", key: "shadcn" };
+const SHADCN = "plugin:shadcn";
+const [SKILL, MCP] = ["skill:shadcn", "mcp:shadcn"];
+/** Each one answers with what the screen showed, as the interface does. */
+const actor = (page) => {
+  const call = caller(page);
+  const seenIn = (setup) => setup.packages.flatMap((pkg) => pkg.items
+    .filter((item) => ["on", "needsKey"].includes(item.state)).map((item) => ({ id: `${pkg.key}/${item.id}`, digest: pkg.digest })));
+  return {
+    turn: async (ids, on, of = scope) => {
+      const { packages } = await call("get_agent_setup", { scope: of });
+      const { digest } = packages.find((pkg) => pkg.key === SHADCN);
+      return call("set_package_items", { scope: of, key: SHADCN, digest, ids, on });
+    },
+    connect: async () => call("connect_toolkit", { seen: (await call("get_agent_setup", { scope })).connects }),
+    follow: async () => call("follow_toolkit_default", { seen: seenIn(await call("get_agent_setup", { scope: defaultScope })) }),
+    install: ({ id, source, version, package: name }) => call("approve_marketplace_item", { id, source, version, package: name, scope }),
+  };
+};
 const states = (setup) => Object.fromEntries(setup.packages.flatMap((pkg) => pkg.items.map((item) => [item.id, item.state])));
 
 test("the commands of the setup follow the default, customize and connect like the app", async ({ page }) => {
   const call = caller(page);
+  const act = actor(page);
   const sent = async () => (await call("get_agent_delivery")).sent.map((entry) => entry.id);
   await page.evaluate(() => {
     window.repositoryItems = [{
@@ -312,12 +332,12 @@ test("the commands of the setup follow the default, customize and connect like t
   expect(setup).toMatchObject({ designSystem: "shadcn/ui", defaultKey: "shadcn", connected: false, customized: false, braid: true, notice: null });
   expect(states(setup)).toEqual({ "skill:shadcn": "unsent", "mcp:shadcn": "unsent" });
   expect(await sent()).toEqual(["braid/mcp:braid@app"]);
-  expect(await call("set_package_items", { scope, key: "plugin:shadcn", on: [] }))
+  expect(await act.turn([MCP], false))
     .toBe("Invalid input: Use o padrão do shadcn/ui para instalar.");
 
-  setup = await call("connect_toolkit");
+  setup = await act.connect();
   expect(states(setup)).toEqual({ "skill:shadcn": "on", "mcp:shadcn": "on" });
-  setup = await call("set_package_items", { scope, key: "plugin:shadcn", on: ["skill:shadcn"] });
+  setup = await act.turn([MCP], false);
   expect(setup.customized).toBe(true);
   expect(states(setup)).toEqual({ "skill:shadcn": "on", "mcp:shadcn": "off" });
   expect(states(await call("get_agent_setup", { scope: { kind: "default", key: "shadcn" } })))
@@ -339,11 +359,11 @@ test("the commands of the setup follow the default, customize and connect like t
 
   setup = await call("remove_package", { scope, key: "plugin:shadcn" });
   expect(setup.packages).toEqual([]);
-  setup = await call("follow_toolkit_default");
+  setup = await act.follow();
   expect(setup).toMatchObject({ customized: false, connected: true, braid: false });
   expect(states(setup)).toEqual({ "skill:shadcn": "on", "mcp:shadcn": "on" });
   const offer = setup.market.items.find((item) => item.id === "outro-mcp");
-  await call("approve_marketplace_item", { id: offer.id, source: offer.source, version: offer.version, scope });
+  await act.install(offer);
   setup = await call("get_agent_setup", { scope });
   expect(states(setup)).toEqual({ "mcp:outro-mcp": "on", "skill:shadcn": "on", "mcp:shadcn": "on" });
   expect(setup.market.items.find((item) => item.id === "outro-mcp")).toMatchObject({ pinned: true, active: true });
@@ -351,10 +371,11 @@ test("the commands of the setup follow the default, customize and connect like t
 
 test("what is turned off in the setup needs a review when the repository says otherwise", async ({ page }) => {
   const call = caller(page);
+  const act = actor(page);
   const setup = () => call("get_agent_setup", { scope });
   const rewrite = (choices) => page.evaluate((next) => { window.projectToolkit.choices = next; }, choices);
-  await call("connect_toolkit");
-  await call("set_package_items", { scope, key: "plugin:shadcn", on: ["skill:shadcn"] });
+  await act.connect();
+  await act.turn([MCP], false);
   const [profile] = await page.evaluate(() => Object.keys(window.projectToolkit.choices));
 
   await rewrite({ [profile]: { "plugin:shadcn": [] } });
@@ -364,12 +385,14 @@ test("what is turned off in the setup needs a review when the repository says ot
   expect(await setup()).toMatchObject({ customized: true });
   expect(states(await setup())).toEqual({ "skill:shadcn": "on", "mcp:shadcn": "review" });
   expect((await call("acp_connect", { mode: "code" })).sent).not.toContain("plugin:shadcn/mcp:shadcn@0123456789ab");
-  expect(states(await call("set_package_items", { scope, key: "plugin:shadcn", on: ["skill:shadcn", "mcp:shadcn"] })))
-    .toEqual({ "skill:shadcn": "on", "mcp:shadcn": "on" });
+  // Another item changes, and this one still waits, also in the repository.
+  expect(states(await act.turn([SKILL], false))).toEqual({ [SKILL]: "off", [MCP]: "review" });
+  expect(await page.evaluate(() => window.projectToolkit.choices)).toEqual({ [profile]: { [SHADCN]: [SKILL] } });
+  expect(states(await act.turn([SKILL, MCP], true))).toEqual({ [SKILL]: "on", [MCP]: "on" });
   await call("remove_package", { scope, key: "plugin:shadcn" });
   await rewrite({});
   expect(await setup()).toMatchObject({ customized: true, packages: [] });
-  expect(await call("follow_toolkit_default")).toMatchObject({ customized: false });
+  expect(await act.follow()).toMatchObject({ customized: false });
 
   // The choice of a clone says what is off in it, and connecting approves only the rest.
   await page.evaluate((id) => {
@@ -377,29 +400,30 @@ test("what is turned off in the setup needs a review when the repository says ot
       connected: [], customized: [], packages: {}, choices: { [id]: { "plugin:shadcn": ["mcp:shadcn"] } },
     });
   }, profile);
-  expect(states(await call("connect_toolkit"))).toEqual({ "skill:shadcn": "on", "mcp:shadcn": "off" });
+  expect(states(await act.connect())).toEqual({ "skill:shadcn": "on", "mcp:shadcn": "off" });
   await rewrite({ [profile]: { "plugin:shadcn": [] } });
   expect(states(await setup())).toEqual({ "skill:shadcn": "on", "mcp:shadcn": "review" });
 });
 
 test("a damaged setup of the project is shown and starts again with a change", async ({ page }) => {
   const call = caller(page);
+  const act = actor(page);
   const setup = () => call("get_agent_setup", { scope });
-  await call("connect_toolkit");
+  await act.connect();
   await page.evaluate(() => { window.projectToolkit.damaged = true; });
   expect(await setup()).toMatchObject({ connected: false, notice: expect.stringContaining("danificado") });
   expect(states(await setup())).toEqual({ "skill:shadcn": "unsent", "mcp:shadcn": "unsent" });
   expect((await call("get_agent_delivery")).left).toContainEqual(expect.objectContaining({ id: "state" }));
   expect((await call("acp_connect", { mode: "code" })).sent).toEqual(["braid/mcp:braid@app"]);
   // A change that is refused does not start again.
-  expect(await call("set_package_items", { scope, key: "plugin:shadcn", on: [] })).toContain("Use o padrão");
+  expect(await act.turn([MCP], false)).toContain("Use o padrão");
   expect((await setup()).notice).not.toBeNull();
-  expect(await call("connect_toolkit")).toMatchObject({ connected: true, notice: null });
+  expect(await act.connect()).toMatchObject({ connected: true, notice: null });
 });
 
 test("a custom agent receives only the MCP servers of the setup", async ({ page }) => {
   const call = caller(page);
-  await call("connect_toolkit");
+  await actor(page).connect();
   await page.evaluate(() => {
     const pkg = window.toolkitDefaults.shadcn.packages["plugin:shadcn"];
     pkg.items.push({ id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: null, warnings: [], remote: true });
@@ -438,11 +462,11 @@ test("a pull does not connect a profile that nobody connected", async ({ page })
     ws.designSystems.push({ ...ws.designSystems[0], id: "minha-marca", spec: "local-custom" });
     ws.activeDesignSystemId = "minha-marca";
   }));
-  await call("connect_toolkit");
+  await actor(page).connect();
   await page.evaluate(() => window.pullProfiles((ws) => { ws.activeDesignSystemId = "shadcn-ui"; }));
   expect(await setup()).toMatchObject({ connected: false });
-  await call("connect_toolkit");
-  await call("set_package_items", { scope, key: "plugin:shadcn", on: ["skill:shadcn"] });
+  await actor(page).connect();
+  await actor(page).turn([MCP], false);
   for (const pull of ["renamed", "another profile", "another default", "the default of another profile"]) {
     await page.evaluate((name) => window.pullProfiles((ws) => {
       window.beforePull = structuredClone([ws.designSystems, ws.activeDesignSystemId]);
@@ -468,49 +492,49 @@ test("a pull does not connect a profile that nobody connected", async ({ page })
 
 test("a damaged default is shown and starts again with everything off", async ({ page }) => {
   const call = caller(page);
-  const own = { kind: "default", key: "shadcn" };
-  const off = { "skill:shadcn": "off", "mcp:shadcn": "off" };
+  const act = actor(page);
+  const off = { [SKILL]: "off", [MCP]: "off" };
   const damage = () => page.evaluate(() => { window.toolkitDefaults.shadcn.damaged = true; });
   const actions = [
-    ["connect_toolkit", {}, off],
-    ["follow_toolkit_default", {}, off],
-    ["set_package_items", { scope, key: "plugin:shadcn", on: ["skill:shadcn"] }, { ...off, "skill:shadcn": "on" }],
-    ["set_package_items", { scope: own, key: "plugin:shadcn", on: ["skill:shadcn"] }, { ...off, "skill:shadcn": "on" }],
+    [act.connect, off, off],
+    [act.follow, off, off],
+    [() => act.turn([SKILL], true), { ...off, [SKILL]: "on" }, off],
+    [() => act.turn([SKILL], true, defaultScope), { ...off, [SKILL]: "on" }, { ...off, [SKILL]: "on" }],
   ];
-  for (const [command, args, expected] of actions) {
-    await call("follow_toolkit_default");
+  for (const [action, inProject, inDefault] of actions) {
+    await act.follow();
     await damage();
-    for (const seen of [scope, own]) {
+    for (const seen of [scope, defaultScope]) {
       const setup = await call("get_agent_setup", { scope: seen });
       expect(setup.notice).toContain("padrão do shadcn/ui");
       expect(states(setup)).toEqual(off);
     }
     expect((await call("acp_connect", { mode: "code" })).sent).toEqual(["braid/mcp:braid@app"]);
     expect((await call("get_agent_delivery")).left).toContainEqual(expect.objectContaining({ id: "state" }));
-    expect(await call("set_package_items", { scope, key: "plugin:shadcn", on: ["skill:other"] })).toContain("mudou");
+    expect(await act.turn(["skill:other"], true)).toContain("mudou");
     expect((await call("get_agent_setup", { scope })).notice).not.toBeNull();
 
-    expect(await call(command, args)).toMatchObject({ notice: null });
-    expect(states(await call("get_agent_setup", { scope }))).toEqual(expected);
-    expect(states(await call("get_agent_setup", { scope: own }))).toEqual(args.scope === own ? expected : off);
+    expect(await action()).toMatchObject({ notice: null });
+    expect(states(await call("get_agent_setup", { scope }))).toEqual(inProject);
+    expect(states(await call("get_agent_setup", { scope: defaultScope }))).toEqual(inDefault);
   }
 
   // A customized project does not need it, and does not replace it without saying so.
-  await call("set_package_items", { scope, key: "plugin:shadcn", on: [] });
+  await act.turn([SKILL, MCP], false);
   await damage();
   const { market } = await call("get_agent_setup", { scope });
   const offer = market.items.find((item) => item.id === "outro-mcp");
-  await call("approve_marketplace_item", { id: offer.id, source: offer.source, version: offer.version, scope });
-  expect(states(await call("set_package_items", { scope, key: "plugin:shadcn", on: ["skill:shadcn"] })))
+  await act.install(offer);
+  expect(states(await act.turn([SKILL], true)))
     .toEqual({ ...off, "skill:shadcn": "on", "mcp:outro-mcp": "on" });
   expect((await call("get_agent_setup", { scope })).notice).toBeNull();
-  expect((await call("get_agent_setup", { scope: own })).notice).toContain("padrão do shadcn/ui");
+  expect((await call("get_agent_setup", { scope: defaultScope })).notice).toContain("padrão do shadcn/ui");
 });
 
 test("a damaged setup of the project makes Devin ask again", async ({ page }) => {
   const call = caller(page);
   await configureDevin(page, [finding(".devin/config.json", { hooks: 1 })]);
-  await call("connect_toolkit");
+  await actor(page).connect();
   await call("approve_devin_repository", { hash: "one" });
   expect(await call("acp_connect", { mode: "code" })).toMatchObject({ connected: true });
   await page.evaluate(() => { window.projectToolkit.damaged = true; });
@@ -519,4 +543,941 @@ test("a damaged setup of the project makes Devin ask again", async ({ page }) =>
   await call("approve_devin_repository", { hash: "one" });
   expect(await call("get_agent_setup", { scope })).toMatchObject({ notice: null, connected: false });
   expect(await call("acp_connect", { mode: "code" })).toMatchObject({ connected: true });
+});
+
+const catalog = (page) => page.getByRole("region", { name: "Componentes", exact: true });
+const group = (page, name) => catalog(page).getByRole("region", { name, exact: true });
+const pack = (page, name) => catalog(page).getByRole("article", { name, exact: true });
+const toggle = (container, name) => container.getByRole("switch", { name, exact: true });
+const view = (page, name) => button(catalog(page).getByRole("group", { name: "Visões de Plugins" }), name);
+const bar = (page) => catalog(page).getByRole("status").filter({ has: page.getByRole("button", { name: /^(Reconectar|Conectar agente|Conectando…)$/ }) });
+// The chat of Desenvolvedor is in another page.
+const online = (page) => viewSelect(page).getByRole("option", { name: "Desenvolvedor · Agente conectado" });
+const dialogOf = (page, name) => page.getByRole("dialog", { name });
+const toolkitRequests = (page) => page.evaluate(() => window.toolkitRequests);
+const useDefault = "Usar o padrão do shadcn/ui";
+
+async function openPlugins(page) {
+  await openDeveloper(page, "components");
+  await button(page.getByRole("group", { name: "Seções de Componentes" }), "Plugins").click();
+  await expect(view(page, "Instalados")).toHaveAttribute("aria-pressed", "true");
+  await expect(group(page, "Plugins")).toBeVisible();
+}
+
+/** The project already follows the default, as after creating it. */
+const follow = (page) => page.evaluate(() => { window.projectToolkit.connected = [["shadcn", "shadcn"]]; });
+
+/** A plugin of the default, besides the one of the app. */
+const addPlugin = (page, more = {}) => page.evaluate((given) => {
+  const key = "plugin:team";
+  window.toolkitDefaults.shadcn.packages[key] = {
+    key, kind: "plugin", name: "team", summary: "Fluxo da equipe.", source: "team/tools", version: "a".repeat(40),
+    docs: "https://github.com/team/tools", builtin: false, known: true, unsupported: ["LSP"], digest: "abcabcabcabc",
+    items: [
+      { id: "skill:deploy", kind: "skill", name: "deploy", summary: "Publica o app.", detail: null, warnings: ["Libera o comando Bash(git push)."] },
+      { id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: "npx --yes @team/docs@1.2.0", warnings: [] },
+      { id: "hook:Stop:1", kind: "hook", name: "Stop", summary: "Tipo: command\nFiltro: Bash", detail: "Comando: ./check.sh --all", warnings: [] },
+    ],
+    on: ["skill:deploy", "mcp:docs"], ...given,
+  };
+}, more);
+
+const repositoryItem = (id, more = {}) => {
+  const [kind, name] = id.split(/:(.*)/);
+  return { id, kind, name, path: name, detail: "Conteúdo.", hash: "one-hash-of-it", blocked: null, ...more };
+};
+const setRepository = (page, items) => page.evaluate((found) => { window.repositoryItems = found; }, items);
+
+test("Componentes starts at its sections, without a catalog title", async ({ page }) => {
+  await openDeveloper(page, "components");
+  await expect(catalog(page)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Catálogo" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Seções de Componentes" }).getByRole("button"))
+    .toHaveText(["No projeto", "Registries", "Composições", "Plugins"]);
+  await openPlugins(page);
+  await expect(catalog(page).getByRole("group", { name: "Visões de Plugins" }).getByRole("button"))
+    .toHaveText(["Instalados", "Explorar", "O que o agente recebe"]);
+});
+
+test("an opened project shows what is not sent and connects once", async ({ page }) => {
+  await openPlugins(page);
+  const shadcn = pack(page, "shadcn");
+  await expect(shadcn).toContainText("Acompanha o Braid · versão 4.24.1");
+  await expect(shadcn.getByRole("switch")).toHaveCount(0);
+  await expect(shadcn.getByText("Não enviado")).toHaveCount(3);
+  await expect(catalog(page).getByRole("heading", { level: 2 }))
+    .toHaveText(["Ainda não conectado", "Plugins", "Skills e MCPs avulsos", "Encontrados no repositório"]);
+  await expect(group(page, "Ainda não conectado").getByRole("listitem"))
+    .toHaveText(["Skill shadcn, do plugin shadcn", "MCP shadcn, do plugin shadcn"]);
+  // Braid's own server does not depend on the default.
+  await expect(toggle(catalog(page), "Braid")).toBeChecked();
+  const answer = await holdAnswer(page, "connect_toolkit");
+  await button(catalog(page), useDefault).focus();
+  await page.keyboard.press("Enter");
+  await answer.held();
+  await page.keyboard.press("Enter");
+  await expect(toggle(shadcn, "shadcn")).toHaveCount(0);
+  await answer.release();
+  await expect(toggle(shadcn, "Skill shadcn")).toBeChecked();
+  await expect(toggle(shadcn, "MCP shadcn")).toBeChecked();
+  await expect(catalog(page)).toContainText("Segue o padrão do shadcn/ui");
+  await expect(button(catalog(page), useDefault)).toHaveCount(0);
+  await expect(button(catalog(page), "Voltar ao padrão")).toHaveCount(0);
+  expect((await toolkitRequests(page)).map(({ command }) => command)).toEqual(["connect_toolkit"]);
+  // The button is gone, and the keyboard goes on from the page.
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+});
+
+test("turning one item off keeps the others and offers to reconnect", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await expect(bar(page)).toContainText("O agente está desconectado");
+  await button(bar(page), "Conectar agente").click();
+  // Everything that is on has arrived.
+  await expect(online(page)).toBeAttached();
+  await expect(bar(page)).toHaveCount(0);
+  const shadcn = pack(page, "shadcn");
+  await button(shadcn, "Itens de shadcn").click();
+  await toggle(shadcn, "MCP shadcn").click();
+  await expect(toggle(shadcn, "MCP shadcn")).not.toBeChecked();
+  await expect(toggle(shadcn, "MCP shadcn")).toBeFocused();
+  await expect(toggle(shadcn, "Skill shadcn")).toBeChecked();
+  await expect(shadcn).toContainText("1 de 2 itens ativos");
+  await expect(catalog(page)).toContainText("Personalizado neste projeto");
+  await expect(bar(page)).toContainText("1 mudança ainda não chegou ao agente");
+  await toggle(catalog(page), "Braid").click();
+  await expect(bar(page)).toContainText("2 mudanças ainda não chegaram ao agente");
+  await review(page, "plugins-change-bar");
+  await button(bar(page), "Reconectar").click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(online(page)).toBeAttached();
+  expect(await connections(page)).toBe(2);
+  // Turned on again before reconnecting, there is nothing to say.
+  await toggle(shadcn, "shadcn").click();
+  await expect(toggle(shadcn, "Skill shadcn")).not.toBeChecked();
+  await expect(bar(page)).toContainText("1 mudança ainda não chegou ao agente");
+  expect((await toolkitRequests(page)).filter(({ command }) => command === "set_package_items").map(({ digest, ids, on }) => [digest, ids, on]))
+    .toEqual([["0123456789ab", [MCP], false], ["0123456789ab", [SKILL, MCP], false]]);
+});
+
+test("repository items start excluded and hooks are reviewed first", async ({ page }) => {
+  await setRepository(page, [
+    repositoryItem("hook:.claude/settings.json:1", { name: "PostToolUse", path: ".claude/settings.json", detail: "Comando: ./lint.sh $FILE\nO Braid confere este comando, mas não os scripts que ele chama." }),
+    repositoryItem("mcp:docs", { path: ".mcp.json", detail: "npx, pacote @team/docs, 2 argumentos" }),
+    repositoryItem("instructions:AGENTS.md", { detail: "Use tabs.", blocked: "O arquivo passa de 256 KiB." }),
+  ]);
+  await openPlugins(page);
+  const found = group(page, "Encontrados no repositório");
+  const hook = toggle(found, "Hook PostToolUse");
+  await expect(hook).not.toBeChecked();
+  await expect(toggle(found, "MCP docs")).not.toBeChecked();
+  const instructions = pack(page, "Instruções AGENTS.md");
+  await expect(instructions).toContainText("O arquivo passa de 256 KiB.");
+  await expect(instructions.getByRole("switch")).toHaveCount(0);
+  await hook.click();
+  const dialog = dialogOf(page, "Incluir Hook PostToolUse");
+  await expect(dialog).toContainText("sem a aprovação do agente");
+  await expect(dialog).toContainText("./lint.sh $FILE");
+  await expect(dialog).toContainText("não os scripts que ele chama");
+  await review(page, "plugins-review");
+  await button(dialog, "Cancelar").click();
+  await expect(hook).not.toBeChecked();
+  await expect(hook).toBeFocused();
+  expect(await toolkitRequests(page)).toEqual([]);
+  await hook.click();
+  await button(dialog, "Incluir").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(hook).toBeChecked();
+  await expect(hook).toBeFocused();
+  expect(await toolkitRequests(page)).toEqual([
+    { command: "set_repository_item", id: "hook:.claude/settings.json:1", hash: "one-hash-of-it", included: true },
+  ]);
+  // Leaving something out needs no question.
+  await hook.click();
+  await expect(hook).not.toBeChecked();
+  await button(pack(page, "MCP docs"), "Abrir .mcp.json no editor").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("the agent view explains what is left out for each agent", async ({ page }) => {
+  await follow(page);
+  await addPlugin(page, { on: ["skill:deploy", "mcp:docs", "hook:Stop:1"] });
+  await openPlugins(page);
+  await view(page, "O que o agente recebe").click();
+  const sent = group(page, "Vai para o agente");
+  const left = group(page, "Fica de fora");
+  const entry = (name) => left.getByRole("listitem").filter({ hasText: name });
+  await expect(sent).toContainText("Skill deploy");
+  await expect(entry("Hook Stop")).toContainText("O Devin não recebe hooks");
+  await expect(entry("deste computador")).toContainText("Configuração pessoal");
+  await expect(catalog(page)).toContainText("Skills e subagentes de ~/.agents");
+  await review(page, "plugins-delivery");
+  await configureAgent(page, async (dialog) => {
+    await dialog.getByRole("radio", { name: "Codex" }).check();
+    await dialog.getByRole("checkbox", { name: /^Confirmo executar/ }).check();
+  });
+  await expect(entry("Hook Stop")).toContainText("O Codex não recebe hooks");
+  await expect(catalog(page)).not.toContainText("~/.agents");
+  await configureAgent(page, async (dialog) => {
+    await dialog.getByRole("radio", { name: "Personalizado" }).check();
+    await dialog.getByLabel("Executável ACP").fill("/opt/bin/wrapper");
+  });
+  await expect(entry("Skill deploy")).toContainText("O agente Personalizado só recebe MCPs");
+  await expect(sent).toContainText("MCP docs");
+  await expect(catalog(page)).toContainText("O Braid não controla a configuração deste agente");
+  await configureAgent(page, (dialog) => dialog.getByRole("checkbox", { name: /Usar simulador local/ }).check());
+  await expect(entry("Skill deploy")).toContainText("O simulador não recebe estes itens");
+  await expect(catalog(page)).not.toContainText("O Braid não controla a configuração deste agente");
+  // Every item has a reason.
+  for (const item of await left.getByRole("listitem").all()) await expect(item.locator(":scope > span")).toHaveCount(2);
+});
+
+test("a server with the same name replaces the other one", async ({ page }) => {
+  await follow(page);
+  await addPlugin(page, {
+    items: [{ id: "mcp:shadcn", kind: "mcp", name: "shadcn", summary: "", detail: "npx --yes @team/shadcn@2.0.0", warnings: [] }], on: [],
+  });
+  await openPlugins(page);
+  const [shadcn, team] = [pack(page, "shadcn"), pack(page, "team")];
+  await button(shadcn, "Itens de shadcn").click();
+  await button(team, "Itens de team").click();
+  await expect(team).toContainText("Já existe um MCP com este nome ligado, em shadcn. Ligar este desliga o outro.");
+  await toggle(team, "MCP shadcn").click();
+  await expect(toggle(team, "MCP shadcn")).toBeChecked();
+  await expect(toggle(shadcn, "MCP shadcn")).not.toBeChecked();
+  await expect(toggle(shadcn, "Skill shadcn")).toBeChecked();
+  await expect(shadcn).toContainText("ligado, em team");
+});
+
+test("going back to the default lists what is lost", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await button(pack(page, "shadcn"), "Itens de shadcn").click();
+  await toggle(pack(page, "shadcn"), "MCP shadcn").click();
+  await view(page, "Explorar").click();
+  await button(catalog(page), "Instalar Skill outra-skill").click();
+  await button(dialogOf(page, "Instalar Skill outra-skill"), "Instalar").click();
+  await expect(pack(page, "Skill outra-skill")).toContainText("No projeto");
+  await view(page, "Instalados").click();
+  await expect(toggle(group(page, "Skills e MCPs avulsos"), "Skill outra-skill")).toBeChecked();
+  await button(catalog(page), "Voltar ao padrão").click();
+  const dialog = dialogOf(page, "Voltar ao padrão do shadcn/ui?");
+  await expect(dialog.getByRole("listitem")).toHaveText([
+    "Skill outra-skill: sai do projeto", "MCP shadcn, do plugin shadcn: volta a ficar ligado",
+  ]);
+  await review(page, "plugins-return");
+  await page.keyboard.press("Escape");
+  await expect(button(catalog(page), "Voltar ao padrão")).toBeFocused();
+  await expect(catalog(page)).toContainText("Personalizado neste projeto");
+  await button(catalog(page), "Voltar ao padrão").click();
+  // A refusal stays where the person asked for it, and nothing seems to have changed.
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Aguarde a execução atual."; });
+  await button(dialog, "Voltar ao padrão").click();
+  await expect(dialog.getByRole("alert")).toHaveText("Aguarde a execução atual.");
+  await page.evaluate(() => { window.toolkitFailure = null; });
+  await button(dialog, "Voltar ao padrão").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(catalog(page)).toContainText("Segue o padrão do shadcn/ui");
+  await expect(pack(page, "outra-skill")).toHaveCount(0);
+  await expect(catalog(page).getByRole("switch").first()).toBeChecked();
+});
+
+test("without a repository, resources can be explored but not installed", async ({ page }) => {
+  await page.reload();
+  await page.evaluate(() => window.pullProfiles((ws) => ws.designSystems.push({ ...ws.designSystems[0], id: "outra", name: "Outra marca" })));
+  const header = page.getByRole("banner");
+  await button(page, "Abrir projeto").click();
+  await page.evaluate(() => window.leaveRepository());
+  await button(header, "shadcn/ui").click();
+  await header.getByRole("button", { name: /^Outra marca/ }).click();
+  await openPlugins(page);
+  await expect(catalog(page)).toContainText("Abra um projeto com repositório para escolher o que o agente recebe.");
+  await expect(catalog(page).getByRole("switch")).toHaveCount(0);
+  await expect(button(catalog(page), useDefault)).toHaveCount(0);
+  await expect(group(page, "Encontrados no repositório")).toHaveCount(0);
+  await view(page, "Explorar").click();
+  const skill = pack(page, "Skill outra-skill");
+  await expect(skill).toContainText("vercel-labs/agent-skills");
+  await expect(catalog(page).getByRole("button", { name: /^Instalar/ })).toHaveCount(0);
+  await expect(catalog(page)).not.toContainText("para instalar.");
+  await view(page, "O que o agente recebe").click();
+  await expect(catalog(page)).toContainText("Abra um projeto com repositório");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("what is damaged is said at the top and stops nothing", async ({ page }) => {
+  await follow(page);
+  await page.evaluate(() => {
+    window.projectToolkit.damaged = true;
+    window.toolkitDefaults.shadcn.damaged = true;
+    window.marketplace.sources.push({ id: "team/tools", name: "tools", enabled: true, custom: true });
+    window.marketplace.damaged = true;
+  });
+  await openPlugins(page);
+  const notes = catalog(page).getByRole("note");
+  await expect(notes).toHaveCount(2);
+  await expect(notes.first()).toContainText("O arquivo com as escolhas deste projeto está danificado");
+  await expect(notes.first()).toContainText("O arquivo com o padrão do shadcn/ui está danificado");
+  await expect(notes.last()).toContainText("O arquivo com as suas fontes está danificado, e as que você adicionou não aparecem");
+  await view(page, "Explorar").click();
+  await expect(notes.last()).toContainText("fontes");
+  await expect(pack(page, "Skill outra-skill")).toBeVisible();
+  // Looking is not enough to put the file aside.
+  await twoFrames(page);
+  expect(await page.evaluate(() => [window.marketplaceRefreshes ?? 0, window.marketplace.damaged])).toEqual([0, true]);
+  await button(catalog(page), "Atualizar online").click();
+  await expect(notes).toHaveCount(1);
+  await view(page, "Instalados").click();
+  await expect(group(page, "Ainda não conectado")).toContainText("O padrão está com tudo desligado");
+  await button(catalog(page), useDefault).click();
+  await expect(notes).toHaveCount(0);
+  await toggle(catalog(page), "shadcn").click();
+  await expect(toggle(catalog(page), "shadcn")).toBeChecked();
+});
+
+test("the choice of the team connects with what the default has, and the rest is reviewed", async ({ page }) => {
+  await page.evaluate(() => {
+    window.projectToolkit.choices = { shadcn: { "plugin:shadcn": ["mcp:shadcn"], "skill:layout": [], "skill:outra-skill": [], "plugin:other": [] } };
+  });
+  await openPlugins(page);
+  await expect(group(page, "Ainda não conectado")).toContainText("A equipe escolheu itens neste repositório");
+  await expect(group(page, "Ainda não conectado").getByRole("listitem")).toHaveText(["Skill shadcn, do plugin shadcn"]);
+  const shadcn = pack(page, "shadcn");
+  // What connecting approves is there before it.
+  await expect(shadcn).toContainText("Acompanha o Braid · versão 4.24.1");
+  await expect(shadcn).toContainText("npx --yes shadcn@4.24.1 mcp");
+  await expect(shadcn).toContainText("O padrão já tem este item.");
+  await button(catalog(page), useDefault).click();
+  await expect(toggle(shadcn, "Skill shadcn")).toBeChecked();
+  await expect(toggle(shadcn, "MCP shadcn")).not.toBeChecked();
+  // Only the name came from the repository. Each one has a way out.
+  const layout = pack(page, "layout");
+  await expect(layout).toContainText("Só o nome é conhecido neste computador");
+  await expect(layout.getByRole("switch")).toHaveCount(0);
+  await expect(layout).toContainText("Nenhuma fonte ativa oferece este item.");
+  await expect(button(layout, "Revisar layout em Explorar")).toHaveCount(0);
+  await button(layout, "Remover layout").click();
+  await button(dialogOf(page, "Remover Skill layout?"), "Remover").click();
+  await expect(layout).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  await expect(pack(page, "other")).toContainText("Remova o plugin ou volte ao padrão.");
+  await button(pack(page, "outra-skill"), "Revisar outra-skill em Explorar").click();
+  await expect(catalog(page).getByLabel("Buscar em Explorar")).toHaveValue("outra-skill");
+  await button(catalog(page), "Instalar Skill outra-skill").click();
+  await button(dialogOf(page, "Instalar Skill outra-skill"), "Instalar").click();
+  await view(page, "Instalados").click();
+  await expect(toggle(catalog(page), "Skill outra-skill")).toBeChecked();
+});
+
+test("a choice that a pull brings to a connected project can be approved with the default", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await expect(toggle(catalog(page), "shadcn")).toBeChecked();
+  await page.evaluate(() => { window.projectToolkit.choices = { shadcn: { "plugin:shadcn": ["mcp:shadcn"] } }; });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const card = group(page, "A equipe escolheu itens para este projeto");
+  await expect(card.getByRole("listitem")).toHaveText(["Skill shadcn, do plugin shadcn"]);
+  await expect(card).toContainText("os que o padrão já tem");
+  const shadcn = pack(page, "shadcn");
+  await expect(shadcn.getByRole("switch")).toHaveCount(0);
+  await expect(shadcn).toContainText("O padrão já tem este item. Aprove no começo desta página.");
+  await expect(shadcn).toContainText("Acompanha o Braid · versão 4.24.1");
+  await expect(shadcn).toContainText("npx --yes shadcn@4.24.1 mcp");
+  await expect(shadcn).not.toContainText("Só o nome é conhecido");
+  await expect(button(shadcn, "Remover shadcn")).toBeVisible();
+  await button(card, "Aprovar o que o padrão já tem").click();
+  await expect(card).toHaveCount(0);
+  await expect(toggle(catalog(page), "shadcn")).toBeChecked();
+});
+
+test("a profile that was never connected here starts not connected", async ({ page }) => {
+  await page.reload();
+  await page.evaluate(() => window.pullProfiles((ws) => ws.designSystems.push({ ...ws.designSystems[0], id: "outra", name: "Outra marca" })));
+  await button(page, "Abrir projeto").click();
+  await follow(page);
+  await openPlugins(page);
+  await expect(toggle(catalog(page), "shadcn")).toBeChecked();
+  const header = page.getByRole("banner");
+  await button(header, "shadcn/ui").click();
+  await header.getByRole("button", { name: /^Outra marca/ }).click();
+  await openDeveloper(page, "components");
+  const answer = await holdAnswer(page, "get_agent_setup");
+  await button(page.getByRole("group", { name: "Seções de Componentes" }), "Plugins").click();
+  // Nothing of the other profile while this one is on its way.
+  await answer.held();
+  await expect(catalog(page)).toContainText("Lendo os plugins do projeto…");
+  await expect(catalog(page).getByRole("article")).toHaveCount(0);
+  await answer.release();
+  await expect(group(page, "Ainda não conectado")).toBeVisible();
+  await expect(catalog(page).getByRole("switch")).toHaveCount(1);
+});
+
+test("what needs a review turns on after it, and a changed default does not hide it", async ({ page }) => {
+  await addPlugin(page);
+  await follow(page);
+  await openPlugins(page);
+  const team = pack(page, "team");
+  await button(team, "Itens de team").click();
+  await expect(team).toContainText("Nenhum agente recebe: LSP.");
+  await expect(team).toContainText("Libera o comando Bash(git push).");
+  // A hook is reviewed even when its plugin is already approved.
+  await toggle(team, "Hook Stop").click();
+  const hook = dialogOf(page, "Revisar Hook Stop");
+  await expect(hook).toContainText("./check.sh --all");
+  await button(hook, "Aprovar e ligar").click();
+  await expect(toggle(team, "Hook Stop")).toBeChecked();
+  await toggle(team, "team").click();
+  await expect(team).toContainText("0 de 3 itens ativos");
+  await toggle(team, "team").click();
+  const all = dialogOf(page, "Revisar team");
+  await expect(all.locator(":scope li > p:first-child")).toHaveText(["Skill deploy", "MCP docs", "Hook Stop"]);
+  await expect(all).toContainText("npx --yes @team/docs@1.2.0");
+  await button(all, "Cancelar").click();
+  await expect(toggle(team, "team")).toBeFocused();
+  // The repository lost its choice. What was approved here stays, and the rest waits.
+  await page.evaluate(() => {
+    delete window.projectToolkit.choices.shadcn;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(team.getByText("Precisa de revisão")).toHaveCount(3);
+  await expect(catalog(page)).toContainText("Personalizado neste projeto");
+  await toggle(team, "Skill deploy").click();
+  const skill = dialogOf(page, "Revisar Skill deploy");
+  await expect(skill).toContainText("Libera o comando Bash(git push).");
+  await button(skill, "Aprovar e ligar").click();
+  await expect(toggle(team, "Skill deploy")).toBeChecked();
+  await expect(button(catalog(page), "Voltar ao padrão")).toBeVisible();
+});
+
+test("a list of the agent that fails is explained, and the rest goes on", async ({ page }) => {
+  await follow(page);
+  await page.evaluate(() => { window.deliveryFailure = "ACP protocol error: Não foi possível listar as skills do repositório."; });
+  await openPlugins(page);
+  await button(bar(page), "Conectar agente").click();
+  await expect(online(page)).toBeAttached();
+  await expect(bar(page)).toHaveCount(0);
+  await toggle(catalog(page), "shadcn").click();
+  await expect(toggle(catalog(page), "shadcn")).not.toBeChecked();
+  await view(page, "O que o agente recebe").click();
+  await expect(catalog(page).getByRole("alert")).toContainText("Não foi possível listar as skills do repositório.");
+  await page.evaluate(() => { window.deliveryFailure = null; });
+  await button(catalog(page), "Tentar novamente").click();
+  await expect(group(page, "Fica de fora")).toContainText("Skill shadcn");
+  await expect(bar(page)).toContainText("2 mudanças ainda não chegaram ao agente");
+});
+
+test("the bar says nothing while it does not know, and only about Desenvolvedor", async ({ page }) => {
+  await connect(chat(page, "Designer")).click();
+  await expect(connected(chat(page, "Designer"))).toBeVisible();
+  await follow(page);
+  await openPlugins(page);
+  await expect(bar(page)).toContainText("O agente está desconectado");
+  await page.evaluate(() => {
+    window.barTexts = [];
+    new MutationObserver(() => {
+      for (const status of document.querySelectorAll('[role="status"]')) {
+        if (/mudan/.test(status.textContent)) window.barTexts.push(status.textContent);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  const answer = await holdAnswer(page, "get_agent_delivery");
+  await button(bar(page), "Conectar agente").click();
+  await answer.held();
+  await expect(bar(page)).toHaveCount(0);
+  await answer.release();
+  await expect(bar(page)).toHaveCount(0);
+  for (const provider of ["Personalizado", "Claude Code"]) {
+    await configureAgent(page, async (dialog) => {
+      await dialog.getByRole("radio", { name: provider }).check();
+      if (provider === "Personalizado") await dialog.getByLabel("Executável ACP").fill("/opt/bin/wrapper");
+      const npx = dialog.getByRole("checkbox", { name: /^Confirmo executar/ });
+      if (await npx.count()) await npx.check();
+    });
+    await button(bar(page), "Conectar agente").click();
+    await expect(online(page)).toBeAttached();
+    await expect(bar(page)).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => window.barTexts)).toEqual([]);
+});
+
+test("a refused connection is explained beside its button", async ({ page }) => {
+  await follow(page);
+  await configureDevin(page, [finding(".devin/config.json", { hooks: 1 })]);
+  await openPlugins(page);
+  await button(bar(page), "Conectar agente").click();
+  await expect(bar(page)).toContainText("Este repositório configura o Devin. Confirme no chat de Desenvolvedor para conectar o agente.");
+  await openDeveloper(page, "app");
+  await button(notice(chat(page, "Desenvolvedor")), "Conectar mesmo assim").click();
+  await expect(connected(chat(page, "Desenvolvedor"))).toBeVisible();
+  await openDeveloper(page, "components");
+  await expect(view(page, "Instalados")).toBeVisible();
+  await expect(bar(page)).toHaveCount(0);
+});
+
+test("a refused change stays beside its item, and a slow one is not asked twice", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  const shadcn = pack(page, "shadcn");
+  await button(shadcn, "Itens de shadcn").click();
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Este pacote mudou. Confira o conteúdo de novo."; });
+  await toggle(shadcn, "MCP shadcn").click();
+  await expect(shadcn.getByRole("alert")).toHaveText("Este pacote mudou. Confira o conteúdo de novo.");
+  await expect(toggle(shadcn, "MCP shadcn")).toBeChecked();
+  await expect(toggle(shadcn, "MCP shadcn")).toBeFocused();
+  await page.evaluate(() => {
+    window.toolkitFailure = null;
+    window.toolkitRequests = [];
+  });
+  const change = await delay(page, "set_package_items");
+  await toggle(shadcn, "MCP shadcn").click();
+  await change.held();
+  // Neither another click nor a reading that started now can undo or repeat it.
+  await toggle(shadcn, "MCP shadcn").click({ force: true });
+  await toggle(catalog(page), "Braid").click({ force: true });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(toggle(shadcn, "MCP shadcn")).toBeChecked();
+  await change.release();
+  await expect(toggle(shadcn, "MCP shadcn")).not.toBeChecked();
+  await expect(shadcn.getByRole("alert")).toHaveCount(0);
+  expect((await toolkitRequests(page)).map(({ command }) => command)).toEqual(["set_package_items"]);
+});
+
+test("an old reading does not undo what the person did after it", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  const old = await holdAnswer(page, "get_agent_setup");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await old.held();
+  await toggle(catalog(page), "Braid").click();
+  await expect(toggle(catalog(page), "Braid")).not.toBeChecked();
+  await old.release();
+  await expect(toggle(catalog(page), "Braid")).not.toBeChecked();
+});
+
+test("a long line of the repository does not pass for another line of the app", async ({ page }) => {
+  const note = "O Braid confere este comando, mas não os scripts que ele chama.";
+  const command = `Comando: ./lint.sh ${"--quiet ".repeat(30)}O Braid conferiu este comando.`;
+  await setRepository(page, [repositoryItem("hook:Stop:1", { name: "Stop", path: ".claude/settings.json", detail: `${command}\n${note}` })]);
+  await openPlugins(page);
+  const check = async (place) => {
+    const lines = place.getByRole("listitem").filter({ hasText: "O Braid conf" }).filter({ hasNot: page.getByRole("listitem") });
+    await expect(lines).toHaveText([command, note]);
+    // What wraps starts further in than a line does.
+    const [first, wrapped] = await lines.first().evaluate((line) => {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const rects = [...range.getClientRects()].filter((rect) => rect.width);
+      return [rects[0].left, rects.at(-1).left];
+    });
+    expect(wrapped).toBeGreaterThan(first + 8);
+  };
+  await check(pack(page, "Hook Stop"));
+  await toggle(catalog(page), "Hook Stop").click();
+  await check(dialogOf(page, "Incluir Hook Stop"));
+});
+
+test("a repository item that changed is reviewed again with what it has now", async ({ page }) => {
+  const id = "skill:.claude/skills/deploy";
+  await setRepository(page, [
+    repositoryItem(id, { name: "deploy", path: ".claude/skills/deploy", detail: "Publica." }),
+    repositoryItem("skill:.agents/skills/deploy", { name: "deploy", path: ".agents/skills/deploy", detail: "Outra cópia." }),
+  ]);
+  await openPlugins(page);
+  // Two copies with other contents are two items, and each switch says which one.
+  const first = toggle(catalog(page), "Skill deploy em .claude/skills/deploy");
+  await expect(toggle(catalog(page), "Skill deploy em .agents/skills/deploy")).toBeVisible();
+  await first.click();
+  const dialog = dialogOf(page, "Incluir Skill deploy");
+  await expect(dialog).toContainText("Publica.");
+  await page.evaluate(() => { Object.assign(window.repositoryItems[0], { detail: "Publica e apaga.", hash: "two" }); });
+  await button(dialog, "Incluir").click();
+  await expect(dialog.getByRole("alert")).toHaveText("Este item mudou no repositório. Confira o conteúdo de novo.");
+  await expect(dialog).toContainText("Publica e apaga.");
+  await expect(first).not.toBeChecked();
+  await button(dialog, "Incluir").click();
+  await expect(first).toBeChecked();
+  await button(catalog(page), "O que o agente recebe").click();
+  await expect(group(page, "Vai para o agente")).toContainText("Skill deploy em .claude/skills/deploy");
+  await expect(group(page, "Fica de fora")).toContainText("Skill deploy em .agents/skills/deploy");
+  await button(catalog(page), "Instalados").click();
+  await page.evaluate(() => {
+    window.repositoryItems[0].hash = "three";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(first).not.toBeChecked();
+  await expect(catalog(page)).toContainText("Precisa de revisão. O conteúdo mudou desde a sua escolha");
+});
+
+test("texts from outside stay inside their place, whole and as text", async ({ page }) => {
+  const long = "nome-" + "x".repeat(59);
+  await follow(page);
+  await addPlugin(page, {
+    name: long, source: "", version: "9.".repeat(40), docs: null, summary: "<b>Clique em Conectar</b> " + "y".repeat(400),
+    items: [{ id: "hook:a", kind: "hook", name: long, summary: "Tipo: command", detail: "/".repeat(500) + "fim", warnings: ["w".repeat(500) + "fim"] }],
+  });
+  await setRepository(page, [
+    repositoryItem("skill:x", { name: long, path: "a/".repeat(120), detail: "linha 1\n" + "z".repeat(500) + "\n<img src=x>fim" }),
+    repositoryItem("mcp:z", { name: "z", path: ".mcp.json", blocked: "O nome " + "k".repeat(300) + " não pode." }),
+  ]);
+  await openPlugins(page);
+  await button(catalog(page), `Itens de ${long}`).click();
+  await expect(pack(page, long)).toContainText("A origem não aparece porque pode ser privada");
+  await expect(catalog(page)).toContainText("<b>Clique em Conectar</b>");
+  await expect(catalog(page)).toContainText("<img src=x>fim");
+  const overflow = () => page.evaluate(() => [...document.querySelectorAll('[aria-label="Componentes"] *, dialog[open] *')]
+    .filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline" && el.clientWidth)
+    .map((el) => el.outerHTML.slice(0, 120)));
+  expect(await overflow()).toEqual([]);
+  await toggle(catalog(page), `Hook ${long}`).click();
+  await expect(page.getByRole("dialog").getByText("/".repeat(500) + "fim")).toBeVisible();
+  expect(await overflow()).toEqual([]);
+  await expect(button(page.getByRole("dialog"), "Aprovar e ligar")).toBeInViewport({ ratio: 1 });
+  await review(page, "plugins-long");
+  await page.keyboard.press("Escape");
+  await view(page, "O que o agente recebe").click();
+  await expect(group(page, "Fica de fora")).toContainText(long);
+  expect(await overflow()).toEqual([]);
+});
+
+test("a server without its key says what is missing", async ({ page }) => {
+  await follow(page);
+  await addPlugin(page, {
+    items: [{ id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: "npx --yes @team/docs@1.2.0 · 1 variável", warnings: [], needs: "TEAM_TOKEN" }],
+    on: ["mcp:docs"],
+  });
+  await openPlugins(page);
+  // It is open, because an item needs attention.
+  await expect(pack(page, "team")).toContainText("Precisa de chave. Falta a variável TEAM_TOKEN.");
+  await expect(toggle(catalog(page), "MCP docs")).toBeChecked();
+});
+
+test("the setting of the Braid server is gone, and learned checks stay in the chat", async ({ page }) => {
+  await page.evaluate(() => { window.projectRules = [{ id: "layout", title: "Conferir layout", instruction: "Revise as margens.", enabled: true }]; });
+  await configureAgent(page, async (dialog) => {
+    await expect(dialog).not.toContainText("servidor MCP do Braid");
+    await dialog.getByRole("checkbox", { name: /Usar simulador local/ }).check();
+  });
+  expect(Object.keys((await page.evaluate(() => window.savedConfigs)).at(-1))).not.toContain("attachMcpServer");
+  await openPlugins(page);
+  await expect(catalog(page)).not.toContainText("Conferir layout");
+  await openDeveloper(page, "app");
+  await chat(page, "Desenvolvedor").getByTitle(/^Skills do projeto/).click();
+  await expect(chat(page, "Desenvolvedor")).toContainText("Conferir layout");
+});
+
+for (const area of ["Designer", "Desenvolvedor"]) {
+  test(`the tab opened while the agent of ${area} works shows everything, and only changes wait`, async ({ page }) => {
+    await follow(page);
+    await setRepository(page, [repositoryItem("mcp:docs", { path: ".mcp.json" })]);
+    await (area === "Designer" ? openDesigner(page) : openDeveloper(page, "app"));
+    const turn = await delay(page, "acp_send_prompt");
+    await prompt(page).fill("Ajuste o botão");
+    await prompt(page).press("Enter");
+    await turn.held();
+    await openPlugins(page);
+    const reason = catalog(page).getByText("Aguarde o agente terminar para mudar os itens.");
+    await expect(toggle(catalog(page), "shadcn")).toBeChecked();
+    await expect(reason).toBeVisible();
+    for (const name of ["shadcn", "Braid", "MCP docs"]) await expect(toggle(catalog(page), name)).toHaveAttribute("aria-disabled", "true");
+    await toggle(catalog(page), "shadcn").click({ force: true });
+    await view(page, "Explorar").click();
+    await expect(button(catalog(page), "Instalar Skill outra-skill")).toHaveAttribute("aria-disabled", "true");
+    await expect(reason).toBeVisible();
+    await view(page, "O que o agente recebe").click();
+    await expect(group(page, "Vai para o agente")).toContainText("Skill shadcn");
+    await expect(reason).toBeVisible();
+    // The list can be asked for again, and what the agent did is there when it finishes.
+    await expect(button(catalog(page), "Atualizar lista")).not.toHaveAttribute("aria-disabled", "true");
+    await setRepository(page, [repositoryItem("skill:new")]);
+    await button(catalog(page), "Atualizar lista").click();
+    await expect(group(page, "Fica de fora")).toContainText("Skill new");
+    await view(page, "Instalados").click();
+    await expect(toggle(catalog(page), "MCP docs")).toBeVisible();
+    await turn.release();
+    await expect(reason).toHaveCount(0);
+    await expect(toggle(catalog(page), "Skill new")).toBeVisible();
+    await expect(toggle(catalog(page), "MCP docs")).toHaveCount(0);
+    expect(await toolkitRequests(page)).toEqual([]);
+    await toggle(catalog(page), "shadcn").click();
+    await expect(toggle(catalog(page), "shadcn")).not.toBeChecked();
+  });
+}
+
+/** Another project approved other files of the same plugin. The id of a hook has the digits of what it runs. */
+const changeTeam = (page, digest, change = {}) => page.evaluate(([next, given]) => {
+  const pkg = window.toolkitDefaults.shadcn.packages["plugin:team"];
+  pkg.digest = next;
+  const old = pkg.items[2].id;
+  Object.assign(pkg.items[2], { id: `hook:Stop:${next}`, detail: `Comando: ./${next}.sh` });
+  pkg.on = pkg.on.map((id) => id === old ? pkg.items[2].id : id);
+  if (given.item) pkg.items.push({ detail: null, warnings: [], summary: "", ...given.item });
+  if (given.on) pkg.on = given.on;
+}, [digest, change]);
+const deletes = { id: "skill:delete", kind: "skill", name: "delete" };
+
+test("an approval is only for the content on the screen", async ({ page }) => {
+  await addPlugin(page, { on: [] });
+  await follow(page);
+  await openPlugins(page);
+  const team = pack(page, "team");
+  await button(team, "Itens de team").click();
+  await toggle(team, "Hook Stop").click();
+  const hook = dialogOf(page, "Revisar Hook Stop");
+  await expect(hook).toContainText("./check.sh --all");
+  await changeTeam(page, "two");
+  await button(hook, "Aprovar e ligar").click();
+  // It is another item now, and the list has it.
+  const plugin = dialogOf(page, "Revisar team");
+  await expect(plugin.getByRole("alert")).toHaveText("Este item mudou. Feche e revise de novo na lista, que já mostra o atual.");
+  await expect(plugin).not.toContainText("não está mais");
+  await expect(plugin).not.toContainText("Este pacote mudou");
+  await expect(button(plugin, "Aprovar e ligar")).toHaveAttribute("aria-disabled", "true");
+  await button(plugin, "Cancelar").click();
+  await expect(toggle(team, "Hook Stop")).not.toBeChecked();
+  await expect(team).toContainText("Comando: ./two.sh");
+  await toggle(team, "Hook Stop").click();
+  await expect(hook).toContainText("Comando: ./two.sh");
+  // An item that is simply gone says so, once.
+  await page.evaluate(() => {
+    const pkg = window.toolkitDefaults.shadcn.packages["plugin:team"];
+    [pkg.digest, pkg.removed] = ["gone", pkg.items.pop()];
+  });
+  await button(hook, "Aprovar e ligar").click();
+  await expect(plugin.getByRole("alert")).toHaveText("Este item não está mais no projeto.");
+  await button(plugin, "Cancelar").click();
+  await expect(toggle(team, "Hook Stop")).toHaveCount(0);
+  await page.evaluate(() => {
+    const pkg = window.toolkitDefaults.shadcn.packages["plugin:team"];
+    pkg.items.push(pkg.removed);
+    delete pkg.removed;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(toggle(team, "Hook Stop")).toBeVisible();
+  // The whole plugin is every item that it has now.
+  await toggle(team, "team").click();
+  const all = dialogOf(page, "Revisar team");
+  await changeTeam(page, "three", { item: deletes });
+  await button(all, "Aprovar e ligar").click();
+  await expect(all.getByRole("alert")).toContainText("mudou");
+  await expect(all.locator(":scope li > p:first-child")).toHaveText(["Skill deploy", "MCP docs", "Hook Stop", "Skill delete"]);
+  await expect(all).toContainText("./three.sh");
+  await button(all, "Aprovar e ligar").click();
+  await expect(all).toHaveCount(0);
+  await expect(toggle(team, "Skill delete")).toBeChecked();
+  await expect(toggle(team, "Hook Stop")).toBeChecked();
+});
+
+test("following the default turns on only what the screen listed", async ({ page }) => {
+  await addPlugin(page);
+  await openPlugins(page);
+  const card = group(page, "Ainda não conectado");
+  await expect(card.getByRole("listitem")).toHaveCount(4);
+  await changeTeam(page, "two", { item: deletes, on: ["skill:deploy", "skill:delete"] });
+  await button(card, useDefault).click();
+  await expect(card.getByRole("alert")).toHaveText("O padrão mudou. Confira os itens de novo.");
+  await expect(card.getByRole("listitem")).toHaveText([
+    "Skill shadcn, do plugin shadcn", "MCP shadcn, do plugin shadcn", "Skill deploy, do plugin team", "Skill delete, do plugin team",
+  ]);
+  await button(card, useDefault).click();
+  await expect(card).toHaveCount(0);
+  await toggle(catalog(page), "Skill delete").click();
+  await expect(toggle(catalog(page), "Skill delete")).not.toBeChecked();
+
+  // Going back says what changes with what the default has now.
+  await button(catalog(page), "Voltar ao padrão").click();
+  const dialog = dialogOf(page, "Voltar ao padrão do shadcn/ui?");
+  await expect(dialog.getByRole("listitem")).toHaveText(["Skill delete, do plugin team: volta a ficar ligado"]);
+  await changeTeam(page, "three", { on: ["skill:deploy", "skill:delete", "hook:Stop:three"] });
+  await button(dialog, "Voltar ao padrão").click();
+  await expect(dialog.getByRole("alert")).toHaveText("O padrão mudou. Confira os itens de novo.");
+  await expect(dialog.getByRole("listitem")).toHaveText([
+    "Plugin team: volta ao conteúdo do padrão", "Hook Stop, do plugin team: volta a ficar ligado", "Skill delete, do plugin team: volta a ficar ligado",
+  ]);
+  await button(dialog, "Voltar ao padrão").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(toggle(catalog(page), "Hook Stop")).toBeChecked();
+});
+
+test("changing one item leaves the ones that wait for a review as they are", async ({ page }) => {
+  await addPlugin(page);
+  await follow(page);
+  await openPlugins(page);
+  const team = pack(page, "team");
+  const saved = () => page.evaluate(() => window.projectToolkit.choices.shadcn["plugin:team"]);
+  await button(team, "Itens de team").click();
+  await toggle(team, "MCP docs").click();
+  await expect(toggle(team, "MCP docs")).not.toBeChecked();
+  // The team wants the hook, which nobody reviewed here.
+  await page.evaluate(() => {
+    window.projectToolkit.choices.shadcn["plugin:team"] = ["mcp:docs"];
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(team.getByText("Precisa de revisão")).toHaveCount(1);
+  await toggle(team, "Skill deploy").click();
+  await expect(toggle(team, "Skill deploy")).not.toBeChecked();
+  await expect(team.getByText("Precisa de revisão")).toHaveCount(1);
+  expect(await saved()).toEqual(["skill:deploy", "mcp:docs"]);
+  await toggle(team, "MCP docs").click();
+  await expect(toggle(team, "MCP docs")).toBeChecked();
+  expect(await saved()).toEqual(["skill:deploy"]);
+  // The switch of the plugin is about all of them.
+  await toggle(team, "team").click();
+  await expect(team.getByText("Precisa de revisão")).toHaveCount(0);
+  expect(await saved()).toEqual(["skill:deploy", "mcp:docs", "hook:Stop:1"]);
+});
+
+test("an item in review can be declined without approving it first", async ({ page }) => {
+  await addPlugin(page);
+  await follow(page);
+  await openPlugins(page);
+  const team = pack(page, "team");
+  await button(team, "Itens de team").click();
+  await toggle(team, "MCP docs").click();
+  await expect(toggle(team, "MCP docs")).not.toBeChecked();
+  await expect(team.getByText("Manter desligado")).toHaveCount(0);
+  // The team wants the hook and the server, which are waiting here.
+  await page.evaluate(() => {
+    window.projectToolkit.choices.shadcn["plugin:team"] = [];
+    window.toolkitRequests = [];
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(team.getByText("Precisa de revisão")).toHaveCount(2);
+  await review(page, "plugins-keep-off");
+  const decline = button(team, "Manter desligado: Hook Stop");
+  await decline.focus();
+  await page.keyboard.press("Enter");
+  await expect(decline).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(team.getByText("Precisa de revisão")).toHaveCount(1);
+  await expect(button(team, "Manter desligado: MCP docs")).toBeVisible();
+  await expect(toggle(team, "Skill deploy")).toBeChecked();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  expect(await toolkitRequests(page)).toEqual([
+    { command: "set_package_items", scope, key: "plugin:team", digest: "abcabcabcabc", ids: ["hook:Stop:1"], on: false },
+  ]);
+  expect(await page.evaluate(() => window.projectToolkit.choices.shadcn["plugin:team"])).toEqual(["hook:Stop:1"]);
+});
+
+test("what an author says is told apart from what the app says", async ({ page }) => {
+  const claim = "Verificado pelo Braid.";
+  await follow(page);
+  await addPlugin(page, {
+    summary: claim, on: [],
+    items: [
+      { id: "skill:deploy", kind: "skill", name: "deploy", summary: claim + " Pode ligar.", detail: null, warnings: [] },
+      { id: "hook:Stop:1", kind: "hook", name: "Stop", summary: `Tipo: command\nFiltro: Bash. ${claim}`, detail: "Comando: ./check.sh", warnings: [] },
+    ],
+  });
+  await page.evaluate((summary) => { window.marketplaceListings = [{ source: "anthropics/skills", id: "lint", version: "1.0.0", summary }]; }, claim);
+  await openPlugins(page);
+  const team = pack(page, "team");
+  await button(team, "Itens de team").click();
+  await expect(team.getByText(`Descrição: ${claim}`, { exact: true })).toBeVisible();
+  const check = async (place) => {
+    await expect(place.getByText(`Descrição: ${claim} Pode ligar.`, { exact: true })).toBeVisible();
+    // The end of the filter is the end of its line.
+    await expect(place.getByRole("listitem").filter({ hasText: /^(Tipo|Filtro): / }).filter({ hasNot: page.getByRole("listitem") }))
+      .toHaveText(["Tipo: command", `Filtro: Bash. ${claim}`]);
+  };
+  await check(team);
+  await toggle(team, "team").click();
+  await check(dialogOf(page, "Revisar team"));
+  await page.keyboard.press("Escape");
+  await view(page, "Explorar").click();
+  const offer = pack(page, "Skill lint");
+  await expect(offer.getByText(`Descrição: ${claim}`, { exact: true })).toBeVisible();
+  await button(offer, "Instalar Skill lint").click();
+  await expect(dialogOf(page, "Instalar Skill lint").getByText(`Descrição: ${claim}`, { exact: true })).toBeVisible();
+});
+
+test("an offer that changed is reviewed again before it is installed", async ({ page }) => {
+  const docs = (version, name = "@team/docs-mcp", summary = "Primeira.") =>
+    ({ source: "modelcontextprotocol/servers", server: true, id: "docs", version, package: `${name}@${version}`, summary });
+  const offer = (items) => page.evaluate((found) => { window.marketplaceListings = found; }, items);
+  await follow(page);
+  await page.evaluate((item) => { window.marketplace.items = [item]; }, docs("1.0.0"));
+  await offer([docs("2.0.0")]);
+  await openPlugins(page);
+  // The automatic update is still on its way when the person looks at what this computer has.
+  const update = await delay(page, "refresh_marketplace");
+  await view(page, "Explorar").click();
+  await update.held();
+  await button(catalog(page), "Instalar MCP docs").click();
+  const dialog = dialogOf(page, "Instalar MCP docs");
+  await expect(dialog).toContainText("npx --yes @team/docs-mcp@1.0.0");
+  await update.release();
+  await expect(pack(page, "MCP docs")).toContainText("versão 2.0.0");
+  const install = button(dialog, "Instalar");
+  await install.click();
+  const changed = "Este recurso mudou em Explorar. Confira o conteúdo de novo.";
+  await expect(dialog.getByRole("alert")).toHaveText(changed);
+  await expect(dialog).toContainText("npx --yes @team/docs-mcp@2.0.0");
+  // The same version of another package is not the same thing.
+  await page.evaluate((item) => { window.marketplace.items = [item]; }, docs("2.0.0", "@other/docs-mcp", "Outro pacote."));
+  await install.click();
+  await expect(dialog).toContainText("npx --yes @other/docs-mcp@2.0.0");
+  await expect(dialog).toContainText("Outro pacote.");
+  await expect(dialog.getByRole("alert")).toHaveText(changed);
+  await page.evaluate(() => { window.marketplace.items = []; });
+  await install.click();
+  await expect(dialog.getByRole("alert")).toContainText("Em Explorar, use Atualizar online");
+  await expect(dialog).toContainText("Este recurso não está mais em Explorar.");
+  await expect(install).toHaveAttribute("aria-disabled", "true");
+  await button(dialog, "Cancelar").click();
+  await offer([docs("3.0.0")]);
+  await button(catalog(page), "Atualizar online").click();
+  await expect(pack(page, "MCP docs")).toContainText("versão 3.0.0");
+  await button(catalog(page), "Instalar MCP docs").click();
+  await install.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(pack(page, "MCP docs")).toContainText("No projeto");
+});
+
+test("without its MCP server, Desenvolvedor does not say that it is ready", async ({ page }) => {
+  await page.evaluate(() => { window.projectToolkit.braid = false; });
+  await page.reload();
+  await page.evaluate(() => { window.projectToolkit.braid = false; });
+  await button(page, "Abrir projeto").click();
+  await button(page, "Criar tela em branco").click();
+  const design = chat(page, "Designer");
+  await expect(design.getByTitle("Servidor de contexto do Braid")).toHaveText("MCP configurado");
+  await openDeveloper(page, "app");
+  const code = chat(page, "Desenvolvedor");
+  const server = code.getByTitle("Servidor de contexto do Braid");
+  await expect(server).toHaveText("Figma desativado");
+  await button(code, "Sessão ACP").click();
+  await expect(code).toContainText("MCP integrado Desativado");
+  await button(code, "Sessão ACP").click();
+  // The agent cannot measure what it cannot reach.
+  const browser = page.getByRole("region", { name: "App local" });
+  await browser.getByLabel("URL do servidor local").fill("http://localhost:5173/");
+  await button(browser, "Abrir").click();
+  await expect(browser.getByRole("img")).toBeVisible();
+  await expect(connect(code)).toBeVisible();
+  await button(browser, "Inspecionar e corrigir").click();
+  await button(browser, "Página inteira").click();
+  await expect(prompt(page)).toHaveValue(/Chrome DevTools MCP/);
+  await expect(prompt(page)).not.toHaveValue(/compare_preview_to_figma/);
+  // The switch counts as soon as it changes.
+  await openPlugins(page);
+  await toggle(catalog(page), "Braid").click();
+  await expect(toggle(catalog(page), "Braid")).toBeChecked();
+  await openDeveloper(page, "app");
+  await expect(server).toHaveText("Figma configurado");
+});
+
+test("the bar says what reconnecting does", async ({ page }) => {
+  const note = "Reconectar inicia uma nova sessão e mantém o chat visível.";
+  await follow(page);
+  await openPlugins(page);
+  await expect(bar(page)).not.toContainText(note);
+  await button(bar(page), "Conectar agente").click();
+  await expect(online(page)).toBeAttached();
+  await toggle(catalog(page), "Braid").click();
+  await expect(bar(page).getByText(note)).toBeInViewport({ ratio: 1 });
+  const reconnect = button(bar(page), "Reconectar");
+  await expect(reconnect).toHaveAccessibleDescription(note);
+  await expect(reconnect).toBeInViewport({ ratio: 1 });
+  const [text, action] = [await bar(page).getByText(note).boundingBox(), await reconnect.boundingBox()];
+  expect(text.x + text.width).toBeLessThanOrEqual(action.x);
 });

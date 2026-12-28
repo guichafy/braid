@@ -29,9 +29,9 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
    - **Endereços ficam no backend:** a UI envia/recebe só nomes de registries. Sanitize mensagens de erro da CLI que trazem a URL da origem antes de retornar à interface.
    - **Código de registry é texto:** no frontend ([RegistryCatalog.tsx](../../../src/design-system/RegistryCatalog.tsx), [ShadcnRegistries.tsx](../../../src/design-system/ShadcnRegistries.tsx)), exiba código e `docs` como texto puro (sem `dangerouslySetInnerHTML` nem execução) e só consulte a rede mediante clique explícito.
 
-3. **Skills e MCPs por Design System (`toolkit.rs`):**
-   - `.braid/design-systems.json` guarda apenas nomes de skills/MCPs; versões, commits e hashes ficam exclusivamente em `toolkit.rs`.
-   - Ao atualizar um commit de skill em `toolkit.rs`, releia todos os arquivos baixados e atualize `hash` com `digest()` real. A aprovação guarda os arquivos no `PluginStore`, nos dados do app, e nunca grava no repositório.
+3. **Plugins, skills e MCPs do agente (`plugins/`, `marketplace.rs`, `offers.rs`):**
+   - `.braid/design-systems.json` guarda apenas nomes. Versões, commits e hashes do que o app oferece ficam em `offers.rs`, e os do que a pessoa aprova, nos dados do app.
+   - Ao atualizar um commit de skill em `offers.rs`, releia todos os arquivos baixados e atualize `hash` com `digest()` real. A aprovação guarda os arquivos no `PluginStore`, nos dados do app, e nunca grava no repositório.
 
 4. **Temas shadcn e Code Connect (`shadcn_theme.rs`, `code_connect/`):**
    - Sincronização em disco (`allow_disk_sync = true`) só ocorre via ação explícita na UI, nunca pelo MCP de Design (`allow_disk_sync = false`).

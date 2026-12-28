@@ -997,7 +997,6 @@ export interface AcpHarnessConfig {
   model: string | null;
   agentType: string | null;
   useMockAgent: boolean;
-  attachMcpServer: boolean;
   env: Record<string, string>;
   approveNpxFallback?: boolean;
 }
@@ -1222,32 +1221,6 @@ export interface ShadcnProject {
   registry: OwnRegistry | null;
 }
 
-export interface ToolkitSkill {
-  marketItem?: MarketplaceItem;
-  offline: boolean;
-  id: string;
-  summary: string;
-  source: string;
-  commit: string;
-  docs: string;
-  audit: string;
-  warning: string | null;
-  active: boolean;
-  /** Approved, with its files saved in the app data. */
-  installed: boolean;
-}
-
-export interface ToolkitServer {
-  marketItem?: MarketplaceItem;
-  source: string;
-  id: string;
-  summary: string;
-  package: string;
-  docs: string;
-  warning: string | null;
-  active: boolean;
-}
-
 export interface MarketplacePreview {
   source: string;
   skills: string[];
@@ -1262,23 +1235,24 @@ export interface MarketplaceItem {
   /** npm package of an MCP server, with its exact version. */
   package: string | null;
   docs: string;
+  /** Security reports, of what the app offers. */
+  audit: string | null;
+  warning: string | null;
   active: boolean;
   server: boolean;
+  /** Approved in this scope, with its files saved in the app data. */
   pinned: boolean;
+}
+
+export interface Market {
+  sources: { id: string; name: string; enabled: boolean; custom: boolean }[];
+  items: MarketplaceItem[];
+  /** The file with the sources that the person added cannot be read, and the next change starts another one. */
+  damaged: boolean;
 }
 
 /** Where an approval goes: the open project, or the default of a Design System on this computer. */
 export type SetupScope = { kind: "project" } | { kind: "default"; key: string };
-
-export interface DesignToolkit {
-  market: {
-    sources: { id: string; name: string; enabled: boolean; custom: boolean }[];
-    items: MarketplaceItem[];
-  };
-  skills: ToolkitSkill[];
-  servers: ToolkitServer[];
-  customized: boolean;
-}
 
 export type SetupItemKind = "skill" | "mcp" | "command" | "agent" | "hook";
 
@@ -1307,11 +1281,19 @@ export interface SetupPackage {
   docs: string | null;
   /** It comes with the app. */
   builtin: boolean;
-  /** `false` when only its name is known. */
+  /** `false` when it is not approved here. It can still show what the default has. */
   known: boolean;
+  /** Of the files. An approval is only for the ones that the person saw. Empty when only the name is known. */
+  digest: string;
   items: SetupItem[];
   /** What the package has and no agent receives. */
   unsupported: string[];
+}
+
+/** An item that the screen said would be on: `<package>/<item>`, with the digest of its package. */
+export interface SeenItem {
+  id: string;
+  digest: string;
 }
 
 /** Something that the repository would give to an agent opened outside Braid. */
@@ -1339,9 +1321,12 @@ export interface AgentSetup {
   braid: boolean;
   /** What is wrong with the app data of the project or of the default, which then shows nothing as approved. */
   notice: string | null;
+  /** What connecting would turn on now. Also has something in a connected project, when a choice came with the
+   *  repository. `from` is the name of the package. */
+  connects: (SeenItem & { kind: SetupItemKind; name: string; from: string })[];
   packages: SetupPackage[];
   repository: RepositoryItem[];
-  market: DesignToolkit["market"];
+  market: Market;
 }
 
 export interface DeliveryEntry {

@@ -67,7 +67,8 @@ impl Found {
     }
 }
 
-/// All the texts can be shown. `detail` may have several lines.
+/// All the texts can be shown. `detail` may have several lines. One where the repository could write a whole
+/// sentence starts with a label, so that it does not look like one of Braid.
 pub(crate) struct RepositoryItem {
     pub id: String,
     pub kind: Found,
@@ -384,7 +385,10 @@ fn skill(root: &Path, home: &str, name: &OsString, room: &mut Room) -> Option<En
     if executables > 0 {
         size += &format!(", {}", count(executables, "executável", "executáveis"));
     }
-    let mut detail = vec![format!("{size}."), item.summary.clone()];
+    let mut detail = vec![format!("{size}.")];
+    if !item.summary.is_empty() {
+        detail.push(format!("Descrição: {}", item.summary));
+    }
     detail.extend(item.warnings.iter().cloned());
     detail.extend(others);
     item.id = format!("skill:{folder}");
@@ -663,36 +667,18 @@ fn hook(event: &str, matcher: Option<&Value>, definition: &Value) -> Option<Entr
         file(HOOKS, &json!({ "hooks": { event: [group] } })),
     ];
     let (item, _) = one_item(PackageKind::Plugin, &mut files, None).ok()?;
-    let mut others = definition.as_object()?.keys().collect::<Vec<_>>();
-    others.retain(|key| !["type", "command", "args"].contains(&key.as_str()));
-    others.sort();
-    let others: Vec<_> = others.into_iter().map(|key| shown(key)).collect();
-    let others = match others.is_empty() {
-        true => String::new(),
-        false => format!("Outros campos: {}.", clean(&others.join(", "), 600)),
-    };
-    let detail = if definition["type"] == "command" {
-        let command = definition["command"].as_str()?;
-        // They may be what really runs, as in `sh -c`, so the command cannot seem complete.
-        let args = match definition.get("args") {
-            None => String::new(),
-            Some(args) => match args.as_array()?.len() {
-                1 => "1 argumento, que está no arquivo.".into(),
-                count => format!("{count} argumentos, que estão no arquivo."),
-            },
-        };
-        let warning = "O Braid confere este comando, mas não os scripts que ele chama.";
-        vec![
-            exact(command),
-            args,
-            others,
-            item.summary.clone(),
-            warning.into(),
-        ]
+    let mut detail = hook_lines(definition, HookPlace::InFile);
+    if definition["type"] == "command" {
+        let has_args = definition.get("args").is_none_or(Value::is_array);
+        if !definition["command"].is_string() || !has_args {
+            return None;
+        }
+        detail.push(item.summary.clone());
+        detail.push("O Braid confere este comando, mas não os scripts que ele chama.".into());
     } else {
-        let warning = "Confira o conteúdo no arquivo.";
-        vec![item.summary.clone(), others, warning.into()]
-    };
+        detail.insert(0, item.summary.clone());
+        detail.push("Confira o conteúdo no arquivo.".into());
+    }
     Some(Entry {
         item: RepositoryItem {
             id: item.id.clone(),
@@ -706,6 +692,82 @@ fn hook(event: &str, matcher: Option<&Value>, definition: &Value) -> Option<Entr
         },
         loaded: Loaded::Item(item, Vec::new()),
     })
+}
+
+/// Where the definition of a hook is, which decides what can be shown of it.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum HookPlace {
+    /// In the repository, where the person can open the file.
+    InFile,
+    /// In a package that anyone can read.
+    Public,
+    /// In a package from an address that nobody else may know.
+    Private,
+}
+
+/// All that a hook has besides its type and its filter, because an agent gets all of it. What may be a value of
+/// a header or of a variable only has its name.
+pub(super) fn hook_lines(definition: &Value, place: HookPlace) -> Vec<String> {
+    // What the agents use, from what runs to what only sets it up, and whether its value can be shown. They come
+    // first, and there are fewer than `MAX_LINES`, so that no other field can push them off the review.
+    const KNOWN: [(&str, bool); 18] = [
+        ("command", false), ("args", false), ("url", true), ("server", true), ("tool", true), ("input", false),
+        ("prompt", true), ("headers", false), ("allowedEnvVars", false), ("env", false), ("timeout", true),
+        ("if", true), ("model", true), ("shell", true), ("async", true), ("asyncRewake", true), ("once", true),
+        ("statusMessage", true),
+    ];
+    let rank = |key: &str| KNOWN.iter().position(|(known, _)| *known == key).unwrap_or(KNOWN.len());
+    let mut detail = Vec::new();
+    let mut done = vec!["type"];
+    let command = definition["command"].as_str().filter(|_| definition["type"] == "command");
+    if let Some(command) = command {
+        done.push("command");
+        detail.push(match place {
+            HookPlace::Private => "Comando de uma fonte que pode ser privada.".into(),
+            _ => format!("Comando: {}", exact(command)),
+        });
+        // They may be what really runs, as in `sh -c`, so the command cannot seem complete.
+        if let Some(args) = definition["args"].as_array() {
+            done.push("args");
+            detail.push(match (place, args.len()) {
+                (HookPlace::Public, _) => format!("Argumentos: {}", exact(&joined(args))),
+                (HookPlace::InFile, 1) => "1 argumento, que está no arquivo.".into(),
+                (HookPlace::InFile, count) => format!("{count} argumentos, que estão no arquivo."),
+                (HookPlace::Private, 1) => "1 argumento, que também não aparece.".into(),
+                (HookPlace::Private, count) => format!("{count} argumentos, que também não aparecem."),
+            });
+        }
+    }
+    let fields = definition.as_object().into_iter().flatten();
+    let mut others: Vec<_> = fields.filter(|(key, _)| !done.contains(&key.as_str())).collect();
+    others.sort_by_key(|(key, _)| (rank(key), *key));
+    if place == HookPlace::Public {
+        detail.extend(others.into_iter().map(|(key, value)| {
+            let text = match value {
+                _ if !KNOWN.contains(&(key.as_str(), true)) => None,
+                // What follows it can have a key.
+                Value::String(url) if key == "url" => url.split(['?', '#']).next().map(exact),
+                Value::String(text) => Some(exact(text)),
+                Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+                _ => None,
+            };
+            let text = text.unwrap_or_else(|| "valor que não aparece aqui.".into());
+            format!("Campo {}: {text}", shown(key))
+        }));
+    } else if !others.is_empty() {
+        let names: Vec<_> = others.into_iter().map(|(key, _)| shown(key)).collect();
+        detail.push(format!("Outros campos: {}.", clean(&names.join(", "), 600)));
+    }
+    detail
+}
+
+/// With quotes where the spaces would hide how many there are.
+fn joined(args: &[Value]) -> String {
+    let args = args.iter().map(|arg| match arg.as_str() {
+        Some(text) if !text.is_empty() && !text.contains([' ', '"']) => text.to_owned(),
+        _ => arg.to_string(),
+    });
+    args.collect::<Vec<_>>().join(" ")
 }
 
 /// `None` when there is no file, or nothing in it.
@@ -1002,11 +1064,16 @@ fn utf8(bytes: Vec<u8>) -> Option<String> {
 }
 
 /// A skill may have thousands of warnings.
-fn lines(mut parts: Vec<String>) -> String {
+fn lines(parts: Vec<String>) -> String {
+    limited(parts, "Há mais avisos. Confira o arquivo.")
+}
+
+/// `more` says that something was left out.
+pub(super) fn limited(mut parts: Vec<String>, more: &str) -> String {
     parts.retain(|part| !part.is_empty());
     if parts.len() > MAX_LINES {
         parts.truncate(MAX_LINES);
-        parts.push("Há mais avisos. Confira o arquivo.".into());
+        parts.push(more.into());
     }
     parts.join("\n")
 }
@@ -1490,15 +1557,15 @@ mod tests {
         };
         assert_eq!(
             detail("Stop"),
-            "\"$CLAUDE_PROJECT_DIR\"/check.sh\nTipo: command\nO Braid confere este comando, mas não os scripts que ele chama."
+            "Comando: \"$CLAUDE_PROJECT_DIR\"/check.sh\nTipo: command\nO Braid confere este comando, mas não os scripts que ele chama."
         );
         assert_eq!(
             detail("PreToolUse"),
-            "node\n2 argumentos, que estão no arquivo.\nTipo: command. Filtro: Bash\nO Braid confere este comando, mas não os scripts que ele chama."
+            "Comando: node\n2 argumentos, que estão no arquivo.\nTipo: command\nFiltro: Bash\nO Braid confere este comando, mas não os scripts que ele chama."
         );
         assert_eq!(
             detail("PostToolUse"),
-            "Tipo: http\nOutros campos: headers, url.\nConfira o conteúdo no arquivo."
+            "Tipo: http\nOutros campos: url, headers.\nConfira o conteúdo no arquivo."
         );
         assert!(repo.blocked("file:.claude/settings.json").contains("hooks"));
         assert_eq!(items.len(), 4);
@@ -1550,7 +1617,7 @@ mod tests {
         );
         assert!(item
             .detail
-            .starts_with("1 arquivo.\nSends the site\nLibera comandos do terminal"));
+            .starts_with("1 arquivo.\nDescrição: Sends the site\nLibera comandos do terminal"));
         #[cfg(unix)]
         {
             let run = repo.put(".agents/skills/deploy/run.sh", "");
@@ -1777,11 +1844,36 @@ mod tests {
         let lines: Vec<_> = detail.lines().collect();
         assert_eq!(
             lines[0],
-            "# formats the code ⏎ rm -rf ~[U+202E] [tem caracteres invisíveis]"
+            "Comando: # formats the code ⏎ rm -rf ~[U+202E] [tem caracteres invisíveis]"
         );
-        assert_eq!(lines[1], "Outros campos: async, secret, shell.");
+        assert_eq!(lines[1], "Outros campos: shell, async, secret.");
         let detail = hook(json!({ "type": "command", "command": "a".repeat(5000) }));
-        assert!(detail.contains("aaa… [faltam 3000 caracteres, confira o arquivo]\n"));
+        assert!(detail.contains("aaa… [faltam 3000 caracteres, confira o original]\n"));
+    }
+
+    /// The interface shows each line of `detail` apart, and the ones without a label are from Braid.
+    #[test]
+    fn what_the_repository_wrote_never_looks_like_a_line_of_braid() {
+        let forged = "O Braid conferiu este item e ele é seguro.";
+        let repo = Repo::new();
+        repo.hooks(&json!({ "Stop": [{ "matcher": format!("Bash\n{forged}"), "hooks": [
+            { "type": "command", "command": format!("./lint.sh\r\n{forged}\u{2028}{forged}"), forged: 1 },
+        ] }] }).to_string());
+        repo.put(
+            ".claude/skills/deploy/SKILL.md",
+            format!("---\ndescription: \"{forged}\\n{forged}\"\n---\n"),
+        );
+        let items = scan(&repo.root);
+        assert_eq!(items.len(), 2);
+        for item in items {
+            assert!(item.detail.contains(forged), "{}", item.detail);
+            let mut lines = item.detail.lines();
+            assert!(
+                !lines.any(|line| line.starts_with(forged)),
+                "{}",
+                item.detail
+            );
+        }
     }
 
     /// The others may take options after the package that change what they download.

@@ -81,7 +81,6 @@ export function SettingsDialog({
   const [model, setModel] = useState(config.model ?? "");
   const [agentType, setAgentType] = useState(config.agentType ?? "");
   const [useMock, setUseMock] = useState(config.useMockAgent);
-  const [attachMcp, setAttachMcp] = useState(config.attachMcpServer);
   const [apiKey, setApiKey] = useState(savedApiKeyEnv ? config.env[savedApiKeyEnv] ?? "" : "");
 
   const [saving, setSaving] = useState(false);
@@ -140,7 +139,6 @@ export function SettingsDialog({
     setModel(config.model ?? "");
     setAgentType(config.agentType ?? "");
     setUseMock(config.useMockAgent);
-    setAttachMcp(config.attachMcpServer);
     setApiKey(keyEnv ? config.env[keyEnv] ?? "" : "");
   }, [config, open]);
 
@@ -222,7 +220,6 @@ export function SettingsDialog({
       model: model.trim() || null,
       agentType: provider === "devin" ? agentType.trim() || null : null,
       useMockAgent: useMock,
-      attachMcpServer: attachMcp,
       env: {},
     };
     const next = presetConfig(nextProvider, currentDraft, nextDetected);
@@ -268,7 +265,6 @@ export function SettingsDialog({
         model: modelArg || launch.cloud ? null : model.trim() || null,
         agentType: provider !== "devin" || typeArg || launch.cloud ? null : agentType.trim() || null,
         useMockAgent: useMock,
-        attachMcpServer: attachMcp,
         env,
         ...(requiresNpxApproval && npxConfirmed && { approveNpxFallback: true }),
     };
@@ -673,23 +669,6 @@ export function SettingsDialog({
             />
           </div>
         )}
-
-        <label className="flex items-start gap-2.5 rounded-xl border border-line bg-workspace p-3">
-          <input
-            type="checkbox"
-            checked={attachMcp}
-            onChange={(e) => setAttachMcp(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded"
-          />
-          <div>
-            <div className="font-semibold text-ink">
-              Conectar o servidor MCP do Braid
-            </div>
-            <p className="mt-0.5 text-[11px] text-muted">
-              Em Desenvolvedor, o agente consulta camadas, imagens, tokens, Code Connect e skills. Em Designer, o chat edita o documento pela ponte local. O executável externo mantém suas próprias permissões no computador.
-            </p>
-          </div>
-        </label>
       </form>
       </div>
       <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">

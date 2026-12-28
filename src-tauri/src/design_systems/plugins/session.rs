@@ -432,6 +432,23 @@ pub(super) fn missing(
     server_json(server, npx, http.unwrap_or(true), &key).err()
 }
 
+/// Names the skills that the session received, from `AcpSessionInfo::sent`.
+pub(crate) fn guidance(sent: &[String]) -> String {
+    let names: BTreeSet<_> = sent
+        .iter()
+        .filter_map(|entry| {
+            let (id, _) = entry.split_once('/')?.1.rsplit_once('@')?;
+            // The ones of the repository have their folder in the id.
+            id.strip_prefix("skill:")?.rsplit('/').next()
+        })
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    let names: Vec<_> = names.into_iter().collect();
+    format!("\nSkills desta sessão: {}. Use-as quando servirem ao pedido.\n", names.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::commands::tests::*;
@@ -778,5 +795,23 @@ mod tests {
                 assert_eq!(told, is_devin, "{:?}", plan.notices);
             }
         }
+    }
+
+    #[test]
+    fn the_agent_only_hears_of_the_skills_of_its_session() {
+        let sent = |ids: &[&str]| ids.iter().map(|id| format!("{id}@0123456789ab")).collect::<Vec<_>>();
+        let session = sent(&[
+            "plugin:shadcn/skill:shadcn",
+            "plugin:shadcn/mcp:shadcn",
+            "skill:lint/skill:lint",
+            "repository/skill:.agents/skills/lint",
+            "repository/skill:.claude/skills/deploy",
+            "braid/mcp:braid",
+        ]);
+        assert_eq!(
+            guidance(&session),
+            "\nSkills desta sessão: deploy, lint, shadcn. Use-as quando servirem ao pedido.\n"
+        );
+        assert_eq!(guidance(&sent(&["plugin:shadcn/mcp:shadcn", "braid/mcp:braid"])), "");
     }
 }

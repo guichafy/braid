@@ -160,8 +160,9 @@ fn is_plain(path: &str) -> bool {
         })
 }
 
-fn failed() -> AppError {
-    invalid("Não foi possível validar o recurso. Atualize o marketplace e tente novamente.")
+/// Also for an offer that is not there any more: the way out is the same.
+pub(crate) fn failed() -> AppError {
+    invalid("Não foi possível validar o recurso. Em Explorar, use Atualizar online e tente novamente.")
 }
 
 #[cfg(test)]

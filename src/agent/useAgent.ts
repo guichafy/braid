@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { autoMcps } from "./toolkit";
-import { isCodexSignIn, isDevinRepository, receivesItems } from "./providers";
+import { isCodexSignIn, isDevinRepository } from "./providers";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread } from "../types";
 import { applyUpdate, buildHistoryContext, deriveChatTitle, NO_ANSWER, type Target, type Turn } from "./turn";
@@ -35,11 +34,8 @@ export function useAgent(
   repoPath: string | null,
   notify: (message: string) => void,
   onConfigChange?: (config: AcpHarnessConfig) => void,
-  config?: AcpHarnessConfig,
 ) {
   const [session, setSession] = useState(offline);
-  const [excluded, setExcluded] = useState<string[]>([]);
-  useEffect(() => { setExcluded([]); }, [projectScope, sessionScope, session.sessionId, session.connected]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [logs, setLogs] = useState<Wire[]>([]);
@@ -59,8 +55,6 @@ export function useAgent(
    *  another refusal asks again and an approval reaches only one connection. */
   const [retry, setRetry] = useState<{ acceptedDevin?: string } | null>(null);
 
-  /** What the last connection was asked for, to ask for the same after a refusal. */
-  const requested = useRef<{ approveMcps?: string[]; omit?: string[] }>({});
   const active = useRef<{ id: string; sent: boolean; cancelled: boolean } | null>(null);
   const sessionRevision = useRef(0);
   const turnsRef = useRef<Turn[]>([]);
@@ -236,17 +230,12 @@ export function useAgent(
     if (isDevinRepository(err)) setDevinRefusals((count) => count + 1);
   }
 
-  async function connect(approveMcps?: string[], omit: string[] = [], acceptedDevin?: string) {
-    requested.current = { approveMcps, omit };
+  async function connect(acceptedDevin?: string) {
     // The event channel can deliver newer session updates before invoke resolves.
     const revision = sessionRevision.current;
-    if (approveMcps === undefined && mode === "code" && config && receivesItems(config) && autoMcps(repoPath)) {
-      const toolkit = await api.getDesignToolkit();
-      approveMcps = toolkit.servers.filter((server) => server.active).map((server) => server.package);
-    }
     let info;
     try {
-      info = await api.acpConnect(mode, approveMcps, omit.includes("braid"), omit.includes("chrome-devtools"), acceptedDevin);
+      info = await api.acpConnect(mode, acceptedDevin);
       setNeedsSignIn(false);
       setDevinRefusals(0);
     } catch (err) {
@@ -269,23 +258,20 @@ export function useAgent(
   }
 
   async function changeConnection(
-    approveMcps?: string[],
-    omit?: string[],
-    reconnect = !!approveMcps,
-    acceptedDevin?: string,
+    reconnect = false,
+    { acceptedDevin, onError = (err) => notify(String(err)) }: { acceptedDevin?: string; onError?: (err: unknown) => void } = {},
   ) {
     if (busy) return;
     setPhase("connecting");
     try {
       if (session.connected) {
         await api.acpDisconnect(mode);
-        setExcluded([]);
         sessionRevision.current++;
         setSession(offline);
       }
-      if (!session.connected || reconnect) await connect(approveMcps, omit, acceptedDevin);
+      if (!session.connected || reconnect) await connect(acceptedDevin);
     } catch (err) {
-      notify(String(err));
+      onError(err);
       // The approval was only for this connection. It is not sent again, so the question comes back.
       if (acceptedDevin && !isDevinRepository(err)) setDevinRefusals((count) => count + 1);
     } finally {
@@ -300,8 +286,7 @@ export function useAgent(
     if (session.connected && !needsSignIn && !devinRefusals) return;
     setNeedsSignIn(false);
     setDevinRefusals(0);
-    const { approveMcps, omit } = requested.current;
-    void changeConnection(approveMcps, omit, true, retry.acceptedDevin);
+    void changeConnection(true, { acceptedDevin: retry.acceptedDevin });
   }, [busy, retry]);
 
   async function startNewChat() {
@@ -426,7 +411,6 @@ export function useAgent(
         reference,
         taskKind,
         historyContext,
-        mode === "code" && excluded.length ? excluded : undefined,
       );
       setNeedsContext(false);
       const completedTurns = commitTurns((t) =>
@@ -502,11 +486,9 @@ export function useAgent(
     activeChatTitle,
     needsHistoryContext,
     respond,
-    excluded,
-    setExcluded,
     toggleConnection: () => changeConnection(),
-    /** Reconnects with these MCP packages authorized for the new session. */
-    connectWith: (packages: string[], omit?: string[]) => changeConnection(packages, omit),
+    /** A new session, with what the project has now. The caller shows why it failed. */
+    reconnect: (onError: (err: unknown) => void) => changeConnection(true, { onError }),
     /** Codex refused the account of the app. */
     needsSignIn: needsSignIn && !retry,
     dismissSignIn: () => setNeedsSignIn(false),
