@@ -1724,6 +1724,38 @@ async fn the_code_bridge_refuses_every_other_tool_by_name() {
     assert!(!canvas.lock().history.by_doc.is_empty());
 }
 
+/// Several edits can wait for the workspace while the person cancels the request.
+#[test]
+fn an_edit_that_waits_for_the_workspace_is_refused_after_the_gate_closes() {
+    let ws = WorkspaceState::legacy_fixture();
+    let line = json!({"token":"PRIVATE","tool":"create_frame","args":valid_args(&ws, "create_frame")}).to_string();
+    let before = json!(ws.documents);
+    let workspace = Mutex::new(ws);
+    let gate = AtomicBool::new(true);
+    let edit = || {
+        let notify = |_: &WorkspaceState| {};
+        let answer = bridge_response(&workspace, "PRIVATE", &line, &gate, &notify, None);
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(answer)
+    };
+    let held = workspace.lock();
+    let answer = std::thread::scope(|scope| {
+        let waiting = scope.spawn(edit);
+        // Nothing tells that it got to the lock. A slow computer only makes the test miss the mistake.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiting.is_finished());
+        gate.store(false, Ordering::Release);
+        drop(held);
+        waiting.join().unwrap()
+    });
+    assert!(!answer.ok, "the edit ran after the person cancelled");
+    assert!(answer.text.contains("active Design turn"), "{}", answer.text);
+    assert_eq!(json!(workspace.lock().documents), before);
+    assert!(workspace.lock().history.by_doc.is_empty());
+    // The same edit works while the gate is open.
+    gate.store(true, Ordering::Release);
+    assert!(edit().ok);
+}
+
 #[test]
 fn the_offline_copy_offers_the_first_five() {
     assert_eq!(code_tool_names(false), EIGHT[..5]);
