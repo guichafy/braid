@@ -224,7 +224,7 @@ export function LayersPanel({
         <section
           ref={pagesRef}
           aria-label="Páginas"
-          className="figmify-scroll max-h-[40%] shrink-0 space-y-2 overflow-y-auto border-b border-line p-2"
+          className="braid-scroll max-h-[40%] shrink-0 space-y-2 overflow-y-auto border-b border-line p-2"
         >
           <h2 className={`${heading} px-1`}>Páginas</h2>
           {documents.map((doc) => {
@@ -312,7 +312,7 @@ export function LayersPanel({
         </section>
       )}
 
-      <section ref={listRef} aria-label="Camadas" className="figmify-scroll min-h-0 flex-1 overflow-y-auto p-2">
+      <section ref={listRef} aria-label="Camadas" className="braid-scroll min-h-0 flex-1 overflow-y-auto p-2">
         {query ? (
           results.length ? (
             results.map(({ docId, pageId, frames }) => {

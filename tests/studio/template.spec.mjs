@@ -112,7 +112,7 @@ test("the warning about images appears only where they are used, leads to the la
 
   await button(notice, "Dispensar aviso de imagens").click();
   await expect(notice).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("figmify.hidden-image-notices")))).toHaveLength(1);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("braid.hidden-image-notices")))).toHaveLength(1);
 });
 
 test("a pasted selection still asks for the file it came from", async ({ page }) => {

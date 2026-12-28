@@ -42,7 +42,7 @@ export function RegistryInstallReview({ items, busy, stylesheet, onCancel, onIns
   </div>;
   const existing = plan.files.filter(file => file.action === "overwrite").length;
   return (
-    <section aria-label="Revisão da instalação" className="figmify-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-5 leading-relaxed">
+    <section aria-label="Revisão da instalação" className="braid-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-5 leading-relaxed">
       {message}
       <h2 className="text-sm font-semibold text-ink">Revisão da instalação</h2>
       <p><code className="break-all">{plan.command}</code></p>

@@ -137,7 +137,7 @@ export function InspectorPanel({
         </div>
       )}
 
-      <div key={prototype ? "prototype" : "design"} className="figmify-scroll flex-1 overflow-y-auto">
+      <div key={prototype ? "prototype" : "design"} className="braid-scroll flex-1 overflow-y-auto">
         {!selectedNode ? (
           <div className="p-6 text-center text-xs text-muted">
             Selecione uma camada no Canvas para começar.

@@ -23,7 +23,7 @@ interface Props {
   agent: AgentController;
   devServer: DevServerController;
   runner: RunController;
-  /** Figmify created this project in the opening that is on screen. */
+  /** Braid created this project in the opening that is on screen. */
   created: boolean;
   docId: string | null;
   selection: FigNode | null;
@@ -105,8 +105,8 @@ function CodeContent({
 
   useEffect(() => {
     const refresh = () => setConfigRevision((n) => n + 1);
-    window.addEventListener("figmify:code-restored", refresh);
-    return () => window.removeEventListener("figmify:code-restored", refresh);
+    window.addEventListener("braid:code-restored", refresh);
+    return () => window.removeEventListener("braid:code-restored", refresh);
   }, []);
 
   useEffect(() => {

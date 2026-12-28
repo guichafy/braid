@@ -52,7 +52,7 @@ export function ThemeSwitchPrompt({ editor, preview }: { editor: ThemeEditor; pr
 export function ThemeGallery({ editor, preview }: { editor: ThemeEditor; preview: ThemeSample | null }) {
   const { state, dispatch, accent, customized } = editor;
   const { selection, gallery, mode, draft } = state;
-  const suggestions = gallery.filter((entry) => entry.origin === "Figmify");
+  const suggestions = gallery.filter((entry) => entry.origin === "Braid");
   const official = gallery.filter((entry) => entry.origin === "shadcn/ui");
   const color = SHADCN_ACCENT_THEMES.find((value) => value.id === draft.accentTheme);
   const card = (entry: ThemeGalleryEntry) => {
@@ -84,7 +84,7 @@ export function ThemeGallery({ editor, preview }: { editor: ThemeEditor; preview
     <ThemeSwitchPrompt editor={editor} preview={preview} />
     <div className="grid grid-cols-2 gap-2.5">
       {card(gallery[0])}
-      <h3 className="col-span-2 mt-0.5 text-xs font-medium text-muted">Sugestões do Figmify</h3>
+      <h3 className="col-span-2 mt-0.5 text-xs font-medium text-muted">Sugestões do Braid</h3>
       {suggestions.length ? suggestions.map(card) : <p className="col-span-2 text-xs text-body">
         Nenhuma sugestão passou em todos os pares de contraste com as cores desta biblioteca.
       </p>}

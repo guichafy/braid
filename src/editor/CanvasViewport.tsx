@@ -1267,7 +1267,7 @@ export function CanvasViewport({
     setIsDragOverAsset(false);
     if (!rootFrame) return;
 
-    const rawLibrary = e.dataTransfer.getData("application/x-figmify-library-symbol");
+    const rawLibrary = e.dataTransfer.getData("application/x-braid-library-symbol");
     if (rawLibrary && onInstantiateComponentAt) {
       try {
         const payload = JSON.parse(rawLibrary) as {
@@ -1291,7 +1291,7 @@ export function CanvasViewport({
       return;
     }
 
-    const raw = e.dataTransfer.getData("application/x-figmify-ds-component");
+    const raw = e.dataTransfer.getData("application/x-braid-ds-component");
     if (!raw) return;
     try {
       const payload = JSON.parse(raw) as DroppedDsComponentPayload;
@@ -1324,7 +1324,7 @@ export function CanvasViewport({
     const primary = "flex items-center gap-2 rounded-lg bg-action px-3.5 py-2 text-xs font-medium text-white hover:bg-action-hover aria-disabled:cursor-default aria-disabled:opacity-60";
     const secondary = "flex items-center gap-2 rounded-lg border border-edge bg-panel px-3.5 py-2 text-xs font-medium text-body hover:bg-hover";
     return (
-      <section className="figmify-canvas-grid flex flex-1 flex-col items-center justify-center p-8 text-center">
+      <section className="braid-canvas-grid flex flex-1 flex-col items-center justify-center p-8 text-center">
         <Layers className="h-10 w-10 text-muted" aria-hidden="true" />
         <h1 className="mt-3 text-base font-semibold text-body">
           {docId ? "Nenhum frame selecionado" : offersBase ? "Comece pelo Design System do projeto" : "Comece sua primeira tela"}
@@ -1364,18 +1364,18 @@ export function CanvasViewport({
     : [rootFrame];
 
   const cursorClass = isPanning
-    ? "figmify-cursor-hand-grabbing"
+    ? "braid-cursor-hand-grabbing"
     : effectiveTool === "hand"
-      ? "figmify-cursor-hand"
+      ? "braid-cursor-hand"
       : effectiveTool === "measure"
-        ? "figmify-cursor-measure"
+        ? "braid-cursor-measure"
         : effectiveTool === "zoom"
           ? altPressed
-            ? "figmify-cursor-zoom-out"
-            : "figmify-cursor-zoom-in"
+            ? "braid-cursor-zoom-out"
+            : "braid-cursor-zoom-in"
           : CREATION_TOOLS.has(effectiveTool)
             ? "cursor-crosshair"
-            : "figmify-cursor-select";
+            : "braid-cursor-select";
 
   const rulerOffset = showRulers ? RULER_SIZE : 0;
   const viewportW = Math.max(stageSize.width - rulerOffset, 100);
@@ -1845,8 +1845,8 @@ export function CanvasViewport({
           onDoubleClick={handleDoubleClick}
           onDragOver={(e) => {
             if (
-              e.dataTransfer.types.includes("application/x-figmify-library-symbol") ||
-              e.dataTransfer.types.includes("application/x-figmify-ds-component")
+              e.dataTransfer.types.includes("application/x-braid-library-symbol") ||
+              e.dataTransfer.types.includes("application/x-braid-ds-component")
             ) {
               e.preventDefault();
               e.dataTransfer.dropEffect = "copy";
@@ -1856,7 +1856,7 @@ export function CanvasViewport({
           onDragLeave={() => setIsDragOverAsset(false)}
           onDrop={handleAssetDrop}
           className={`absolute right-0 bottom-0 overflow-hidden select-none ${
-            showGrid ? "figmify-canvas-grid" : "bg-canvas"
+            showGrid ? "braid-canvas-grid" : "bg-canvas"
           } ${cursorClass} ${isDragOverAsset ? "ring-2 ring-inset ring-accent/80" : ""}`}
         >
           {/* Pluggable Scene Painting Surface (Level 2: Skia WebGL2 + R-Tree | Level 1: DOM/SVG) */}

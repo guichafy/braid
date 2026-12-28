@@ -10,9 +10,9 @@ As decisões marcadas com **(proposta)** são recomendações minhas para manter
 
 ## 1. Intenção e motivação
 
-Hoje o Figmify já usa o Agent Client Protocol (**ACP v1** sobre `stdio`), mas sua experiência de ponta a ponta assume o **Devin CLI** (`devin acp`) na detecção do executável, nas flags de inicialização, nas permissões, no inventário local de skills/MCPs, nos metadados da sessão e nos textos da interface.
+Hoje o Braid já usa o Agent Client Protocol (**ACP v1** sobre `stdio`), mas sua experiência de ponta a ponta assume o **Devin CLI** (`devin acp`) na detecção do executável, nas flags de inicialização, nas permissões, no inventário local de skills/MCPs, nos metadados da sessão e nos textos da interface.
 
-Usuários do Figmify frequentemente já possuem assinatura ou contrato em um dos três principais harnesses de código do mercado — **Devin CLI**, **Claude Code** ou **Codex**. O objetivo desta evolução é atender todos esses usuários com **paridade de primeira classe** e **reuso arquitetural**: a pessoa escolhe o harness que já usa, aproveita o login local da sua CLI (ou API key) e obtém todos os recursos do Figmify — edição do Canvas via MCP, implementação em Code, navegador Chrome compartilhado com DevTools MCP e comparação visual 1×, Tokens do Design System, Fast Refresh, geração de templates, skills aprendidas do projeto, inventário local e permissões seguras — sem bifurcar o cliente ACP nem o servidor MCP por fornecedor.
+Usuários do Braid frequentemente já possuem assinatura ou contrato em um dos três principais harnesses de código do mercado — **Devin CLI**, **Claude Code** ou **Codex**. O objetivo desta evolução é atender todos esses usuários com **paridade de primeira classe** e **reuso arquitetural**: a pessoa escolhe o harness que já usa, aproveita o login local da sua CLI (ou API key) e obtém todos os recursos do Braid — edição do Canvas via MCP, implementação em Code, navegador Chrome compartilhado com DevTools MCP e comparação visual 1×, Tokens do Design System, Fast Refresh, geração de templates, skills aprendidas do projeto, inventário local e permissões seguras — sem bifurcar o cliente ACP nem o servidor MCP por fornecedor.
 
 ---
 
@@ -21,8 +21,8 @@ Usuários do Figmify frequentemente já possuem assinatura ou contrato em um dos
 1. **Suporte de primeira classe a 3 provedores + modo personalizado:** **Devin CLI** (`devin acp`), **Claude Code** (`claude-agent-acp` / `@agentclientprotocol/claude-agent-acp`) e **Codex** (`codex-acp` / `@agentclientprotocol/codex-acp`), preservando também a opção **Personalizado** (qualquer executável ACP v1) e o **Simulador local**.
 2. **Reuso arquitetural por registro declarativo:** manter um único cliente ACP (`AcpClientManager`), um único servidor MCP embutido (`mcp_server`), um único motor de turnos/skills/prévias e uma única UI, concentrando especificidades de cada provedor em um registro único (`src-tauri/src/acp/providers.rs` e espelho puro `src/agent/providers.ts`).
 3. **Onboarding sem atrito com segurança (Abordagem A):** detectar automaticamente os três harnesses na máquina; para Claude Code e Codex, usar o adaptador local no `PATH` quando presente e oferecer fallback para `npx` com versão fixada (com confirmação explícita única), injetando `CLAUDE_CODE_EXECUTABLE` / `CODEX_PATH` para reaproveitar o login local do usuário.
-4. **Paridade completa de MCPs:** compatibilizar negociação de `protocolVersion` (spec MCP `2025-11-25`) e schemas de ferramentas (sem `oneOf` incompatível com Codex/OpenAI) no servidor MCP do Figmify, garantindo também o funcionamento do Chrome DevTools MCP compartilhado nos três agentes locais.
-5. **Paridade de skills e inventário local:** garantir que as skills aprendidas do Figmify (`skills.rs`) funcionem com a mesma confiabilidade nos três agentes e estender o inventário local da sessão (`inventory.rs`) para listar skills e MCPs configurados localmente no **Devin CLI**, **Claude Code** e **Codex** sem jamais vazar segredos, argumentos, URLs ou caminhos absolutos.
+4. **Paridade completa de MCPs:** compatibilizar negociação de `protocolVersion` (spec MCP `2025-11-25`) e schemas de ferramentas (sem `oneOf` incompatível com Codex/OpenAI) no servidor MCP do Braid, garantindo também o funcionamento do Chrome DevTools MCP compartilhado nos três agentes locais.
+5. **Paridade de skills e inventário local:** garantir que as skills aprendidas do Braid (`skills.rs`) funcionem com a mesma confiabilidade nos três agentes e estender o inventário local da sessão (`inventory.rs`) para listar skills e MCPs configurados localmente no **Devin CLI**, **Claude Code** e **Codex** sem jamais vazar segredos, argumentos, URLs ou caminhos absolutos.
 6. **Segurança e isolamento equivalentes nos três agentes:** habilitar o seletor de modos de permissão (`Manual`, `Edit`, `Smart`, `Bypass`) para os três agentes locais, reforçar o bloqueio de escrita no repositório durante turnos de **Canvas & IR (Design)** (inclusive para ferramentas nativas de Claude Code e Codex) e proteger `.claude` e `.codex` em `acp/files.rs`.
 7. **Interface e mensagens neutras:** refletir dinamicamente o agente ativo em configurações, chat, sessão, tokens, Fast Refresh, histórico de edições do Canvas e erros de autenticação.
 
@@ -34,7 +34,7 @@ Usuários do Figmify frequentemente já possuem assinatura ou contrato em um dos
 - **Empacotar os adaptadores ACP no instalador Tauri:** descartado pela escolha da Abordagem A (evita inflar o bundle e lidar com binários nativos multiplataforma do `codex-acp`).
 - **Migração para ACP v2 completo ou MCP-over-ACP (`"type": "acp"`):** mantemos ACP v1 (`protocolVersion: 1`) sobre stdio com `mcpServers` stdio (já com caminhos absolutos, compatível com a exigência futura do v2).
 - **Instalação global automática (`npm install -g`) pelo aplicativo:** o app não modifica o ambiente global do usuário; usa binário existente ou `npx` sob confirmação.
-- **Alteração de identificadores persistidos do Figmify:** `dev.figmify.app`, `.figmify/`, `figmify.connect.json`, chaves `figmify.*` e metadados `figmify` no `.fig` permanecem inalterados.
+- **Alteração de identificadores persistidos do Braid:** `dev.braid.app`, `.braid/`, `braid.connect.json`, chaves `braid.*` e metadados `braid` no `.fig` permanecem inalterados.
 - **Adicionar um quarto provedor além dos três + `Personalizado`:** a arquitetura de registro facilitará extensões futuras, mas esta entrega foca em Devin CLI, Claude Code e Codex.
 
 ---
@@ -47,14 +47,14 @@ Usuários do Figmify frequentemente já possuem assinatura ou contrato em um dos
 - Vazar chaves de API (`WINDSURF_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`), tokens da ponte MCP, argumentos de inicialização, URLs ou headers de MCPs em logs, UI, persistência em disco ou testes.
 - Persistir `Bypass` entre reinícios do aplicativo, trocas de repositório ou geração de templates.
 - Exibir textos "Devin" em botões, erros, histórico Undo/Redo ou banners quando o usuário está operando com Claude Code ou Codex.
-- Ferramentas MCP do Figmify falharem no Codex ou no Claude Code por versão de protocolo fixa (`2024-11-05`) ou `oneOf` no `inputSchema`.
+- Ferramentas MCP do Braid falharem no Codex ou no Claude Code por versão de protocolo fixa (`2024-11-05`) ou `oneOf` no `inputSchema`.
 
 ---
 
 ## 5. Restrições e invariantes do projeto
 
 - **Figma 100% offline:** zero chamadas à API do Figma.
-- **Sessões Canvas e Code isoladas:** clientes `ManagedAppState::design` e `ManagedAppState::code`, históricos (`dev.figmify.app/chats-v1`), permissões e pontes MCP continuam independentes, com no máximo um turno ativo por vez (`ManagedAppState::turn`).
+- **Sessões Canvas e Code isoladas:** clientes `ManagedAppState::design` e `ManagedAppState::code`, históricos (`dev.braid.app/chats-v1`), permissões e pontes MCP continuam independentes, com no máximo um turno ativo por vez (`ManagedAppState::turn`).
 - **Ponte MCP e privilégios:** ponte de Canvas só aceita escrita enquanto `canvas_write` estiver ativo durante um turno de Design; ponte de Code é estritamente somente leitura + `compare_preview_to_figma` no escopo do gate visual.
 - **Segurança de arquivos:** todo caminho relativo ao repositório continua passando por `src-tauri/src/acp/files.rs` (sem travessia, sem symlinks, gravação atômica).
 - **Compatibilidade Node strip-types:** módulos puros de `src/agent/` (incluindo o novo `src/agent/providers.ts` e `src/agent/session.ts`) não usam JSX nem `enum` TypeScript, usam `import type` e extensão `.ts` nos imports relativos para rodarem direto em `tests/agent.test.mjs`.
@@ -102,7 +102,7 @@ pub enum AgentProvider {
 #### Evolução de `AcpHarnessConfig` (`src-tauri/src/acp/protocol.rs`)
 - Adiciona `#[serde(default)] pub provider: Option<AgentProvider>` (quando `None` em payloads legados/testes, infere automaticamente pelo `binary`/`args`: `devin` + `acp` → `Devin`, `claude-agent-acp` / `claude-code-acp` → `ClaudeCode`, `codex-acp` → `Codex`, demais → `Custom`).
 - **Resolução guiada pelo provedor em tempo de conexão `(proposta)`:**
-  - Para os presets **Claude Code** e **Codex**, `binary` fica vazio (`""`) e `args` guarda apenas argumentos extras do usuário quando o usuário não sobrescreveu o executável. No momento da conexão, `providers.rs` resolve automaticamente: (1) adaptador nativo no `PATH`/`bin` conhecido → (2) fallback `npx -y` com a versão pinada aprovada em `acp-adapter-trust-v1.json`. Assim, atualizações futuras da versão pinada no Figmify re-disparam automaticamente a confirmação de confiança, e instalar `claude-agent-acp` ou `codex-acp` localmente promove o usuário automaticamente sem regravar `acp-config-v1.json`.
+  - Para os presets **Claude Code** e **Codex**, `binary` fica vazio (`""`) e `args` guarda apenas argumentos extras do usuário quando o usuário não sobrescreveu o executável. No momento da conexão, `providers.rs` resolve automaticamente: (1) adaptador nativo no `PATH`/`bin` conhecido → (2) fallback `npx -y` com a versão pinada aprovada em `acp-adapter-trust-v1.json`. Assim, atualizações futuras da versão pinada no Braid re-disparam automaticamente a confirmação de confiança, e instalar `claude-agent-acp` ou `codex-acp` localmente promove o usuário automaticamente sem regravar `acp-config-v1.json`.
   - Para **Devin CLI**, preserva `binary: "devin"` (ou caminho detectado) e `args: ["acp", ...]` para total retrocompatibilidade com testes e migração de `--permission-mode`.
   - **Sobrescrita manual de `Executável ACP` em `SettingsDialog` `(proposta)`:** se o usuário informar um caminho manual cujo nome de arquivo corresponde ao adaptador conhecido (`devin`, `claude-agent-acp`, `claude-code-acp`, `codex-acp`), preserva o `provider` selecionado (mantendo seus modos, isolamento de Design e inventário). Se informar qualquer outro binário (ex.: `outro-agente`), alterna automaticamente `provider` para `Custom`, garantindo que executáveis desconhecidos nunca recebam `_meta`, modos ou inventário de outro provedor.
 - Mantém `binary`, `args`, `permission_mode`, `model`, `agent_type` (exclusivo do Devin), `use_mock_agent`, `attach_mcp_server` e `env`.
@@ -125,11 +125,11 @@ pub enum AgentProvider {
 
 #### Confirmação única do fallback `npx` **(proposta)**
 - Seguir exatamente o mesmo padrão de segurança de `src-tauri/src/dev_server/trust.rs`:
-  - Armazenar aprovações em `<data_local_dir>/dev.figmify.app/acp-adapter-trust-v1.json` contendo apenas `{ packageSpecHash (SHA-256), approvedAt }` (sem caminhos locais).
-  - **Independência da CLI auxiliar `(proposta)`:** o fallback `npx` fica disponível sempre que `npx` (Node.js) estiver presente — mesmo sem `claude` ou `codex` pré-instalado no `PATH` — pois ambos os pacotes `@agentclientprotocol/*` funcionam também com chave de API (`ANTHROPIC_API_KEY` / `CODEX_API_KEY`). Quando `claude` ou `codex` estiver instalado localmente, o Figmify injeta `CLAUDE_CODE_EXECUTABLE` ou `CODEX_PATH` para reaproveitar a assinatura local; quando não estiver, a UI exibe aviso claro indicando que será necessário login local ou chave de API.
+  - Armazenar aprovações em `<data_local_dir>/dev.braid.app/acp-adapter-trust-v1.json` contendo apenas `{ packageSpecHash (SHA-256), approvedAt }` (sem caminhos locais).
+  - **Independência da CLI auxiliar `(proposta)`:** o fallback `npx` fica disponível sempre que `npx` (Node.js) estiver presente — mesmo sem `claude` ou `codex` pré-instalado no `PATH` — pois ambos os pacotes `@agentclientprotocol/*` funcionam também com chave de API (`ANTHROPIC_API_KEY` / `CODEX_API_KEY`). Quando `claude` ou `codex` estiver instalado localmente, o Braid injeta `CLAUDE_CODE_EXECUTABLE` ou `CODEX_PATH` para reaproveitar a assinatura local; quando não estiver, a UI exibe aviso claro indicando que será necessário login local ou chave de API.
   - Quando o usuário escolhe **Claude Code** ou **Codex**, o adaptador local não está instalado e `npx` está disponível, `SettingsDialog` mostra claramente o pacote exato e a versão pinada (`@agentclientprotocol/claude-agent-acp@0.119.2` ou `@agentclientprotocol/codex-acp@2.16.1`) e exige confirmação explícita na primeira vez antes de liberar o salvamento.
   - Se o adaptador já estiver instalado localmente no `PATH`, nenhuma confirmação `npx` é necessária e o binário local é usado diretamente.
-  - Se a versão pinada do pacote mudar em uma atualização futura do Figmify, o hash muda e o app pede nova confirmação.
+  - Se a versão pinada do pacote mudar em uma atualização futura do Braid, o hash muda e o app pede nova confirmação.
 
 #### Detecção de agentes e `WorkspaceSnapshot` **(proposta)**
 - Substituir a visão restrita `devinDetected`/`devinPath` por um resumo estruturado de todos os agentes detectados em `WorkspaceSnapshot`:
@@ -147,7 +147,7 @@ pub enum AgentProvider {
 - **Migração limpa sem legado `(proposta)`:** remover `devinDetected` e `devinPath` de `WorkspaceSnapshot` (atualizando `src/types/index.ts`, `src/App.tsx`, `src/shell/SettingsDialog.tsx` e `tests/studio/tauri.mjs`), seguindo a decisão de produto de não carregar fallbacks legados antes do lançamento.
 
 #### Persistência local da configuração do agente **(proposta)**
-- Salvar automaticamente ao concluir `update_acp_config` em `<data_local_dir>/dev.figmify.app/acp-config-v1.json` (gravação atômica via `tempfile` + `persist`, permissão privada `0600` no Unix).
+- Salvar automaticamente ao concluir `update_acp_config` em `<data_local_dir>/dev.braid.app/acp-config-v1.json` (gravação atômica via `tempfile` + `persist`, permissão privada `0600` no Unix).
 - **O que é salvo:** `provider`, `binary`, `args`, `model`, `agentType`, `permissionMode` (sempre convertendo `Bypass` → `Manual` antes de gravar!), `useMockAgent`, `attachMcpServer`.
 - **O que NUNCA é salvo em disco:** `env` (chaves de API / tokens) e `permissionMode: "bypass"`.
 - **Inicialização no arranque (`WorkspaceState::empty`):**
@@ -172,7 +172,7 @@ Passar explicitamente `area: Mode` (em vez de inferir apenas do prefixo de texto
 2. **`session/new` e verificação de bootstrap dos MCPs:**
    - `cwd`: diretório canônico do repositório alvo.
    - `mcpServers`: array ACP v1 `stdio` sem campo `type` (`{ name, command: <caminho absoluto>, args, env: [{ name, value }] }`):
-     - `figmify`: sempre quando `attach_mcp_server == true` (ponte ao vivo ou snapshot somente leitura; `--read-only` em `Mode::Code`).
+     - `braid`: sempre quando `attach_mcp_server == true` (ponte ao vivo ou snapshot somente leitura; `--read-only` em `Mode::Code`).
      - `chrome-devtools`: somente em `Mode::Code` quando o navegador está compartilhado e o agente é local (fora do simulador e fora de `Devin --cloud`).
    - `_meta` específico por provedor (quando aplicável):
      - **Claude Code:**
@@ -201,13 +201,13 @@ Passar explicitamente `area: Mode` (em vez de inferir apenas do prefixo de texto
        - Passar `_meta: { "mcpStartupAwaitTimeoutMs": 5000 }` para aguardar o bootstrap dos servidores MCP e receber relatórios imediatos `mcp__<server>__startup` caso algum servidor falhe.
        - Em `Mode::Design`, injetar `INITIAL_AGENT_MODE=read-only` no processo filho (além da confirmação via ACP pós-`session/new`).
    - **Tratamento de falhas `mcp__<server>__startup` durante `session/new` `(proposta)`:**
-     - Capturar em `early_updates` (enquanto `!state.info.connected`) qualquer `tool_call`/`tool_call_update` com `status == "failed"` e `title` igual a `mcp__figmify__startup` ou `mcp__chrome-devtools__startup`.
-     - Se `mcp__figmify__startup` falhar: marcar `mcp_attached = false` e `mcp_live = false`; em `Mode::Design` (onde o MCP ao vivo é obrigatório), falhar `acp_connect` com erro claro; em `Mode::Code`, concluir a conexão emitindo `AcpUiEvent::Error` avisando que o servidor MCP do Figmify não iniciou.
+     - Capturar em `early_updates` (enquanto `!state.info.connected`) qualquer `tool_call`/`tool_call_update` com `status == "failed"` e `title` igual a `mcp__braid__startup` ou `mcp__chrome-devtools__startup`.
+     - Se `mcp__braid__startup` falhar: marcar `mcp_attached = false` e `mcp_live = false`; em `Mode::Design` (onde o MCP ao vivo é obrigatório), falhar `acp_connect` com erro claro; em `Mode::Code`, concluir a conexão emitindo `AcpUiEvent::Error` avisando que o servidor MCP do Braid não iniciou.
      - Se `mcp__chrome-devtools__startup` falhar: marcar `devtools_attached = false` e emitir `AcpUiEvent::Error` avisando que o Chrome DevTools MCP não iniciou, evitando falso positivo na interface.
 
 #### Mapeamento de `PermissionMode` por provedor e área
 
-| Modo no Figmify | Devin CLI (Code & Design) | Claude Code — Code | Claude Code — Design | Codex — Code | Codex — Design |
+| Modo no Braid | Devin CLI (Code & Design) | Claude Code — Code | Claude Code — Design | Codex — Code | Codex — Design |
 | --- | --- | --- | --- | --- | --- |
 | **Manual** *(padrão)* | `accept-edits` + intercept `fs/write_text_file` | `default` + intercept `fs/write_text_file` | `default` + `disallowedTools` + `fs.writeTextFile=false` | `workspace-write` + intercept `fs/write_text_file` | `read-only` + `fs.writeTextFile=false` |
 | **Edit** | `accept-edits` | `acceptEdits` | `default` + `disallowedTools` + `fs.writeTextFile=false` | `workspace-write` | `read-only` + `fs.writeTextFile=false` |
@@ -216,7 +216,7 @@ Passar explicitamente `area: Mode` (em vez de inferir apenas do prefixo de texto
 
 > **Por que Design sempre trava escrita em disco para Claude Code e Codex:** em Design (`Canvas & IR`), o contrato do produto garante que o agente **só edita o Canvas via MCP** e nunca modifica arquivos do repositório. Com `disallowedTools` + `default` no Claude Code e `read-only` no Codex (somados a `fs.writeTextFile: false` e ao bloqueio de `fs/write_text_file` no cliente), o isolamento deixa de depender apenas de obediência ao prompt.
 
-> **Nota sobre `Manual` vs `Edit` no Codex:** no `codex-acp`, o modo nativo `workspace-write` usa `approvals: on-request` com revisor humano (`user`). Na prática, em **Manual** o Figmify também intercepta qualquer `fs/write_text_file` delegado ao cliente ACP, enquanto em **Edit** libera `fs/write_text_file` no escopo do repositório. A descrição na UI deixará isso transparente quando o provedor selecionado for Codex.
+> **Nota sobre `Manual` vs `Edit` no Codex:** no `codex-acp`, o modo nativo `workspace-write` usa `approvals: on-request` com revisor humano (`user`). Na prática, em **Manual** o Braid também intercepta qualquer `fs/write_text_file` delegado ao cliente ACP, enquanto em **Edit** libera `fs/write_text_file` no escopo do repositório. A descrição na UI deixará isso transparente quando o provedor selecionado for Codex.
 
 #### Negociação pós-`session/new` de Modo e Modelo (ACP v1)
 Logo após `session/new` retornar `{ sessionId, configOptions?, modes?, models? }`:
@@ -245,7 +245,7 @@ Logo após `session/new` retornar `{ sessionId, configOptions?, modes?, models? 
 - **`Turn::record` (`client.rs`):**
   - Registrar `status` terminal mesmo quando chega diretamente no primeiro evento `tool_call` (sem `tool_call_update` posterior).
   - Considerar `edits_files = true` quando `kind ∈ {"edit", "delete", "move"}` **ou** quando `locations` é um array não vazio em ferramentas cujo `kind` não é `"read"`/`"search"`/`"fetch"`.
-  - Manter `agent_thought_chunk` fora de `agent_message_chunk` (não poluir resposta nem parser de blocos de código / `figmify-token-proposal`).
+  - Manter `agent_thought_chunk` fora de `agent_message_chunk` (não poluir resposta nem parser de blocos de código / `braid-token-proposal`).
 - **`SessionDetails` (`details.rs`):**
   - Adicionar `description: Option<String>` em `Command` (extraído de `availableCommands[i].description`, truncado a 256 caracteres) além de `_meta["cognition.ai/category"]`.
   - Preservar `cognition.ai/supportsImages` e `cognition.ai/activatedPlugins` para o Devin sem quebrar quando ausentes.
@@ -281,8 +281,8 @@ Logo após `session/new` retornar `{ sessionId, configOptions?, modes?, models? 
      ```
    - Impede leitura ou escrita via callbacks `fs/*` sobre configurações, hooks, permissões e definições de MCP de qualquer um dos três agentes.
 
-2. **Skills aprendidas do Figmify (`src-tauri/src/acp/skills.rs`):**
-   - Mantém integralmente o armazenamento em `dev.figmify.app/skills-v1`, o catálogo controlado e a ferramenta MCP `get_project_skills`.
+2. **Skills aprendidas do Braid (`src-tauri/src/acp/skills.rs`):**
+   - Mantém integralmente o armazenamento em `dev.braid.app/skills-v1`, o catálogo controlado e a ferramenta MCP `get_project_skills`.
    - Passa a ser alimentado igualmente por Devin CLI, Claude Code e Codex graças à normalização de `Turn::record`.
 
 3. **Inventário local unificado (`src-tauri/src/acp/inventory.rs`):**
@@ -321,7 +321,7 @@ Logo após `session/new` retornar `{ sessionId, configOptions?, modes?, models? 
 - Textos neutros em `AgentPanel.tsx` (nome real do provedor no cabeçalho e empty states), `TokensView.tsx`, `FastRefresh.tsx`, `CanvasViewport.tsx`, `DesignSystemsDialog.tsx`, `mock_agent.rs` e `mock_preview.rs`.
 
 #### Harness de engenharia do próprio repositório **(proposta)**
-- Adicionar `CLAUDE.md` enxuto na raiz do repositório referenciando `@AGENTS.md`, permitindo que contribuidores usando Claude Code no desenvolvimento do próprio Figmify herdem automaticamente as instruções de `AGENTS.md` e das skills em `.agents/skills/`, sem duplicar texto e mantendo `pnpm check:harness` íntegro.
+- Adicionar `CLAUDE.md` enxuto na raiz do repositório referenciando `@AGENTS.md`, permitindo que contribuidores usando Claude Code no desenvolvimento do próprio Braid herdem automaticamente as instruções de `AGENTS.md` e das skills em `.agents/skills/`, sem duplicar texto e mantendo `pnpm check:harness` íntegro.
 
 ---
 
@@ -329,7 +329,7 @@ Logo após `session/new` retornar `{ sessionId, configOptions?, modes?, models? 
 
 - Divisão interna de arquivos auxiliares em `src-tauri/src/acp/` (ex.: `providers.rs`, `config_store.rs`, `adapter_trust.rs`, submódulos de `inventory.rs`).
 - Estratégia de parsing de `[mcp_servers.*]` no `config.toml` do Codex: parser mínimo dedicado em Rust (preferível para não adicionar dependências externas ao `Cargo.lock` sob `--locked`) ou uso de crate leve se já estiver no grafo de dependências.
-- Organização visual exata (espaçamento, classes Tailwind/CSS) dos cartões de provedor e do bloco de opções avançadas em `SettingsDialog.tsx`, seguindo o sistema visual atual do Figmify.
+- Organização visual exata (espaçamento, classes Tailwind/CSS) dos cartões de provedor e do bloco de opções avançadas em `SettingsDialog.tsx`, seguindo o sistema visual atual do Braid.
 - Estrutura detalhada das fixtures `stdio` em `src-tauri/src/acp/tests.rs` e dos casos Playwright em `tests/studio/`, desde que cubram os critérios de aceite abaixo.
 
 ---

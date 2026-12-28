@@ -2,7 +2,7 @@
 name: tauri-ipc-command
 description: >-
   Guia ponta a ponta para adicionar, renomear ou alterar comandos Tauri IPC no
-  Figmify. Use quando criar ou modificar funções #[tauri::command] em Rust,
+  Braid. Use quando criar ou modificar funções #[tauri::command] em Rust,
   wrappers em src/lib/tauri.ts, tipos compartilhados, permissões em
   capabilities/default.json ou mocks IPC em tests/studio/tauri.mjs.
 ---

@@ -2,7 +2,7 @@
 
 > **Para agentes:** SUB-SKILL OBRIGATÓRIA: use `superpowers:subagent-driven-development` (recomendado) ou `superpowers:executing-plans` para implementar este plano tarefa por tarefa. Os passos usam caixas (`- [ ]`).
 
-**Objetivo:** entregar prototipagem nativa completa de `shadcn/ui` no Canvas do Figmify — com motor de variáveis multi-coleção, propriedades nativas de componente (`VARIANT`/`BOOLEAN`/`TEXT`/`INSTANCE_SWAP`), biblioteca offline `ShadcnUI.ds.fig` (20 componentes + 32 ícones + 8 estilos), temas `tweakcn`/`shadcn/ui Create`, compatibilidade com kits `.fig` da comunidade e evolução do agente de código no modo Figma — mantendo paridade 1:1 com o app React em **Code**.
+**Objetivo:** entregar prototipagem nativa completa de `shadcn/ui` no Canvas do Braid — com motor de variáveis multi-coleção, propriedades nativas de componente (`VARIANT`/`BOOLEAN`/`TEXT`/`INSTANCE_SWAP`), biblioteca offline `ShadcnUI.ds.fig` (20 componentes + 32 ícones + 8 estilos), temas `tweakcn`/`shadcn/ui Create`, compatibilidade com kits `.fig` da comunidade e evolução do agente de código no modo Figma — mantendo paridade 1:1 com o app React em **Code**.
 
 **Arquitetura:** o núcleo Figma/Editor em Rust ganha suporte nativo a múltiplas coleções de variáveis simultâneas (cores, dimensões e fonte), propagação unilateral de `VariableChange` em `editor/library.rs`, e `componentPropDefs`/`componentPropRefs`/`componentPropAssignments`. Sobre esse mesmo motor operam (1) o gerador declarativo offline `src-tauri/src/figma/shadcn_kit/`, (2) o importador/sincronizador seguro `src-tauri/src/design_systems/shadcn_theme.rs`, (3) o normalizador comunitário `src-tauri/src/code_connect/shadcn_match.rs`, (4) as novas ferramentas MCP + `compose_frame` aninhado em `Mode::Design`, e (5) a UI de prototipagem em `Assets`, `DesignEditorPanel` e `ShadcnThemeDialog`.
 
@@ -16,7 +16,7 @@
 - **Pipeline transacional único:** toda edição visual passa por `EditorOp` + `HistoryStack` + `taffy` + `editor/library.rs`.
 - **Round-trip lossless:** `fazer → desfazer → salvar` preserva `KiwiSchema`, campos Kiwi não modelados, `images/*` e `thumbnail.png`. Nunca regenerar fixtures em `src-tauri/tests/fixtures/figma/`.
 - **Separação Canvas vs. Code:** `Mode::Design` nunca escreve arquivos no repositório (inclusive `apply_shadcn_theme` via MCP opera somente no Canvas/memória); ponte MCP de Code é estritamente somente leitura; schemas MCP nunca usam `oneOf`.
-- **Segurança de arquivos:** toda escrita no repositório (`theme.css`, `index.html`, `components.json`, `.figmify/design-systems.json`) passa por `crate::acp::files` (sem symlinks nem travessia) e gravação atômica.
+- **Segurança de arquivos:** toda escrita no repositório (`theme.css`, `index.html`, `components.json`, `.braid/design-systems.json`) passa por `crate::acp::files` (sem symlinks nem travessia) e gravação atômica.
 - **Paridade do app gerado:** todo import do catálogo e Code Connect do perfil embutido `shadcn-ui` existe como `.tsx` idiomático em `src-tauri/templates/web/stacks/shadcn/src/components/ui/` usando apenas o `radix-ui@1.9.1` já pinado em `package.json`. Projetos `shadcn-ui` novos nascem no modo `Dark` por padrão.
 - **Idioma e estilo:** textos da UI e docs em português do Brasil com acentuação; identificadores, comentários e testes em inglês; `invoke` exclusivamente em `src/lib/tauri.ts`; não rodar `cargo fmt` no projeto todo.
 - **Skills obrigatórias por domínio:** seguir `tauri-ipc-command`, `figma-roundtrip-change`, `editor-op-change` e `studio-e2e-test`, lendo o `AGENTS.md` local de cada módulo antes de editar.
@@ -454,7 +454,7 @@ Cinco classes de entrada ou modos de falha que a spec implica e que mais afetari
   - Em `shadcn_theme.rs`:
     - Parser seguro de CSS (máx. 256 KiB): aceita apenas blocos `:root`, `.dark`, `@layer base { :root ... .dark ... }` e `@theme inline`; valida cada nome (`^--[a-z0-9-]+$`) e valor (cor via `Color::parse` ou dimensão `px`/`rem`); qualquer regra fora desses blocos ou valor com `url(`/`@import`/`<` falha com `AppError::InvalidInput`.
     - Tabelas das 5 paletas base (`zinc`, `neutral`, `slate`, `stone`, `gray`) e 10 acentos (`default`, `blue`, `emerald`, `violet`, `rose`, `orange`, `amber`, `green`, `red`, `yellow`) para Light e Dark, mais regra `Lyra` travando raio `0`.
-    - Em `apply_theme_to_workspace`: aplica `UpdateDocumentVariables` + `SetCollectionMode` via `execute_in_workspace` (propagando `VariableChange` para todas as telas abertas), atualiza `reference_tokens` do perfil ativo e grava `.figmify/design-systems.json`. Apenas quando `allow_disk_sync && input.sync_to_code`: grava `src/styles/theme.css` (`:root` + `.dark` exatos + `--brand`/`--brand-foreground`), ajusta apenas `dark` na tag `<html>` de `index.html` (se for app Figmify), e atualiza `"style": "<base>-<estilo>"` + `"iconLibrary"` em `components.json` respeitando a guarda de `base` (detectando `radix-ui` local).
+    - Em `apply_theme_to_workspace`: aplica `UpdateDocumentVariables` + `SetCollectionMode` via `execute_in_workspace` (propagando `VariableChange` para todas as telas abertas), atualiza `reference_tokens` do perfil ativo e grava `.braid/design-systems.json`. Apenas quando `allow_disk_sync && input.sync_to_code`: grava `src/styles/theme.css` (`:root` + `.dark` exatos + `--brand`/`--brand-foreground`), ajusta apenas `dark` na tag `<html>` de `index.html` (se for app Braid), e atualiza `"style": "<base>-<estilo>"` + `"iconLibrary"` em `components.json` respeitando a guarda de `base` (detectando `radix-ui` local).
   - Em `figma/tokens.rs`: gerar `shadcn_css` com `:root`, `.dark` e `@theme inline`.
   - Registrar `preview_shadcn_theme` e `apply_shadcn_theme` (respeitando `state.reserve_turn()` quando `sync_to_code == true`!) em `lib.rs`, `src/lib/tauri.ts`, `src/types/index.ts` e `tests/studio/tauri.mjs`.
 - [ ] **Passo 4: validar**
@@ -595,7 +595,7 @@ Cinco classes de entrada ou modos de falha que a spec implica e que mais afetari
 - Produz:
   - `src/lib/shadcnAssets.ts` (puro para Node strip-types): `groupLibraryComponentSets(sets: ComponentSetInfo[], query: string): AssetGroup[]` e `collectSwappableIcons(documents: ParsedFigDocument[], preferredKeys?: string[]): SwappableSymbolOption[]`.
   - `InstancePropsEditor({ node, componentSets, documents, onSwitchVariant, onSetInstanceProperty })` renderizando selects de `VARIANT`, switches de `BOOLEAN`, campos de `TEXT` e seletor visual de ícones SVG para `INSTANCE_SWAP`.
-  - Drag-and-drop na aba **Assets** carregando `application/x-figmify-library-symbol` (`{ symbolDocId, symbolNodeId, name }`) que chama `api.instantiateComponent` nas coordenadas exatas do drop no `CanvasViewport.tsx`.
+  - Drag-and-drop na aba **Assets** carregando `application/x-braid-library-symbol` (`{ symbolDocId, symbolNodeId, name }`) que chama `api.instantiateComponent` nas coordenadas exatas do drop no `CanvasViewport.tsx`.
   - Seletores por `VariableCollection` na barra do frame (`CanvasViewport.tsx`) e no Inspetor (`DesignEditorPanel.tsx`).
 
 - [ ] **Passo 1: escrever testes unitários de categorização/resolução de Assets e atualizar handlers de mock IPC em `tests/studio/tauri.mjs`**
@@ -605,7 +605,7 @@ Cinco classes de entrada ou modos de falha que a spec implica e que mais afetari
   Esperado: FAIL.
 - [ ] **Passo 3: implementar `src/lib/shadcnAssets.ts` (puro para Node strip-types), `InstancePropsEditor.tsx` e integrar em `LayerTree.tsx`, `CanvasViewport.tsx`, `DesignEditorPanel.tsx`, `InspectorPanel.tsx`, `App.tsx`**
   - `LayerTree.tsx`: exibir **Biblioteca do Projeto (`.ds.fig`)** por categoria com contador de variantes, botão `+` e drag real para o Canvas; quando `activeDesignSystem?.id === "shadcn-ui"` e não houver documento `design_system` aberto, exibir cartão **"Adicionar biblioteca shadcn/ui"** acionando `api.attachShadcnLibrary()`.
-  - `CanvasViewport.tsx`: aceitar `application/x-figmify-library-symbol` no `handleAssetDrop` chamando `onInstantiateComponentAt(symbolDocId, symbolNodeId, parentId, localX, localY)`; exibir um seletor por coleção em `variableCollections` (com fallback para `availableModes` quando não houver coleções nativas).
+  - `CanvasViewport.tsx`: aceitar `application/x-braid-library-symbol` no `handleAssetDrop` chamando `onInstantiateComponentAt(symbolDocId, symbolNodeId, parentId, localX, localY)`; exibir um seletor por coleção em `variableCollections` (com fallback para `availableModes` quando não houver coleções nativas).
   - `DesignEditorPanel.tsx`: substituir o bloco simples de variantes por `InstancePropsEditor` e listar seletores por `variableCollections`.
 - [ ] **Passo 4: validar build e testes TS**
   Rodar: `pnpm test && pnpm build`
@@ -623,7 +623,7 @@ Cinco classes de entrada ou modos de falha que a spec implica e que mais afetari
 **Interfaces:**
 - Consome: `api.previewShadcnTheme`, `api.applyShadcnTheme`, `TokenExportBundle.shadcnCss` (Tarefa 5).
 - Produz:
-  - `src/lib/shadcnTheme.ts` (puro para Node strip-types): `SHADCN_STYLE_OPTIONS`, `SHADCN_BASE_COLORS`, `SHADCN_ACCENT_THEMES`, `SHADCN_RADIUS_OPTIONS`, `SHADCN_ICON_LIBRARIES`, `defaultSyncToCode(hasRepo: boolean, isFigmifyApp: boolean): boolean` e `buildThemeInput(draft): ShadcnThemeInput`.
+  - `src/lib/shadcnTheme.ts` (puro para Node strip-types): `SHADCN_STYLE_OPTIONS`, `SHADCN_BASE_COLORS`, `SHADCN_ACCENT_THEMES`, `SHADCN_RADIUS_OPTIONS`, `SHADCN_ICON_LIBRARIES`, `defaultSyncToCode(hasRepo: boolean, isBraidApp: boolean): boolean` e `buildThemeInput(draft): ShadcnThemeInput`.
   - `ShadcnThemeDialog({ open, onClose, activeDesignSystem, detectedShadcn, hasRepo, currentColorMode, onApplied })` com abas **Presets (`shadcn/ui Create`)** e **Importar `tweakcn` CSS**, prévia ao vivo Light/Dark, alertas WCAG, aviso de `base` mismatch, checkbox explícita **Sincronizar com o código do projeto** (`src/styles/theme.css`, `index.html`, `components.json`) e botão **Copiar CSS (`tweakcn` / Tailwind v4)**.
 
 - [ ] **Passo 1: escrever teste unitário em `tests/shadcnTheme.test.mjs` e atualizar `tests/studio/tauri.mjs`**

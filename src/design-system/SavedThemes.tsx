@@ -70,7 +70,7 @@ export function SavedThemes({ editor, preview, active, lock }: {
     {catalog && !loading && <>
       <p className="text-muted">{catalog.temporary
         ? "Sem repositório. Temas e favoritos duram só nesta sessão, até trocar de projeto ou fechar o aplicativo."
-        : "Cópias, favoritos e alterações nesta lista são gravados no projeto em .figmify/shadcn-themes.json."}</p>
+        : "Cópias, favoritos e alterações nesta lista são gravados no projeto em .braid/shadcn-themes.json."}</p>
       <form className="space-y-1.5" onSubmit={(event) => {
         event.preventDefault();
         if (!preview || !name.trim() || pending) return;

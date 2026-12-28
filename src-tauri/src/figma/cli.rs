@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const HELP: &str = "figmify-cli <comando> <arquivo.fig> --root <pasta> [--json]
+pub const HELP: &str = "braid-cli <comando> <arquivo.fig> --root <pasta> [--json]
   info | tree | tokens [--all-tokens]
   query <expressão> [--offset N] [--limit 1..500]
   find <nome exato>

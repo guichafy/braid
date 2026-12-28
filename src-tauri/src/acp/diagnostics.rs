@@ -92,7 +92,7 @@ async fn probe_mcp(exe: &Path, dir: &Path, bridge: &LiveBridgeEndpoint) -> Optio
     let mut stdin = child.stdin.take()?;
     let mut output = BufReader::new(child.stdout.take()?).lines();
     let messages = [
-        json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"figmify","version":"1"}}}),
+        json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"braid","version":"1"}}}),
         json!({"method":"notifications/initialized"}),
         json!({"id":2,"method":"tools/list","params":{}}),
         json!({"id":3,"method":"tools/call","params":{"name":"list_frames","arguments":{}}}),

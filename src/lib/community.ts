@@ -1,6 +1,6 @@
 /**
  * The address of a file in the Figma Community, without what tracks the visit, or null. It is only
- * checked here and opened in the browser of the person: Figmify never requests it. The same rule is in
+ * checked here and opened in the browser of the person: Braid never requests it. The same rule is in
  * `src-tauri/src/workspace/origin.rs`.
  */
 export function communityLink(text: string): string | null {

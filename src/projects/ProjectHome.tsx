@@ -13,7 +13,7 @@ import {
 } from "../lib/projects";
 import type { ProjectStart } from "../App";
 import type { WorkspaceSnapshot } from "../types";
-import { FigmifyBrand } from "../shell/TopBar";
+import { BraidBrand } from "../shell/TopBar";
 import { ThemeSwitch } from "../shell/ThemeSwitch";
 import { AppDetails, choice, DesignSystemSelect, FigFileCard, label, PathField, previewPanel, primary, secondary, TemplateCanvas } from "./ProjectFields";
 import { CommunityCredit, CommunityLinkField, CommunitySteps } from "./CommunitySource";
@@ -58,8 +58,8 @@ function OptionCard({ art, title, hint, onClick }: { art: Mode | "design"; title
     <button type="button" onClick={onClick}
       className="group overflow-hidden rounded-xl border border-line bg-panel text-left transition-colors hover:border-accent focus-visible:border-accent">
       <ProjectArt mode={art} />
-      <span className="block px-5 py-4">
-        <span className="flex items-center justify-between gap-2 text-base font-semibold tracking-tight group-hover:text-accent">
+      <span className="block p-3.5">
+        <span className="flex items-center justify-between gap-2 text-[15px] font-semibold tracking-tight group-hover:text-accent">
           {title}<ChevronRight size={16} className="text-muted group-hover:text-accent" aria-hidden="true" />
         </span>
         <span className="mt-1 block text-[13px] leading-5 text-muted">{hint}</span>
@@ -71,7 +71,7 @@ function OptionCard({ art, title, hint, onClick }: { art: Mode | "design"; title
 /** What happens after **Criar projeto**, in place of a screen that does not exist yet. */
 function CodeSteps({ library }: { library: boolean }) {
   const steps = [
-    `O Figmify cria um app React ${library ? "com a biblioteca do Design System, " : ""}ainda sem telas.`,
+    `O Braid cria um app React ${library ? "com a biblioteca do Design System, " : ""}ainda sem telas.`,
     "O projeto abre em Desenvolvedor. Com Node.js e Google Chrome instalados, o app aparece depois da instalação.",
     "Você envia o pedido no chat, e o agente cria as telas no app.",
   ];
@@ -288,7 +288,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
   );
 
   return (
-    <dialog ref={dialog} className="project-home figmify-scroll" aria-labelledby="projects-title"
+    <dialog ref={dialog} className="project-home braid-scroll" aria-labelledby="projects-title"
       onCancel={event => {
         event.preventDefault();
         escape();
@@ -300,7 +300,10 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
         if (!event.repeat) escape();
       }}>
       <header className="flex h-16 items-center justify-between gap-2 border-b border-line bg-panel px-4 sm:px-7">
-        <FigmifyBrand />
+        <div className="flex items-center gap-4">
+          <BraidBrand />
+          <p className="hidden border-l border-line pl-4 text-[13px] text-muted md:block">Design, código e deploy. Entrelaçados.</p>
+        </div>
         <div className="flex min-w-0 items-center gap-2">
           {currentPath && (
             <button type="button" disabled={!!busy} onClick={onResume} className={secondary} title={currentPath}>
@@ -335,16 +338,16 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
             <>
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 ref={heading} tabIndex={-1} id="projects-title" className="text-[34px] font-semibold tracking-[-0.04em]">Projetos</h1>
-                  <p className="mt-1 text-sm text-muted">Abra uma pasta existente ou escolha como criar seu projeto no Figmify.</p>
+                  <h1 ref={heading} tabIndex={-1} id="projects-title" className="text-[30px] font-semibold tracking-[-0.04em]">Projetos</h1>
+                  <p className="mt-1 text-sm text-muted">Abra uma pasta existente ou escolha como começar.</p>
                 </div>
                 <button className={primary} onClick={() => openProject()}>
                   <FolderOpen size={17} aria-hidden="true" /> Abrir projeto
                 </button>
               </div>
-              <section className="mt-10" aria-labelledby="create-title">
-                <h2 id="create-title" className="mb-3 text-base font-semibold tracking-tight">Criar projeto</h2>
-                <div className="grid gap-4 sm:grid-cols-2">
+              <section className="mt-8" aria-labelledby="create-title">
+                <h2 id="create-title" className="mb-3 text-[15px] font-semibold tracking-tight">Criar projeto</h2>
+                <div className="grid gap-3.5 sm:grid-cols-2">
                   {beginnings.map(option => (
                     <OptionCard key={option.step} art={option.step} title={option.title} hint={option.hint}
                       onClick={() => option.step === "code" ? openForm("code", false) : navigate("design")} />
@@ -353,7 +356,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
               </section>
               <section className="mt-8" aria-labelledby="templates-title">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-                  <h2 id="templates-title" className="text-base font-semibold tracking-tight">Meus templates</h2>
+                  <h2 id="templates-title" className="text-[15px] font-semibold tracking-tight">Meus templates</h2>
                   <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-accent hover:bg-selected" onClick={buildTemplate}>
                     <Plus size={15} aria-hidden="true" />Criar template
                   </button>
@@ -361,7 +364,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
                 {library.length === 0 ? (
                   <p className="py-4 text-[13px] text-muted">Crie um template com o agente de código ou com um arquivo .fig e vincule-o a um Design System.</p>
                 ) : (
-                  <div className="figmify-scroll max-h-56 overflow-y-auto">
+                  <div className="braid-scroll max-h-56 overflow-y-auto">
                     {library.map(item => (
                       <div key={item.id} className="flex items-center gap-2 border-b border-line py-1">
                         <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-hover"
@@ -383,7 +386,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
                 )}
               </section>
               <section className="mt-7" aria-labelledby="recent-title">
-                <h2 id="recent-title" className="border-b border-line pb-3 text-base font-semibold tracking-tight">Projetos recentes</h2>
+                <h2 id="recent-title" className="border-b border-line pb-3 text-[15px] font-semibold tracking-tight">Projetos recentes</h2>
                 {recents.length === 0 ? (
                   <p className="flex items-center gap-2.5 py-5 text-[13px] text-muted">
                     <Clock3 size={16} aria-hidden="true" /> Os projetos que você abrir ou criar neste computador aparecerão aqui.
@@ -458,7 +461,7 @@ export function ProjectHome({ workspace, currentPath, onResume, onStarted, onSet
                         if (path) setParent(path);
                       })} />
                     <p className="mt-1.5 break-words text-xs text-muted">
-                      {name.trim() ? <>O projeto será criado na nova pasta <strong className="font-medium">{name.trim()}</strong>.</> : "O Figmify criará uma pasta com o nome do projeto."}
+                      {name.trim() ? <>O projeto será criado na nova pasta <strong className="font-medium">{name.trim()}</strong>.</> : "O Braid criará uma pasta com o nome do projeto."}
                     </p>
                   </div>
                   <DesignSystemSelect profile={profile} profiles={profiles} hasProject={!!currentPath}

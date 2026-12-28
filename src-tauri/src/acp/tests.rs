@@ -14,9 +14,9 @@ use tokio::{sync::mpsc, time::timeout};
 fn stdio_fixture() {
     // A fresh subprocess runs only this test. Separate any libtest progress output
     // from the first NDJSON message.
-    if std::env::var_os("FIGMIFY_TEST_STDIO").is_some() {
+    if std::env::var_os("BRAID_TEST_STDIO").is_some() {
         println!();
-        if let Ok(area @ ("code" | "design")) = std::env::var("FIGMIFY_TEST_STDIO").as_deref() {
+        if let Ok(area @ ("code" | "design")) = std::env::var("BRAID_TEST_STDIO").as_deref() {
             let mut lines = std::io::stdin().lines();
             lines.next().unwrap().unwrap();
             println!("{}", json!({"id":1,"result":{"protocolVersion":1}}));
@@ -40,7 +40,7 @@ fn stdio_fixture() {
             return;
         }
         if let Ok(script @ ("refuse-prompt" | "answer-prompt" | "empty-prompt" | "wait-for-cancel")) =
-            std::env::var("FIGMIFY_TEST_STDIO").as_deref()
+            std::env::var("BRAID_TEST_STDIO").as_deref()
         {
             let mut lines = std::io::stdin().lines();
             let mut next = || lines.next().map(|line| line.unwrap());
@@ -74,7 +74,7 @@ fn stdio_fixture() {
             }
             return;
         }
-        if std::env::var("FIGMIFY_TEST_STDIO").as_deref() == Ok("force-write") {
+        if std::env::var("BRAID_TEST_STDIO").as_deref() == Ok("force-write") {
             // A non-compliant external agent attempts to edit code in a Design turn.
             let mut lines = std::io::stdin().lines();
             for response in [
@@ -90,7 +90,7 @@ fn stdio_fixture() {
             println!("{}", json!({"id":3,"result":{"stopReason":"end_turn"}}));
             return;
         }
-        if std::env::var("FIGMIFY_TEST_STDIO").as_deref() == Ok("details") {
+        if std::env::var("BRAID_TEST_STDIO").as_deref() == Ok("details") {
             let mut lines = std::io::stdin().lines();
             let update = |id: &str, data: serde_json::Value| {
                 println!(
@@ -143,7 +143,7 @@ fn stdio_fixture() {
             lines.next();
             return;
         }
-        if let Ok(variant) = std::env::var("FIGMIFY_TEST_STDIO") {
+        if let Ok(variant) = std::env::var("BRAID_TEST_STDIO") {
             if run_provider_fixture(&variant) {
                 return;
             }
@@ -381,7 +381,7 @@ fn run_provider_fixture(variant: &str) -> bool {
             true
         }
         "codex-code" | "codex-code-shadcn" => {
-            let expected_mode = std::env::var("FIGMIFY_TEST_EXPECTED_MODE").unwrap();
+            let expected_mode = std::env::var("BRAID_TEST_EXPECTED_MODE").unwrap();
             let init = next_msg().unwrap();
             assert_eq!(init["method"], "initialize");
             assert_eq!(init["params"]["clientCapabilities"]["fs"]["writeTextFile"], true);
@@ -426,11 +426,11 @@ fn run_provider_fixture(variant: &str) -> bool {
             let _ = next_msg();
             true
         }
-        "codex-mcp-fail-figmify" | "codex-mcp-fail-devtools" | "codex-mcp-fail-shadcn" => {
+        "codex-mcp-fail-braid" | "codex-mcp-fail-devtools" | "codex-mcp-fail-shadcn" => {
             let failing_tool = if variant == "codex-mcp-fail-shadcn" {
                 "mcp__shadcn__startup"
-            } else if variant == "codex-mcp-fail-figmify" {
-                "mcp__figmify__startup"
+            } else if variant == "codex-mcp-fail-braid" {
+                "mcp__braid__startup"
             } else {
                 "mcp__chrome-devtools__startup"
             };
@@ -442,7 +442,7 @@ fn run_provider_fixture(variant: &str) -> bool {
             if shadcn {
                 let servers = new_sess["params"]["mcpServers"].as_array().unwrap();
                 assert_eq!(servers.len(), 2);
-                assert_eq!(servers[0]["name"], "figmify");
+                assert_eq!(servers[0]["name"], "braid");
                 assert_eq!(servers[1]["name"], "shadcn");
             }
             send(json!({
@@ -457,7 +457,7 @@ fn run_provider_fixture(variant: &str) -> bool {
                     }
                 }
             }));
-            let mode = std::env::var("FIGMIFY_TEST_EXPECTED_MODE").unwrap_or_else(|_| "read-only".into());
+            let mode = std::env::var("BRAID_TEST_EXPECTED_MODE").unwrap_or_else(|_| "read-only".into());
             send(json!({
                 "id": new_sess["id"],
                 "result": {
@@ -510,7 +510,7 @@ pub(crate) fn config() -> AcpHarnessConfig {
             "acp::tests::stdio_fixture".into(),
             "--nocapture".into(),
         ],
-        env: [("FIGMIFY_TEST_STDIO".into(), "1".into())].into(),
+        env: [("BRAID_TEST_STDIO".into(), "1".into())].into(),
         ..Default::default()
     }
 }
@@ -542,7 +542,7 @@ async fn streamed_preview_permission_and_turn_results_roundtrip() {
         let doc = ws.documents.last().unwrap();
         let frame = &doc.pages[0].children[0];
         let prompt = format!(
-            "PRIVATE\nFigmify target: {}",
+            "PRIVATE\nBraid target: {}",
             json!({"docId":doc.id,"nodeId":frame.id})
         );
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -555,7 +555,7 @@ async fn streamed_preview_permission_and_turn_results_roundtrip() {
             .await
             .unwrap();
         assert!(session.connected && session.mcp_attached);
-        assert_eq!(session.details.model(), Some("figmify-local"));
+        assert_eq!(session.details.model(), Some("braid-local"));
         assert!(session
             .details
             .mcp_tools
@@ -579,7 +579,7 @@ async fn streamed_preview_permission_and_turn_results_roundtrip() {
             .await
             .unwrap();
         assert_eq!(cancelled["stopReason"], "cancelled");
-        assert_eq!(cancelled["figmify"]["completedTools"], 0);
+        assert_eq!(cancelled["braid"]["completedTools"], 0);
 
         let review = client
             .send_prompt(
@@ -588,8 +588,8 @@ async fn streamed_preview_permission_and_turn_results_roundtrip() {
             )
             .await
             .unwrap();
-        assert_eq!(review["figmify"]["completedTools"], 1);
-        assert!(review["figmify"]["filesWritten"]
+        assert_eq!(review["braid"]["completedTools"], 1);
+        assert!(review["braid"]["filesWritten"]
             .as_array()
             .unwrap()
             .is_empty());
@@ -635,9 +635,9 @@ async fn streamed_preview_permission_and_turn_results_roundtrip() {
             .unwrap();
         let result = first.await.unwrap().unwrap();
         assert_eq!(result["stopReason"], "end_turn");
-        assert_eq!(result["figmify"]["completedTools"], 2);
-        assert_eq!(result["figmify"]["failedTools"], 0);
-        let file = result["figmify"]["filesWritten"][0].as_str().unwrap();
+        assert_eq!(result["braid"]["completedTools"], 2);
+        assert_eq!(result["braid"]["failedTools"], 0);
+        let file = result["braid"]["filesWritten"][0].as_str().unwrap();
         assert!(std::fs::read_to_string(file)
             .unwrap()
             .contains("export function Preview"));
@@ -647,7 +647,7 @@ async fn streamed_preview_permission_and_turn_results_roundtrip() {
         client.cancel_turn().await.unwrap();
         let result = second.await.unwrap().unwrap();
         assert_eq!(result["stopReason"], "cancelled");
-        assert_eq!(result["figmify"]["filesWritten"], json!([]));
+        assert_eq!(result["braid"]["filesWritten"], json!([]));
         assert!(client.respond_permission(&key, None).await.is_err());
 
         let last = start();
@@ -685,7 +685,7 @@ async fn preview_uses_the_live_bridge_without_a_snapshot() {
         let doc = ws.documents.last().unwrap();
         let frame = &doc.pages[0].children[0];
         let prompt = format!(
-            "Figmify target: {}",
+            "Braid target: {}",
             json!({"docId":doc.id,"nodeId":frame.id})
         );
         let bridge =
@@ -717,7 +717,7 @@ async fn preview_uses_the_live_bridge_without_a_snapshot() {
                 .unwrap();
         };
         let (result, ()) = tokio::join!(prompt, review);
-        assert_eq!(result.unwrap()["figmify"]["filesWritten"], json!([]));
+        assert_eq!(result.unwrap()["braid"]["filesWritten"], json!([]));
         assert!(!temp.path().join("generated").exists());
     })
     .await
@@ -732,7 +732,7 @@ async fn design_turn_blocks_file_writes_even_from_external_agents() {
         config.attach_mcp_server = false;
         config
             .env
-            .insert("FIGMIFY_TEST_STDIO".into(), "force-write".into());
+            .insert("BRAID_TEST_STDIO".into(), "force-write".into());
         let client = AcpClientManager::default();
         let emit: EventEmitter = Arc::new(|_| {});
         client
@@ -743,7 +743,7 @@ async fn design_turn_blocks_file_writes_even_from_external_agents() {
             .send_prompt(format!("{}teste", super::DESIGN_PREFIX), emit)
             .await
             .unwrap();
-        assert_eq!(result["figmify"]["filesWritten"], json!([]));
+        assert_eq!(result["braid"]["filesWritten"], json!([]));
         assert!(!temp.path().join("unauthorized.txt").exists());
     })
     .await
@@ -759,7 +759,7 @@ async fn design_requires_consent_then_creates_editable_ds_instances_over_mcp() {
         let doc = ws.documents.last().unwrap();
         let frame = &doc.pages[0].children[0];
         let request = format!(
-            "{}Pedido do usuário\nCrie uma nova tela de login com senha\n\nFigmify target: {}",
+            "{}Pedido do usuário\nCrie uma nova tela de login com senha\n\nBraid target: {}",
             super::DESIGN_PREFIX,
             json!({"docId":doc.id,"nodeId":frame.id})
         );
@@ -807,8 +807,8 @@ async fn design_requires_consent_then_creates_editable_ds_instances_over_mcp() {
             };
             let (result, ()) = tokio::join!(prompt, review);
             let result = result.unwrap();
-            assert_eq!(result["figmify"]["failedTools"], 0);
-            assert_eq!(result["figmify"]["filesWritten"], json!([]));
+            assert_eq!(result["braid"]["failedTools"], 0);
+            assert_eq!(result["braid"]["filesWritten"], json!([]));
         }
         let ws = workspace.lock();
         let frames = &ws.documents.last().unwrap().pages[0].children;
@@ -841,7 +841,7 @@ async fn session_details_survive_handshake_updates_and_reset_on_disconnect() {
     config.attach_mcp_server = false;
     config
         .env
-        .insert("FIGMIFY_TEST_STDIO".into(), "details".into());
+        .insert("BRAID_TEST_STDIO".into(), "details".into());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let emit: EventEmitter = Arc::new(move |event| tx.send(event).unwrap());
     let client = AcpClientManager::default();
@@ -939,7 +939,7 @@ async fn concurrent_canvas_and_code_sessions_keep_separate_tools_and_lifetimes()
     let canvas = AcpClientManager::default();
     for (area, client) in [("code", &code), ("design", &canvas)] {
         let mut cfg = config();
-        cfg.env.insert("FIGMIFY_TEST_STDIO".into(), area.into());
+        cfg.env.insert("BRAID_TEST_STDIO".into(), area.into());
         let read_only = area == "code";
         let servers = SessionServers {
             bridge: Some(("localhost".into(), "PRIVATE".into())),
@@ -978,7 +978,7 @@ fn provider_config(provider: AgentProvider, variant: &str) -> AcpHarnessConfig {
     cfg.provider = Some(provider);
     cfg.attach_mcp_server = false;
     cfg.env
-        .insert("FIGMIFY_TEST_STDIO".into(), variant.into());
+        .insert("BRAID_TEST_STDIO".into(), variant.into());
     cfg
 }
 
@@ -1021,7 +1021,7 @@ async fn claude_code_design_isolates_writes_and_negotiates_mode_and_model() {
             .send_prompt("Ajuste o botão".into(), Arc::new(|_| {}))
             .await
             .unwrap();
-        assert_eq!(result["figmify"]["filesWritten"], json!([]));
+        assert_eq!(result["braid"]["filesWritten"], json!([]));
         assert!(!temp.path().join("unauthorized.txt").exists());
         client.disconnect().await;
     })
@@ -1198,7 +1198,7 @@ async fn codex_code_negotiates_all_permission_modes() {
             let mut cfg = provider_config(AgentProvider::Codex, "codex-code");
             cfg.permission_mode = Some(mode);
             cfg.env
-                .insert("FIGMIFY_TEST_EXPECTED_MODE".into(), expected.into());
+                .insert("BRAID_TEST_EXPECTED_MODE".into(), expected.into());
             let client = AcpClientManager::default();
             let info = client
                 .connect_for_area(
@@ -1224,13 +1224,13 @@ async fn codex_mcp_startup_failures_abort_design_and_downgrade_code() {
     timeout(Duration::from_secs(10), async {
         let temp = tempfile::tempdir().unwrap();
 
-        // Design + figmify startup failure -> hard error
+        // Design + braid startup failure -> hard error
         let (_trust_dir, trust) = temp_trust();
-        let mut design_cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-figmify");
+        let mut design_cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-braid");
         design_cfg.attach_mcp_server = true;
         design_cfg
             .env
-            .insert("FIGMIFY_TEST_EXPECTED_MODE".into(), "read-only".into());
+            .insert("BRAID_TEST_EXPECTED_MODE".into(), "read-only".into());
         let client = AcpClientManager::default();
         let err = client
             .connect_for_area(
@@ -1249,13 +1249,13 @@ async fn codex_mcp_startup_failures_abort_design_and_downgrade_code() {
         assert!(err.to_string().contains("MCP"));
         assert!(!client.status().await.connected);
 
-        // Code + figmify startup failure -> connects with mcpLive/mcpAttached false + Error event
+        // Code + braid startup failure -> connects with mcpLive/mcpAttached false + Error event
         let (_trust_dir2, trust2) = temp_trust();
-        let mut code_cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-figmify");
+        let mut code_cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-braid");
         code_cfg.attach_mcp_server = true;
         code_cfg
             .env
-            .insert("FIGMIFY_TEST_EXPECTED_MODE".into(), "workspace-write".into());
+            .insert("BRAID_TEST_EXPECTED_MODE".into(), "workspace-write".into());
         let (tx, mut rx) = mpsc::unbounded_channel();
         let emit: EventEmitter = Arc::new(move |evt| {
             let _ = tx.send(evt);
@@ -1293,7 +1293,7 @@ async fn codex_mcp_startup_failures_abort_design_and_downgrade_code() {
         let mut dt_cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-devtools");
         dt_cfg
             .env
-            .insert("FIGMIFY_TEST_EXPECTED_MODE".into(), "workspace-write".into());
+            .insert("BRAID_TEST_EXPECTED_MODE".into(), "workspace-write".into());
         let (tx2, mut rx2) = mpsc::unbounded_channel();
         let emit2: EventEmitter = Arc::new(move |evt| {
             let _ = tx2.send(evt);
@@ -1365,7 +1365,7 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
     let mut cfg = provider_config(AgentProvider::Codex, "codex-mcp-fail-shadcn");
     cfg.attach_mcp_server = true;
     cfg.env.insert(
-        "FIGMIFY_TEST_EXPECTED_MODE".into(),
+        "BRAID_TEST_EXPECTED_MODE".into(),
         "workspace-write".into(),
     );
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -1433,14 +1433,14 @@ fn design_servers_require_an_explicit_pinned_local_code_request() {
 }
 
 #[tokio::test]
-async fn shadcn_is_independent_of_figmify_and_not_reused_on_reconnect() {
+async fn shadcn_is_independent_of_braid_and_not_reused_on_reconnect() {
     let repo = tempfile::tempdir().unwrap();
     let (_dir, trust) = temp_trust();
     let client = AcpClientManager::default();
     for (variant, enabled) in [("codex-code-shadcn", true), ("codex-code", false)] {
         let mut cfg = provider_config(AgentProvider::Codex, variant);
         cfg.env.insert(
-            "FIGMIFY_TEST_EXPECTED_MODE".into(),
+            "BRAID_TEST_EXPECTED_MODE".into(),
             "workspace-write".into(),
         );
         let session = client

@@ -41,10 +41,22 @@ async function create(page) {
   await expect(page.getByTitle(`Trocar repositório de código · ${vitrine}`)).toBeVisible();
 }
 
+test("Projects shows the Braid identity and restores its appearance on reload", async ({ page }) => {
+  const home = page.getByRole("dialog", { name: "Projetos" });
+  await expect(home.getByText("braid", { exact: true })).toBeVisible();
+  await expect(home.getByText("Design, código e deploy. Entrelaçados.")).toBeVisible();
+  await expect.poll(() => home.locator("header img").evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+  await button(home, "Ativar modo escuro").click();
+  expect(await page.evaluate(() => localStorage.getItem("braid.theme"))).toBe("dark");
+  await page.reload();
+  await expect(button(home, "Ativar modo escuro")).toHaveAttribute("aria-pressed", "true");
+  await expect(home).toHaveCSS("font-family", /Braid Inter/);
+});
+
 test("the form says what will be created before it is", async ({ page }) => {
   await chooseDesign(page, "Em branco");
   const form = page.locator("form", { hasText: "Nome do projeto" });
-  await expect(form).toContainText("O Figmify cria um app React e instala as dependências. A instalação usa a internet.");
+  await expect(form).toContainText("O Braid cria um app React e instala as dependências. A instalação usa a internet.");
   const details = form.locator("details");
   await expect(details.getByText("TypeScript")).toBeHidden();
   await form.getByText("Ver detalhes").click();
@@ -539,7 +551,7 @@ test("Code does not send while the background install is about to begin", async 
   await expect(run(page, "Instalando dependências…")).toBeVisible();
 });
 
-const noApp = "Esta pasta não tem um app web que o Figmify consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.";
+const noApp = "Esta pasta não tem um app web que o Braid consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.";
 const blog = "/projects/Blog";
 const codeTool = (page, name) => tools(page).getByRole("button", { name: new RegExp(`^${name}`) });
 const plan = (path, state = "ready") => ({
@@ -598,7 +610,7 @@ test("a web repository without a design opens in App and runs nothing", async ({
   await expect(button(browser(page), "Rodar projeto")).toBeVisible();
   await expect(browser(page)).toContainText("Clique em Rodar projeto para instalar o que falta e abrir o app aqui.");
   // Starting without installing stays in the server controls, outside the card.
-  await expect(button(browser(page).locator(".figmify-canvas-grid"), "Iniciar Vite")).toHaveCount(0);
+  await expect(button(browser(page).locator(".braid-canvas-grid"), "Iniciar Vite")).toHaveCount(0);
   await expect(button(server(page), "Iniciar Vite")).toBeVisible();
   await expect(page.getByText(noApp)).toHaveCount(0);
   await expectNothingRan(page);
@@ -1246,7 +1258,7 @@ test("a created project shown in Desenvolvedor opens its app after the install, 
 
 test("a created project does not follow the sharing of an older one in the same folder", async ({ page }) => {
   await page.evaluate((project) => {
-    localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project, value: false }]));
+    localStorage.setItem("braid.browser-sharing", JSON.stringify([{ project, value: false }]));
   }, vitrine);
   await create(page);
   await openDeveloper(page);
@@ -1257,7 +1269,7 @@ test("a created project does not follow the sharing of an older one in the same 
 
 test("a created project does not follow the script of an older one in the same folder", async ({ page }) => {
   await page.evaluate((project) => {
-    localStorage.setItem("figmify.project-scripts", JSON.stringify([{ project, value: "root:demo" }]));
+    localStorage.setItem("braid.project-scripts", JSON.stringify([{ project, value: "root:demo" }]));
   }, vitrine);
   await create(page);
   await expect(run(page, "Instalando dependências…")).toBeVisible();
@@ -1524,7 +1536,7 @@ test("the form from code asks what to create, and says where the text goes", asy
   await expect(page.getByLabel("Design System", { exact: true })).toBeVisible();
   await expect(wishField(page)).toHaveAccessibleName(/opcional/i);
   await expect(wishField(page)).toHaveAccessibleDescription(/chat do agente/);
-  await expect(form).toContainText("O Figmify cria um app React e instala as dependências.");
+  await expect(form).toContainText("O Braid cria um app React e instala as dependências.");
   expect(await commands(page)).toEqual([]);
 });
 
@@ -1679,7 +1691,7 @@ test("a project from design still waits for the install before sending", async (
 });
 
 const sharing = (page, path) => page.evaluate((project) => {
-  localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project, value: true }]));
+  localStorage.setItem("braid.browser-sharing", JSON.stringify([{ project, value: true }]));
 }, path);
 
 for (const shared of [true, false]) {
@@ -1712,7 +1724,7 @@ test("a project entered while another was still opening is not held by it", asyn
   // only what the previous one left behind could make it wait.
   // It reopens in Desenvolvedor, so that it is settling from its first frame.
   await page.evaluate((project) => {
-    localStorage.setItem("figmify.project-views", JSON.stringify([{ project, value: "developer" }]));
+    localStorage.setItem("braid.project-views", JSON.stringify([{ project, value: "developer" }]));
   }, blog);
   await button(page, "Projetos").click();
   const reading = await holdAnswer(page, "dev_server_state");
@@ -1873,9 +1885,9 @@ test("new projects connect with their toolkit and manage session resources", asy
   expect((await prompts(page)).at(-1).prompt).toBe("Confira a página");
   await openDeveloper(page, "components");
   await button(page, "Skills e MCPs").click();
-  await session.getByLabel("MCP figmify").uncheck();
-  await button(session, "Reconectar sem figmify").click();
-  await expect(session.getByLabel("MCP figmify")).toHaveCount(0);
+  await session.getByLabel("MCP braid").uncheck();
+  await button(session, "Reconectar sem braid").click();
+  await expect(session.getByLabel("MCP braid")).toHaveCount(0);
   await expect(session.getByLabel("MCP shadcn")).toBeChecked();
   await auto.uncheck();
   await button(session, "Desconectar agente").click();

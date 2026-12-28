@@ -738,7 +738,7 @@ export function TokensView({
   return (
     <section
       aria-label="Design Tokens e integração com Design System"
-      className="figmify-scroll flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-6"
+      className="braid-scroll flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-6"
     >
       {/* Clean Header: 1 Primary Agent CTA + 1 Discrete Advanced Toggle */}
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -981,7 +981,7 @@ export function TokensView({
           </div>
 
           {latestProposal.proposal.mappings.length > 0 && (
-            <div className="figmify-scroll mt-3 max-h-52 overflow-auto rounded-lg border border-line bg-panel">
+            <div className="braid-scroll mt-3 max-h-52 overflow-auto rounded-lg border border-line bg-panel">
               <table className="w-full border-collapse text-left text-[11px]">
                 <thead className="sticky top-0 bg-surface text-muted">
                   <tr>
@@ -1048,7 +1048,7 @@ export function TokensView({
                   Configuração avançada · {activeDesignSystem?.name ?? "Design System"}
                 </h2>
                 <p className="text-[11px] text-muted">
-                  Ajuste manual opcional salvo em <code className="font-mono">.figmify/design-systems.json</code>. Normalmente o agente ACP preenche estes campos automaticamente.
+                  Ajuste manual opcional salvo em <code className="font-mono">.braid/design-systems.json</code>. Normalmente o agente ACP preenche estes campos automaticamente.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1284,7 +1284,7 @@ export function TokensView({
                 </button>
               )}
             </div>
-            <div className="figmify-scroll grid max-h-72 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+            <div className="braid-scroll grid max-h-72 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
               {filteredObserved.map((obs, idx) => (
                 <div
                   key={`${obs.kind}-${obs.value}-${idx}`}
@@ -1324,7 +1324,7 @@ export function TokensView({
             )}
           </div>
         ) : (
-          <div className="figmify-scroll max-h-80 overflow-auto rounded-lg border border-line">
+          <div className="braid-scroll max-h-80 overflow-auto rounded-lg border border-line">
             <table className="w-full border-collapse text-left text-xs">
               <thead className="sticky top-0 bg-surface text-[11px] text-muted">
                 <tr>
@@ -1762,7 +1762,7 @@ export function TokensView({
               Nenhum token estruturado para exportar ainda. Use <strong>Configurar com agente</strong> para mapear e gerar os tokens do projeto automaticamente.
             </p>
           ) : (
-            <pre className="figmify-scroll mt-3 max-h-72 overflow-auto rounded-xl border border-line bg-workspace p-3 font-mono text-xs text-body">
+            <pre className="braid-scroll mt-3 max-h-72 overflow-auto rounded-xl border border-line bg-workspace p-3 font-mono text-xs text-body">
               {codeContent}
             </pre>
           )}
@@ -1792,7 +1792,7 @@ export function TokensView({
               Nenhum valor sem token encontrado em {frameIr.frameName}.
             </p>
           ) : (
-            <ul className="figmify-scroll mt-3 max-h-72 space-y-2 overflow-y-auto">
+            <ul className="braid-scroll mt-3 max-h-72 space-y-2 overflow-y-auto">
               <li className="text-[11px] text-muted">{frameIr.frameName}</li>
               {drifts.map((d, idx) => (
                 <li

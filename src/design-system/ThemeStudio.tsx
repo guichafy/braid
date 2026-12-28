@@ -148,7 +148,7 @@ export function ThemeChanges({ preview }: { preview: ShadcnThemePreview }) {
   ));
   return <section className="space-y-1 rounded-lg border border-line p-2 text-[11px] text-body">
     <h3 className="font-semibold">Alterações no .fig ({preview.changes.length})</h3>
-    <div className="figmify-scroll max-h-48 overflow-auto">
+    <div className="braid-scroll max-h-48 overflow-auto">
       {rows(preview.changes)}
       {preview.affectedFrames.length > 0 && <>
         <h4 className="mt-2 font-semibold">Quadros e camadas afetados</h4>

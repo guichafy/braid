@@ -32,7 +32,7 @@ export function CommunityLinkField({ value, onChange, onOpen }: CommunityFieldPr
       </div>
       <p id="community-link-hint" className={`mt-1.5 text-xs ${invalid ? "text-danger" : "text-muted"}`}>
         {invalid ? "Use o endereço da página de um arquivo, como https://www.figma.com/community/file/123."
-          : "Não tem o arquivo ainda? O link abre no seu navegador, e o Figmify mostra como salvar a cópia."}
+          : "Não tem o arquivo ainda? O link abre no seu navegador, e o Braid mostra como salvar a cópia."}
       </p>
     </div>
   );
@@ -78,7 +78,7 @@ export function CommunitySteps() {
           </li>
         ))}
       </ol>
-      <p className="mt-4 border-t border-line pt-3 text-xs text-muted">O Figmify não entra no Figma nem baixa o arquivo por você.</p>
+      <p className="mt-4 border-t border-line pt-3 text-xs text-muted">O Braid não entra no Figma nem baixa o arquivo por você.</p>
     </section>
   );
 }

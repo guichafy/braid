@@ -287,7 +287,7 @@ fn small_icons_are_inline_and_complex_paths_deferred_to_svg() {
     assert_eq!(complex["nodes"][0]["vectorTool"], "render_frame_svg");
 }
 
-// An agent may write this CSS over the theme file of an app created by Figmify.
+// An agent may write this CSS over the theme file of an app created by Braid.
 #[test]
 fn design_tokens_have_what_the_app_needs() {
     let mut ws = WorkspaceState::initialize_with_sample();
@@ -606,7 +606,7 @@ fn protocol_version_negotiation_and_initialize_instructions() {
     let rw = initialize_result(&json!({"protocolVersion": "2099-01-01"}), false);
     assert_eq!(ro["protocolVersion"], "2025-03-26");
     assert_eq!(rw["protocolVersion"], "2025-11-25");
-    assert_eq!(ro["serverInfo"]["name"], "figmify");
+    assert_eq!(ro["serverInfo"]["name"], "braid");
     assert_eq!(rw["capabilities"], json!({ "tools": {} }));
     let ro_instr = ro["instructions"].as_str().unwrap();
     let rw_instr = rw["instructions"].as_str().unwrap();
@@ -1394,7 +1394,7 @@ fn compact_context_keeps_exact_rows_and_exports_safe_design_jsx() {
         }
         assert_eq!(expanded, full["nodes"][index]);
     }
-    if std::env::var_os("FIGMIFY_MEASURE_CONTEXT").is_some() {
+    if std::env::var_os("BRAID_MEASURE_CONTEXT").is_some() {
         eprintln!("FULL {full}");
         eprintln!("COMPACT {small}");
     }
@@ -1476,7 +1476,7 @@ fn compact_context_pages_the_repository_showcase_without_omitting_layers() {
             };
             assert_eq!(ids(&full), ids(&small));
             count += ids(&full).len();
-            if std::env::var_os("FIGMIFY_MEASURE_CONTEXT").is_some() {
+            if std::env::var_os("BRAID_MEASURE_CONTEXT").is_some() {
                 eprintln!("SHOWCASE {full}");
                 eprintln!("DENSE {small}");
             }
@@ -1539,7 +1539,7 @@ async fn design_diff_is_read_only_and_requires_code_and_exact_selection() {
     let result=call(true,args).await;
     assert!(result.ok);
     assert_eq!(result.text,"null");
-    assert!(!repo.path().join(".figmify").exists());
+    assert!(!repo.path().join(".braid").exists());
 }
 
 #[test]

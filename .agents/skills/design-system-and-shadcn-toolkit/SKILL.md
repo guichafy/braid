@@ -10,7 +10,7 @@ description: >-
 
 # Alterar Design Systems, Registries shadcn e Toolkit
 
-Garante integridade de segurança, isolamento de rede e paridade entre Radix UI e Base UI no ecossistema shadcn/ui do Figmify.
+Garante integridade de segurança, isolamento de rede e paridade entre Radix UI e Base UI no ecossistema shadcn/ui do Braid.
 
 ## Antes de editar
 
@@ -30,7 +30,7 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
    - **Código de registry é texto:** no frontend ([RegistryCatalog.tsx](../../../src/design-system/RegistryCatalog.tsx), [ShadcnRegistries.tsx](../../../src/design-system/ShadcnRegistries.tsx)), exiba código e `docs` como texto puro (sem `dangerouslySetInnerHTML` nem execução) e só consulte a rede mediante clique explícito.
 
 3. **Skills e MCPs por Design System (`toolkit.rs`):**
-   - `.figmify/design-systems.json` guarda apenas nomes de skills/MCPs; versões, commits e hashes ficam exclusivamente em `toolkit.rs`.
+   - `.braid/design-systems.json` guarda apenas nomes de skills/MCPs; versões, commits e hashes ficam exclusivamente em `toolkit.rs`.
    - Ao atualizar um commit de skill em `toolkit.rs`, releia todos os arquivos baixados e atualize `hash` com `digest()` real (nunca confie no hash declarado pelo instalador). A cópia para `.agents/skills` e `.claude/skills` nunca substitui pasta existente nem segue symlinks externos.
 
 4. **Temas shadcn e Code Connect (`shadcn_theme.rs`, `code_connect/`):**

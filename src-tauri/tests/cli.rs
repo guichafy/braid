@@ -12,7 +12,7 @@ fn cli_reads_scoped_designs_and_exports_without_overwriting_by_default() {
     )
     .unwrap();
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_figmify-cli"))
+        Command::new(env!("CARGO_BIN_EXE_braid-cli"))
             .arg("--root")
             .arg(root.path())
             .arg("--json")

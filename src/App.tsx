@@ -56,7 +56,7 @@ import { useCodeEditor } from "./shell/EditorDialog";
 import { useReplaceFile } from "./shell/ReplaceFile";
 import { useProfileSwitch } from "./shell/SwitchProfile";
 import { ThemeSwitch } from "./shell/ThemeSwitch";
-import { FigmifyBrand, TopBar } from "./shell/TopBar";
+import { BraidBrand, TopBar } from "./shell/TopBar";
 import { useLanding, type ProjectEntry } from "./shell/useLanding";
 import { initialView, rememberView, savedView, type ProjectOrigin, type ProjectView } from "./lib/views";
 import {
@@ -251,7 +251,7 @@ export default function App() {
   // While Chrome opens to be shared with the agent, the backend refuses a turn. With a shared page
   // already open, the start opens no other Chrome.
   const openingShared = runner.settling && !!workspace?.targetRepoPath && !codeBrowserShared && opensShared({
-    saved: savedSharing(workspace.targetRepoPath), createdByFigmify: createdHere,
+    saved: savedSharing(workspace.targetRepoPath), createdByBraid: createdHere,
     localAgent: canShareCodeBrowser(workspace.acpConfig), connected: code.session.connected,
   });
   const OPENING = "O app está abrindo. Seu pedido já pode ser escrito.";
@@ -421,7 +421,7 @@ export default function App() {
       if (!unsaved.length && !theme) return true;
       asking = true;
       try {
-        const confirmed = await api.confirmDiscard(unsaved.map((d) => d.name), "Fechar o Figmify?", "Descartar e fechar", theme === "editing");
+        const confirmed = await api.confirmDiscard(unsaved.map((d) => d.name), "Fechar o Braid?", "Descartar e fechar", theme === "editing");
         return confirmed && themeCloseState.current === theme;
       } finally {
         asking = false;
@@ -446,7 +446,7 @@ export default function App() {
         if (cancelled) return;
         const result = await api.layoutCanvasText(boxes);
         if (result.families.some((font) => font.bundled)) {
-          await document.fonts.load('16px "Figmify Inter"').catch(() => {});
+          await document.fonts.load('16px "Braid Inter"').catch(() => {});
         }
         if (!cancelled) registerTypography(boxes, result);
       }
@@ -1202,7 +1202,7 @@ export default function App() {
           return;
         }
         notify(
-          `${exp.nodeCount === 1 ? "1 camada copiada" : `${exp.nodeCount} camadas copiadas`} para colar no Figma ou no Figmify.`
+          `${exp.nodeCount === 1 ? "1 camada copiada" : `${exp.nodeCount} camadas copiadas`} para colar no Figma ou no Braid.`
         );
       } catch (err) {
         notify(`Erro ao copiar como Figma: ${String(err)}`);
@@ -1415,14 +1415,14 @@ export default function App() {
 
   if (!isTauriRuntime()) {
     return (
-      <main className="figmify-canvas-grid flex h-full items-center justify-center p-6">
+      <main className="braid-canvas-grid flex h-full items-center justify-center p-6">
         <div className="absolute top-5 right-5"><ThemeSwitch /></div>
         <section className="max-w-md rounded-2xl border border-line bg-panel p-8 shadow-popover">
-          <FigmifyBrand />
+          <BraidBrand />
           <h1 className="mt-8 text-xl font-semibold tracking-tight">Abra o aplicativo desktop</h1>
           <p className="mt-2 text-sm leading-relaxed text-muted">
             O editor de arquivos .fig e a conexão com o agente usam o ambiente nativo do Tauri.
-            Para iniciar o Figmify, execute este comando na pasta do projeto.
+            Para iniciar o Braid, execute este comando na pasta do projeto.
           </p>
           <pre className="mt-5 rounded-lg bg-surface px-4 py-3 text-sm text-body"><code>pnpm tauri:dev</code></pre>
         </section>
@@ -1433,17 +1433,17 @@ export default function App() {
   if (!workspace) {
     return (
       <main className="flex h-screen flex-col items-center justify-center gap-4 bg-workspace text-sm text-body">
-        <FigmifyBrand />
+        <BraidBrand />
         {startupError ? (
           <>
             <p className="max-w-lg break-words text-center text-danger" role="alert">
-              Não foi possível iniciar o Figmify. {startupError}
+              Não foi possível iniciar o Braid. {startupError}
             </p>
             <button onClick={loadWorkspace} className="rounded-lg bg-action px-4 py-2 text-white hover:bg-action-hover">
               Tentar novamente
             </button>
           </>
-        ) : <p role="status">Iniciando o Figmify…</p>}
+        ) : <p role="status">Iniciando o Braid…</p>}
       </main>
     );
   }
@@ -1896,14 +1896,14 @@ export default function App() {
                     busy={agentBusy}
                   />
                 )}
-                storageKey={`figmify.componentTemplates.${catalogKey}`}
+                storageKey={`braid.componentTemplates.${catalogKey}`}
               />
             )}
             {(connectView || connectVisited === catalogKey) && (
               <div className={connectView ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
                 <CodeConnectView
                   key={catalogKey}
-                  contextKey={`figmify.previewContext.${catalogKey}`}
+                  contextKey={`braid.previewContext.${catalogKey}`}
                   onOpenComponentCode={handleOpenComponentCode}
                   tokens={tokensBundle?.tokens ?? activeDesignSystem?.referenceTokens ?? []}
                   active={connectView !== null}
@@ -2086,7 +2086,7 @@ export default function App() {
           open={themeScope === projectScope}
           repoPath={workspace.targetRepoPath}
           catalog={workspace.componentCatalog.localComponents}
-          contextKey={`figmify.previewContext.${catalogKey}`}
+          contextKey={`braid.previewContext.${catalogKey}`}
           closeState={themeCloseState}
           documents={workspace.documents}
           onClose={() => setThemeScope(undefined)}

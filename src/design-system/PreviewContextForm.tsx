@@ -41,7 +41,7 @@ export function PreviewContextForm({ initial, catalog, storageKey, onSave, onCan
       <h2 id="linked-styles-title" className="text-sm font-semibold">Contexto das prévias isoladas</h2>
       <p className="mt-1 text-muted">Escolha os providers React do projeto, do mais externo ao mais interno. Cada um deve renderizar <code>children</code>.</p>
     </header>
-    <div className="figmify-scroll min-h-0 space-y-4 overflow-y-auto px-5 py-4">
+    <div className="braid-scroll min-h-0 space-y-4 overflow-y-auto px-5 py-4">
       <label className="flex items-start gap-2">
         <input type="checkbox" checked={config.isolated} className="mt-0.5 accent-action"
           onChange={(e) => setConfig({ ...config, isolated: e.target.checked })} />

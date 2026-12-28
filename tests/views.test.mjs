@@ -41,8 +41,8 @@ test("remembers one view per project", (t) => {
   assert.equal(savedView("/b"), "designer");
   rememberView("/a", "designer");
   assert.equal(savedView("/a"), "designer");
-  assert.equal(JSON.parse(data.get("figmify.project-views")).length, 2);
-  saveProjectValue("figmify.project-views", "/a", "tokens");
+  assert.equal(JSON.parse(data.get("braid.project-views")).length, 2);
+  saveProjectValue("braid.project-views", "/a", "tokens");
   assert.equal(savedView("/a"), null);
 });
 

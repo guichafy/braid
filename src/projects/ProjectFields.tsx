@@ -5,7 +5,7 @@ import { designSystemOptions, shadcnLibrary } from "../lib/designSystems";
 import { appDetails, fileSize, pathName, type FigPreview, type ProfileOption, type TemplatePreview } from "../lib/projects";
 import type { DesignSystemProfile } from "../types";
 
-export const primary = "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-action px-4 text-sm font-medium text-white enabled:hover:bg-action-hover";
+export const primary = "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-action px-2.5 text-[13px] font-medium text-white enabled:hover:bg-action-hover";
 export const secondary = "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium text-body enabled:hover:bg-hover enabled:hover:text-ink";
 export const choice = "flex items-center justify-center gap-2 rounded-lg border border-line bg-panel text-[13px] font-medium text-body hover:border-accent/60 aria-pressed:border-accent aria-pressed:bg-selected aria-pressed:text-accent";
 export const label = "mb-2 block text-[13px] font-medium text-body";
@@ -33,14 +33,14 @@ export function PathField({ id, name, kind, path, empty, onPick }: {
   );
 }
 
-export const previewPanel = "project-preview figmify-canvas-grid flex min-h-[412px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-line p-4 text-center text-sm text-muted";
+export const previewPanel = "project-preview braid-canvas-grid flex min-h-[412px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-line p-4 text-center text-sm text-muted";
 
 /** `profile` is null when the template carries its own, which is not known here. */
 export function AppDetails({ profile }: { profile: DesignSystemProfile | null }) {
   const { tools, folders } = appDetails(profile);
   return (
     <div className="text-xs leading-5 text-muted">
-      <p>O Figmify cria um app React e instala as dependências. A instalação usa a internet.</p>
+      <p>O Braid cria um app React e instala as dependências. A instalação usa a internet.</p>
       <p>Na conexão local, o npx baixa e executa os MCPs ativos. Ajuste em Componentes → Skills e MCPs.</p>
       {(!profile || profile.spec === "shadcn-registry") && (
         <p>O perfil shadcn inclui a skill oficial. Ao carregá-la, o Claude Code pode executar shadcn@latest sem pedir permissão.</p>
@@ -95,7 +95,7 @@ export function DesignSystemSelect({ profile, profiles, onSelect, onManage, hasP
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 leading-relaxed">Define os componentes iniciais. O Figmify detecta automaticamente outras bibliotecas no projeto.</p>
+            <p className="mt-1.5 leading-relaxed">Define os componentes iniciais. O Braid detecta automaticamente outras bibliotecas no projeto.</p>
           </fieldset>
         </details>
       )}

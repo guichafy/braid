@@ -1,5 +1,5 @@
 {
-  "name": "figmify-preview-tools",
+  "name": "braid-preview-tools",
   "private": true,
   "dependencies": {
     "esbuild": "0.25.12",

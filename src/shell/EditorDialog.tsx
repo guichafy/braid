@@ -101,7 +101,7 @@ function EditorDialog({ onChoose, onCancel }: { onChoose: (editor: CodeEditor) =
   return (
     <dialog
       ref={dialog}
-      className="figmify-dialog"
+      className="braid-dialog"
       style={{ maxWidth: "min(400px, calc(100vw - 32px))" }}
       aria-labelledby={title}
       onCancel={(event) => {

@@ -5,7 +5,7 @@ export interface ThemeGalleryEntry {
   id: string;
   name: string;
   description: string;
-  origin: "Do projeto" | "Da sessão" | "Figmify" | "shadcn/ui";
+  origin: "Do projeto" | "Da sessão" | "Braid" | "shadcn/ui";
   favorite?: boolean;
   values: ShadcnThemeDraft;
   sample: ThemeSample;
@@ -62,7 +62,7 @@ export function createThemeDraft(source: ThemeContext): ThemeDraftState {
   const gallery = [selection, ...source.gallery.map((sample): ThemeGalleryEntry => {
     const id = sample.style.toLowerCase();
     return {
-      id, name: sample.style, origin: "Figmify", sample, description: descriptions[id],
+      id, name: sample.style, origin: "Braid", sample, description: descriptions[id],
       values: {
         ...draft, style: id, explicitStyle: true, baseColor: sample.baseColor, accentTheme: sample.accentTheme,
         radiusSource: "style", font: "style",
@@ -87,7 +87,7 @@ export function createThemeDraft(source: ThemeContext): ThemeDraftState {
 }
 
 export function favoriteKey(entry: ThemeGalleryEntry): ThemeFavorite {
-  return { id: entry.id, origin: entry.origin === "shadcn/ui" ? "shadcn" : entry.origin === "Figmify" ? "figmify" : "saved" };
+  return { id: entry.id, origin: entry.origin === "shadcn/ui" ? "shadcn" : entry.origin === "Braid" ? "braid" : "saved" };
 }
 
 function withCatalog(state: ThemeDraftState, catalog: SavedThemeCatalog): ThemeDraftState {

@@ -2,5 +2,5 @@ node_modules
 dist
 .env.local
 
-# Local previews. Everything else in .figmify/ is worth versioning.
-.figmify/preview-*.png
+# Local previews. Everything else in .braid/ is worth versioning.
+.braid/preview-*.png

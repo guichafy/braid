@@ -150,15 +150,15 @@ O comando executa os três testes do Figma. O Cargo continua após falhas em qua
 
 | Entrada | Valor padrão |
 | --- | --- |
-| Projeto original e fonte das imagens | `~/Figmify-Compat-Figma/Travel Website Landing Page (Community).fig` |
-| Seleção do mesmo projeto com referências a imagens ausentes | `~/Figmify-Compat-Figma/selecao.fig` |
-| HTML nativo da seleção | `~/Figmify-Compat-Figma/selecao.clipboard.html` |
+| Projeto original e fonte das imagens | `~/Braid-Compat-Figma/Travel Website Landing Page (Community).fig` |
+| Seleção do mesmo projeto com referências a imagens ausentes | `~/Braid-Compat-Figma/selecao.fig` |
+| HTML nativo da seleção | `~/Braid-Compat-Figma/selecao.clipboard.html` |
 
 Na tabela, `~` representa a pasta pessoal do usuário. O script reutiliza os arquivos locais sem modificá-los. O Figma pode ficar fechado.
 
 Para repetir os três testes durante o desenvolvimento, use `pnpm test:compat:watch`. O [modo de monitoramento do Node.js 24](https://nodejs.org/download/release/latest-v24.x/docs/api/cli.html#--watch-path) funciona no macOS e no Windows. Ele executa a suíte ao iniciar e a repete após mudanças em `src-tauri/src`, `src-tauri/tests` ou `scripts/compat.mjs`. Encerre com `Ctrl+C`.
 
-As variáveis de ambiente abaixo têm prioridade sobre os padrões, inclusive nos comandos individuais. Ao trocar `FIGMIFY_FIG`, esse arquivo também fornece as imagens, a menos que você defina `FIGMIFY_SOURCE_FIG` separadamente.
+As variáveis de ambiente abaixo têm prioridade sobre os padrões, inclusive nos comandos individuais. Ao trocar `BRAID_FIG`, esse arquivo também fornece as imagens, a menos que você defina `BRAID_SOURCE_FIG` separadamente.
 
 ### Executar somente a compatibilidade com o Figma
 
@@ -166,19 +166,19 @@ Os [testes de compatibilidade](../src-tauri/tests/figma_compat.rs) usam arquivos
 
 | Verificação | Entradas necessárias |
 | --- | --- |
-| `external_fig_round_trip` | `FIGMIFY_FIG` aponta para uma cópia local exportada pelo Figma. |
-| `local_fig_image_recovery` | `FIGMIFY_SELECTION_FIG` aponta para uma seleção salva como `.fig` com imagens ausentes. `FIGMIFY_SOURCE_FIG` aponta para o arquivo original que contém essas imagens. |
-| `external_clipboard` | `FIGMIFY_CLIPBOARD` aponta para um arquivo com o HTML da seleção copiada no Figma, incluindo o conteúdo de `data-buffer`. |
+| `external_fig_round_trip` | `BRAID_FIG` aponta para uma cópia local exportada pelo Figma. |
+| `local_fig_image_recovery` | `BRAID_SELECTION_FIG` aponta para uma seleção salva como `.fig` com imagens ausentes. `BRAID_SOURCE_FIG` aponta para o arquivo original que contém essas imagens. |
+| `external_clipboard` | `BRAID_CLIPBOARD` aponta para um arquivo com o HTML da seleção copiada no Figma, incluindo o conteúdo de `data-buffer`. |
 
 ```bash
 # Conferir apenas a reabertura de um arquivo
-export FIGMIFY_FIG="/caminho/para/design.fig"
+export BRAID_FIG="/caminho/para/design.fig"
 pnpm test:compat:figma external_fig_round_trip
 
 # Conferir os três casos
-export FIGMIFY_SELECTION_FIG="/caminho/para/selecao-sem-imagens.fig"
-export FIGMIFY_SOURCE_FIG="/caminho/para/origem-com-imagens.fig"
-export FIGMIFY_CLIPBOARD="/caminho/para/selecao.clipboard.html"
+export BRAID_SELECTION_FIG="/caminho/para/selecao-sem-imagens.fig"
+export BRAID_SOURCE_FIG="/caminho/para/origem-com-imagens.fig"
+export BRAID_CLIPBOARD="/caminho/para/selecao.clipboard.html"
 pnpm test:compat:figma
 ```
 
@@ -205,4 +205,4 @@ Ao medir de novo o mesmo arquivo, o resumo lista o que mudou nos números que n�
 | Pico de memória do percurso inteiro | Máximo do processo de teste, que mantém cópias extras do documento para comparar. Serve para comparar versões, não como o consumo do app |
 | IR no pedido | A descrição pode ir **inteira** em Markdown, **compacta** com dicionários, **resumida** com as repetições agrupadas ou **parcial** com algumas camadas apenas contadas. Veja a [comparação do Dashboard](contexto-compacto.md#comparação-do-dashboard) |
 
-Defina `FIGMIFY_AUDIT_SNAPSHOT` com um caminho para gravar também o estado completo enviado à interface. O percurso fica em [template_audit.rs](../src-tauri/src/workspace/template_audit.rs), e o resumo, em [audit-template.mjs](../scripts/audit-template.mjs).
+Defina `BRAID_AUDIT_SNAPSHOT` com um caminho para gravar também o estado completo enviado à interface. O percurso fica em [template_audit.rs](../src-tauri/src/workspace/template_audit.rs), e o resumo, em [audit-template.mjs](../scripts/audit-template.mjs).

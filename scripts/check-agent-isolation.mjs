@@ -112,7 +112,7 @@ function connect(command, args, { cwd, env }) {
   agent.initialize = () => agent.rpc("initialize", {
     protocolVersion: 1,
     clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
-    clientInfo: { name: "figmify", title: "Figmify", version: "0.0.0" },
+    clientInfo: { name: "braid", title: "Braid", version: "0.0.0" },
   });
   return agent;
 }
@@ -343,7 +343,7 @@ function projectFolders(opened) {
 async function trustCodexHooks(box, env) {
   const agent = connect(findBinary("codex"), ["app-server"], { cwd: box.repo, env });
   try {
-    await agent.rpc("initialize", { clientInfo: { name: "figmify", version: "0.0.0" }, capabilities: { experimentalApi: true } });
+    await agent.rpc("initialize", { clientInfo: { name: "braid", version: "0.0.0" }, capabilities: { experimentalApi: true } });
     const { data } = await agent.rpc("hooks/list", { cwds: [box.repo] });
     for (const { key, currentHash } of data[0].hooks) {
       appendFileSync(join(box.home, ".codex/config.toml"), `[hooks.state.${json(key)}]\ntrusted_hash = ${json(currentHash)}\n`);

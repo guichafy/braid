@@ -1,6 +1,6 @@
 //! Grid lines use persistent GUIDs. Cell anchors must survive a track resize.
 use super::{
-    compat::{get_figmify_plugin_data, set_figmify_plugin_data},
+    compat::{get_braid_plugin_data, set_braid_plugin_data},
     roundtrip::{fractional_position, guid_value_to_string as key, parse_guid_to_value as guid},
 };
 use crate::error::{AppError, AppResult};
@@ -133,7 +133,7 @@ fn tracks(positions: &Value, sizing: &Value) -> Vec<Track> {
 }
 
 pub fn read(nc: &Value) -> Option<Box<Grid>> {
-    if let Some(raw) = get_figmify_plugin_data(nc, "grid") {
+    if let Some(raw) = get_braid_plugin_data(nc, "grid") {
         if let Ok(grid) = serde_json::from_str::<Grid>(raw) {
             if grid.validate().is_ok() {
                 return Some(Box::new(grid));
@@ -233,8 +233,8 @@ pub(super) fn write_with_base(
     base: Option<&Grid>,
 ) {
     if !native {
-        set_figmify_plugin_data(obj, "grid", &json!(g).to_string());
-        set_figmify_plugin_data(
+        set_braid_plugin_data(obj, "grid", &json!(g).to_string());
+        set_braid_plugin_data(
             obj,
             "gridContainer",
             if container { "true" } else { "false" },

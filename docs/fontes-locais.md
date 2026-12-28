@@ -1,6 +1,6 @@
 # Fontes locais e quebras de linha
 
-Ao abrir um arquivo, o Figmify procura a família pelo nome nas fontes instaladas. Se ela faltar, procura uma alternativa local da tabela abaixo. A última opção é a [Inter incluída no aplicativo](../src-tauri/fonts/Inter-LICENSE.txt). Abrir, editar, copiar ou salvar o desenho não baixa fontes. A descoberta consulta as pastas de fontes do sistema e do usuário uma vez por sessão.
+Ao abrir um arquivo, o Braid procura a família pelo nome nas fontes instaladas. Se ela faltar, procura uma alternativa local da tabela abaixo. A última opção é a [Inter incluída no aplicativo](../src-tauri/fonts/Inter-LICENSE.txt). Abrir, editar, copiar ou salvar o desenho não baixa fontes. A descoberta consulta as pastas de fontes do sistema e do usuário uma vez por sessão.
 
 | Família pedida | Alternativa se disponível |
 | --- | --- |
@@ -24,7 +24,7 @@ O backend usa `fontdb` para encontrar a face e o índice da coleção, `rustybuz
 
 O DOM, o texto do Skia, o PNG e o SVG usam os mesmos intervalos e avanços. Ao recalcular `derivedTextData`, o gravador deriva os contornos e as linhas desse mesmo cálculo. O arquivo conserva os nomes originais e reaproveita os glifos já presentes enquanto o texto e as métricas não mudarem.
 
-Uma família pode cobrir apenas parte dos caracteres. Para textos árabes, hebraicos e do leste asiático, o cálculo também procura glifos em outras famílias locais. O aviso lista essas famílias junto da substituta principal. Sem nenhuma face compatível, o resultado depende dos caracteres disponíveis. A suavização do navegador e uma versão diferente da fonte podem mudar pixels. Um SVG aberto fora do Figmify depende das fontes do leitor.
+Uma família pode cobrir apenas parte dos caracteres. Para textos árabes, hebraicos e do leste asiático, o cálculo também procura glifos em outras famílias locais. O aviso lista essas famílias junto da substituta principal. Sem nenhuma face compatível, o resultado depende dos caracteres disponíveis. A suavização do navegador e uma versão diferente da fonte podem mudar pixels. Um SVG aberto fora do Braid depende das fontes do leitor.
 
 ## Como validar
 

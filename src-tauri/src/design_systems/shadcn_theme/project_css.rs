@@ -95,7 +95,7 @@ fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
 /// How strong each rule is in a mode. Among rules of the same strength, the last one wins.
 const ROOT: u8 = 0;
 const DARK: u8 = 1;
-/// What an export of Figmify writes for the page as it is, over the colors of the design.
+/// What an export of Braid writes for the page as it is, over the colors of the design.
 const PAGE: u8 = 2;
 /// Any rule outside layers wins over all the ones in `@layer base`.
 const OUTSIDE_LAYERS: u8 = 3;
@@ -398,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_app_that_figmify_writes() {
+    fn reads_the_app_that_braid_writes() {
         let store = DesignSystemStore::with_builtin_presets();
         for profile_id in ["shadcn-ui", "shadcn-base-ui"] {
             let parent = tempfile::tempdir().unwrap();

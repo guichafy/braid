@@ -22,7 +22,7 @@ function loadCanvasKitOnce(): Promise<CanvasKit | null> {
     canvasKitPromise = CanvasKitInit({
       locateFile: () => canvaskitWasmUrl,
     }).catch((err) => {
-      console.warn("[Figmify Skia] CanvasKit init fallback to HiDPI Canvas2D:", err);
+      console.warn("[Braid Skia] CanvasKit init fallback to HiDPI Canvas2D:", err);
       return null;
     });
   }

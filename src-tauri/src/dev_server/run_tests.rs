@@ -1244,7 +1244,7 @@ async fn install_ends_processes_that_it_left_behind() {
     project.assert_over().await;
 }
 
-/// A stop that arrives before the restart ends nothing outside Figmify and shows no error.
+/// A stop that arrives before the restart ends nothing outside Braid and shows no error.
 #[tokio::test]
 async fn cancelled_restart_does_not_touch_the_process_that_was_found() {
     for cancelled in [true, false] {

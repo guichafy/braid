@@ -1,4 +1,4 @@
-use figmify_lib::figma::cli;
+use braid_lib::figma::cli;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -10,7 +10,7 @@ fn main() -> ExitCode {
         else {
             return ExitCode::FAILURE;
         };
-        if let Err(message) = runtime.block_on(figmify_lib::mcp_server::external::stdio()) {
+        if let Err(message) = runtime.block_on(braid_lib::mcp_server::external::stdio()) {
             eprintln!("{message}");
             return ExitCode::FAILURE;
         }

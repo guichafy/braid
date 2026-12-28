@@ -133,7 +133,7 @@ export function ComponentExplorer({ catalog, activeDesignSystem, config, context
     {errorMsg && <p role="alert" className="px-5 pt-3 text-danger">{errorMsg}</p>}
     {livePreview?.status === "error" && <p role="alert" className="px-5 pt-3 text-danger">Falha ao iniciar a prévia. Confira a saída do Vite e tente novamente.</p>}
     {logsOpen && livePreview && <pre role="region" aria-label="Saída da prévia real"
-      className="figmify-scroll max-h-28 shrink-0 overflow-auto bg-panel px-5 py-3 text-[11px]">
+      className="braid-scroll max-h-28 shrink-0 overflow-auto bg-panel px-5 py-3 text-[11px]">
       {livePreview.logs.filter(line => line.stream === "system").map(line => line.text).join("\n") || "Nenhum evento registrado."}
     </pre>}
     {library && !library.scope && <p role="alert" className="px-5 pt-3 text-warning">Não foi possível ler as escolhas da biblioteca. Exibindo a detecção automática.</p>}

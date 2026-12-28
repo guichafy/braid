@@ -17,7 +17,7 @@ import {
 test("extractTokenProposal parses valid fenced blocks and drops unsafe repository paths", () => {
   const reply = [
     "Analisei o projeto e encontrei os tokens em src/index.css.",
-    "```figmify-token-proposal",
+    "```braid-token-proposal",
     JSON.stringify({
       summary: "Mapeamento sugerido para shadcn/ui",
       format: "shadcn-css-vars",
@@ -272,7 +272,7 @@ test("a proposal with only the differences is completed with the links that the 
 
 test("accepting everything, rejecting a link and saved links survive the completion", () => {
   const accepted = parseTokenProposalJson({ mappings: [] }, baseline);
-  // A value that differs is marked by Figmify, without the agent having to list it.
+  // A value that differs is marked by Braid, without the agent having to list it.
   assert.deepEqual(linksOf(accepted), [
     ["color/background", "--color-background", "map_existing"], ["color/border", "--color-border", "update_value"],
   ]);

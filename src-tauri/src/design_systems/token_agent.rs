@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
-pub const TOKEN_PROPOSAL_FENCE: &str = "figmify-token-proposal";
+pub const TOKEN_PROPOSAL_FENCE: &str = "braid-token-proposal";
 const MAX_PROMPT_TOKENS: usize = 64;
 const MAX_PROMPT_REPO_TOKENS: usize = 80;
 
@@ -186,7 +186,7 @@ fn token_task(
     out.push_str(match (scan.is_some_and(|s| !s.target_files.is_empty()), kind) {
         (true, TokenTaskKind::Suggest) => "- Os arquivos de estilo e os modos já estão identificados em **Projeto**, e os dados bastam para responder. Se algo ficar em dúvida, leia só esses arquivos. Não explore o restante do repositório.\n",
         (true, TokenTaskKind::Configure) => "- Os arquivos de estilo e os modos já estão identificados em **Projeto**.\n",
-        (false, _) => "- O Figmify não encontrou os arquivos de estilo do projeto. Localize-os antes de responder.\n",
+        (false, _) => "- O Braid não encontrou os arquivos de estilo do projeto. Localize-os antes de responder.\n",
     });
     if formal.len() > shown.len() {
         out.push_str(&format!(
@@ -327,8 +327,8 @@ fn token_task(
     let delta = baseline.as_ref().is_some_and(|b| b.tokens.iter().any(|t| t.code_token.is_some()));
     let scope = if delta {
         match kind {
-            TokenTaskKind::Suggest => "Liste em `mappings` **somente** os tokens sem vínculo e os vínculos com `codeToken` errado. O Figmify completa a proposta com os demais e já marca os que têm valor diferente, para a pessoa decidir: não os repita nem os avalie um a um. Para recusar um deles sem substituto, ponha o nome em `rejected`.",
-            TokenTaskKind::Configure => "Liste em `mappings` **somente** os tokens que você criou, alterou ou vinculou a outro nome. O Figmify completa a proposta com os demais vínculos encontrados: não os repita. Para recusar um deles sem substituto, ponha o nome em `rejected`.",
+            TokenTaskKind::Suggest => "Liste em `mappings` **somente** os tokens sem vínculo e os vínculos com `codeToken` errado. O Braid completa a proposta com os demais e já marca os que têm valor diferente, para a pessoa decidir: não os repita nem os avalie um a um. Para recusar um deles sem substituto, ponha o nome em `rejected`.",
+            TokenTaskKind::Configure => "Liste em `mappings` **somente** os tokens que você criou, alterou ou vinculou a outro nome. O Braid completa a proposta com os demais vínculos encontrados: não os repita. Para recusar um deles sem substituto, ponha o nome em `rejected`.",
         }
     } else {
         "Liste em `mappings` todos os vínculos propostos."
@@ -361,7 +361,7 @@ fn token_task(
     });
     out.push_str(&format!(
         "\n#### Formato obrigatório da resposta\n\
-{scope} Omita coleção, tipo e valores, que o Figmify já tem.\n\
+{scope} Omita coleção, tipo e valores, que o Braid já tem.\n\
 Escreva um resumo de até 10 linhas e termine com **exatamente um** bloco `{TOKEN_PROPOSAL_FENCE}` com JSON válido (caminhos relativos ao repositório, sem `..`):\n\
 ```{TOKEN_PROPOSAL_FENCE}\n{answer}\n```\n"
     ));
@@ -565,7 +565,7 @@ mod tests {
             suggested_css_var: "--observed-accent-1".into(),
         }];
         let output = simulate_token_proposal(ds, &[], &observed, None, false);
-        assert!(output.contains("```figmify-token-proposal"));
+        assert!(output.contains("```braid-token-proposal"));
         assert!(output.contains("\"inferredFromLayers\": true"));
         assert!(output.contains("#4F46E5"));
 
@@ -582,7 +582,7 @@ mod tests {
         token
     }
 
-    /// An app created by Figmify: the theme is an export, and the saved configuration has no modes.
+    /// An app created by Braid: the theme is an export, and the saved configuration has no modes.
     fn project() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let styles = dir.path().join("src/styles");

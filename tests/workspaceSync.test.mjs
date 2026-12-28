@@ -51,6 +51,6 @@ test("only the images of the visible layers are embedded", async () => {
   assert.deepEqual([...imagesOf(root)], ["on"]);
   const data = "data:image/png;base64,AQID";
   assert.deepEqual(embeddedImages(root, { on: data, off: data }), { on: data });
-  assert.equal(embeddedImages(root, { on: "figmify-image://localhost/doc/on" }), null);
+  assert.equal(embeddedImages(root, { on: "braid-image://localhost/doc/on" }), null);
   assert.deepEqual(await embedImages(root, { on: data, off: data }), { on: data });
 });

@@ -11,13 +11,13 @@ O que está marcado com **(proposta)** representa decisão de engenharia sugerid
 
 ## 1. Intenção e Porquê
 
-Hoje, o Figmify possui suporte maduro ao `shadcn/ui` no modo **Code** (`components.json`, registries, MCP shadcn, 32 variáveis semânticas com verificação de contraste WCAG em `src-tauri/src/workspace/web_app/scheme.rs`), mas o modo **Canvas (Figma)** ainda trata `shadcn/ui` com apenas 5 componentes genéricos ligados a chaves herdadas do Acme (`acme-ds:*`), 6 tokens fixos no modo escuro, nenhuma biblioteca `.ds.fig` própria e inserção de caixas sintéticas sem variantes reais.
+Hoje, o Braid possui suporte maduro ao `shadcn/ui` no modo **Code** (`components.json`, registries, MCP shadcn, 32 variáveis semânticas com verificação de contraste WCAG em `src-tauri/src/workspace/web_app/scheme.rs`), mas o modo **Canvas (Figma)** ainda trata `shadcn/ui` com apenas 5 componentes genéricos ligados a chaves herdadas do Acme (`acme-ds:*`), 6 tokens fixos no modo escuro, nenhuma biblioteca `.ds.fig` própria e inserção de caixas sintéticas sem variantes reais.
 
 O objetivo deste projeto é permitir que o usuário **prototipe facilmente no modo Canvas** usando uma biblioteca `shadcn/ui` real — com variáveis nativas, estilos, temas, variantes e ícones — tanto por manipulação direta (arrastar de **Assets**, ajustar propriedades no Inspetor, alternar modos) quanto em colaboração com o **agente de código no modo Figma (`Mode::Design`)**, acelerando a criação de experiências que se convertem em código React + Tailwind v4 + `shadcn/ui` limpo e fiel em **Code**.
 
 ### O que trazemos das quatro referências de Figma shadcn/ui
 
-| Referência | Princípios incorporados no Figmify |
+| Referência | Princípios incorporados no Braid |
 | --- | --- |
 | **Sitsiilia Bergmann** (*shadcn/ui components*) | Arquitetura modular limpa por página/categoria; uso sistemático de propriedades de componente (`VARIANT`, `BOOLEAN`, `TEXT`, `INSTANCE_SWAP`) espelhando estados e props React. |
 | **Pietro Schirano** (*shadcn/ui design system*) | Paridade 1:1 rigorosa entre anatomia/variantes/props do componente no Canvas e sua API em `src/components/ui/`. |
@@ -52,8 +52,8 @@ O objetivo deste projeto é permitir que o usuário **prototipe facilmente no mo
 - Quebrar round-trip lossless de arquivos `.fig` importados ou descartar campos Kiwi desconhecidos em `fazer → desfazer → salvar`.
 - Criar instâncias no Canvas como caixas sintéticas `code_connect_only` quando existe um `ComponentSet` real na biblioteca aberta.
 - Permitir que o agente em `Mode::Design` escreva arquivos no repositório (inclusive `theme.css` ou `components.json`) ou burle `EditorOp` / limite de 128 camadas.
-- Quebrar o invariante de que todo import do catálogo e do Code Connect de um perfil incluído existe no app criado pelo Figmify.
-- Quebrar projetos existentes salvos com `activeModeId` singular ou `.figmify/design-systems.json` anterior.
+- Quebrar o invariante de que todo import do catálogo e do Code Connect de um perfil incluído existe no app criado pelo Braid.
+- Quebrar projetos existentes salvos com `activeModeId` singular ou `.braid/design-systems.json` anterior.
 - Aceitar CSS arbitrário ou regras maliciosas ao colar código do `tweakcn` (injeção fora de variáveis CSS válidas ou `url()` externo).
 
 ---
@@ -63,9 +63,9 @@ O objetivo deste projeto é permitir que o usuário **prototipe facilmente no mo
 - **Figma 100% offline:** zero `reqwest` ou acesso à rede em `src-tauri/src/figma/`.
 - **Pipeline transacional único:** toda mutação de documento no Canvas passa por `EditorOp` + `HistoryStack` + `taffy` (`editor/library.rs`).
 - **Separação rígida Canvas vs. Code:** sessões ACP, histórico, permissões e pontes MCP isoladas; `Mode::Design` continua estritamente sem escrita em disco; ferramentas MCP novas seguem higiene de schemas sem `oneOf` (compatibilidade Codex/Claude).
-- **Segurança de arquivos:** toda escrita no repositório (`theme.css`, `components.json`, `.figmify/design-systems.json`) passa por `crate::acp::files` (sem symlinks nem travessia) com gravação atômica.
+- **Segurança de arquivos:** toda escrita no repositório (`theme.css`, `components.json`, `.braid/design-systems.json`) passa por `crate::acp::files` (sem symlinks nem travessia) com gravação atômica.
 - **Ortogonalidade DS × Variable Modes:** o Active Design System na TopBar define marca, stack, catálogo e regras; Variable Modes (incluindo `Theme` e `Style`) controlam apenas aparência/densidade dentro do DS ativo.
-- **Compatibilidade de nomes e fixtures:** nenhum identificador do Figmify nem fixture de teste em `src-tauri/tests/fixtures/` é alterado ou regenerado.
+- **Compatibilidade de nomes e fixtures:** nenhum identificador do Braid nem fixture de teste em `src-tauri/tests/fixtures/` é alterado ou regenerado.
 
 ---
 
@@ -110,7 +110,7 @@ O objetivo deste projeto é permitir que o usuário **prototipe facilmente no mo
 #### Persistência no `.fig` (`src-tauri/src/figma/roundtrip/mod.rs`)
 - **Documentos novos (sem `archive`):** emitir nós Kiwi `VARIABLE_SET` (com `variableSetModes`) e `VARIABLE` (com `variableSetID`, `variableResolvedType`, `variableDataValues`) a partir de `doc.variable_collections` e `doc.variables`, normalizados por `compat.rs`.
 - **Documentos com `archive` (round-trip lossless):** preservar todas as variáveis intocadas e patchear apenas os `NodeChange`s de `VARIABLE` cujo ID está em `mutated_variable_ids` (mantendo o `RawFigArchive` fiel ao Figma Desktop).
-- Serializar `variableConsumptionMap` para vínculos numéricos/string em nós novos ou mutados (usando o GUID real da variável no documento quando existir, com fallback em `pluginData` do Figmify para variáveis cross-file).
+- Serializar `variableConsumptionMap` para vínculos numéricos/string em nós novos ou mutados (usando o GUID real da variável no documento quando existir, com fallback em `pluginData` do Braid para variáveis cross-file).
 
 ---
 
@@ -245,12 +245,12 @@ Novo módulo `src-tauri/src/design_systems/shadcn_theme.rs`:
    - Comando Tauri `preview_shadcn_theme` (somente leitura: valida entrada e devolve diff de tokens + alertas de contraste WCAG).
    - Comando Tauri `apply_shadcn_theme` (escrita controlada):
      - Atualiza as variáveis da coleção `Theme` (modos `Light` e `Dark`) e aplica o modo correspondente na coleção `Style` no `.ds.fig` (propagando para os frames abertos via `library.rs` em transação undoable).
-     - Atualiza `reference_tokens` do perfil ativo e persiste `.figmify/design-systems.json` atomicamente quando houver repositório aberto.
+     - Atualiza `reference_tokens` do perfil ativo e persiste `.braid/design-systems.json` atomicamente quando houver repositório aberto.
      - **Guarda de `base` (`radix` vs. `base-ui`) (proposta):** se o repositório já possuir componentes locais em `radix-ui` (`asChild`) e o preset indicar `base: "base"`, o diálogo exibe aviso explícito de que o código local não será convertido nem terá pacotes instalados, mantendo `components.json` e `profile.primitives` coerentes com o código local salvo confirmação consciente para projetos novos/customizados.
      - **Sincronização 1:1 com o código do projeto (decisão aprovada — apenas mediante marcação explícita do usuário, nunca a partir de `Mode::Design`):**
        - Grava em `src/styles/theme.css` (via `write_scoped_file`) os valores **exatos** do tema escolhido em blocos `:root { ... }` e `.dark { ... }` (junto com `--brand` e `--brand-foreground`), **sem reescrever silenciosamente cores por `complete_export`** — divergências de contraste WCAG são mostradas como alertas revisáveis na prévia antes de aplicar, garantindo paridade visual 1:1 entre Canvas e app. Exportações genéricas de Tokens continuam usando `complete_export`.
        - Deixa o bloco `@theme inline` em `src/styles/index.css` (sem duplicar em `theme.css`) **(proposta)**.
-       - Alinha a classe `dark` na tag `<html>` de `index.html` ao modo Light/Dark ativo no Canvas (apenas adicionando/removendo `dark` no atributo `class` de `<html>` em apps criados pelo Figmify, sem sobrescrever outros atributos ou conteúdo).
+       - Alinha a classe `dark` na tag `<html>` de `index.html` ao modo Light/Dark ativo no Canvas (apenas adicionando/removendo `dark` no atributo `class` de `<html>` em apps criados pelo Braid, sem sobrescrever outros atributos ou conteúdo).
        - Atualiza `"style": "<base>-<estilo>"` (ex.: `"radix-nova"`) e `"iconLibrary"` em `components.json` preservando `registries` e campos avançados (respeitando `reserve_turn()`).
    - **Exportação standalone `tweakcn` / Tailwind v4 (`src-tauri/src/figma/tokens.rs`):**
      - Adicionar saída dedicada `shadcn_css` (para cópia/exportação fora de `theme.css`) com `:root { ... }`, `.dark { ... }` e `@theme inline { --color-background: var(--background); ... --radius-sm: calc(var(--radius) - 4px); ... }`, pronta para colar no `globals.css` de outros projetos ou reimportar no `tweakcn`.
@@ -270,7 +270,7 @@ Novo módulo `src-tauri/src/design_systems/shadcn_theme.rs`:
    - O diálogo/popover **Tema shadcn** (acessível também na aba **Tokens**) oferece duas abas limpas:
      - **Presets (`shadcn/ui Create`):** seletores de Estilo (8 opções), Cor base, Acento, Raio, Biblioteca de ícones e Base (`Radix UI` / `Base UI`) com prévia imediata de swatches Light/Dark e status de contraste.
      - **Importar `tweakcn` CSS:** campo para colar o CSS do `tweakcn`, prévia dos tokens extraídos + botão **Copiar CSS (`tweakcn` / Tailwind v4)**.
-     - Rodapé com opção desmarcada por padrão em repositórios externos (e marcada com aviso claro em projetos criados pelo Figmify) para sincronizar `src/styles/theme.css` e `components.json`.
+     - Rodapé com opção desmarcada por padrão em repositórios externos (e marcada com aviso claro em projetos criados pelo Braid) para sincronizar `src/styles/theme.css` e `components.json`.
 
 3. **Inspetor de Propriedades de Componente (`DesignEditorPanel.tsx`):**
    - Ao selecionar uma `INSTANCE` vinculada a um `ComponentSet` ou `SYMBOL` com `prop_defs`:

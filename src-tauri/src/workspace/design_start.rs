@@ -1,7 +1,7 @@
 //! The first steps of the app of an imported design, without an agent: a page for each screen and the
 //! colors of the design. Everything here only touches files that are still as the creation wrote them.
 use super::project::invalid;
-use super::web_app::{is_figmify_app, look, pages_for, render, render_with, with_design_colors, Look, Page};
+use super::web_app::{is_braid_app, look, pages_for, render, render_with, with_design_colors, Look, Page};
 use super::{sync::WorkspaceUpdate, WorkspaceState};
 use crate::acp::files::{scoped_entry, write_scoped_bytes};
 use crate::design_systems::{shadcn_theme::profiles_saved, DesignSystemProfile, TokenMappingEntry};
@@ -116,7 +116,7 @@ fn design_profile(ws: &WorkspaceState, mappings: &[TokenMappingEntry]) -> Option
 }
 
 fn plan(ws: &WorkspaceState, mappings: &[TokenMappingEntry]) -> AppResult<Option<Plan>> {
-    let Some(root) = ws.target_repo_path.as_deref().filter(|root| is_figmify_app(root)) else {
+    let Some(root) = ws.target_repo_path.as_deref().filter(|root| is_braid_app(root)) else {
         return Ok(None);
     };
     let ds = ws.active_ds();
@@ -131,8 +131,8 @@ fn apply(
     chosen: &[ScreenRef],
     mappings: Option<&[TokenMappingEntry]>,
 ) -> AppResult<Vec<Screen>> {
-    let root = ws.target_repo_path.clone().filter(|root| is_figmify_app(root));
-    let root = root.ok_or_else(|| invalid("Abra um projeto criado pelo Figmify."))?;
+    let root = ws.target_repo_path.clone().filter(|root| is_braid_app(root));
+    let root = root.ok_or_else(|| invalid("Abra um projeto criado pelo Braid."))?;
     let (screens, pages): (Vec<_>, Vec<_>) = available(ws)
         .into_iter()
         .filter(|(screen, ..)| chosen.iter().any(|item| item.doc_id == screen.doc_id && item.node_id == screen.node_id))
@@ -388,7 +388,7 @@ mod tests {
         let before = files(&root);
         apply(&mut ws, &[], Some(&mappings)).unwrap();
         let after = files(&root);
-        assert_eq!(changed(&before, &after), [".figmify/design-systems.json", "index.html", "src/project.ts", THEME_FILE]);
+        assert_eq!(changed(&before, &after), [".braid/design-systems.json", "index.html", "src/project.ts", THEME_FILE]);
         assert!(!String::from_utf8_lossy(&after["index.html"]).contains("class=\"dark\""));
         assert_eq!(String::from_utf8_lossy(&after[THEME_FILE]), look.css);
         // The link that the screens contradict would bring white back in the next export.

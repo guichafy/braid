@@ -161,7 +161,7 @@ export function RunProject({ controller, devServer, notify }: Props) {
         >
           <div className="flex items-start gap-2">
             <CircleAlert size={15} className="mt-px shrink-0 text-danger" aria-hidden="true" />
-            <div className="figmify-scroll max-h-48 min-w-0 flex-1 space-y-1.5 overflow-y-auto leading-relaxed text-body">
+            <div className="braid-scroll max-h-48 min-w-0 flex-1 space-y-1.5 overflow-y-auto leading-relaxed text-body">
               <p className="font-semibold text-ink">
                 {controller.onlyInstalled ? "Não foi possível instalar as dependências" : "Não foi possível rodar o projeto"}
               </p>
@@ -306,14 +306,14 @@ function Question({ question, checking, repoPath, controller, notify, onClosed }
   return (
     <dialog
       ref={dialog}
-      className="figmify-dialog"
+      className="braid-dialog"
       aria-labelledby={title}
       onCancel={(event) => {
         event.preventDefault();
         controller.dismiss();
       }}
     >
-      <div className="figmify-scroll min-h-0 space-y-4 overflow-y-auto p-6 text-[13px] leading-relaxed text-body">
+      <div className="braid-scroll min-h-0 space-y-4 overflow-y-auto p-6 text-[13px] leading-relaxed text-body">
         <h2 id={title} className="text-base font-semibold text-ink">{content.title}</h2>
         {content.body}
       </div>

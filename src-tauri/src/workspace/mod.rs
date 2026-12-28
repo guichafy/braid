@@ -67,7 +67,7 @@ pub struct WorkspaceSnapshot {
     pub variable_collections: Vec<WorkspaceVariableCollection>,
     pub target_repo_path: Option<String>,
     #[serde(default)]
-    pub is_figmify_app: bool,
+    pub is_braid_app: bool,
     pub active_design_system_id: String,
     pub design_systems: Vec<DesignSystemProfile>,
     pub detected_shadcn: Option<DetectedShadcnConfig>,
@@ -505,10 +505,10 @@ impl WorkspaceState {
                 .target_repo_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
-            is_figmify_app: self
+            is_braid_app: self
                 .target_repo_path
                 .as_deref()
-                .is_some_and(web_app::is_figmify_app),
+                .is_some_and(web_app::is_braid_app),
             active_design_system_id: active.id.clone(),
             design_systems: self.design_systems.profiles.clone(),
             detected_shadcn: self.detected_shadcn.clone(),
@@ -532,7 +532,7 @@ pub(crate) fn mcp_snapshot_path() -> PathBuf {
     SNAPSHOT
         .get_or_init(|| {
             std::env::temp_dir().join(format!(
-                "figmify-mcp-{}-{}.json",
+                "braid-mcp-{}-{}.json",
                 std::process::id(),
                 uuid::Uuid::new_v4()
             ))

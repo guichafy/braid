@@ -687,7 +687,7 @@ export function installTauri() {
     const files = [];
     const file = (path, change) => files.push({ path, kind: "update", changes: [change] });
     if (edits.some((edit) => !["style", "activeColorMode"].includes(edit))) {
-      file(".figmify/design-systems.json", "Salvar os perfis e as referências do tema");
+      file(".braid/design-systems.json", "Salvar os perfis e as referências do tema");
       file("src/styles/theme.css", "Substituir a folha de variáveis dos modos Claro e Escuro.");
     }
     if (input.edits?.some((edit) => ["style", "iconLibrary"].includes(edit))) {
@@ -1178,7 +1178,7 @@ export function installTauri() {
           if (!workspace.designSystems.some((ds) => ds.id === args.profileId)) {
             throw new Error("Invalid input: Escolha um Design System disponível.");
           }
-          // As in the backend, only projects that Figmify created are checked.
+          // As in the backend, only projects that Braid created are checked.
           return window.devServerPlan?.targets.some(({ install }) => install?.created)
             ? structuredClone(window.missingImports[args.profileId] ?? []) : [];
         case "create_design_system": {
@@ -1782,7 +1782,7 @@ export function installTauri() {
         case "acp_connect":
           if (args.approveMcps) window.shadcnRequests.push({ mode, packages: args.approveMcps });
           const connected = session(mode, true);
-          if (mode === "code" && args.omitFigmify) connected.mcpLive = connected.mcpAttached = false;
+          if (mode === "code" && args.omitBraid) connected.mcpLive = connected.mcpAttached = false;
           if (mode === "code" && args.omitDevtools) connected.devtoolsAttached = false;
           sessions.set(mode, { ...connected, designMcps: [...window.designToolkit.servers,
             ...window.designToolkit.market.items.filter((i) => i.pinned && i.server)
@@ -1881,7 +1881,7 @@ export function installTauri() {
           const tokenReply =
             (args.taskKind === "tokens_suggest" || args.taskKind === "tokens_configure") &&
             window.mockTokenProposal
-              ? `Analisei os tokens do projeto.\n\n\`\`\`figmify-token-proposal\n${JSON.stringify(window.mockTokenProposal, null, 2)}\n\`\`\``
+              ? `Analisei os tokens do projeto.\n\n\`\`\`braid-token-proposal\n${JSON.stringify(window.mockTokenProposal, null, 2)}\n\`\`\``
               : "Resposta de " + mode;
           const replyChunks = Array.isArray(window.mockAgentReply)
             ? window.mockAgentReply
@@ -1912,7 +1912,7 @@ export function installTauri() {
             activity: { completedTools: 0, failedTools: 0, filesWritten: [] }, screenshot: null,
             ...(current.devtoolsAttached && window.saveCapture ? {
               activity: { completedTools: 1, failedTools: 0, filesWritten: ["index.html"] },
-              screenshot: frame().image, screenshotPath: ".figmify/preview-studio.png",
+              screenshot: frame().image, screenshotPath: ".braid/preview-studio.png",
               comparison: args.visualReference ? window.visualComparison : null,
             } : {}),
           };

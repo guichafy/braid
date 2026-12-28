@@ -1,5 +1,5 @@
 (function freezePicker(enabled) {
-  const key = Symbol.for("figmify.inspection.restore");
+  const key = Symbol.for("braid.inspection.restore");
   window[key]?.();
   if (!enabled) return;
   const paused = [];

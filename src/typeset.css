@@ -145,7 +145,7 @@
     :where(a):where(
       :not(.not-typeset, .not-typeset *, [data-not-typeset], [data-not-typeset] *)
     ):hover {
-    color: var(--color-action-hover);
+    color: var(--color-ink);
   }
 
   /* Code & keyboard shortcuts */

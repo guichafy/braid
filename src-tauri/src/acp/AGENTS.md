@@ -10,7 +10,7 @@ Integra agentes externos via ACP v1 (stdio), isola arquivos do repositório e ge
 - [config_store.rs](config_store.rs) — `acp-config-v1.json` e confiança `npx` (`acp-adapter-trust-v1.json`).
 - [client.rs](client.rs) — cliente assíncrono ACP, `authenticate`, streaming, `set_config_option`, permissões e `fs/*`.
 - [files.rs](files.rs) — guardião do repositório (`scoped_entry`, `write_scoped_file`, `write_scoped_bytes`, `is_git_root`, `skill_entry`, `skill_file_entry`).
-- [turn.rs](turn.rs) — prompts com alvo Figma, continuação e prévias `.figmify/preview-<id>.png`.
+- [turn.rs](turn.rs) — prompts com alvo Figma, continuação e prévias `.braid/preview-<id>.png`.
 - [chat_history.rs](chat_history.rs) — `chats-v1/<repo-hash>/<mode>/` (`list_chat_history`, `load_chat_thread`, `save_chat_thread`, `rename_chat_thread`, `delete_chat_thread`).
 - [details.rs](details.rs) e [inventory.rs](inventory.rs) — projeção somente leitura da sessão e inventário de skills/MCPs.
 - [skills.rs](skills.rs) — verificações aprendidas (`skills-v1`) e `multi_pass`.

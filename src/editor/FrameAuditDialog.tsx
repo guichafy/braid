@@ -33,7 +33,7 @@ export function FrameAuditDialog({ frameIr, checks, onInspectNode, onClose }: Fr
     <dialog
       ref={dialog}
       aria-labelledby="frame-audit-title"
-      className="figmify-dialog text-xs"
+      className="braid-dialog text-xs"
       style={{ maxWidth: "min(840px, calc(100vw - 32px))", maxHeight: "min(600px, calc(100vh - 48px))" }}
       onClose={onClose}
     >
@@ -66,7 +66,7 @@ export function FrameAuditDialog({ frameIr, checks, onInspectNode, onClose }: Fr
         <FrameChecks frameIr={frameIr} {...checks} inspect={inspect} />
       ) : (
         <pre key={view} tabIndex={0} aria-label={`Design IR em ${view}`}
-          className="figmify-scroll h-[480px] overflow-auto bg-workspace p-5 font-mono leading-relaxed text-body">{text}</pre>
+          className="braid-scroll h-[480px] overflow-auto bg-workspace p-5 font-mono leading-relaxed text-body">{text}</pre>
       )}
     </dialog>
   );
@@ -130,7 +130,7 @@ function AuditReport({ audit, inspect }: { audit: DesignSystemAudit; inspect: (i
             <Component size={15} className="text-component" aria-hidden="true" />
             Sem Code Connect <span className="ml-auto tabular-nums text-muted">{audit.unmappedInstances}</span>
           </h3>
-          <div className="figmify-scroll overflow-y-auto">
+          <div className="braid-scroll overflow-y-auto">
             {unmappedComponents.length === 0 && <p className="p-5 text-muted">Nenhuma instância sem vínculo.</p>}
             {unmappedComponents.map((item) => (
               <button type="button" key={item.nodeId} onClick={() => inspect(item.nodeId)} className={row}>
@@ -150,7 +150,7 @@ function AuditReport({ audit, inspect }: { audit: DesignSystemAudit; inspect: (i
             <Pipette size={15} className="text-accent" aria-hidden="true" />
             Cores sem token <span className="ml-auto tabular-nums text-muted">{audit.hardcodedValuesCount}</span>
           </h3>
-          <div className="figmify-scroll overflow-y-auto">
+          <div className="braid-scroll overflow-y-auto">
             {driftFindings.length === 0 && <p className="p-5 text-muted">Nenhum desvio de cor encontrado.</p>}
             {driftFindings.map((item, index) => (
               <button type="button" key={`${item.nodeId}-${index}`} onClick={() => inspect(item.nodeId)} className={row}>

@@ -1,6 +1,6 @@
 # src-tauri/src/mcp_server — Servidor MCP Embutido e Pontes Loopback
 
-Expõe o estado do Figmify ao agente ACP via MCP stdio sobre ponte TCP NDJSON em loopback (`127.0.0.1:0`) e via HTTP local somente leitura opcional.
+Expõe o estado do Braid ao agente ACP via MCP stdio sobre ponte TCP NDJSON em loopback (`127.0.0.1:0`) e via HTTP local somente leitura opcional.
 
 ## Mapa do módulo
 
@@ -21,8 +21,8 @@ Expõe o estado do Figmify ao agente ACP via MCP stdio sobre ponte TCP NDJSON em
   - **Desenvolvedor** (`Access::ReadOnly` ao vivo, 21 ferramentas): token/endpoint próprios, somente leitura; `code_context.rs` e `compare_preview_to_figma` (`{}`, teto 6 em `browser::visual_review::Gate`) existem só nessa ponte.
   - **Standalone e snapshot:** `save_fig_document` é exclusivo de `Access::Standalone` (fora de `Access::Canvas`); snapshots de contingência são sempre `mcp_read_only: true`.
 - **Pipeline de edição:** escritas passam por `crate::editor` (`EditorOp` ou helpers de componentes/modos + `DocumentEditState`/`EditorHistoryStore` + `library.rs`), rótulo `"Agente: ..."`, teto de 128 itens (`compose_frame`/`batch`/`upsert_variables`), `reconcile_theme_history` em `undo_last_batch` e `"AgentScreen.fig"` em `create_document`.
-- **Ponte e snapshot:** nunca reenvie falha ao vivo para snapshot obsoleto; `load_workspace_from_snapshot` aceita `target_repo_path` só se igual ao `current_dir()` canônico; `agent_profile` remove `registry_url`; token só em `FIGMIFY_MCP_BRIDGE_TOKEN`.
-- **HTTP externo e atividade.** `set_external_mcp` grava `dev.figmify.app/mcp-live-v1.json` com modo `0600` em Unix e expõe somente as consultas de `ALLOWED`. Preserve validação de host, origem, autorização e tipo de conteúdo, os limites de tamanho e concorrência e a conexão direta do cliente `stdio()`. `activity.rs` guarda até 100 chamadas por projeto e só registra nomes conhecidos, IDs validados e contagens.
+- **Ponte e snapshot:** nunca reenvie falha ao vivo para snapshot obsoleto; `load_workspace_from_snapshot` aceita `target_repo_path` só se igual ao `current_dir()` canônico; `agent_profile` remove `registry_url`; token só em `BRAID_MCP_BRIDGE_TOKEN`.
+- **HTTP externo e atividade.** `set_external_mcp` grava `dev.braid.app/mcp-live-v1.json` com modo `0600` em Unix e expõe somente as consultas de `ALLOWED`. Preserve validação de host, origem, autorização e tipo de conteúdo, os limites de tamanho e concorrência e a conexão direta do cliente `stdio()`. `activity.rs` guarda até 100 chamadas por projeto e só registra nomes conhecidos, IDs validados e contagens.
 - **IR ↔ MCP e schemas.** Para a precedência de props, siga o [contrato do Code Connect](../code_connect/AGENTS.md#invariantes-críticos). `initialize` negocia `SUPPORTED_MCP_PROTOCOL_VERSIONS` com `instructions` curtas. Preserve o schema de `compose_frame.elements.items` sem `oneOf` e `additionalProperties: { type: "string" }` em `variantProps`.
 
 ## Validação e skill

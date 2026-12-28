@@ -61,7 +61,7 @@ fn checkpoints(root: &Path) -> AppResult<PathBuf> {
     #[cfg(not(test))]
     let storage = crate::dev_server::data_dir()?.join("checkpoints-v1");
     #[cfg(test)]
-    let storage = std::env::temp_dir().join("figmify-iteration-tests");
+    let storage = std::env::temp_dir().join("braid-iteration-tests");
     location(&storage, root)
 }
 

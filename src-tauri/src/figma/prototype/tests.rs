@@ -102,6 +102,24 @@ fn instance(doc: &ParsedFigDocument) -> &FigNode {
 }
 
 #[test]
+fn editing_a_legacy_instance_writes_its_role_under_the_current_plugin_id() {
+    let (doc, mut raw) = sample();
+    assert_eq!(instance(&doc).node_type, "INSTANCE");
+    let id = instance(&doc).id.clone();
+    let entries = &mut raw_node(&mut raw, &id)["pluginData"];
+    let foreign = json!({ "pluginID": "other", "key": "role", "value": "foreign" });
+    entries.as_array_mut().unwrap().push(foreign.clone());
+
+    let (_, mut saved) = open(&save(&doc, Some(&raw), &[id.clone()]));
+    let entries = raw_node(&mut saved, &id)["pluginData"].as_array().unwrap();
+    assert!(entries.contains(&foreign));
+    let roles: Vec<_> = entries.iter().filter(|e| e["key"] == "role" && e["pluginID"] != "other").collect();
+    assert_eq!(roles.len(), 1);
+    assert_eq!(roles[0]["pluginID"], "braid");
+    assert_eq!(roles[0]["value"], "INSTANCE");
+}
+
+#[test]
 fn reads_figma_links_in_milliseconds_and_the_flow_name() {
     let (doc, _) = with_raw("20:110", raw_link(json!({
         "transitionNodeID": guid(PIX), "connectionType": "INTERNAL_NODE", "navigationType": "NAVIGATE",

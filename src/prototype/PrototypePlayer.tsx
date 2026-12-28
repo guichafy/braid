@@ -177,7 +177,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
       )}
       <div className="min-h-0 flex-1 p-6">
         <div ref={stage} tabIndex={-1} data-reveal={reveal || undefined}
-          className="figmify-scroll flex h-full select-none overflow-x-hidden overflow-y-auto outline-none"
+          className="braid-scroll flex h-full select-none overflow-x-hidden overflow-y-auto outline-none"
           onFocus={(event) => { focused.current = event.target.getAttribute("data-fig-layer"); }}
           {...input}>
           {current && scale > 0 ? (

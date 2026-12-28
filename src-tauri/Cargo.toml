@@ -1,13 +1,13 @@
 [package]
-name = "figmify"
+name = "braid"
 version = "0.1.0"
-description = "Figmify — Offline Figma (.fig / Kiwi) to Design System code converter via ACP & Devin CLI"
-authors = ["Figmify"]
+description = "Braid — Design, code, ship. Woven together."
+authors = ["Braid"]
 edition = "2021"
-default-run = "figmify"
+default-run = "braid"
 
 [lib]
-name = "figmify_lib"
+name = "braid_lib"
 # Desktop-only Tauri app: staticlib/cdylib are only needed for mobile targets
 # and otherwise emit ~600 MB of unused debug archives per worktree.
 crate-type = ["rlib"]
@@ -70,7 +70,7 @@ required-features = ["integration-inputs"]
 
 # Keep local and worktree target/ directories compact and avoid macOS unpacked
 # .rcgu.o debuginfo bloat. Override with CARGO_PROFILE_DEV_DEBUG=2 when stepping
-# through figmify_lib in a debugger; third-party dependencies stay stripped.
+# through braid_lib in a debugger; third-party dependencies stay stripped.
 [profile.dev]
 debug = false
 

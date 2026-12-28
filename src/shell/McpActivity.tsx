@@ -49,9 +49,9 @@ export function McpActivity({ onInspect }: { onInspect: (docId: string, id: stri
           <RefreshCw size={13} aria-hidden="true" /> Atualizar atividade
         </button>
       </div>
-      <p className="mt-2 leading-relaxed text-muted">Ao ativar, clientes locais da sua conta podem ler os documentos abertos pelo comando <code>figmify-cli mcp</code>. O acesso termina ao desligar, trocar de projeto ou sair do aplicativo.</p>
+      <p className="mt-2 leading-relaxed text-muted">Ao ativar, clientes locais da sua conta podem ler os documentos abertos pelo comando <code>braid-cli mcp</code>. O acesso termina ao desligar, trocar de projeto ou sair do aplicativo.</p>
       {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
-      <div className="figmify-scroll mt-3 max-h-64 overflow-auto rounded-lg border border-line bg-panel">
+      <div className="braid-scroll mt-3 max-h-64 overflow-auto rounded-lg border border-line bg-panel">
         {activity?.calls.length === 0 && <p className="p-3 text-muted">Nenhuma chamada no projeto atual.</p>}
         {activity?.calls.map((call, index) => (
           <details className="border-b border-line p-2.5 last:border-0" key={index + call.tool}>

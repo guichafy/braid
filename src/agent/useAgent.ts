@@ -224,7 +224,7 @@ export function useAgent(
       const toolkit = await api.getDesignToolkit();
       approveMcps = toolkit.servers.filter((server) => server.active).map((server) => server.package);
     }
-    const info = await api.acpConnect(mode, approveMcps, omit.includes("figmify"), omit.includes("chrome-devtools"));
+    const info = await api.acpConnect(mode, approveMcps, omit.includes("braid"), omit.includes("chrome-devtools"));
     if (revision === sessionRevision.current) setSession(info);
   }
 

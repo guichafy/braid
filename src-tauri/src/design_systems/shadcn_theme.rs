@@ -2340,7 +2340,7 @@ mod tests {
         apply_in(&mut ws, Library, color("#123456"), true);
         assert_eq!(saved_reference(&ws, "--font-sans")["modeValues"], json!({"Nova": "Arial"}));
 
-        // And what someone else wrote in it is never deleted, even a field that Figmify does not know.
+        // And what someone else wrote in it is never deleted, even a field that Braid does not know.
         for (field, value) in [("modeValues", json!({"Vega": "Arial", "Nova": "Georgia"})), ("note", json!("Marca"))] {
             let (_parent, mut ws) = project_without_a_library(true);
             let id = ws.documents[0].id.clone();

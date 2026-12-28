@@ -201,7 +201,7 @@ test("tells which library the project now uses before updating it", async ({ pag
   await run(page, "Atualizar e rodar").click();
   const dialog = page.getByRole("dialog", { name: "Atualizar o projeto?" });
   await expect(dialog).toContainText("O projeto passou a usar 1 biblioteca: zod.");
-  // Installing in an app of Figmify needs no command to be read.
+  // Installing in an app of Braid needs no command to be read.
   await expect(dialog).not.toContainText("npm install");
   await button(dialog, "Atualizar e rodar").click();
   await expectAppOpen(page);
@@ -1101,7 +1101,7 @@ test("the card of App follows a run from the click to the app", async ({ page })
   expect(await requests(page)).toEqual([]);
 
   await button(browser(page), "Rodar projeto").click();
-  await expect(button(browser(page).locator(".figmify-canvas-grid"), "Cancelar instalação")).toBeVisible();
+  await expect(button(browser(page).locator(".braid-canvas-grid"), "Cancelar instalação")).toBeVisible();
   await expect(browser(page)).toContainText(soon);
   await expect(button(browser(page), "Rodar projeto")).toHaveCount(0);
   await page.evaluate(() => { window.devServerStayStarting = true; });
@@ -1206,7 +1206,7 @@ test("the card of App says when the app runs, can be chosen or has no address", 
   await expect(button(browser(page), "Abrir no App")).toBeEnabled();
   await expect(button(browser(page), "Rodar projeto")).toHaveCount(0);
 
-  await update(page, { status: "running", external: false, url: null, port: null, error: "A porta 1420 é reservada ao Figmify." });
+  await update(page, { status: "running", external: false, url: null, port: null, error: "A porta 1420 é reservada ao Braid." });
   await expect(browser(page)).toContainText("O servidor está em execução, mas o endereço dele não pode ser aberto aqui.");
   await expect(browser(page).getByRole("button", { name: /Rodar|Iniciar|Ver app/ })).toHaveCount(0);
   await expect(button(browser(page), "Ver saída")).toBeVisible();
@@ -1317,7 +1317,7 @@ test("stopping in Code while a restart is still checking leaves the server stopp
 });
 
 test("a server without an address shows its output instead of an empty browser", async ({ page }) => {
-  const blocked = "A porta 1420 é reservada ao Figmify.";
+  const blocked = "A porta 1420 é reservada ao Braid.";
   await open(page, plan(shop));
   await page.evaluate(() => { window.devServerStayStarting = true; });
   await run(page).click();
@@ -1439,7 +1439,7 @@ test("fits the narrowest window with its longest text and long names", async ({ 
 });
 
 // The app of an approved project starts and opens on its own when Desenvolvedor appears.
-const grid = (page) => browser(page).locator(".figmify-canvas-grid");
+const grid = (page) => browser(page).locator(".braid-canvas-grid");
 const environments = (page) => read(page, "environmentRequests");
 const unapproved = "Os comandos deste projeto ainda não foram aprovados.";
 const chooseVite = "Há um servidor Vite em execução. Escolha qual usar.";
@@ -1765,7 +1765,7 @@ test("an app that fails after it opened on its own shows its output", async ({ p
 });
 
 test("a server that starts on its own without an address says why in the center", async ({ page }) => {
-  const blocked = "A porta 1420 é reservada ao Figmify.";
+  const blocked = "A porta 1420 é reservada ao Braid.";
   await page.evaluate(() => { window.devServerStayStarting = true; });
   await open(page, plan(shop));
   await openDeveloper(page);
@@ -2443,7 +2443,7 @@ test("a page opened by the person is shared again the next time", async ({ page 
 });
 
 const rememberSharing = (page, project) => page.evaluate((path) => {
-  localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project: path, value: true }]));
+  localStorage.setItem("braid.browser-sharing", JSON.stringify([{ project: path, value: true }]));
 }, project);
 
 test("choosing another project waits for the page that is opening for the agent", async ({ page }) => {

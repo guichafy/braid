@@ -117,7 +117,7 @@ export function LiveComponentPreview({
     }
     function cancel() {
       cleanup();
-      win?.postMessage({ type: "figmify:cancel-links", requestId: id, token }, targetOrigin);
+      win?.postMessage({ type: "braid:cancel-links", requestId: id, token }, targetOrigin);
       reject(signal.reason ?? new Error("O inspetor não respondeu. Confira a prévia e analise novamente."));
     }
     // Bound inactivity even for a large catalog if a navigation replaces the inspector.
@@ -126,7 +126,7 @@ export function LiveComponentPreview({
     signal.addEventListener("abort", cancel, { once: true });
     function receive(event: MessageEvent) {
       if (event.origin !== targetOrigin || event.source !== win || event.data?.requestId !== id) return;
-      if (event.data.type === "figmify:linked-progress") {
+      if (event.data.type === "braid:linked-progress") {
         const done = event.data.done;
         if (!Number.isInteger(done) || done <= completed || done > queries.length) return;
         completed = done;
@@ -135,7 +135,7 @@ export function LiveComponentPreview({
         onProgress(done);
         return;
       }
-      if (event.data.type !== "figmify:linked-results" || !Array.isArray(event.data.results)
+      if (event.data.type !== "braid:linked-results" || !Array.isArray(event.data.results)
           || event.data.results.length !== queries.length) return;
       cleanup();
       resolve(event.data.results.map((result: Record<string, unknown>) => ({
@@ -150,7 +150,7 @@ export function LiveComponentPreview({
       })));
     }
     window.addEventListener("message", receive);
-    win.postMessage({ type: "figmify:measure-links", requestId: id, token, queries, plans, context }, targetOrigin);
+    win.postMessage({ type: "braid:measure-links", requestId: id, token, queries, plans, context }, targetOrigin);
   }), [targetOrigin, token]);
 
   const sendUpdate = () => {
@@ -158,7 +158,7 @@ export function LiveComponentPreview({
     if (!win || !targetOrigin) return;
     win.postMessage(
       {
-        type: "figmify:inspector-update",
+        type: "braid:inspector-update",
         token,
         ...latestCmdRef.current,
         requestId: ++requestId.current,
@@ -195,11 +195,11 @@ export function LiveComponentPreview({
       const data = event.data as Record<string, unknown> | null;
       if (!data || typeof data !== "object") return;
 
-      if (data.type === "figmify:inspector-ready") {
+      if (data.type === "braid:inspector-ready") {
         readyRef.current = true;
         setIframeLoaded(true);
         sendUpdate();
-      } else if (data.type === "figmify:inspector-state") {
+      } else if (data.type === "braid:inspector-state") {
         const theme = latestCmdRef.current.themeOverrides;
         if (theme && (data.themeRevision !== theme.revision || data.isolated !== true)) return;
         if ((theme || latestCmdRef.current.comparison) &&
@@ -228,7 +228,7 @@ export function LiveComponentPreview({
               : {},
           currentPath: String(data.currentPath ?? "/"),
         });
-      } else if (data.type === "figmify:inspector-pick") {
+      } else if (data.type === "braid:inspector-pick") {
         const pickedId = typeof data.componentId === "string" ? data.componentId : "";
         const pickedIndex = typeof data.instanceIndex === "number" ? data.instanceIndex : 0;
         if (pickedId) {
@@ -251,7 +251,7 @@ export function LiveComponentPreview({
     if (rescanNonce === 0) return;
     const win = iframeRef.current?.contentWindow;
     if (!win || !targetOrigin) return;
-    win.postMessage({ type: "figmify:inspector-rescan", token }, targetOrigin);
+    win.postMessage({ type: "braid:inspector-rescan", token }, targetOrigin);
   }, [rescanNonce, targetOrigin, token]);
 
   const activeState = inspectorState && inspectorState.componentId === component.id ? inspectorState : null;

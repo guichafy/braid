@@ -5,7 +5,7 @@ export function PendingScreen({ name, file }: { name: string; file: string }) {
       <p className="text-sm font-medium">Falta implementar esta tela</p>
       <h1 className="text-4xl font-bold tracking-tight break-words">{name}</h1>
       <p className="border-l-4 border-brand pl-4">
-        No Figmify, selecione a tela no Canvas e clique em <strong>Implementar</strong>. O código
+        No Braid, selecione a tela no Canvas e clique em <strong>Implementar</strong>. O código
         dela fica em <code className="break-words">{file}</code>.
       </p>
       <a href="#/" className="w-fit underline">

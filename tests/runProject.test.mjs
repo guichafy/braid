@@ -189,7 +189,7 @@ test("shows the Node.js that an existing repository asks for", () => {
   assert.equal(nodeNote(app, report({ required: null })), "");
   assert.equal(nodeNote(app, null), "");
   assert.equal(nodeNote(null, report()), "");
-  // Checked before running, so it is never why an app of Figmify failed.
+  // Checked before running, so it is never why an app of Braid failed.
   assert.equal(nodeNote({ ...app, install: { ...app.install, created: true } }, report()), "");
 });
 
@@ -302,7 +302,7 @@ test("remembers the last script and the sharing of each project", (t) => {
   rememberSharing("/loja", false);
   assert.equal(savedSharing("/loja"), false);
   assert.equal(savedSharing("/blog"), null);
-  assert.deepEqual([...data.keys()], ["figmify.project-scripts", "figmify.browser-sharing"]);
+  assert.deepEqual([...data.keys()], ["braid.project-scripts", "braid.browser-sharing"]);
   rememberScript("/blog", "root:dev");
   rememberSharing("/blog", true);
   forgetScript("/loja");
@@ -316,8 +316,8 @@ test("remembers the last script and the sharing of each project", (t) => {
   // The first page of a created project was shared without a choice.
   endSharing("/loja", true);
   assert.equal(savedSharing("/loja"), false);
-  data.set("figmify.project-scripts", '[{"project":"/loja","value":true}]');
-  data.set("figmify.browser-sharing", '[{"project":"/loja","value":"sim"}]');
+  data.set("braid.project-scripts", '[{"project":"/loja","value":true}]');
+  data.set("braid.browser-sharing", '[{"project":"/loja","value":"sim"}]');
   assert.equal(lastScript("/loja"), null);
   assert.equal(savedSharing("/loja"), null);
 });
@@ -330,11 +330,11 @@ test("a page opened without a click is shared only by a choice or in a project j
 });
 
 test("an unasked page is shared only with a local agent that has no session yet", () => {
-  const page = { saved: null, createdByFigmify: true, localAgent: true, connected: false };
+  const page = { saved: null, createdByBraid: true, localAgent: true, connected: false };
   assert.equal(opensShared(page), true);
   assert.equal(opensShared({ ...page, localAgent: false }), false);
   assert.equal(opensShared({ ...page, connected: true }), false);
   assert.equal(opensShared({ ...page, saved: false }), false);
-  assert.equal(opensShared({ ...page, createdByFigmify: false }), false);
-  assert.equal(opensShared({ ...page, createdByFigmify: false, saved: true }), true);
+  assert.equal(opensShared({ ...page, createdByBraid: false }), false);
+  assert.equal(opensShared({ ...page, createdByBraid: false, saved: true }), true);
 });

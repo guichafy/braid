@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use parking_lot::Mutex;
 use tauri::http::{header, Request, Response, StatusCode};
 
-pub const SCHEME: &str = "figmify-image";
+pub const SCHEME: &str = "braid-image";
 
 /// The pages of the app itself. A project opened in a frame may show an address, but never read its bytes.
 const ORIGINS: [&str; 3] = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];

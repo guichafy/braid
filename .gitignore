@@ -13,13 +13,13 @@ src-tauri/gen/schemas/
 src-tauri/WixTools/
 **/*.rs.bk
 
-# Figmify runtime & local test outputs
-.figmify/
-.figmify-tmp/
+# Braid runtime & local test outputs
+.braid/
+.braid-tmp/
 # Left behind by an interrupted run of the browser tests
-.figmify-react-test-*/
-src-tauri/.figmify/
-src-tauri/figmify.connect.json
+.braid-react-test-*/
+src-tauri/.braid/
+src-tauri/braid.connect.json
 src-tauri/generated/
 generated/
 

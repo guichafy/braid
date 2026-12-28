@@ -46,7 +46,7 @@ function LookPreview({ look }: { look: DesignLook }) {
       <details>
         <summary className="w-fit cursor-pointer rounded text-xs font-medium text-accent hover:underline">Ver src/styles/theme.css</summary>
         <pre tabIndex={0} aria-label="Conteúdo de src/styles/theme.css"
-          className="figmify-scroll mt-2 max-h-44 overflow-auto rounded-lg border border-line bg-surface p-3 font-mono text-[11px]">{look.css}</pre>
+          className="braid-scroll mt-2 max-h-44 overflow-auto rounded-lg border border-line bg-surface p-3 font-mono text-[11px]">{look.css}</pre>
       </details>
     </div>
   );
@@ -90,7 +90,7 @@ export function DesignStart({ plan, agentName, onApply, onSkip }: Props) {
   }
 
   return (
-    <dialog ref={dialog} className="figmify-dialog" aria-labelledby={title}
+    <dialog ref={dialog} className="braid-dialog" aria-labelledby={title}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onSkip();
@@ -101,7 +101,7 @@ export function DesignStart({ plan, agentName, onApply, onSkip }: Props) {
           O projeto está pronto. Se quiser, o app já pode abrir com as páginas e as cores do arquivo importado.
         </p>
       </div>
-      <div className="figmify-scroll min-h-0 flex-1 overflow-y-auto px-6 pb-5">
+      <div className="braid-scroll min-h-0 flex-1 overflow-y-auto px-6 pb-5">
       <fieldset disabled={busy} className="min-w-0 space-y-6 text-[13px] text-body">
         {screens.length > 0 && (
           <section aria-labelledby={`${title}-screens`}>

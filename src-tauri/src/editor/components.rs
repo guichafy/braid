@@ -70,7 +70,7 @@ pub fn convert_node_to_component(
             .chars()
             .map(|c| if c.is_alphanumeric() { c } else { '-' })
             .collect();
-        format!("figmify:{}:{}", slug.trim_matches('-'), target.id)
+        format!("braid:{}:{}", slug.trim_matches('-'), target.id)
     });
     target.component_key = Some(ckey.clone());
 
@@ -83,7 +83,7 @@ pub fn convert_node_to_component(
         is_component_set: false,
         width: target.width,
         height: target.height,
-        description: Some("Created in Figmify".into()),
+        description: Some("Created in Braid".into()),
         variant_properties: target.variant_properties.keys().cloned().collect(),
     };
     upsert_catalog_entry(doc, entry);
@@ -113,7 +113,7 @@ pub fn create_component_set_from_node(
     base_node.node_type = "SYMBOL".into();
     base_node.instance_ref = None;
     base_node.name = "variant=Primary, size=md".into();
-    base_node.component_key = Some(format!("figmify:{}:primary", slugify(&clean_name)));
+    base_node.component_key = Some(format!("braid:{}:primary", slugify(&clean_name)));
     base_node.variant_properties = HashMap::from([
         ("variant".into(), "Primary".into()),
         ("size".into(), "md".into()),
@@ -125,7 +125,7 @@ pub fn create_component_set_from_node(
     let mut variant2 = base_node.clone();
     reassign_guids_recursive_pub(&mut variant2, &mut next_local);
     variant2.name = "variant=Secondary, size=md".into();
-    variant2.component_key = Some(format!("figmify:{}:secondary", slugify(&clean_name)));
+    variant2.component_key = Some(format!("braid:{}:secondary", slugify(&clean_name)));
     variant2.variant_properties = HashMap::from([
         ("variant".into(), "Secondary".into()),
         ("size".into(), "md".into()),
@@ -193,7 +193,7 @@ pub fn create_component_set_from_node(
             wrap: true,
         }),
         text: None,
-        component_key: Some(format!("figmify:set:{}", slugify(&clean_name))),
+        component_key: Some(format!("braid:set:{}", slugify(&clean_name))),
         is_component_set: true,
         instance_ref: None,
         bound_variables: HashMap::new(),
@@ -266,7 +266,7 @@ pub fn add_variant_to_component_set(
 
     next_var.name = formatted_name.clone();
     next_var.component_key = Some(format!(
-        "figmify:{}:{}",
+        "braid:{}:{}",
         slugify(&set_node.name),
         slugify(&formatted_name)
     ));

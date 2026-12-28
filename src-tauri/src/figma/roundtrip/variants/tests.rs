@@ -305,8 +305,8 @@ fn an_inner_instance_can_override_placement_and_control_then_follow_its_componen
     changes[4]["gridColumnSpan"] = json!(2);
     changes[4]["gridColumnAnchor"] = key("7:1");
     changes[4]["pluginData"] = json!([
-        { "pluginID": "figmify", "key": "liveControl", "value": "true" },
-        { "pluginID": "figmify", "key": "boundVariables", "value": r#"{"opacity":"7:2"}"# },
+        { "pluginID": "braid", "key": "liveControl", "value": "true" },
+        { "pluginID": "braid", "key": "boundVariables", "value": r#"{"opacity":"7:2"}"# },
     ]);
     let (mut doc, raw) = file(changes);
     let first = node(&doc, USE).children[0].id.clone();
@@ -334,13 +334,13 @@ fn editing_a_component_cell_does_not_pin_its_old_grid_or_control_on_outer_instan
     use crate::figma::grid::Grid;
     let mut changes = nested();
     changes[4]["gridColumnSpan"] = json!(2);
-    changes[4]["pluginData"] = json!([{ "pluginID": "figmify", "key": "liveControl", "value": "true" }]);
+    changes[4]["pluginData"] = json!([{ "pluginID": "braid", "key": "liveControl", "value": "true" }]);
     changes.push(change("5:21", "0:1", "INSTANCE", "Duas linhas", of(LIST, json!([
         { "guidPath": { "guids": [key(FIRST)] }, "gridRowSpan": 2 },
     ]))));
     changes.push(change("5:22", "0:1", "INSTANCE", "Quatro colunas", of(LIST, json!([
         { "guidPath": { "guids": [key(FIRST)] }, "gridColumnSpan": 4,
-          "pluginData": [{ "pluginID": "figmify", "key": "liveControl", "value": "false" }] },
+          "pluginData": [{ "pluginID": "braid", "key": "liveControl", "value": "false" }] },
     ]))));
     let (mut doc, raw) = file(changes);
     let mut edited = apply(&mut doc, vec![update(FIRST, NodePatch {

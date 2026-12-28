@@ -7,7 +7,7 @@ import type {
   TokenProposalMapping,
 } from "../types/index.ts";
 
-export const TOKEN_PROPOSAL_FENCE = "figmify-token-proposal";
+export const TOKEN_PROPOSAL_FENCE = "braid-token-proposal";
 
 const ALLOWED_FORMATS = new Set([
   "tailwind-v4",
@@ -76,13 +76,13 @@ function asStringRecord(value: unknown): Record<string, string> {
 }
 
 /**
- * Extract and strictly validate the latest closed ```figmify-token-proposal``` JSON block
+ * Extract and strictly validate the latest closed ```braid-token-proposal``` JSON block
  * emitted by Devin ACP (or the local simulator). Never throws on malformed assistant text.
  *
  * With a baseline, the agent only wrote what differs from it, and the rest comes from there.
  */
 export function extractTokenProposal(text: string, baseline?: TokenBaseline | null): TokenProposal | null {
-  const regex = /^`{3}figmify-token-proposal[^\n]*\n([\s\S]*?)^`{3}[ \t]*\r?$/gm;
+  const regex = /^`{3}braid-token-proposal[^\n]*\n([\s\S]*?)^`{3}[ \t]*\r?$/gm;
   let lastRaw: string | null = null;
   for (const match of text.matchAll(regex)) {
     lastRaw = match[1].trim();
@@ -163,7 +163,7 @@ export function parseTokenProposalJson(raw: unknown, baseline?: TokenBaseline | 
       usageHint: token.usageHint,
       modeValues: token.modeValues,
       action: token.differs ? "update_value" : "map_existing",
-      reason: token.differs ? "Vínculo do projeto com valor diferente do Figma" : "Encontrado no projeto pelo Figmify",
+      reason: token.differs ? "Vínculo do projeto com valor diferente do Figma" : "Encontrado no projeto pelo Braid",
       inferredFromLayers: token.inferredFromLayers,
     });
   }

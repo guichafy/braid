@@ -1,6 +1,6 @@
 //! Run with cargo test --test devin_acp -- --ignored and an authenticated CLI.
 //! Exercises the real handshake and discovery, without sending a prompt.
-use figmify_lib::acp::{
+use braid_lib::acp::{
     client::AcpClientManager,
     inventory,
     protocol::{AcpHarnessConfig, PermissionMode},

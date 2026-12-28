@@ -78,7 +78,7 @@
       });
       return;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE || node.matches("script,style,noscript,template,iframe,object,vite-error-overlay,#__figmify-inspector-host")) return;
+    if (node.nodeType !== Node.ELEMENT_NODE || node.matches("script,style,noscript,template,iframe,object,vite-error-overlay,#__braid-inspector-host")) return;
     const s = getComputedStyle(node);
     if (s.display === "none" || s.visibility === "hidden" || +s.opacity === 0) return;
     const r = node.getBoundingClientRect();

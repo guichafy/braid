@@ -38,7 +38,7 @@ export function RegistryDirectory({ project, listings, disabled, action, onList,
           <RefreshCw className="size-3.5" />{pending === "directory" ? "Consultando…" : "Atualizar diretório"}
         </button>
       </div>
-      <p>O diretório vem de ui.shadcn.com, com uma seleção inicial do Figmify no topo e os demais em ordem alfabética. Os registries são mantidos por terceiros.
+      <p>O diretório vem de ui.shadcn.com, com uma seleção inicial do Braid no topo e os demais em ordem alfabética. Os registries são mantidos por terceiros.
         {" "}<strong>Usar no projeto</strong> grava a origem em <code>components.json</code>, sem instalar nada.</p>
       <details>
         <summary className="cursor-pointer font-medium text-accent">Cadastrar outro endereço</summary>

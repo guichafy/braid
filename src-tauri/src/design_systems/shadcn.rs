@@ -328,12 +328,12 @@ pub(crate) fn context(ws: &crate::workspace::WorkspaceState) -> Value {
 
 pub(crate) fn guidance(
     ws: &crate::workspace::WorkspaceState,
-    figmify: bool,
+    braid: bool,
     shadcn: bool,
     omit_shadcn: bool,
 ) -> String {
     let mut out = format!("\nshadcn/ui — dados do projeto: {}\nA base do perfil orienta a geração inicial. Para cada componente existente, confira suas props e os imports do próprio arquivo. Um projeto pode combinar Radix UI (asChild), Base UI (render) e React Aria (onPress). Os pacotes declarados não garantem que um componente os use.\n", context(ws));
-    if figmify {
+    if braid {
         out.push_str("Consulte get_shadcn_context para atualizar a configuração e list_components com query para distinguir exports do repositório de sugestões do perfil. fileLibraries indica as bibliotecas importadas no arquivo, que pode ter vários exports. ");
     }
     let cli = super::shadcn_cli::PACKAGE;

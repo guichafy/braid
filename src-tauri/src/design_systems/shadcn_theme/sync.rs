@@ -3,7 +3,7 @@ use super::*;
 use crate::acp::files::write_scoped_file;
 use crate::design_systems::{registry, DesignSystemStore, PROFILES_FILE};
 use crate::figma::parser::ParsedFigDocument;
-use crate::workspace::web_app::{is_figmify_app, THEME_FILE};
+use crate::workspace::web_app::{is_braid_app, THEME_FILE};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::PathBuf};
@@ -541,10 +541,10 @@ fn verify_layout(sync: &CodeSyncPlan) -> AppResult<String> {
         ));
     }
     let theme = comments.replace_all(text(THEME_FILE), "");
-    if !is_figmify_app(&sync.root) || !text(PROJECT).contains("export const project = {")
+    if !is_braid_app(&sync.root) || !text(PROJECT).contains("export const project = {")
         || !Regex::new(r"^\s*:root\s*\{\s*--brand:[^;{}]+;\s*--brand-foreground:[^;{}]+;[^{}]*\}\s*(?:\.dark\s*\{[^{}]*\}\s*)?$").unwrap().is_match(&theme)
     {
-        return Err(AppError::InvalidInput("Não foi possível confirmar que a folha inteira pertence ao tema gerado pelo Figmify.".into()));
+        return Err(AppError::InvalidInput("Não foi possível confirmar que a folha inteira pertence ao tema gerado pelo Braid.".into()));
     }
     Ok(theme.into_owned())
 }
@@ -605,7 +605,7 @@ fn css_changes(previous: &str, declarations: &str) -> Vec<String> {
 }
 
 fn conflicting_profile() -> AppError {
-    AppError::InvalidInput("O perfil ou uma referência do tema mudou fora do Figmify. Reabra o projeto antes de sincronizar.".into())
+    AppError::InvalidInput("O perfil ou uma referência do tema mudou fora do Braid. Reabra o projeto antes de sincronizar.".into())
 }
 
 fn describe_reference(change: &studio::ThemeChange, after: Option<&String>) -> String {
@@ -627,7 +627,7 @@ fn describe_reference(change: &studio::ThemeChange, after: Option<&String>) -> S
     format!("{mode} · {} · {before} → {after}", change.token)
 }
 
-// Work on the current JSON, including nested data unknown to this version of Figmify.
+// Work on the current JSON, including nested data unknown to this version of Braid.
 // Only a field in the reviewed delta may displace an existing value.
 fn merge_references(
     profile: &mut Value,
@@ -705,7 +705,7 @@ fn profiles(
         );
     };
     let invalid =
-        || AppError::InvalidInput("O arquivo .figmify/design-systems.json é inválido.".into());
+        || AppError::InvalidInput("O arquivo .braid/design-systems.json é inválido.".into());
     let previous: DesignSystemStore = serde_json::from_str(&raw).map_err(|_| invalid())?;
     let mut next: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
     let mut changes = Vec::new();
@@ -715,7 +715,7 @@ fn profiles(
             .take(8)
             .map(|b| format!("{b:02x}"))
             .collect();
-        let name = format!(".figmify/design-systems-backup-{hash}.json");
+        let name = format!(".braid/design-systems-backup-{hash}.json");
         sync.track(&name, false)?;
         if sync.originals[&name].as_ref().is_some_and(|v| v != &raw) {
             return Err(AppError::InvalidInput(
@@ -767,7 +767,7 @@ fn profiles(
     sync.stage(PROFILES_FILE, serde_json::to_string_pretty(&next)?, changes)
 }
 
-/// An app whose files Figmify recognizes, read before any of them is planned to change.
+/// An app whose files Braid recognizes, read before any of them is planned to change.
 struct VerifiedApp {
     sync: CodeSyncPlan,
     config: Value,
@@ -1199,7 +1199,7 @@ mod tests {
             .unwrap()
             .contains("project-only"));
         let backup = &review.files[0].path;
-        assert!(backup.starts_with(".figmify/design-systems-backup-"));
+        assert!(backup.starts_with(".braid/design-systems-backup-"));
         assert!(!root.join(backup).exists());
         assert_eq!(fs::read_to_string(root.join(PROFILES_FILE)).unwrap(), raw);
         let (_, written) = apply_reviewed_theme(&mut ws, &input, &preview.review_id).unwrap();

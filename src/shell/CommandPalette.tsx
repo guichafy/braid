@@ -82,7 +82,7 @@ export function CommandPalette({ open, setOpen, handlers }: {
           }} />
         <kbd className="text-[10px] text-muted">Esc</kbd>
       </div>
-      <div role="listbox" id="command-results" aria-label="Comandos disponíveis" className="figmify-scroll max-h-[52vh] overflow-auto p-2 text-xs">
+      <div role="listbox" id="command-results" aria-label="Comandos disponíveis" className="braid-scroll max-h-[52vh] overflow-auto p-2 text-xs">
         {matches.map((id) => {
           const keys = shortcut(id);
           return <button key={id} type="button" tabIndex={-1} id={"command-" + id} role="option" aria-selected={id === active}

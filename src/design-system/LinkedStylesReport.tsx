@@ -215,7 +215,7 @@ export function LinkedStylesReport({ entries, documents, catalog, selection, sel
     </button>
     <button type="button" className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] text-muted hover:bg-hover hover:text-ink"
       disabled={loading} onClick={configure}><SlidersHorizontal size={13} /> Contexto das prévias{contextTitle && ` (${context?.providers.length})`}</button>
-    <dialog className="figmify-dialog text-xs" style={{ maxWidth: "min(860px, calc(100vw - 32px))" }}
+    <dialog className="braid-dialog text-xs" style={{ maxWidth: "min(860px, calc(100vw - 32px))" }}
       ref={dialog} aria-labelledby="linked-styles-title" onClose={() => { scanController.current?.abort(); setConfiguring(false); }}
       onCancel={(e) => { if (!canClose) e.preventDefault(); }}>
       {configuring ? <PreviewContextForm initial={context} storageKey={storageKey} catalog={catalog}
@@ -252,7 +252,7 @@ export function LinkedStylesReport({ entries, documents, catalog, selection, sel
           </button>
         </div>}
       </header>
-      <div className="figmify-scroll min-h-0 divide-y divide-line overflow-y-auto">
+      <div className="braid-scroll min-h-0 divide-y divide-line overflow-y-auto">
         {!review && result && !visible.length && <p className="p-5 text-muted">Nenhum vínculo corresponde ao filtro.</p>}
         {!review && visible.map((row) => (
           <section key={row.id} aria-label={row.label} className="space-y-2 px-5 py-3.5">

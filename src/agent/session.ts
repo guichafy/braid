@@ -102,7 +102,7 @@ const PERMISSION_MODES: Record<AgentProvider, Record<AgentPermissionMode, Permis
   codex: {
     manual: {
       label: "Manual",
-      description: "O Codex usa workspace-write com confirmação extra do Figmify para gravações via ACP. Em Designer, opera em read-only sem escrever no repositório.",
+      description: "O Codex usa workspace-write com confirmação extra do Braid para gravações via ACP. Em Designer, opera em read-only sem escrever no repositório.",
     },
     edit: {
       label: "Edit",

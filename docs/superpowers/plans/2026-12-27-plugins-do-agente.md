@@ -2,7 +2,7 @@
 
 > **Para agentes:** SUB-SKILL OBRIGATÓRIA: use `superpowers:subagent-driven-development` ou `superpowers:executing-plans` para implementar este plano tarefa por tarefa. Os passos usam caixas (`- [ ]`) para acompanhamento.
 
-**Objetivo:** o Figmify decide, mostra e entrega tudo o que o agente recebe (plugins, skills, MCPs e instruções), sem herdar a configuração pessoal, e o MCP do Figmify deixa de repetir o do shadcn.
+**Objetivo:** o Braid decide, mostra e entrega tudo o que o agente recebe (plugins, skills, MCPs e instruções), sem herdar a configuração pessoal, e o MCP do Braid deixa de repetir o do shadcn.
 
 **Arquitetura:** plugin, skill avulsa e MCP avulso viram um só tipo, `Package`: um conjunto de arquivos com digest e itens que podem ser ligados. Os arquivos aprovados ficam nos dados do app, e cada sessão recebe uma pasta montada só com os itens ligados. O isolamento por agente fica em `acp/isolation.rs` e vale em toda conexão que não seja do simulador, mesmo sem nenhum item.
 
@@ -55,7 +55,7 @@
 | `…/plugins/catalog.rs` | Ler `marketplace.json` e resolver origens | 5 |
 | `…/plugins/secrets.rs` | Chaves no cofre do sistema | 6 |
 | `src-tauri/src/acp/isolation.rs` | Ambiente e parâmetros de sessão por agente | 2 |
-| `src-tauri/src/acp/sign_in.rs` | Login do Codex na pasta do Figmify | 2 |
+| `src-tauri/src/acp/sign_in.rs` | Login do Codex na pasta do Braid | 2 |
 | `src-tauri/src/acp/devin_repository.rs` | O que o Devin executaria do repositório, e o aceite | 2 |
 | `src/design-system/plugins/PluginsView.tsx` | As três visões e a barra de mudanças | 2 |
 | `src/design-system/plugins/PackageList.tsx` | Linhas com itens e botões | 2 |
@@ -145,13 +145,13 @@ pub(crate) fn digest(files: &[PackageFile]) -> String   // name, bytes and the e
 Regras fixas:
 
 - Um plugin tem manifesto em `.claude-plugin/plugin.json`, `plugin.json` ou `.codex-plugin/plugin.json`, nesta ordem. `entry` é a entrada do marketplace. Itens vêm da união de manifesto, `entry` e pastas padrão, sem repetir. Uma entrada na raiz do marketplace que lista `skills` oferece só essas.
-- Com `entry`, `read_package` acrescenta aos arquivos `.figmify-entry.json`, um JSON canônico só com os campos que mudam o resultado. Assim, o digest e a cópia salva incluem a entrada, e a leitura seguinte, sem `entry`, dá o mesmo pacote. Texto de catálogo e o endereço em `source` ficam de fora. Se nada sobrar, o arquivo não é criado.
+- Com `entry`, `read_package` acrescenta aos arquivos `.braid-entry.json`, um JSON canônico só com os campos que mudam o resultado. Assim, o digest e a cópia salva incluem a entrada, e a leitura seguinte, sem `entry`, dá o mesmo pacote. Texto de catálogo e o endereço em `source` ficam de fora. Se nada sobrar, o arquivo não é criado.
 - Um arquivo do autor com esse nome é recusado quando há `entry`. Sem ela, é lido como a entrada, porque uma releitura tem essa mesma forma e o conteúdo é revisado como o de um manifesto. Ele nunca chega à pasta da sessão.
-- Um plugin chamado `figmify`, em qualquer caixa, é recusado.
+- Um plugin chamado `braid`, em qualquer caixa, é recusado.
 - Uma skill avulsa tem `SKILL.md` na raiz. Um MCP avulso tem só `.mcp.json`, com um servidor.
 - Ids: `skill:<pasta>`, `mcp:<nome>`, `command:<nome>`, `agent:<nome>` e `hook:<Evento>:<32 dígitos do sha256 do JSON com matcher e hook>`. Um hook alterado vira outro item.
 - `unsupported` recebe os nomes legíveis: `LSP`, `Monitores`, `Temas`, `Executáveis`, `Estilos de resposta`, `Fluxos de trabalho`, `Configurações do plugin` e os campos desconhecidos do manifesto. Formas que os tipos não comportam, como comandos escritos no manifesto e MCPs com `headersHelper`, entram como `Comando <nome>` e `MCP <nome>`. Um campo de MCP que não é entregue vira `Campo <campo> do MCP <nome>`, e um `SKILL.md` fora dos lugares lidos vira `Skill <pasta>`. Em uma entrada na raiz do marketplace, uma só linha avisa que há outras skills.
-- MCP chamado `figmify` ou `chrome-devtools` e MCP com transporte `sse` ou `ws` vão para `unsupported` como `MCP <nome>`.
+- MCP chamado `braid` ou `chrome-devtools` e MCP com transporte `sse` ou `ws` vão para `unsupported` como `MCP <nome>`.
 - `warnings` de uma skill cita `allowed-tools` que libera `Bash`, `PowerShell` ou `Monitor` e linhas com `` !`comando` ``.
 - `digest` é próprio dos pacotes. `toolkit::digest`, que fixa a skill do shadcn, não muda.
 
@@ -183,12 +183,12 @@ Regras fixas:
 ```rust
 pub(crate) enum Scope { Project(PathBuf), Default(String) }
 pub(crate) struct Approval { pub source: String, pub version: String, pub digest: String, pub on: BTreeSet<String> }
-pub(crate) struct DefaultSet { pub figmify: bool, pub packages: BTreeMap<String, Approval> }
-impl DefaultSet { pub fn digest(&self) -> String }   // packages only: `figmify` is just an initial value
+pub(crate) struct DefaultSet { pub braid: bool, pub packages: BTreeMap<String, Approval> }
+impl DefaultSet { pub fn digest(&self) -> String }   // packages only: `braid` is just an initial value
 pub(crate) struct ProjectState {
     pub connected: BTreeSet<String>,            // default keys that this project follows or was authorized for
     pub dismissed: BTreeSet<String>,
-    pub figmify: Option<bool>,                  // None until the first connection copies the initial value
+    pub braid: Option<bool>,                  // None until the first connection copies the initial value
     pub repository: BTreeMap<String, String>,   // repository item id → hash that was included
     pub packages: BTreeMap<String, BTreeMap<String, Approval>>, // profile id → approvals, only when customized
     pub seen_default: BTreeMap<String, String>, // profile id → digest of the default last accepted or refused
@@ -211,7 +211,7 @@ pub(crate) fn builtin(key: &str) -> AppResult<Vec<(Approval, Vec<PackageFile>)>>
 Regras fixas:
 
 - `shadcn-ui` e `shadcn-base-ui` dividem a chave `shadcn`.
-- `builtin("shadcn")` tem um plugin `shadcn`, com todos os itens ligados: `.claude-plugin/plugin.json`, `skills/shadcn/**` de `toolkit::official_files` e `.mcp.json` com `npx --yes shadcn@4.24.1 mcp`. As outras chaves não trazem nada. `source` é `figmify`, e `version` é `4.24.1`.
+- `builtin("shadcn")` tem um plugin `shadcn`, com todos os itens ligados: `.claude-plugin/plugin.json`, `skills/shadcn/**` de `toolkit::official_files` e `.mcp.json` com `npx --yes shadcn@4.24.1 mcp`. As outras chaves não trazem nada. `source` é `braid`, e `version` é `4.24.1`.
 - Sem arquivo gravado, `default_set` devolve o incluído no app. Gravado, vale o gravado, mesmo que o app traga uma versão nova.
 - Pastas: `files/<digest>/`, `defaults/<sha256 da chave>.json` e `projects/<sha256 do caminho>.json`. Gravações por `write_private_atomic`. Arquivos entram por pasta temporária e `rename`.
 - Um JSON corrompido é erro, nunca um estado vazio.
@@ -224,7 +224,7 @@ Regras fixas:
 #[test] fn a_changed_or_linked_copy_is_refused()
 #[test] fn the_two_shadcn_profiles_share_one_default()
 #[test] fn the_builtin_default_is_the_shadcn_plugin_with_skill_and_server()
-// on == {"mcp:shadcn","skill:shadcn"}; the default of "other" is empty and has figmify: true
+// on == {"mcp:shadcn","skill:shadcn"}; the default of "other" is empty and has braid: true
 #[test] fn a_saved_default_survives_a_new_builtin_version()
 #[test] fn a_corrupt_state_is_an_error_and_not_an_empty_set()
 ```
@@ -304,12 +304,12 @@ pub(crate) fn remove_stale(store: &PluginStore, older_than: Duration)
 
 Regras fixas:
 
-- As pastas de sessão ficam no cache do sistema (`dirs::cache_dir()/dev.figmify.app/plugin-sessions`), porque um hook sem aspas falha em caminhos com espaço. Pacotes, escolhas e `data/<nome>/` continuam nos dados do app. Abaixo, `sessions/` é essa pasta.
+- As pastas de sessão ficam no cache do sistema (`dirs::cache_dir()/dev.braid.app/plugin-sessions`), porque um hook sem aspas falha em caminhos com espaço. Pacotes, escolhas e `data/<nome>/` continuam nos dados do app. Abaixo, `sessions/` é essa pasta.
 - `sessions/<digest do conjunto>/plugins/<nome>/` e `sessions/<digest>/shared/.agents/skills/<plugin>--<skill>/`. A pasta é imutável: montada ao lado e movida com `rename`. Se já existir, o conteúdo é conferido antes de reutilizar.
-- O manifesto é novo e só declara o que está ligado. Skills e MCPs avulsos e o pacote `Repository` vão em um plugin `figmify`. Os hooks do repositório continuam usando `${CLAUDE_PROJECT_DIR}`. Um plugin de terceiros com esse nome é recusado.
+- O manifesto é novo e só declara o que está ligado. Skills e MCPs avulsos e o pacote `Repository` vão em um plugin `braid`. Os hooks do repositório continuam usando `${CLAUDE_PROJECT_DIR}`. Um plugin de terceiros com esse nome é recusado.
 - Ficam os arquivos de apoio, com o bit de execução. Saem os itens desligados, os manifestos originais, `.mcp.json` e os tipos não usados. `hooks/hooks.json` é reescrito com os hooks ligados.
 - Em `shared`, `${CLAUDE_PLUGIN_ROOT}` no `SKILL.md` vira o caminho do plugin montado, e `${CLAUDE_SKILL_DIR}`, a pasta da própria skill em `shared`, porque só o Claude Code entende essas variáveis.
-- `assemble` não inclui o pacote `Repository` em `sent`, porque não conhece o hash de cada item. `acp_connect` acrescenta o que falta: `repository/<item>@<12 primeiros dígitos do hash aceito>`, inclusive as instruções, e `figmify/mcp:figmify@app`. O Chrome DevTools não entra, porque depende da prévia.
+- `assemble` não inclui o pacote `Repository` em `sent`, porque não conhece o hash de cada item. `acp_connect` acrescenta o que falta: `repository/<item>@<12 primeiros dígitos do hash aceito>`, inclusive as instruções, e `braid/mcp:braid@app`. O Chrome DevTools não entra, porque depende da prévia.
 - A cópia esvazia as pastas e os arquivos padrão do formato, inclusive `settings.json`, e repõe só os itens ligados. Nada que a revisão não listou pode sobrar em um lugar que o agente lê.
 - `plugin_data` é `data/<nome>/` na raiz do armazenamento.
 - `remove_stale` roda ao abrir o app, com 7 dias. Cada uso renova a data. Outra janela do app pode ter uma sessão aberta, então nada recente é apagado.
@@ -320,7 +320,7 @@ Regras fixas:
 #[test] fn only_enabled_items_reach_the_folder()
 #[test] fn supporting_scripts_stay_executable()
 #[test] fn unsupported_parts_and_original_manifests_are_left_out()
-#[test] fn loose_skills_and_servers_share_the_figmify_plugin()
+#[test] fn loose_skills_and_servers_share_the_braid_plugin()
 #[test] fn a_reused_folder_is_checked_before_use()     // tampering → rebuilt, not trusted
 #[test] fn an_empty_set_creates_nothing()              // Setup::default(), no folder
 #[test] fn recent_folders_survive_the_cleanup()
@@ -399,11 +399,11 @@ pub(crate) enum MissingInput { Key(String), HttpUnsupported }
 
 **Arquivos:** criar `src-tauri/src/acp/sign_in.rs` e `src/agent/CodexSignIn.tsx`. Modificar `error.rs`, `acp/client.rs`, `acp/providers.rs`, `lib.rs`, `AgentPanel.tsx` e o mock.
 
-**Produz:** `acp_sign_in() -> AppResult<()>`, `acp_cancel_sign_in() -> AppResult<()>` e `AppError::CodexSignIn`, com o texto `Entre na sua conta do Codex pelo Figmify para continuar.` Em TypeScript, `CODEX_SIGN_IN` guarda o mesmo texto e identifica o erro.
+**Produz:** `acp_sign_in() -> AppResult<()>`, `acp_cancel_sign_in() -> AppResult<()>` e `AppError::CodexSignIn`, com o texto `Entre na sua conta do Codex pelo Braid para continuar.` Em TypeScript, `CODEX_SIGN_IN` guarda o mesmo texto e identifica o erro.
 
 - `acp_sign_in` inicia o adaptador com o isolamento da tarefa 5, envia `initialize` e `authenticate` com `chat-gpt` e encerra o processo. O prazo é de 5 minutos. A trava do Codex é solta logo depois de `initialize`, para o login não bloquear outra conexão.
 - `connect_for_area` devolve `CodexSignIn` quando o Codex recusa por autenticação e não há chave de API. `auth_login_hint(Codex)` deixa de citar `codex login`.
-- Texto: **Entrar no Codex** · “O Figmify usa uma configuração do Codex separada da sua. Entre na conta uma vez. O Codex do terminal não muda.” Botões **Entrar** e, durante a espera, **Cancelar**.
+- Texto: **Entrar no Codex** · “O Braid usa uma configuração do Codex separada da sua. Entre na conta uma vez. O Codex do terminal não muda.” Botões **Entrar** e, durante a espera, **Cancelar**.
 
 - [ ] **Passo 1: testes que falham:** Rust `sign_in_ends_the_process_when_cancelled`, `sign_in_ends_the_process_when_it_times_out`, `another_codex_connection_works_while_signing_in` e `an_api_key_never_asks_to_sign_in`. Studio `Codex asks to sign in once and can be cancelled`: erro, cartão, **Entrar**, **Cancelar**, nova tentativa e conexão.
 - [ ] **Passo 2:** rodar os dois. Esperado: falha.
@@ -432,9 +432,9 @@ pub(crate) fn included(root: &Path, accepted: &BTreeMap<String, String>, taken: 
 - `instructions` junta os arquivos incluídos, cada um com `# <arquivo>` antes. Os três agentes recebem o mesmo texto.
 - `read_package` recusa `Repository`: este arquivo monta o `Package`. Um nome inválido no `.mcp.json` deixa só aquele item fora, com o motivo.
 - `excluded_skills` lista todas as skills de `.agents/skills` e `.codex/skills`, em qualquer nível dentro delas, da pasta aberta até a raiz do Git. As incluídas chegam pela pasta montada, então nenhuma aparece em dobro.
-- Nomes repetidos nunca personalizam o projeto. Um MCP do repositório com o nome de outro já ligado em um pacote fica fora, com o motivo `Já existe um MCP <nome> ligado`. `figmify` e `chrome-devtools` ficam fora com `Nome reservado pelo Figmify`.
+- Nomes repetidos nunca personalizam o projeto. Um MCP do repositório com o nome de outro já ligado em um pacote fica fora, com o motivo `Já existe um MCP <nome> ligado`. `braid` e `chrome-devtools` ficam fora com `Nome reservado pelo Braid`.
 - A mesma skill em `.claude/skills` e `.agents/skills`, comum em projetos já criados pelo app, vira um item só quando o conteúdo é igual, com o caminho de `.claude/skills`. Com conteúdo diferente, são dois itens, e incluir um exclui o outro. Uma skill avulsa aprovada vence a do repositório com o mesmo nome, que fica fora com `Já existe uma skill <nome> ligada`.
-- `detail` de um MCP mostra o programa, o pacote e a contagem de argumentos. O de um hook mostra o comando e o aviso “O Figmify confere este comando, mas não os scripts que ele chama.”
+- `detail` de um MCP mostra o programa, o pacote e a contagem de argumentos. O de um hook mostra o comando e o aviso “O Braid confere este comando, mas não os scripts que ele chama.”
 
 - [ ] **Passo 1: testes que falham:**
 
@@ -512,7 +512,7 @@ Studio, em `plugins.spec.mjs`: `Devin asks before running what the repository co
 - [ ] **Passo 1: testes que falham:** `an_approved_skill_never_touches_the_repository`, `sources_are_shared_by_every_project`, `a_project_is_created_without_copied_skills` e `downloads_keep_the_executable_bit`. Ajustar os testes existentes de `marketplace.rs` e `toolkit.rs` ao novo destino, sem afrouxar as recusas.
 - [ ] **Passo 2:** Rust `design_systems::`. Esperado: falha.
 - [ ] **Passo 3:** implementar.
-- [ ] **Passo 4:** Rust `design_systems::` e `workspace::`, e `FIGMIFY_TEST_MARKETPLACE=1` com Rust `live_`. Depois, `pnpm build` e `pnpm test:studio`. Esperado: passa.
+- [ ] **Passo 4:** Rust `design_systems::` e `workspace::`, e `BRAID_TEST_MARKETPLACE=1` com Rust `live_`. Depois, `pnpm build` e `pnpm test:studio`. Esperado: passa.
 - [ ] **Passo 5:** commit `refactor(marketplace): keep approved resources in the app data`.
 
 ### Tarefa 9: comandos e conexão
@@ -527,35 +527,35 @@ type ItemState = "on" | "off" | "review" | "unsent" | "needsKey";
 interface SetupItem { id: string; kind: "skill" | "mcp" | "command" | "agent" | "hook"; name: string; summary: string; detail: string | null; warnings: string[]; state: ItemState }
 interface SetupPackage { key: string; kind: "plugin" | "skill" | "mcp"; name: string; summary: string; source: string; version: string; docs: string | null; builtin: boolean; known: boolean; items: SetupItem[]; unsupported: string[] }
 interface RepositoryItem { id: string; kind: "skill" | "mcp" | "hook" | "instructions"; name: string; path: string; detail: string; hash: string; state: "included" | "excluded" | "review" }
-interface AgentSetup { designSystem: string; defaultKey: string; connected: boolean; customized: boolean; dismissed: boolean; figmify: boolean; packages: SetupPackage[]; repository: RepositoryItem[]; market: DesignToolkit["market"] }
+interface AgentSetup { designSystem: string; defaultKey: string; connected: boolean; customized: boolean; dismissed: boolean; braid: boolean; packages: SetupPackage[]; repository: RepositoryItem[]; market: DesignToolkit["market"] }
 interface DeliveryEntry { id: string /* same format as AcpSessionInfo.sent */; kind: string; name: string; from: string; reason: string | null }
 interface Delivery { agent: string; partial: boolean; sent: DeliveryEntry[]; left: DeliveryEntry[] }
 
 getAgentSetup(scope): AgentSetup                         // get_agent_setup
 setPackageItems(scope, key, on: string[]): AgentSetup     // set_package_items
 removePackage(scope, key): AgentSetup                     // remove_package
-setFigmifyMcp(scope, enabled): AgentSetup                 // set_figmify_mcp
+setBraidMcp(scope, enabled): AgentSetup                 // set_braid_mcp
 setRepositoryItem(id, hash, included): AgentSetup         // set_repository_item
 connectToolkit(): AgentSetup                              // connect_toolkit
 followDefault(): AgentSetup                               // follow_toolkit_default, "Voltar ao padrão"
 getAgentDelivery(): Delivery                              // get_agent_delivery
-acpConnect(mode): AcpSessionInfo                          // approveMcps, omitFigmify e omitDevtools saem
+acpConnect(mode): AcpSessionInfo                          // approveMcps, omitBraid e omitDevtools saem
 ```
 
 - `connectToolkit` conecta o projeto ao padrão. Em um projeto sem personalização, também grava o padrão atual com `save_default`, para que uma versão nova do app não troque o pacote sozinha. Em um clone com personalização, mantém a escolha e aprova só o que o padrão já aprovou. `followDefault` conecta e apaga a personalização do perfil ativo, no repositório e nos dados do app.
 - Instalar ou mudar um item exige o projeto conectado. Antes disso, **Explorar** mostra `Use o padrão do <Design System> para instalar.`
-- O texto de `shadcn::guidance` e de `acp/turn.rs` passa a olhar as tools e os itens da sessão, no lugar das exclusões. Sem o MCP do Figmify, nenhuma tool dele é citada.
-- A primeira mudança em um projeto que segue o padrão o personaliza: copia as aprovações do padrão, grava `Choice` no repositório e registra `seen_default`. `setFigmifyMcp` e `setRepositoryItem` não personalizam.
-- `connectToolkit` e o primeiro `acp_connect` gravam o valor inicial de `figmify` no projeto. Depois disso, o padrão não o altera.
+- O texto de `shadcn::guidance` e de `acp/turn.rs` passa a olhar as tools e os itens da sessão, no lugar das exclusões. Sem o MCP do Braid, nenhuma tool dele é citada.
+- A primeira mudança em um projeto que segue o padrão o personaliza: copia as aprovações do padrão, grava `Choice` no repositório e registra `seen_default`. `setBraidMcp` e `setRepositoryItem` não personalizam.
+- `connectToolkit` e o primeiro `acp_connect` gravam o valor inicial de `braid` no projeto. Depois disso, o padrão não o altera.
 - `removePackage` no projeto tira o nome da `Choice`. Ligar um MCP desliga o de mesmo nome em outro pacote.
 - `setRepositoryItem` recusa um hash diferente do atual: a pessoa aprovou outro conteúdo.
 - `agentToolkit` passa a ser `Option<Choice>`. Um valor antigo, sem `packages`, é lido como `None`, e o projeto volta ao padrão.
 - `resolve` confia em quem chama: cada `Known` é lido pelo digest da mesma aprovação passada a ele. O ler, mudar e gravar do armazenamento é serializado.
-- `attachMcpServer` sai de `AcpHarnessConfig`, do arquivo gravado e do frontend. O MCP do Figmify é sempre anexado no Designer e nos templates. No Desenvolvedor, segue `figmify`.
+- `attachMcpServer` sai de `AcpHarnessConfig`, do arquivo gravado e do frontend. O MCP do Braid é sempre anexado no Designer e nos templates. No Desenvolvedor, segue `braid`.
 - `excludedResources` sai de `acp_send_prompt` e de `toolkit::guidance`. A lista de skills ativas vem de `session.sent`.
 - Projetos criados pelo app terminam conectados: `start_project` chama a mesma função de `connectToolkit`.
 - `get_agent_delivery` usa o agente configurado e diz por que cada item fica de fora: `Desligado`, `Precisa de revisão`, `Não conectado a este projeto`, os motivos de `Included.refused`, `O Codex não recebe comandos de plugin`, `Configuração pessoal`. `partial` é verdadeiro no Devin.
-- **Cada commit precisa compilar**, porque o rebase leva todos para a `main`. Nesta tarefa, os comandos novos entram ao lado dos antigos, e `acp_connect` ignora os argumentos retirados. A remoção de `approveMcps`, `omitFigmify`, `omitDevtools`, `excludedResources`, `attachMcpServer`, `get_design_toolkit`, `set_design_toolkit` e `install_design_skill`, no Rust, no TypeScript e no mock, acontece na tarefa 10, junto da tela que os usa.
+- **Cada commit precisa compilar**, porque o rebase leva todos para a `main`. Nesta tarefa, os comandos novos entram ao lado dos antigos, e `acp_connect` ignora os argumentos retirados. A remoção de `approveMcps`, `omitBraid`, `omitDevtools`, `excludedResources`, `attachMcpServer`, `get_design_toolkit`, `set_design_toolkit` e `install_design_skill`, no Rust, no TypeScript e no mock, acontece na tarefa 10, junto da tela que os usa.
 
 - [ ] **Passo 1: testes que falham** em `commands.rs`, com `PluginStore::at(tempdir)`:
 
@@ -564,7 +564,7 @@ acpConnect(mode): AcpSessionInfo                          // approveMcps, omitFi
 #[test] fn connecting_keeps_the_default_of_this_version_of_the_app()
 #[test] fn an_approval_never_turns_on_items_of_another_version()
 #[test] fn the_first_change_customizes_only_this_project()
-#[test] fn repository_items_and_the_figmify_server_do_not_customize()
+#[test] fn repository_items_and_the_braid_server_do_not_customize()
 #[test] fn another_design_system_starts_unsent_in_a_connected_project()
 #[test] fn a_package_whose_files_changed_is_not_sent()
 #[test] fn going_back_to_the_default_erases_only_the_active_profile()
@@ -572,7 +572,7 @@ acpConnect(mode): AcpSessionInfo                          // approveMcps, omitFi
 #[test] fn an_older_choice_without_packages_follows_the_default()
 #[test] fn including_a_file_that_changed_meanwhile_is_refused()
 #[test] fn turning_a_server_on_turns_off_its_namesake()
-#[test] fn a_config_saved_without_the_figmify_server_still_attaches_it()
+#[test] fn a_config_saved_without_the_braid_server_still_attaches_it()
 #[test] fn the_delivery_explains_what_each_agent_leaves_out()
 ```
 
@@ -636,7 +636,7 @@ test("without a repository, resources can be explored but not installed")
 
 # PR 3 — Aviso no chat e MCP enxuto
 
-Branch `feat/lean-figmify-mcp`. Skills: `mcp-server-and-acp-change` e `studio-e2e-test`. As tarefas 12 a 14 entram juntas, para nenhum projeto ficar sem o Figmify e sem o shadcn.
+Branch `feat/lean-braid-mcp`. Skills: `mcp-server-and-acp-change` e `studio-e2e-test`. As tarefas 12 a 14 entram juntas, para nenhum projeto ficar sem o Braid e sem o shadcn.
 
 ### Tarefa 12: aviso Conectar
 
@@ -694,13 +694,13 @@ pub(crate) const CODE_TOOLS: [&str; 8] = ["list_frames", "get_implementation_con
 **Arquivos:** modificar `mcp_server/mod.rs` (`initialize_result` e descrições), `acp/turn.rs`, `design_systems/shadcn.rs`, `design_systems/mod.rs` (`build_acp_context_block`) e `templates/web/common/_AGENTS.md`.
 
 - Instruções do servidor no Desenvolvedor: `Figma data of this project: screens, assets, tokens and links to code. Use it when the request involves a Figma screen, token or linked component. For shadcn/ui components and registries, use the shadcn skill and MCP.`
-- Pedido sem tela, com o MCP: `O MCP do Figmify traz telas, tokens e vínculos do Figma. Use-o só se o pedido precisar deles.` Sem o MCP, nada é citado.
+- Pedido sem tela, com o MCP: `O MCP do Braid traz telas, tokens e vínculos do Figma. Use-o só se o pedido precisar deles.` Sem o MCP, nada é citado.
 - `shadcn::guidance(ws, shadcn: bool)`, com `true` quando o MCP do shadcn está na sessão, perde os dados do projeto e `get_shadcn_context`, e manda usar a skill e o MCP, ou `npx shadcn@4.24.1` quando faltarem. Continuam a versão fixa, `--dry-run`, `--diff`, a autorização antes de instalar ou substituir e o conteúdo externo tratado como dado.
 - Com shadcn, o bloco do perfil mantém marca, tokens e diretrizes e perde a explicação dos primitivos. No Designer e em `template_studio.rs`, continua inteiro. O corte vale só para o pedido do Desenvolvedor, e o teste de `iteration/experiment.rs` não muda.
-- Se `session.sent` tiver `repository/instructions:AGENTS.md`: `Se um AGENTS.md citar tools do Figmify que não estão na sessão, vale a lista atual.`
-- O modelo `_AGENTS.md` perde a seção **Integração com o Figmify (MCP)**. Projetos existentes não são alterados.
+- Se `session.sent` tiver `repository/instructions:AGENTS.md`: `Se um AGENTS.md citar tools do Braid que não estão na sessão, vale a lista atual.`
+- O modelo `_AGENTS.md` perde a seção **Integração com o Braid (MCP)**. Projetos existentes não são alterados.
 
-- [ ] **Passo 1: testes que falham** em `turn.rs` e `shadcn.rs`: `a_request_without_a_screen_orders_no_figmify_tool`, `without_the_figmify_server_no_tool_is_named`, `shadcn_guidance_names_the_skill_the_server_and_the_pinned_cli`, `design_guidance_is_unchanged` (compara com o texto atual, copiado para o teste) e `new_projects_have_no_figmify_section`.
+- [ ] **Passo 1: testes que falham** em `turn.rs` e `shadcn.rs`: `a_request_without_a_screen_orders_no_braid_tool`, `without_the_braid_server_no_tool_is_named`, `shadcn_guidance_names_the_skill_the_server_and_the_pinned_cli`, `design_guidance_is_unchanged` (compara com o texto atual, copiado para o teste) e `new_projects_have_no_braid_section`.
 - [ ] **Passo 2:** Rust `acp::turn` e `shadcn`. Esperado: falha.
 - [ ] **Passo 3:** implementar.
 - [ ] **Passo 4:** Rust `acp::` e `design_systems::`. Esperado: passa.
@@ -708,7 +708,7 @@ pub(crate) const CODE_TOOLS: [&str; 8] = ["list_frames", "get_implementation_con
 
 ### Tarefa 15: uso real
 
-- [ ] Em um projeto shadcn, pedir “crie uma tela com tabela” no Devin, no Claude Code e no Codex, e registrar as tools chamadas. Esperado: a skill, a CLI ou o MCP do shadcn aparece. Uma chamada isolada ao Figmify não reprova.
+- [ ] Em um projeto shadcn, pedir “crie uma tela com tabela” no Devin, no Claude Code e no Codex, e registrar as tools chamadas. Esperado: a skill, a CLI ou o MCP do shadcn aparece. Uma chamada isolada ao Braid não reprova.
 - [ ] Testar um registry privado com a credencial em `.env.local`, em um servidor local de teste. Se o MCP não ler o arquivo, acrescentar em **Plugins**, no MCP do shadcn: `Registries privados que usam .env.local não funcionam pelo MCP. Use a CLI no terminal.`
 - [ ] Rodar `pnpm test:ci`. Atualizar `docs/code-e-agente.md`, `mcp_server/AGENTS.md` e a skill `mcp-server-and-acp-change`. Commit `docs(mcp): describe who answers what in Code`.
 
@@ -745,8 +745,8 @@ acceptBuiltin(key: string): AgentSetup                      // accept_builtin_pa
 #[test] fn a_refused_update_only_returns_with_another_change()
 #[test] fn a_new_builtin_package_waits_for_one_approval()
 #[test] fn defaults_can_be_edited_without_a_project()
-#[test] fn repository_items_and_the_figmify_value_survive_an_update()   // also in a project that never touched the button
-#[test] fn the_figmify_value_of_the_default_is_not_an_update()
+#[test] fn repository_items_and_the_braid_value_survive_an_update()   // also in a project that never touched the button
+#[test] fn the_braid_value_of_the_default_is_not_an_update()
 ```
 
 - [ ] **Passo 2:** Rust `plugins::commands`. Esperado: falha.
@@ -795,7 +795,7 @@ pub(crate) async fn resolve(client: &reqwest::Client, listed: &Listed) -> AppRes
 - O catálogo mostra os incompatíveis, sem botão de instalar.
 - `Listed.entry` vai inteira para `read_package`, que guarda a entrada aceita com os arquivos salvos: uma entrada que mudou é um pacote que mudou.
 
-- [ ] **Passo 1: testes que falham**, com um `marketplace.json` reduzido em `src-tauri/tests/fixtures/plugins/`, arquivo novo: `each_origin_is_classified_with_its_reason`, `a_command_origin_is_never_run`, `a_catalog_path_cannot_leave_the_repository`, `the_author_text_is_kept_as_text` e, com `FIGMIFY_TEST_MARKETPLACE=1`, `live_official_plugins_are_listed`.
+- [ ] **Passo 1: testes que falham**, com um `marketplace.json` reduzido em `src-tauri/tests/fixtures/plugins/`, arquivo novo: `each_origin_is_classified_with_its_reason`, `a_command_origin_is_never_run`, `a_catalog_path_cannot_leave_the_repository`, `the_author_text_is_kept_as_text` e, com `BRAID_TEST_MARKETPLACE=1`, `live_official_plugins_are_listed`.
 - [ ] **Passo 2:** Rust `plugins::catalog`. Esperado: falha.
 - [ ] **Passo 3:** implementar.
 - [ ] **Passo 4:** Rust `plugins::catalog` e `live_official`. Esperado: passa.
@@ -866,7 +866,7 @@ A 4.x mudou a organização dos recursos do pacote. Fixar a 3.6.3 mantém a API 
 
 ```rust
 pub(crate) trait Vault: Send + Sync { fn get(&self, id: &str) -> AppResult<Option<String>>; fn set(&self, id: &str, value: &str) -> AppResult<()>; fn remove(&self, id: &str) -> AppResult<()>; }
-pub(crate) struct SystemVault;                                                    // service "dev.figmify.app"
+pub(crate) struct SystemVault;                                                    // service "dev.braid.app"
 pub(crate) fn key_id(scope: &Scope, package: &str, digest: &str, server: &str, variable: &str) -> String
 ```
 

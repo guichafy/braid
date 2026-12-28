@@ -23,7 +23,7 @@ export function RegistryProject({ project, cli, disabled, action: { pending, run
           <p>O projeto não tem um <code>components.json</code> válido na raiz. Ele define onde a CLI grava os componentes.</p>
           {cli?.initBlocked ? <p>{cli.initBlocked}</p> : cli && (
             <>
-              <p>O Figmify executa <code className="break-all">{cli.initCommand}</code>. O comando instala pacotes e
+              <p>O Braid executa <code className="break-all">{cli.initCommand}</code>. O comando instala pacotes e
                 {" "}<strong>reescreve a folha de estilo principal</strong>. Salve seu trabalho no Git antes.</p>
               {consent(cli.pendingInstall)}
               <button className={primary} disabled={disabled} onClick={() => void run("init", async () => {
@@ -79,7 +79,7 @@ export function RegistryProject({ project, cli, disabled, action: { pending, run
               <button className={button} disabled={disabled} onClick={() => onDraft(
                 "Quero publicar componentes deste projeto como um registry do shadcn, conforme https://ui.shadcn.com/docs/registry/getting-started. " +
                 "Liste os componentes reutilizáveis e proponha um registry.json na raiz com name, homepage e items, incluindo files, dependencies e registryDependencies de cada um. " +
-                "Aguarde minha confirmação dos itens e do endereço de publicação antes de gravar. Não gere public/r: eu faço isso no Figmify."
+                "Aguarde minha confirmação dos itens e do endereço de publicação antes de gravar. Não gere public/r: eu faço isso no Braid."
               )}>Preparar registry com o agente</button>
             </>
           )}

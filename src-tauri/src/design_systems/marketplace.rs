@@ -156,7 +156,7 @@ impl Entry {
                 && version(&self.version)
                 && !matches!(
                     self.id.as_str(),
-                    "figmify" | "chrome-devtools" | "filesystem" | "sequential-thinking"
+                    "braid" | "chrome-devtools" | "filesystem" | "sequential-thinking"
                 )
                 && !toolkit::SERVERS.iter().any(|s| s.id == self.id);
         }
@@ -294,7 +294,7 @@ struct Item {
 fn client() -> AppResult<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(14))
-        .user_agent("Figmify-Marketplace")
+        .user_agent("Braid-Marketplace")
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| invalid())
@@ -887,7 +887,7 @@ mod tests {
 
     #[tokio::test]
     async fn live_custom_repositories_offer_skills_and_published_mcps() {
-        if std::env::var_os("FIGMIFY_TEST_MARKETPLACE").is_none() {
+        if std::env::var_os("BRAID_TEST_MARKETPLACE").is_none() {
             return;
         }
         let c = client().unwrap();
@@ -904,7 +904,7 @@ mod tests {
 
     #[tokio::test]
     async fn live_catalog_matches_the_distributed_entries() {
-        if std::env::var_os("FIGMIFY_TEST_MARKETPLACE").is_none() {
+        if std::env::var_os("BRAID_TEST_MARKETPLACE").is_none() {
             return;
         }
         let c = client().unwrap();

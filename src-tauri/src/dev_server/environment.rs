@@ -14,7 +14,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
-/// Minimum of the projects that Figmify creates, whatever their `engines` says today.
+/// Minimum of the projects that Braid creates, whatever their `engines` says today.
 const CREATED_NODE: &str = "22.12.0";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PROBE_OUTPUT: u64 = 256;
@@ -195,7 +195,7 @@ fn required_engine(root: &Path, cwd_relative: &str) -> Option<String> {
         .or_else(|| read("package.json"))
 }
 
-/// Everything that is read from disk. `installs` tells whether Figmify created the project.
+/// Everything that is read from disk. `installs` tells whether Braid created the project.
 fn inspect_in(
     repo: &Path,
     target_id: &str,

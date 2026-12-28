@@ -20,22 +20,22 @@ fn file(variable: &str, expected: &str) -> figma::Check<PathBuf> {
 }
 
 #[test]
-#[ignore = "FIGMIFY_FIG"]
+#[ignore = "BRAID_FIG"]
 fn external_fig_round_trip() -> figma::Check {
-    let input = file("FIGMIFY_FIG", "uma cópia local .fig do Figma")?;
+    let input = file("BRAID_FIG", "uma cópia local .fig do Figma")?;
     figma::round_trip(&input)?;
     Ok(())
 }
 
 #[test]
-#[ignore = "FIGMIFY_SELECTION_FIG and FIGMIFY_SOURCE_FIG"]
+#[ignore = "BRAID_SELECTION_FIG and BRAID_SOURCE_FIG"]
 fn local_fig_image_recovery() -> figma::Check {
     let selection = file(
-        "FIGMIFY_SELECTION_FIG",
+        "BRAID_SELECTION_FIG",
         "uma seleção .fig com imagens ausentes",
     )?;
     let source = file(
-        "FIGMIFY_SOURCE_FIG",
+        "BRAID_SOURCE_FIG",
         "um arquivo .fig original com as imagens da seleção",
     )?;
     figma::recover_images(&selection, &source)?;
@@ -43,9 +43,9 @@ fn local_fig_image_recovery() -> figma::Check {
 }
 
 #[test]
-#[ignore = "FIGMIFY_CLIPBOARD"]
+#[ignore = "BRAID_CLIPBOARD"]
 fn external_clipboard() -> figma::Check {
-    let path = file("FIGMIFY_CLIPBOARD", "um arquivo HTML copiado do Figma")?;
+    let path = file("BRAID_CLIPBOARD", "um arquivo HTML copiado do Figma")?;
     figma::clipboard(&path)?;
     Ok(())
 }

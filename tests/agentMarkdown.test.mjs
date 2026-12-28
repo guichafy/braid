@@ -15,7 +15,7 @@ function render(content, streaming = false) {
   ));
 }
 
-const PROPOSAL = '```figmify-token-proposal\n{"format":"shadcn-css-vars","mappings":[]}\n```';
+const PROPOSAL = '```braid-token-proposal\n{"format":"shadcn-css-vars","mappings":[]}\n```';
 
 test("hides token proposals and keeps the rest of the answer", () => {
   const html = render(`# Resumo\n\n~~Antigo~~\n\n\`\`\`tsx\nexport const a = 1;\n\`\`\`\n\n${PROPOSAL}\n\n| Token |\n| --- |\n| \`--primary\` |`);
@@ -59,7 +59,7 @@ test("shows closed and indented blocks while the answer is still arriving", () =
 });
 
 test("never shows the start of a token proposal that was cut short", () => {
-  for (const content of ["Pronto!\n\n```figmify-token-propo", 'Pronto!\n\n```figmify-token-proposal\n{"mappings":[']) {
+  for (const content of ["Pronto!\n\n```braid-token-propo", 'Pronto!\n\n```braid-token-proposal\n{"mappings":[']) {
     for (const streaming of [true, false]) assert.equal(render(content, streaming).trim(), "<p>Pronto!</p>");
   }
 });

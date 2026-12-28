@@ -2,18 +2,18 @@
 name: studio-ui-visual-qa
 description: >-
   Procedimento para inspeção visual e depuração de layout da interface do
-  Figmify (temas claro/escuro, CSP real, viewports 1100x700 e 1440x900) usando
+  Braid (temas claro/escuro, CSP real, viewports 1100x700 e 1440x900) usando
   preview_* do T3 Code ou Chromium sobre o build local quando o usuário pedir
   revisão visual no navegador.
 ---
 
-# QA visual da interface do Figmify no navegador
+# QA visual da interface do Braid no navegador
 
 Padroniza a validação visual de alterações de UI sem depender do binário Tauri aberto e respeitando a política de CSP e os viewports oficiais.
 
 ## Quando ativar
 
-Use **somente** quando o usuário pedir verificação/inspeção visual no navegador ou investigação de bug de layout/CSS na interface do Figmify. Não abra `preview_*` espontaneamente em tarefas comuns de código.
+Use **somente** quando o usuário pedir verificação/inspeção visual no navegador ou investigação de bug de layout/CSS na interface do Braid. Não abra `preview_*` espontaneamente em tarefas comuns de código.
 
 ## Procedimento
 

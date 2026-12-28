@@ -113,7 +113,7 @@ export function ComparisonDetails({ comparison }: { comparison: VisualComparison
         Diferença visual · <span className="tabular-nums">{visualChange(comparison)}</span>
         <span className="ml-2 font-normal text-muted"> · {number(report.above16)} de {number(report.total)} pixels</span>
       </summary>
-      <div className="figmify-scroll max-h-40 overflow-auto px-4 pb-3">
+      <div className="braid-scroll max-h-40 overflow-auto px-4 pb-3">
         <p className="mb-2 leading-relaxed text-muted">
           Canvas e Chrome em 1× · {report.width} × {report.height} px · Erro médio RGB {number(report.maeRgb)} de 255.
           {" "}A comparação usa o início da página com as animações estabilizadas.
@@ -248,7 +248,7 @@ export function BrowserComparison({
           {capture.warning}
         </p>
       )}
-      <div className="agent-board figmify-canvas-grid figmify-scroll" ref={stage}>
+      <div className="agent-board braid-canvas-grid braid-scroll" ref={stage}>
         <div
           className="agent-paper"
           style={{

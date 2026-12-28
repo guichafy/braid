@@ -22,7 +22,7 @@ O seletor A/B, os dados de exemplo e a reinicialização do protótipo serviram 
 
 ## Experiência
 
-Manter o nome e a posição de **No projeto**. Preservar a navegação do Figmify, os temas claro e escuro e as demais subabas. Reservar **Registries** para configurar origens, consultar o acervo completo e realizar operações em lote. A biblioteca filtra esse acervo para a construção de interfaces.
+Manter o nome e a posição de **No projeto**. Preservar a navegação do Braid, os temas claro e escuro e as demais subabas. Reservar **Registries** para configurar origens, consultar o acervo completo e realizar operações em lote. A biblioteca filtra esse acervo para a construção de interfaces.
 
 ```text
 Biblioteca de componentes                         Atualizar registries   Gerenciar
@@ -39,7 +39,7 @@ Buscar componente ou parte…   Todos   Instalados   Disponíveis   Locais    Or
 - Grade responsiva em ordem alfabética, uma entrada por componente principal. Contadores consideram as entradas visíveis no catálogo, sem contar partes ou itens ocultos. Busca por nome, parte, importação ou origem. Aplicar a busca e os filtros em conjunto. Mostrar como limpar filtros quando não houver resultados.
 - Cada cartão exibe nome, origem, estado em texto e o próprio componente montado quando autorizado e disponível. A miniatura é somente leitura. O clique ou Enter abre o detalhe na mesma área. Os cartões sem autorização têm uma ação explícita para prévia. Não baixar nem executar um item remoto ao exibir o cartão.
 - **Voltar à galeria** restaura filtros, posição de rolagem e foco. Não há lista lateral no detalhe. A navegação vinda de um vínculo abre o componente e a parte correspondente diretamente, mesmo quando o item está oculto na galeria.
-- **Gerenciar** permite incluir um candidato local omitido ou ocultar um item da detecção automática. Mostrar arquivo e export para distinguir homônimos. Permitir desfazer a escolha voltando à detecção automática. Guardar escolhas por repositório e perfil nos dados locais do Figmify, sem editar o código. Elas sobrevivem à reabertura. Uma referência ausente não migra para outro componente pelo nome.
+- **Gerenciar** permite incluir um candidato local omitido ou ocultar um item da detecção automática. Mostrar arquivo e export para distinguir homônimos. Permitir desfazer a escolha voltando à detecção automática. Guardar escolhas por repositório e perfil nos dados locais do Braid, sem editar o código. Elas sobrevivem à reabertura. Uma referência ausente não migra para outro componente pelo nome.
 
 ### Detalhe
 
@@ -78,7 +78,7 @@ Limitar a descoberta própria a componentes com fonte TSX no repositório, inclu
 | Disponível | Item do índice sem instalação local confirmada dessa origem | Versão obtida da origem após autorização |
 | Local | Componente próprio ou implementação presente sem origem comprovada | Export do projeto |
 
-Identificar itens remotos por origem e nome do item. Identificar exports locais por caminho relativo, nome exportado e tipo de exportação. Não persistir o índice numérico do scanner. Para os modelos do Figmify, aproveitar a relação conhecida entre base, módulo e export. Para instalações verificadas, guardar a associação local por projeto com os arquivos e exports encontrados. Para projetos importados, reconciliar usando destino resolvido, exports e evidência de proveniência, como conteúdo correspondente. Só o nome ou a existência de `button.tsx` não comprovam a origem.
+Identificar itens remotos por origem e nome do item. Identificar exports locais por caminho relativo, nome exportado e tipo de exportação. Não persistir o índice numérico do scanner. Para os modelos do Braid, aproveitar a relação conhecida entre base, módulo e export. Para instalações verificadas, guardar a associação local por projeto com os arquivos e exports encontrados. Para projetos importados, reconciliar usando destino resolvido, exports e evidência de proveniência, como conteúdo correspondente. Só o nome ou a existência de `button.tsx` não comprovam a origem.
 
 Se dois registries oferecem `Button`, identificar cada um pelo namespace. Se já houver um destino local sem correspondência inequívoca, manter a implementação local acessível e avisar **Arquivo existente** no item remoto. Não marcar ambos como instalados nem substituir silenciosamente. A revisão informa o que será criado, mantido e substituído. Se o arquivo anterior for mantido com conteúdo diferente, não atribuir sua autoria ao novo registry.
 
@@ -99,7 +99,7 @@ O fluxo atual de **Registries** mostra código como texto. A nova execução é 
 
 1. **Preparar prévia** consulta o detalhe e a resolução do item por nome no backend. Exibir origem, item, dependências e aviso de execução. Cancelar encerra a preparação. A autorização vale para o item e a revisão exibida durante aquela sessão. Mudanças exigem nova confirmação. Confiar no projeto ou no instalador não autoriza uma prévia externa.
 2. Mediante consentimento, preparar uma aplicação mínima descartável fora do repositório com base compatível, dependências do item e tema do projeto quando representável por tokens normalizados. Informar quando a aparência usar o tema padrão da origem. Não copiar o repositório, providers privados, configurações executáveis, variáveis de ambiente ou credenciais. Resolução autenticada fica no backend.
-3. Manter a execução externa separada do Workbench local. Uma pasta temporária sozinha não isola código. Usar ferramentas controladas pelo Figmify para preparar o pacote sem scripts de instalação de terceiros, compilar sem executar módulos do item no host e restringir a execução do componente ao documento de prévia isolado, sem acesso ao IPC Tauri, ao projeto ou à rede arbitrária. Restringir recursos e mensagens ao necessário para essa montagem. Bloquear com explicação itens que exijam capacidades não suportadas. Não relaxar a política global do aplicativo.
+3. Manter a execução externa separada do Workbench local. Uma pasta temporária sozinha não isola código. Usar ferramentas controladas pelo Braid para preparar o pacote sem scripts de instalação de terceiros, compilar sem executar módulos do item no host e restringir a execução do componente ao documento de prévia isolado, sem acesso ao IPC Tauri, ao projeto ou à rede arbitrária. Restringir recursos e mensagens ao necessário para essa montagem. Bloquear com explicação itens que exijam capacidades não suportadas. Não relaxar a política global do aplicativo.
 4. Encerrar processos, revogar a sessão e remover arquivos temporários ao sair do detalhe, trocar de projeto ou perfil, cancelar, falhar ou fechar o app. Uma nova prévia não herda a autorização anterior. A execução temporária não deve mudar arquivos, dependências, lockfile, CSS ou configurações do projeto.
 5. **Revisar instalação** reaproveita a revisão por versão da CLI, avisos de incompatibilidade e conflitos, confirmação de pacotes e conferência pós-instalação já existentes. Não promover a pasta temporária ao projeto. Atualizar a origem e o catálogo somente a partir do resultado verificado em disco.
 

@@ -6,7 +6,7 @@ Detalhamento técnico extraído de [src-tauri/src/browser/AGENTS.md](../../../..
 
 - Na leitura de `_debugStack`, a posição se refere ao módulo servido pelo Vite. O Fast Refresh pode manter o elemento vinculado a uma versão anterior do módulo.
 - Nesse ramo, `inspect_element` retorna apenas o caminho relativo ao repositório. Na seleção confirmada, `pick_element` lê o módulo em execução via `Debugger.getScriptSource`, aplica o source map embutido pelo Vite e remapeia a linha para o arquivo em disco. No ramo `_debugSource`, a inspeção pode incluir linha e coluna já no retorno de `inspect_element`.
-- Durante a leitura, `pick_element` ativa `Debugger.setSkipAllPauses` e **sempre** executa `Debugger.disable` e `Runtime.releaseObjectGroup("figmify-picker")` ao terminar, evitando que um `debugger` do app trave a página ou vaze referências no runtime.
+- Durante a leitura, `pick_element` ativa `Debugger.setSkipAllPauses` e **sempre** executa `Debugger.disable` e `Runtime.releaseObjectGroup("braid-picker")` ao terminar, evitando que um `debugger` do app trave a página ou vaze referências no runtime.
 
 ## 2. Regras de proveniência sobre fibers reaproveitados (`inspect.js`)
 

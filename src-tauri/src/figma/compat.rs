@@ -2,7 +2,7 @@
 //! - Pure-Rust SHA-1 (FIPS 180-4) for Figma `images/<40-hex-sha1>` asset hashing
 //! - Pure-Rust RGBA PNG encoder (IHDR + zlib IDAT + IEND + CRC32) for embedded images & `thumbnail.png`
 //! - Real-Figma `meta.json` generator (`client_meta`, `background_color`, `thumbnail_size`, `render_coordinates`)
-//! - `NodeChange` normalizer ensuring every synthetic / Figmify-authored `.fig` satisfies
+//! - `NodeChange` normalizer ensuring every synthetic / Braid-authored `.fig` satisfies
 //!   real Figma Desktop & Web import validation (`MessageType::NODE_CHANGES`, `NodePhase::CREATED`,
 //!   3-field `FontName`, 2-field `Number`, `Struct ColorStop`, `Enum` types, `Internal Only Canvas`,
 //!   and safe standalone serialization of cross-file `INSTANCE`s).
@@ -372,12 +372,17 @@ pub(crate) fn symbol_text_overrides(symbol_data: &Value) -> BTreeMap<String, Str
     text
 }
 
-pub(crate) fn get_figmify_plugin_data<'a>(nc: &'a Value, key: &str) -> Option<&'a str> {
+// Pre-release .fig files and clipboard payloads store instances as tagged frames.
+pub(crate) fn is_braid_entry(item: &Value) -> bool {
+    matches!(item["pluginID"].as_str(), Some("braid" | "figmify"))
+}
+
+pub(crate) fn get_braid_plugin_data<'a>(nc: &'a Value, key: &str) -> Option<&'a str> {
     nc.get("pluginData")
         .and_then(|v| v.as_array())
         .and_then(|arr| {
             arr.iter().find_map(|item| {
-                if item.get("pluginID").and_then(|v| v.as_str()) == Some("figmify")
+                if is_braid_entry(item)
                     && item.get("key").and_then(|v| v.as_str()) == Some(key)
                 {
                     item.get("value").and_then(|v| v.as_str())
@@ -388,8 +393,8 @@ pub(crate) fn get_figmify_plugin_data<'a>(nc: &'a Value, key: &str) -> Option<&'
         })
 }
 
-/// Append or update a Figmify entry inside real Figma's official `NodeChange.pluginData` array.
-pub fn set_figmify_plugin_data(obj: &mut Map<String, Value>, key: &str, value: &str) {
+/// Append or update a Braid entry inside real Figma's official `NodeChange.pluginData` array.
+pub fn set_braid_plugin_data(obj: &mut Map<String, Value>, key: &str, value: &str) {
     let entries = obj
         .entry("pluginData")
         .or_insert_with(|| Value::Array(Vec::new()));
@@ -397,15 +402,16 @@ pub fn set_figmify_plugin_data(obj: &mut Map<String, Value>, key: &str, value: &
         return;
     };
     if let Some(existing) = arr.iter_mut().find(|item| {
-        item.get("pluginID").and_then(|v| v.as_str()) == Some("figmify")
+        is_braid_entry(item)
             && item.get("key").and_then(|v| v.as_str()) == Some(key)
     }) {
         if let Some(eo) = existing.as_object_mut() {
+            eo.insert("pluginID".into(), json!("braid"));
             eo.insert("value".into(), Value::String(value.to_string()));
         }
     } else {
         arr.push(json!({
-            "pluginID": "figmify",
+            "pluginID": "braid",
             "key": key,
             "value": value
         }));
@@ -568,7 +574,7 @@ pub fn sort_node_changes_by_guid(nodes: &mut [Value]) {
 }
 
 // Detached inputs no longer inherit their component's text. Emit the same
-// placeholder as the canvas preview, including for older Figmify documents.
+// placeholder as the canvas preview, including for older Braid documents.
 fn input_placeholder(node: &Value, local_symbols: &HashSet<String>) -> Option<Value> {
     let text = if node["type"] == "INSTANCE" {
         let data = &node["symbolData"];
@@ -576,8 +582,8 @@ fn input_placeholder(node: &Value, local_symbols: &HashSet<String>) -> Option<Va
             return None;
         }
         symbol_text_overrides(data).remove("placeholder")?
-    } else if node["type"] == "FRAME" && get_figmify_plugin_data(node, "role") == Some("INSTANCE") {
-        let raw = get_figmify_plugin_data(node, "textOverrides")?;
+    } else if node["type"] == "FRAME" && get_braid_plugin_data(node, "role") == Some("INSTANCE") {
+        let raw = get_braid_plugin_data(node, "textOverrides")?;
         serde_json::from_str::<Value>(raw).ok()?["placeholder"].as_str()?.to_owned()
     } else {
         return None;
@@ -600,9 +606,9 @@ fn input_placeholder(node: &Value, local_symbols: &HashSet<String>) -> Option<Va
     }))
 }
 
-/// Normalize a stream of synthetic / Figmify `NodeChange`s so the resulting `canvas.fig`
+/// Normalize a stream of synthetic / Braid `NodeChange`s so the resulting `canvas.fig`
 /// strictly adheres to real Figma v101 Desktop & Web import invariants while preserving full
-/// Figmify semantic metadata inside official Figma `NodeChange.pluginData`.
+/// Braid semantic metadata inside official Figma `NodeChange.pluginData`.
 pub fn normalize_node_changes_for_real_figma(nodes: &[Value]) -> Vec<Value> {
     let mut local_symbols: HashSet<String> = HashSet::new();
     let mut parents_with_children: HashSet<String> = HashSet::new();
@@ -769,18 +775,18 @@ pub fn normalize_node_changes_for_real_figma(nodes: &[Value]) -> Vec<Value> {
             infer_var_data_types(vd);
         }
 
-        // Migrate any non-schema Figmify fields into official Figma `pluginData`
+        // Migrate any non-schema Braid fields into official Figma `pluginData`
         if let Some(r) = obj
-            .remove("figmifyRole")
+            .remove("braidRole")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
         {
-            set_figmify_plugin_data(obj, "role", &r);
+            set_braid_plugin_data(obj, "role", &r);
         }
         if let Some(sid) = obj
-            .remove("figmifySymbolId")
+            .remove("braidSymbolId")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
         {
-            set_figmify_plugin_data(obj, "symbolId", &sid);
+            set_braid_plugin_data(obj, "symbolId", &sid);
         }
 
         // 4. Safe standalone serialization for cross-file or direct-child INSTANCEs:
@@ -798,9 +804,9 @@ pub fn normalize_node_changes_for_real_figma(nodes: &[Value]) -> Vec<Value> {
 
             if !is_local_symbol || has_direct_children {
                 obj.insert("type".into(), Value::String("FRAME".into()));
-                set_figmify_plugin_data(obj, "role", "INSTANCE");
+                set_braid_plugin_data(obj, "role", "INSTANCE");
                 if let Some(sid) = sym_id {
-                    set_figmify_plugin_data(obj, "symbolId", &sid);
+                    set_braid_plugin_data(obj, "symbolId", &sid);
                 }
                 if !obj.contains_key("componentKey") {
                     if let Some(ck) = obj
@@ -815,7 +821,7 @@ pub fn normalize_node_changes_for_real_figma(nodes: &[Value]) -> Vec<Value> {
                 if let Some(symbol_data) = obj.remove("symbolData") {
                     let text = symbol_text_overrides(&symbol_data);
                     if !text.is_empty() {
-                        set_figmify_plugin_data(obj, "textOverrides", &json!(text).to_string());
+                        set_braid_plugin_data(obj, "textOverrides", &json!(text).to_string());
                     }
                 }
             } else if let Some(sd) = obj.get_mut("symbolData").and_then(|v| v.as_object_mut()) {
@@ -840,7 +846,7 @@ pub fn normalize_node_changes_for_real_figma(nodes: &[Value]) -> Vec<Value> {
             let allowed_on_node = current_type == "SYMBOL" || is_state_group;
             if !is_figma_sha1_hex || !allowed_on_node {
                 obj.remove("componentKey");
-                set_figmify_plugin_data(obj, "componentKey", &ck);
+                set_braid_plugin_data(obj, "componentKey", &ck);
             }
         }
         ensure_font_name(obj);
@@ -924,12 +930,12 @@ pub fn normalize_node_changes_for_real_figma(nodes: &[Value]) -> Vec<Value> {
 
         if let Some(fp) = obj.get_mut("fillPaints") {
             if let Some(tok) = normalize_paints(fp) {
-                set_figmify_plugin_data(obj, "fillToken", &tok);
+                set_braid_plugin_data(obj, "fillToken", &tok);
             }
         }
         if let Some(sp) = obj.get_mut("strokePaints") {
             if let Some(tok) = normalize_paints(sp) {
-                set_figmify_plugin_data(obj, "strokeToken", &tok);
+                set_braid_plugin_data(obj, "strokeToken", &tok);
             }
         }
         if let Some(ef) = obj.get_mut("effects") {

@@ -486,7 +486,7 @@ test("shows a running install, never offers to start over it, and cancels it", a
   const browser = page.getByRole("region", { name: "App local" });
   await expect(browser).toContainText("Instalando dependências…");
   await expect(browser.getByRole("button", { name: /^Iniciar / })).toHaveCount(0);
-  await button(browser.locator(".figmify-canvas-grid"), "Cancelar instalação").click();
+  await button(browser.locator(".braid-canvas-grid"), "Cancelar instalação").click();
   await expect(button(server(page), "Iniciar Vite")).toBeVisible();
 
   expect((await invoke(page, "run_project", { ...runArgs, approve: false })).status).toBe("installing");
@@ -551,7 +551,7 @@ const countCommands = (page) => page.evaluate(() => {
 const commandCount = (page, command) => page.evaluate((name) => window.commandCounts[name] ?? 0, command);
 
 const savedPreferences = (page) => page.evaluate(() => Object.fromEntries(
-  Object.entries(localStorage).filter(([key]) => key.startsWith("figmify.vite.")),
+  Object.entries(localStorage).filter(([key]) => key.startsWith("braid.vite.")),
 ));
 
 // Also finds the controls while Canvas is showing.

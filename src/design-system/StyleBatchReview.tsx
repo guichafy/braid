@@ -60,7 +60,7 @@ export function StyleBatchReview({ changes, fixes, component }: {
             disabled={busy} onClick={open}>Revisar lote</button>
         </div>
       )}
-      <dialog ref={dialog} className="figmify-dialog text-xs" aria-labelledby="batch-review-title" onClose={() => setReview(null)}>
+      <dialog ref={dialog} className="braid-dialog text-xs" aria-labelledby="batch-review-title" onClose={() => setReview(null)}>
         {review && <>
           <header className="shrink-0 border-b border-line px-5 py-4">
             <div className="flex items-center justify-between gap-4">
@@ -76,7 +76,7 @@ export function StyleBatchReview({ changes, fixes, component }: {
               </button>
             </div>
           </header>
-          <div className="figmify-scroll min-h-0 divide-y divide-line overflow-y-auto">
+          <div className="braid-scroll min-h-0 divide-y divide-line overflow-y-auto">
             {review.items.map((item) => (
               <label key={item.edit} className="flex cursor-pointer items-start gap-3 px-5 py-3 hover:bg-hover">
                 <input className="mt-0.5 size-4 shrink-0 accent-action" type="checkbox" aria-label={item.label}

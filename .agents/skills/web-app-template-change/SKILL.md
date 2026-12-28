@@ -2,14 +2,14 @@
 name: web-app-template-change
 description: >-
   Fluxo seguro para alterar os modelos embutidos de projetos web gerados pelo
-  Figmify (src-tauri/templates/web/), o montador em camadas
+  Braid (src-tauri/templates/web/), o montador em camadas
   (src-tauri/src/workspace/web_app/), o resumo de stack em src/lib/projects.ts
   ou o script scripts/test-web-app.mjs.
 ---
 
 # Alterar modelos de projetos web (`templates/web/` e `web_app/`)
 
-Garante que todo projeto criado pelo Figmify instale, compile, passe no build de produção e rode fora do Figmify tanto em **Radix UI** quanto em **Base UI**.
+Garante que todo projeto criado pelo Braid instale, compile, passe no build de produção e rode fora do Braid tanto em **Radix UI** quanto em **Base UI**.
 
 ## Antes de editar
 
@@ -38,7 +38,7 @@ A criação monta as camadas nesta ordem (a última sobrescreve arquivos anterio
 
 2. **Versões exatas e arquivos protegidos:**
    - Use versões exatas em `package.json` (sem `^`/`~`) e mantenha `package-lock.json` com binários opcionais de todas as plataformas.
-   - Mantenha prefixo `_` em `_gitignore`, `_AGENTS.md` e `_CLAUDE.md` para que Git e agentes não os apliquem ao repositório do Figmify.
+   - Mantenha prefixo `_` em `_gitignore`, `_AGENTS.md` e `_CLAUDE.md` para que Git e agentes não os apliquem ao repositório do Braid.
    - Nunca substitua arquivos existentes durante **Criar projeto** (`Created` em `project.rs` desfaz apenas o que criou em caso de erro).
 
 3. **Sincronia entre Rust, frontend e tokens:**

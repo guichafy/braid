@@ -19,9 +19,9 @@ O alias `@/` aponta para `src/`.
 3. Use somente dados fictícios nos exemplos.
 4. Chame a API com o endereço completo, como em `src/lib/exampleItems.ts`: `` `${window.origin}/api/exemplo` ``. Um endereço relativo falha quando o componente é aberto sozinho em uma prévia.
 
-## Integração com o Figmify (MCP)
+## Integração com o Braid (MCP)
 
-Quando o servidor MCP `figmify` estiver conectado à sessão, consulte `get_implementation_context` (percorrendo `nextOffset` até `null`), `get_code_connect` e `get_design_tokens` antes de implementar telas, e confira os imports locais antes de reutilizar qualquer componente sugerido.
+Quando o servidor MCP `braid` estiver conectado à sessão, consulte `get_implementation_context` (percorrendo `nextOffset` até `null`), `get_code_connect` e `get_design_tokens` antes de implementar telas, e confira os imports locais antes de reutilizar qualquer componente sugerido.
 
 ## Antes de concluir
 

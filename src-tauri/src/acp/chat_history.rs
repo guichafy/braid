@@ -1,5 +1,5 @@
 //! Local, per-project chat history strictly separated between Canvas (`design`)
-//! and Code (`code`). Stored under `<data_local_dir>/dev.figmify.app/chats-v1/`
+//! and Code (`code`). Stored under `<data_local_dir>/dev.braid.app/chats-v1/`
 //! keyed by canonical repository SHA-256 so chat logs stay private to this
 //! machine and never pollute the user's repository.
 
@@ -257,7 +257,7 @@ impl ChatStore {
             .chain_update(canonical.as_os_str().as_encoded_bytes())
             .finalize();
         Ok(Self(
-            root.join("dev.figmify.app")
+            root.join("dev.braid.app")
                 .join("chats-v1")
                 .join(URL_SAFE_NO_PAD.encode(digest))
                 .join(mode_segment(mode)),
@@ -487,7 +487,7 @@ mod tests {
                 "model": "SWE-2.1",
                 "stopReason": "end_turn",
                 "screenshot": "data:image/png;base64,HUGEBLOB",
-                "screenshotPath": ".figmify/preview-1.png",
+                "screenshotPath": ".braid/preview-1.png",
                 "tokenBaseline": {"format": "tailwind-v4", "tokens": []},
                 "comparison": {
                     "reference": "data:image/png;base64,HUGEREF",
@@ -571,7 +571,7 @@ mod tests {
         let loaded_code = code_a.load("chat-code-1").unwrap();
         let res = loaded_code.turns[0].result.as_ref().unwrap();
         assert!(res["screenshot"].is_null());
-        assert_eq!(res["screenshotPath"], ".figmify/preview-1.png");
+        assert_eq!(res["screenshotPath"], ".braid/preview-1.png");
         // Without it, the proposal of a reopened chat would lose the links that the agent left out.
         assert_eq!(res["tokenBaseline"]["format"], "tailwind-v4");
         assert_eq!(res["comparison"]["reference"], "");

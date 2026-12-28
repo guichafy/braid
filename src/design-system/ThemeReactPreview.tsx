@@ -55,8 +55,11 @@ export function ThemeReactPreview({ repoPath, contextKey, catalog, mode, sample,
   const running = isLivePreviewRunning(current) ? current : null;
   const picker = useRef<HTMLSelectElement>(null);
   useEffect(() => {
-    // After approval the start button disappears before the nested dialog restores focus.
-    if (running && !liveBusy && document.activeElement === document.body) picker.current?.focus();
+    // The start button disappears and focus can linger inside the closed approval dialog.
+    const active = document.activeElement;
+    if (running && !liveBusy && (active === document.body || active?.closest("dialog:not([open])"))) {
+      picker.current?.focus();
+    }
   }, [running?.token, liveBusy]);
   const isolate = useMemo(() => {
     const props: Record<string, string> = {};

@@ -62,7 +62,7 @@ struct Served {
 }
 
 /// Where to look for the files behind a page. The server is a port and the folder that it serves,
-/// which may be inside the repository, when Figmify knows them.
+/// which may be inside the repository, when Braid knows them.
 #[derive(Clone, Copy)]
 pub struct Project<'a> {
     pub root: &'a Path,
@@ -268,7 +268,7 @@ impl Browser {
     /// The code that created the element, from Chrome itself. The page cannot read it: the server
     /// only has the current version, and the cache keeps a module apart from what `fetch` asks for.
     async fn running_script(&mut self, expression: String, url: &str, (line, column): (u32, u32)) -> Option<String> {
-        const GROUP: &str = "figmify-picker";
+        const GROUP: &str = "braid-picker";
         let read = async {
             let creation = self
                 .call("Runtime.evaluate", json!({"expression":expression, "silent":true, "objectGroup":GROUP}))
@@ -308,7 +308,7 @@ impl Browser {
         let world = self
             .call(
                 "Page.createIsolatedWorld",
-                json!({"frameId":frame["id"],"worldName":"figmify-picker"}),
+                json!({"frameId":frame["id"],"worldName":"braid-picker"}),
             )
             .await?;
         let expression = format!("({})({enabled})", include_str!("freeze.js"));

@@ -193,7 +193,7 @@ fn ignored_entry(name: &str) -> bool {
         "node_modules"
             | ".git"
             | ".worktrees"
-            | ".figmify"
+            | ".braid"
             | "dist"
             | "build"
             | "target"

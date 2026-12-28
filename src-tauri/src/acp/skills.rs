@@ -34,7 +34,7 @@ pub struct Skill {
 // These instructions are selected by the composer for one turn only. They never enter the learned store.
 pub(crate) fn multi_pass(mode: super::turn::Mode, mcp: bool, visual: bool) -> String {
     use super::turn::Mode;
-    let mut plan = String::from("\n### Figmify · três etapas\nExecute as etapas em ordem no mesmo pedido. Antes de avançar, confira o resultado anterior. Relate o que verificou e o que não pôde verificar. Respeite o escopo e as permissões originais.\n");
+    let mut plan = String::from("\n### Braid · três etapas\nExecute as etapas em ordem no mesmo pedido. Antes de avançar, confira o resultado anterior. Relate o que verificou e o que não pôde verificar. Respeite o escopo e as permissões originais.\n");
     match mode {
         Mode::Design => plan.push_str(
             "1. design_skeleton · Planeje medidas, hierarquia e Auto Layout. Confira limites, espaçamento e fluxo antes de compor.\n\
@@ -212,7 +212,7 @@ impl Store {
             .chain_update(ds_id.as_bytes())
             .finalize();
         Ok(Self(
-            root.join("dev.figmify.app")
+            root.join("dev.braid.app")
                 .join("skills-v1")
                 .join(format!("{}.json", URL_SAFE_NO_PAD.encode(digest))),
         ))
@@ -364,7 +364,7 @@ pub struct SkillPlan {
 
 impl SkillPlan {
     pub fn finish(self, result: &Value, is_mock: bool) -> AppResult<()> {
-        let activity = &result["figmify"];
+        let activity = &result["braid"];
         let used_tools = activity["completedTools"].as_u64().unwrap_or(0) > 0;
         let wrote_files = activity["filesWritten"]
             .as_array()
@@ -415,7 +415,7 @@ mod tests {
     }
 
     fn completed() -> Value {
-        json!({"stopReason":"end_turn","figmify":{
+        json!({"stopReason":"end_turn","braid":{
             "completedTools":1, "failedTools":0, "filesWritten":[]
         }})
     }
@@ -440,14 +440,14 @@ mod tests {
         cancelled["stopReason"] = json!("cancelled");
         finish(cancelled, false);
         let mut failed = completed();
-        failed["figmify"]["failedTools"] = json!(1);
+        failed["braid"]["failedTools"] = json!(1);
         finish(failed, false);
         let mut chat = completed();
-        chat["figmify"]["completedTools"] = json!(0);
+        chat["braid"]["completedTools"] = json!(0);
         finish(chat.clone(), false);
         assert!(!store(&dir).0.exists());
 
-        chat["figmify"]["filesWritten"] = json!(["private/path.tsx"]);
+        chat["braid"]["filesWritten"] = json!(["private/path.tsx"]);
         finish(chat, false);
         let file = fs::read_to_string(store(&dir).0).unwrap();
         assert!(!file.contains("private") && !file.contains("Ignore"));

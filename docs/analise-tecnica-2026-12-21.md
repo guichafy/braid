@@ -1,6 +1,6 @@
 # Análise técnica: code smells, design e lacunas de teste
 
-**Base analisada:** commit `0fd8498`, em uma cópia isolada, revalidada no `8ea4ae1` (rename para Figmify). As linhas citadas valem nos dois.
+**Base analisada:** commit `0fd8498`, em uma cópia isolada, revalidada no `8ea4ae1` (rename para Braid). As linhas citadas valem nos dois.
 **Data:** 21 de dezembro de 2026. Nenhum código do projeto foi alterado por esta análise.
 
 ## Linha de base
@@ -16,7 +16,7 @@
 
 Não executados: `test:browser`, `test:fast-refresh`, `test:storybook`, `test:compat`, `devin_acp` e o aplicativo aberto manualmente. Não há medição de cobertura do Rust (`cargo-llvm-cov` não está instalado).
 
-## Rename para Figmify: concluído
+## Rename para Braid: concluído
 
 O commit `8ea4ae1` renomeou o projeto, inclusive os identificadores persistidos. A decisão é **migrar sem fallback**, porque o app ainda não foi lançado.
 
@@ -81,13 +81,13 @@ Segue em aberto: os comandos **Modo**, **Trocar variante** e a importação de i
 
 **Corrigidos em 22 de dezembro de 2026** (itens 5 a 7). As descrições abaixo registram o estado anterior.
 
-- 5: a leitura também passa por `scoped_entry`; um `figmify.connect.json` que seja link impede abrir o projeto, com mensagem.
+- 5: a leitura também passa por `scoped_entry`; um `braid.connect.json` que seja link impede abrir o projeto, com mensagem.
 - 6: até 1 GiB para as entradas do ZIP, somadas, 512 MiB para o bloco de dados Kiwi, 16 MiB para o de schema e cerca de 2 GiB estimados para o conteúdo decodificado (nos arquivos reais medidos, até 15 MB). Bloco corrompido vira erro em vez de ser lido como dado sem compressão. O decodificador Kiwi também recusa valor que não consome bytes, pois um arquivo mínimo podia pedir bilhões de itens. Dois `.fig` reais de 2 e 4 MB continuam abrindo.
 - 7: CSP em `tauri.conf.json`. A suíte de interface serve o app com ela (`tests/studio/app.mjs`). No bundle de debug conferi abertura de projeto, Canvas em `skia-webgl`, IPC, prévia isolada, imagens `data:` e `blob:`, um iframe local e o bloqueio de script injetado.
 
 #### 5. Code Connect ignora as proteções de arquivos do repositório
 - **Onde:** `code_connect/mod.rs:326-343`, chamado por `lib.rs:824` e pela carga do repositório.
-- **Cenário:** um repositório traz `figmify.connect.json` como link simbólico. Exportar sobrescreve o destino fora do projeto. A regra do `AGENTS.md` manda passar por `acp/files.rs`, e os perfis de Design System já fazem isso.
+- **Cenário:** um repositório traz `braid.connect.json` como link simbólico. Exportar sobrescreve o destino fora do projeto. A regra do `AGENTS.md` manda passar por `acp/files.rs`, e os perfis de Design System já fazem isso.
 - **Correção:** usar `scoped_entry` na leitura e `write_scoped_file` na escrita.
 - **Teste:** link para fora do repositório é recusado nos dois sentidos.
 - **Esforço:** P. **Risco:** baixo. Confirmado por leitura, sem reprodução.
@@ -120,7 +120,7 @@ Segue em aberto: os comandos **Modo**, **Trocar variante** e a importação de i
 - **Esforço:** G. **Risco:** alto. Impacto não medido. Fazer depois dos itens 1 e 2, que mexem nas mesmas estruturas.
 
 #### 10. Contratos por texto entre módulos
-- **Onde:** `result["figmify"]["changedFiles"]` atravessa `acp/client.rs`, `lib.rs:1219`, `skills.rs` e `template_studio.rs`. O modo "somente design" é deduzido do prefixo do prompt (`client.rs:805`).
+- **Onde:** `result["braid"]["changedFiles"]` atravessa `acp/client.rs`, `lib.rs:1219`, `skills.rs` e `template_studio.rs`. O modo "somente design" é deduzido do prefixo do prompt (`client.rs:805`).
 - **Cenário:** uma chave ou um texto alterado em um só lado desliga o comportamento sem erro de compilação.
 - **Correção:** struct `TurnSummary` e `Mode` como parâmetro de `send_prepared_prompt`.
 - **Esforço:** P a M. **Risco:** baixo.

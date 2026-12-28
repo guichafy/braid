@@ -17,6 +17,6 @@ pub(crate) mod turn;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub const BRIDGE_TOKEN_ENV: &str = "FIGMIFY_MCP_BRIDGE_TOKEN";
+pub const BRIDGE_TOKEN_ENV: &str = "BRAID_MCP_BRIDGE_TOKEN";
 
-pub const DESIGN_PREFIX: &str = "Figmify mode: design\n";
+pub const DESIGN_PREFIX: &str = "Braid mode: design\n";

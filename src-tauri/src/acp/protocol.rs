@@ -40,9 +40,9 @@ pub struct AcpHarnessConfig {
     pub model: Option<String>,
     /// Optional agent type override (passed as `--agent-type <type>` for `devin acp`)
     pub agent_type: Option<String>,
-    /// When true, spawns Figmify's built-in ACP v1 stdio simulator (uses the real JSON-RPC stdio client)
+    /// When true, spawns Braid's built-in ACP v1 stdio simulator (uses the real JSON-RPC stdio client)
     pub use_mock_agent: bool,
-    /// Pass Figmify's embedded MCP server inside `session/new.mcpServers`
+    /// Pass Braid's embedded MCP server inside `session/new.mcpServers`
     pub attach_mcp_server: bool,
     /// Optional extra environment variables (e.g. WINDSURF_API_KEY)
     pub env: HashMap<String, String>,

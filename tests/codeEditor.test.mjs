@@ -33,8 +33,8 @@ test("the editor is one choice for the whole computer, and an unknown one counts
     rememberEditor(id);
     assert.equal(savedEditor(), id);
   }
-  assert.deepEqual([...saved.keys()], ["figmify.editor"]);
-  saved.set("figmify.editor", "emacs");
+  assert.deepEqual([...saved.keys()], ["braid.editor"]);
+  saved.set("braid.editor", "emacs");
   assert.equal(savedEditor(), null);
 });
 

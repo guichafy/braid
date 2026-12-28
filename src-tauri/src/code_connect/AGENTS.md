@@ -4,7 +4,7 @@ Mapeia `componentKey` e nomes do Figma para componentes do repositório (imports
 
 ## Mapa do módulo
 
-- [mod.rs](mod.rs) — `CodeConnectRegistry`, `CodeConnectEntry`, `component_identity`, `find_component`/`resolve_props` e E/S de `figmify.connect.json`.
+- [mod.rs](mod.rs) — `CodeConnectRegistry`, `CodeConnectEntry`, `component_identity`, `find_component`/`resolve_props` e E/S de `braid.connect.json`.
 - [shadcn_match.rs](shadcn_match.rs) — normalização de kits shadcn/ui (Sitsiilia, Pietro, Obra, shadcncraft), autodescoberta e classificação de não mapeados (`obra_custom`, `shadcn_registry_item`).
 - [grounding.rs](grounding.rs) — junção somente leitura (`design_grounding`) entre design, catálogo, tokens e ícones locais.
 - [styles.rs](styles.rs) — sugestões por AST TSX, aplicação de variáveis CSS e reversão controlada da última operação.
@@ -16,7 +16,7 @@ Mapeia `componentKey` e nomes do Figma para componentes do repositório (imports
 - **Prioridade de props.** A ordem comum em IR, MCP e frontend é `fixed_value → override → component_prop → variant → eixo state booleano → default_value`. O frontend também consulta `setDefaults` logo antes de `default_value`. [componentSnippet.ts](../../../src/lib/componentSnippet.ts)
 - **Ajustes TSX seguros.** Use `repo_scanned_components` como lista permitida (`.tsx` com único elemento host minúsculo, até 1 MiB). O cliente envia ID do componente, revisão e, para cada edição, só índice e token CSS. Valide a revisão e todos os arquivos antes de gravar, reserve o turno, aplique em ordem decrescente de posição com `write_scoped_file` e reverta só se os bytes ainda coincidirem.
 - **Privacidade (`grounding.rs`):** `design_grounding` é somente leitura e nunca expõe código-fonte, markup SVG ou conteúdo de pacotes; `node_modules/lucide-react` é lido só via `scoped_entry` (sem escape por symlink).
-- **`figmify.connect.json` (`mod.rs`):** exportação de compatibilidade do perfil ativo (fonte primária multi-perfil: `.figmify/design-systems.json`); leitura/gravação sempre via `crate::acp::files::{scoped_entry, write_scoped_file}`.
+- **`braid.connect.json` (`mod.rs`):** exportação de compatibilidade do perfil ativo (fonte primária multi-perfil: `.braid/design-systems.json`); leitura/gravação sempre via `crate::acp::files::{scoped_entry, write_scoped_file}`.
 
 ## Validação e skill
 

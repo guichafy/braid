@@ -22,7 +22,7 @@ export function ThemeSwitch() {
   }, [theme]);
 
   return (
-    <div role="group" aria-label="Aparência do Figmify" className="flex rounded-full bg-surface p-[3px]">
+    <div role="group" aria-label="Aparência do Braid" className="flex rounded-full bg-surface p-[3px]">
       {options.map(([value, label, Icon]) => (
         <button
           key={value}
@@ -34,7 +34,7 @@ export function ThemeSwitch() {
           onClick={() => {
             setTheme(value);
             try {
-              localStorage.setItem("figmify.theme", value);
+              localStorage.setItem("braid.theme", value);
             } catch {
               // Keep the current session usable without persistent storage.
             }

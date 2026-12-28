@@ -14,7 +14,7 @@ export function initialView({ saved, origin, screens, targets }: {
   return "designer";
 }
 
-const viewsKey = "figmify.project-views";
+const viewsKey = "braid.project-views";
 
 export function savedView(project: string): ProjectView | null {
   const view = readProjectValue(viewsKey, project);

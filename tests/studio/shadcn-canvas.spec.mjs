@@ -1257,7 +1257,7 @@ test("reviews only the changed code files and keeps site mode independent", asyn
   await sync.check();
   await button(dialog, "Azul").click();
   await button(dialog, "Revisar alterações").click();
-  await expect(dialog).toContainText(".figmify/design-systems.json", { timeout: 3000 });
+  await expect(dialog).toContainText(".braid/design-systems.json", { timeout: 3000 });
   await expect(dialog).toContainText("src/styles/theme.css");
   await expect(dialog).not.toContainText("index.html");
   await expect(dialog).toContainText("Desfazer no Canvas não reverte os arquivos");
@@ -1700,7 +1700,7 @@ test("saved themes reopen independently of the official gallery and never apply 
   const saved = dialog.getByRole("tab", { name: "Meus temas" });
   await expect(saved).toBeVisible({ timeout: 2000 });
   await saved.click();
-  await expect(dialog).toContainText(".figmify/shadcn-themes.json");
+  await expect(dialog).toContainText(".braid/shadcn-themes.json");
   await button(dialog, "Favoritar Padrão do shadcn").click();
   await button(dialog, "Favoritos").click();
   await expect(button(dialog, "Vega")).toHaveCount(0);
@@ -1828,7 +1828,7 @@ test("applies to the code and the library with one review", async ({ page }) => 
   await button(dialog, "Azul").click();
   await button(dialog, "Revisar alterações").click();
   await expect(dialog.getByRole("region", { name: "Revisão do código" })).toContainText("src/styles/theme.css");
-  await expect(dialog).toContainText("Ao aplicar, o Figmify salva os arquivos .fig do projeto que só tiverem mudanças do tema.");
+  await expect(dialog).toContainText("Ao aplicar, o Braid salva os arquivos .fig do projeto que só tiverem mudanças do tema.");
   await expect(dialog).toContainText("1 alteração nos arquivos .fig · 0 camadas · 0 no perfil · 2 arquivos do código");
   await expect(dialog).toContainText("Desfazer em Designer não reverte o código.");
   expect(await page.evaluate(() => window.applyShadcnThemeRequests ?? [])).toEqual([]);
@@ -1847,7 +1847,7 @@ test("applies to the code and the library with one review", async ({ page }) => 
 
 test("applying waits for the page that is opening for the agent", async ({ page }) => {
   await page.evaluate(() => {
-    localStorage.setItem("figmify.browser-sharing", JSON.stringify([{ project: "/projects/Loja", value: true }]));
+    localStorage.setItem("braid.browser-sharing", JSON.stringify([{ project: "/projects/Loja", value: true }]));
     window.openingGate = new Promise((resolve) => { window.finishOpening = resolve; });
     window.devServerPlan = {
       repoPath: "/projects/Loja", recommendedId: "root:dev", warnings: [],
@@ -1990,7 +1990,7 @@ test("without a library the theme says that only the profile or the code changes
   await button(dialog, "Verde").click();
   await button(dialog, "Revisar alterações").click();
   await expect(dialog).toContainText("1 alteração no perfil · 2 arquivos do código");
-  await expect(dialog).not.toContainText("Ao aplicar, o Figmify salva");
+  await expect(dialog).not.toContainText("Ao aplicar, o Braid salva");
   await button(dialog, "Aplicar tema").click();
   await expect(page.getByText("Tema aplicado ao código do projeto.", { exact: true })).toBeVisible();
   await openDesigner(page, "tokens");

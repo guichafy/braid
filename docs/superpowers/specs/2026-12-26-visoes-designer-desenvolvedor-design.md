@@ -11,7 +11,7 @@ O restante é detalhamento meu. **(proposta)** marca as escolhas que mais mudam 
 
 ## Intenção
 
-Quem prototipa direto com HTML e Design System, sem usar o Figma, deve abrir o Figmify e chegar a uma tela funcionando sem passar pelo Canvas. Hoje todo projeto criado nasce com um desenho, abre no Canvas e tem uma página inicial que manda voltar para ele.
+Quem prototipa direto com HTML e Design System, sem usar o Figma, deve abrir o Braid e chegar a uma tela funcionando sem passar pelo Canvas. Hoje todo projeto criado nasce com um desenho, abre no Canvas e tem uma página inicial que manda voltar para ele.
 
 Cada projeto passa a ter duas visões:
 
@@ -47,7 +47,7 @@ O Figma é a base do Design System do projeto. Uma tela desenhada é contexto op
 | Os blocos vêm em inglês. O shadcn/ui usa a licença MIT | Podem ser adaptados, com o aviso de licença |
 | `src/routes.ts` e `src/pages/` só existem quando o app nasce das telas de um design importado | O projeto que começa pelo código precisa nascer com eles |
 | Aplicar o tema altera a biblioteca e os demais `.fig` abertos, sem salvar. O código só muda se a pessoa marcar a opção | Na visão Desenvolvedor, é preciso salvar os arquivos também |
-| O novo tema só sincroniza quando confirma que o app importa um `src/styles/theme.css` gerado pelo Figmify. Nos demais, a opção marcada impede de aplicar | A opção só pode vir marcada depois dessa conferência |
+| O novo tema só sincroniza quando confirma que o app importa um `src/styles/theme.css` gerado pelo Braid. Nos demais, a opção marcada impede de aplicar | A opção só pode vir marcada depois dessa conferência |
 | A importação de CSS do novo tema recusa arquivos com `@import`, comuns em qualquer projeto com Tailwind | A base criada a partir do projeto precisa de uma leitura própria do CSS |
 | **Adicionar biblioteca shadcn/ui** gera sempre a biblioteca com o tema padrão | Em um repositório personalizado, a base precisa receber também o CSS do projeto |
 | A regra que reconhece telas descarta quadros por tamanho, nome e página | Ela não pode decidir o que a pessoa consegue marcar como pronto |
@@ -67,7 +67,7 @@ O Figma é a base do Design System do projeto. Uma tela desenhada é contexto op
 
 **Os templates de tela**
 
-1. **Réplicas do Figmify, feitas a partir dos blocos do shadcn (escolhido).** Funcionam sem instalar pacotes, em português e nas duas bases. O Figmify mantém o conjunto.
+1. **Réplicas do Braid, feitas a partir dos blocos do shadcn (escolhido).** Funcionam sem instalar pacotes, em português e nas duas bases. O Braid mantém o conjunto.
 2. **Blocos do shadcn instalados na hora.** Mais opções, com todos os problemas da tabela acima.
 3. **Só um pedido pronto ao agente.** Mais barato, mas exige um agente configurado.
 
@@ -118,7 +118,7 @@ A regra atual de não tirar a pessoa de um campo, de um diálogo ou de um lugar 
 
 ### O app já rodando
 
-Ao mostrar a visão Desenvolvedor pela primeira vez em cada abertura do projeto, o Figmify inicia o app e o abre no centro se **todas** as condições valerem:
+Ao mostrar a visão Desenvolvedor pela primeira vez em cada abertura do projeto, o Braid inicia o app e o abre no centro se **todas** as condições valerem:
 
 - os comandos do projeto já foram aprovados e não mudaram;
 - as dependências estão instaladas;
@@ -128,9 +128,9 @@ Ao mostrar a visão Desenvolvedor pela primeira vez em cada abertura do projeto,
 
 Fora disso, a área central mostra **Rodar projeto** e o motivo em uma linha. O início automático nunca abre diálogo, nunca instala por conta própria e não se repete se falhar.
 
-- **Projeto recém-criado pelo código:** o Figmify já instala as dependências em segundo plano. Quando terminar, inicia e abre o app. O envio ao agente é liberado depois que o app abrir ou falhar, para a conversa já começar com a página conectada.
+- **Projeto recém-criado pelo código:** o Braid já instala as dependências em segundo plano. Quando terminar, inicia e abre o app. O envio ao agente é liberado depois que o app abrir ou falhar, para a conversa já começar com a página conectada.
 - **Vite já em execução:** conecta à instância lembrada, como hoje. Se encontrar outra, mostra a escolha na área central, sem diálogo, e não inicia uma segunda.
-- **Compartilhamento com o agente (proposta):** hoje dá para desmarcar antes de abrir a página. Como o app passa a abrir sozinho, o Figmify lembra a última escolha de cada projeto e mostra o estado na barra do app. Sem escolha anterior, um projeto criado pelo Figmify abre compartilhado com agentes locais, e um repositório existente abre isolado. Com uma sessão já conectada, abre sempre isolada, para não encerrar a conversa.
+- **Compartilhamento com o agente (proposta):** hoje dá para desmarcar antes de abrir a página. Como o app passa a abrir sozinho, o Braid lembra a última escolha de cada projeto e mostra o estado na barra do app. Sem escolha anterior, um projeto criado pelo Braid abre compartilhado com agentes locais, e um repositório existente abre isolado. Com uma sessão já conectada, abre sempre isolada, para não encerrar a conversa.
 
 ### Criar projeto
 
@@ -151,15 +151,15 @@ O texto da página inicial dos projetos que começam pelo design deixa de citar 
 
 Abre normalmente em Desenvolvedor. Em Designer, a área vazia oferece **Criar base do Design System**, abrir um `.fig` ou desenhar uma tela. A base é gravada como `Biblioteca.ds.fig` somente após o clique, sem substituir arquivo. Só é oferecida nos perfis shadcn/ui incluídos.
 
-A base nasce com o tema do projeto **(proposta)**: o Figmify lê as variáveis `:root` e `.dark` do CSS indicado em `components.json` e as aplica à biblioteca, sem alterar o código. Se não encontrar ou não entender esse CSS, usa o tema padrão e avisa que ele difere do projeto. Se entender só uma parte, aplica essa parte e lista o que ficou no padrão. Quando a pasta já tem uma `Biblioteca.ds.fig`, abre a existente.
+A base nasce com o tema do projeto **(proposta)**: o Braid lê as variáveis `:root` e `.dark` do CSS indicado em `components.json` e as aplica à biblioteca, sem alterar o código. Se não encontrar ou não entender esse CSS, usa o tema padrão e avisa que ele difere do projeto. Se entender só uma parte, aplica essa parte e lista o que ficou no padrão. Quando a pasta já tem uma `Biblioteca.ds.fig`, abre a existente.
 
 ### Tema sem abrir o Canvas
 
 O diálogo **Tema shadcn** é o mesmo nas duas visões, com temas prontos, ajustes avançados, temas salvos e revisão antes de aplicar. Quando aberto pela visão Desenvolvedor:
 
-- a sincronização com o código vem marcada se o Figmify confirmar que o projeto é compatível, e a pessoa pode desmarcar **(proposta)**. Nos demais, vem desmarcada. A revisão dos arquivos antes de gravar continua obrigatória;
+- a sincronização com o código vem marcada se o Braid confirmar que o projeto é compatível, e a pessoa pode desmarcar **(proposta)**. Nos demais, vem desmarcada. A revisão dos arquivos antes de gravar continua obrigatória;
 - abrir e fechar sem mexer não pede para descartar nada;
-- o Figmify salva junto cada `.fig` do projeto que o tema alterou e que não tinha alterações pendentes **(proposta)**. Não salva os que já tinham, nem arquivos de fora da pasta do projeto, e avisa quais ficaram para revisar em Designer;
+- o Braid salva junto cada `.fig` do projeto que o tema alterou e que não tinha alterações pendentes **(proposta)**. Não salva os que já tinham, nem arquivos de fora da pasta do projeto, e avisa quais ficaram para revisar em Designer;
 - o tema só altera uma biblioteca de Design System. Sem nenhuma aberta, mudam só o perfil e o código, e o arquivo de telas não ganha coleções.
 
 ### Vínculos e catálogo
@@ -181,7 +181,7 @@ O diálogo **Tema shadcn** é o mesmo nas duas visões, com temas prontos, ajust
 1. Criar um projeto pelo código leva ao app aberto em Desenvolvedor, sem passar pelo Canvas e sem outro clique, se as ferramentas estiverem instaladas.
 2. Reabrir esse projeto mostra o app rodando. Reabrir um repositório ainda não aprovado não executa nada nem abre diálogo.
 3. Trocar de visão no meio de um pedido não o interrompe, e uma permissão pendente aparece nas duas.
-4. Em um projeto criado pelo Figmify, mudar o tema em Desenvolvedor atualiza o app e a biblioteca, sem deixar aviso de arquivo não salvo.
+4. Em um projeto criado pelo Braid, mudar o tema em Desenvolvedor atualiza o app e a biblioteca, sem deixar aviso de arquivo não salvo.
 5. Todas as funções atuais de Canvas & IR e Code continuam acessíveis em uma das visões.
 
 ### O que falta verificar na etapa 1
@@ -192,7 +192,7 @@ O Mac estava com a tela bloqueada, então ficaram de fora:
 
 - a aparência da janela real em 1100×700 e 1440×900, clara e escura. O Studio cobre esses tamanhos no Chromium;
 - **Esc** e a composição de acentos com o teclado no WebKit;
-- o VS Code aberto pelo próprio Figmify. O endereço que ele gera abriu o arquivo na linha certa em um VS Code com perfil isolado;
+- o VS Code aberto pelo próprio Braid. O endereço que ele gera abriu o arquivo na linha certa em um VS Code com perfil isolado;
 - Cursor, Zed e WebStorm instalados.
 
 Também não foram repetidos no aplicativo real, embora tenham testes automáticos, os últimos ajustes da barra, das rotas, da origem dos elementos, de desfazer o tema e das edições de Grid e Auto Layout.
@@ -210,7 +210,7 @@ A mesma galeria aparece em **Criar projeto → Começar pelo código**.
 
 ### Os templates (proposta)
 
-Doze telas. Onze são adaptadas dos blocos do shadcn, e **Checkout** parte do desenho que o Figmify já tem.
+Doze telas. Onze são adaptadas dos blocos do shadcn, e **Checkout** parte do desenho que o Braid já tem.
 
 | Grupo | Template | Origem |
 | --- | --- | --- |
@@ -225,7 +225,7 @@ Doze telas. Onze são adaptadas dos blocos do shadcn, e **Checkout** parte do de
 | Aplicação | Barra lateral com submenus | `sidebar-03` |
 | Aplicação | Barra lateral que recolhe em ícones | `sidebar-07` |
 | Aplicação | Barra lateral com cabeçalho fixo | `sidebar-16` |
-| Compra | Checkout | desenho do Figmify |
+| Compra | Checkout | desenho do Braid |
 
 Os outros 16 blocos ficam de fora desta entrega:
 
@@ -241,7 +241,7 @@ Regras de cada template:
 - Está em português, usa os tokens do tema e funciona em claro, escuro, celular e desktop.
 - Não busca nada na rede. Imagens são desenhos embutidos.
 - Os dados de exemplo ficam em um arquivo próprio da tela, sem alterar `src/mocks/` nem `api/openapi.yaml` **(proposta)**.
-- Leva o aviso da licença MIT do shadcn no repositório do Figmify e no projeto que o usar.
+- Leva o aviso da licença MIT do shadcn no repositório do Braid e no projeto que o usar.
 
 As imagens da galeria são geradas a partir dos próprios templates e versionadas com eles.
 
@@ -267,7 +267,7 @@ Uma tela marcada como pronta sempre aparece. Entre as não marcadas, aparecem os
 ### Marcar como pronta
 
 - Em Designer, o inspetor e o menu da camada têm **Pronta para implementar** em qualquer quadro do primeiro nível da página, seja qual for o tamanho ou o nome.
-- A marca é um metadado `figmify` da camada no `.fig`, gravado por uma nova `EditorOp`. Tem desfazer e refazer e vai junto ao salvar, como os demais metadados.
+- A marca é um metadado `braid` da camada no `.fig`, gravado por uma nova `EditorOp`. Tem desfazer e refazer e vai junto ao salvar, como os demais metadados.
 - Editar a tela não remove a marca. Uma cópia nasce sem ela **(proposta)**.
 - O agente não marca telas.
 
@@ -300,7 +300,7 @@ Continuam valendo: conversas e permissões separadas, Canvas sem escrita no repo
 
 - Editar texto, propriedades ou posição direto na tela.
 - Detectar componentes ou tokens que estão só no código.
-- Editor de código dentro do Figmify.
+- Editor de código dentro do Braid.
 - Desfazer a criação de uma tela por um botão.
 - Converter projetos existentes ao abri-los. A estrutura de páginas só é acrescentada quando a pessoa cria uma tela.
 - Novos Design Systems além do shadcn/ui.

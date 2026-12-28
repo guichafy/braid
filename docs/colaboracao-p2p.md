@@ -1,6 +1,6 @@
 # RFC 55-D — Edição compartilhada do Canvas em rede local
 
-**Situação** · Proposta para um experimento isolado. Esta versão do Figmify segue sem serviço de colaboração, descoberta de pares ou portas abertas por esse recurso.
+**Situação** · Proposta para um experimento isolado. Esta versão do Braid segue sem serviço de colaboração, descoberta de pares ou portas abertas por esse recurso.
 
 ## Decisão proposta
 
@@ -10,7 +10,7 @@ O critério decisivo é conseguir abrir, editar, salvar, recuperar e encerrar se
 
 ## Alternativas
 
-| Alternativa | Vantagem | Custo ou risco para o Figmify |
+| Alternativa | Vantagem | Custo ou risco para o Braid |
 | --- | --- | --- |
 | Yjs + WebRTC na webview | Facilita um futuro participante web. [y-webrtc](https://github.com/yjs/y-webrtc) oferece um provedor pronto e sinalização configurável. | Seria preciso substituir a sinalização pública, controlar candidatos de rede, validar disponibilidade de WebRTC nas webviews e reconciliar a cópia JavaScript com a transação Rust. |
 | Yrs + iroh no backend | [Yrs](https://docs.rs/yrs/latest/yrs/) implementa os tipos compartilhados em Rust. O [construtor de endpoint](https://docs.rs/iroh/latest/iroh/endpoint/struct.Builder.html) permite controlar os relays e a busca de endereços. A validação fica perto do editor. | Adiciona dependências nativas e um protocolo de sessão próprio. É preciso provar que o perfil direto não inicia descoberta, consultas ou tráfego de manutenção externo. |

@@ -64,7 +64,7 @@ const FRAME_RETRY_DELAYS = [500, 1000, 2000];
 interface Props {
   active: boolean;
   repoPath: string | null;
-  /** Figmify created this project in the opening that is on screen. */
+  /** Braid created this project in the opening that is on screen. */
   created: boolean;
   config: AcpHarnessConfig;
   session: AcpSessionInfo;
@@ -582,7 +582,7 @@ export function CodeBrowser({
         interrupted.current = menu ? picker.current : document.activeElement;
       }
       const apart = quiet
-        ? !opensShared({ saved: savedSharing(repoPath), createdByFigmify: created, localAgent, connected: session.connected })
+        ? !opensShared({ saved: savedSharing(repoPath), createdByBraid: created, localAgent, connected: session.connected })
         : session.connected;
       await open(url, { isolated: isolated || apart, keep, quiet });
     } else if (started) {
@@ -689,7 +689,7 @@ export function CodeBrowser({
 
   function nextStep() {
     if (withoutApp) {
-      return "Esta pasta não tem um app web que o Figmify consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.";
+      return "Esta pasta não tem um app web que o Braid consiga iniciar. Crie um projeto novo ou abra a pasta de um app web.";
     }
     if (!devServer.selectedTarget) {
       return "Inicie o servidor de desenvolvimento e cole o endereço local na barra acima. O Chrome usa um perfil temporário.";
@@ -1273,7 +1273,7 @@ export function CodeBrowser({
           </>
         )
       ) : (
-        <div className="figmify-canvas-grid figmify-scroll flex min-h-0 flex-1 overflow-y-auto">
+        <div className="braid-canvas-grid braid-scroll flex min-h-0 flex-1 overflow-y-auto">
           <div className="m-auto max-w-[390px] px-6 py-4 text-body">
             <Globe className="mb-4 text-accent" size={34} strokeWidth={1.5} />
             <h2 className="text-ink">{withoutApp ? "Nenhum app para abrir" : "Abra o site do projeto"}</h2>
@@ -1440,8 +1440,8 @@ export function CodeBrowser({
                 ) : share && (
                   <p className="mt-2 text-xs leading-relaxed text-muted">
                     O Chrome DevTools MCP pode ler e controlar esta página, inclusive console e rede.
-                    Evite dados sensíveis. O Figmify confere os arquivos do projeto antes de salvar a
-                    prévia em <code>.figmify</code>. Só rolar a página ou reproduzir animações não gera uma versão.
+                    Evite dados sensíveis. O Braid confere os arquivos do projeto antes de salvar a
+                    prévia em <code>.braid</code>. Só rolar a página ou reproduzir animações não gera uma versão.
                     Com a seleção anexada em 1×, o agente recebe as diferenças visuais por camada.
                     {session.connected && (
                       <strong className="mt-2 block text-warning">

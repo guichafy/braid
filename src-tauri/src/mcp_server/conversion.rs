@@ -304,7 +304,7 @@ mod tests {
                 .import_path,
             "src/Buy.tsx"
         );
-        assert!(!repo.path().join(".figmify").exists());
+        assert!(!repo.path().join(".braid").exists());
         assert!(!run(&mut ws, "upsert_component", &args).1);
         args["sourceHash"] = json!("a2");
         args["width"] = json!(240);

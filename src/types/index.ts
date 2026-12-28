@@ -507,7 +507,7 @@ export interface SavedThemeValues extends Omit<ThemeSample, "styleTokens"> {
 }
 
 export interface ThemeFavorite {
-  origin: "figmify" | "shadcn" | "saved";
+  origin: "braid" | "shadcn" | "saved";
   id: string;
 }
 
@@ -1512,7 +1512,7 @@ export interface WorkspaceSnapshot {
   availableModes?: VariableMode[];
   variableCollections?: WorkspaceVariableCollection[];
   targetRepoPath: string | null;
-  isFigmifyApp?: boolean;
+  isBraidApp?: boolean;
   activeDesignSystemId: string;
   designSystems: DesignSystemProfile[];
   detectedShadcn: DetectedShadcnConfig | null;

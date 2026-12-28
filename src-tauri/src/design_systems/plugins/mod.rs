@@ -14,8 +14,8 @@ use std::path::PathBuf;
 
 const MAX_FILES: usize = 300;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
-/// The plugin that Figmify writes in a session, with everything that is not a plugin of someone else.
-const OWN: &str = "figmify";
+/// The plugin that Braid writes in a session, with everything that is not a plugin of someone else.
+const OWN: &str = "braid";
 
 #[derive(Clone)]
 pub(crate) struct PackageFile {
@@ -89,7 +89,7 @@ pub(crate) struct Package {
     pub summary: String,
     pub version: Option<String>,
     pub items: Vec<Item>,
-    /// Readable names of what the package has and Figmify does not deliver.
+    /// Readable names of what the package has and Braid does not deliver.
     pub unsupported: Vec<String>,
 }
 

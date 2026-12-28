@@ -90,7 +90,7 @@ fn create_git(root: &Path, dir: &Path, id: &str) -> AppResult<Snapshot> {
         // Every path is a quoted string, every payload has an exact byte count.
         // No filters, clean drivers or repository-defined commands are involved.
         stdin.write_all(
-            b"commit refs/heads/source\ncommitter Figmify <local@invalid> 1 +0000\ndata 5\nStart\n",
+            b"commit refs/heads/source\ncommitter Braid <local@invalid> 1 +0000\ndata 5\nStart\n",
         )?;
         let tree = snapshot::scan(Scope::Experiment, root, |rel, version, bytes| {
             let mode = if version.mode & 0o111 != 0 {
@@ -154,7 +154,7 @@ impl Experiment {
 
     fn from_dir(storage: &Path, dir: PathBuf) -> AppResult<Self> {
         if dir.parent() != Some(storage) || dir.canonicalize()? != dir {
-            return Err(invalid("O projeto não é um experimento do Figmify."));
+            return Err(invalid("O projeto não é um experimento do Braid."));
         }
         let path = scoped_entry(&dir, "origin.json").map_err(|_| git_failed())?;
         let source: Origin = serde_json::from_slice(&fs::read(path)?)?;
@@ -488,14 +488,14 @@ mod tests {
         let mut profiles = DesignSystemStore::default();
         profiles.set_active("shadcn-base-ui").unwrap();
         profiles.save_to_path(&repo).unwrap();
-        fs::write(repo.join(".figmify/other.json"), "unrelated").unwrap();
+        fs::write(repo.join(".braid/other.json"), "unrelated").unwrap();
         let original = fs::read(repo.join(PROFILES_FILE)).unwrap();
         let work = Experiment::start(&storage, &repo).unwrap();
         assert_eq!(
             fs::read(work.checkout.join(PROFILES_FILE)).unwrap(),
             original
         );
-        assert!(!work.checkout.join(".figmify/other.json").exists());
+        assert!(!work.checkout.join(".braid/other.json").exists());
         let mut ws = WorkspaceState::empty();
         Repository::load(work.checkout.clone())
             .unwrap()
@@ -509,7 +509,7 @@ mod tests {
 
         ws.design_systems.set_active("shadcn-ui").unwrap();
         ws.design_systems.save_to_path(&work.checkout).unwrap();
-        fs::write(work.checkout.join(".figmify/other.json"), "ignored").unwrap();
+        fs::write(work.checkout.join(".braid/other.json"), "ignored").unwrap();
         fs::write(work.checkout.join("demo.tsx"), "changed").unwrap();
         let mut status = Status::default();
         work.review(&mut status).unwrap();
@@ -528,7 +528,7 @@ mod tests {
         Repository::load(repo.clone()).unwrap().apply(&mut ws);
         assert_eq!(ws.active_ds().id, "shadcn-ui");
         assert_eq!(
-            fs::read(repo.join(".figmify/other.json")).unwrap(),
+            fs::read(repo.join(".braid/other.json")).unwrap(),
             b"unrelated"
         );
 
@@ -564,8 +564,8 @@ mod tests {
             symlink(&other, &profile).unwrap();
             assert!(work.changes().is_err());
             fs::remove_file(&profile).unwrap();
-            fs::remove_dir(work.checkout.join(".figmify")).unwrap();
-            symlink(storage.join(".figmify"), work.checkout.join(".figmify")).unwrap();
+            fs::remove_dir(work.checkout.join(".braid")).unwrap();
+            symlink(storage.join(".braid"), work.checkout.join(".braid")).unwrap();
             assert!(work.changes().is_err());
             assert!(work.finish(&revision, Action::Apply).is_err());
             assert!(!repo.join(PROFILES_FILE).exists());

@@ -1,7 +1,7 @@
 //! Async Tokio Agent Client Protocol (ACP v1) JSON-RPC 2.0 Client over `stdio`.
 //!
-//! Spawns `devin acp` (or any ACP-compatible agent binary, or Figmify's built-in `--acp-mock-agent`)
-//! as a child process, performs `initialize` -> `session/new` (attaching Figmify's embedded MCP
+//! Spawns `devin acp` (or any ACP-compatible agent binary, or Braid's built-in `--acp-mock-agent`)
+//! as a child process, performs `initialize` -> `session/new` (attaching Braid's embedded MCP
 //! server), streams `session/update` notifications to the Tauri UI, and handles bidirectional
 //! Agent -> Client requests (`session/request_permission`, `fs/read_text_file`, `fs/write_text_file`).
 
@@ -317,11 +317,11 @@ fn is_auth_error(error: &Value, message: &str) -> bool {
         .any(|word| matches!(word, "auth" | "login"))
 }
 
-const FIGMIFY_STARTUP: &str = "mcp__figmify__startup";
+const BRAID_STARTUP: &str = "mcp__braid__startup";
 const DEVTOOLS_STARTUP: &str = "mcp__chrome-devtools__startup";
 
 fn is_mcp_startup_title(title: &str, starting: &[String]) -> bool {
-    matches!(title, FIGMIFY_STARTUP | DEVTOOLS_STARTUP)
+    matches!(title, BRAID_STARTUP | DEVTOOLS_STARTUP)
         || title
             .strip_prefix("mcp__")
             .and_then(|title| title.strip_suffix("__startup"))
@@ -848,8 +848,8 @@ impl Connection {
                         "session": {"configOptions":{"boolean":{}}}
                     },
                     "clientInfo": {
-                        "name": "figmify",
-                        "title": "Figmify",
+                        "name": "braid",
+                        "title": "Braid",
                         "version": env!("CARGO_PKG_VERSION")
                     }
                 }),
@@ -908,7 +908,7 @@ impl Connection {
                 ));
             }
             mcp_servers.push(json!({
-                "name":"figmify",
+                "name":"braid",
                 "command":current_exe.to_string_lossy(),
                 "args":args,
                 "env":env,
@@ -980,10 +980,10 @@ impl Connection {
             // Abort Design before mode negotiation. Keep all startup reports until
             // negotiation completes since later notifications may still arrive.
             if mcp_attached && self.area == Mode::Design && state.early_mcp_failures.iter()
-                .any(|(session, title)| session == &session_id && title == FIGMIFY_STARTUP)
+                .any(|(session, title)| session == &session_id && title == BRAID_STARTUP)
             {
                 return Err(AppError::Acp(
-                    "O servidor MCP do Figmify não iniciou nesta sessão de Design. Reconecte ou verifique o agente configurado."
+                    "O servidor MCP do Braid não iniciou nesta sessão de Design. Reconecte ou verifique o agente configurado."
                         .into(),
                 ));
             }
@@ -1079,18 +1079,18 @@ impl Connection {
             .collect();
         state.early_tool_titles.clear();
 
-        if mcp_attached && failed.contains(FIGMIFY_STARTUP) {
+        if mcp_attached && failed.contains(BRAID_STARTUP) {
             mcp_attached = false;
             mcp_live = false;
             details.mcp_tools.clear();
             if self.area == Mode::Design {
                 return Err(AppError::Acp(
-                    "O servidor MCP do Figmify não iniciou nesta sessão de Design. Reconecte ou verifique o agente configurado."
+                    "O servidor MCP do Braid não iniciou nesta sessão de Design. Reconecte ou verifique o agente configurado."
                         .into(),
                 ));
             }
             startup_errors.push(
-                "O servidor MCP do Figmify não iniciou nesta sessão de Desenvolvedor. Ferramentas de leitura do Figma ficarão indisponíveis."
+                "O servidor MCP do Braid não iniciou nesta sessão de Desenvolvedor. Ferramentas de leitura do Figma ficarão indisponíveis."
                     .to_owned(),
             );
         }
@@ -1190,7 +1190,7 @@ impl Connection {
             // Check under the same lock as cancel_turn and session/prompt.
             // A cancellation during visual preparation must not start an edit.
             if cancel.is_some_and(|c| c.has_changed().unwrap_or(true)) {
-                return Ok(json!({"stopReason":"cancelled","figmify":Turn::default().summary()}));
+                return Ok(json!({"stopReason":"cancelled","braid":Turn::default().summary()}));
             }
             if state.child.is_none() {
                 return Err(AppError::Acp("ACP agent disconnected".into()));
@@ -1250,7 +1250,7 @@ impl Connection {
             if message.contains("ended its turn without a response") {
                 if let Some(turn) = &turn {
                     let reason = if turn.cancelled { "cancelled" } else { "empty_response" };
-                    let _ = tx.send(Ok(json!({"stopReason": reason, "figmify": turn.summary()})));
+                    let _ = tx.send(Ok(json!({"stopReason": reason, "braid": turn.summary()})));
                     return;
                 }
             }
@@ -1270,7 +1270,7 @@ impl Connection {
                 if turn.cancelled {
                     result["stopReason"] = json!("cancelled");
                 }
-                result["figmify"] = turn.summary();
+                result["braid"] = turn.summary();
             }
             Ok(result)
         } else {

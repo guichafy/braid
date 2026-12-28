@@ -225,7 +225,7 @@ async fn proxy(
     mut input: impl tokio::io::AsyncBufRead + Unpin,
     mut out: impl tokio::io::AsyncWrite + Unpin,
 ) -> Result<(), &'static str> {
-    let info = Connection::read(path).ok_or("Ative o MCP externo nas configurações do Figmify.")?;
+    let info = Connection::read(path).ok_or("Ative o MCP externo nas configurações do Braid.")?;
     let url = format!("http://127.0.0.1:{}/mcp", info.port);
     let failed = "Sessão MCP local indisponível. Reconecte o cliente.";
     let client = reqwest::Client::builder()

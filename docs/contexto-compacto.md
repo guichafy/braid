@@ -6,11 +6,11 @@ Para reconstruir uma camada, combine o corpo de `elements[template]` com os camp
 
 As duas ferramentas aceitam `format: "jsx"` para receber um fragmento declarativo em `jsx` com os mesmos dicionários. Os atributos são dados JSON. O fragmento usa `parentId` para permitir uma página iniciada no meio da árvore. Nunca execute esse conteúdo. A composição continua pelo contrato validado de `compose_frame`, com até 128 camadas.
 
-O pedido do agente reserva até 16 KiB para a descrição da seleção com MCP e 64.000 bytes sem MCP. Se o Markdown ultrapassar esse limite, o Figmify tenta enviar a IR compacta inteira, com medidas, formas, fontes e vínculos. Se ela também exceder o limite, envia um resumo por seções, agrupando repetições. O resumo calcula a assinatura de cada camada uma vez, dos filhos para os pais, e reutiliza os grupos ao tentar níveis menores de detalhe. O pedido indica quando precisou omitir camadas. Com MCP, o agente pode consultar a árvore inteira por páginas.
+O pedido do agente reserva até 16 KiB para a descrição da seleção com MCP e 64.000 bytes sem MCP. Se o Markdown ultrapassar esse limite, o Braid tenta enviar a IR compacta inteira, com medidas, formas, fontes e vínculos. Se ela também exceder o limite, envia um resumo por seções, agrupando repetições. O resumo calcula a assinatura de cada camada uma vez, dos filhos para os pais, e reutiliza os grupos ao tentar níveis menores de detalhe. O pedido indica quando precisou omitir camadas. Com MCP, o agente pode consultar a árvore inteira por páginas.
 
 ## Medição reproduzível
 
-Rode `FIGMIFY_MEASURE_CONTEXT=1 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib compact_context -- --nocapture --test-threads=1`. Os pares FULL/COMPACT e SHOWCASE/DENSE no stderr contêm apenas dados das amostras geradas. Conte cada JSON sem o prefixo nem a quebra final com `tiktoken.get_encoding("o200k_base").encode` e some por grupo. Os números de tokens variam com o identificador gerado do documento.
+Rode `BRAID_MEASURE_CONTEXT=1 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib compact_context -- --nocapture --test-threads=1`. Os pares FULL/COMPACT e SHOWCASE/DENSE no stderr contêm apenas dados das amostras geradas. Conte cada JSON sem o prefixo nem a quebra final com `tiktoken.get_encoding("o200k_base").encode` e some por grupo. Os números de tokens variam com o identificador gerado do documento.
 
 | Amostra | Bytes originais | Bytes compactos | Tokens originais | Tokens compactos |
 | --- | ---: | ---: | ---: | ---: |

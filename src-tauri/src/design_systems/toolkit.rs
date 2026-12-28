@@ -1,7 +1,7 @@
 //! Skills and MCP servers that the Code agent uses with each Design System.
 //!
 //! Built-ins and locally approved resources use exact versions. A profile only names entries:
-//! `.figmify/design-systems.json` comes with the repository and must not decide what runs here.
+//! `.braid/design-systems.json` comes with the repository and must not decide what runs here.
 
 use super::shadcn_cli::{exclusive, refuse};
 use super::{marketplace, npx, shadcn_cli, DesignSystemProfile};
@@ -385,7 +385,7 @@ async fn install(dirs: &[PathBuf], repo: &Path, skill: &SkillSpec) -> AppResult<
     .await?;
     let files = read_skill(&folder.path().join(".agents/skills").join(skill.id))?;
     if digest(&files) != skill.hash {
-        return refuse("A skill baixada não corresponde à versão conferida pelo Figmify. Nada foi instalado.");
+        return refuse("A skill baixada não corresponde à versão conferida pelo Braid. Nada foi instalado.");
     }
     install_files(&root, skill.id, &files)
 }
@@ -416,7 +416,7 @@ fn copy(root: &Path, claude: bool, id: &str, files: &[(PathBuf, Vec<u8>)]) -> Re
     }
     let text = |error: std::io::Error| error.to_string();
     fs::create_dir_all(parent).map_err(text)?;
-    let staging = tempfile::Builder::new().prefix(".figmify-").tempdir_in(parent).map_err(text)?;
+    let staging = tempfile::Builder::new().prefix(".braid-").tempdir_in(parent).map_err(text)?;
     let content = staging.path().join(id);
     for (relative, bytes) in files {
         let path = content.join(relative);
@@ -446,7 +446,7 @@ pub async fn set_design_toolkit(
             && choice.servers.iter().all(|id| available.servers.iter().any(|s| s.spec.id == id)
                 || available.market.contains_pin(id, true));
         if !known {
-            return refuse("Escolha skills e MCPs do catálogo do Figmify.");
+            return refuse("Escolha skills e MCPs do catálogo do Braid.");
         }
     }
     let mut ws = state.workspace.lock();

@@ -436,7 +436,7 @@ async fn check_shared_page(port: u16, url: &str) {
     for message in [
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
             "protocolVersion":"2025-06-18","capabilities":{},
-            "clientInfo":{"name":"figmify-test","version":"1"}
+            "clientInfo":{"name":"braid-test","version":"1"}
         }}),
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         tool(2, "list_pages", json!({})),
@@ -470,7 +470,7 @@ async fn check_shared_page(port: u16, url: &str) {
             let content = &response["result"]["content"];
             match id {
                 2 => assert!(content.to_string().contains(url)),
-                3 => assert!(content.to_string().contains("figmify-test")),
+                3 => assert!(content.to_string().contains("braid-test")),
                 7 => assert!(content
                     .as_array()
                     .unwrap()
@@ -856,12 +856,12 @@ async fn chrome_preview_navigation_and_input() {
         chrome
             .action(Key {
                 event: event.into(),
-                key: "f".into(),
-                code: "KeyF".into(),
+                key: "b".into(),
+                code: "KeyB".into(),
                 modifiers: 0,
-                key_code: 70,
+                key_code: 66,
                 text: if event == "keyDown" {
-                    "f".into()
+                    "b".into()
                 } else {
                     String::new()
                 },
@@ -871,7 +871,7 @@ async fn chrome_preview_navigation_and_input() {
     }
     chrome
         .action(Insert {
-            text: "igmify-test".to_owned(),
+            text: "raid-test".to_owned(),
         })
         .await
         .unwrap();
@@ -894,7 +894,7 @@ async fn chrome_preview_navigation_and_input() {
         preview.read().unwrap().as_deref(),
         Some(frame.image.as_str())
     );
-    let mut files = std::fs::read_dir(repo_dir.path().join(".figmify")).unwrap();
+    let mut files = std::fs::read_dir(repo_dir.path().join(".braid")).unwrap();
     let file = files.next().unwrap().unwrap().path();
     assert!(files.next().is_none());
     assert!(file.is_file() && file.extension().is_some_and(|ext| ext == "png"));
@@ -1137,7 +1137,7 @@ impl ReactPage {
     async fn open(app: &str, files: &[(&str, &str)]) -> Self {
         let repository = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
         // Inside this repository, so that the app finds its packages.
-        let folder = tempfile::Builder::new().prefix(".figmify-react-test-").tempdir_in(repository).unwrap();
+        let folder = tempfile::Builder::new().prefix(".braid-react-test-").tempdir_in(repository).unwrap();
         let repo = folder.path().canonicalize().unwrap();
         let app = repo.join(app);
         for (name, text) in [
