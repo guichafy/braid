@@ -200,25 +200,25 @@ fn shared_style<'a>(
     kind: &str,
     raw_nodes: &HashMap<String, &'a Value>,
 ) -> Option<(SharedStyle, Option<&'a Value>)> {
-    if let Some(reference) = node.get(field) {
-        let id = match reference.get("guid") {
-            // Figma writes the largest ID when an instance lets go of the style of its component.
-            Some(guid) if guid["sessionID"].as_u64() == Some(u64::from(u32::MAX)) => return None,
-            Some(guid) => guid_to_string(guid)?,
-            None => reference["assetRef"]["key"].as_str().filter(|s| !s.is_empty())?.to_owned(),
-        };
-        let style = raw_nodes.get(&id).copied().filter(|style| style["styleType"] == kind);
-        let name = style.and_then(|style| style["name"].as_str()).map(str::to_owned);
-        return Some((SharedStyle { id, name }, style));
-    }
-    let guid = legacy.and_then(|key| node.get(key))?;
-    if guid["sessionID"].as_u64() == Some(u64::from(u32::MAX)) {
+    let reference = node.get(field);
+    let legacy_guid = legacy.and_then(|key| node.get(key));
+    let guid = match reference {
+        Some(style) => style.get("guid"),
+        None if field == "styleIdForFill" => legacy_guid.or_else(|| node.get("inheritFillStyleIDForBackground")),
+        None => legacy_guid,
+    };
+    let id = match guid {
+        // Figma writes the largest ID when an instance lets go of the style of its component.
+        Some(guid) if guid["sessionID"].as_u64() == Some(u64::from(u32::MAX)) => return None,
+        Some(guid) => guid_to_string(guid)?,
+        None => reference?["assetRef"]["key"].as_str().filter(|s| !s.is_empty())?.to_owned(),
+    };
+    let style = raw_nodes.get(&id).copied().filter(|style| style["styleType"] == kind);
+    if reference.is_none() && legacy_guid.is_some() && style.is_none() {
         return None;
     }
-    let id = guid_to_string(guid)?;
-    let style = raw_nodes.get(&id).copied().filter(|style| style["styleType"] == kind)?;
-    let name = style["name"].as_str().map(str::to_owned);
-    Some((SharedStyle { id, name }, Some(style)))
+    let name = style.and_then(|style| style["name"].as_str()).map(str::to_owned);
+    Some((SharedStyle { id, name }, style))
 }
 
 fn shared_text_style<'a>(text: &Value, raw_nodes: &HashMap<String, &'a Value>) -> Option<(SharedStyle, Option<&'a Value>)> {
