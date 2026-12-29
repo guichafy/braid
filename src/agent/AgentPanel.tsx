@@ -447,6 +447,9 @@ export function AgentPanel({
   const ticked = layerKey !== null && (chosenLayer === layerKey || (design && !detached && pickedLayer === layerKey));
   // An attachment holds only for the layer it was asked about.
   const attach = appAttach && (!appAttach.attach || appAttach.layer === layerKey) ? appAttach.attach : ticked;
+  const sendBlock = blocked || (pendingTaskKind === "design_diff" && !attach
+    ? "Selecione a camada original ou volte ao modo geral para enviar."
+    : "");
   /** The choice of the person, which ends the one of the app. */
   function setAttach(value: boolean, doc = docId, layer = node?.id) {
     setAppAttach(null);
@@ -516,9 +519,7 @@ export function AgentPanel({
     // Every new text replaces the draft, and with it what the previous one asked for.
     setAppAttach(attachment === undefined ? null : { attach: attachment, layer: layerKey });
     // The person asked for it with an action about this screen, such as **Implementar**.
-    if (attachment && !library) setChosenLayer(layerKey);
-    // An update of the baseline needs a frame, which may not be selected anymore.
-    if (taskKind === "design_diff" && !target) taskKind = "general";
+    if (attachment && (!library || taskKind === "design_diff")) setChosenLayer(layerKey);
     setTab("chat");
     setPresets(false);
     setContext(false);
@@ -601,7 +602,7 @@ export function AgentPanel({
   }
 
   function send() {
-    if (!draft.trim() || locked || blocked || needsMcp) return;
+    if (!draft.trim() || locked || sendBlock || needsMcp) return;
     let reference;
     try {
       reference = attach ? referenceFor(pendingTaskKind) : undefined;
@@ -613,7 +614,7 @@ export function AgentPanel({
     setPresets(false);
     setContext(false);
     const kind = pendingTaskKind === "multi_pass" && !tokensContext ? "multi_pass"
-      : (design && pendingTaskKind !== "tokens_suggest") || pendingTaskKind === "multi_pass" || (!attach && pendingTaskKind === "design_diff") ? "general" : pendingTaskKind;
+      : (design && pendingTaskKind !== "tokens_suggest") || pendingTaskKind === "multi_pass" ? "general" : pendingTaskKind;
     setPendingTaskKind("general");
     void agent.send(draft.trim(), attach ? target : null, mock, reference, kind);
     setDraft("");
@@ -973,7 +974,11 @@ export function AgentPanel({
                   onOpenPreview={setPreviewModal}
                   onOpenTokens={onOpenTokens}
                   edit={(text, taskKind) => {
-                    if (!locked) edit(text, taskKind);
+                    if (locked) return;
+                    if (taskKind === "design_diff") {
+                      setChosenLayer(turn.target ? `${turn.target.docId}/${turn.target.nodeId}` : null);
+                    }
+                    edit(text, taskKind);
                   }}
                   onContinue={
                     index === turns.length - 1 && !locked && !blocked && !lacksMcp(turn.taskKind ?? "general") &&
@@ -1140,7 +1145,7 @@ export function AgentPanel({
                 disabled={locked || !visible}
                 onSelect={(doc, id) => {
                   if (doc !== docId || id !== node?.id) onSelect(doc, id);
-                  setAttach(true, doc, id);
+                  if (pendingTaskKind !== "design_diff") setAttach(true, doc, id);
                 }}
               />
               {!design && node && (
@@ -1254,7 +1259,7 @@ export function AgentPanel({
                 Aguarde a execução em {design ? "Desenvolvedor" : "Designer"} para enviar.
               </p>
             )}
-            {blocked && !busyElsewhere && <p className="mb-2 text-xs text-muted" role="status">{blocked}</p>}
+            {sendBlock && !busyElsewhere && <p className="mb-2 text-xs text-muted" role="status">{sendBlock}</p>}
             {needsMcp && (
               <button type="button" disabled={locked} onClick={() => void agent.reconnect((err) => notify(String(err)))}>
                 Reconecte o agente para editar o Canvas
@@ -1349,9 +1354,9 @@ export function AgentPanel({
                   <button
                     className="primary ml-auto"
                     onClick={send}
-                    disabled={!draft.trim() || needsMcp || locked || !!blocked}
+                    disabled={!draft.trim() || needsMcp || locked || !!sendBlock}
                     aria-label="Enviar pedido"
-                    title={blocked || "Enviar · Enter"}
+                    title={sendBlock || "Enviar · Enter"}
                   >
                     <ArrowUp />
                   </button>

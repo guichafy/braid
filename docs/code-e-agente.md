@@ -24,7 +24,7 @@ Em **Desenvolvedor**, o chat fica à esquerda de **App**, **Componentes** e **Ar
 - **Em Desenvolvedor:** **Implementar** e as outras ações sobre uma tela, como **Usar só alterações**, também a anexam.
 - **Em Designer:** clicar em uma camada, no Canvas ou em **Layers**, a anexa. O mesmo vale para a tela que você acabou de criar, colar ou capturar e para a que o agente desenhou. Desmarque **Anexar** para que os próximos cliques não anexem nada até você marcar de novo.
 
-A escolha vale para aquela camada. Com outra selecionada, é preciso escolher de novo.
+A escolha vale para aquela camada. Com outra selecionada, é preciso escolher de novo. Em [**Usar só alterações**](comparar-alteracoes.md), o pedido fica vinculado à camada original até você sair do modo incremental.
 
 Alguns textos preparados pelo Braid, como os de tokens e de registries, saem sem a tela: isso vale só para aquele pedido, até ele ser enviado ou o rascunho ser apagado ou trocado. Depois volta o que você deixou marcado, e um texto como o de **Pedir ao agente** segue essa marcação. Marcar ou desmarcar **Anexar** passa a ser a sua escolha.
 

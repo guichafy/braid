@@ -2,7 +2,7 @@
 
 1. Abra o projeto, selecione o frame no Canvas e clique em **Marcar baseline** no inspetor quando a implementação corresponder à tela.
 2. Depois de editar, clique em **Implementar**. O painel **Comparar alterações** lista inclusões, remoções e propriedades com valores anteriores e atuais. **Cancelar** conserva o marco. **Usar frame completo** mantém o fluxo habitual.
-3. Escolha **Usar só alterações** e revise o rascunho em Desenvolvedor antes de enviar. Na hora do envio o backend recalcula o delta para a seleção anexada. A referência visual atual segue o fluxo normal do navegador compartilhado. A conversa não inclui a árvore completa nesse modo.
+3. Escolha **Usar só alterações** e revise o rascunho em Desenvolvedor antes de enviar. Se você trocar de camada, o Braid mantém o rascunho e bloqueia o envio. Selecione a camada original de novo ou clique em **Voltar ao modo geral** para sair da atualização por baseline. No modo incremental, o Braid recalcula as alterações da camada original na hora do envio. A referência visual atual segue o fluxo normal do navegador compartilhado. A conversa não inclui a árvore completa nesse modo.
 4. Após conferir a implementação, volte ao Canvas e escolha **Marcar baseline → Atualizar baseline**. A gravação é explícita e independente do histórico do desenho.
 
 O projeto guarda uma cópia bruta da seleção, sem os arquivos de imagem, e os nomes de variáveis, estilos e modos em `.braid/baselines/`. O limite por seleção é de 64 MiB. Não publique esses arquivos, pois contêm material de design.

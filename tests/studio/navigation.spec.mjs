@@ -1576,6 +1576,7 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
 });
 
 test("marks a baseline and prepares a focused Code update only on request", async ({ page }) => {
+  await page.evaluate(() => { window.nestedStrokes = true; });
   await button(page, "Criar tela em branco").click();
   await button(page, "Marcar baseline").click();
   await expect.poll(() => page.evaluate(() => window.testBaseline)).toEqual({ docId: "design", nodeId: "1:1" });
@@ -1591,11 +1592,34 @@ test("marks a baseline and prepares a focused Code update only on request", asyn
   await button(dialog, "Usar só alterações").click();
   await expect(prompt(page)).toHaveValue(/Atualize.*Checkout/);
   await expect(page.getByText("Atualizar só alterações do baseline")).toBeVisible();
+  await openDesigner(page);
+  await page.getByRole("tab", { name: /^Layers/ }).click();
+  await page.getByText("Card", { exact: true }).first().click();
+  await openDeveloper(page);
+  await expect(button(page, "Enviar pedido")).toBeDisabled();
+  await prompt(page).press("Enter");
+  await expect(prompt(page)).toHaveValue(/Atualize.*Checkout/);
+  await expect(page.getByText(/Selecione a camada original/)).toBeVisible();
+  await openDesigner(page);
+  await page.getByText("Checkout", { exact: true }).first().click();
+  await openDeveloper(page);
   expect(await page.evaluate(() => window.prompts)).toEqual([]);
   await button(page, "Enviar pedido").click();
   await expect.poll(() => page.evaluate(() => window.prompts[0])).toMatchObject({
     mode: "code", taskKind: "design_diff", attachFrameDocId: "design", attachFrameNodeId: "1:1",
   });
+  await expect(page.getByRole("log")).toContainText("Resposta de code");
+  await openDesigner(page);
+  await page.getByText("Card", { exact: true }).first().click();
+  await openDeveloper(page);
+  await page.getByTitle("Reutilizar pedido").click();
+  await expect(button(page, "Enviar pedido")).toBeDisabled();
+  await page.getByRole("button", { name: /Seleção enviada ao agente/ }).click();
+  await page.getByRole("treeitem", { name: /Card/ }).click();
+  await expect(button(page, "Enviar pedido")).toBeDisabled();
+  await page.getByTitle("Voltar ao modo geral").click();
+  await expect(button(page, "Enviar pedido")).toBeEnabled();
+  await expect(prompt(page)).toHaveValue(/Atualize.*Checkout/);
 });
 
 // The mock reopens `window.projectDocuments` for whatever folder the dialog answers with.
