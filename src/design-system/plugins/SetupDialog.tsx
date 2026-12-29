@@ -1,8 +1,10 @@
 import { isReplaced, itemName, marketKey, packageOrigin } from "../../lib/agentSetup";
+import type { Offer } from "../../lib/explore";
 import { api } from "../../lib/tauri";
 import type { AgentSetup, MarketplaceItem, SetupPackage, SetupScope } from "../../types";
 import { ActionDialog } from "./ActionDialog";
 import { Foreign, PageLink } from "./controls";
+import { PluginReview, type Download } from "./PluginReview";
 import { ReturnDialog } from "./ReturnDialog";
 import { ReviewDialog } from "./ReviewDialog";
 
@@ -11,8 +13,13 @@ export type Asked = { shown: AgentSetup } & (
   | { kind: "items"; key: string; ids?: string[] }
   | { kind: "repository"; id: string }
   | { kind: "install"; item: MarketplaceItem }
+  | { kind: "plugin"; source: string; name: string }
   | { kind: "remove"; pkg: SetupPackage }
   | { kind: "return"; project: string });
+
+/** What **Instalar** opens in a row of **Explorar**. */
+export const toInstall = (shown: AgentSetup, offer: Offer): Asked => offer.kind === "plugin"
+  ? { kind: "plugin", shown, source: offer.source, name: offer.name } : { kind: "install", shown, item: offer.item };
 
 interface Props {
   asked: Asked;
@@ -21,11 +28,14 @@ interface Props {
   locked: boolean;
   error: string;
   confirm: (task: () => Promise<AgentSetup>) => void;
+  download: Download;
+  /** Takes `error` away. */
+  clearError: () => void;
   onClose: () => void;
 }
 
 /** Everything that waits for a confirmation. Sends exactly what is on the screen. */
-export function SetupDialog({ asked, scope, locked, confirm, ...rest }: Props) {
+export function SetupDialog({ asked, scope, locked, confirm, download, clearError, ...rest }: Props) {
   const { shown } = asked;
   const inDefault = scope.kind === "default";
   const reach = inDefault && <p>Isso vale para todos os projetos deste computador que seguem o padrão.</p>;
@@ -48,6 +58,12 @@ export function SetupDialog({ asked, scope, locked, confirm, ...rest }: Props) {
           {" "}Para usar de novo, é preciso instalar e revisar.
         </p>
       </ActionDialog>
+    );
+  }
+  if (asked.kind === "plugin") {
+    return (
+      <PluginReview {...rest} setup={shown} download={download} source={asked.source} name={asked.name} locked={locked} reach={reach}
+        onAgain={clearError} onApprove={(token, on) => confirm(() => api.approvePackage(scope, token, on))} />
     );
   }
   if (asked.kind === "install") {

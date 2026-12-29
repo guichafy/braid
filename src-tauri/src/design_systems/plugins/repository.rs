@@ -806,8 +806,11 @@ pub(super) fn hook_lines(definition: &Value, place: HookPlace) -> Vec<String> {
         detail.extend(others.into_iter().map(|(key, value)| {
             let text = match value {
                 _ if !KNOWN.contains(&(key.as_str(), true)) => None,
-                // What follows it can have a key.
-                Value::String(url) if key == "url" => url.split(['?', '#']).next().map(exact),
+                Value::String(url) if key == "url" => Some(match address(url) {
+                    (shown, false) => shown,
+                    // In the same line, because the number of lines has a limit.
+                    (shown, true) => format!("{shown} (parte do endereço não aparece, porque pode ter uma chave)"),
+                }),
                 Value::String(text) => Some(exact(text)),
                 Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
                 _ => None,
@@ -820,6 +823,17 @@ pub(super) fn hook_lines(definition: &Value, place: HookPlace) -> Vec<String> {
         detail.push(format!("Outros campos: {}.", clean(&names.join(", "), 600)));
     }
     detail
+}
+
+/// The part of an address that can be shown, and whether there is another one, which can have a key: what comes before
+/// the name of the server, and what follows `?` or `#`.
+pub(super) fn address(url: &str) -> (String, bool) {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    let shown = &url[..end];
+    let start = shown.find("://").map_or(0, |at| at + 3);
+    let server = shown[start..].find('/').map_or(end, |at| start + at);
+    let login = shown[start..server].rfind('@').map_or(start, |at| start + at + 1);
+    (exact(&format!("{}{}", &shown[..start], &shown[login..])), url.len() > end + 1 || login > start)
 }
 
 /// With quotes where the spaces would hide how many there are.

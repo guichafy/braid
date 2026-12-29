@@ -1,10 +1,11 @@
 import { useId, useState } from "react";
 import { BookOpen, ChevronRight, Package, Plug, Trash2 } from "lucide-react";
-import { activeLabel, isOn, itemName, kindLabel, packageOrigin } from "../../lib/agentSetup";
+import { activeLabel, isOn, itemName, kindLabel, packageOrigin, versionLabel } from "../../lib/agentSetup";
 import { api } from "../../lib/tauri";
 import type { SetupItem, SetupPackage } from "../../types";
 import { ActionButton, Described, Foreign, Lines, PageLink, Refusal, rows, Summary, Switch } from "./controls";
 import type { SetupChanges } from "./useAgentSetup";
+import type { Updates } from "./usePackageUpdates";
 
 interface Props {
   packages: SetupPackage[];
@@ -13,13 +14,18 @@ interface Props {
   connected: boolean;
   locked: boolean;
   changes: SetupChanges;
+  updates: Updates;
   /** Why something that is on stays out, by `<package>/<item>`. */
   reasons: Map<string, string>;
   /** Whether the default can approve something of it now. */
   isApprovable: (pkg: SetupPackage) => boolean;
   /** Whether **Explorar** has it, for a package that this computer does not know. */
   isOffered: (pkg: SetupPackage) => boolean;
+  /** Whether this source can be asked for the plugin again. */
+  isEnabled: (source: string) => boolean;
   onExplore: (name: string) => void;
+  /** Downloads a plugin of a source, and shows it before anything changes. */
+  onPlugin: (pkg: SetupPackage) => void;
   /** Turns these items on after the person sees what they are. Without `ids`, every one that the package has. */
   onReview: (pkg: SetupPackage, ids?: string[]) => void;
   onRemove: (pkg: SetupPackage) => void;
@@ -37,7 +43,7 @@ export function PackageList({ packages, ...props }: Props) {
   );
 }
 
-function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, onExplore, onRemove, ...rest }: Omit<Props, "packages"> & { pkg: SetupPackage }) {
+function PackageRow({ pkg, connected, locked, changes, updates, isApprovable, isOffered, isEnabled, onExplore, onPlugin, onRemove, ...rest }: Omit<Props, "packages"> & { pkg: SetupPackage }) {
   const heading = useId();
   const list = useId();
   const plugin = pkg.kind === "plugin";
@@ -48,6 +54,10 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
   const item = pkg.items[0];
   const canTurn = connected && pkg.known;
   const inDefault = changes.scope.kind === "default";
+  // Its source and its name there are known, and only the files are missing.
+  const lost = connected && !pkg.known && pkg.entry !== null;
+  const canReviewAgain = lost && isEnabled(pkg.source);
+  const offered = !lost && isOffered(pkg);
   const itemProps = { pkg, connected, locked, changes, all: rest.all, reasons: rest.reasons, onReview: rest.onReview };
   return (
     <article aria-labelledby={heading} className="space-y-2 p-4">
@@ -73,7 +83,8 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
         <Refusal at={pkg.key} failure={changes.failure} />
         {pkg.summary && <Described text={pkg.summary} />}
         {!plugin && item && <ItemNotes {...itemProps} item={item} skipSummary={pkg.summary} />}
-        {!pkg.known && <Unknown pkg={pkg} connected={connected} offered={isOffered(pkg)} approvable={isApprovable(pkg)} inDefault={inDefault} />}
+        {!pkg.known && <Unknown pkg={pkg} connected={connected} offered={offered} approvable={isApprovable(pkg)} inDefault={inDefault} lost={lost} canReviewAgain={canReviewAgain} />}
+        {connected && pkg.known && pkg.entry !== null && <Update pkg={pkg} updates={updates} onPlugin={onPlugin} />}
         {!!pkg.unsupported.length && (
           <p className="text-muted">Nenhum agente recebe: <Foreign>{pkg.unsupported.join(", ")}</Foreign>.</p>
         )}
@@ -85,7 +96,11 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
               {pkg.items.length === 1 ? "1 item" : `${pkg.items.length} itens`}
             </button>
           )}
-          {connected && !pkg.known && isOffered(pkg) && (
+          {canReviewAgain && (
+            <ActionButton className="text-accent hover:underline" label={`Revisar ${pkg.name} de novo`}
+              onClick={() => onPlugin(pkg)}>Revisar de novo</ActionButton>
+          )}
+          {connected && !pkg.known && offered && (
             <ActionButton className="text-accent hover:underline" label={`Revisar ${pkg.name} em Explorar`}
               onClick={() => onExplore(pkg.name)}>Revisar em Explorar</ActionButton>
           )}
@@ -109,9 +124,32 @@ function PackageRow({ pkg, connected, locked, changes, isApprovable, isOffered, 
   );
 }
 
-function Unknown({ pkg, connected, offered, approvable, inDefault }: Record<"connected" | "offered" | "approvable" | "inDefault", boolean> & { pkg: SetupPackage }) {
+/** What the source says about a newer version. Nothing when it is the current one. */
+function Update({ pkg, updates, onPlugin }: Pick<Props, "updates" | "onPlugin"> & { pkg: SetupPackage }) {
+  const { version, unchecked } = updates.of(pkg.key);
+  if (updates.checking) return <p className="text-muted">Conferindo se há uma versão nova…</p>;
+  if (version) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-accent px-3 py-2">
+        <p className="min-w-0 flex-1 text-ink">Há uma atualização: <Foreign>{versionLabel(version)}</Foreign>.</p>
+        <ActionButton label={`Revisar atualização de ${pkg.name}`} onClick={() => onPlugin(pkg)}>Revisar atualização</ActionButton>
+      </div>
+    );
+  }
+  return unchecked && (
+    <p className="text-muted">
+      Não foi possível conferir se há uma versão nova. <Foreign>{unchecked}</Foreign>{" "}
+      <ActionButton className="text-accent hover:underline" label={`Conferir ${pkg.name} de novo`} onClick={updates.again}>Conferir de novo</ActionButton>
+    </p>
+  );
+}
+
+function Unknown({ pkg, connected, offered, approvable, inDefault, lost, canReviewAgain }:
+  Record<"connected" | "offered" | "approvable" | "inDefault" | "lost" | "canReviewAgain", boolean> & { pkg: SetupPackage }) {
   if (approvable) return <p>O padrão já tem este item.{connected && " Aprove no começo desta página."}</p>;
   const exit = !connected ? ""
+    : canReviewAgain ? " Revise o plugin de novo para voltar a usá-lo."
+    : lost ? " Para revisar de novo, ative a fonte dele em Explorar. Você também pode remover o plugin."
     : offered ? " Revise o item em Explorar para instalá-lo aqui."
     : pkg.kind === "plugin" ? inDefault ? pkg.builtin ? "" : " Remova o plugin." : " Remova o plugin ou volte ao padrão."
     : " Nenhuma fonte ativa oferece este item. Adicione a fonte em Explorar ou remova o item.";

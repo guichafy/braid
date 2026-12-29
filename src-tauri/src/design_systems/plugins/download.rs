@@ -92,11 +92,6 @@ pub(super) async fn read(
     Ok(Some(bytes))
 }
 
-/// Every file of a repository. `None` also when GitHub leaves some of them out.
-pub(crate) async fn tree(client: &reqwest::Client, source: &str, revision: &str) -> Option<Value> {
-    tree_from(client, &GITHUB, source, revision).await.ok()
-}
-
 /// The files in `folder` of a public repository, with their executable bit. `source` is `owner/name`, already
 /// checked, and what comes back still has to be read as a package.
 pub(crate) async fn package(
@@ -144,6 +139,7 @@ pub(super) async fn commit_from(
     commit.map(str::to_owned).ok_or_else(failed)
 }
 
+/// Every file of a repository. An error also when GitHub leaves some of them out.
 pub(crate) async fn tree_from(
     client: &reqwest::Client,
     hosts: &Hosts<'_>,

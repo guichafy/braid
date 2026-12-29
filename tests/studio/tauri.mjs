@@ -416,7 +416,8 @@ export function installTauri() {
   // `on`, and with `commit`, and `repository` when it is another one. `files` has the content of each path, and `uses` in an item
   // has the paths that are of it. `depends` and `leftOut` are as in `PackageReview`.
   window.marketplacePlugins = {};
-  // Why a source does not answer, by its id.
+  // Why a source does not answer a review, by its id. For **Atualizar online** it is `unavailableSources`, as in
+  // `UnavailableSource`, and for a new source `previewProblem`.
   window.unansweredSources = {};
   // The reviews that wait for an approval.
   let reviews = [];
@@ -2345,7 +2346,7 @@ export function installTauri() {
           changeMarket(() => {});
           const loose = items.filter((i) => !isPlugin(i));
           return { source, skills: loose.filter((i) => !i.server).map((i) => i.id), servers: loose.filter((i) => i.server).map((i) => i.package),
-            plugins: items.filter((i) => isPlugin(i) && !i.blocked).map((i) => i.name) };
+            plugins: items.filter((i) => isPlugin(i) && !i.blocked).map((i) => i.name), problem: window.previewProblem ?? null };
         }
         case "change_marketplace_source": {
           window.toolkitRequests.push({ command, ...args });
@@ -2391,7 +2392,10 @@ export function installTauri() {
             approvePackage(args.scope, args.token, args.on);
             return agentSetup(args.scope);
           }, args.scope.kind === "default" || lostDefault());
-        case "check_package_updates": return packageUpdates(args.scope);
+        case "check_package_updates":
+          window.updateChecks = (window.updateChecks ?? 0) + 1;
+          if (window.updateChecksError) throw window.updateChecksError;
+          return packageUpdates(args.scope);
         case "refresh_marketplace": {
           window.marketplaceRefreshes = (window.marketplaceRefreshes ?? 0) + 1;
           if (window.marketplaceOffline) throw new Error("Offline");

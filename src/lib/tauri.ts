@@ -54,6 +54,7 @@ import type {
   LintPreset,
   LintReport,
   McpSessionActivity,
+  UnavailableSource,
   SeenItem,
   SetupPackage,
   SetupScope,
@@ -403,8 +404,8 @@ export const api = {
   // These three are about this computer. Read the setup again to see what changed.
   changeMarketplaceSource: (source: string, add: boolean) => invoke<void>("change_marketplace_source", { source, add }),
   setMarketplaceSources: (enabled: string[]) => invoke<void>("set_marketplace_sources", { enabled }),
-  /** Answers the sources that did not answer. */
-  refreshMarketplace: () => invoke<string[]>("refresh_marketplace"),
+  /** Answers the sources that could not be read, or not all of them. */
+  refreshMarketplace: () => invoke<UnavailableSource[]>("refresh_marketplace"),
   // These approve only what the person saw, and the backend refuses anything else.
   approveMarketplaceItem: ({ id, source, version, package: pkg }: MarketplaceItem, scope: SetupScope) =>
     invoke<AgentSetup>("approve_marketplace_item", { id, source, version, package: pkg, scope }),

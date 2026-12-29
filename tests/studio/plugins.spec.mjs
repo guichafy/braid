@@ -729,6 +729,8 @@ const offerPlugin = (page, more = {}, blocked = null) => page.evaluate(([given, 
   const source = "team/market";
   window.marketplace.sources = [...window.marketplace.sources.filter((it) => it.id !== source), { id: source, name: "market", enabled: true, custom: true }];
   window.marketplace.plugins = [{ name: "flow-tools", source, version: null, summary: "", docs: `https://github.com/${source}`, blocked }];
+  // Opening **Explorar** asks the sources again.
+  window.marketplaceListings = structuredClone(window.marketplace.plugins);
   window.marketplacePlugins[`${source}/flow-tools`] = {
     name: "flow", version: "1.0.0", commit: "a".repeat(40), digest: "111111111111", unsupported: ["LSP"],
     items: [
@@ -3200,4 +3202,423 @@ test("a refusal that arrives in Agente is said when Settings closes, unless the 
     await twoFrames(page);
     await expect(told).toHaveCount(goesBack ? 0 : 1);
   }
+});
+
+const inExplorer = (page, name) => catalog(page).getByRole("region", { name: "Explorar", exact: true }).getByRole("article", { name, exact: true });
+const installFlow = (page) => button(catalog(page), "Instalar Plugin flow-tools");
+const reviewOf = (page, name) => dialogOf(page, `Revisar Plugin ${name}`);
+const hooksOf = (dialog) => dialog.getByRole("region", { name: /^Hooks/ });
+const inReview = (dialog, name) => dialog.getByRole("listitem").filter({ has: dialog.page().getByRole("switch", { name, exact: true }) });
+
+/** Approved in the project before the screen opens. */
+async function approveFlow(page, on) {
+  const call = caller(page);
+  const { token, on: all } = await call("review_package", { scope, ...ofPlugin });
+  await call("approve_package", { scope, token, on: on ?? all });
+  await page.evaluate(() => { window.toolkitRequests = []; });
+}
+
+test("nothing is installed without the review", async ({ page }) => {
+  await follow(page);
+  await offerPlugin(page);
+  await openPlugins(page);
+  await view(page, "Explorar").click();
+  await expect(inExplorer(page, "Plugin flow-tools")).toContainText("Plugin · team/market");
+  const dialog = reviewOf(page, "flow");
+  const install = button(dialog, "Instalar");
+  // The download can be abandoned, and its answer does not come back.
+  const download = await delay(page, "review_package");
+  await installFlow(page).click();
+  await download.held();
+  await expect(dialog.getByRole("status")).toContainText("Baixando e conferindo o plugin");
+  await expect(install).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(installFlow(page)).toBeFocused();
+  await download.release();
+  await expect(dialog).toHaveCount(0);
+  expect(await toolkitRequests(page)).toEqual([]);
+
+  await installFlow(page).click();
+  await expect(install).toBeVisible();
+  // The name in the source is another one, and nobody knows who made the commit.
+  await expect(dialog).toContainText("Na fonte, este plugin se chama flow-tools.");
+  await expect(dialog).toContainText("github.com/team/market · commit aaaaaaa");
+  await expect(dialog).toContainText("O Braid não sabe quem fez este commit.");
+  await button(dialog, "Cancelar").click();
+  expect(await toolkitRequests(page)).toEqual([]);
+  expect(await caller(page)("get_agent_setup", { scope })).toMatchObject({ customized: false });
+
+  await installFlow(page).click();
+  await toggle(dialog, "Comando ship").click();
+  // A refusal keeps the choices, and offers another review in case this one is over.
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Esta revisão não vale mais. Revise o plugin de novo."; });
+  await install.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Esta revisão não vale mais. Revise o plugin de novo.");
+  await expect(toggle(dialog, "Comando ship")).not.toBeChecked();
+  await page.evaluate(() => { window.toolkitFailure = null; });
+  await button(dialog, "Revisar de novo").click();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(toggle(dialog, "Comando ship")).toBeChecked();
+  await toggle(dialog, "Comando ship").click();
+  await install.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(inExplorer(page, "Plugin flow-tools")).toContainText("No projeto");
+  await expect(installFlow(page)).toHaveCount(0);
+  expect((await toolkitRequests(page)).at(-1)).toMatchObject({
+    command: "approve_package", scope, on: ["skill:deploy", "mcp:flow", "hook:Stop:1"],
+  });
+  await view(page, "Instalados").click();
+  await expect(pack(page, "flow")).toContainText("3 de 5 itens ativos");
+});
+
+test("the review shows commands, hooks and what each agent receives", async ({ page }) => {
+  await follow(page);
+  await addPlugin(page);
+  await offerPlugin(page, {
+    summary: "Organiza as entregas.", repository: "team/flow", leftOut: ["plugins/other"],
+    unsupported: ["LSP", "MCP serena: o pacote não diz a versão exata"], depends: [{ id: "hook:Stop:1", with: "skill:deploy" }],
+    items: [
+      { id: "skill:deploy", kind: "skill", name: "deploy", summary: "Publica o app.", warnings: ["Libera o comando Bash(git push)."] },
+      { id: "command:ship", kind: "command", name: "ship" },
+      { id: "mcp:docs", kind: "mcp", name: "docs", detail: "npx --yes @team/flow@1.0.0\nDefine as variáveis MODE, TOKEN." },
+      { id: "mcp:cloud", kind: "mcp", name: "cloud", remote: true, detail: "https://flow.example/mcp\nParte do endereço não aparece aqui, porque pode ter uma chave.\nEnvia o cabeçalho X-Team." },
+      { id: "mcp:local", kind: "mcp", name: "local", detail: "npx --yes @team/local@1.0.0" },
+      { id: "mcp:keyed", kind: "mcp", name: "keyed", detail: "npx --yes @team/keyed@1.0.0\nPede a variável FLOW_KEY.", needs: "FLOW_KEY" },
+      { id: "hook:Stop:1", kind: "hook", name: "Stop", summary: "Tipo: command", detail: "Comando: ./check.sh --all", warnings: ["Pode baixar código que muda sem uma nova revisão (curl)."] },
+    ],
+  });
+  await openPlugins(page);
+  await view(page, "Explorar").click();
+  await installFlow(page).click();
+  const dialog = reviewOf(page, "flow");
+  await expect(dialog).toContainText("Descrição: Organiza as entregas.");
+  await expect(dialog).toContainText("github.com/team/flow");
+  await expect(dialog).toContainText("Lista de plugins: team/market");
+  const hooks = hooksOf(dialog);
+  await expect(hooks).toContainText("Os hooks rodam sem passar pela aprovação do agente.");
+  await expect(hooks).toContainText("Roda quando o agente termina uma resposta.");
+  await expect(hooks.getByText("Comando: ./check.sh --all", { exact: true })).toBeVisible();
+  await expect(hooks).toContainText("Pode baixar código que muda sem uma nova revisão (curl).");
+  await expect(toggle(hooks, "Hook Stop")).toBeChecked();
+  // What runs in this computer comes before the rest, with the limits of the review said once.
+  const headings = await dialog.getByRole("heading", { level: 3 }).allTextContents();
+  expect(headings.map((text) => text.replace(/ ·.*/, ""))).toEqual([
+    "Hooks", "MCPs neste computador", "MCPs em outro servidor", "Skills", "Comandos", "O que cada agente recebe", "O que fica de fora",
+  ]);
+  await expect(dialog.getByText(/O Braid não confere o que estes programas e scripts baixam ou executam/)).toHaveCount(1);
+  const docs = inReview(dialog, "MCP docs");
+  await expect(docs).toContainText("npx --yes @team/flow@1.0.0");
+  await expect(docs).toContainText("Define as variáveis MODE, TOKEN.");
+  await expect(docs).toContainText("Já existe um MCP com este nome ligado, em team. Ligar este desliga o outro.");
+  await expect(toggle(dialog, "MCP docs")).not.toBeChecked();
+  await expect(docs).not.toContainText("Este servidor não tem versão.");
+  await expect(inReview(dialog, "MCP cloud")).toContainText("Este servidor não tem versão. O conteúdo pode mudar sem aviso.");
+  await expect(inReview(dialog, "MCP cloud")).toContainText("Parte do endereço não aparece aqui");
+  await expect(inReview(dialog, "MCP cloud")).toContainText("Envia o cabeçalho X-Team.");
+  await expect(inReview(dialog, "MCP keyed")).toContainText("Precisa de chave.");
+  await expect(toggle(dialog, "MCP keyed")).not.toBeChecked();
+
+  // Turning all of them on leaves out what has a consequence of its own: another server turned off, or a missing key.
+  await button(dialog, "Desligar todos: MCPs neste computador").click();
+  await expect(toggle(dialog, "MCP local")).not.toBeChecked();
+  await button(dialog, "Ligar todos: MCPs neste computador").click();
+  await expect(toggle(dialog, "MCP local")).toBeChecked();
+  await expect(toggle(dialog, "MCP docs")).not.toBeChecked();
+  await expect(toggle(dialog, "MCP keyed")).not.toBeChecked();
+  await toggle(dialog, "MCP local").click();
+
+  // What each agent receives follows the switches.
+  const agent = (name) => dialog.getByRole("region", { name: "O que cada agente recebe" }).getByRole("listitem").filter({ hasText: name });
+  await expect(agent("Claude Code")).toContainText("1 hook, 1 MCP, 1 skill e 1 comando");
+  await expect(agent("Codex")).toContainText("1 MCP e 1 skill. Não recebe 1 hook e 1 comando.");
+  await toggle(dialog, "Hook Stop").click();
+  await expect(agent("Claude Code")).toContainText("1 MCP, 1 skill e 1 comando");
+  await expect(agent("Codex")).toContainText("Não recebe 1 comando.");
+  // A key that nobody can give yet does not reach any of them.
+  await toggle(dialog, "MCP keyed").click();
+  await expect(agent("Personalizado")).toContainText("1 MCP.");
+  await toggle(dialog, "Hook Stop").click();
+  await expect(inReview(dialog, "Hook Stop")).not.toContainText("está desligado");
+  await toggle(dialog, "Skill deploy").click();
+  await expect(inReview(dialog, "Hook Stop")).toContainText("Usa arquivos de Skill deploy, que está desligado. Pode não funcionar.");
+
+  // Without a switch, and with the reason.
+  const out = dialog.getByRole("region", { name: "O que fica de fora" });
+  await expect(out).toContainText("MCP serena: o pacote não diz a versão exata");
+  await expect(out).toContainText("plugins/other");
+  await expect(out.getByRole("switch")).toHaveCount(0);
+  await toggle(dialog, "MCP docs").click();
+  await button(dialog, "Instalar").click();
+  await expect(dialog).toHaveCount(0);
+  await view(page, "Instalados").click();
+  await button(pack(page, "team"), "Itens de team").click();
+  await expect(toggle(pack(page, "team"), "MCP docs")).not.toBeChecked();
+});
+
+test("an incompatible plugin says why", async ({ page }) => {
+  await follow(page);
+  await offerPlugin(page, { items: [], unsupported: ["MCP serena: o pacote não diz a versão exata"] });
+  await page.evaluate(() => {
+    const plugin = (name, more) => ({ name, source: "team/market", version: null, summary: "", docs: "https://github.com/team/market", blocked: null, ...more });
+    window.marketplaceListings.push(plugin("a-first", { blocked: "Distribuído pelo npm" }), plugin("large"));
+    window.marketplace.plugins = window.marketplaceListings;
+  });
+  await openPlugins(page);
+  await view(page, "Explorar").click();
+  const explorer = catalog(page).getByRole("region", { name: "Explorar", exact: true });
+  await expect(explorer.getByRole("article").last()).toHaveAccessibleName("Plugin a-first");
+  const row = inExplorer(page, "Plugin a-first");
+  await expect(row).toContainText("Não compatível com o Braid: Distribuído pelo npm.");
+  await expect(row.getByRole("button", { name: /Instalar/ })).toHaveCount(0);
+  // Only the download tells that there is nothing to use.
+  await installFlow(page).click();
+  const dialog = reviewOf(page, "flow");
+  await expect(dialog).toContainText("Este plugin não tem nada que o Braid possa usar.");
+  await expect(dialog).toContainText("MCP serena: o pacote não diz a versão exata");
+  await expect(button(dialog, "Instalar")).toHaveCount(0);
+  await button(dialog, "Fechar").click();
+  // A download that is refused says why, and can be asked for again.
+  await page.evaluate(() => { window.unansweredSources["team/market"] = "O pacote passa do limite de 300 arquivos ou 4 MiB."; });
+  await installFlow(page).click();
+  const refused = reviewOf(page, "flow-tools");
+  await expect(refused.getByRole("alert")).toHaveText("O pacote passa do limite de 300 arquivos ou 4 MiB.");
+  await expect(button(refused, "Instalar")).toHaveCount(0);
+  await page.evaluate(() => { window.unansweredSources = {}; });
+  await button(refused, "Tentar de novo").click();
+  await expect(dialog).toContainText("Este plugin não tem nada que o Braid possa usar.");
+  await button(dialog, "Fechar").click();
+  // It has a server, and none that runs.
+  await offerPlugin(page, { items: [{ id: "skill:deploy", kind: "skill", name: "deploy" }], unsupported: ["MCP serena: o pacote não diz a versão exata"] });
+  await installFlow(page).click();
+  await expect(dialog).toContainText("Nenhum hook ou MCP deste plugin vai rodar neste computador.");
+  await expect(dialog).toContainText("MCP serena: o pacote não diz a versão exata");
+  await expect(dialog).not.toContainText("não traz");
+  expect(await toolkitRequests(page)).toEqual([]);
+});
+
+test("a new version goes back to the review with the changed hooks", async ({ page }) => {
+  await follow(page);
+  await offerPlugin(page);
+  await approveFlow(page);
+  const next = {
+    version: "1.10.0", commit: "b".repeat(40), digest: "222222222222", repository: "other/flow",
+    files: { "scripts/flow.sh": "2", "README.md": "2", "bin/run": "1" },
+    items: [
+      { id: "skill:deploy", kind: "skill", name: "deploy" },
+      { id: "skill:new", kind: "skill", name: "new" },
+      { id: "mcp:flow", kind: "mcp", name: "flow", detail: "npx --yes @team/flow@1.0.0", uses: ["scripts/flow.sh"] },
+      { id: "hook:Start:1", kind: "hook", name: "Start", detail: "Comando: ./start.sh" },
+      { id: "hook:Stop:2", kind: "hook", name: "Stop", detail: "Comando: ./check.sh --all" },
+    ],
+  };
+  await offerPlugin(page, next);
+  await openPlugins(page);
+  const flow = pack(page, "flow");
+  await expect(flow).toContainText("Há uma atualização: versão 1.10.0.");
+  // Beside **No projeto**, the version is the one of the project.
+  await page.evaluate(() => { for (const list of [window.marketplaceListings, window.marketplace.plugins]) list[0].version = "1.10.0"; });
+  await view(page, "Explorar").click();
+  await expect(inExplorer(page, "Plugin flow-tools")).toContainText("No projeto");
+  await expect(inExplorer(page, "Plugin flow-tools")).toContainText("team/market · versão 1.0.0");
+  await view(page, "Instalados").click();
+  await button(flow, "Revisar atualização de flow").click();
+  const dialog = reviewOf(page, "flow");
+  const changed = dialog.getByRole("region", { name: "O que muda" });
+  await expect(changed).toContainText("O plugin vinha de team/market e agora vem de other/flow.");
+  await expect(changed.getByRole("list", { name: "Itens" }).getByRole("listitem"))
+    .toHaveText(["Novo Hook Start", "Editado Hook Stop", "Editado MCP flow", "Novo Skill new", "Saiu Comando ship"]);
+  await expect(changed).toContainText("3 outros arquivos mudaram");
+  await expect(changed.getByRole("list", { name: "Arquivos" }).getByRole("listitem"))
+    .toHaveText(["Editado README.md", "Novo bin/run", "Saiu commands/ship.md"]);
+  await expect(inReview(dialog, "Hook Stop")).toContainText("Editado");
+  await expect(inReview(dialog, "Hook Stop")).toContainText("./check.sh --all");
+  await expect(dialog).not.toContainText("Nada mudou");
+  await button(dialog, "Atualizar").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(flow).toContainText("versão 1.10.0");
+  await expect(button(flow, "Revisar atualização de flow")).toHaveCount(0);
+
+  // Without the approved files there is nothing to compare with, and the review does not say that nothing changed.
+  await page.evaluate(() => { window.projectToolkit.packages.shadcn["plugin:flow"].known = false; window.dispatchEvent(new Event("focus")); });
+  await button(flow, "Revisar flow de novo").click();
+  await expect(changed).toContainText("Não dá para comparar");
+  await expect(dialog).not.toContainText("Nada mudou");
+  await expect(button(dialog, "Atualizar")).toBeVisible();
+  await button(dialog, "Cancelar").click();
+
+  // The person has the same content already.
+  await page.evaluate(() => {
+    window.projectToolkit.packages.shadcn["plugin:flow"].known = true;
+    window.projectToolkit.packages.shadcn["plugin:flow"].digest = "444444444444";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await button(flow, "Revisar atualização de flow").click();
+  await expect(changed).toContainText("Nada mudou no conteúdo do plugin.");
+});
+
+test("author text never becomes markup", async ({ page }) => {
+  const attack = "<img src=x onerror=\"window.attacked = true\"> <b>Aprovado</b> [Instalar](javascript:window.attacked=true) https://evil.example";
+  const long = "sem-espaco".repeat(60);
+  await follow(page);
+  await offerPlugin(page, {
+    summary: attack, unsupported: [attack], leftOut: [long], version: long.slice(0, 200),
+    items: [
+      { id: "skill:deploy", kind: "skill", name: "deploy", summary: attack + long, warnings: [attack] },
+      { id: "hook:Stop:1", kind: "hook", name: "Stop", summary: `Filtro: ${attack}`, detail: `Comando: ${attack} ${long}`, warnings: [attack] },
+      { id: "mcp:flow", kind: "mcp", name: "flow", detail: `${attack}${long}` },
+    ],
+  });
+  await page.evaluate((summary) => {
+    for (const list of [window.marketplaceListings, window.marketplace.plugins]) Object.assign(list[0], { summary, version: summary });
+  }, attack + long);
+  await openPlugins(page);
+  await view(page, "Explorar").click();
+  const row = inExplorer(page, "Plugin flow-tools");
+  await expect(row).toContainText(attack);
+  const isPlain = async (place) => {
+    await expect(place.locator("img, b, a, iframe, script")).toHaveCount(0);
+    expect(await place.evaluate((node) => [node, ...node.querySelectorAll("*")]
+      .filter((it) => it.className !== "sr-only" && it.scrollWidth > it.clientWidth + 1 && getComputedStyle(it).display !== "inline").map((it) => it.className))).toEqual([]);
+    expect(await page.evaluate(() => window.attacked)).toBeUndefined();
+  };
+  await isPlain(row);
+  await installFlow(page).click();
+  const dialog = reviewOf(page, "flow");
+  await expect(hooksOf(dialog)).toContainText(`Comando: ${attack} ${long}`);
+  await expect(dialog).toContainText(`Descrição: ${attack}`);
+  await isPlain(dialog);
+  await button(dialog, "Instalar").click();
+  await view(page, "Instalados").click();
+  await button(pack(page, "flow"), "Itens de flow").click();
+  await isPlain(pack(page, "flow"));
+});
+
+test("a plugin of a default is reviewed in Settings, with its reach", async ({ page }) => {
+  await page.reload();
+  await offerPlugin(page);
+  await openDefaults(page, button(page, "Configurações"));
+  await defaultView(page, "Explorar").click();
+  const dialog = reviewOf(page, "flow");
+  await button(settings(page), "Instalar Plugin flow-tools").click();
+  await expect(dialog).toContainText(reach);
+  await expect(dialog).not.toContainText("Vale só para este projeto");
+  await button(dialog, "Instalar").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(inDefault(page, "Plugin flow-tools")).toContainText("No padrão");
+  expect(await toolkitRequests(page)).toMatchObject([{ command: "approve_package", scope: { kind: "default", key: "shadcn" } }]);
+
+  // An update that has nothing to use leaves the approved version.
+  await offerPlugin(page, { items: [], digest: "222222222222", commit: "b".repeat(40), unsupported: ["LSP"] });
+  await defaultView(page, "Instalados").click();
+  await button(page, "Fechar configurações").click();
+  await openDefaults(page, button(page, "Configurações"));
+  const flow = inDefault(page, "flow");
+  await expect(flow).toContainText("Há uma atualização: commit bbbbbbb.");
+  await button(flow, "Revisar atualização de flow").click();
+  await expect(dialog).toContainText("Este plugin não tem nada que o Braid possa usar. A versão que você aprovou continua em uso.");
+  await expect(button(dialog, "Atualizar")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(button(flow, "Revisar atualização de flow")).toBeFocused();
+});
+
+test("an update is looked for once, and what could not be checked says why", async ({ page }) => {
+  await follow(page);
+  await offerPlugin(page);
+  await approveFlow(page);
+  const checks = () => page.evaluate(() => window.updateChecks ?? 0);
+  const check = await delay(page, "check_package_updates");
+  await openPlugins(page);
+  const flow = pack(page, "flow");
+  await check.held();
+  // The answer does not hold the screen.
+  await expect(flow).toContainText("Conferindo se há uma versão nova…");
+  await toggle(pack(page, "shadcn"), "shadcn").click();
+  await expect(toggle(pack(page, "shadcn"), "shadcn")).not.toBeChecked();
+  await check.release();
+  await expect(flow).not.toContainText("versão nova");
+  await expect(flow).not.toContainText("atualizado");
+  for (const name of ["Explorar", "Instalados", "O que o agente recebe", "Instalados"]) await view(page, name).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button(flow, "Itens de flow").click();
+  await toggle(flow, "Skill deploy").click();
+  await expect(toggle(flow, "Skill deploy")).not.toBeChecked();
+  expect(await checks()).toBe(1);
+
+  // Another visit asks again.
+  await page.evaluate(() => { window.updateChecksError = "Sem conexão com o GitHub."; });
+  await button(page.getByRole("group", { name: "Seções de Componentes" }), "No projeto").click();
+  await button(page.getByRole("group", { name: "Seções de Componentes" }), "Plugins").click();
+  await expect(flow).toContainText("Não foi possível conferir se há uma versão nova. Sem conexão com o GitHub.");
+  expect(await checks()).toBe(2);
+  await page.evaluate(() => {
+    window.updateChecksError = null;
+    window.marketplace.sources.find((it) => it.id === "team/market").enabled = false;
+  });
+  await button(flow, "Conferir flow de novo").click();
+  await expect(flow).toContainText("A fonte deste plugin está desligada ou foi removida.");
+  expect(await checks()).toBe(3);
+
+  // Without the files and without the source there is no review to offer.
+  await page.evaluate(() => {
+    window.projectToolkit.packages.shadcn["plugin:flow"].known = false;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(flow).toContainText("Para revisar de novo, ative a fonte dele em Explorar.");
+  await expect(button(flow, "Revisar flow de novo")).toHaveCount(0);
+});
+
+test("a long review is folded and says what is below", async ({ page }) => {
+  const many = (kind, count, more = () => ({})) => Array.from({ length: count }, (_, index) =>
+    ({ id: `${kind}:${kind}-${index}`, kind, name: `${kind}-${index}`, ...more(index) }));
+  await follow(page);
+  await offerPlugin(page, {
+    items: [
+      ...many("skill", 60, (index) => index > 53 ? { warnings: ["Libera o comando Bash."] } : {}),
+      ...many("hook", 12, (index) => ({ detail: `Comando: ./hook-${index}.sh` })),
+    ],
+  });
+  await openPlugins(page);
+  await view(page, "Explorar").click();
+  await installFlow(page).click();
+  const dialog = reviewOf(page, "flow");
+  const skills = dialog.getByRole("region", { name: "Skills · 60" });
+  // The ones with a warning are the first, and the button tells about the others.
+  await expect(skills.getByRole("switch").first()).toHaveAccessibleName("Skill skill-54");
+  await expect(skills.getByRole("switch")).toHaveCount(3);
+  await button(skills, "Mostrar os outros 57, 3 com aviso").focus();
+  await page.keyboard.press("Enter");
+  await expect(skills.getByRole("switch")).toHaveCount(60);
+  await expect(skills.getByRole("listitem").filter({ has: page.getByRole("switch", { name: "Skill skill-57", exact: true }) })).toBeFocused();
+  const hooks = hooksOf(dialog);
+  await expect(hooks.getByRole("switch")).toHaveCount(8);
+  await button(hooks, "Desligar todos: Hooks").click();
+  await expect(dialog).toContainText("60 de 72 itens ligados.");
+  await button(hooks, "Mostrar os outros 4").click();
+  await expect(hooks.getByRole("switch", { checked: false })).toHaveCount(12);
+  await button(dialog, "Instalar").click();
+  await expect(dialog).toHaveCount(0);
+  expect((await toolkitRequests(page)).at(-1).on).toHaveLength(60);
+});
+
+test("a review can be read while the agent works, and is approved after it", async ({ page }) => {
+  await follow(page);
+  await offerPlugin(page);
+  await approveFlow(page);
+  await offerPlugin(page, { digest: "222222222222", commit: "b".repeat(40) });
+  await openDeveloper(page, "app");
+  const turn = await delay(page, "acp_send_prompt");
+  await prompt(page).fill("Ajuste o botão");
+  await prompt(page).press("Enter");
+  await turn.held();
+  await openPlugins(page);
+  await button(pack(page, "flow"), "Revisar atualização de flow").click();
+  const dialog = reviewOf(page, "flow");
+  await expect(dialog).toContainText("Aguarde o agente terminar para atualizar.");
+  await expect(button(dialog, "Atualizar")).toHaveAttribute("aria-disabled", "true");
+  await turn.release();
+  await expect(dialog).not.toContainText("Aguarde o agente");
+  await button(dialog, "Atualizar").click();
+  await expect(dialog).toHaveCount(0);
 });

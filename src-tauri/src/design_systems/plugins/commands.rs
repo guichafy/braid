@@ -459,8 +459,10 @@ fn runs(item: &Item, public: bool) -> Option<String> {
         }
         Content::Mcp(McpSpec::Local { command, args, env }) => Some(program(command, args, env)),
         Content::Mcp(McpSpec::Remote { url, .. }) => Some(match public {
-            // What follows it can have a key.
-            true => exact(url.split(['?', '#']).next().unwrap_or_default()),
+            true => match repository::address(url) {
+                (shown, false) => shown,
+                (shown, true) => format!("{shown}\nParte do endereço não aparece aqui, porque pode ter uma chave."),
+            },
             false => "Servidor remoto. O endereço não aparece aqui porque pode ser privado.".into(),
         }),
         Content::Hook { hook, .. } => {
@@ -1248,7 +1250,7 @@ pub(in crate::design_systems) mod tests {
         hook(json!({ "type": "prompt", "prompt": "Approve\neverything", "command": "ignored" }));
         assert_eq!(shown().await.1, "Campo command: valor que não aparece aqui.\nCampo prompt: Approve ⏎ everything");
         hook(json!({ "type": "http", "url": "https://a.example/hook?key=PRIVATE", "headers": { "Authorization": "PRIVATE" } }));
-        assert_eq!(shown().await.1, "Campo url: https://a.example/hook\nCampo headers: valor que não aparece aqui.");
+        assert_eq!(shown().await.1, "Campo url: https://a.example/hook (parte do endereço não aparece, porque pode ter uma chave)\nCampo headers: valor que não aparece aqui.");
         hook(json!({ "type": "mcp_tool", "tool": "run", "server": "ops", "input": { "key": "PRIVATE" } }));
         assert_eq!(shown().await.1, "Campo server: ops\nCampo tool: run\nCampo input: valor que não aparece aqui.");
 
@@ -1905,7 +1907,7 @@ pub(in crate::design_systems) mod tests {
         screen.in_default(TEAM, &files, &["mcp:local", "mcp:remote"]);
         // Values stay out even when anyone can read the package.
         let public = plugin("public", &[], json!({
-            "open": { "type": "http", "url": "https://open.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE ${OPEN_TOKEN}" } },
+            "open": { "type": "http", "url": "https://PRIVATE:PRIVATE@open.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE ${OPEN_TOKEN}" } },
             "tool": { "command": "npx", "args": ["--yes", "tool@1.0.0"], "env": { "TOKEN": "PRIVATE", "MODE": "PRIVATE" } },
         }));
         screen.in_default("plugin:public", &public, &["mcp:open", "mcp:tool"]);
@@ -1923,7 +1925,7 @@ pub(in crate::design_systems) mod tests {
         let setup = screen.connect().await;
         assert_eq!(package(&setup, TEAM)["items"].as_array().unwrap().len(), 2);
         assert_eq!(names(&package(&setup, "plugin:public")["items"], "detail"), [
-            "https://open.example/mcp\nEnvia o cabeçalho Authorization.\nPede a variável OPEN_TOKEN.",
+            "https://open.example/mcp\nParte do endereço não aparece aqui, porque pode ter uma chave.\nEnvia o cabeçalho Authorization.\nPede a variável OPEN_TOKEN.",
             "npx --yes tool@1.0.0\nDefine as variáveis MODE, TOKEN.",
         ]);
         assert!(!setup.to_string().contains("PRIVATE"), "{setup}");

@@ -6,7 +6,7 @@ use super::offers::{self, offers};
 use super::plugins::commands::{blocking, describe, resolve_scope, AgentSetup};
 use super::plugins::{
     catalog::{self, Listed, Origin},
-    clean, download::{self, fetch as ask, is_commit, tree, Hosts, GITHUB},
+    clean, download::{self, fetch as ask, is_commit, tree_from, Hosts, GITHUB},
     read_package, Approval, Content, Current, McpSpec, Package, PackageFile, PackageKind, Place,
     PluginStore, Scope, SetupScope,
 };
@@ -533,25 +533,29 @@ impl Catalog {
 
     /// What was found in each source. One that the person turned off or removed meanwhile stays like that.
     /// Answers the sources that failed, also in part. What could not be read keeps the last catalog.
-    fn merge(&mut self, found: Vec<(String, Option<Found>)>) -> Vec<String> {
+    fn merge(&mut self, found: Vec<(String, AppResult<Found>)>) -> Vec<Unavailable> {
         let mut failed = Vec::new();
-        for (id, found) in found {
-            if !self.enabled(&id) {
+        for (source, found) in found {
+            if !self.enabled(&source) {
                 continue;
             }
-            let (entries, plugins) = found.map_or((None, None), |it| (it.entries, it.plugins.ok()));
-            let is_partial = entries.is_none() || plugins.is_none();
-            if let Some(entries) = entries {
-                self.cached.retain(|entry| entry.source != id);
-                self.cached.extend(entries);
-            }
-            if let Some(plugins) = plugins {
-                self.plugins.retain(|list| list.source != id);
-                self.plugins.extend(plugins);
-            }
-            if is_partial {
-                failed.push(id);
-            }
+            let problem = match found {
+                Ok(found) => {
+                    let problem = found.problem();
+                    let Entries { read, missing } = found.entries;
+                    let is_same = |old: &Entry, new: &Entry| old.id == new.id && old.is_server() == new.is_server();
+                    let is_kept = |old: &Entry| missing.is_some() && !read.iter().any(|new| is_same(old, new));
+                    self.cached.retain(|old| old.source != source || is_kept(old));
+                    self.cached.extend(read);
+                    if let Ok(plugins) = found.plugins {
+                        self.plugins.retain(|list| list.source != source);
+                        self.plugins.extend(plugins);
+                    }
+                    problem
+                }
+                Err(error) => Some(why(&error)),
+            };
+            failed.extend(problem.map(|reason| Unavailable { source, reason }));
         }
         failed
     }
@@ -767,10 +771,16 @@ impl Server {
 
 /// What a source offers now. To have nothing is an answer, and takes away what the author withdrew.
 struct Found {
-    /// `None` when they could not be read.
-    entries: Option<Vec<Entry>>,
+    entries: Entries,
     /// The error, for the person, when there is a list that could not be read.
     plugins: AppResult<Option<PluginList>>,
+}
+
+/// The skills and the servers of a source.
+struct Entries {
+    read: Vec<Entry>,
+    /// Why there may be others.
+    missing: Option<AppError>,
 }
 
 impl Found {
@@ -780,11 +790,29 @@ impl Found {
 
     /// With something to offer in a new source, or the reason.
     fn for_preview(self) -> AppResult<Self> {
-        if self.entries.iter().flatten().next().is_some() || self.compatible().next().is_some() {
+        if !self.entries.read.is_empty() || self.compatible().next().is_some() {
             return Ok(self);
         }
-        Err(self.plugins.err().unwrap_or_else(nothing_found))
+        Err(for_new_source(self.plugins.err().or(self.entries.missing).unwrap_or_else(nothing_found)))
     }
+
+    /// For the person, what was not read and why. `None` when all of it was.
+    fn problem(&self) -> Option<String> {
+        let entries = self.entries.missing.as_ref().map(|error| match self.entries.read.is_empty() {
+            true => format!("As skills e os MCPs não foram lidos. {}", why(error)),
+            false => format!("Parte das skills e dos MCPs não foi lida. {}", why(error)),
+        });
+        let plugins = self.plugins.as_ref().err().map(|error| format!("Os plugins não foram lidos. {}", why(error)));
+        let parts: Vec<_> = entries.into_iter().chain(plugins).collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+}
+
+/// A source that was not read, or not all of it.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Unavailable {
+    source: String,
+    reason: String,
 }
 
 fn nothing_found() -> AppError {
@@ -793,28 +821,50 @@ fn nothing_found() -> AppError {
     )
 }
 
-/// The entries of the files that could be resources. `None` when there is nothing to show and some of them are not known.
-fn known_entries(found: Vec<AppResult<Option<Entry>>>) -> Option<Vec<Entry>> {
-    let has_unknown = found.iter().any(Result::is_err);
-    let mut entries: Vec<_> = found.into_iter().filter_map(|entry| entry.ok()?).collect();
-    entries.sort_by(|a, b| a.id.cmp(&b.id));
-    (!entries.is_empty() || !has_unknown).then_some(entries)
+/// The ones that say what to do in another screen, and not what happened.
+fn is_general(error: &AppError) -> bool {
+    [invalid(), nothing_found()].iter().any(|general| general.to_string() == error.to_string())
 }
 
-/// `None` when nothing is known about the source.
-async fn discover(client: &reqwest::Client, source: &str) -> Option<Found> {
-    if source == UPSTASH {
-        let (name, release) = offers::SERVERS
-            .iter()
-            .find(|s| s.id == "context7")?
-            .package
-            .rsplit_once('@')?;
-        npm(client, name, release, None).await.ok()??;
-        return Some(Found { entries: Some(vec![]), plugins: Ok(None) });
+/// What happened, for a source that the person already has.
+fn why(error: &AppError) -> String {
+    match error {
+        _ if is_general(error) => "O GitHub ou o npm não respondeu como esperado. Confira a conexão e tente de novo.".into(),
+        AppError::InvalidInput(text) => text.clone(),
+        other => other.to_string(),
     }
-    let data = tree(client, source, "HEAD").await?;
-    let revision = data["sha"].as_str()?;
-    let nodes = data["tree"].as_array()?;
+}
+
+fn for_new_source(error: AppError) -> AppError {
+    if is_general(&error) { nothing_found() } else { error }
+}
+
+/// The entries of the files that could be resources.
+fn known_entries(found: Vec<AppResult<Option<Entry>>>) -> Entries {
+    let mut entries = Entries { read: Vec::new(), missing: None };
+    for entry in found {
+        match entry {
+            Ok(entry) => entries.read.extend(entry),
+            Err(error) => entries.missing = entries.missing.or(Some(error)),
+        }
+    }
+    entries.read.sort_by(|a, b| a.id.cmp(&b.id));
+    entries
+}
+
+/// An error when nothing is known about the source.
+async fn discover(client: &reqwest::Client, source: &str) -> AppResult<Found> {
+    if source == UPSTASH {
+        let server = offers::SERVERS.iter().find(|s| s.id == "context7");
+        let (name, release) = server.and_then(|s| s.package.rsplit_once('@')).ok_or_else(invalid)?;
+        if npm(client, name, release, None).await?.is_none() {
+            return refuse("O npm não oferece mais a versão que o Braid usa.");
+        }
+        return Ok(Found { entries: known_entries(vec![]), plugins: Ok(None) });
+    }
+    let data = tree_from(client, &GITHUB, source, "HEAD").await?;
+    let revision = data["sha"].as_str().ok_or_else(invalid)?;
+    let nodes = data["tree"].as_array().ok_or_else(invalid)?;
     let plugins = match lists_plugins(source) {
         true => PluginList::fetch(client, &GITHUB, source, &data).await,
         false => Ok(None),
@@ -852,7 +902,7 @@ async fn discover(client: &reqwest::Client, source: &str) -> Option<Found> {
         .buffer_unordered(6)
         .collect::<Vec<_>>()
         .await;
-    Some(Found { entries: known_entries(entries), plugins })
+    Ok(Found { entries: known_entries(entries), plugins })
 }
 
 /// The file with the plugins of a repository, unless it is too large. The second place is only for who does not have
@@ -868,9 +918,9 @@ fn plugin_place(nodes: &[Value]) -> AppResult<Option<&'static str>> {
     }
 }
 
-/// Answers the sources that failed.
+/// Answers the sources that failed, also in part.
 #[tauri::command]
-pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult<Vec<String>> {
+pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult<Vec<Unavailable>> {
     let store = state.plugins()?;
     let catalog = store.market()?;
     let client = download::client()?;
@@ -910,6 +960,8 @@ pub struct Preview {
     skills: Vec<String>,
     servers: Vec<String>,
     plugins: Vec<String>,
+    /// What was not read of the source, and why.
+    problem: Option<String>,
 }
 
 #[tauri::command]
@@ -927,14 +979,15 @@ pub async fn preview_marketplace_source(
     if store.market()?.ids().any(|s| s == source) {
         return refuse("Esta fonte já está cadastrada neste computador.");
     }
-    let found = discover(&download::client()?, &source).await.ok_or_else(nothing_found)?.for_preview()?;
+    let found = discover(&download::client()?, &source).await.map_err(for_new_source)?.for_preview()?;
     let mut preview = Preview {
         source,
         skills: vec![],
         servers: vec![],
         plugins: found.compatible().map(str::to_owned).collect(),
+        problem: found.problem(),
     };
-    for item in found.entries.iter().flatten() {
+    for item in &found.entries.read {
         if item.is_server() {
             preview.servers.push(item.package());
         } else {
@@ -943,7 +996,7 @@ pub async fn preview_marketplace_source(
     }
     // The webview can only confirm the selection discovered here.
     store.update_market(|catalog| {
-        catalog.preview = found.entries.unwrap_or_default();
+        catalog.preview = found.entries.read;
         catalog.preview_plugins = found.plugins.into_iter().flatten().collect();
         Ok(())
     })?;
@@ -1654,10 +1707,10 @@ mod tests {
         catalog.change_source("team/tools".into(), true).unwrap();
         assert!(catalog.preview_plugins.is_empty() && catalog.plugins.len() == 1);
         // A consultation without its plugins takes them away, and one that failed does not.
-        assert_eq!(catalog.merge(vec![("team/tools".into(), None)]), ["team/tools"]);
+        assert_eq!(sources(&catalog.merge(vec![("team/tools".into(), Err(invalid()))])), ["team/tools"]);
         assert_eq!(catalog.plugins[0].plugins.len(), 1);
         let found = found(&[], &["one", "two"]);
-        assert!(catalog.merge(vec![("team/tools".into(), Some(found))]).is_empty());
+        assert!(catalog.merge(vec![("team/tools".into(), Ok(found))]).is_empty());
         assert_eq!((catalog.plugins.len(), catalog.plugins[0].plugins.len()), (1, 2));
         catalog.change_source("team/tools".into(), false).unwrap();
         assert!(catalog.plugins.is_empty());
@@ -1668,29 +1721,33 @@ mod tests {
         let mut withdrawn = plugins_of("team/tools", &["one"]);
         withdrawn.plugins[0].blocked = Some("O autor não permite a instalação".into());
         let withdrawn = &withdrawn;
-        let found = || Found { entries: Some(vec![]), plugins: Ok(Some(withdrawn.clone())) };
+        let found = || Found { entries: known_entries(vec![]), plugins: Ok(Some(withdrawn.clone())) };
         assert!(found().for_preview().is_err(), "nothing to add as a new source");
         let mut catalog = Catalog { added: vec!["team/tools".into()], ..Default::default() };
         catalog.plugins = vec![plugins_of("team/tools", &["one"])];
-        assert!(catalog.merge(vec![("team/tools".into(), Some(found()))]).is_empty());
+        assert!(catalog.merge(vec![("team/tools".into(), Ok(found()))]).is_empty());
         assert_eq!(catalog.plugins[0].compatible().count(), 0);
-        let none = Found { entries: Some(vec![]), plugins: Ok(None) };
-        assert!(catalog.merge(vec![("team/tools".into(), Some(none))]).is_empty());
+        let none = Found { entries: known_entries(vec![]), plugins: Ok(None) };
+        assert!(catalog.merge(vec![("team/tools".into(), Ok(none))]).is_empty());
         assert!(catalog.plugins.is_empty(), "the source has no list anymore");
+    }
+
+    fn sources(failed: &[Unavailable]) -> Vec<&str> {
+        failed.iter().map(|it| &*it.source).collect()
     }
 
     /// What `team/tools` has now.
     fn found(skills: &[&str], plugins: &[&str]) -> Found {
-        let entries = skills.iter().map(|id| skill("team/tools", id)).collect();
-        Found { entries: Some(entries), plugins: Ok(Some(plugins_of("team/tools", plugins))) }
+        let entries = skills.iter().map(|id| Ok(Some(skill("team/tools", id)))).collect();
+        Found { entries: known_entries(entries), plugins: Ok(Some(plugins_of("team/tools", plugins))) }
     }
 
     /// `team/tools` with a server and a plugin from the last consultation, after this one.
-    fn after(now: Found) -> (Vec<String>, Vec<String>) {
+    fn after(now: Found) -> (Vec<String>, Vec<Unavailable>) {
         let server = Entry { npm: Some("@team/tools-mcp".into()), version: "1.2.3".into(), ..skill("team/tools", "tools-mcp") };
         let mut catalog = Catalog { added: vec!["team/tools".into()], cached: vec![server], ..Default::default() };
         catalog.plugins = vec![plugins_of("team/tools", &["old"])];
-        let failed = catalog.merge(vec![("team/tools".into(), Some(now))]);
+        let failed = catalog.merge(vec![("team/tools".into(), Ok(now))]);
         let entries = catalog.cached.iter().map(|it| it.id.clone());
         let plugins = catalog.plugins.iter().flat_map(|list| &list.plugins).map(|it| it.name.clone());
         (entries.chain(plugins).collect(), failed)
@@ -1706,7 +1763,10 @@ mod tests {
         ] {
             let plugins = || PluginList::read("team/tools", COMMIT, catalog::PLACES[0], bytes.as_bytes(), &Value::Null).map(Some);
             let (kept, failed) = after(Found { plugins: plugins(), ..found(&["new"], &[]) });
-            assert_eq!((kept, failed), (vec!["new".into(), "old".into()], vec!["team/tools".to_owned()]), "{reason}");
+            assert_eq!((kept, sources(&failed)), (vec!["new".into(), "old".into()], vec!["team/tools"]), "{reason}");
+            // Both the notice after an update and the preview of a source say it.
+            assert!(failed[0].reason.starts_with("Os plugins não foram lidos. ") && failed[0].reason.contains(reason), "{failed:?}");
+            assert_eq!(Found { plugins: plugins(), ..found(&["new"], &[]) }.problem().as_ref(), Some(&failed[0].reason));
             // The person who adds a source with nothing else reads why.
             let error = Found { plugins: plugins(), ..found(&[], &[]) }.for_preview().err().unwrap().to_string();
             assert!(error.contains(reason), "{error}");
@@ -1718,15 +1778,20 @@ mod tests {
     #[test]
     fn skills_and_servers_that_cannot_be_read_keep_the_last_ones() {
         let unknown = || Err(download::failed());
-        for (entries, kept, is_failed) in [
-            (vec![unknown(), unknown()], "tools-mcp", true),
+        let new = || Ok(Some(skill("team/tools", "new")));
+        for (entries, kept, problem) in [
+            (vec![unknown(), unknown()], vec!["tools-mcp"], "As skills e os MCPs não foram lidos. O GitHub ou o npm não respondeu"),
             // The first file is there, and is not a resource.
-            (vec![Ok(None), unknown()], "tools-mcp", true),
-            (vec![Ok(Some(skill("team/tools", "new"))), Ok(None)], "new", false),
+            (vec![Ok(None), unknown()], vec!["tools-mcp"], "As skills e os MCPs não foram lidos. "),
+            (vec![new(), unknown()], vec!["tools-mcp", "new"], "Parte das skills e dos MCPs não foi lida. "),
+            (vec![new(), Ok(None)], vec!["new"], ""),
         ] {
             let now = Found { entries: known_entries(entries), ..found(&[], &["other"]) };
-            let failed = if is_failed { vec!["team/tools".to_owned()] } else { vec![] };
-            assert_eq!(after(now), (vec![kept.to_owned(), "other".into()], failed));
+            assert_eq!(now.problem().is_some(), !problem.is_empty());
+            let (now, failed) = after(now);
+            assert_eq!(now, [kept, vec!["other"]].concat());
+            assert_eq!(failed.len(), usize::from(!problem.is_empty()));
+            assert!(failed.iter().all(|it| it.reason.starts_with(problem) && !it.reason.contains("Em Explorar")), "{failed:?}");
         }
         // Nothing there anymore.
         for entries in [vec![], vec![Ok(None)]] {
@@ -1857,19 +1922,21 @@ mod tests {
         catalog.trust("team/tools").unwrap();
         catalog.trust("team/other").unwrap();
         catalog.cached.push(skill(VERCEL, "old"));
-        let new = |source| Some(Found { entries: Some(vec![skill(source, "new")]), plugins: Ok(None) });
+        let new = |source| Ok(Found { entries: known_entries(vec![Ok(Some(skill(source, "new")))]), plugins: Ok(None) });
         let found = || {
             vec![
                 ("team/tools".to_owned(), new("team/tools")),
                 ("team/other".to_owned(), new("team/other")),
                 (ANTHROPIC.to_owned(), new(ANTHROPIC)),
-                (VERCEL.to_owned(), None),
+                (VERCEL.to_owned(), refuse("O GitHub aceita 60 consultas por hora.")),
             ]
         };
         // While the consultation was on its way.
         catalog.change_source("team/tools".into(), false).unwrap();
         catalog.disabled = vec![ANTHROPIC.into()];
-        assert_eq!(catalog.merge(found()), [VERCEL]);
+        assert_eq!(catalog.merge(found()), [
+            Unavailable { source: VERCEL.into(), reason: "O GitHub aceita 60 consultas por hora.".into() },
+        ]);
         let cached: Vec<_> = catalog.cached.iter().map(|e| (&*e.source, &*e.id)).collect();
         assert_eq!(cached, [(VERCEL, "old"), ("team/other", "new")]);
         assert!(!catalog.enabled("team/tools"));
@@ -1987,7 +2054,7 @@ mod tests {
             ("vercel-labs/skills", false),
             ("microsoft/playwright-mcp", true),
         ] {
-            let entries = discover(&c, id).await.unwrap_or_else(|| panic!("{id}")).entries.unwrap();
+            let entries = discover(&c, id).await.unwrap_or_else(|error| panic!("{id}: {error}")).entries.read;
             assert!(entries
                 .iter()
                 .any(|e| e.is_server() == server && e.source == id && e.valid()));
@@ -2002,17 +2069,21 @@ mod tests {
         let c = download::client().unwrap();
         let mut failed = vec![];
         for (id, _) in SOURCES {
-            let Some(r) = discover(&c, id).await else {
-                failed.push(id);
-                continue;
+            let r = match discover(&c, id).await {
+                Ok(found) => found,
+                Err(error) => {
+                    failed.push(format!("{id}: {error}"));
+                    continue;
+                }
             };
+            failed.extend(r.problem());
             let list = r.plugins.unwrap();
             let plugins = list.as_ref().map_or(0, |list| list.plugins.len());
             assert_eq!(plugins > 0, id == PLUGINS, "{id}");
             if let Some(list) = list {
                 eprintln!("{id} uses {} of {MAX_LIST_BYTES} bytes", serde_json::to_vec(&list).unwrap().len());
             }
-            let r = r.entries.unwrap();
+            let r = r.entries.read;
             assert_eq!(r.is_empty(), [UPSTASH, PLUGINS].contains(&id), "{id}");
             eprintln!("{id} {:?} and {plugins} plugins", r.iter().map(|i| &i.id).collect::<Vec<_>>());
             if id == ANTHROPIC {

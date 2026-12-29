@@ -882,7 +882,7 @@ Regras:
 
 ### Tarefa 20: Explorar e Revisar
 
-**Arquivos:** modificar `ToolkitMarketplace.tsx`, `ReviewDialog.tsx`, `PackageList.tsx` e o mock.
+**Arquivos:** criar `src/lib/explore.ts`, `src/lib/pluginReview.ts` e, em `src/design-system/plugins/`, `PluginReview.tsx`, `ReviewCard.tsx`, `usePackageUpdates.ts` e `useReveal.ts`. Modificar `ToolkitMarketplace.tsx`, `ReviewDialog.tsx`, `SetupDialog.tsx`, `SetupParts.tsx`, `PackageList.tsx`, `ToolkitDefaults.tsx`, `marketplace.rs`, os tipos e o mock.
 
 - **Explorar:** uma busca, filtros `Todos`, `Plugins`, `Skills` e `MCPs`, e **Gerenciar fontes** fechado por padrão.
 - **Revisar** mostra tudo o que o desenho lista, com os hooks em um quadro próprio e o texto `Os hooks rodam sem passar pela aprovação do agente.` O botão é `Instalar` ou `Atualizar`.
@@ -894,6 +894,10 @@ Regras:
 - Numa atualização, mostre `changes.items` como **Novo** ou **Editado**, `changes.files` com o total, `removed` e `previousRepository` com destaque. Só diga que nada mudou com os três vazios. Com `update` e `changes: null`, diga que não dá para saber o que mudou.
 - Diga uma vez, fora dos avisos de cada item, que o Braid não confere o que os programas baixam ou executam.
 - Mostre o motivo de cada item de `unchecked`, sem dizer que o plugin está atualizado.
+- A revisão de um plugin fica em `PluginReview.tsx`, e não em `ReviewDialog.tsx`, que continua com os itens avulsos. Os dois dividem `ReviewCard.tsx`.
+- `refresh_marketplace` devolve `{ source, reason }` de cada fonte que falhou, também quando só uma parte foi lida, e `MarketplacePreview` ganha `problem`.
+- **Explorar** mostra 40 linhas por vez, com os incompatíveis no fim, e **Gerenciar fontes** fica antes da lista.
+- A procura por atualizações acontece uma vez por visita à aba e de novo só quando um plugin muda ou a pessoa pede.
 
 - [ ] **Passo 1: testes que falham** em `plugins.spec.mjs`: `nothing is installed without the review`, `the review shows commands, hooks and what each agent receives`, `an incompatible plugin says why`, `a new version goes back to the review with the changed hooks`, `author text never becomes markup`.
 - [ ] **Passo 2:** Studio `review`. Esperado: falha.
