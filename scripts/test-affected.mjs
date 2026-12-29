@@ -41,9 +41,9 @@ const areas = [
   [/^src\/(projects\/|lib\/(designStart|projects|projectMemory|startScreen)\.ts$)/, ["new-project", "design-start", "template", "unsaved"]],
   [/^src\/agent\/(useRunProject|runProject)\.ts$/, ["run-project", "new-project", "dev-server"]],
   [/^src\/agent\/(useDevServer|devServer|DevServerControl)\./, ["dev-server", "run-project"]],
-  [/^src\/(design-system\/plugins\/|lib\/agentSetup\.ts$)/, ["plugins"]],
+  [/^src\/(design-system\/plugins\/|lib\/(agentSetup|pluginReview)\.ts$)/, ["plugins"]],
   [/^src\/(agent\/|lib\/(agentMarkdown|commands|codeEditor|codeHighlight|previewContext)\.ts$)/, ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server"]],
-  [/^src\/(design-system\/|lib\/(component|connect|codeConnect|designSystems|shadcn|registry|theme|token|linkedStyles))/, ["component-catalog", "registry-preview", "shadcn-canvas", "tokens", "navigation", "plugins"]],
+  [/^src\/(design-system\/|lib\/(component|connect|codeConnect|designSystems|explore|marketReads|shadcn|registry|theme|token|linkedStyles))/, ["component-catalog", "registry-preview", "shadcn-canvas", "tokens", "navigation", "plugins"]],
 ];
 
 export function affectedCommands(files) {
