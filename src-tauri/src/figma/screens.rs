@@ -97,7 +97,11 @@ pub fn tokens_in_use(documents: &[ParsedFigDocument]) -> HashSet<String> {
             }
             pending.extend(&node.children);
             node.bound_variables.values().for_each(|name| add(name));
-            node.color_styles.iter().for_each(|name| add(name));
+            for style in [&node.fill_style, &node.stroke_style] {
+                if let Some(name) = style.as_ref().and_then(|s| s.name.as_deref()) {
+                    add(name);
+                }
+            }
             let paints = node.fills.iter().chain(&node.strokes);
             paints
                 .filter(|paint: &&Paint| paint.visible)
@@ -183,16 +187,17 @@ mod tests {
                 "imageHash": null, "boundVariable": variable,
             })).unwrap()
         };
+        let style = |name: &str| Some(crate::figma::parser::SharedStyle { id: name.into(), name: Some(name.into()) });
         let mut layer = node("RECTANGLE", "Card", (10.0, 10.0), vec![]);
         layer.fills = vec![paint("1:1", true), paint("Not/Painted", false)];
-        layer.color_styles = vec!["Gray/100".into()];
+        layer.fill_style = style("Gray/100");
         layer.bound_variables.insert("cornerRadius".into(), "Radius/md".into());
         let mut hidden = node("RECTANGLE", "Hidden", (10.0, 10.0), vec![]);
-        hidden.color_styles = vec!["Red/500".into()];
+        hidden.fill_style = style("Red/500");
         let mut home = screen("Home");
         home.children.extend([layer.clone(), hidden]);
         home.children.last_mut().unwrap().visible = false;
-        layer.color_styles = vec!["Blue/50".into()];
+        layer.fill_style = style("Blue/50");
         let mut palette = screen("Palette");
         palette.children.push(layer);
 

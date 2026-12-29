@@ -75,6 +75,11 @@ export interface StyledTextSegment {
   color: RgbaColor | null;
 }
 
+export interface SharedStyle {
+  id: string;
+  name: string | null;
+}
+
 export interface TextStyle {
   characters: string;
   fontFamily: string;
@@ -90,7 +95,7 @@ export interface TextStyle {
   textAlign: string;
   styledSegments?: StyledTextSegment[];
   /** The shared style this text follows. Its typography is already in the other fields. */
-  sharedStyle?: { id: string; name: string | null };
+  sharedStyle?: SharedStyle;
   /** The box follows the text, so only the typed breaks start a new line. */
   autoWidth?: boolean;
   maxLines?: number;
@@ -193,8 +198,10 @@ export interface FigNode {
   isComponentSet: boolean;
   instanceRef: InstanceRef | null;
   boundVariables: Record<string, string>;
-  /** Names of the shared color styles of the fills and strokes. */
-  colorStyles?: string[];
+  /** Shared color style followed by the fills. Editing the fills detaches it. */
+  fillStyle?: SharedStyle;
+  /** Shared color style followed by the strokes. Editing the strokes detaches it. */
+  strokeStyle?: SharedStyle;
   vectorPaths?: VectorPathData[];
   vectorNetwork?: VectorNetwork | null;
   activeModeId?: string | null;

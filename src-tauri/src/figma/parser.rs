@@ -175,7 +175,7 @@ pub struct TextStyle {
     pub styled_segments: Vec<StyledTextSegment>,
     /// The shared style this text follows. Changing the typography lets go of it, as Figma does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_style: Option<SharedTextStyle>,
+    pub shared_style: Option<SharedStyle>,
     /// The box follows the text, so only the typed breaks start a new line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_width: bool,
@@ -186,34 +186,43 @@ pub struct TextStyle {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SharedTextStyle {
+pub struct SharedStyle {
     pub id: String,
-    /// Such as `text-3xl/font-bold`. Unknown when the style is in another file.
+    /// Such as `text-3xl/font-bold` or `Brand/Primary`. Unknown when the style is in another file.
     pub name: Option<String>,
 }
 
-/// The style a text or a part of it follows, and its layer when the file has it.
-fn shared_text_style<'a>(text: &Value, raw_nodes: &HashMap<String, &'a Value>) -> Option<(SharedTextStyle, Option<&'a Value>)> {
-    let reference = text.get("styleIdForText")?;
-    let id = match reference.get("guid") {
-        // Figma writes the largest ID when an instance lets go of the style of its component.
-        Some(guid) if guid["sessionID"].as_u64() == Some(u64::from(u32::MAX)) => return None,
-        Some(guid) => guid_to_string(guid)?,
-        None => reference["assetRef"]["key"].as_str()?.to_owned(),
-    };
-    let style = raw_nodes.get(&id).copied().filter(|style| style["styleType"] == "TEXT");
-    let name = style.and_then(|style| style["name"].as_str()).map(str::to_owned);
-    Some((SharedTextStyle { id, name }, style))
+/// The style a layer or text range follows, and its style node when the file has it.
+fn shared_style<'a>(
+    node: &Value,
+    field: &str,
+    legacy: Option<&str>,
+    kind: &str,
+    raw_nodes: &HashMap<String, &'a Value>,
+) -> Option<(SharedStyle, Option<&'a Value>)> {
+    if let Some(reference) = node.get(field) {
+        let id = match reference.get("guid") {
+            // Figma writes the largest ID when an instance lets go of the style of its component.
+            Some(guid) if guid["sessionID"].as_u64() == Some(u64::from(u32::MAX)) => return None,
+            Some(guid) => guid_to_string(guid)?,
+            None => reference["assetRef"]["key"].as_str().filter(|s| !s.is_empty())?.to_owned(),
+        };
+        let style = raw_nodes.get(&id).copied().filter(|style| style["styleType"] == kind);
+        let name = style.and_then(|style| style["name"].as_str()).map(str::to_owned);
+        return Some((SharedStyle { id, name }, style));
+    }
+    let guid = legacy.and_then(|key| node.get(key))?;
+    if guid["sessionID"].as_u64() == Some(u64::from(u32::MAX)) {
+        return None;
+    }
+    let id = guid_to_string(guid)?;
+    let style = raw_nodes.get(&id).copied().filter(|style| style["styleType"] == kind)?;
+    let name = style["name"].as_str().map(str::to_owned);
+    Some((SharedStyle { id, name }, Some(style)))
 }
 
-fn color_styles(node: &Value, raw_nodes: &HashMap<String, &Value>) -> Vec<String> {
-    let mut names: Vec<String> = ["styleIdForFill", "styleIdForStrokeFill"].iter()
-        .filter_map(|field| raw_nodes.get(&guid_to_string(node.get(*field)?.get("guid")?)?).copied())
-        .filter(|style| style["styleType"] == "FILL")
-        .filter_map(|style| style["name"].as_str().map(str::to_owned))
-        .collect();
-    names.dedup();
-    names
+fn shared_text_style<'a>(text: &Value, raw_nodes: &HashMap<String, &'a Value>) -> Option<(SharedStyle, Option<&'a Value>)> {
+    shared_style(text, "styleIdForText", Some("inheritTextStyleID"), "TEXT", raw_nodes)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -416,9 +425,12 @@ pub struct Layer {
     /// Only pages carry conversion records, including records for deleted roots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversions: Option<Box<HashMap<String, Conversion>>>,
-    /// Names of the shared color styles of the fills and strokes. Their paints are already in the layer.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub color_styles: Vec<String>,
+    /// Shared color style followed by the fills. Editing the fills detaches it, as Figma does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_style: Option<SharedStyle>,
+    /// Shared color style followed by the strokes. Editing the strokes detaches it, as Figma does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_style: Option<SharedStyle>,
     pub children: Vec<FigNode>,
 }
 
@@ -1478,7 +1490,8 @@ fn build_document_from_message(
             component_prop_refs: HashMap::new(),
             interactions: vec![],
             flow_start: None,
-            color_styles: vec![],
+            fill_style: None,
+            stroke_style: None,
             mirror: None,
             arc: None,
             conversions: Default::default(),
@@ -1990,7 +2003,13 @@ fn read_layer(
         None
     };
 
-    let mut fills = parse_paints(nc.get("fillPaints"));
+    // The layer keeps the paints from before it followed the style. What Figma draws is the style.
+    let fill_shared = shared_style(nc, "styleIdForFill", Some("inheritFillStyleID"), "FILL", raw_nodes);
+    let fill_paints = fill_shared
+        .as_ref()
+        .and_then(|(_, style)| style.and_then(|s| s.get("fillPaints")))
+        .or_else(|| nc.get("fillPaints"));
+    let mut fills = parse_paints(fill_paints);
     let braid_fill_token = get_braid_plugin_data(nc, "fillToken").map(|s| s.to_string());
     for (idx, fill) in fills.iter_mut().enumerate() {
         if fill.bound_variable.is_none() && idx == 0 {
@@ -2004,11 +2023,22 @@ fn read_layer(
             }
         }
     }
-    let mut strokes = parse_paints(nc.get("strokePaints"));
-    if let Some(tok) = get_braid_plugin_data(nc, "strokeToken") {
-        if let Some(first) = strokes.first_mut() {
-            if first.bound_variable.is_none() {
-                first.bound_variable = Some(tok.to_string());
+    let stroke_shared = shared_style(nc, "styleIdForStrokeFill", Some("inheritFillStyleIDForStroke"), "FILL", raw_nodes);
+    let stroke_paints = stroke_shared
+        .as_ref()
+        .and_then(|(_, style)| style.and_then(|s| s.get("fillPaints")))
+        .or_else(|| nc.get("strokePaints"));
+    let mut strokes = parse_paints(stroke_paints);
+    let braid_stroke_token = get_braid_plugin_data(nc, "strokeToken").map(|s| s.to_string());
+    for (idx, stroke) in strokes.iter_mut().enumerate() {
+        if stroke.bound_variable.is_none() && idx == 0 {
+            if let Some(ref tok) = braid_stroke_token {
+                stroke.bound_variable = Some(tok.clone());
+            }
+        }
+        if let Some(vid) = &stroke.bound_variable {
+            if let Some(vname) = var_name_by_id.get(vid) {
+                stroke.bound_variable = Some(vname.clone());
             }
         }
     }
@@ -2350,7 +2380,8 @@ fn read_layer(
         arc: parse_arc(nc),
         mirror,
         conversions: read_conversions(nc),
-        color_styles: color_styles(nc, raw_nodes),
+        fill_style: fill_shared.map(|(shared, _)| shared),
+        stroke_style: stroke_shared.map(|(shared, _)| shared),
         children: Vec::new(),
     }))
 }
@@ -2736,8 +2767,12 @@ fn build_styled_segment(start: usize, end: usize, ov: &Value, raw_nodes: &HashMa
         .and_then(|v| v.as_str())
         .map(infer_font_weight);
     let font_size = style.get("fontSize").and_then(|v| v.as_f64());
-    let color = ov
+    let fill_source = shared_style(ov, "styleIdForFill", Some("inheritFillStyleID"), "FILL", raw_nodes)
+        .and_then(|(_, style)| style)
+        .unwrap_or(ov);
+    let color = fill_source
         .get("fillPaints")
+        .or_else(|| ov.get("fillPaints"))
         .and_then(|p| p.as_array())
         .and_then(|a| a.first())
         .and_then(|p| p.get("color"))

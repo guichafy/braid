@@ -206,7 +206,8 @@ pub fn create_component_set_from_node(
         component_prop_refs: HashMap::new(),
         interactions: vec![],
         flow_start: None,
-        color_styles: vec![],
+        fill_style: None,
+        stroke_style: None,
         mirror: None,
         arc: None,
         conversions: Default::default(),
@@ -804,7 +805,10 @@ fn inherited_icon_strokes(node: &FigNode) -> Vec<Paint> {
 
 fn apply_inherited_icon_strokes(node: &mut FigNode, strokes: &[Paint], stroke_weight: f64) {
     if !node.strokes.is_empty() || !node.vector_paths.is_empty() {
-        node.strokes = strokes.to_vec();
+        if node.strokes != strokes {
+            node.strokes = strokes.to_vec();
+            node.stroke_style = None;
+        }
         if stroke_weight > 0.0 && node.stroke_weight <= 0.0 {
             node.stroke_weight = stroke_weight;
         }
@@ -1179,8 +1183,16 @@ macro_rules! follow {
 
 /// What an instance and each of its layers take from the component alike.
 fn follow_appearance(old: &FigNode, new: &FigNode, node: &mut FigNode) {
-    follow!(old, new, node: corner_radius, corner_radii, fills, strokes, color_styles, stroke_weight, effects, auto_layout,
+    follow!(old, new, node: corner_radius, corner_radii, stroke_weight, effects, auto_layout,
         variant_properties);
+    if node.fills == old.fills && node.fill_style == old.fill_style {
+        node.fills.clone_from(&new.fills);
+        node.fill_style.clone_from(&new.fill_style);
+    }
+    if node.strokes == old.strokes && node.stroke_style == old.stroke_style {
+        node.strokes.clone_from(&new.strokes);
+        node.stroke_style.clone_from(&new.stroke_style);
+    }
     if node.interactions.iter().all(|link| link.inherited) && (!node.interactions.is_empty() || old.interactions.is_empty()) {
         node.interactions = prototype::inherit(&new.interactions);
     }
@@ -1336,6 +1348,7 @@ fn apply_variant_visual_hint(node: &mut FigNode, props: &HashMap<String, String>
         if let Some(fill) = node.fills.first_mut() {
             fill.color = parse_hex_color("#1E2230");
             fill.bound_variable = Some("color/surface/card".into());
+            node.fill_style = None;
         }
         node.strokes = vec![Paint {
             paint_type: "SOLID".into(),
@@ -1348,13 +1361,16 @@ fn apply_variant_visual_hint(node: &mut FigNode, props: &HashMap<String, String>
             gradient_transform: None,
             image_scale_mode: None,
         }];
+        node.stroke_style = None;
         node.stroke_weight = 1.0;
     } else if variant_val.contains("danger") || variant_val.contains("destructive") {
         if let Some(fill) = node.fills.first_mut() {
             fill.color = parse_hex_color("#E11D48");
+            node.fill_style = None;
         }
     } else if variant_val.contains("ghost") {
         node.fills.clear();
+        node.fill_style = None;
     }
 
     if size_val == "sm" {
@@ -1559,7 +1575,8 @@ mod prop_tests {
             component_prop_refs: HashMap::new(),
             interactions: vec![],
             flow_start: None,
-            color_styles: vec![],
+            fill_style: None,
+        stroke_style: None,
             mirror: None,
             arc: None,
             conversions: Default::default(),
@@ -1656,7 +1673,8 @@ mod prop_tests {
                 component_prop_refs: HashMap::from([("characters".into(), "p:label".into())]),
                 interactions: vec![],
                 flow_start: None,
-                color_styles: vec![],
+                fill_style: None,
+        stroke_style: None,
                 mirror: None,
                 arc: None,
                 conversions: Default::default(),
@@ -1729,7 +1747,8 @@ mod prop_tests {
                 component_prop_refs: HashMap::new(),
                 interactions: vec![],
                 flow_start: None,
-                color_styles: vec![],
+                fill_style: None,
+        stroke_style: None,
                 mirror: None,
                 arc: None,
                 conversions: Default::default(),
@@ -1800,7 +1819,8 @@ mod prop_tests {
             component_prop_refs: HashMap::new(),
             interactions: vec![],
             flow_start: None,
-            color_styles: vec![],
+            fill_style: None,
+        stroke_style: None,
             mirror: None,
             arc: None,
             conversions: Default::default(),
