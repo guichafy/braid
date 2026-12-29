@@ -11,12 +11,13 @@
 //! Errors reach the interface: they say what could not be read or saved, never paths or contents.
 
 use super::format::{digest, hex, read_package};
+use super::secrets::{keys_of, keys_of_project, KeyRef, KeyScope, NoVault, SavedKeys, Vault};
 use super::{check_limits, invalid, is_safe_path, PackageFile, PackageKind, MAX_BYTES, MAX_FILES};
 use crate::acp::config_store::{cache_file_path, data_file_path, write_private_atomic};
 use crate::design_systems::marketplace::Catalog;
 use crate::design_systems::{offers, shadcn_cli, DesignSystemProfile};
 use crate::error::{AppError, AppResult};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,6 +27,7 @@ use std::io::{self, ErrorKind, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Only for this process: with the app opened twice, one can still lose what the other saved.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -55,6 +57,7 @@ const PACKAGE_FILES: &str = "os arquivos do pacote";
 const DEFAULT_SET: &str = "o padrão do Design System";
 const PROJECT_STATE: &str = "as escolhas do projeto";
 const SOURCES: &str = "as fontes do marketplace";
+const CHANGED: &str = "O que estava aprovado mudou enquanto o Braid usava o cofre do sistema. Confira os itens e tente de novo.";
 
 /// Whose set of packages is read or changed.
 pub(crate) enum Scope {
@@ -85,6 +88,10 @@ pub(crate) struct Approval {
     /// Only of a plugin that came from the list of a marketplace.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub listed: Option<Origin>,
+    /// Only the names. A key is of this content approved in this place: whoever puts another approval here says
+    /// which ones go with it (`Place::carried`), and `move_keys` brings the vault along.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: SavedKeys,
 }
 
 /// Where a plugin came from. `Approval::source` has the marketplace, and the files can be in another repository.
@@ -147,6 +154,8 @@ pub(crate) struct ProjectState {
 pub(crate) struct PluginStore {
     root: PathBuf,
     sessions: PathBuf,
+    /// Has the keys that `Approval::keys` names.
+    vault: Arc<dyn Vault>,
 }
 
 /// What a folder must have. The totals stop the reading of one that grew, before the digest is known.
@@ -154,6 +163,13 @@ struct Expected<'a> {
     digest: &'a str,
     files: usize,
     bytes: u64,
+}
+
+/// What a change does in the vault.
+#[derive(Default)]
+struct MovedKeys {
+    copied: Vec<KeyRef>,
+    old: Vec<KeyRef>,
 }
 
 impl DefaultSet {
@@ -176,10 +192,13 @@ impl PluginStore {
     /// Agents run plugins from the folders of the sessions. A hook that does not quote the path of its plugin
     /// breaks if it has a space, as the one of the app data has in macOS, and the one of the cache does not.
     pub fn default_store() -> AppResult<Self> {
-        Ok(Self::with_sessions(
+        let store = Self::with_sessions(
             data_file_path(STORE)?,
             cache_file_path("plugin-sessions")?,
-        ))
+        );
+        #[cfg(not(test))]
+        let store = store.with_vault(Arc::new(super::secrets::SystemVault));
+        Ok(store)
     }
 
     /// For who only needs what is in the app data, whose folder a test replaces.
@@ -193,9 +212,17 @@ impl PluginStore {
         Self::with_sessions(root, sessions)
     }
 
-    /// Both paths must be absolute: agents receive them.
+    /// Both paths must be absolute: agents receive them. It has no keys.
     pub fn with_sessions(root: PathBuf, sessions: PathBuf) -> Self {
-        Self { root, sessions }
+        Self { root, sessions, vault: Arc::new(NoVault) }
+    }
+
+    pub fn with_vault(self, vault: Arc<dyn Vault>) -> Self {
+        Self { vault, ..self }
+    }
+
+    pub(super) fn vault(&self) -> &dyn Vault {
+        &*self.vault
     }
 
     pub(super) fn files(&self) -> PathBuf {
@@ -324,14 +351,23 @@ impl PluginStore {
         key: &str,
         change: impl FnOnce(&mut DefaultSet) -> AppResult<()>,
     ) -> AppResult<DefaultSet> {
-        let _guard = WRITE_LOCK.lock();
-        let (mut set, is_damaged) = self.read_default(key)?;
-        change(&mut set)?;
-        match is_damaged {
-            true => self.restart_default(key, &set)?,
-            false => self.save_default(key, &set)?,
-        }
-        Ok(set)
+        self.move_keys(|guard, moved| {
+            let saved = self.read_default(key)?;
+            let (mut set, is_damaged) = saved.clone();
+            change(&mut set)?;
+            let scope = KeyScope::Default(key.into());
+            let (before, now) = (keys_of(&scope, &saved.0.packages), keys_of(&scope, &set.packages));
+            let copies = copies(&before, &now, &before);
+            for lost in self.copy_keys(guard, moved, copies, || Ok(self.read_default(key)? == saved))? {
+                forget(&mut set.packages, &lost);
+            }
+            moved.old = before.difference(&now).cloned().collect();
+            match is_damaged {
+                true => self.restart_default(key, &set)?,
+                false => self.save_default(key, &set)?,
+            }
+            Ok(set)
+        })
     }
 
     /// `repo` must be the open project's path, which is already canonical: another spelling is another
@@ -365,17 +401,139 @@ impl PluginStore {
         repo: &Path,
         change: impl FnOnce(&mut ProjectState) -> AppResult<()>,
     ) -> AppResult<ProjectState> {
-        let _guard = WRITE_LOCK.lock();
-        let saved = self.read_project(repo)?;
-        let is_damaged = saved.is_none();
-        let mut state = saved.unwrap_or_default();
-        change(&mut state)?;
-        if is_damaged {
-            let path = self.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
-            self.set_aside(&path, &path.with_extension("damaged.json"), PROJECT_STATE)?;
+        self.update_project_from(repo, None, change, |()| Ok(()))
+    }
+
+    /// `update_project` for a change that can bring approvals of `default`, with their keys. `last` gets what
+    /// `change` answered, and does what has to be done together with the saving: by then the keys are copied, and
+    /// nothing was written before that.
+    pub(super) fn update_project_from<T>(
+        &self,
+        repo: &Path,
+        default: Option<&str>,
+        change: impl FnOnce(&mut ProjectState) -> AppResult<T>,
+        last: impl FnOnce(T) -> AppResult<()>,
+    ) -> AppResult<ProjectState> {
+        self.move_keys(|guard, moved| {
+            let saved = self.read_project(repo)?;
+            let is_damaged = saved.is_none();
+            let mut state = saved.clone().unwrap_or_default();
+            let before = keys_of_project(repo, &state);
+            let answer = change(&mut state)?;
+            let now = keys_of_project(repo, &state);
+            // Only a new name can come from the default.
+            let default = default.filter(|_| !now.is_subset(&before));
+            let read = || default.map(|key| self.read_default(key)).transpose();
+            let set = read()?;
+            let mut sources = before.clone();
+            if let (Some(key), Some((set, _))) = (default, &set) {
+                sources.extend(keys_of(&KeyScope::Default(key.into()), &set.packages));
+            }
+            let is_same = || Ok(read()? == set && self.read_project(repo)? == saved);
+            for lost in self.copy_keys(guard, moved, copies(&before, &now, &sources), is_same)? {
+                if let KeyScope::Project { profile, .. } = &lost.scope {
+                    forget(state.packages.entry(profile.clone()).or_default(), &lost);
+                }
+            }
+            moved.old = before.difference(&now).cloned().collect();
+            last(answer)?;
+            if is_damaged {
+                let path = self.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
+                self.set_aside(&path, &path.with_extension("damaged.json"), PROJECT_STATE)?;
+            }
+            self.save_project(repo, &state)?;
+            Ok(state)
+        })
+    }
+
+    /// Runs a change with `WRITE_LOCK`. After it, without the lock, takes from the vault what nobody names: the old
+    /// keys, or the copies when it failed. What the vault does not remove does not undo what was saved.
+    fn move_keys<T>(
+        &self,
+        change: impl FnOnce(&mut MutexGuard<()>, &mut MovedKeys) -> AppResult<T>,
+    ) -> AppResult<T> {
+        let mut moved = MovedKeys::default();
+        let done = change(&mut WRITE_LOCK.lock(), &mut moved);
+        for key in if done.is_ok() { moved.old } else { moved.copied } {
+            self.remove_unnamed(&key);
         }
-        self.save_project(repo, &state)?;
-        Ok(state)
+        done
+    }
+
+    /// Takes a key from the vault, unless it is in use. The ids are the same in another copy of the app, which can have
+    /// saved its name meanwhile. When nobody can tell, it stays: a value left behind is better than a lost key.
+    pub(super) fn remove_unnamed(&self, key: &KeyRef) {
+        let is_named = {
+            let _guard = WRITE_LOCK.lock();
+            self.is_named(key)
+        };
+        if matches!(is_named, Ok(false)) {
+            let _ = self.vault.remove(&key.id());
+        }
+    }
+
+    /// A damaged file is an error too, because nobody knows what it had.
+    fn is_named(&self, key: &KeyRef) -> AppResult<bool> {
+        let named = match &key.scope {
+            KeyScope::Default(default) => match self.read_default(default)? {
+                (set, false) => keys_of(&key.scope, &set.packages),
+                (_, true) => return Err(damaged(DEFAULT_SET)),
+            },
+            KeyScope::Project { repo, .. } => {
+                let state = self.read_project(repo)?.ok_or_else(|| damaged(PROJECT_STATE))?;
+                keys_of_project(repo, &state)
+            }
+        };
+        Ok(named.contains(key))
+    }
+
+    /// Answers the ones that have nothing to copy. The lock is released meanwhile, because the vault can wait for the
+    /// person, and so `is_same` tells whether what was read is still there.
+    fn copy_keys(
+        &self,
+        guard: &mut MutexGuard<()>,
+        moved: &mut MovedKeys,
+        copies: Vec<(KeyRef, Option<KeyRef>)>,
+        is_same: impl FnOnce() -> AppResult<bool>,
+    ) -> AppResult<Vec<KeyRef>> {
+        if copies.iter().all(|(_, from)| from.is_none()) {
+            return Ok(copies.into_iter().map(|(to, _)| to).collect());
+        }
+        let mut lost = Vec::new();
+        MutexGuard::unlocked(guard, || -> AppResult<()> {
+            for (to, from) in copies {
+                let value = from.map(|from| self.vault.get(&from.id())).transpose()?.flatten();
+                let Some(value) = value else {
+                    lost.push(to);
+                    continue;
+                };
+                self.vault.set(&to.id(), &value)?;
+                moved.copied.push(to);
+            }
+            Ok(())
+        })?;
+        match is_same()? {
+            true => Ok(lost),
+            false => Err(invalid(CHANGED)),
+        }
+    }
+
+    /// Writes the name of a key that the vault now has, or no longer has. Refuses if what was approved is another
+    /// content by now.
+    pub(super) fn note_key(&self, key: &KeyRef, is_saved: bool) -> AppResult<()> {
+        let _guard = WRITE_LOCK.lock();
+        match &key.scope {
+            KeyScope::Default(default) => {
+                let mut set = self.default_set(default)?;
+                note(&mut set.packages, key, is_saved)?;
+                self.save_default(default, &set)
+            }
+            KeyScope::Project { repo, profile } => {
+                let mut state = self.project(repo)?;
+                note(state.packages.entry(profile.clone()).or_default(), key, is_saved)?;
+                self.save_project(repo, &state)
+            }
+        }
     }
 
     /// The sources of this computer and what they offered the last time. A damaged file counts as an empty one,
@@ -602,6 +760,37 @@ impl PluginStore {
     }
 }
 
+/// What is new in `now`, each with where its value is: the same variable of the same package, in this place before the
+/// change or else in the default. `None` when nobody has it.
+fn copies(before: &BTreeSet<KeyRef>, now: &BTreeSet<KeyRef>, sources: &BTreeSet<KeyRef>) -> Vec<(KeyRef, Option<KeyRef>)> {
+    let copies = now.difference(before).map(|to| {
+        let is_source = |from: &&KeyRef| {
+            let is_near = from.scope == to.scope || matches!(from.scope, KeyScope::Default(_));
+            is_near && (&from.package, &from.server, &from.variable) == (&to.package, &to.server, &to.variable)
+        };
+        let source = sources.iter().filter(is_source).max_by_key(|from| from.scope == to.scope);
+        (to.clone(), source.cloned())
+    });
+    copies.collect()
+}
+
+fn forget(packages: &mut BTreeMap<String, Approval>, key: &KeyRef) {
+    // Fails when it is not there, which is what this wants.
+    let _ = note(packages, key, false);
+}
+
+fn note(packages: &mut BTreeMap<String, Approval>, key: &KeyRef, is_saved: bool) -> AppResult<()> {
+    let approval = packages.get_mut(&key.package).filter(|it| it.digest == key.digest);
+    let approval = approval.ok_or_else(|| invalid(CHANGED))?;
+    let names = approval.keys.entry(key.server.clone()).or_default();
+    match is_saved {
+        true => drop(names.insert(key.variable.clone())),
+        false => drop(names.remove(&key.variable)),
+    }
+    approval.keys.retain(|_, names| !names.is_empty());
+    Ok(())
+}
+
 fn damaged(what: &str) -> AppError {
     invalid(format!(
         "Não foi possível ler {what} nos dados do app. O arquivo está danificado."
@@ -663,7 +852,7 @@ fn shadcn_plugin() -> AppResult<(Approval, Vec<PackageFile>)> {
         version: version.into(),
         digest: digest(&files),
         on: items.into_iter().map(|item| item.id).collect(),
-        listed: None,
+        ..Default::default()
     };
     Ok((approval, files))
 }
@@ -861,7 +1050,7 @@ mod tests {
             version: "1.0.0".into(),
             digest: digest.into(),
             on: ["skill:lint".to_owned()].into(),
-            listed: None,
+            ..Default::default()
         }
     }
 

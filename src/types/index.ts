@@ -1301,6 +1301,13 @@ export interface SetupItem {
   remote: boolean;
   warnings: string[];
   state: SetupItemState;
+  /** Names of what an MCP asks for, also when it has a default value for one of them. */
+  variables: string[];
+  /** The ones that have a key in the vault of the system, never with the value. In a review, the ones that the update
+   *  keeps: a server that changed asks again. */
+  savedKeys: string[];
+  /** Why Braid does not keep a key for this MCP, in the place of the field. */
+  keyRefusal: string | null;
 }
 
 export interface SetupPackage {
@@ -1320,6 +1327,9 @@ export interface SetupPackage {
   known: boolean;
   /** Of the files. An approval is only for the ones that the person saw. Empty when only the name is known. */
   digest: string;
+  /** What counts is the approval of the default, also in a project. Its keys are given in **Configurações**: a project
+   *  cannot change them. */
+  inDefault: boolean;
   items: SetupItem[];
   /** What the package has and no agent receives. */
   unsupported: string[];

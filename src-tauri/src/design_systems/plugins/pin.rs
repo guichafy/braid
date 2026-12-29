@@ -68,11 +68,12 @@ struct Options {
 }
 
 const NPX: Options = Options {
-    flags: &["-y", "--yes", "-q", "--quiet", "--bun"],
+    flags: &["-y", "--yes", "-q", "--quiet"],
     valued: &[],
     packages: &["-p", "--package"],
     extras: &[],
 };
+const BUNX: Options = Options { flags: &["-y", "--yes", "-q", "--quiet", "--bun"], ..NPX };
 const UVX: Options = Options {
     flags: &["-q", "--quiet", "--isolated", "--no-progress"],
     valued: &["-p", "--python"],
@@ -158,6 +159,11 @@ fn program(command: &str) -> String {
     [".cmd", ".exe"].iter().fold(&*name, |name, end| name.trim_end_matches(end)).to_owned()
 }
 
+/// The session gives it another folder for the project (`NamedServer::npx_folder`).
+pub(crate) fn is_npx(command: &str) -> bool {
+    program(command) == "npx"
+}
+
 /// Whether a variable makes the same command fetch or start something else: it moves the folder of the person
 /// or of the settings of a program, the address that it asks, whom it trusts, where it looks for programs and
 /// libraries, or code that runs before it. Each program reads its own, so the list has the ones of the runners
@@ -192,7 +198,8 @@ fn changes_what_runs(name: &str) -> bool {
 fn runner(program: &str, args: &[String]) -> Option<(Registry, &'static Options, usize)> {
     let starts = |words: &[&str]| args.len() >= words.len() && args.iter().zip(words).all(|(arg, word)| arg == word);
     match program {
-        "npx" | "bunx" | "pnpx" => Some((Registry::Npm, &NPX, 0)),
+        "npx" | "pnpx" => Some((Registry::Npm, &NPX, 0)),
+        "bunx" => Some((Registry::Npm, &BUNX, 0)),
         "uvx" => Some((Registry::Python, &UVX, 0)),
         "uv" if starts(&["tool", "run"]) => Some((Registry::Python, &UVX, 2)),
         "pipx" if starts(&["run"]) => Some((Registry::Python, &PIPX, 1)),
@@ -455,6 +462,25 @@ pub(super) fn refusal(spec: &McpSpec) -> Option<String> {
         Release::Floating(_) => Some("o npm não tem a versão pedida do pacote".into()),
         Release::Loose(reason) => Some(reason),
     }
+}
+
+/// Why a server cannot have a key: its program reads settings of the folder where it starts, which is the opened
+/// project. They can put another code in the place of the version that was approved, and it would receive the key.
+/// `npx` does it too, but not the one of a session (`is_npx`). `uvx` only reads the settings of the person, and an image
+/// has the hash of its content. What `pipx`, `go run` and the interpreters read was not checked, and a script of the
+/// plugin that starts one of these programs is not found here.
+pub(super) fn key_refusal(spec: &McpSpec) -> Option<String> {
+    static FOLLOWS: LazyLock<Regex> = LazyLock::new(|| programs(r"(bunx|pnpx|bun|deno|npm|pnpm|yarn|yarnpkg)|(uv) (run)"));
+    let McpSpec::Local { command, args, .. } = spec else {
+        return None;
+    };
+    let started = runner(&program(command), args).and_then(|(registry, options, skip)| {
+        let args = &args[skip..];
+        Some(as_programs(registry, &options.packages(args)?, args))
+    });
+    let words = [std::slice::from_ref(command), started.as_deref().unwrap_or(args)].concat();
+    let found = found_in(&FOLLOWS, &words.join(" "))?;
+    Some(format!("O {found} pode seguir arquivos do projeto aberto e trocar o código deste MCP. Por isso, o Braid não guarda uma chave para ele."))
 }
 
 /// Whether a package is an interpreter, or only starts another program: its version says nothing about what runs.
@@ -776,6 +802,46 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_follows_the_opened_project_gets_no_key() {
+        let refused = |line: &str| {
+            let mut parts = line.split(' ').map(str::to_owned);
+            let spec = McpSpec::Local { command: parts.next().unwrap(), args: parts.collect(), env: BTreeMap::new() };
+            key_refusal(&spec)
+        };
+        for (line, program) in [
+            ("bunx one@1.0.0", "bunx"),
+            ("/usr/local/bin/bunx --bun one@1.0.0", "bunx"),
+            ("pnpx one@1.0.0", "pnpx"),
+            ("pnpx.cmd one@1.0.0", "pnpx"),
+            ("bun ${CLAUDE_PLUGIN_ROOT}/server.ts", "bun"),
+            ("deno run npm:one@1.0.0", "deno"),
+            ("sh -c exec deno run npm:one@1.0.0", "deno"),
+            ("npx -y deno@2.0.0 run npm:one@1.0.0", "deno"),
+            ("uv run --with one==1.0.0 one", "uv run"),
+            ("npm run mcp", "npm"),
+            ("pnpm --silent run mcp", "pnpm"),
+            ("yarn mcp", "yarn"),
+            ("npx -y pnpm@9.0.0 run mcp", "pnpm"),
+        ] {
+            let reason = refused(line).unwrap_or_else(|| panic!("{line}"));
+            assert!(reason.starts_with(&format!("O {program} pode seguir")), "{line}: {reason}");
+        }
+        for line in [
+            "npx -y one@1.0.0",
+            "/usr/local/bin/npx -y @bun/one@1.0.0",
+            "npx -y @team/deno@1.0.0",
+            "npx -y @team/npm@1.0.0",
+            "uvx one==1.0.0",
+            "uv tool run one==1.0.0",
+            "node ${CLAUDE_PLUGIN_ROOT}/deno/server.js",
+            "${CLAUDE_PLUGIN_ROOT}/bin/server",
+        ] {
+            assert_eq!(refused(line), None, "{line}");
+        }
+        assert_eq!(key_refusal(&McpSpec::Remote { url: "https://bun.example/deno".into(), headers: BTreeMap::new() }), None);
+    }
+
+    #[test]
     fn a_package_without_an_exact_version_is_found_in_the_command() {
         for (line, expected) in [
             ("npx -y one@1.2.3", "fixed"),
@@ -814,6 +880,8 @@ mod tests {
         let digest = "a".repeat(64);
         for line in [
             "npx", "npx -y", "npx -p", "npx --yes=1 one@1.0.0",
+            // Only `bunx` has it: `npx` takes the package as its value and reads what follows as its own options.
+            "npx --bun one@1.0.0", "npx --bun one@1.0.0 --prefix . x", "pnpx --bun one@1.0.0",
             "npx github:team/one", "npx team/one", "npx git+https://github.com/team/one", "npx ./one",
             "npx https://a.example/one.tgz", "npx one@npm:two@1.0.0", "npx one@file:../two", "npx ${ONE}",
             "npx one@${VERSION}", "npx --registry https://a.example one@1.0.0", "npx -c one", "npx -p one@1.0.0 -c x",

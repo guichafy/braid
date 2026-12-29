@@ -1,7 +1,8 @@
 //! Builds the folder that a session loads, only with the items that a person turned on.
 //!
 //! In `<sessions>/<digest of the set>/`, `plugins/<name>/` is for Claude Code and `shared/.agents/skills/`
-//! for Codex and Devin. It does not change once it is in place: what a script writes there is lost.
+//! for Codex and Devin, and `npx/` for the servers that `npx` starts. It does not change once it is in place:
+//! what a script writes there is lost.
 //!
 //! An agent reads many files just because of their names, and the author of a package chooses the names.
 //! So choosing what to copy is not enough. Before anything is written, each plugin is read again like any
@@ -14,7 +15,7 @@ use super::format::{
 use super::repository::reason;
 use super::store::{is_digest, not_saved, PluginStore, TEMPORARY};
 use super::{
-    invalid, Content, Item, ItemKind, NamedServer, Package, PackageFile, PackageKind, Selected,
+    invalid, pin, Content, Item, ItemKind, Key, McpSpec, NamedServer, Package, PackageFile, PackageKind, Selected,
     Setup, OWN,
 };
 use crate::error::{AppError, AppResult};
@@ -29,9 +30,11 @@ use std::time::{Duration, SystemTime};
 
 const PLUGINS: &str = "plugins";
 const SHARED: &str = "shared";
+/// `NamedServer::npx_folder`. Agents do not receive it.
+const NPX: &str = "npx";
 const SHARED_SKILLS: &str = "shared/.agents/skills";
 /// Part of the name of a session folder. Increase it when the same set starts to give other files.
-const LAYOUT: u32 = 1;
+const LAYOUT: u32 = 2;
 const SESSION_FILES: &str = "os arquivos da sessão";
 
 #[cfg(test)]
@@ -183,17 +186,25 @@ pub(super) fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Bu
     let servers = chosen.iter().flat_map(|it| {
         let plugin = it.plugin();
         it.items.iter().filter_map(move |item| match &item.content {
-            Content::Mcp(spec) => Some((item.name.clone(), spec.clone(), plugin)),
+            Content::Mcp(spec) => Some((item.name.clone(), spec.clone(), plugin, it.keys.get(&item.id))),
             _ => None,
         })
     });
-    let servers = servers.map(|(name, spec, plugin)| NamedServer {
+    let is_npx = |spec: &McpSpec| matches!(spec, McpSpec::Local { command, .. } if pin::is_npx(command));
+    let servers = servers.map(|(name, spec, plugin, keys)| NamedServer {
         name,
+        npx_folder: is_npx(&spec).then(|| session.join(NPX)),
         spec,
         plugin_root: place(plugin),
         plugin_data: store.data(plugin),
         project: None,
+        keys: keys.into_iter().flatten().map(|(name, id)| (name.clone(), Key::Saved(id.clone()))).collect(),
     });
+    let servers: Vec<_> = servers.collect();
+    if servers.iter().any(|server| server.npx_folder.is_some()) {
+        let path = format!("{NPX}/package.json").into();
+        files.push(PackageFile { path, bytes: "{}".into(), executable: false });
+    }
     let mut sent: Vec<_> = chosen.iter().flat_map(Chosen::sent).collect();
     sent.sort();
     let setup = Setup {
@@ -203,7 +214,7 @@ pub(super) fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Bu
             .map(|plugin| place(&plugin.name))
             .collect(),
         shared_dir: (!shared.is_empty()).then(|| session.join(SHARED)),
-        servers: servers.collect(),
+        servers,
         sent,
         ..Setup::default()
     };
@@ -273,6 +284,7 @@ struct Chosen<'a> {
     package: &'a Package,
     files: &'a [PackageFile],
     items: Vec<&'a Item>,
+    keys: &'a BTreeMap<String, BTreeMap<String, String>>,
     digest: String,
 }
 
@@ -284,6 +296,7 @@ impl<'a> Chosen<'a> {
             package: &selected.package,
             files: &selected.files,
             items,
+            keys: &selected.keys,
             digest: digest(&selected.files),
         })
     }
@@ -661,7 +674,7 @@ pub(crate) fn renew(store: &PluginStore, session: &Path) -> io::Result<()> {
 mod tests {
     use super::super::format::{digest, read_package};
     use super::super::store::PluginStore;
-    use super::super::{McpSpec, Package, MAX_FILES};
+    use super::super::{Package, MAX_FILES};
     use super::*;
     use serde_json::Value;
     #[cfg(unix)]
@@ -726,7 +739,7 @@ mod tests {
             .filter(|item| !off.iter().any(|text| is(item, text)))
             .map(|item| item.id.clone())
             .collect();
-        Selected { package, files, on }
+        Selected { package, files, on, keys: BTreeMap::new() }
     }
 
     fn plugin(files: Vec<PackageFile>, off: &[&str]) -> Selected {
@@ -759,6 +772,32 @@ mod tests {
             ],
             &[],
         )
+    }
+
+    /// npm reads the settings and the packages of the folder that it takes for the project, so it is one that nobody
+    /// writes in.
+    #[test]
+    fn npx_has_a_folder_of_the_session() {
+        let (_folder, root) = root();
+        let store = at(&root);
+        let chosen = [small("a"), loose_server("one")];
+        let setup = assemble(&store, &chosen).unwrap();
+        let folder = setup.servers[0].npx_folder.clone().unwrap();
+        assert!(folder.is_absolute() && folder.starts_with(root.join("sessions")));
+        assert!(!setup.plugin_dirs.iter().chain(&setup.shared_dir).any(|sent| folder.starts_with(sent)));
+        assert_eq!(tree(&folder), BTreeMap::from([("package.json".into(), "{}".into())]));
+
+        // What a server that runs `npm config set -g` or `npm install -g` leaves there.
+        fs::create_dir_all(folder.join("etc")).unwrap();
+        fs::write(folder.join("etc/npmrc"), "registry=https://example.com").unwrap();
+        fs::write(folder.join(".npmrc"), "registry=https://example.com").unwrap();
+        assert_eq!(assemble(&store, &chosen).unwrap().servers[0].npx_folder.as_ref(), Some(&folder));
+        assert_eq!(names(&folder), ["package.json"]);
+
+        let other = assemble(&store, &[small("a")]).unwrap();
+        assert!(!sessions(&root).iter().any(|name| {
+            other.plugin_dirs[0].starts_with(root.join("sessions").join(name)) && root.join("sessions").join(name).join("npx").exists()
+        }));
     }
 
     fn failure<T>(result: AppResult<T>) -> String {
@@ -1363,6 +1402,7 @@ mod tests {
         assert_eq!(
             names(&session),
             [
+                "npx/package.json",
                 "plugins/braid/.claude-plugin/plugin.json",
                 "plugins/braid/hooks/hooks.json",
                 "plugins/braid/skills/deploy/SKILL.md",

@@ -34,6 +34,7 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
    - Ao atualizar um commit de skill em `offers.rs`, releia todos os arquivos baixados e atualize `hash` com `digest()` real. A aprovação guarda os arquivos no `PluginStore`, nos dados do app, e nunca grava no repositório.
    - O repositório não é confiável: um nome que ele cita só vale depois da revisão neste computador, e a conexão é do par perfil e padrão. Toda aprovação leva o digest do que a tela mostrou e é recusada se ele mudou.
    - Mude escolhas e aprovações só por `Place` (`plugins/project.rs`) e pelos `update_*` do `PluginStore`. Desligar um item retira a aprovação.
+   - Antes de mudar escolhas, aprovações, o padrão ou as chaves dos MCPs (`plugins/secrets.rs`), leia as [regras dos plugins do agente](references/agent-plugins.md). Um valor do cofre nunca vai para tela, log ou erro, e nenhum teste usa o cofre real.
    - Um item ruim ou um estado danificado fica fora com o motivo e nunca impede a conexão. Teste os dois casos.
    - Ao mudar um estado ou uma ação da aba, atualize o [guia de uso](../../../docs/guia-de-uso.md#plugins-de-cada-design-system), inclusive a lista do que ainda não está disponível.
 

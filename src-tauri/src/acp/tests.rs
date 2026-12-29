@@ -1190,6 +1190,8 @@ fn local_server(name: &str, args: &[&str]) -> NamedServer {
         plugin_root: Default::default(),
         plugin_data: Default::default(),
         project: None,
+        npx_folder: None,
+        keys: Default::default(),
     }
 }
 
@@ -2050,7 +2052,7 @@ async fn no_server_receives_the_key_of_a_provider() {
         })
         .collect();
     let reasons = names.iter().map(|(id, name)| {
-        format!("O MCP {id} ficou fora desta sessão. O Braid não entrega a chave de um agente ({name}) a um MCP.")
+        format!("O MCP {id} ficou fora desta sessão. Falta a variável {name}. A chave do agente, em Configurações, não vai para um MCP.")
     });
     assert_eq!(errors, reasons.collect::<Vec<_>>());
     assert_eq!(errors.len(), count);

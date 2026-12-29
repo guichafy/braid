@@ -44,6 +44,8 @@ chrono = { version = "0.4", features = ["serde"] }
 parking_lot = "0.12"
 taffy = "0.7"
 dirs = "7"
+# Fixed: 4.x organizes its stores in other crates.
+keyring = { version = "=3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 sha2 = "0.11"
 tempfile = "3"
 rustybuzz = "0.20.1"

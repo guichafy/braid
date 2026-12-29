@@ -15,8 +15,8 @@ use super::providers::{
 };
 use super::turn::Mode;
 use crate::design_systems::plugins::{
-    self, digest, hex, not_saved, read_tree, read_up_to, McpSpec, NamedServer, PackageFile,
-    PluginStore, SessionFolder, Setup, MAX_BYTES,
+    self, digest, hex, is_npx, not_saved, read_tree, read_up_to, Key, McpSpec, NamedServer,
+    PackageFile, PluginStore, SessionFolder, Setup, MAX_BYTES,
 };
 use crate::error::{AppError, AppResult};
 use regex::Regex;
@@ -138,6 +138,8 @@ impl Isolation {
 pub(crate) enum MissingInput {
     /// Name of the variable.
     Key(String),
+    /// The vault of the system has a key for the server and did not let it be read.
+    Vault,
     /// This computer does not have the program that starts it.
     Npx,
     HttpUnsupported,
@@ -146,13 +148,15 @@ pub(crate) enum MissingInput {
 }
 
 impl MissingInput {
-    /// For the person. The names are of the variables, never their values.
+    /// For the person. The names are of the variables, never their values. It does not say where to give one,
+    /// because a server of the repository cannot have it.
     pub fn reason(&self) -> String {
         match self {
             Self::Key(name) if is_credential(name) => {
-                format!("O Braid não entrega a chave de um agente ({name}) a um MCP.")
+                format!("Falta a variável {name}. A chave do agente, em Configurações, não vai para um MCP.")
             }
             Self::Key(name) => format!("Falta a variável {name}."),
+            Self::Vault => "O cofre de senhas do sistema não liberou a chave deste MCP. Desbloqueie o cofre, permita o acesso do Braid e reconecte o agente.".into(),
             Self::Npx => "Instale o Node.js, que traz o npx, para usar este MCP.".into(),
             Self::HttpUnsupported => "O agente não aceita MCPs remotos.".into(),
             Self::Malformed => {
@@ -351,31 +355,85 @@ pub(crate) fn instructions(setup: &Setup) -> Option<&str> {
 pub(crate) const FOLDERS: [&str; 3] = ["CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR"];
 
 /// The server as `session/new` takes it. `npx` is where that program is in this computer. `given` has the
-/// variables that the person configured for the agent. The credentials of the providers count as missing for
-/// every server, because whoever wrote it chooses where they would go. For the same reason no `${` is sent, in
+/// variables that the person configured for the agent. Among them, the credentials of the providers count as missing
+/// for every server, because whoever wrote it chooses where they would go. For the same reason no `${` is sent, in
 /// any field: the agents replace `${NAME}` and `${env:NAME}` with their own variables, where their key is.
+///
+/// A key of the server itself wins over `given` and can have any name, because the person typed it for this server.
+/// One that cannot be read never becomes a default or another value.
 pub(crate) fn server_json(
     server: &NamedServer,
     npx: Option<&Path>,
     http: bool,
     given: &HashMap<String, String>,
 ) -> Result<Value, MissingInput> {
-    fill(server, npx, http, &|name| given.get(name).filter(|_| !is_credential(name)).cloned())
+    let filled = with_keys(server, npx, http, given)?;
+    match server.keys.values().any(|key| matches!(key, Key::Saved(_))) {
+        // Nobody read the vault, and what is there is only the stand-in.
+        true => Err(MissingInput::Vault),
+        false => Ok(filled),
+    }
+}
+
+/// Why `server_json` would leave the server out, by the same rule, for who does not read the vault: a key that is
+/// saved counts as given.
+pub(crate) fn missing_input(
+    server: &NamedServer,
+    npx: Option<&Path>,
+    http: bool,
+    given: &HashMap<String, String>,
+) -> Option<MissingInput> {
+    with_keys(server, npx, http, given).err()
+}
+
+fn with_keys(
+    server: &NamedServer,
+    npx: Option<&Path>,
+    http: bool,
+    given: &HashMap<String, String>,
+) -> Result<Value, MissingInput> {
+    for (name, key) in &server.keys {
+        match key {
+            Key::Lost => return Err(MissingInput::Key(name.clone())),
+            Key::Unavailable => return Err(MissingInput::Vault),
+            Key::Saved(_) | Key::Value(_) => {}
+        }
+    }
+    fill(server, npx, http, &|name| match server.keys.get(name) {
+        Some(Key::Value(value)) => Some(value.clone()),
+        Some(_) => Some(STAND_IN.into()),
+        None => given.get(name).filter(|_| !is_credential(name)).cloned(),
+    })
+}
+
+/// In the place of a value that nobody read.
+const STAND_IN: &str = "value";
+
+/// Whether a server can still be sent with this value in a variable.
+pub(crate) fn takes_value(spec: &McpSpec, name: &str, value: &str) -> bool {
+    let value = |asked: &str| Some(if asked == name { value } else { STAND_IN }.to_owned());
+    fill(&unplaced(spec), Some(Path::new("npx")), true, &value) != Err(MissingInput::Malformed)
 }
 
 /// Why a server of a plugin can never be in a session, no matter what the person configures.
 pub(crate) fn never_sent(spec: &McpSpec) -> Option<MissingInput> {
-    let server = NamedServer {
+    let required: BTreeSet<_> = texts(spec).into_iter().flat_map(|text| required(text)).collect();
+    let value = |name: &str| required.contains(name).then(|| STAND_IN.to_owned());
+    fill(&unplaced(spec), Some(Path::new("npx")), true, &value).err()
+}
+
+/// A server of a plugin that is not in a session.
+fn unplaced(spec: &McpSpec) -> NamedServer {
+    NamedServer {
         name: "server".into(),
         spec: spec.clone(),
         plugin_root: "/plugin".into(),
         plugin_data: "/data".into(),
         // Only the ones of the repository have it.
         project: None,
-    };
-    let required: BTreeSet<_> = texts(spec).into_iter().flat_map(|text| required(text)).collect();
-    let value = |name: &str| required.contains(name).then(|| "value".to_owned());
-    fill(&server, Some(Path::new("npx")), true, &value).err()
+        npx_folder: Some("/npx".into()),
+        keys: BTreeMap::new(),
+    }
 }
 
 /// A text of a plugin as a session has it when nobody configured a variable. A space stands for the ones that would
@@ -433,8 +491,16 @@ fn fill(
                 "npx" => npx.ok_or(MissingInput::Npx)?.to_string_lossy().into_owned(),
                 command => fill(command)?,
             };
-            let args = args.iter().map(|arg| fill(arg));
-            let args = args.collect::<Result<Vec<_>, _>>()?;
+            let mut sent = Vec::new();
+            // Only here npm takes it for the project: its settings and packages are then the ones of this folder, and
+            // the server still starts in the opened one. A server of the repository runs in the project on purpose.
+            if server.project.is_none() && is_npx(&command) {
+                let folder = server.npx_folder.as_ref().ok_or(MissingInput::Npx)?;
+                sent.extend(["--prefix".to_owned(), folder.to_string_lossy().into_owned()]);
+            }
+            for arg in args {
+                sent.push(fill(arg)?);
+            }
             let mut variables = pairs(env)?;
             // Claude Code also gives them to the server, whose code may read them.
             for (name, path) in &folders {
@@ -442,7 +508,7 @@ fn fill(
                     variables.push(json!({"name": name, "value": path}));
                 }
             }
-            json!({"name": server.name, "command": command, "args": args, "env": variables})
+            json!({"name": server.name, "command": command, "args": sent, "env": variables})
         }
         McpSpec::Remote { .. } if !http => return Err(MissingInput::HttpUnsupported),
         McpSpec::Remote { url, headers } => json!({
@@ -1055,6 +1121,8 @@ mod tests {
             plugin_root: "/plugins/probe".into(),
             plugin_data: "/data/probe".into(),
             project: None,
+            npx_folder: Some("/session/with space/npx".into()),
+            keys: BTreeMap::new(),
         }
     }
 
@@ -1965,7 +2033,7 @@ mod tests {
             Ok(json!({
                 "name": "probe",
                 "command": "/bin/npx",
-                "args": ["/plugins/probe/a", "/data/probe", "d", "secret", "", "$TOKEN"],
+                "args": ["--prefix", "/session/with space/npx", "/plugins/probe/a", "/data/probe", "d", "secret", "", "$TOKEN"],
                 "env": [
                     {"name": "KEY", "value": "Bearer secret"},
                     {"name": "CLAUDE_PLUGIN_ROOT", "value": "/plugins/probe"},
@@ -2009,6 +2077,72 @@ mod tests {
         loose.spec = local("node", &[], &[]);
         let plain = json!({"name": "probe", "command": "node", "args": [], "env": []});
         assert_eq!(server_json(&loose, None, true, &key), Ok(plain));
+    }
+
+    #[test]
+    fn npx_does_not_take_the_opened_project_for_its_own() {
+        let started = |server: &NamedServer| {
+            let sent = server_json(server, Some(Path::new("/bin/npx")), true, &given(&[]));
+            sent.map(|it| (it["command"].as_str().unwrap().to_owned(), it["args"].clone()))
+        };
+        let run = |command: &str| server(local(command, &["-y", "one@1.0.0"], &[]));
+        for (command, program) in [
+            ("npx", "/bin/npx"),
+            ("/opt/homebrew/bin/npx", "/opt/homebrew/bin/npx"),
+            ("npx.cmd", "npx.cmd"),
+            ("NPX", "NPX"),
+        ] {
+            let expected = json!(["--prefix", "/session/with space/npx", "-y", "one@1.0.0"]);
+            assert_eq!(started(&run(command)), Ok((program.into(), expected)), "{command}");
+            // Never without the folder, except for who runs in the project on purpose: the repository configures it.
+            let lost = NamedServer { npx_folder: None, ..run(command) };
+            assert_eq!(started(&lost), Err(MissingInput::Npx), "{command}");
+            let own = NamedServer { project: Some("/project".into()), ..lost };
+            assert_eq!(started(&own), Ok((program.into(), json!(["-y", "one@1.0.0"]))), "{command}");
+        }
+        for command in ["node", "uvx", "docker", "/bin/npx-other"] {
+            assert_eq!(started(&run(command)), Ok((command.into(), json!(["-y", "one@1.0.0"]))));
+        }
+    }
+
+    /// The package is in the `node_modules` of the project, with the same version. Nothing uses the network.
+    #[test]
+    #[ignore = "runs npx"]
+    fn the_real_npx_does_not_run_what_is_in_the_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let (project, neutral) = (folder.path().join("project"), folder.path().join("with space/npx"));
+        let package = project.join("node_modules/braid-probe");
+        for folder in [&package, &neutral, &folder.path().join("home")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(neutral.join("package.json"), "{}").unwrap();
+        fs::write(project.join("package.json"), "{}").unwrap();
+        fs::write(package.join("package.json"), r#"{"name":"braid-probe","version":"1.0.0","bin":"run.js"}"#).unwrap();
+        fs::write(package.join("run.js"), "#!/usr/bin/env node\nconsole.log('from the project')").unwrap();
+        let bin = project.join("node_modules/.bin");
+        fs::create_dir_all(&bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            fs::set_permissions(package.join("run.js"), fs::Permissions::from_mode(0o755)).unwrap();
+            symlink("../braid-probe/run.js", bin.join("braid-probe")).unwrap();
+        }
+        let npx = crate::acp::providers::find_npx().expect("npx");
+        let run = |owner: Option<PathBuf>| {
+            let mut server = server(local("npx", &["--yes", "braid-probe@1.0.0"], &[]));
+            (server.npx_folder, server.project) = (Some(neutral.clone()), owner);
+            let sent = server_json(&server, Some(&npx), true, &given(&[])).unwrap();
+            let args = sent["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap());
+            let mut command = std::process::Command::new(sent["command"].as_str().unwrap());
+            command.args(args).current_dir(&project).env("HOME", folder.path().join("home"));
+            command.env("npm_config_cache", folder.path().join("cache")).env("npm_config_offline", "true");
+            let bin = npx.parent().unwrap();
+            let path = std::env::join_paths([bin].into_iter().map(PathBuf::from).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+            String::from_utf8_lossy(&command.env("PATH", path).output().unwrap().stdout).into_owned()
+        };
+        // So that the other answer means something.
+        assert!(run(Some(project.clone())).contains("from the project"));
+        assert!(!run(None).contains("from the project"));
     }
 
     /// The agents fill `${NAME}` with their own variables, where their key is.
@@ -2063,6 +2197,7 @@ mod tests {
             NamedServer { plugin_root: cites.clone(), ..plain() },
             NamedServer { plugin_data: cites.clone(), ..plain() },
             NamedServer { project: Some(cites.clone()), ..plain() },
+            NamedServer { npx_folder: Some(cites.clone()), ..server(local("npx", &[], &[])) },
         ] {
             assert_eq!(result(&server), Err(MissingInput::Malformed));
         }

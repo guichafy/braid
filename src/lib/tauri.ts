@@ -422,6 +422,11 @@ export const api = {
     invoke<AgentSetup>("set_package_items", { scope, key, digest, ids, on }),
   removePackage: (scope: SetupScope, key: string) => invoke<AgentSetup>("remove_package", { scope, key }),
   setBraidMcp: (scope: SetupScope, enabled: boolean) => invoke<AgentSetup>("set_braid_mcp", { scope, enabled }),
+  // For one variable of one MCP, in the vault of the system. An empty `value` removes it. `shown` is what is on the
+  // screen, and only a default can go without it. A vault that is locked is an error, and nothing changes.
+  setServerKey: (
+    scope: SetupScope, shown: ShownProject | null, { key, digest }: SetupPackage, server: string, variable: string, value: string,
+  ) => invoke<AgentSetup>("set_server_key", { scope, shown, package: key, digest, server, variable, value }),
   setRepositoryItem: (id: string, hash: string, included: boolean) =>
     invoke<AgentSetup>("set_repository_item", { id, hash, included }),
   connectToolkit: (seen: SeenItem[]) => invoke<AgentSetup>("connect_toolkit", { seen }),

@@ -469,6 +469,8 @@ export function installTauri() {
   // This computer does not have Node.js.
   window.withoutNpx = false;
   window.toolkitRequests = [];
+  // What was typed for `set_server_key`, which is nowhere else: a package only has the names, in `keys`.
+  window.typedKeys = [];
   const refuse = (text) => { throw "Invalid input: " + text; };
   const systems = () => {
     const active = workspace.designSystems.find((ds) => ds.id === workspace.activeDesignSystemId);
@@ -504,9 +506,11 @@ export function installTauri() {
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN",
     "CODEX_API_KEY", "OPENAI_API_KEY", "WINDSURF_API_KEY", "DEVIN_API_KEY",
   ];
-  const lacks = ({ needs }) => !!needs && (providerKeys.includes(needs) || !workspace.acpConfig.env?.[needs]);
+  // A key of the server itself can have any name.
+  const lacks = ({ needs }, saved = []) => !!needs && !saved.includes(needs)
+    && (providerKeys.includes(needs) || !workspace.acpConfig.env?.[needs]);
   const lackReason = (name) => providerKeys.includes(name)
-    ? `O Braid não entrega a chave de um agente (${name}) a um MCP.` : `Falta a variável ${name}.`;
+    ? `Falta a variável ${name}. A chave do agente, em Configurações, não vai para um MCP.` : `Falta a variável ${name}.`;
   // The packages of a scope, in the order of their keys, with the state of each item.
   function setupPackages(scope) {
     const { profile, key } = systems();
@@ -540,15 +544,21 @@ export function installTauri() {
           if (servers.has(item.name)) state = "off";
           servers.add(item.name);
         }
-        if (state === "on" && lacks(item)) state = "needsKey";
+        if (state === "on" && lacks(item, pkg.keys?.[item.id])) state = "needsKey";
         return { remote: false, ...item, state };
       });
-      return { entry: null, ...pkg, items };
+      return { entry: null, ...pkg, inDefault: !!approved[id] && !own[id], items };
     });
   }
   // Only what the backend answers.
-  const shownPackage = ({ on: _on, repository: _repository, commit: _commit, depends: _depends, leftOut: _leftOut, files: _files, ...pkg }) =>
-    ({ ...pkg, items: pkg.items.map(({ needs: _needs, uses: _uses, ...item }) => item) });
+  const shownPackage = ({ on: _on, repository: _repository, commit: _commit, depends: _depends, leftOut: _leftOut, files: _files, keys, ...pkg }) =>
+    ({ ...pkg, items: pkg.items.map(({ needs, uses: _uses, variables = needs ? [needs] : [], ...item }) =>
+      ({ ...item, variables, savedKeys: [...keys?.[item.id] ?? []].sort(), keyRefusal: keyRefusal(item) })) });
+  // The same as `pin::key_refusal`, for the commands that the tests have.
+  function keyRefusal({ kind, detail }) {
+    const [, program] = kind === "mcp" && /^(bunx|pnpx|bun|deno|npm|pnpm|yarn|yarnpkg|uv run)\s/.exec(detail ?? "") || [];
+    return program ? `O ${program} pode seguir arquivos do projeto aberto e trocar o código deste MCP. Por isso, o Braid não guarda uma chave para ele.` : null;
+  }
   function agentSetup(scope) {
     const { profile, key, name } = systems();
     const isDefault = scope.kind === "default";
@@ -809,6 +819,48 @@ export function installTauri() {
       .map((path) => ({ path, change: !(path in then) ? "new" : path in now ? "edited" : "removed" }));
     return { changes: { items, files: files.slice(0, 100), total: files.length }, removed: left.filter(wasOn) };
   }
+  // The same as `kept_keys`: only a server that is the same, with the files that it uses. One that starts from a folder
+  // of the plugin can load any file of it.
+  function keptKeys(plugin, approved) {
+    if (!approved?.keys || approved.digest === plugin.digest) return approved?.keys ?? {};
+    const changed = changesOf(plugin, approved, []).changes?.items.map(({ id }) => id);
+    const [now, then] = [plugin.files ?? {}, approved.files ?? {}];
+    const isText = (path) => path.endsWith(".md")
+      || [".braid-entry.json", ".mcp.json", "hooks/hooks.json", "plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"].includes(path);
+    const hasOtherCode = Object.keys({ ...now, ...then }).some((path) => now[path] !== then[path] && !isText(path));
+    const isKept = ([id]) => changed && !changed.includes(id) && plugin.items.some((item) =>
+      item.id === id && !(hasOtherCode && /CLAUDE_PLUGIN_(ROOT|DATA)/.test(item.detail ?? "")));
+    return Object.fromEntries(Object.entries(approved.keys).filter(isKept));
+  }
+  // The same as `Place::set_key`. A test sets `toolkitFailure` for a vault that is locked.
+  function setServerKey(scope, { package: key, digest, server, variable, value }) {
+    if (key === "repository") refuse("Um MCP do repositório não pode ter uma chave guardada no Braid.");
+    const isDefault = scope.kind === "default";
+    const { profile, key: system, name } = systems();
+    if (!isDefault && !isConnected(projectToolkit())) refuse(`Use o padrão do ${name(system)} para instalar.`);
+    const found = setupPackages(scope).find((pkg) => pkg.key === key);
+    if (!found?.digest) refuse("Este pacote não está mais na lista.");
+    if (!isDefault && found.inDefault) {
+      refuse(`Este pacote vem do padrão do ${name(system)}. Informe a chave em Configurações: ela vale para os projetos que usam esse padrão.`);
+    }
+    if (found.digest !== digest) refuse("Este pacote mudou. Confira o conteúdo de novo.");
+    const pkg = (isDefault ? defaultSet(scope.key).packages : window.projectToolkit.packages[profile])[key];
+    const names = new Set(pkg.keys?.[server]);
+    if (value) {
+      if (!value.trim()) refuse("Informe um valor que não seja só de espaços.");
+      if (/[\p{Cc}\u2028\u2029]/u.test(value)) refuse("O valor não pode ter quebras de linha nem caracteres de controle.");
+      if (value.includes("${")) refuse("O valor não pode formar “${”, porque o agente trocaria essa parte por uma variável dele.");
+      if (value.length > 1280) refuse("O valor passa do limite de 1280 caracteres do cofre do sistema.");
+      const item = found.items.find((it) => it.id === server && it.kind === "mcp");
+      if (!item) refuse("Este item não é um MCP do pacote.");
+      if (![item.needs, ...item.variables ?? []].includes(variable)) refuse("Este MCP não pede essa variável.");
+      if (keyRefusal(item)) refuse(keyRefusal(item));
+      names.add(variable);
+    } else names.delete(variable);
+    pkg.keys = { ...pkg.keys, [server]: [...names] };
+    if (!names.size) delete pkg.keys[server];
+    window.typedKeys.push({ server, variable, value });
+  }
   // The same as `review` of `plugins/review.rs`. It changes nothing.
   function reviewPackage(scope, source, name) {
     checkScope(scope);
@@ -849,13 +901,15 @@ export function installTauri() {
       const owner = others.find((pkg) => pkg.items.some((it) => it.kind === "mcp" && it.name === item.name && isOn(it)));
       return owner ? [{ id: item.id, with: owner.name }] : [];
     });
-    const on = items.filter((item) => !isOff(item) && !lacks(item) && !taken.some(({ id }) => id === item.id)).map(({ id }) => id);
+    const keys = keptKeys(plugin, approved);
+    const needsKey = (item) => lacks(item, keys[item.id]);
+    const on = items.filter((item) => !isOff(item) && !needsKey(item) && !taken.some(({ id }) => id === item.id)).map(({ id }) => id);
     const { changes, removed } = changesOf(plugin, approved, gone);
     const previous = approved && (approved.repository ?? approved.source);
     const review = {
       token: `review-${window.reviewsDone = (window.reviewsDone ?? 0) + 1}`,
-      package: shownPackage({ ...plugin, items: items.map((item) =>
-        ({ ...item, state: lacks(item) ? "needsKey" : on.includes(item.id) ? "on" : "off" })) }),
+      package: shownPackage({ ...plugin, keys, inDefault: scope.kind === "default", items: items.map((item) =>
+        ({ ...item, state: needsKey(item) ? "needsKey" : on.includes(item.id) ? "on" : "off" })) }),
       listedAs: name === offered.name ? null : name, repository, commit, update: !!approved, on,
       changes, previousRepository: previous && previous !== repository ? previous : null,
       removed: removed.map((item) => ({ kind: item.kind, name: item.name })),
@@ -883,7 +937,8 @@ export function installTauri() {
     checkOrigin(scope, plugin);
     if ((known?.digest || undefined) !== before) refuse("O que estava aprovado mudou depois desta revisão. Revise o plugin de novo.");
     const packages = target?.packages ?? defaultSet(scope.key).packages;
-    packages[key] = structuredClone(plugin);
+    // From what is approved now: a key can be given while the person reads.
+    packages[key] = structuredClone({ ...plugin, keys: keptKeys(plugin, known) });
     delete target?.choice[key];
     setItems(scope, key, digest, on, true);
     // After an error it is still there.
@@ -2425,8 +2480,10 @@ export function installTauri() {
         case "connect_toolkit":
         case "follow_toolkit_default":
         case "answer_default_update":
-        case "accept_builtin_package": {
-          window.toolkitRequests.push({ command, ...args });
+        case "accept_builtin_package":
+        case "set_server_key": {
+          const { value: _value, ...request } = args;
+          window.toolkitRequests.push({ command, ...request });
           if (window.toolkitFailure) throw window.toolkitFailure;
           const scope = args.scope ?? { kind: "project" };
           const needs = scope.kind === "default"
@@ -2437,11 +2494,12 @@ export function installTauri() {
           return changeToolkit(changed, (project) => {
             if (scope.kind === "project" && !repoPath) refuse("Selecione um repositório.");
             const { profile, key } = systems();
-            if (["follow_toolkit_default", "answer_default_update"].includes(command)
-              && (args.shown.project !== repoPath || args.shown.profile !== profile)) {
+            if ((["follow_toolkit_default", "answer_default_update"].includes(command) || (command === "set_server_key" && scope.kind === "project"))
+              && (args.shown?.project !== repoPath || args.shown.profile !== profile)) {
               refuse("O projeto ou o Design System mudou. Confira os itens e tente novamente.");
             }
             if (command === "set_package_items") setItems(scope, args.key, args.digest, args.ids, args.on);
+            else if (command === "set_server_key") setServerKey(scope, args);
             else if (command === "dismiss_toolkit") project.dismissed = [...new Set([...project.dismissed, key])];
             else if (command === "set_braid_mcp") (scope.kind === "default" ? defaultSet(scope.key) : project).braid = args.enabled;
             else if (command === "remove_package") {
@@ -2474,7 +2532,7 @@ export function installTauri() {
               if (!brought) refuse("Este pacote não está mais na lista.");
               checkSource([packages[args.key]], brought.source);
               // Only what was on stays on.
-              packages[args.key] = { ...structuredClone(brought), on: brought.on.filter((id) => packages[args.key]?.on.includes(id)) };
+              packages[args.key] = { ...structuredClone(brought), keys: keptKeys(brought, packages[args.key]), on: brought.on.filter((id) => packages[args.key]?.on.includes(id)) };
             } else {
               const now = setupPackages(scope);
               (command === "follow_toolkit_default" ? followDefault : acceptDefault)(project);
