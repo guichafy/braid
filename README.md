@@ -67,8 +67,8 @@ pnpm tauri:dev
 # Validar tipos e build do frontend
 pnpm build
 
-# Rodar a suíte completa de CI (sem Figma Desktop ou Devin)
-pnpm test:ci
+# Validar a mudança local e os commits da branch
+pnpm test:affected
 
 # Gerar o build desktop nativo
 pnpm tauri:build
@@ -76,6 +76,7 @@ pnpm tauri:build
 
 | Comando | O que executa |
 | --- | --- |
+| `pnpm test:affected --dry-run` | Mostra quais comandos a [validação local](docs/testes-e-qualidade.md#validação-local-por-impacto) selecionou, sem executá-los |
 | `pnpm test` / `pnpm test:agent` | Testes unitários Node.js do frontend e do cliente de conversa/preview |
 | `pnpm test:studio` | Build + testes Playwright da interface com IPC Tauri simulado |
 | `pnpm test:rust` / `pnpm test:figma` | Suíte Rust completa / apenas round-trip, imagens e clipboard `.fig` |

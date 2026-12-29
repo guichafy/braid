@@ -13,6 +13,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:affected": "node scripts/test-affected.mjs",
     "check:harness": "node scripts/check-harness.mjs",
     "lint:semgrep": "uvx semgrep@1.190.0 scan --config .semgrep/ --metrics=off --severity ERROR --error",
     "test:semgrep": "uvx semgrep@1.190.0 --test --metrics=off --config .semgrep/project.yml tests/semgrep/project.ts && uvx semgrep@1.190.0 --test --metrics=off --config .semgrep/project.yml tests/semgrep/project.rs",

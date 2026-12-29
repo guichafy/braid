@@ -2,9 +2,32 @@
 
 Guia completo das suítes automatizadas, manutenção de fixtures e snapshots, Semgrep e testes de compatibilidade com arquivos reais do Figma.
 
+## Validação local por impacto
+
+Depois de instalar as dependências, rode na raiz do projeto com Node.js 24 e pnpm.
+
+```bash
+pnpm test:affected --dry-run  # conferir a seleção
+pnpm test:affected            # executar e parar na primeira falha
+```
+
+O [seletor](../scripts/test-affected.mjs) compara a árvore de trabalho com a base comum entre `HEAD` e a referência local `origin/main`. Inclui os commits da branch, mudanças com e sem `git add`, exclusões, os dois caminhos de uma renomeação e arquivos novos não ignorados. O comando não acessa o remoto. Se a referência estiver ausente, atualize-a com `git fetch origin main` antes de repetir.
+
+| Mudança | Validação local |
+| --- | --- |
+| Em qualquer execução, inclusive sem alterações | Harness e todos os testes Node. Em geral, isso basta para documentação, testes Node e mudanças só em `scripts` do `package.json`. |
+| Interface ou spec do Studio | Um build e os specs da área ou alterados no projeto `desktop`. Por exemplo, protótipos selecionam `prototype`, `interactive` e `grid-prototype`. Helpers compartilhados ampliam para todo o Studio em `desktop`. |
+| Módulos Rust | Testes da biblioteca filtrados pelos módulos, incluindo integrações locais. Editor e Figma também executam `test:figma`. Templates web selecionam `workspace::web_app`. |
+| Contratos IPC, dependências da raiz ou caminho desconhecido na raiz | Studio em `desktop`, Rust e integrações locais. |
+| Regras ou casos do Semgrep | Testes das regras e análise do projeto com `uv`. |
+
+No Superpowers, use o teste específico no ciclo de TDD e `pnpm test:affected` na verificação final. A seleção por caminho pode deixar passar dependências indiretas. Se faltar um cenário, execute-o separadamente e ajuste o mapa com um [teste de seleção](../tests/affected.test.mjs). Para mudanças no navegador real ou Fast Refresh, rode também `pnpm test:browser` ou `pnpm test:fast-refresh`, respectivamente. Essas duas integrações ficam fora do CI.
+
+O PR mantém a regressão completa da pipeline, incluindo os dois tamanhos de janela, os apps gerados com instalação real e o Semgrep. A seleção local pode ser mais ampla em mudanças compartilhadas. O tempo de compilação do Rust depende do cache da árvore de trabalho.
+
 ## Suíte automatizada de CI
 
-Na raiz do repositório, use Node.js 24, `pnpm` e Rust estável. Na primeira execução, instale o Chromium usado pelo Playwright. O comando completo local é `pnpm test:ci`. No [GitHub Actions](../.github/workflows/tests.yml), o job `checks` roda a parte de interface (`check:harness`, `test` e `test:studio`), enquanto o job `rust` roda `test:rust` e os testes locais da ponte MCP em paralelo. O job `template` roda `pnpm test:template`, que usa a internet e fica fora de `pnpm test:ci`.
+Na raiz do repositório, use Node.js 24, `pnpm` e Rust estável. Na primeira execução, instale o Chromium usado pelo Playwright. Para reproduzir os jobs `checks` e `rust` do [GitHub Actions](../.github/workflows/tests.yml), use `pnpm test:ci`. O job `template` roda `pnpm test:template`, que usa a internet. Ele e o [Semgrep](../.github/workflows/semgrep.yml) rodam separadamente.
 
 ```bash
 pnpm install --frozen-lockfile
