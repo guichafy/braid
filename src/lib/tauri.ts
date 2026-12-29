@@ -11,6 +11,7 @@ import { applyUpdate, type Received, type WorkspaceUpdate } from "./workspaceSyn
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
+  CustomInput,
   AppRoute,
   AcpConfigOptionUpdate,
   AcpConfigUpdate,
@@ -412,6 +413,9 @@ export const api = {
   // Downloads a plugin of a source, by its name in the list, and writes nothing.
   reviewPackage: (scope: SetupScope, source: string, name: string) =>
     invoke<PackageReview>("review_package", { scope, source, name }),
+  // The same review for what is of no source. The error is a `CustomRefusal`.
+  reviewCustom: (scope: SetupScope, input: CustomInput) =>
+    invoke<PackageReview>("review_custom_package", { scope, input }),
   // `on` is everything that stays on. The backend has the content of the review, and nothing else can be approved.
   approvePackage: (scope: SetupScope, token: string, on: string[]) =>
     invoke<AgentSetup>("approve_package", { scope, token, on }),

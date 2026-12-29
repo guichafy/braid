@@ -1,6 +1,6 @@
 # Fontes do marketplace
 
-As fontes oferecem plugins, skills e MCPs avulsos. Em **Explorar**, **Instalar** mostra cada item antes de aprovar. Um plugin passa por uma [revisão completa](#revisão-de-um-plugin).
+As fontes oferecem plugins, skills e MCPs avulsos. Em **Explorar**, **Instalar** mostra cada item antes de aprovar. Um plugin passa por uma [revisão completa](#revisão-de-um-plugin). O que não está em uma fonte pode ser [adicionado à mão](#adicionar-à-mão).
 
 Em **Desenvolvedor → Componentes → Plugins → Explorar → Gerenciar fontes**, marque as fontes que devem aparecer. O Braid guarda a escolha e a última consulta nos dados locais do aplicativo, em `plugins-v1/market.json`, e elas valem para todos os projetos deste computador. As versões aprovadas ficam na mesma pasta, por projeto e perfil. Nada disso acompanha um clone do repositório.
 
@@ -76,16 +76,33 @@ O que a revisão não garante:
 - O MCP inicia na pasta do projeto. O plugin não escolhe essa pasta: o campo `cwd` não é usado.
 - Quando o comando do MCP é o `npx`, o `.npmrc` e o `node_modules` do projeto não escolhem o pacote do MCP: o Braid passa `--prefix` com uma pasta da sessão. O `~/.npmrc` da pessoa continua valendo e pode mudar de onde o pacote vem. O `npmrc` global do npm, em `<prefixo>/etc/npmrc`, deixa de valer. Se a empresa usa um registry próprio, configure-o em `~/.npmrc`.
 - O npx reaproveita o cache da pessoa. Se o mesmo pacote e versão já tiverem rodado com o registry de um projeto, essa cópia volta a rodar.
-- `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` e `uv run` podem seguir arquivos do projeto e trocar o código do MCP. Eles continuam aceitos, mas o Braid não guarda chaves para eles. Isso vale para o comando do MCP: se um script do plugin iniciar um desses programas, ou o `npx`, o Braid não percebe, e o projeto ainda pode trocar o que roda. O `uvx` só lê a configuração da pessoa, e uma imagem do `docker` tem o hash do conteúdo. Não foi conferido o que `pipx`, `go run` e os interpretadores, como `python -m`, leem do projeto.
+- `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` e `uv run` podem seguir arquivos do projeto e trocar o código do MCP. Eles continuam aceitos, mas o Braid não guarda chaves para eles. Isso vale para o comando do MCP: se um script do plugin iniciar um desses programas, ou o `npx`, o Braid não percebe, e o projeto ainda pode trocar o que roda. Um argumento que só cite um deles, como `--package-manager pnpm` ou uma pasta chamada `bun`, tem o mesmo efeito, porque o Braid não sabe para que o pacote o usa. O `uvx` só lê a configuração da pessoa, e uma imagem do `docker` tem o hash do conteúdo. Não foi conferido o que `pipx`, `go run` e os interpretadores, como `python -m`, leem do projeto.
 - Ao rodar um pacote, o npx sempre põe o `node_modules/.bin` do projeto e das pastas acima dele antes do `PATH`, mesmo com `--prefix`. Se houver um `node` ali, é ele que executa o MCP, e recebe a chave. Nos outros MCPs, um programa chamado pelo nome vem do `PATH` do agente. Informe chaves só em projetos de confiança.
 - Um MCP do `.mcp.json` do próprio repositório roda como o repositório configurou, sem `--prefix`, e não pode ter chave.
 - Um hook ou script que baixa código, por exemplo com `curl` ou `npm install`, é aceito com um aviso. O Braid não interpreta scripts, então a falta de aviso não prova que nada é baixado. Só um comando que apenas roda um arquivo do plugin ou um pacote com versão exata fica sem o aviso geral. Um pacote que é um interpretador ou só inicia outro programa, como `node`, `bun`, `tsx`, `zx` ou `python`, traz o aviso mesmo com versão exata, porque ela não diz o que roda. Se o pacote vier de `-p`, `--from` ou `--spec`, o comando precisa ter o nome dele. Se o próprio pacote for um programa que baixa outros, como o `pnpm`, o que ele baixa segue as mesmas regras. Uma variável no lugar do programa ou do arquivo, fora a pasta do plugin, traz o aviso, mesmo com valor padrão. Em um hook, basta ela aparecer no comando.
 
 - **Nome.** A chave é o nome do manifesto, que pode ser diferente do nome na lista. `braid` e `shadcn` são reservados. Um nome já usado por um plugin de outra origem é recusado, inclusive em outro perfil do projeto ou no padrão. Se um plugin instalado mudar de nome, remova o antigo antes.
-- **Itens.** Todos vêm marcados, inclusive os hooks, menos um MCP que pede chave ou que usa o nome de outro já ligado. Uma atualização mantém desligado o que estava desligado, inclusive um hook editado. Um item que muda de nome conta como novo e volta marcado.
+- **Itens.** Todos vêm marcados, inclusive os hooks e os MCPs que pedem chave. A exceção é um MCP que não pode ter a chave que pede ou que usa o nome de outro já ligado. Uma atualização mantém desligado o que estava desligado, inclusive um hook editado. Um item que muda de nome conta como novo e volta marcado.
 - **O que mudou.** A atualização lista os itens novos e editados de todos os tipos, os que saíram e os outros arquivos do pacote que mudaram. Um hook ou MCP também conta como editado quando muda um arquivo que ele parece usar. Se a lista estiver vazia, nada no pacote mudou. Se os arquivos aprovados se perderem, o Braid diz que não sabe o que mudou. Se o plugin vier de outro repositório, a revisão mostra o anterior.
 - **Textos do autor.** Um nome com espaços ou sinais fora do comum aparece entre aspas, para não parecer um texto do Braid. A versão declarada só aparece se tiver até 32 letras sem acento, números, `.`, `+`, `_` ou `-`. Sem ela, a revisão mostra o commit.
 - **Atualizações.** Para conferir se há atualização, o Braid relê a lista de cada fonte no máximo uma vez por hora, com uma consulta ao GitHub por fonte e uma por branch seguida. **Explorar** também reaproveita a última leitura de cada fonte por uma hora enquanto o app está aberto, inclusive uma que falhou. **Atualizar online** e **Tentar de novo** leem na hora. Quando não é possível conferir um plugin, ele diz o motivo em vez de dizer que não há atualização. A versão do npm fixada na revisão não é conferida.
+
+## Adicionar à mão
+
+**Adicionar** inclui o que não está em uma fonte, com a mesma revisão e os mesmos limites. Nada é salvo antes da aprovação. Nenhum erro repete o que foi digitado, porque pode ser uma chave no campo errado. A exceção é o nome de um item que já está instalado. O que parece uma chave também é recusado no nome do pacote, antes da consulta ao npm, e no nome do servidor, que vai para o repositório.
+
+| Opção | Regras |
+| --- | --- |
+| Pacote do npm | O campo aceita só um nome do npm, com ou sem a versão exata: endereços, pastas, tags, intervalos e opções são recusados. O comando é `npx --yes <pacote>@<versão>` com até 50 argumentos, um por linha, e passa pelas regras de um MCP de plugin |
+| Servidor remoto | Só `https://`, sem usuário, senha, `?`, `#` ou variável, e com as regras de endereço de um MCP de plugin. Os cabeçalhos são nomes válidos do HTTP, sem repetição |
+| Skill ou plugin | Um repositório público do GitHub, com pasta opcional. O branch principal vira um commit exato antes do download |
+
+- **Variáveis.** Só entram os nomes, até 20. Os que mudam o que o `npx` baixa ou executa, como `HOME`, `PATH`, `NODE_OPTIONS` e os que começam com `npm_`, são recusados. Cada cabeçalho vira uma variável com o prefixo `HEADER_`, para não receber por engano um valor que o agente já tenha.
+- **Credenciais nos argumentos.** O Braid recusa formatos conhecidos de token, opções como `--token` e `--api-key` com um valor, na mesma linha ou na seguinte, cabeçalhos com `Bearer`, endereços com login e textos longos que parecem aleatórios. É uma estimativa: uma senha curta sem o nome da opção passa, e um id longo pode ser recusado.
+- **Chave no endereço.** Alguns serviços põem a chave no caminho, como `https://exemplo.com/<chave>/mcp`. O Braid não percebe: ela aparece na revisão e fica em texto puro nos dados do app, fora do cofre. Prefira um cabeçalho, se o serviço aceitar.
+- **Nomes.** O MCP do npm usa o nome do pacote, e o remoto, o que a pessoa informou. Valem os nomes reservados e os conflitos da revisão.
+- **Atualizações.** O que foi adicionado à mão não entra na busca por versões novas. Adicionar de novo a mesma origem abre a revisão como atualização.
+- **Lista de plugins.** Um repositório que só tem uma lista entra como **Fonte**, não como **Plugin**.
 
 Para testar a descoberta e a instalação em uma pasta temporária, execute na raiz do projeto.
 

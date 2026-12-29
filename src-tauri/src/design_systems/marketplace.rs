@@ -187,6 +187,10 @@ pub(super) fn is_public(source: &str) -> bool {
 }
 
 fn entry(approval: &Approval, saved: &Package) -> Option<Entry> {
+    if approval.by_hand.is_some() {
+        // It can be of the same repository, but no source offered it.
+        return None;
+    }
     let id = &saved.name;
     let package = match saved.kind {
         PackageKind::Mcp => Some(npm_package(saved)?),

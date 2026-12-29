@@ -416,6 +416,9 @@ export function installTauri() {
   // `on`, and with `commit`, and `repository` when it is another one. `files` has the content of each path, and `uses` in an item
   // has the paths that are of it. `depends` and `leftOut` are as in `PackageReview`.
   window.marketplacePlugins = {};
+  // What a person can add by hand: the versions of each package of npm, and the folders of each repository.
+  window.npmPackages = {};
+  window.publicRepositories = {};
   // Why a source does not answer a review, by its id. For **Atualizar online** it is `unavailableSources`, as in
   // `UnavailableSource`, and for a new source `previewProblem`.
   window.unansweredSources = {};
@@ -507,8 +510,10 @@ export function installTauri() {
     "CODEX_API_KEY", "OPENAI_API_KEY", "WINDSURF_API_KEY", "DEVIN_API_KEY",
   ];
   // A key of the server itself can have any name.
-  const lacks = ({ needs }, saved = []) => !!needs && !saved.includes(needs)
-    && (providerKeys.includes(needs) || !workspace.acpConfig.env?.[needs]);
+  const asked = ({ needs }) => [needs ?? []].flat();
+  const lacking = (item, saved = []) => asked(item).filter((name) => !saved.includes(name)
+    && (providerKeys.includes(name) || !workspace.acpConfig.env?.[name]));
+  const lacks = (item, saved) => !!lacking(item, saved).length;
   const lackReason = (name) => providerKeys.includes(name)
     ? `Falta a variável ${name}. A chave do agente, em Configurações, não vai para um MCP.` : `Falta a variável ${name}.`;
   // The packages of a scope, in the order of their keys, with the state of each item.
@@ -547,12 +552,12 @@ export function installTauri() {
         if (state === "on" && lacks(item, pkg.keys?.[item.id])) state = "needsKey";
         return { remote: false, ...item, state };
       });
-      return { entry: null, ...pkg, inDefault: !!approved[id] && !own[id], items };
+      return { entry: null, byHand: false, ...pkg, inDefault: !!approved[id] && !own[id], items };
     });
   }
   // Only what the backend answers.
-  const shownPackage = ({ on: _on, repository: _repository, commit: _commit, depends: _depends, leftOut: _leftOut, files: _files, keys, ...pkg }) =>
-    ({ ...pkg, items: pkg.items.map(({ needs, uses: _uses, variables = needs ? [needs] : [], ...item }) =>
+  const shownPackage = ({ on: _on, repository: _repository, commit: _commit, depends: _depends, leftOut: _leftOut, files: _files, origin: _origin, keys, ...pkg }) =>
+    ({ ...pkg, items: pkg.items.map(({ needs, uses: _uses, typed: _typed, variables = asked({ needs }), ...item }) =>
       ({ ...item, variables, savedKeys: [...keys?.[item.id] ?? []].sort(), keyRefusal: keyRefusal(item) })) });
   // The same as `pin::key_refusal`, for the commands that the tests have.
   function keyRefusal({ kind, detail }) {
@@ -571,7 +576,7 @@ export function installTauri() {
     const enabled = (it) => market.sources.some((source) => source.id === it.source && source.enabled);
     const offers = [...market.items, ...appOffers].filter(enabled);
     // What was approved stays in the list, even when its source does not offer it anymore.
-    const kept = packages.filter((pkg) => pkg.kind !== "plugin" && pkg.known).map((pkg) => ({
+    const kept = packages.filter((pkg) => pkg.kind !== "plugin" && pkg.known && !pkg.byHand).map((pkg) => ({
       id: pkg.name, server: pkg.kind === "mcp", source: pkg.source, version: pkg.version, summary: pkg.summary,
       package: pkg.items[0].detail?.replace("npx --yes ", "") ?? null,
     })).filter((it) => !offers.some((offer) => offer.id === it.id && !!offer.server === it.server)
@@ -775,16 +780,19 @@ export function installTauri() {
     setItems(scope, id, packages[id].digest, [id], true);
   }
   const receives = { "Claude Code": ["skill", "mcp", "command", "agent", "hook"], Codex: ["skill", "mcp"], "Devin CLI": ["skill", "mcp"], Personalizado: ["mcp"] };
-  const expiredReview = "Esta revisão não vale mais. Revise o plugin de novo.";
+  const expiredReview = "Esta revisão não vale mais. Revise de novo.";
   // The same as `check_origin`. The skills call a plugin by its name.
-  function checkOrigin(scope, { key, source, entry }) {
+  const originOf = ({ origin, source, entry }) => origin ?? JSON.stringify([source, entry]);
+  function checkOrigin(scope, plugin) {
+    const { key, kind } = plugin;
     const inDefault = ["no padrão do Design System", defaultSet(scope.key ?? systems().key).packages];
     const places = scope.kind === "default" ? [inDefault] : [...Object.entries(projectToolkit().packages).map(([profile, packages]) =>
       [profile === systems().profile ? "neste projeto" : "em outro Design System deste projeto", packages]), inDefault];
     for (const [place, packages] of places) {
       const same = Object.values(packages).find((pkg) => pkg.key.toLowerCase() === key.toLowerCase());
-      if (same && (same.key !== key || same.source !== source || same.entry !== entry)) {
-        refuse(`Já existe um plugin “${same.name}” de outra origem ${place}. Remova-o antes de instalar este.`);
+      if (same && (same.key !== key || originOf(same) !== originOf(plugin))) {
+        refuse(kind === "skill" ? `Já existe uma skill “${same.name}” de outra origem ${place}. Remova-a antes de instalar esta.`
+          : `Já existe um ${kind === "mcp" ? "MCP" : "plugin"} “${same.name}” de outra origem ${place}. Remova-o antes de instalar este.`);
       }
     }
   }
@@ -853,7 +861,7 @@ export function installTauri() {
       if (value.length > 1280) refuse("O valor passa do limite de 1280 caracteres do cofre do sistema.");
       const item = found.items.find((it) => it.id === server && it.kind === "mcp");
       if (!item) refuse("Este item não é um MCP do pacote.");
-      if (![item.needs, ...item.variables ?? []].includes(variable)) refuse("Este MCP não pede essa variável.");
+      if (![...asked(item), ...item.variables ?? []].includes(variable)) refuse("Este MCP não pede essa variável.");
       if (keyRefusal(item)) refuse(keyRefusal(item));
       names.add(variable);
     } else names.delete(variable);
@@ -861,32 +869,100 @@ export function installTauri() {
     if (!names.size) delete pkg.keys[server];
     window.typedKeys.push({ server, variable, value });
   }
+  function checkConnected(scope) {
+    checkScope(scope);
+    if (scope.kind === "project" && !isConnected(projectToolkit())) refuse(`Use o padrão do ${systems().name(systems().key)} para instalar.`);
+  }
   // The same as `review` of `plugins/review.rs`. It changes nothing.
   function reviewPackage(scope, source, name) {
-    checkScope(scope);
-    const { profile, key: system } = systems();
-    const project = projectToolkit();
-    if (scope.kind === "project" && !isConnected(project)) refuse(`Use o padrão do ${systems().name(system)} para instalar.`);
+    checkConnected(scope);
     const listed = listing(source, name);
     if (listed?.blocked) refuse(`Este plugin não é compatível: ${listed.blocked}.`);
     if (window.unansweredSources[source]) refuse(window.unansweredSources[source]);
     const offered = listed && window.marketplacePlugins[`${source}/${name}`];
     if (!offered) refuse("Não foi possível validar o recurso. Em Explorar, use Atualizar online e tente novamente.");
-    const { repository = source, commit, depends = [], leftOut = [] } = offered;
+    const { repository = source, commit } = offered;
     if (["braid", "shadcn"].includes(offered.name.toLowerCase())) refuse(`O plugin “${offered.name}” usa um nome reservado pelo Braid.`);
     const plugin = structuredClone({
       summary: "", unsupported: [], version: commit, docs: `https://github.com/${repository}/tree/${commit}`, ...offered,
       key: `plugin:${offered.name}`, kind: "plugin", source, entry: name, builtin: false, known: true, on: [],
       items: offered.items.map((item) => ({ summary: "", detail: null, warnings: [], remote: false, ...item })),
     });
-    const { key, items } = plugin;
+    return keepReview(scope, plugin, { repository, commit, listedAs: name === offered.name ? null : name, depends: offered.depends, leftOut: offered.leftOut });
+  }
+  // The same as `by_hand::check` and `by_hand::find`, for the forms that the tests use.
+  function customPackage(input) {
+    const wrong = (field, message) => { throw { field, message }; };
+    const names = (list) => list.length ? `\nPede ${list.length > 1 ? "as variáveis" : "a variável"} ${list.join(", ")}.` : "";
+    const server = (name, more, item) => ({
+      key: `mcp:${name}`, kind: "mcp", name, summary: "", unsupported: [], entry: null, builtin: false, byHand: true, known: true, on: [],
+      ...more, items: [{ id: `mcp:${name}`, kind: "mcp", name, summary: "", warnings: [], remote: false, ...item }],
+    });
+    if (input.kind === "npm") {
+      const [, name, version = ""] = /^((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)(?:@(.+))?$/.exec(input.package.trim()) ?? [];
+      if (!name) wrong("package", "Informe o nome de um pacote do npm, como @equipe/mcp ou mcp-docs@1.2.3. Endereços, pastas e opções não são aceitos.");
+      if (version && !/^\d+\.\d+\.\d+$/.test(version)) wrong("package", "Informe a versão exata, como 1.2.3, ou só o nome para usar a última.");
+      if (/(^|,)(--(token|api-key)\b(?!-)|ghp_)/.test(input.args.join())) {
+        wrong("args", "Guarde credenciais em Variáveis. Argumentos ficam visíveis na revisão.");
+      }
+      if (!input.variables.every((it) => /^[A-Za-z_]\w*$/.test(it))) {
+        wrong("variables", "Informe só os nomes, como API_KEY, com letras sem acento, números e sublinhado. O valor é pedido depois da instalação.");
+      }
+      const versions = window.npmPackages[name] ?? [];
+      const exact = version ? versions.find((it) => it === version) : versions.at(-1);
+      if (!exact) wrong("package", "O npm não tem este pacote, ou não tem esta versão dele. Confira o nome.");
+      const command = ["npx", "--yes", `${name}@${exact}`, ...input.args].join(" ");
+      return [server(name.split("/").at(-1), {
+        source: "npm", origin: `npm:${name}`, version: exact, docs: `https://www.npmjs.com/package/${name}/v/${exact}`, digest: `of ${command} ${input.variables}`,
+      }, { detail: command + names(input.variables), needs: input.variables }), {}];
+    }
+    if (input.kind === "remote") {
+      const url = URL.canParse(input.url.trim()) ? new URL(input.url.trim()) : null;
+      if (!/^\w[\w.-]*$/.test(input.name.trim())) wrong("name", "Use até 64 letras sem acento, números, ponto, hífen ou sublinhado, sem espaços. O nome começa com letra, número ou sublinhado.");
+      if (url?.protocol !== "https:") wrong("url", "Informe um endereço que comece com https://.");
+      if (url.username || url.password) wrong("url", "O endereço não pode ter usuário nem senha. Use um cabeçalho para a chave.");
+      if (/[?#]/.test(input.url)) wrong("url", "O endereço não pode ter “?” nem “#”. Use um cabeçalho para a chave.");
+      const variables = input.headers.map((it) => `HEADER_${it.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`);
+      const headers = input.headers.length ? `\nEnvia ${input.headers.length > 1 ? "os cabeçalhos" : "o cabeçalho"} ${input.headers.join(", ")}.` : "";
+      return [server(input.name.trim(), { source: "", origin: url.href, version: "", docs: null, digest: `of ${url.href} ${input.headers}` }, {
+        remote: true, needs: variables, detail: `Servidor remoto. O endereço não aparece aqui porque pode ser privado.${headers}${names(variables)}`,
+        // Only for the review.
+        typed: `${url.href}${headers}${names(variables)}`,
+      }), {}];
+    }
+    const source = input.repository.trim().replace(/^https:\/\/github\.com\//, "").toLowerCase();
+    const path = input.path.trim().replace(/^\.\/|\/$/g, "");
+    if (!/^[\w.-]+\/[\w.-]+$/.test(source)) wrong("repository", "Informe um repositório público no formato autor/repositório ou um link do GitHub.");
+    const found = window.publicRepositories[source];
+    if (!found) wrong("repository", "Este repositório não foi encontrado no GitHub. Confira o nome e se ele é público.");
+    const offered = found.folders[path];
+    if (offered?.kind !== input.kind) wrong("path", "O Braid não conseguiu ler esta pasta do repositório. Confira se ela existe e tente de novo.");
+    return [{
+      summary: "", unsupported: [], version: found.commit, ...structuredClone(offered), key: `${input.kind}:${offered.name}`, source, origin: `${source}/${path}`,
+      docs: `https://github.com/${source}/tree/${found.commit}/${path}`, entry: null, builtin: false, byHand: true, known: true, on: [], digest: `of ${found.commit} ${path}`,
+      items: offered.items.map((item) => ({ summary: "", detail: null, warnings: [], remote: false, ...item })),
+    }, { repository: source, commit: found.commit }];
+  }
+  function reviewCustom(scope, input) {
+    try {
+      const [pkg, from] = customPackage(input);
+      checkConnected(scope);
+      return keepReview(scope, pkg, from);
+    } catch (error) {
+      throw typeof error === "string" ? { field: null, message: error.replace("Invalid input: ", "") } : error;
+    }
+  }
+  function keepReview(scope, plugin, { repository = null, commit = null, listedAs = null, depends = [], leftOut = [] }) {
+    const { profile } = systems();
+    const project = projectToolkit();
+    const { key, kind, items } = plugin;
     checkOrigin(scope, plugin);
     const packages = setupPackages(scope);
     const old = packages.find((pkg) => pkg.key === key);
     const others = packages.filter((pkg) => pkg !== old);
-    const renamed = others.find((pkg) => pkg.source === source && pkg.entry === name);
+    const renamed = kind === "plugin" && others.find((pkg) => originOf(pkg) === originOf(plugin));
     if (renamed) {
-      refuse(`Este plugin agora se chama “${offered.name}”, e está instalado como “${renamed.name}”. Remova-o antes de instalar de novo.`);
+      refuse(`Este plugin agora se chama “${plugin.name}”, e está instalado como “${renamed.name}”. Remova-o antes de instalar de novo.`);
     }
     // Without a digest, only the choice of the repository names it.
     const approved = old?.digest ? old : null;
@@ -903,21 +979,21 @@ export function installTauri() {
     });
     const keys = keptKeys(plugin, approved);
     const needsKey = (item) => lacks(item, keys[item.id]);
-    const on = items.filter((item) => !isOff(item) && !needsKey(item) && !taken.some(({ id }) => id === item.id)).map(({ id }) => id);
+    const on = items.filter((item) => !isOff(item) && !(needsKey(item) && keyRefusal(item)) && !taken.some(({ id }) => id === item.id)).map(({ id }) => id);
     const { changes, removed } = changesOf(plugin, approved, gone);
     const previous = approved && (approved.repository ?? approved.source);
     const review = {
       token: `review-${window.reviewsDone = (window.reviewsDone ?? 0) + 1}`,
       package: shownPackage({ ...plugin, keys, inDefault: scope.kind === "default", items: items.map((item) =>
-        ({ ...item, state: needsKey(item) ? "needsKey" : on.includes(item.id) ? "on" : "off" })) }),
-      listedAs: name === offered.name ? null : name, repository, commit, update: !!approved, on,
+        ({ ...item, detail: item.typed ?? item.detail, state: needsKey(item) ? "needsKey" : on.includes(item.id) ? "on" : "off" })) }),
+      listedAs, repository, commit, update: !!approved, on,
       changes, previousRepository: previous && previous !== repository ? previous : null,
       removed: removed.map((item) => ({ kind: item.kind, name: item.name })),
       agents: Object.entries(receives).map(([agent, kinds]) =>
         ({ name: agent, receives: items.filter((item) => kinds.includes(item.kind)).map(({ id }) => id) })),
       depends, taken, leftOut,
     };
-    const isSame = (it) => it.at === JSON.stringify([scope.kind, scope.key]) && it.plugin.source === source && it.plugin.entry === name;
+    const isSame = (it) => it.at === JSON.stringify([scope.kind, scope.key]) && originOf(it.plugin) === originOf(plugin);
     const pending = { token: review.token, at: JSON.stringify([scope.kind, scope.key]), plugin, before: approved?.digest };
     reviews = [...reviews.filter((it) => !isSame(it)), pending].slice(-4);
     return structuredClone(review);
@@ -927,7 +1003,7 @@ export function installTauri() {
     if (!review) refuse(expiredReview);
     const { plugin, before } = review;
     const { key, digest, items } = plugin;
-    if (!items.length) refuse("Este plugin não tem nada que o Braid possa usar.");
+    if (!items.length) refuse(plugin.kind === "skill" ? "Esta skill não tem nada que o Braid possa usar." : "Este plugin não tem nada que o Braid possa usar.");
     if (!on.every((id) => items.some((item) => item.id === id))) {
       refuse("Um dos itens escolhidos não está nesta revisão. Confira os itens e tente de novo.");
     }
@@ -935,7 +1011,7 @@ export function installTauri() {
     const known = setupPackages(scope).find((pkg) => pkg.key === key);
     const target = isDefault ? null : customize();
     checkOrigin(scope, plugin);
-    if ((known?.digest || undefined) !== before) refuse("O que estava aprovado mudou depois desta revisão. Revise o plugin de novo.");
+    if ((known?.digest || undefined) !== before) refuse("O que estava aprovado mudou depois desta revisão. Revise de novo.");
     const packages = target?.packages ?? defaultSet(scope.key).packages;
     // From what is approved now: a key can be given while the person reads.
     packages[key] = structuredClone({ ...plugin, keys: keptKeys(plugin, known) });
@@ -999,7 +1075,7 @@ export function installTauri() {
       ...(damaged ? [] : setupPackages({ kind: "project" })).flatMap((pkg) => pkg.items.map((item) => ({
         id: `${pkg.key}/${item.id}@${pkg.digest}`, kind: item.kind, name: item.name, from: pkg.name,
         reason: reasons[item.state] ?? refused ?? notTaken(item.kind)
-          ?? (item.state === "needsKey" ? lackReason(item.needs) : null)
+          ?? (item.state === "needsKey" ? lackReason(lacking(item, pkg.keys?.[item.id])[0]) : null)
           ?? (window.withoutNpx && item.detail?.startsWith("npx ") ? "Instale o Node.js, que traz o npx, para usar este MCP." : null)
           ?? (item.remote && provider === "custom" && !sessions.has("code")
             ? "Depende do agente. O Braid só envia um MCP remoto se ele aceitar." : null),
@@ -2440,6 +2516,9 @@ export function installTauri() {
           }, args.scope.kind === "default" || lostDefault());
         }
         case "review_package": return reviewPackage(args.scope, args.source, args.name);
+        case "review_custom_package":
+          window.toolkitRequests.push({ command, ...args });
+          return reviewCustom(args.scope, args.input);
         case "approve_package":
           window.toolkitRequests.push({ command, ...args });
           if (window.toolkitFailure) throw window.toolkitFailure;

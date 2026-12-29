@@ -6,9 +6,11 @@ import {
   defaultKeyOf,
   defaultNames,
   distinctNames,
+  hasOwnKeys,
   isOn,
   isReplaced,
   itemsOn,
+  keyState,
   leftOut,
   marketState,
   packageOrigin,
@@ -17,6 +19,8 @@ import {
   setupStatus,
   toolkitFailure,
   toolkitOffer,
+  usesKey,
+  waitingForKey,
 } from "../src/lib/agentSetup.ts";
 
 const item = (id, state = "on", more = {}) => {
@@ -295,4 +299,47 @@ test("what the repository has and is not included takes one line", () => {
   }
   assert.equal(line([inside("excluded")]), "AGENTS.md não incluído");
   assert.equal(line([found(claude, "included"), agents]), "AGENTS.md não incluído");
+});
+
+test("what the person added says so, also without an address to show", () => {
+  const origin = (more) => packageOrigin(pkg("mcp:docs", [], { byHand: true, ...more }));
+  assert.equal(origin({ source: "npm" }), "npm · versão 1.0.0 · adicionado por você");
+  assert.equal(origin({ source: "", version: "" }), "Adicionado por você");
+  assert.equal(origin({ source: "", version: "", known: false }), "Adicionado por você");
+});
+
+test("a key is missing until a server that is on goes without it", () => {
+  const states = (state) => ["ONE", "TWO"].map((name) => keyState({ savedKeys: ["ONE"], state }, name));
+  assert.deepEqual(states("needsKey"), ["saved", "missing"]);
+  assert.deepEqual(states("off"), ["saved", "missing"]);
+  // The other value is of the server, or of Configurações.
+  assert.deepEqual(states("on"), ["saved", "optional"]);
+});
+
+test("the person goes to the first server that can still have a key", () => {
+  const waiting = (id, more) => item(id, "needsKey", { savedKeys: [], keyRefusal: null, ...more });
+  const packages = [pkg("plugin:a", [item("skill:x"), waiting("mcp:one", { keyRefusal: "Não." }), waiting("mcp:two")]), pkg("mcp:b", [waiting("mcp:b", { keyRefusal: "Não." })])];
+  assert.equal(waitingForKey({ packages }, "plugin:a"), "mcp:two");
+  for (const key of ["mcp:b", "mcp:absent"]) assert.equal(waitingForKey({ packages }, key), undefined);
+});
+
+test("only the keys of the project leave with its choices", () => {
+  const packages = (more) => [pkg("mcp:a", [item("mcp:a", "on", { savedKeys: ["ONE"] })], more)];
+  assert.equal(hasOwnKeys({ packages: packages({ inDefault: false }) }), true);
+  assert.equal(hasOwnKeys({ packages: packages({ inDefault: true }) }), false);
+  assert.equal(hasOwnKeys({ packages: [pkg("mcp:a", [item("mcp:a", "on", { savedKeys: [] })])] }), false);
+});
+
+test("a key of a default only matters to a project that uses it", () => {
+  const key = { default: "shadcn", server: "mcp:a/mcp:a" };
+  const setup = (more, state = "on", of = { inDefault: true }) =>
+    ({ defaultKey: "shadcn", connected: true, packages: [pkg("mcp:a", [item("mcp:a", state)], of)], ...more });
+  assert.equal(usesKey(setup(), key), true);
+  // It was missing, and the session does not have the server.
+  assert.equal(usesKey(setup({}, "needsKey"), key), true);
+  assert.equal(usesKey(setup({}, "off"), key), false);
+  assert.equal(usesKey(setup({}, "on", { inDefault: false }), key), false);
+  assert.equal(usesKey(setup({ connected: false }), key), false);
+  assert.equal(usesKey(setup({ defaultKey: "team" }), key), false);
+  assert.equal(usesKey(setup(), { ...key, server: "mcp:b/mcp:b" }), false);
 });

@@ -4,6 +4,7 @@ import { activeLabel, isOn, itemName, kindLabel, packageOrigin, versionLabel } f
 import { api } from "../../lib/tauri";
 import type { SetupItem, SetupPackage } from "../../types";
 import { ActionButton, Described, Foreign, Lines, PageLink, Refusal, rows, Summary, Switch } from "./controls";
+import { ServerKeys, type KeyPlace } from "./ServerKeys";
 import type { SetupChanges } from "./useAgentSetup";
 import type { Updates } from "./usePackageUpdates";
 
@@ -17,6 +18,7 @@ interface Props {
   updates: Updates;
   /** Why something that is on stays out, by `<package>/<item>`. */
   reasons: Map<string, string>;
+  keys: KeyPlace;
   /** Whether the default can approve something of it now. */
   isApprovable: (pkg: SetupPackage) => boolean;
   /** Whether **Explorar** has it, for a package that this computer does not know. */
@@ -48,6 +50,7 @@ function PackageRow({ pkg, connected, locked, changes, updates, isApprovable, is
   const list = useId();
   const plugin = pkg.kind === "plugin";
   const [open, setOpen] = useState(() => pkg.items.some((item) => !["on", "off"].includes(item.state)));
+  if (!open && rest.keys.wanted.startsWith(`${pkg.key}/`)) setOpen(true);
   const Icon = icons[pkg.kind];
   const active = pkg.items.some(isOn);
   const turn = useTurn(pkg, changes, rest.onReview);
@@ -57,8 +60,8 @@ function PackageRow({ pkg, connected, locked, changes, updates, isApprovable, is
   // Its source and its name there are known, and only the files are missing.
   const lost = connected && !pkg.known && pkg.entry !== null;
   const canReviewAgain = lost && isEnabled(pkg.source);
-  const offered = !lost && isOffered(pkg);
-  const itemProps = { pkg, connected, locked, changes, all: rest.all, reasons: rest.reasons, onReview: rest.onReview };
+  const offered = !lost && !pkg.byHand && isOffered(pkg);
+  const itemProps = { pkg, connected, locked, changes, all: rest.all, reasons: rest.reasons, keys: rest.keys, onReview: rest.onReview };
   return (
     <article aria-labelledby={heading} className="space-y-2 p-4">
       <div className="flex items-start gap-3">
@@ -150,6 +153,7 @@ function Unknown({ pkg, connected, offered, approvable, inDefault, lost, canRevi
   const exit = !connected ? ""
     : canReviewAgain ? " Revise o plugin de novo para voltar a usá-lo."
     : lost ? " Para revisar de novo, ative a fonte dele em Explorar. Você também pode remover o plugin."
+    : pkg.byHand ? " Use Adicionar com a mesma origem para revisar de novo. Você também pode remover o item."
     : offered ? " Revise o item em Explorar para instalá-lo aqui."
     : pkg.kind === "plugin" ? inDefault && pkg.builtin ? ""
       // The list of a source can have another name, and only a review tells the one that is here.
@@ -157,7 +161,7 @@ function Unknown({ pkg, connected, offered, approvable, inDefault, lost, canRevi
     : " Nenhuma fonte ativa oferece este item. Adicione a fonte em Explorar ou remova o item.";
   return (
     <p className="text-warning">
-      {pkg.version
+      {pkg.digest
         ? "Os arquivos aprovados mudaram ou não estão mais neste computador, e o agente não os recebe."
         : "O repositório cita este nome, e o Braid não tem o conteúdo neste computador."}
       {exit}
@@ -165,7 +169,7 @@ function Unknown({ pkg, connected, offered, approvable, inDefault, lost, canRevi
   );
 }
 
-type ItemProps = Pick<Props, "all" | "connected" | "locked" | "changes" | "reasons" | "onReview"> & { pkg: SetupPackage; item: SetupItem };
+type ItemProps = Pick<Props, "all" | "connected" | "locked" | "changes" | "reasons" | "keys" | "onReview"> & { pkg: SetupPackage; item: SetupItem };
 
 function ItemRow(props: ItemProps) {
   const { pkg, item, connected, locked, changes } = props;
@@ -187,7 +191,7 @@ function ItemRow(props: ItemProps) {
 }
 
 /** What runs, what to look out for, and why it is not simply on or off. */
-function ItemNotes({ pkg, item, all, reasons, locked, changes, onReview, skipSummary }: ItemProps & { skipSummary?: string }) {
+function ItemNotes({ pkg, item, all, connected, reasons, keys, locked, changes, onReview, skipSummary }: ItemProps & { skipSummary?: string }) {
   const turn = useTurn(pkg, changes, onReview);
   const rival = item.kind === "mcp" && !isOn(item) && all.find((other) => other.key !== pkg.key
     && other.items.some((it) => it.kind === "mcp" && it.name === item.name && isOn(it)));
@@ -214,6 +218,7 @@ function ItemNotes({ pkg, item, all, reasons, locked, changes, onReview, skipSum
           {" "}Sem ela, o agente não recebe este MCP.
         </p>
       )}
+      {connected && pkg.known && !!item.variables.length && <ServerKeys {...{ pkg, item, locked, changes, keys }} />}
       {rival && <p className="text-muted">Já existe um MCP com este nome ligado, em <Foreign>{rival.name}</Foreign>. Ligar este desliga o outro.</p>}
     </>
   );

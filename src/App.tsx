@@ -1,5 +1,5 @@
 import { CommandPalette } from "./shell/CommandPalette";
-import { defaultKeyOf } from "./lib/agentSetup";
+import { defaultKeyOf, type DefaultKey } from "./lib/agentSetup";
 import type { CommandHandlers } from "./lib/commands";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgentPanel, type AgentPrefillOptions } from "./agent/AgentPanel";
@@ -188,6 +188,8 @@ export default function App() {
   // No event tells that a default changed. Only the interface changes it, and who shows it reads it again.
   const [defaultsRevision, setDefaultsRevision] = useState(0);
   const defaultsChanged = useCallback(() => setDefaultsRevision((revision) => revision + 1), []);
+  const [defaultKeys, setDefaultKeys] = useState<(DefaultKey & { session: string })[]>([]);
+  const defaultKeysSeen = useCallback(() => setDefaultKeys([]), []);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [playFrom, setPlayFrom] = useState<string | null>(null);
   const [clipboardSourcePath, setClipboardSourcePath] = useState<string | null>(null);
@@ -1911,6 +1913,8 @@ export default function App() {
                   <PluginsView
                     project={workspace.targetRepoPath}
                     defaultsRevision={defaultsRevision}
+                    defaultKeys={defaultKeys}
+                    onDefaultKeys={defaultKeysSeen}
                     onDefault={(defaultKey) => setSettings({ section: "Design Systems", defaultKey })}
                     config={workspace.acpConfig}
                     agent={code}
@@ -2086,6 +2090,10 @@ export default function App() {
           defaults={
             <ToolkitDefaults first={settings?.defaultKey} config={workspace.acpConfig} busy={agentBusy}
               revision={defaultsRevision} covered={settings?.section !== "Design Systems"} onChanged={defaultsChanged}
+              onKey={(key) => {
+                const { connected, sessionId } = code.session;
+                if (connected && sessionId) setDefaultKeys((keys) => [...keys, { ...key, session: sessionId }]);
+              }}
               onLost={(message) => notify(`O padrão do Design System não mudou. ${message}`)} />
           }
           config={workspace.acpConfig}

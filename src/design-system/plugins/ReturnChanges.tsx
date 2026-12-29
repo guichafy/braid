@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { plainError } from "../../agent/runProject";
-import { returnChanges } from "../../lib/agentSetup";
+import { hasOwnKeys, returnChanges } from "../../lib/agentSetup";
 import { api } from "../../lib/tauri";
 import type { AgentSetup } from "../../types";
 import { ActionButton, Foreign } from "./controls";
@@ -41,7 +41,10 @@ export function ReturnChanges({ setup, standard, error, load, lead }: Props) {
   }
   if (!standard) return <p role="status">Comparando com o padrão…</p>;
   const changes = returnChanges(setup, standard);
-  if (!changes.length) return <p>Nenhum item muda agora. O projeto passa a acompanhar as mudanças do padrão.</p>;
+  const lost = hasOwnKeys(setup) && (
+    <p className="text-warning">As chaves informadas neste projeto saem do cofre do sistema. As do padrão continuam.</p>
+  );
+  if (!changes.length) return <><p>Nenhum item muda agora. O projeto passa a acompanhar as mudanças do padrão.</p>{lost}</>;
   return (
     <>
       <p>{lead}</p>
@@ -51,6 +54,7 @@ export function ReturnChanges({ setup, standard, error, load, lead }: Props) {
           <li key={`${id} ${change}`}><Foreign className="font-medium text-ink">{name}</Foreign>: {change}</li>
         ))}
       </ul>
+      {lost}
     </>
   );
 }

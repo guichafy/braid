@@ -1,7 +1,7 @@
 # Plugins e MCP do agente
 
 - **Data:** 27/12/2026
-- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. Os PRs 1 a 4 estão na `main`, e o PR 5 é o que traz esta atualização. O PR 6 está pendente.
+- **Situação:** aprovado em 27/12/2026 e ajustado no mesmo dia com o resultado das verificações iniciais. Implementado em 29/12/2026, nos seis PRs do plano. O PR 6 é o que traz esta atualização.
 - **Plano:** [seis PRs](../plans/2026-12-27-plugins-do-agente.md).
 - **Reúne:** o desenho da aba **Plugins** e o do MCP do Braid enxuto, escrito em outra conversa. Este documento vale no lugar dos dois.
 - **Substitui:** a sub-aba **Skills e MCPs** e a decisão 3 (skills e MCPs por Design System) de [CLI, skills e MCPs do shadcn](2026-12-25-shadcn-cli-skills-mcp-design.md).
@@ -162,7 +162,7 @@ Confirmar aprova aquele conteúdo exato. Uma versão nova volta para a revisão,
 
 ### Adicionar
 
-Plugin, skill, MCP ou fonte. Um MCP pode ser um pacote npm ou um servidor remoto por HTTPS. Todos passam por **Revisar**, menos a fonte, que mantém a prévia atual.
+Plugin, skill, MCP ou fonte. Um MCP pode ser um pacote npm ou um servidor remoto por HTTPS. Todos passam por **Revisar**, menos a fonte, que mantém a prévia atual. A chave de um MCP é informada depois, na linha dele em **Instalados**, e fica no cofre do sistema.
 
 ### O que o agente recebe
 

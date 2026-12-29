@@ -1,9 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
-import { plainError } from "../../agent/runProject";
 import { itemName, versionLabel } from "../../lib/agentSetup";
-import { eventNote, receivedBy, reviewedItems, updateSummary, type ReviewedItem, type UpdateSummary } from "../../lib/pluginReview";
-import type { AgentSetup, PackageReview } from "../../types";
+import { eventNote, kindWords, receivedBy, refusalOf, reviewedItems, updateSummary, type ReviewedItem, type UpdateSummary } from "../../lib/pluginReview";
+import type { AgentSetup, CustomInput, PackageReview, SetupPackage } from "../../types";
 import { ActionDialog } from "./ActionDialog";
 import { ActionButton, Described, Foreign, PageLink, Switch } from "./controls";
 import { ReviewCard } from "./ReviewCard";
@@ -12,11 +11,16 @@ import { useReveal } from "./useReveal";
 
 interface Props {
   setup: AgentSetup;
-  /** Asks for the plugin, or for the answer of a download that did not end. The same function while it is the same scope. */
+  /** Asks for the package, or for the answer of a download that did not end. The same function while it is the same scope. */
   download: Download;
-  source: string;
-  /** The one of the list of the source. The plugin can have another one. */
+  wanted: Wanted;
+  /** What it already answered. */
+  first?: PackageReview;
+  kind: SetupPackage["kind"];
+  /** Until the answer. In the list of a source, a plugin can have another name. */
   name: string;
+  /** The way out, when it is not **Cancelar**. */
+  dismiss?: string;
   pending: boolean;
   /** An agent is at work, or another change is on its way. */
   locked: boolean;
@@ -24,60 +28,65 @@ interface Props {
   error: string;
   /** Said when the approval is for every project. */
   reach: ReactNode;
-  onApprove: (token: string, on: string[]) => void;
+  onApprove: (review: PackageReview, on: string[]) => void;
   /** Takes `error` away. */
-  onAgain: () => void;
+  clearError: () => void;
   onClose: () => void;
 }
 
-export type Download = (source: string, name: string) => Promise<PackageReview>;
+/** A plugin of a source, or what the person typed. */
+export type Wanted = { source: string; name: string } | CustomInput;
+export type Download = (wanted: Wanted) => Promise<PackageReview>;
 
-/** Downloads a plugin and shows all that it brings. It is only installed, or updated, from here. */
-export function PluginReview({ setup, download, source, name, pending, locked, error, reach, onApprove, onAgain, onClose }: Props) {
-  const [answer, setAnswer] = useState<{ review?: PackageReview; error?: string }>({});
-  const [on, setOn] = useState<ReadonlySet<string>>(new Set());
+/** Downloads a package and shows all that it brings. It is only installed, or updated, from here. */
+export function PluginReview({ setup, download, wanted, first, kind, name, dismiss = "Cancelar", pending, locked, error, reach, onApprove, clearError, onClose }: Props) {
+  const [answer, setAnswer] = useState<{ review?: PackageReview; error?: string }>({ review: first });
+  const [on, setOn] = useState<ReadonlySet<string>>(new Set(first?.on));
   const [attempt, setAttempt] = useState(0);
   const status = useRef<HTMLParagraphElement>(null);
+  const of = JSON.stringify(wanted);
   useEffect(() => {
+    if (first && !attempt) return;
     let active = true;
     setAnswer({});
-    download(source, name).then(
+    download(wanted).then(
       (review) => {
         if (!active) return;
         setOn(new Set(review.on));
         setAnswer({ review });
       },
-      (failure) => { if (active) setAnswer({ error: plainError(failure) }); },
+      (failure) => { if (active) setAnswer({ error: refusalOf(failure).message }); },
     );
     return () => { active = false; };
-  }, [download, source, name, attempt]);
+  }, [download, of, attempt]);
   const { review } = answer;
   const waiting = !review && !answer.error;
   const usable = !!review?.package.items.length;
+  const { the, that } = kindWords[kind];
 
   function again() {
-    onAgain();
+    clearError();
     // The button that had the focus leaves.
     status.current?.focus();
     setAttempt((value) => value + 1);
   }
 
   return (
-    <ActionDialog title={`Revisar ${itemName({ kind: "plugin", name: review?.package.name ?? name })}`}
-      confirm={!usable ? undefined : review.update ? "Atualizar" : "Instalar"} dismiss={waiting || usable ? "Cancelar" : "Fechar"}
+    <ActionDialog title={`Revisar ${itemName({ kind, name: review?.package.name ?? name })}`}
+      confirm={!usable ? undefined : review.update ? "Atualizar" : "Instalar"} dismiss={waiting || usable || first ? dismiss : "Fechar"}
       pending={pending} locked={locked} error={answer.error ?? error}
-      onConfirm={() => review && onApprove(review.token, review.package.items.map(({ id }) => id).filter((id) => on.has(id)))} onClose={onClose}>
+      onConfirm={() => review && onApprove(review, review.package.items.map(({ id }) => id).filter((id) => on.has(id)))} onClose={onClose}>
       <p ref={status} role="status" tabIndex={-1} className={waiting ? "flex items-center gap-2" : "sr-only"}>
         {waiting ? (
           <>
             <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden="true" />
-            <span>Baixando e conferindo o plugin, sem executar nem instalar nada. Você pode cancelar.</span>
+            <span>Baixando e conferindo {the}, sem executar nem instalar nada. Você pode cancelar.</span>
           </>
         ) : review && "Revisão pronta."}
       </p>
       {answer.error && (
         <>
-          <p>Não foi possível revisar este plugin. Nada foi alterado.</p>
+          <p>Não foi possível revisar {that}. Nada foi alterado.</p>
           <ActionButton onClick={again}>Tentar de novo</ActionButton>
         </>
       )}
@@ -86,7 +95,7 @@ export function PluginReview({ setup, download, source, name, pending, locked, e
           {/* First, because the person who was refused has to see it without looking for it. */}
           {error && !pending && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-workspace p-3">
-              <p className="min-w-0 flex-1">{review.update ? "Nada foi atualizado." : "Nada foi instalado."} Tente outra vez ou baixe o plugin de novo.</p>
+              <p className="min-w-0 flex-1">{review.update ? "Nada foi atualizado." : "Nada foi instalado."} Tente outra vez ou revise {the} de novo.</p>
               <ActionButton onClick={again}>Revisar de novo</ActionButton>
             </div>
           )}
@@ -104,8 +113,21 @@ export function PluginReview({ setup, download, source, name, pending, locked, e
   );
 }
 
+const noNews = (
+  <p className="text-muted">O Braid não procura versões novas do que você adiciona. Para atualizar, adicione de novo.</p>
+);
+
 function Origin({ review }: { review: PackageReview }) {
   const { package: pkg, repository, commit, listedAs } = review;
+  // A server in another computer has no page, and its item says where it is.
+  if (!repository || !commit) {
+    return pkg.docs && (
+      <div className="space-y-1">
+        <p><Foreign>{`${pkg.source} · ${versionLabel(pkg.version)}`}</Foreign> <PageLink label="Ver página" name={pkg.name} url={pkg.docs} /></p>
+        {noNews}
+      </div>
+    );
+  }
   return (
     <div className="space-y-1">
       {pkg.summary && <Described text={pkg.summary} />}
@@ -117,6 +139,7 @@ function Origin({ review }: { review: PackageReview }) {
       {repository !== pkg.source && <p>Lista de plugins: <Foreign>{pkg.source}</Foreign></p>}
       {listedAs && <p>Na fonte, este plugin se chama <Foreign className="font-medium text-ink">{listedAs}</Foreign>.</p>}
       <p className="text-muted">O Braid não sabe quem fez este commit.</p>
+      {pkg.byHand && noNews}
     </div>
   );
 }
@@ -163,7 +186,7 @@ const More = ({ rest, note = "", onClick }: { rest: number; note?: string; onCli
 );
 
 /** What this version has that the approved one does not. */
-function Update({ update, repository }: { update: UpdateSummary; repository: string }) {
+function Update({ update, repository, of }: { update: UpdateSummary; repository: string | null; of: string }) {
   const { items, files, total } = update;
   const { list, count, more } = useReveal<HTMLUListElement>(12);
   const several = total !== 1;
@@ -176,8 +199,8 @@ function Update({ update, repository }: { update: UpdateSummary; repository: str
             tudo de novo.
           </p>
         )}
-        {update.nothing && <p>Nada mudou no conteúdo do plugin.</p>}
-        {update.previousRepository && (
+        {update.nothing && <p>Nada mudou no conteúdo {of}.</p>}
+        {update.previousRepository && repository && (
           <p className="text-warning">
             O plugin vinha de <Foreign>{update.previousRepository}</Foreign> e agora vem de <Foreign>{repository}</Foreign>.
           </p>
@@ -225,6 +248,7 @@ function Contents({ review, ...choice }: ContentsProps) {
   const update = useMemo(() => updateSummary(review), [review]);
   const { hooks, local, remote, skills, commands, agents } = groups;
   const usable = !!pkg.items.length;
+  const words = kindWords[pkg.kind];
   const out = !!(pkg.unsupported.length || leftOut.length) && (
     <Section title="O que fica de fora">
       {!!pkg.unsupported.length && <><p>Nenhum agente recebe:</p><Texts texts={pkg.unsupported} label="Nenhum agente recebe" /></>}
@@ -235,7 +259,7 @@ function Contents({ review, ...choice }: ContentsProps) {
     return (
       <>
         <p className="font-medium text-ink">
-          Este plugin não tem nada que o Braid possa usar.{update && !update.unknown && " A versão que você aprovou continua em uso."}
+          {words.This} não tem nada que o Braid possa usar.{update && !update.unknown && " A versão que você aprovou continua em uso."}
         </p>
         {out}
       </>
@@ -243,7 +267,7 @@ function Contents({ review, ...choice }: ContentsProps) {
   }
   return (
     <>
-      {update && <Update update={update} repository={review.repository} />}
+      {update && <Update update={update} repository={review.repository} of={words.of} />}
       <Items title="Hooks" note="Os hooks rodam sem passar pela aprovação do agente." items={hooks} {...choice} />
       <Items title="MCPs neste computador" note="Cada um executa um programa neste computador, com acesso ao projeto." items={local} {...choice} />
       {hooks.length || local.length ? (
@@ -251,20 +275,21 @@ function Contents({ review, ...choice }: ContentsProps) {
           O Braid não confere o que estes programas e scripts baixam ou executam. As dependências de um pacote não têm
           versão fixa, e o Braid não avisa quando um pacote com versão fixa ganha uma versão nova.
         </p>
-      ) : <p>Nenhum hook ou MCP deste plugin vai rodar neste computador.</p>}
+      ) : pkg.kind === "plugin" && <p>Nenhum hook ou MCP deste plugin vai rodar neste computador.</p>}
       <Items title="MCPs em outro servidor" note="O servidor recebe o que o agente envia a ele." items={remote} {...choice} />
       <Items title="Skills" note={kindNotes.skill} items={skills} {...choice} />
       <Items title="Comandos" note={kindNotes.command} items={commands} {...choice} />
       <Items title="Subagentes" note={kindNotes.agent} items={agents} {...choice} />
       <Section title="O que cada agente recebe" note={`${choice.on.size} de ${pkg.items.length} ${pkg.items.length === 1 ? "item ligado" : "itens ligados"}.`}>
         <ul className="space-y-1">
-          {receivedBy(review, choice.on).map(({ name, receives, misses }) => (
+          {receivedBy(review, choice.on).map(({ name, receives, misses, waits }) => (
             <li key={name} className="flex gap-3">
               <span className="w-28 shrink-0 font-medium text-ink">{name}</span>
-              <span className="min-w-0">{receives || "Nada"}.{misses && ` Não recebe ${misses}.`}</span>
+              <span className="min-w-0">{receives || (waits ? "Nada até você informar a chave" : "Nada")}.{misses && ` Não recebe ${misses}.`}</span>
             </li>
           ))}
         </ul>
+        {pkg.items.some(({ id, state }) => state === "needsKey" && choice.on.has(id)) && <p>Um MCP que precisa de chave só vai para o agente depois que você a informar.</p>}
         {!!remote.length && <p>O agente Personalizado só recebe um MCP de outro servidor se aceitar esse tipo.</p>}
       </Section>
       {out}
@@ -284,7 +309,7 @@ function Items({ title, note, items, on, locked, onTurn }: Omit<ContentsProps, "
   const [changed, warned] = [rest.filter(({ change }) => change).length, rest.filter(({ warnings }) => warnings.length).length];
   const isAnyOn = items.some(({ id }) => on.has(id));
   // The others have a consequence of their own, which the person has to see beside the switch.
-  const plain = items.filter(({ takes, state }) => takes === undefined && state !== "needsKey");
+  const plain = items.filter(({ takes, state, keyRefusal }) => takes === undefined && !(state === "needsKey" && keyRefusal));
   return (
     <section aria-labelledby={heading} className={`space-y-2 ${items[0].kind === "hook" ? "rounded-lg border border-warning p-3" : ""}`}>
       <div className="flex items-start justify-between gap-3">
@@ -317,8 +342,9 @@ function Item({ item, on, locked, onTurn }: Omit<ContentsProps, "review"> & { it
       {item.remote && <p>Este servidor não tem versão. O conteúdo pode mudar sem aviso.</p>}
       {item.state === "needsKey" && (
         <p className="text-warning">
-          <span className="font-medium">Precisa de chave.</span> O Braid ainda não tem onde informá-la. Mesmo ligado, o agente
-          não recebe este MCP.
+          <span className="font-medium">Precisa de chave.</span>{" "}
+          {item.keyRefusal ? <Foreign>{item.keyRefusal}</Foreign> : "Depois de instalar, você a informa em Instalados."}
+          {" "}Sem ela, o agente não recebe este MCP.
         </p>
       )}
       {item.takes !== undefined && (

@@ -1,8 +1,9 @@
 import { isReplaced, itemName, marketKey, packageOrigin } from "../../lib/agentSetup";
 import type { Offer } from "../../lib/explore";
 import { api } from "../../lib/tauri";
-import type { AgentSetup, MarketplaceItem, SetupPackage, SetupScope } from "../../types";
+import type { AgentSetup, MarketplaceItem, PackageReview, SetupPackage, SetupScope } from "../../types";
 import { ActionDialog } from "./ActionDialog";
+import { AddDialog } from "./AddDialog";
 import { Foreign, PageLink } from "./controls";
 import { PluginReview, type Download } from "./PluginReview";
 import { ReturnDialog } from "./ReturnDialog";
@@ -14,6 +15,8 @@ export type Asked = { shown: AgentSetup } & (
   | { kind: "repository"; id: string }
   | { kind: "install"; item: MarketplaceItem }
   | { kind: "plugin"; source: string; name: string }
+  /** `blocked`: why only a source can be added now. */
+  | { kind: "add"; blocked: string }
   | { kind: "remove"; pkg: SetupPackage }
   | { kind: "return"; project: string });
 
@@ -27,15 +30,17 @@ interface Props {
   pending: boolean;
   locked: boolean;
   error: string;
-  confirm: (task: () => Promise<AgentSetup>) => void;
+  /** With `installed`, the package that the task installs, the person goes to what is still missing in it. */
+  confirm: (task: () => Promise<AgentSetup>, installed?: string) => void;
   download: Download;
   /** Takes `error` away. */
   clearError: () => void;
+  onSource: () => void;
   onClose: () => void;
 }
 
 /** Everything that waits for a confirmation. Sends exactly what is on the screen. */
-export function SetupDialog({ asked, scope, locked, confirm, download, clearError, ...rest }: Props) {
+export function SetupDialog({ asked, scope, locked, confirm, download, clearError, onSource, ...rest }: Props) {
   const { shown } = asked;
   const inDefault = scope.kind === "default";
   const reach = inDefault && <p>Isso vale para todos os projetos deste computador que seguem o padrão.</p>;
@@ -56,16 +61,17 @@ export function SetupDialog({ asked, scope, locked, confirm, download, clearErro
             ? <>O agente deixa de receber: <Foreign>{pkg.items.map(itemName).join(", ")}</Foreign>.</>
             : "O agente deixa de receber este item."}
           {" "}Para usar de novo, é preciso instalar e revisar.
+          {pkg.items.some((item) => item.savedKeys.length) && " As chaves informadas aqui saem do cofre do sistema."}
         </p>
       </ActionDialog>
     );
   }
-  if (asked.kind === "plugin") {
-    return (
-      <PluginReview {...rest} setup={shown} download={download} source={asked.source} name={asked.name} locked={locked} reach={reach}
-        onAgain={clearError} onApprove={(token, on) => confirm(() => api.approvePackage(scope, token, on))} />
-    );
-  }
+  const review = {
+    ...rest, setup: shown, download, locked, reach, clearError,
+    onApprove: ({ token, package: pkg }: PackageReview, on: string[]) => confirm(() => api.approvePackage(scope, token, on), pkg.key),
+  };
+  if (asked.kind === "add") return <AddDialog {...review} blocked={asked.blocked} onSource={onSource} />;
+  if (asked.kind === "plugin") return <PluginReview {...review} wanted={{ source: asked.source, name: asked.name }} kind="plugin" name={asked.name} />;
   if (asked.kind === "install") {
     const { id, server, source } = asked.item;
     // After a refusal, it is what **Explorar** has now.

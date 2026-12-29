@@ -1330,9 +1330,26 @@ export interface SetupPackage {
   /** What counts is the approval of the default, also in a project. Its keys are given in **Configurações**: a project
    *  cannot change them. */
   inDefault: boolean;
+  /** The person added it, and not a marketplace. Nothing tells whether there is another version. */
+  byHand: boolean;
   items: SetupItem[];
   /** What the package has and no agent receives. */
   unsupported: string[];
+}
+
+/** What the person adds without a marketplace. A variable and a header are only a name: the value is given later, with
+ *  `setServerKey`. */
+export type CustomInput =
+  /** `package` can have an exact version, as in `name@1.2.3`. */
+  | { kind: "npm"; package: string; args: string[]; variables: string[] }
+  | { kind: "remote"; name: string; url: string; headers: string[] }
+  /** An empty `path` is the root. */
+  | { kind: "skill" | "plugin"; repository: string; path: string };
+
+/** The error of `reviewCustom`. `field` is the one of `CustomInput` that has to change, when it is one of them. */
+export interface CustomRefusal {
+  field: string | null;
+  message: string;
 }
 
 /** What a plugin of a marketplace has, before it is installed or updated. Everything in it that comes from an author is
@@ -1349,12 +1366,14 @@ export interface PackageReview {
   package: SetupPackage;
   /** The other name that the plugin has in the marketplace. */
   listedAs: string | null;
-  /** `owner/name` of where the files come from. It may not be `package.source`. */
-  repository: string;
-  commit: string;
+  /** `owner/name` of where the files come from. It may not be `package.source`. Neither is there for a server that the
+   *  person added. */
+  repository: string | null;
+  commit: string | null;
   /** The plugin is already approved in this scope, in this version or in another. */
   update: boolean;
-  /** Ids of the items that come checked. An item that needs a key does not, and neither does one in `taken`. */
+  /** Ids of the items that come checked. One in `taken` does not, and neither does one that needs a key and
+   *  has `keyRefusal`. */
   on: string[];
   /** What the update has that the approved version does not. `null` in the first approval, and with `update` when the
    *  approved files were lost: then nobody can tell what changed. */

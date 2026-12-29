@@ -243,7 +243,7 @@ fn refusal(entry: &Object) -> Option<&'static str> {
 }
 
 /// A folder of a repository that goes in an address as it is.
-fn folder(declared: &str) -> Option<String> {
+pub(super) fn folder(declared: &str) -> Option<String> {
     let path = match declared.strip_prefix("./") {
         Some("") => ROOT,
         Some(path) => path,

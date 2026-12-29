@@ -17,16 +17,16 @@ const THIRD: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
 /// What GitHub and npm answer. There is no other server.
 #[derive(Default)]
-struct Remote(BTreeMap<String, Vec<u8>>);
+pub struct Remote(BTreeMap<String, Vec<u8>>);
 
-struct Host {
+pub struct Host {
     address: String,
     asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Remote {
     /// A repository whose last commit is this one.
-    fn repository(mut self, source: &str, commit: &str, files: &[PackageFile]) -> Self {
+    pub fn repository(mut self, source: &str, commit: &str, files: &[PackageFile]) -> Self {
         let nodes = files.iter().map(|file| {
             let mode = if file.executable { "100755" } else { "100644" };
             text_blob(file.path.to_str().unwrap(), mode, &file.bytes)
@@ -64,7 +64,7 @@ impl Remote {
     }
 
     /// The last one is the one of the tag `latest`.
-    fn npm(mut self, name: &str, versions: &[&str]) -> Self {
+    pub fn npm(mut self, name: &str, versions: &[&str]) -> Self {
         let page = json!({
             "name": name,
             "dist-tags": { "latest": versions.last() },
@@ -74,14 +74,19 @@ impl Remote {
         self
     }
 
-    async fn host(self) -> Host {
+    pub fn answer(mut self, address: &str, body: &str) -> Self {
+        self.0.insert(address.into(), body.into());
+        self
+    }
+
+    pub async fn host(self) -> Host {
         let (address, asked) = serve(self.0).await;
         Host { address, asked }
     }
 }
 
 impl Host {
-    fn hosts(&self) -> Hosts<'_> {
+    pub fn hosts(&self) -> Hosts<'_> {
         Hosts { api: &self.address, files: &self.address, npm: &self.address }
     }
 }
@@ -98,11 +103,11 @@ fn hooks(events: Value) -> PackageFile {
     file("hooks/hooks.json", json!({ "hooks": events }).to_string())
 }
 
-fn project() -> SetupScope {
+pub fn project() -> SetupScope {
     SetupScope::Project
 }
 
-fn default() -> SetupScope {
+pub fn default() -> SetupScope {
     SetupScope::Default { key: "shadcn".into() }
 }
 
@@ -115,7 +120,7 @@ fn list(screen: &Screen, commit: &str) {
     screen.store.update_market(change).unwrap();
 }
 
-async fn screen() -> Screen {
+pub async fn screen() -> Screen {
     let screen = Screen::new();
     screen.connect().await;
     list(&screen, COMMIT);
@@ -127,7 +132,7 @@ async fn reviewed(screen: &Screen, host: &Host, scope: SetupScope) -> Result<Val
     done.map(|review| json!(review)).map_err(|error| error.to_string())
 }
 
-async fn approved(screen: &Screen, scope: SetupScope, review: &Value, on: &[&str]) -> Result<Value, String> {
+pub async fn approved(screen: &Screen, scope: SetupScope, review: &Value, on: &[&str]) -> Result<Value, String> {
     let on = on.iter().map(|id| id.to_string()).collect();
     let done = approve(&screen.state, scope, text(&review["token"]), on).await;
     done.map(|setup| json!(setup)).map_err(|error| error.to_string())
@@ -141,17 +146,17 @@ async fn installed(screen: &Screen, commit: &str, files: &[PackageFile]) -> Valu
     approved(screen, project(), &review, &all(&list_of(&review["on"]))).await.unwrap()
 }
 
-fn list_of(value: &Value) -> Vec<String> {
+pub fn list_of(value: &Value) -> Vec<String> {
     value.as_array().unwrap().iter().map(text).collect()
 }
 
-fn item<'v>(review: &'v Value, id: &str) -> &'v Value {
+pub fn item<'v>(review: &'v Value, id: &str) -> &'v Value {
     let items = review["package"]["items"].as_array().unwrap();
     items.iter().find(|it| it["id"] == id).unwrap_or_else(|| panic!("{id} is not in {items:?}"))
 }
 
 /// What an update has of new and of edited, as `new skill:lint`.
-fn changes(review: &Value) -> Vec<String> {
+pub fn changes(review: &Value) -> Vec<String> {
     let items = review["changes"]["items"].as_array().unwrap().iter();
     items.map(|it| format!("{} {}", text(&it["change"]), text(&it["id"]))).collect()
 }
@@ -207,7 +212,7 @@ async fn only_the_reviewed_content_can_be_approved() {
     approved(&screen, project(), &new, &["skill:lint"]).await.unwrap();
 }
 
-fn asked(host: &Host) -> Vec<String> {
+pub fn asked(host: &Host) -> Vec<String> {
     let asked = host.asked.lock().unwrap();
     asked.iter().map(|it| it.split(' ').next().unwrap().to_owned()).collect()
 }
@@ -223,7 +228,7 @@ async fn a_review_token_works_once_and_only_in_its_scope() {
     assert_eq!(state_of(&setup, "plugin:tools/skill:lint"), "on");
     assert_eq!(setup["customized"], true);
     let again = approved(&screen, project(), &review, &[]).await.unwrap_err();
-    assert!(again.contains("Revise o plugin de novo"), "{again}");
+    assert!(again.contains("Revise de novo"), "{again}");
     assert_eq!(own(&screen).on, ids(&["skill:lint"]));
 }
 
@@ -290,7 +295,8 @@ async fn a_server_without_its_key_is_not_sent() {
     let files = [plugin("tools", &[], servers), vec![file("server.js", "")]].concat();
     let host = Remote::default().tools(COMMIT, &files).host().await;
     let review = reviewed(&screen, &host, project()).await.unwrap();
-    assert_eq!(list_of(&review["on"]), ["mcp:free"]);
+    // A key can be given after the installation, so nothing has to be turned on then.
+    assert_eq!(list_of(&review["on"]), ["mcp:free", "mcp:keyed", "mcp:remote"]);
     for (id, variable) in [("mcp:keyed", "TEAM_TOKEN"), ("mcp:remote", "TEAM_KEY")] {
         assert_eq!(item(&review, id)["state"], "needsKey");
         assert!(text(&item(&review, id)["detail"]).contains(&format!("Pede a variável {variable}.")));
@@ -333,7 +339,7 @@ async fn an_update_says_which_servers_keep_their_keys() {
     assert_eq!(keys(&review, "mcp:script"), (vec![], vec!["SCRIPT_KEY".into()]));
     let shown = servers.map(|id| text(&item(&review, id)["state"]));
     assert_eq!(shown, ["needsKey", "on", "needsKey"]);
-    assert_eq!(list_of(&review["on"]), ["mcp:same", "skill:lint"]);
+    assert_eq!(list_of(&review["on"]), ["mcp:late", "mcp:same", "mcp:script", "skill:lint"]);
 
     // One more, while they read.
     give(&screen.state, project(), TOOLS, ("mcp:late", "LATE_KEY"), "PRIVATE").await.unwrap();
@@ -469,7 +475,7 @@ async fn a_review_ends_with_the_project_and_the_profile_where_it_was_done() {
     // What the app does when any of them changes. Going back does not bring the review again.
     screen.state.reset_sessions().await;
     let refused = approved(&screen, project(), &review, &["skill:lint"]).await.unwrap_err();
-    assert!(refused.contains("Revise o plugin de novo"), "{refused}");
+    assert!(refused.contains("Revise de novo"), "{refused}");
     assert!(!screen.saved().packages.contains_key("shadcn-ui"));
     // Nor does a download that was on its way.
     let pending = |screen: &Screen| screen.state.reviews.0.lock().pending.len();

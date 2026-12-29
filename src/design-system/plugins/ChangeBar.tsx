@@ -13,6 +13,8 @@ interface Props {
   delivery: Delivery | undefined;
   /** Also with the other agent at work, or with a change on its way. */
   locked: boolean;
+  /** The open session started before a key changed, and what it was sent does not tell. */
+  hasOldKeys: boolean;
 }
 
 /** These two wait for an answer that only the chat can ask for. */
@@ -23,7 +25,7 @@ function reasonOf(error: unknown) {
 }
 
 /** What the open session still does not have. It is always there, so that a screen reader hears what changes. */
-export function ChangeBar({ agent, delivery, locked }: Props) {
+export function ChangeBar({ agent, delivery, locked, hasOldKeys }: Props) {
   const { session, phase } = agent;
   const [error, setError] = useState("");
   const note = useId();
@@ -32,18 +34,20 @@ export function ChangeBar({ agent, delivery, locked }: Props) {
   const count = changes ? changes.added.length + changes.removed.length + changes.changed.length : 0;
   const text = !session.connected ? "O agente está desconectado. Ele recebe os itens ligados quando conectar."
     : count === 1 ? "1 mudança ainda não chegou ao agente"
-    : count ? `${count} mudanças ainda não chegaram ao agente` : "";
+    : count ? `${count} mudanças ainda não chegaram ao agente`
+    : hasOldKeys ? "Uma chave mudou, e isso vale a partir da próxima conexão" : "";
+  const waits = session.connected && !!text;
   const connecting = phase === "connecting";
   return (
     <div role="status" className={text ? "flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-line bg-panel px-5 py-3 text-xs text-body" : ""}>
       {text && (
         <>
           <div className="min-w-0 flex-1">
-            <p className={count ? "font-medium text-ink" : ""}>{text}</p>
-            {!!count && <p id={note} className="text-muted">{reconnectNote}</p>}
+            <p className={waits ? "font-medium text-ink" : ""}>{text}</p>
+            {waits && <p id={note} className="text-muted">{reconnectNote}</p>}
             {error && <p className="text-danger"><Foreign>{error}</Foreign></p>}
           </div>
-          <ActionButton className={primary} locked={locked || connecting} describedBy={count ? note : undefined} onClick={() => {
+          <ActionButton className={primary} locked={locked || connecting} describedBy={waits ? note : undefined} onClick={() => {
             setError("");
             void agent.reconnect((err) => setError(reasonOf(err)));
           }}>

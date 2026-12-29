@@ -1,5 +1,6 @@
-//! What the person reads before a plugin of a marketplace is installed or updated, and what happens when they
-//! agree. What they agree to later runs on their computer, outside the approval of the agent.
+//! What the person reads before a plugin of a marketplace, or what they add by hand (`by_hand`), is installed or
+//! updated, and what happens when they agree. What they agree to later runs on their computer, outside the approval of
+//! the agent.
 //!
 //! The backend downloads the plugin and keeps it in memory with a token. The interface only sends the token back,
 //! never an address or a content, so nothing can be approved that was not in the review. A review writes nothing:
@@ -11,15 +12,17 @@
 
 use super::active::ItemState;
 use super::assemble::build;
-use super::catalog::{self, is_reserved, Origin as Place, Resolved};
+use super::by_hand::{self, CustomInput, Refused};
+use super::catalog::{self, is_reserved, Origin as Place};
 use super::changes::{changed, gone, kept_keys, Changes, Removed};
 use super::cited::{uses, Index};
 use super::commands::{self, blocking, needs_key, resolve_scope, AgentSetup, SetupPackage};
 use super::download::{self, failed, Hosts, GITHUB};
+use super::format::fold;
 use super::project::{is_same_origin, Found, MOVED};
 use super::repository::reason;
 use super::session::receives;
-use super::store::{Approval, Origin};
+use super::store::{Approval, ByHand, Origin};
 use super::{
     digest, invalid, pin, read_package, Content, Current, ItemKind, Package, PackageFile,
     PackageKind, PluginStore, Scope, Selected, SetupScope,
@@ -27,6 +30,7 @@ use super::{
 use crate::acp::protocol::{AcpHarnessConfig, AgentProvider};
 use crate::acp::providers::display_name;
 use crate::design_systems::marketplace::PluginList;
+use crate::design_systems::offers;
 use crate::error::AppResult;
 use crate::ManagedAppState;
 use parking_lot::Mutex;
@@ -45,7 +49,7 @@ const BRANCH_AGE: Duration = Duration::from_secs(60 * 60);
 /// Hooks and servers. Each one is compared with all the files, and the largest official plugin has 42.
 const MAX_PROGRAMS: usize = 100;
 
-const EXPIRED: &str = "Esta revisão não vale mais. Revise o plugin de novo.";
+const EXPIRED: &str = "Esta revisão não vale mais. Revise de novo.";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,9 +61,10 @@ pub(crate) struct PackageReview {
     package: SetupPackage,
     /// The other name that the plugin has in the marketplace.
     listed_as: Option<String>,
-    /// `owner/name` of where the files come from, which may not be the marketplace, and their commit.
-    repository: String,
-    commit: String,
+    /// `owner/name` of where the files come from, which may not be the marketplace, and their commit. Without them, what
+    /// was asked for is a server, and its item says all of it.
+    repository: Option<String>,
+    commit: Option<String>,
     /// The plugin is already approved here, in this version or in another.
     update: bool,
     /// Ids of the items that come checked.
@@ -199,6 +204,18 @@ impl Asked {
     }
 }
 
+/// What was downloaded, before it is read.
+struct Brought {
+    kind: PackageKind,
+    files: Vec<PackageFile>,
+    /// What a marketplace says of it.
+    entry: serde_json::Value,
+    /// Without the digest. Its version is the one to show when the package has none.
+    approval: Approval,
+    /// Folders of other plugins that did not come.
+    left_out: Vec<String>,
+}
+
 /// `name` is the one of the list of `source`, which has to be on. The agent can be working meanwhile.
 async fn review(
     state: &ManagedAppState,
@@ -227,7 +244,51 @@ async fn review(
     let (review, pending) = blocking(move || {
         // It may have been turned off or removed meanwhile.
         asked.list(&source)?;
-        draft(asked, scope, token, source, name, found, &entry)
+        let origin = Origin {
+            entry: name,
+            repository: found.repository,
+            path: found.path,
+            commit: found.commit.clone(),
+            content: found.content,
+        };
+        let approval = Approval { source, version: found.commit, listed: Some(origin), ..Default::default() };
+        let left_out = found.left_out;
+        draft(asked, scope, token, Brought { kind: PackageKind::Plugin, files: found.files, entry, approval, left_out })
+    })
+    .await?;
+    state.reviews.keep(round, pending)?;
+    Ok(review)
+}
+
+/// The same review for what the person typed, and not a marketplace.
+pub(super) async fn review_by_hand(
+    state: &ManagedAppState,
+    hosts: &Hosts<'_>,
+    scope: SetupScope,
+    input: CustomInput,
+) -> Result<PackageReview, Refused> {
+    let round = state.reviews.round();
+    let wanted = by_hand::check(input)?;
+    let asked = Asked::new(state, &scope)?;
+    let asked = blocking(move || {
+        asked.current.require_connected(&asked.store, &asked.scope)?;
+        Ok(asked)
+    })
+    .await?;
+    let client = download::client()?;
+    let mut found = by_hand::find(&client, hosts, wanted).await?;
+    let mut entry = serde_json::json!({});
+    if found.kind == PackageKind::Plugin {
+        pin::pin(&client, hosts, &mut found.files, &mut entry).await?;
+    }
+    if found.kind != PackageKind::Mcp {
+        // Apart from the other reasons, because only this one is about the folder.
+        read_package(found.kind, &mut found.files.clone(), Some(&entry)).map_err(|error| by_hand::unread(found.kind, error))?;
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    let (review, pending) = blocking(move || {
+        let by_hand::Found { kind, files, approval } = found;
+        draft(asked, scope, token, Brought { kind, files, entry, approval, left_out: Vec::new() })
     })
     .await?;
     state.reviews.keep(round, pending)?;
@@ -238,15 +299,13 @@ fn draft(
     asked: Asked,
     scope: SetupScope,
     token: String,
-    source: String,
-    name: String,
-    found: Resolved,
-    entry: &serde_json::Value,
+    brought: Brought,
 ) -> AppResult<(PackageReview, Pending)> {
-    let mut files = found.files;
-    let mut package = read_package(PackageKind::Plugin, &mut files, Some(entry))?;
-    if is_reserved(&package.name) {
-        return Err(invalid(format!("O plugin “{}” usa um nome reservado pelo Braid.", package.name)));
+    let Brought { kind, mut files, entry, mut approval, left_out } = brought;
+    let mut package = read_package(kind, &mut files, Some(&entry))?;
+    if is_reserved(&package.name) || (kind == PackageKind::Skill && offers::is_reserved(&fold(&package.name), false)) {
+        let start = kind.told("A skill", "O {}");
+        return Err(invalid(format!("{start} “{}” usa um nome reservado pelo Braid.", package.name)));
     }
     let runs = |item: &&super::Item| matches!(item.kind, ItemKind::Hook | ItemKind::Mcp);
     if package.items.iter().filter(runs).count() > MAX_PROGRAMS {
@@ -257,34 +316,25 @@ fn draft(
         file.executable &= cfg!(unix);
     }
     // What a session reads later has no entry apart from the files.
-    if read_package(PackageKind::Plugin, &mut files, None)? != package {
+    if read_package(kind, &mut files, None)? != package {
         return Err(failed());
     }
     let key = package.key();
-    let version = package.version.clone().filter(|version| !version.is_empty());
-    let mut approval = Approval {
-        source,
-        version: version.unwrap_or_else(|| found.commit.clone()),
-        digest: digest(&files),
-        on: BTreeSet::new(),
-        listed: Some(Origin {
-            entry: name.clone(),
-            repository: found.repository.clone(),
-            path: found.path,
-            commit: found.commit.clone(),
-            content: found.content,
-        }),
-        ..Default::default()
-    };
+    if let Some(version) = package.version.clone().filter(|version| !version.is_empty()) {
+        approval.version = version;
+    }
+    approval.digest = digest(&files);
     asked.current.check_origin(&asked.store, &asked.scope, &key, &approval)?;
     let mut others = asked.current.found(&asked.store, &asked.scope)?;
-    let renamed = others.iter().find(|it| {
+    // The name of a server is of the person, or of its package.
+    let renamed = others.iter().filter(|_| kind != PackageKind::Mcp).find(|it| {
         it.key != key && it.approval.as_ref().is_some_and(|known| is_same_origin(known, &approval))
     });
     if let Some(known) = renamed {
-        return Err(invalid(format!(
-            "Este plugin agora se chama “{}”, e está instalado como “{}”. Remova-o antes de instalar de novo.",
-            package.name, known.package.name
+        let (now, then) = (&package.name, &known.package.name);
+        return Err(invalid(kind.told(
+            &format!("Esta skill agora se chama “{now}”, e está instalada como “{then}”. Remova-a antes de instalar de novo."),
+            &format!("Este plugin agora se chama “{now}”, e está instalado como “{then}”. Remova-o antes de instalar de novo."),
         )));
     }
     let old = others.iter().position(|it| it.key == key).map(|at| others.remove(at));
@@ -295,7 +345,7 @@ fn draft(
     let reviewed = package.clone();
     let index = Index::new(&files);
     for item in &mut package.items {
-        let uses = uses(&item.content, &reviewed, &index, &kept, &found.left_out);
+        let uses = uses(&item.content, &reviewed, &index, &kept, &left_out);
         depends.extend(uses.depends.into_iter().map(|with| Link { id: item.id.clone(), with }));
         item.warnings.extend(uses.warnings);
     }
@@ -321,17 +371,28 @@ fn draft(
     let asks_key = |id: &str| {
         package.items.iter().any(|it| it.id == id && needs_key(it, &asked.config, keys.get(id)))
     };
+    // Where it asks for a key and can have none, it would never be sent.
+    let is_stuck = |id: &str| {
+        let refuses = |item: &super::Item| matches!(&item.content, Content::Mcp(spec) if pin::key_refusal(spec).is_some());
+        asks_key(id) && package.items.iter().any(|it| it.id == id && refuses(it))
+    };
     let is_on = |id: &String| {
-        !off.contains(id) && !asks_key(id) && !taken.iter().any(|link| link.id == *id)
+        !off.contains(id) && !is_stuck(id) && !taken.iter().any(|link| link.id == *id)
     };
     let on: Vec<_> = package.items.iter().map(|item| item.id.clone()).filter(is_on).collect();
     let previous = approved.and_then(|(_, approval)| approval.listed.as_ref()).map(|it| it.repository.clone());
+    let listed_as = approval.listed.as_ref().map(|it| it.entry.clone());
+    let origin = match (&approval.listed, &approval.by_hand) {
+        (Some(origin), _) | (_, Some(ByHand::Repository(origin))) => Some(origin.clone()),
+        _ => None,
+    };
+    let (repository, commit) = origin.map(|it| (it.repository, it.commit)).unzip();
     let review = PackageReview {
         token: token.clone(),
-        listed_as: (name != package.name).then_some(name),
-        previous_repository: previous.filter(|previous| *previous != found.repository),
-        repository: found.repository,
-        commit: found.commit,
+        listed_as: listed_as.filter(|name| *name != package.name),
+        previous_repository: previous.filter(|previous| Some(previous) != repository.as_ref()),
+        repository,
+        commit,
         update: approved.is_some(),
         removed: match (&mut changes, approved) {
             (Some(changes), _) => std::mem::take(&mut changes.removed),
@@ -354,13 +415,13 @@ fn draft(
             },
             &asked.config,
             matches!(asked.scope, Scope::Default(_)),
+            true,
         ),
         on,
         depends,
         taken,
-        left_out: found.left_out,
+        left_out,
     };
-    approval.on.clear();
     let before = approved.map(|(old, _)| old.digest().to_owned());
     let pending = Pending { token, scope, current: asked.current, package: reviewed, files, approval, before };
     Ok((review, pending))
@@ -421,7 +482,7 @@ fn agents(package: &Package) -> Vec<Receiver> {
 }
 
 /// Installs what the token stands for, with only `on` on.
-async fn approve(
+pub(super) async fn approve(
     state: &ManagedAppState,
     scope: SetupScope,
     token: String,
@@ -436,7 +497,8 @@ async fn approve(
             return Err(invalid(MOVED));
         }
         if reviewed.package.items.is_empty() {
-            return Err(invalid("Este plugin não tem nada que o Braid possa usar."));
+            let start = reviewed.package.kind.told("Esta skill", "Este {}");
+            return Err(invalid(format!("{start} não tem nada que o Braid possa usar.")));
         }
         let on: BTreeSet<_> = on.into_iter().collect();
         if on.iter().any(|id| !reviewed.package.items.iter().any(|item| item.id == *id)) {
@@ -476,7 +538,7 @@ struct Unchecked {
 /// Compares what is approved in `scope` with what each marketplace offers. A list that was read in the last hour is
 /// used again. For the others there is one request for each marketplace, and one for each branch that a plugin
 /// follows, because GitHub only answers a few.
-async fn updates(state: &ManagedAppState, hosts: &Hosts<'_>, scope: SetupScope) -> AppResult<PackageUpdates> {
+pub(super) async fn updates(state: &ManagedAppState, hosts: &Hosts<'_>, scope: SetupScope) -> AppResult<PackageUpdates> {
     let asked = Asked::new(state, &scope)?;
     let client = download::client()?;
     let mut sources = BTreeMap::<String, Vec<(String, Approval, Origin)>>::new();
@@ -616,6 +678,16 @@ pub(crate) async fn review_package(
     review(&state, &GITHUB, scope, source, name).await
 }
 
+/// The same for a server, a skill or a plugin that is of no source. The error says which field has to change.
+#[tauri::command]
+pub(crate) async fn review_custom_package(
+    scope: SetupScope,
+    input: CustomInput,
+    state: State<'_, ManagedAppState>,
+) -> Result<PackageReview, Refused> {
+    review_by_hand(&state, &GITHUB, scope, input).await
+}
+
 /// `on` has every item that the person left on. The others are off.
 #[tauri::command]
 pub(crate) async fn approve_package(
@@ -636,4 +708,4 @@ pub(crate) async fn check_package_updates(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { counted, eventNote, receivedBy, reviewedItems, updateSummary } from "../src/lib/pluginReview.ts";
+import { counted, eventNote, receivedBy, refusalOf, reviewedItems, typedLines, updateSummary } from "../src/lib/pluginReview.ts";
 
 const item = (id, more = {}) => {
   const [kind, name] = id.split(":");
@@ -49,11 +49,17 @@ test("an update only says that nothing changed when it is known", () => {
 test("each agent is told by what is on, without what waits for a key", () => {
   const items = [item("skill:a"), item("skill:b"), item("command:c"), item("hook:Stop:1"), item("mcp:cloud", { state: "needsKey" })];
   const agents = [{ name: "Claude Code", receives: items.map(({ id }) => id) }, { name: "Codex", receives: ["skill:a", "skill:b", "mcp:cloud"] }, { name: "Personalizado", receives: ["mcp:cloud"] }];
-  const lines = (on) => receivedBy(review(items, { agents }), new Set(on)).map(({ name, receives, misses }) => [name, receives, misses]);
+  const by = (on) => receivedBy(review(items, { agents }), new Set(on));
+  const lines = (on) => by(on).map(({ name, receives, misses }) => [name, receives, misses]);
   assert.deepEqual(lines(items.map(({ id }) => id)), [
     ["Claude Code", "1 hook, 2 skills e 1 comando", ""], ["Codex", "2 skills", "1 hook e 1 comando"], ["Personalizado", "", "1 hook, 2 skills e 1 comando"],
   ]);
   assert.deepEqual(lines(["skill:a"])[2], ["Personalizado", "", "1 skill"]);
+  // Nothing now is not nothing at all.
+  assert.deepEqual(by(["mcp:cloud"]).map(({ waits }) => waits), [true, true, true]);
+  assert.deepEqual(by(["skill:a"]).map(({ waits }) => waits), [false, false, false]);
+  const others = [{ name: "Codex", receives: ["skill:a"] }];
+  assert.equal(receivedBy(review(items, { agents: others }), new Set(["mcp:cloud"]))[0].waits, false);
 });
 
 test("counts and events are told in plain words", () => {
@@ -61,4 +67,16 @@ test("counts and events are told in plain words", () => {
   assert.equal(counted([item("agent:a")]), "1 subagente");
   assert.equal(eventNote("Stop"), "quando o agente termina uma resposta");
   assert.equal(eventNote("toString"), "");
+});
+
+test("a refusal has a field only when the backend tells one", () => {
+  assert.deepEqual(refusalOf({ field: "url", message: "Confira o endereço." }), { field: "url", message: "Confira o endereço." });
+  assert.deepEqual(refusalOf({ field: null, message: "Sem conexão." }), { field: null, message: "Sem conexão." });
+  assert.deepEqual(refusalOf("Invalid input: Selecione um repositório."), { field: null, message: "Selecione um repositório." });
+  assert.deepEqual(refusalOf(new Error("Falhou.")), { field: null, message: "Falhou." });
+});
+
+test("a field with several lines ignores the empty ones and the spaces around", () => {
+  assert.deepEqual(typedLines(" --stdio \r\n\n--name=My docs\n"), ["--stdio", "--name=My docs"]);
+  assert.deepEqual(typedLines("  \n"), []);
 });

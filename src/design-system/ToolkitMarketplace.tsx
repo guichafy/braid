@@ -20,6 +20,10 @@ interface Props {
   /** The sources or what they offer changed, and the setup has to be read again. */
   onChanged: () => Promise<void>;
   onInstall: (offer: Offer) => void;
+  /** The person asked for the form that adds a source. */
+  toSource: boolean;
+  /** It is open. */
+  onSource: () => void;
 }
 
 /** For all the screens with **Explorar**, while the app is open. */
@@ -36,7 +40,7 @@ const pageSize = 40;
 const ofScope = ({ kind }: SetupScope) => kind === "default" ? "No padrão" : "No projeto";
 
 /** **Explorar**: what the sources of this computer have. */
-export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery, onChanged, onInstall }: Props) {
+export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery, onChanged, onInstall, toSource, onSource }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState<Wanted["kind"]>("all");
   const [ready, setReady] = useState(false);
@@ -114,6 +118,15 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
     setRemoving("");
     setSourceError("");
   }
+
+  useEffect(() => {
+    if (!toSource) return;
+    if (manage.current) manage.current.open = true;
+    resetForm();
+    // The field takes the focus.
+    setAdding(true);
+    onSource();
+  }, [toSource]);
 
   async function manageSource() {
     setSaving(true);

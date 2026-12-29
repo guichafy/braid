@@ -110,7 +110,7 @@ Um agente **Personalizado** não é isolado: além dos MCPs enviados, ele usa a 
 
 Um item com problema não impede a conexão. **O que o agente recebe** lista o que vai na próxima conexão e o motivo de cada ausência:
 
-- **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`. As chaves dos provedores informadas em **Configurações**, como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, contam como ausentes, para o autor de um MCP não poder pedir a chave do agente. Nesse caso, o aviso também diz que a chave do agente não vai para um MCP. O item mostra os nomes das variáveis que o MCP pede, com essas chaves primeiro.
+- **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`. [Informe a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha dele, em **Instalados**. Um MCP do `.mcp.json` do repositório não pode ter chave. As chaves dos provedores informadas em **Configurações**, como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, contam como ausentes, para o autor de um MCP não poder pedir a chave do agente. Nesse caso, o aviso também diz que a chave do agente não vai para um MCP. O item mostra os nomes das variáveis que o MCP pede, com essas chaves primeiro.
 - **Sobra uma citação:** o MCP fica fora se algum texto dele, até um nome, ainda tiver `${` depois de o Braid preencher as variáveis. O agente poderia trocar a citação por uma variável dele. Isso vale também para o valor de uma variável informada em **Configurações**.
 - **Falta o npx:** ficam fora só os MCPs que dependem dele. O npx instala e executa a versão fixada de cada pacote sob demanda.
 - **Os arquivos mudaram:** o pacote fica fora se os arquivos guardados não forem os aprovados ou não puderem ser montados.
@@ -132,7 +132,17 @@ As verificações aprendidas em **Skills do projeto** são outra coisa e ficam s
 - **Explorar** oferece plugins e skills de repositórios públicos e pacotes MCP do npm. As [fontes](../src-tauri/marketplace/README.md) valem para todos os projetos deste computador. Desativar uma preserva os projetos e a sessão.
 - **Instalar**, em **Plugins**, exige um projeto conectado ao padrão. O Braid baixa a pasta da skill direto do GitHub, no commit exibido, confere o conteúdo e guarda nos dados do app. O repositório não muda.
 - **Plugins de terceiros** são baixados em um commit exato e só são instalados ou atualizados depois da [revisão](guia-de-uso.md#revisar-um-plugin), que vale uma vez para aquele conteúdo, no projeto ou no padrão. A aba procura versões novas uma vez por visita, sem trocar nada sozinha. As [regras e os limites da revisão](../src-tauri/marketplace/README.md#revisão-de-um-plugin) estão com as fontes.
+- **Adicionar** inclui um plugin, uma skill ou um MCP que não está em uma fonte, com a mesma revisão. As [regras de cada opção](../src-tauri/marketplace/README.md#adicionar-à-mão) estão com as fontes. O que entra assim não é conferido em busca de versões novas.
 - O Context7 envia consultas ao serviço externo.
+
+#### Chaves dos MCPs
+
+A pessoa [informa a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha do MCP, e o Braid a guarda no cofre do sistema: Acesso às Chaves no macOS, Gerenciador de Credenciais no Windows e Secret Service no Linux. Nos dados do app ficam só os nomes das variáveis.
+
+- O cofre é lido só ao conectar, e só para os MCPs que vão na sessão. A chave vence uma variável de mesmo nome informada em **Configurações**.
+- Se o cofre estiver bloqueado, o agente conecta sem esses MCPs, e o chat diz o motivo. Uma chave que sumiu do cofre conta como ausente e nunca é trocada por outro valor.
+- Uma chave pode ter o nome da credencial de um provedor, como `OPENAI_API_KEY`, porque a pessoa a digitou para aquele MCP. A do agente continua fora.
+- O agente recebe o valor para iniciar o servidor. O Braid o oculta nos erros de conexão, mas não controla o que o agente ou o MCP fazem com ele.
 
 #### Dados do conjunto
 

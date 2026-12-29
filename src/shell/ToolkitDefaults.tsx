@@ -2,12 +2,12 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { plainError } from "../agent/runProject";
 import { ActionButton } from "../design-system/plugins/controls";
 import { toInstall } from "../design-system/plugins/SetupDialog";
-import { SetupItems, SetupNotes, useAsked, Views } from "../design-system/plugins/SetupParts";
+import { AddButton, SetupItems, SetupNotes, useAsked, Views } from "../design-system/plugins/SetupParts";
 import { BuiltinNotice } from "../design-system/plugins/UpdateNotices";
 import { useAgentSetup } from "../design-system/plugins/useAgentSetup";
 import { usePackageUpdates } from "../design-system/plugins/usePackageUpdates";
 import { ToolkitMarketplace } from "../design-system/ToolkitMarketplace";
-import { defaultNames } from "../lib/agentSetup";
+import { defaultNames, type DefaultKey } from "../lib/agentSetup";
 import { api } from "../lib/tauri";
 import type { AcpHarnessConfig, SetupScope, ToolkitDefault } from "../types";
 
@@ -23,6 +23,8 @@ interface Props {
   covered: boolean;
   /** A default or a source changed. */
   onChanged: () => void;
+  /** The key of a server of a default was saved, replaced or removed. */
+  onKey: (key: DefaultKey) => void;
   /** A change was refused, and the person left without seeing it. */
   onLost: (message: string) => void;
 }
@@ -76,7 +78,7 @@ export function ToolkitDefaults({ first, ...props }: Props) {
 
 const pages = ["Instalados", "Explorar"] as const;
 
-function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, onLost, onSaving }: Omit<Props, "first"> & {
+function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, onKey, onLost, onSaving }: Omit<Props, "first"> & {
   defaultKey: string;
   onSaving: (saving: boolean) => void;
 }) {
@@ -84,9 +86,21 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
   const reading = useAgentSetup({ scope, config, busy, revision, covered, onSaved: onChanged, onLost });
   const { setup, reload, changes, clearFailure } = reading;
   const updates = usePackageUpdates(setup, scope);
-  const { root, ask, dialog } = useAsked(reading, busy);
   const [page, setPage] = useState<(typeof pages)[number]>("Instalados");
   const [query, setQuery] = useState("");
+  const [toSource, setToSource] = useState(false);
+  function go(next: typeof page) {
+    setPage(next);
+    setQuery("");
+    clearFailure();
+  }
+  const { root, ask, dialog, wanted } = useAsked(reading, busy, {
+    toInstalled: () => go("Instalados"),
+    toSource: () => {
+      go("Explorar");
+      setToSource(true);
+    },
+  });
   const saving = !!changes.pending;
   const locked = busy || saving;
   useEffect(() => onSaving(saving), [saving, onSaving]);
@@ -97,16 +111,14 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
   }, [onChanged, reload]);
   return (
     <div ref={root} tabIndex={-1} className="flex flex-col gap-6 outline-none">
-      <Views label="Visões do padrão" pages={pages} page={page} onPage={(next) => {
-        setPage(next);
-        setQuery("");
-        clearFailure();
-      }} />
+      <Views label="Visões do padrão" pages={pages} page={page} onPage={go}>
+        {setup && <AddButton setup={setup} onAsk={ask} />}
+      </Views>
       <SetupNotes reading={reading} busy={busy} loading="Lendo este padrão…" failed="Não foi possível ler este padrão." />
       {setup && page === "Instalados" && (
         <>
           <BuiltinNotice setup={setup} locked={locked} changes={changes} />
-          <SetupItems setup={setup} locked={locked} changes={changes} updates={updates} onAsk={ask} onExplore={(name) => {
+          <SetupItems setup={setup} locked={locked} changes={changes} updates={updates} keys={{ ...wanted, onChanged: (server) => onKey({ default: defaultKey, server }) }} onAsk={ask} onExplore={(name) => {
             setQuery(name);
             setPage("Explorar");
           }} />
@@ -114,6 +126,7 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
       )}
       {setup && page === "Explorar" && (
         <ToolkitMarketplace setup={setup} scope={scope} hasRepo={false} locked={locked} initialQuery={query} onChanged={sourcesChanged}
+          toSource={toSource} onSource={() => setToSource(false)}
           onInstall={(offer) => ask(toInstall(setup, offer))} />
       )}
       {dialog}
