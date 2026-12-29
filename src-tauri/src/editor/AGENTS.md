@@ -30,7 +30,4 @@ Motor transacional de edição visual: mantém histórico, layout e round-trip `
 
 Use [`editor-op-change`](../../../.agents/skills/editor-op-change/SKILL.md) ao criar ou alterar operações.
 
-```bash
-pnpm test:rust
-pnpm test:figma
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

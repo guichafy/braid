@@ -42,7 +42,4 @@ Gerencia perfis em 3 camadas, `.braid/design-systems.json`, registries/CLI **sha
 
 Use [`design-system-and-shadcn-toolkit`](../../../.agents/skills/design-system-and-shadcn-toolkit/SKILL.md) ao alterar perfis, CLI/registries ou `offers.rs`.
 
-```bash
-pnpm test:rust
-pnpm check:harness
-```
+[`pnpm test:affected`](../../../AGENTS.md#validação)

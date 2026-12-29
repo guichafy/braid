@@ -37,21 +37,9 @@ Guia de segurança e regressão para o pipeline de validação visual em Desenvo
    - [config.rs](../../../src-tauri/src/fast_refresh/config.rs) analisa apenas AST (sem executar código do repo nem usar `Command`).
    - [install.rs](../../../src-tauri/src/fast_refresh/install.rs) decide binário (`npm`/`pnpm`), `--ignore-scripts` e plugin compatível no lado nativo, sem invocar shell (`sh`/`bash`/`zsh`/`cmd`) nem aceitar input da UI.
 
-## Validação obrigatória
+## Validação
 
-```bash
-pnpm test:agent
-pnpm test:rust
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Rode também a integração real da área alterada, que fica fora da pipeline.
 
-Testes reais com Chrome/Fast Refresh (não rodam em `pnpm test:ci`; execute conforme a área alterada):
-
-```bash
-# Ao alterar browser/, code_browser, comparison, visual_review ou visual_diff (requer Google Chrome)
-pnpm test:browser
-
-# Ao alterar fast_refresh/ (requer npm, pnpm, internet e Chromium)
-pnpm test:fast-refresh
-```
-
-Se houver mudança em `src/agent/` ou comandos Tauri, valide também `pnpm check:harness`, `pnpm build` e `pnpm test:studio`.
+- Navegador, comparação e revisão visual requerem `pnpm test:browser` com Google Chrome.
+- Fast Refresh requer `pnpm test:fast-refresh` com npm, pnpm, internet e Chromium.

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -37,12 +37,20 @@ const areas = [
   [/\.md$|^(docs\/assets\/|\.agents\/|tests\/[^/]+\.test\.mjs$|scripts\/[^/]+\.mjs$)/, []],
   [/^src\/(prototype\/|lib\/(interactive|prototype|prototypeState)\.ts$)/, ["prototype", "interactive", "grid-prototype"]],
   [/^src\/(canvas\/|lib\/(fonts|figImages|figmaGeometry|textLayout)\.ts$)/, ["rendering", "masks", "tiles", "grid-renderers"]],
-  [/^src\/(editor\/|lib\/layerTree\.ts$)/, ["layers", "design-panel", "grid-renderers", "save-fig", "unsaved"]],
+  [/^src\/(editor\/|lib\/layerTree\.ts$)/, ["layers", "design-panel", "grid-renderers", "grid-prototype", "save-fig", "unsaved"]],
   [/^src\/(projects\/|lib\/(designStart|projects|projectMemory|startScreen)\.ts$)/, ["new-project", "design-start", "template", "unsaved"]],
-  [/^src\/agent\/(useRunProject|runProject)\.ts$/, ["run-project", "new-project", "dev-server"]],
+  [/^src\/shell\/useLanding\.ts$/, ["new-project", "navigation"]],
+  [/^src\/shell\/RunProject\.tsx$/, ["run-project", "new-project", "dev-server", "navigation"]],
+  [/^src\/agent\/(useRunProject|runProject)\.ts$/, ["run-project", "new-project", "dev-server", "design-start"]],
   [/^src\/agent\/(useDevServer|devServer|DevServerControl)\./, ["dev-server", "run-project"]],
-  [/^src\/(design-system\/plugins\/|lib\/(agentSetup|pluginReview)\.ts$)/, ["plugins"]],
-  [/^src\/(agent\/|lib\/(agentMarkdown|commands|codeEditor|codeHighlight|previewContext)\.ts$)/, ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server"]],
+  [/^src\/agent\/ScreenPicker\.tsx$/, ["code-ux"]],
+  [/^src\/(agent\/AgentMarkdown\.tsx|lib\/agentMarkdown\.ts)$/, ["code-ux", "chat-history"]],
+  [/^src\/agent\/(CodeBrowser\.tsx|browser\.ts)$/, ["code-ux", "navigation", "run-project", "dev-server", "design-start"]],
+  [/^src\/(design-system\/plugins\/|lib\/(agentSetup|pluginReview)\.ts$|shell\/ToolkitDefaults\.tsx$)/, ["plugins"]],
+  [/^src\/(agent\/|lib\/(commands|codeEditor|codeHighlight|previewContext)\.ts$)/, ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server"]],
+  [/^src\/design-system\/(ComponentExplorer|LibraryDetail|LibraryGallery|LibraryManage|LibraryPreview|RegistryPreview)\.tsx$/, ["component-catalog", "registry-preview", "navigation"]],
+  [/^src\/design-system\/(ShadcnThemeDialog\.tsx|SavedThemes\.tsx|Theme\w+\.tsx|useThemeDraft\.ts)$/, ["shadcn-canvas", "tokens", "navigation"]],
+  [/^src\/design-system\/DesignSystemsDialog\.tsx$/, ["new-project", "navigation", "tokens"]],
   [/^src\/(design-system\/|lib\/(component|connect|codeConnect|designSystems|explore|marketReads|shadcn|registry|theme|token|linkedStyles))/, ["component-catalog", "registry-preview", "shadcn-canvas", "tokens", "navigation", "plugins"]],
 ];
 
@@ -87,6 +95,10 @@ export function affectedCommands(files) {
   if (allRust) {
     commands.push("pnpm test:rust", cargo + " --ignored");
   } else if (modules.size) {
+    if (modules.has("acp::")) {
+      modules.add("prompt_tests::");
+      modules.add("acp_config_tests::");
+    }
     commands.push([cargo, "--include-ignored", ...modules].join(" "));
     if (modules.has("figma::") || modules.has("editor::")) commands.push("pnpm test:figma");
   }
@@ -95,15 +107,32 @@ export function affectedCommands(files) {
 }
 
 if (import.meta.main) {
+  const startedAt = new Date();
+  const start = performance.now();
   const commands = affectedCommands(changedFiles());
   console.log("Validação local desde a base comum com origin/main");
   for (const command of commands) console.log(`  ${command}`);
   if (!process.argv.includes("--dry-run")) {
-    for (const command of commands) {
-      const [program, ...args] = command.split(" ");
+    const steps = commands.map((command) => ({ command }));
+    for (const step of steps) {
+      const [program, ...args] = step.command.split(" ");
+      const before = performance.now();
       const result = spawnSync(program, args, { stdio: "inherit" });
-      if (result.error) throw result.error;
-      if (result.status !== 0) process.exit(result.status ?? 1);
+      step.durationMs = Math.round(performance.now() - before);
+      step.exitCode = result.status ?? 1;
+      if (result.error) console.error(result.error);
+      if (step.exitCode !== 0) {
+        process.exitCode = step.exitCode;
+        break;
+      }
+    }
+    const durationMs = Math.round(performance.now() - start);
+    console.log(`Validação local em ${(durationMs / 1000).toFixed(2)} s`);
+    try {
+      mkdirSync("test-results", { recursive: true });
+      appendFileSync("test-results/affected.jsonl", JSON.stringify({ startedAt, durationMs, steps }) + "\n");
+    } catch (error) {
+      console.warn("Não foi possível gravar o histórico da validação local.", error.code);
     }
   }
 }

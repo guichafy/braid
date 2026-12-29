@@ -46,13 +46,6 @@ A criação monta as camadas nesta ordem (a última sobrescreve arquivos anterio
    - Mantenha mocks de desenvolvimento apenas em página (`src/mocks/`, sem Service Worker, desligáveis com `VITE_API_MODE=real`, ausentes do build de produção).
    - Garanta que `web_app/export.rs` complete `src/styles/theme.css` com marca e cores legíveis sem alterar outros arquivos.
 
-## Validação obrigatória
+## Validação
 
-```bash
-pnpm test:rust
-pnpm test
-pnpm build
-pnpm test:studio
-# Teste real de geração, npm ci, build e abertura no Chromium (requer npm e internet):
-pnpm test:template
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. A pipeline roda `pnpm test:template` para instalar, compilar e abrir os apps gerados no Chromium com acesso à internet.

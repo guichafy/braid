@@ -26,8 +26,4 @@ Detalhes de travas, `run.rs`, `InstallStore` e Vite externo em [concurrency-and-
 
 Skill: [`dev-server-and-run-project`](../../../.agents/skills/dev-server-and-run-project/SKILL.md).
 
-```bash
-pnpm test:rust
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored
-pnpm check:harness
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

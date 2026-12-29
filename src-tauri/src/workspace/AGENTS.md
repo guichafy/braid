@@ -28,9 +28,6 @@ Gerencia o workspace (`.fig`, `Biblioteca.ds.fig`, repositório, Design Systems,
 
 Use [`web-app-template-change`](../../../.agents/skills/web-app-template-change/SKILL.md) ao alterar `web_app/` ou `templates/web/`.
 
-```bash
-pnpm test:rust
-pnpm test:studio
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.
 
-Rode `pnpm test:template` ao alterar os apps web gerados.
+A pipeline valida os apps gerados com `pnpm test:template`.

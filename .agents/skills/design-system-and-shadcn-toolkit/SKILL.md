@@ -41,15 +41,6 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
    - Sincronização em disco (`allow_disk_sync = true`) só ocorre via ação explícita na UI, nunca pelo MCP de Design (`allow_disk_sync = false`).
    - Preserve a precedência de props documentada no [contrato do Code Connect](../../../src-tauri/src/code_connect/AGENTS.md#invariantes-críticos).
 
-## Validação obrigatória
+## Validação
 
-```bash
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib design_systems
-pnpm test:rust
-pnpm test
-pnpm build
-pnpm test:studio
-pnpm check:harness
-```
-
-Se alterar os pacotes ou os componentes de template em `templates/web/`, valide também `pnpm test:template`.
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. A pipeline cobre a instalação dos templates com `pnpm test:template`.

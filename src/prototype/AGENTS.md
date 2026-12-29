@@ -20,8 +20,4 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 
 Consulte [`figma-roundtrip-change`](../../.agents/skills/figma-roundtrip-change/SKILL.md) e [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md) (specs `prototype`, `interactive`, `grid-prototype`).
 
-```bash
-pnpm test
-pnpm build
-pnpm test:studio
-```
+Siga a [validação local](../../AGENTS.md#validação) com `pnpm test:affected`.

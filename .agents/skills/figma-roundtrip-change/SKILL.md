@@ -34,12 +34,4 @@ Leia [src-tauri/src/figma/AGENTS.md](../../../src-tauri/src/figma/AGENTS.md) e o
    - Escreva testes unitários/de integração cobrindo o cenário (ex.: `editar → desfazer → salvar` mantendo campos não modelados, ou round-trip de clipboard).
    - **Nunca** execute `pnpm fixtures:figma` para fazer um teste quebrado passar. Só regenere `src-tauri/tests/fixtures/figma/` mediante pedido explícito de mudança intencional nos exemplos.
 
-5. **Valide o domínio completo:**
-
-```bash
-pnpm test:figma
-pnpm test:rust
-pnpm test
-```
-
-Se a mudança afetar renderização visual (máscaras, gradientes, texto, imagens), rode também `pnpm test:studio`.
+5. Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Se a mudança afetar a renderização, complemente com os cenários visuais relevantes do Studio.

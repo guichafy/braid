@@ -35,18 +35,4 @@ Leia [src-tauri/src/editor/AGENTS.md](../../../src-tauri/src/editor/AGENTS.md), 
    - Se a propriedade puder ser criada por agentes em `compose_frame`, exponha o mapeamento em [src-tauri/src/editor/compose.rs](../../../src-tauri/src/editor/compose.rs) e [src-tauri/src/mcp_server/compose.rs](../../../src-tauri/src/mcp_server/compose.rs) (mantendo o limite de 128 camadas).
    - Se alterar aparência renderizada, atualize de forma consistente [src/canvas/DomSvgRenderer.tsx](../../../src/canvas/DomSvgRenderer.tsx), [src/canvas/SkiaCanvasRenderer.tsx](../../../src/canvas/SkiaCanvasRenderer.tsx) e [src/canvas/exporter.ts](../../../src/canvas/exporter.ts), centralizando cálculos geométricos em [src/lib/figmaGeometry.ts](../../../src/lib/figmaGeometry.ts).
 
-5. **Valide do backend à interface:**
-
-```bash
-pnpm test:rust
-pnpm test:figma
-pnpm build
-pnpm test
-pnpm test:studio
-```
-
-Se tiver alterado `mcp_server/compose.rs`, rode também:
-
-```bash
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored
-```
+5. Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Confira os cenários de Grid e Auto Layout em `grid-prototype` e, ao alterar a composição MCP, os testes de `mcp_server`.

@@ -26,8 +26,4 @@ A raiz de `src-tauri/src/` mantém só infraestrutura; novos domínios vivem em 
 
 Ative [tauri-ipc-command](../.agents/skills/tauri-ipc-command/SKILL.md) ao criar ou alterar comandos Tauri.
 
-```bash
-pnpm test:rust
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored
-pnpm check:harness
-```
+Siga a [validação local](../AGENTS.md#validação) com `pnpm test:affected`.

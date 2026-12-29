@@ -33,11 +33,4 @@ Define **quando usar** e **quando NÃO usar** o servidor MCP `shadcn` neste repo
    - Código específico Base UI → `src-tauri/templates/web/stacks/shadcn-base/src/components/ui/`.
    - Preserve versões exatas em `package.json`, mantenha `buttonVariants` e tamanhos (`xs`, `icon-sm`) em ambas as bases e valide o resultado com `get_audit_checklist`.
 
-3. **Validar integração completa:**
-   - Siga também [`web-app-template-change`](../web-app-template-change/SKILL.md) e rode:
-
-```bash
-pnpm test:rust
-pnpm test
-pnpm test:template
-```
+3. Siga também [web-app-template-change](../web-app-template-change/SKILL.md) e a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

@@ -23,8 +23,4 @@ Renderizadores 2D de documentos `.fig` (DOM/SVG e Skia/CanvasKit), exportação 
 
 Consulte [`browser-visual-review`](../../.agents/skills/browser-visual-review/SKILL.md) e [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md) (specs `rendering`, `masks`, `tiles`, `grid-renderers`).
 
-```bash
-pnpm test
-pnpm build
-pnpm test:studio
-```
+Siga a [validação local](../../AGENTS.md#validação) com `pnpm test:affected`.

@@ -31,8 +31,4 @@ Expõe o estado do Braid ao agente ACP via MCP stdio sobre ponte TCP NDJSON em l
 
 Skill: [`mcp-server-and-acp-change`](../../../.agents/skills/mcp-server-and-acp-change/SKILL.md).
 
-```bash
-pnpm test:rust
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored
-pnpm check:harness
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

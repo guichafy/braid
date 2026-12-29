@@ -16,14 +16,21 @@ O [seletor](../scripts/test-affected.mjs) compara a árvore de trabalho com a ba
 | Mudança | Validação local |
 | --- | --- |
 | Em qualquer execução, inclusive sem alterações | Harness e todos os testes Node. Em geral, isso basta para documentação, testes Node e mudanças só em `scripts` do `package.json`. |
-| Interface ou spec do Studio | Um build e os specs da área ou alterados no projeto `desktop`. Por exemplo, protótipos selecionam `prototype`, `interactive` e `grid-prototype`. Helpers compartilhados ampliam para todo o Studio em `desktop`. |
-| Módulos Rust | Testes da biblioteca filtrados pelos módulos, incluindo integrações locais. Editor e Figma também executam `test:figma`. Templates web selecionam `workspace::web_app`. |
+| Interface ou spec do Studio | Um build e a união dos specs alterados e dos fluxos afetados em `desktop`. O Editor e os protótipos compartilham `grid-prototype`, que cobre também edições pendentes de Grid e Auto Layout. |
+| Agente, Rodar projeto e Design System | O seletor distingue, por exemplo, o seletor de telas do navegador, a barra de execução da abertura de projeto e a galeria de componentes do editor de temas. Arquivos compartilhados como `App.tsx` e `tests/studio/tauri.mjs` continuam selecionando todo o Studio em `desktop`. |
+| Módulos Rust | Testes da biblioteca filtrados pelos módulos, incluindo integrações locais. ACP inclui `prompt_tests` e `acp_config_tests`. Editor e Figma também executam `test:figma`. Templates web selecionam `workspace::web_app`. |
 | Contratos IPC, dependências da raiz ou caminho desconhecido na raiz | Studio em `desktop`, Rust e integrações locais. |
 | Regras ou casos do Semgrep | Testes das regras e análise do projeto com `uv`. |
 
 No Superpowers, use o teste específico no ciclo de TDD e `pnpm test:affected` na verificação final. A seleção por caminho pode deixar passar dependências indiretas. Se faltar um cenário, execute-o separadamente e ajuste o mapa com um [teste de seleção](../tests/affected.test.mjs). Para mudanças no navegador real ou Fast Refresh, rode também `pnpm test:browser` ou `pnpm test:fast-refresh`, respectivamente. Essas duas integrações ficam fora do CI.
 
 O PR mantém a regressão completa da pipeline, incluindo os dois tamanhos de janela, os apps gerados com instalação real e o Semgrep. A seleção local pode ser mais ampla em mudanças compartilhadas. O tempo de compilação do Rust depende do cache da árvore de trabalho.
+
+### Histórico local
+
+Cada execução de `pnpm test:affected` mostra o tempo total e acrescenta uma linha JSON a `test-results/affected.jsonl`, ignorado pelo Git. Para consultar as cinco últimas, use `tail -n 5 test-results/affected.jsonl`. A opção `--dry-run` apenas mostra a seleção.
+
+O registro contém o início em UTC (`startedAt`), a duração total em milissegundos (`durationMs`) e as etapas selecionadas (`steps`). Cada etapa executada inclui o comando, a duração e o código de saída (`exitCode`). Após uma falha, as etapas seguintes têm apenas o comando. O histórico não inclui o diff, as variáveis de ambiente nem a saída dos testes. Se a gravação falhar, o comando avisa e preserva o resultado da validação.
 
 ## Suíte automatizada de CI
 

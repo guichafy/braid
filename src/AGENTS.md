@@ -29,9 +29,4 @@ Regras transversais da UI (React 19, TypeScript, Tailwind CSS v4). Leia o `AGENT
 
 Ative [tauri-ipc-command](../.agents/skills/tauri-ipc-command/SKILL.md) (IPC) e [studio-ui-visual-qa](../.agents/skills/studio-ui-visual-qa/SKILL.md) (QA visual no navegador quando pedido).
 
-```bash
-pnpm test
-pnpm build
-pnpm test:studio
-pnpm check:harness
-```
+Siga a [validação local](../AGENTS.md#validação) com `pnpm test:affected`.
