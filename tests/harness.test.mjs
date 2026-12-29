@@ -12,7 +12,8 @@ function harness(scenario) {
       const data = read(file, ...args);
       if (typeof data !== "string") return data;
       const name = path.relative(".", file).split(path.sep).join("/");
-      if (process.argv[1] === "docs" && name === "README.md") return data + "\\n999 ferramentas";
+      if (process.argv[1] === "docs" && name === "README.md") return data + "\\n999 tools";
+      if (process.argv[1] === "docs-pt" && name === "README.pt-BR.md") return data + "\\n999 ferramentas";
       if (process.argv[1] === "server" && name === "src-tauri/src/mcp_server/mod.rs") {
         return data.replaceAll("schemas_for", "new_catalog");
       }
@@ -33,9 +34,13 @@ test("the harness reports both MCP catalogs", () => {
 });
 
 test("the harness rejects an outdated documented MCP count", () => {
-  const result = harness("docs");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /README\.md: contagem de ferramentas MCP desatualizada .*999 ferramentas/);
+  const en = harness("docs");
+  assert.equal(en.status, 1);
+  assert.match(en.stderr, /README\.md: contagem de ferramentas MCP desatualizada .*999 tools/);
+
+  const pt = harness("docs-pt");
+  assert.equal(pt.status, 1);
+  assert.match(pt.stderr, /README\.pt-BR\.md: contagem de ferramentas MCP desatualizada .*999 ferramentas/);
 });
 
 for (const [scenario, expected] of [

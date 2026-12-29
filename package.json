@@ -2,7 +2,7 @@
   "name": "braid",
   "private": true,
   "version": "0.1.0",
-  "description": "Desktop app to create and modify web projects, from local Figma (.fig) designs and with coding agents via ACP",
+  "description": "Desktop app for shadcn/ui web projects with offline .fig editing, Code Connect, and isolated multi-agent ACP workflows.",
   "type": "module",
   "scripts": {
     "dev": "vite",

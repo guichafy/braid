@@ -4,7 +4,7 @@
 
 ## Referências ativas
 
-- [README.md](../README.md) — visão geral compacta do produto, fluxo principal e comandos essenciais.
+- [README.md](../README.md) ([PT-BR](../README.pt-BR.md)) — visão geral compacta do produto, fluxo principal e comandos essenciais.
 - [Identidade do Braid](identidade.md) — símbolo, paleta, tipografia e identificadores do aplicativo.
 - [guia-de-uso.md](guia-de-uso.md) — comportamento detalhado de projetos, templates, Designer, protótipos, copiar/colar com o Figma, Design Systems, Code Connect e Componentes.
 - [code-e-agente.md](code-e-agente.md) — fluxo em Desenvolvedor, navegador Chrome compartilhado, Fast Refresh, comparação visual 1×, skills, sessão ACP, agentes multi-provedor (**Devin CLI**, **Claude Code**, **Codex**), permissões e limites.
