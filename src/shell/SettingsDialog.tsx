@@ -1,6 +1,7 @@
 import { AgentDiagnostic } from "./AgentDiagnostic";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { McpActivity } from "./McpActivity";
+import { QuestionDialog } from "./QuestionDialog";
 import { ShieldAlert, X } from "lucide-react";
 import {
   binaryMatchesProvider,
@@ -99,6 +100,26 @@ export function SettingsDialog({
   const [error, setError] = useState<string | null>(null);
 
   const initialArgsText = initial.args.join(" ");
+  // The confirmations are not here: they only allow saving.
+  const unsaved =
+    provider !== savedProvider ||
+    binary !== config.binary ||
+    argsText !== initialArgsText ||
+    permissionMode !== (initial.permissionMode ?? "manual") ||
+    model !== (config.model ?? "") ||
+    agentType !== (config.agentType ?? "") ||
+    useMock !== config.useMockAgent ||
+    apiKey !== (savedApiKeyEnv ? config.env[savedApiKeyEnv] ?? "" : "");
+  const hasDraft = useRef(unsaved);
+  hasDraft.current = unsaved;
+  /** What waits for the person to give up the draft. */
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  /** Every way out but **Cancelar**, which already says it, and saving. */
+  const leave = useCallback((go: () => void) => {
+    if (hasDraft.current) setLeaving(() => go);
+    else go();
+  }, []);
+  const close = useCallback(() => dialogRef.current?.close(), []);
   const args =
     provider === savedProvider && argsText === initialArgsText
       ? initial.args
@@ -186,9 +207,17 @@ export function SettingsDialog({
 
     const handleClose = () => {
       dialog.returnValue = "";
+      setLeaving(null);
       onClose();
     };
+    // Escape and, where `closedby` exists, a click outside.
+    const handleCancel = (event: Event) => {
+      if (event.target !== dialog || !hasDraft.current) return;
+      event.preventDefault();
+      leave(close);
+    };
     dialog.addEventListener("close", handleClose);
+    dialog.addEventListener("cancel", handleCancel);
 
     let cleanupFallback: (() => void) | undefined;
     if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -208,7 +237,7 @@ export function SettingsDialog({
         pressedOutside = isOutside(e);
       };
       const onUp = (e: PointerEvent) => {
-        if (pressedOutside && isOutside(e)) dialog.close();
+        if (pressedOutside && isOutside(e)) leave(close);
       };
       dialog.addEventListener("pointerdown", onDown);
       dialog.addEventListener("pointerup", onUp);
@@ -220,9 +249,10 @@ export function SettingsDialog({
 
     return () => {
       dialog.removeEventListener("close", handleClose);
+      dialog.removeEventListener("cancel", handleCancel);
       cleanupFallback?.();
     };
-  }, [onClose]);
+  }, [onClose, leave, close]);
 
   const handleProviderChange = (nextProvider: AgentProvider) => {
     if (nextProvider === provider) return;
@@ -322,7 +352,7 @@ export function SettingsDialog({
         <button
           type="button"
           aria-label="Fechar configurações"
-          onClick={() => dialogRef.current?.close()}
+          onClick={() => leave(close)}
           className="flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink"
         >
           <X className="h-4 w-4" aria-hidden="true" />
@@ -677,7 +707,7 @@ export function SettingsDialog({
           )}
         </section>
 
-        {open && <McpActivity onInspect={onInspect} />}
+        {open && <McpActivity onInspect={(docId, id) => leave(() => onInspect(docId, id))} />}
 
         {providerMeta.apiKeyEnv && (
           <div>
@@ -724,6 +754,15 @@ export function SettingsDialog({
           {saving ? "Salvando…" : "Salvar configuração"}
         </button>
       </footer>
+      {leaving && (
+        <QuestionDialog
+          title="Descartar as alterações do agente?"
+          actions={[{ label: "Descartar", choose: () => { setLeaving(null); leaving(); } }]}
+          onCancel={() => setLeaving(null)}
+        >
+          O que você mudou em <strong>Agente</strong> ainda não foi salvo.
+        </QuestionDialog>
+      )}
     </dialog>
   );
 }
