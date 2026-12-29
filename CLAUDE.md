@@ -6,7 +6,7 @@ As instruções acima valem integralmente para sessões do **Claude Code** neste
 
 - Antes de alterar arquivos em um módulo, leia também o `AGENTS.md` local correspondente listado no mapa de módulos.
 - As skills de engenharia ficam em `.agents/skills/` e são expostas nativamente em `.claude/skills/` via symlink — ative a skill correspondente ao fluxo antes de editar (IPC Tauri, `.fig`, `EditorOp`, navegador/revisão visual, `dev_server`/Rodar projeto, MCP/ACP, Design Systems/shadcn, templates web, MCP `shadcn` ou testes E2E/QA visual).
-- Mantenha a validação proporcional à área alterada e rode `pnpm check:harness` sempre que editar instruções, skills, hooks ou comandos IPC/MCP.
+- Siga a [validação local](AGENTS.md#validação) também no Superpowers. Use testes focados durante o TDD e rode `pnpm test:affected` na verificação final. O comando inclui `pnpm check:harness`. A regressão completa fica na pipeline do PR.
 
 ## Git
 

@@ -63,7 +63,13 @@ Consulte a skill correspondente antes de editar.
 
 ## Validação
 
-Rode a validação da área afetada. Para mudanças amplas de código, use `pnpm test:ci`.
+**O comando de testes local do Braid é `pnpm test:affected`.** Use esta regra também no Superpowers, nos planos e nas tarefas delegadas. As listas de comandos dos módulos e das skills servem para diagnóstico e validação complementar.
+
+1. Durante o TDD, rode o teste focado e confirme a falha antes da correção e o sucesso depois.
+2. Na verificação final, rode `pnpm test:affected` na raiz após a última edição. Confira se a seleção cobre a mudança e acrescente o teste específico se faltar. `pnpm test:affected --dry-run` só mostra a seleção.
+3. Informe o que passou, falhou ou ficou pendente. Deixe a regressão completa para a pipeline do PR. Rode `pnpm test:ci` localmente apenas a pedido ou para reproduzir uma falha do CI.
+
+O [seletor](scripts/test-affected.mjs) usa a base comum com `origin/main` e inclui alterações locais e arquivos novos. Ao incluir uma área ou mover specs, atualize o mapa e seus [testes](tests/affected.test.mjs).
 
 | Área | Comando |
 | --- | --- |
@@ -77,7 +83,7 @@ Rode a validação da área afetada. Para mudanças amplas de código, use `pnpm
 | Apps gerados (`templates/web/`, `web_app/`) | `pnpm test:template` (npm, internet, Chromium) |
 | Semgrep (`.semgrep/`) | `pnpm test:semgrep` e `pnpm lint:semgrep` (`uv`) |
 
-Rode as suítes de navegador, Fast Refresh, templates e Semgrep separadamente quando a mudança afetar essas áreas. Rode `test:compat` apenas quando solicitado. Os pré-requisitos estão no [guia de testes](docs/testes-e-qualidade.md). As verificações do Antigravity estão em [`.agents/hooks.json`](.agents/hooks.json).
+Chrome real e Fast Refresh ficam fora do CI e do seletor. Rode a suíte correspondente ao alterar essas integrações. A pipeline cobre a instalação dos templates e o Semgrep. Rode `test:compat` apenas quando solicitado. Os pré-requisitos estão no [guia de testes](docs/testes-e-qualidade.md). As verificações do Antigravity estão em [`.agents/hooks.json`](.agents/hooks.json).
 
 Para isolar um teste, filtre pelo nome.
 

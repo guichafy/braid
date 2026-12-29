@@ -29,9 +29,4 @@ Unitários Node, E2E da UI (Playwright + IPC simulado) e casos Semgrep. Integra�
 
 Ative [studio-e2e-test](../.agents/skills/studio-e2e-test/SKILL.md) e [studio-ui-visual-qa](../.agents/skills/studio-ui-visual-qa/SKILL.md) (QA visual no navegador).
 
-```bash
-pnpm test
-pnpm test:studio
-pnpm test:semgrep
-pnpm check:harness
-```
+Siga a [validação local](../AGENTS.md#validação) com `pnpm test:affected`. Ao mover um spec ou criar uma área, confira o [mapa de impacto](../scripts/test-affected.mjs) e cubra a seleção em [affected.test.mjs](affected.test.mjs).
