@@ -60,7 +60,9 @@ export function screenRequest({ name, path, file }: DesignScreen): string {
   return `Implemente a tela "${name}" em \`${file}\`, a página que o app abre em \`#${path}\`. ` +
     "Substitua o aviso de tela pendente, mantenha o `export default` e não mude as outras páginas. " +
     "Reaproveite os componentes que já existem em `src/components/` e leve para lá o que se repete entre as telas, como menu e cabeçalho. " +
-    "Ligue os menus às páginas de `src/routes.ts`. Ao terminar, rode `npm run build`.";
+    "Ligue os menus às páginas de `src/routes.ts`. " +
+    // The next screen starts when this request ends, so nobody would answer.
+    "Se faltar um componente do shadcn/ui, não espere a instalação: use os que existem e, no fim, diga qual vale instalar. Ao terminar, rode `npm run build`.";
 }
 
 /** The colors that say the most about a theme, in the order of the preview. */

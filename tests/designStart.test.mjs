@@ -43,6 +43,10 @@ test("the request names the page that the app already has", () => {
   for (const part of ['"Tables"', "`src/pages/Tables.tsx`", "`#/tables`", "npm run build"]) assert(text.includes(part), part);
 });
 
+test("the request goes on without a missing component, because nobody answers in the middle of the queue", () => {
+  assert.match(screenRequest(screens[0]), /Se faltar um componente do shadcn\/ui, não espere a instalação: use os que existem e, no fim, diga qual vale instalar\./);
+});
+
 test("only the colors that the app has are shown", () => {
   const look = { light: true, colors: { "--primary": "#F97316", "--background": "#FAFAF9", "--ring": "#000" }, css: "", adjusted: 0 };
   assert.deepEqual(shownColors(look).map(({ label, value }) => [label, value]), [["Fundo", "#FAFAF9"], ["Principal", "#F97316"]]);
