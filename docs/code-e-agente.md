@@ -171,6 +171,8 @@ Em **Desenvolvedor**, cada assunto tem um dono. O pedido orienta essa divisão, 
 
 Com uma tela anexada e o item **Braid** ligado, o pedido manda consultar o MCP do Braid. Se o pedido não depende dela, desmarque **Anexar**.
 
+Em um perfil shadcn, quando o pedido precisa de um componente que falta no projeto e existe em `@shadcn`, o agente é orientado a propor a instalação: ele diz qual é, mostra o comando, faz o que não depende dele e espera a sua resposta. Se você já autorizou no pedido, ele instala. Se recusar, ele usa os componentes locais ou HTML. Na [sequência de telas](guia-de-uso.md#começar-pelas-telas-do-design), ele não espera: usa o que existe e diz no fim o que vale instalar.
+
 O MCP do Braid oferece oito ferramentas, todas só de leitura:
 
 | Ferramenta | Para quê |
