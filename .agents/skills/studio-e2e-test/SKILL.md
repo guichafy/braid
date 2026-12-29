@@ -37,9 +37,4 @@ pnpm build
 pnpm exec playwright test --config tests/studio/playwright.config.mjs -g "parte do nome"
 ```
 
-4. **Validação final:**
-
-```bash
-pnpm test:studio
-pnpm check:harness
-```
+4. Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Ao criar ou mover specs, confira o [mapa de impacto](../../../scripts/test-affected.mjs) e os [testes do seletor](../../../tests/affected.test.mjs).

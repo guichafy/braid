@@ -22,7 +22,4 @@ Mapeia `componentKey` e nomes do Figma para componentes do repositório (imports
 
 Use [`design-system-and-shadcn-toolkit`](../../../.agents/skills/design-system-and-shadcn-toolkit/SKILL.md) ao alterar vínculos ou ajustes de Design System.
 
-```bash
-pnpm test:rust
-pnpm test
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

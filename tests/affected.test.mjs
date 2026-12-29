@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -21,6 +21,40 @@ test("a helper used only by the component catalog keeps Studio focused", () => {
     ...quick, "pnpm build", `${studio} tests/studio/component-catalog.spec.mjs`,
   ]);
 });
+
+test("editor changes cover pending Grid and Auto Layout edits without touching the spec", () => {
+  for (const file of ["useLayoutEdits.ts", "GridEditor.tsx", "InspectorPanel.tsx", "DesignEditorPanel.tsx"]) {
+    const command = affectedCommands([`src/editor/${file}`]).at(-1);
+    assert.match(command, /grid-prototype\.spec\.mjs/, file);
+    assert.match(command, /design-panel\.spec\.mjs/, file);
+  }
+});
+
+test("ACP changes also check turn isolation and configuration outside the acp module", () => {
+  assert.deepEqual(affectedCommands(["src-tauri/src/acp/client.rs"]), [
+    ...quick, `${cargo} acp:: prompt_tests:: acp_config_tests::`,
+  ]);
+});
+
+for (const [file, included, excluded] of [
+  ["src/agent/ScreenPicker.tsx", ["code-ux"], "run-project"],
+  ["src/agent/AgentMarkdown.tsx", ["code-ux", "chat-history"], "dev-server"],
+  ["src/agent/CodeBrowser.tsx", ["code-ux", "navigation", "run-project", "dev-server", "design-start"], "commands"],
+  ["src/shell/RunProject.tsx", ["run-project", "new-project", "dev-server", "navigation"], "plugins"],
+  ["src/shell/useLanding.ts", ["new-project", "navigation"], "plugins"],
+  ["src/design-system/ComponentExplorer.tsx", ["component-catalog", "registry-preview", "navigation"], "tokens"],
+  ["src/design-system/ThemeStudio.tsx", ["shadcn-canvas", "tokens"], "component-catalog"],
+  ["src/design-system/DesignSystemsDialog.tsx", ["new-project", "navigation", "tokens"], "plugins"],
+  ["src/shell/ToolkitDefaults.tsx", ["plugins"], "new-project"],
+]) {
+  test(`${file} selects related Studio flows without ${excluded}`, () => {
+    const commands = affectedCommands([file]);
+    assert.deepEqual(commands.slice(0, -1), [...quick, "pnpm build"]);
+    const selected = commands.at(-1).split(" ");
+    for (const spec of included) assert.ok(selected.includes(`tests/studio/${spec}.spec.mjs`), spec);
+    assert.ok(!selected.includes(`tests/studio/${excluded}.spec.mjs`));
+  });
+}
 
 test("prototype and canvas changes build once and combine specs with an edited test", () => {
   const commands = affectedCommands(["src/prototype/Player.tsx", "src/lib/prototype.ts", "src/canvas/tiles.ts", "tests/studio/tokens.spec.mjs"]);
@@ -55,7 +89,9 @@ test("shared files widen the selection without running the complete pipeline", (
   for (const file of ["unknown", "pnpm-lock.yaml", "package.json", "src-tauri/src/lib.rs", "src/lib/tauri.ts", "src/types/index.ts"]) {
     assert.deepEqual(affectedCommands([file, "src/agent/useAgent.ts"]), [...quick, "pnpm build", studio, ...allRust], file);
   }
-  assert.deepEqual(affectedCommands(["tests/studio/app.mjs"]), [...quick, "pnpm build", studio]);
+  for (const file of ["tests/studio/app.mjs", "tests/studio/tauri.mjs", "src/App.tsx"]) {
+    assert.deepEqual(affectedCommands(["src/agent/ScreenPicker.tsx", file]), [...quick, "pnpm build", studio], file);
+  }
 });
 
 test("embedded assets and shared runners cover both sides of the boundary", () => {
@@ -69,7 +105,7 @@ test("embedded assets and shared runners cover both sides of the boundary", () =
   ]) {
     const commands = affectedCommands([file]);
     assert.ok(commands.some((command) => command.includes(`/${spec}.spec.mjs`)), file);
-    assert.ok(commands.includes(`${cargo} ${module}::`), file);
+    assert.ok(commands.some((command) => command.startsWith(cargo) && command.split(" ").includes(`${module}::`)), file);
   }
   assert.deepEqual(affectedCommands(["src-tauri/marketplace/shadcn/SKILL.md"]), [...quick, `${cargo} design_systems::`]);
 });
@@ -82,13 +118,52 @@ test("a broad Rust run still covers local services and Semgrep changes keep both
   ]);
 });
 
-test("Git includes branch commits, both sides of staged moves, unstaged edits and untracked paths", (t) => {
+function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), "braid-affected-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", args, { cwd });
   const write = (name, body = "data") => writeFileSync(join(cwd, name), body);
   const commit = () => git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "test");
   git("init", "-q");
+  return { cwd, git, write, commit };
+}
+
+test("the CLI records the selection and timings, stops on failure and leaves dry runs out", (t) => {
+  const { cwd, git, write, commit } = repository(t);
+  write(".gitignore", "/test-results/");
+  writeFileSync(join(cwd, "pnpm"), '#!/bin/sh\necho private-output\nexit "${STATUS:-0}"\n', { mode: 0o755 });
+  git("add", ".");
+  commit();
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  write("private-name.md");
+  const log = join(cwd, "test-results/affected.jsonl");
+  const run = (status, ...args) => spawnSync(process.execPath, [join(process.cwd(), "scripts/test-affected.mjs"), ...args], {
+    cwd, env: { ...process.env, PATH: `${cwd}:${process.env.PATH}`, STATUS: String(status) },
+  });
+  assert.equal(run(7, "--dry-run").status, 0);
+  assert.equal(existsSync(log), false);
+  assert.equal(run(0).status, 0);
+  assert.ok(existsSync(log), "the first run should create the history");
+  assert.equal(run(7).status, 7);
+  const history = readFileSync(log, "utf8");
+  assert.doesNotMatch(history, /private-/);
+  const [passed, failed] = history.trim().split("\n").map((line) => JSON.parse(line));
+  for (const entry of [passed, failed]) {
+    assert.deepEqual(entry.steps.map((step) => step.command), quick);
+    assert.ok(Number.isFinite(Date.parse(entry.startedAt)));
+    assert.ok(entry.durationMs >= 0 && entry.steps[0].durationMs >= 0);
+  }
+  assert.deepEqual(passed.steps.map((step) => step.exitCode), [0, 0]);
+  assert.deepEqual(failed.steps.map((step) => step.exitCode), [7, undefined]);
+
+  renameSync(log, join(cwd, "test-results/previous.jsonl"));
+  mkdirSync(log);
+  assert.equal(run(7).status, 7, "a log error must not mask a failing command");
+  assert.equal(run(0).status, 0, "a log error must not fail a passing run");
+});
+
+test("Git includes branch commits, both sides of staged moves, unstaged edits and untracked paths", (t) => {
+  const { cwd, git, write, commit } = repository(t);
   write("old");
   write("edited");
   write("package.json", '{"scripts":{}}');

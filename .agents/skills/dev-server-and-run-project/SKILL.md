@@ -35,19 +35,6 @@ Leia [src-tauri/src/dev_server/AGENTS.md](../../../src-tauri/src/dev_server/AGEN
    - Continue **Rodar projeto** após `Stopped` somente quando `installFinished` vier verdadeiro do backend (nunca infira sucesso pelo plano `Ready`).
    - Mantenha `runProject.ts` e `devServer.ts` compatíveis com `node --experimental-strip-types` (sem JSX, sem `enum`, usando `import type` e extensão `.ts`).
 
-## Validação obrigatória
+## Validação
 
-```bash
-pnpm test:rust
-pnpm test:agent
-pnpm build
-pnpm test:studio
-pnpm check:harness
-```
-
-Para cobrir `dev_server` com processos reais de `npm` falso e Vite externo no macOS:
-
-```bash
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib dev_server
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Para diagnosticar o servidor com npm simulado e Vite externo no macOS, use `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --include-ignored dev_server::`.

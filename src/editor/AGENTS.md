@@ -20,8 +20,4 @@ Manipulação direta na área **Designer**: **Canvas** infinito, árvore de cama
 
 Consulte [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md).
 
-```bash
-pnpm test
-pnpm build
-pnpm test:studio
-```
+Siga a [validação local](../../AGENTS.md#validação) com `pnpm test:affected`.

@@ -28,8 +28,4 @@ Colaboração com agentes ACP nas áreas **Designer** e **Desenvolvedor**, naveg
 
 Consulte [`mcp-server-and-acp-change`](../../.agents/skills/mcp-server-and-acp-change/SKILL.md), [`browser-visual-review`](../../.agents/skills/browser-visual-review/SKILL.md) e [`dev-server-and-run-project`](../../.agents/skills/dev-server-and-run-project/SKILL.md). `pnpm test:agent` é opcional para laço rápido (não cobre `contextCatalog`, `runProject`, `designStart` nem `agentMarkdown`).
 
-```bash
-pnpm test
-pnpm build
-pnpm test:studio
-```
+Siga a [validação local](../../AGENTS.md#validação) com `pnpm test:affected`.

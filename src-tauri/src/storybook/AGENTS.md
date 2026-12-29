@@ -23,7 +23,4 @@ Descobre estaticamente componentes React/TypeScript do repositório local, monit
 
 ## Validação
 
-```bash
-pnpm test:rust
-pnpm test:studio
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

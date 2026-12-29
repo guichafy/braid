@@ -39,7 +39,4 @@ Domínio 100% offline para decodificar, inspecionar, renderizar, exportar e grav
 
 Use [`figma-roundtrip-change`](../../../.agents/skills/figma-roundtrip-change/SKILL.md) ao alterar este módulo (nunca regenere `src-tauri/tests/fixtures/figma/*`).
 
-```bash
-pnpm test:figma
-pnpm test:rust
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

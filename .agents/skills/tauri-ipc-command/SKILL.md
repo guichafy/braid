@@ -36,13 +36,4 @@ Leia [src-tauri/AGENTS.md](../../../src-tauri/AGENTS.md) e [src/AGENTS.md](../..
 5. **Atualize o mock IPC do Playwright (quando exercitado pela UI):**
    - Se a interface puder acionar o comando durante os testes de studio, adicione o handler correspondente em [tests/studio/tauri.mjs](../../../tests/studio/tauri.mjs). Comandos sem simulação fazem o teste falhar intencionalmente.
 
-6. **Valide toda a fronteira IPC:**
-
-```bash
-pnpm check:harness
-pnpm build
-pnpm test:rust
-pnpm test:studio
-```
-
-Se tiver `uv` disponível, confirme também `pnpm lint:semgrep`.
+6. Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Confira a paridade IPC no harness e os cenários do Studio que exercitam o comando. Para diagnosticar violações de IPC com `uv`, use `pnpm lint:semgrep`.

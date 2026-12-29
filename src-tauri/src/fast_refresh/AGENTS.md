@@ -20,7 +20,4 @@ Analisa repositórios React + Vite localmente e configura `@vitejs/plugin-react`
 
 Use a skill [`browser-visual-review`](../../../.agents/skills/browser-visual-review/SKILL.md) ao alterar este módulo.
 
-```bash
-pnpm test:rust
-pnpm test:fast-refresh
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Rode também `pnpm test:fast-refresh`.

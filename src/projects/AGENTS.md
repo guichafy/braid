@@ -21,8 +21,4 @@ Abertura e criação de projetos (pelo código, em branco, por template ou impor
 
 Consulte [`web-app-template-change`](../../.agents/skills/web-app-template-change/SKILL.md) ao alterar stacks ou templates embutidos.
 
-```bash
-pnpm test
-pnpm build
-pnpm test:studio
-```
+Siga a [validação local](../../AGENTS.md#validação) com `pnpm test:affected`.

@@ -27,7 +27,4 @@ Controla o Chrome isolado em **Desenvolvedor**, `chrome-devtools-mcp`, seletor R
 
 Skill: [`browser-visual-review`](../../../.agents/skills/browser-visual-review/SKILL.md).
 
-```bash
-pnpm test:rust
-pnpm test:browser
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Rode também `pnpm test:browser`.

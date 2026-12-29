@@ -43,7 +43,4 @@ Integra agentes externos via ACP v1 (stdio), isola arquivos do repositório e ge
 
 Skill: [`mcp-server-and-acp-change`](../../../.agents/skills/mcp-server-and-acp-change/SKILL.md).
 
-```bash
-pnpm test:rust
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

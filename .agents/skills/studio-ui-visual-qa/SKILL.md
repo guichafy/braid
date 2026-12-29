@@ -31,9 +31,4 @@ Use **somente** quando o usuário pedir verificação/inspeção visual no naveg
 3. **Ao usar `preview_*` (T3 Code):**
    - Verifique `preview_status` antes de abrir uma aba (`preview_open`), prefira locators de snapshot a coordenadas e feche a aba aberta ao terminar (a menos que o usuário peça para mantê-la).
 
-4. **Feche com regressão automatizada:**
-
-```bash
-pnpm build
-pnpm test:studio
-```
+4. Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`. Para mudanças de layout, confira também os cenários afetados em `minimum`.

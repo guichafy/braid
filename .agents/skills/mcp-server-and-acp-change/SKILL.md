@@ -51,11 +51,6 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion
   | ./src-tauri/target/debug/braid --mcp-server /caminho/snapshot.json --read-only
 ```
 
-## Validação obrigatória
+## Validação
 
-```bash
-pnpm test:rust
-cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored
-pnpm test:agent
-pnpm check:harness
-```
+Siga a [validação local](../../../AGENTS.md#validação) com `pnpm test:affected`.

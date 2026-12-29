@@ -29,8 +29,4 @@ Configuração de perfis de Design System em 3 camadas, vínculos **Code Connect
 
 Consulte [`design-system-and-shadcn-toolkit`](../../.agents/skills/design-system-and-shadcn-toolkit/SKILL.md) ao alterar perfis DS, Code Connect, registries, temas ou toolkit.
 
-```bash
-pnpm test
-pnpm build
-pnpm test:studio
-```
+Siga a [validação local](../../AGENTS.md#validação) com `pnpm test:affected`.
