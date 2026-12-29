@@ -1520,7 +1520,7 @@ test("a server that asks for the key of the agent stays out", async ({ page }) =
     await toggle(catalog(page), `MCP ${name}`).click();
     await button(dialogOf(page, `Incluir MCP ${name}`), "Incluir").click();
   }
-  await expect(pack(page, "MCP asks")).toContainText("Não vai para o agente: O Braid não entrega a chave de um agente (ANTHROPIC_API_KEY) a um MCP.");
+  await expect(pack(page, "MCP asks")).toContainText("Não vai para o agente: Falta a variável ANTHROPIC_API_KEY. A chave do agente, em Configurações, não vai para um MCP.");
   await expect(pack(page, "MCP plain")).not.toContainText("Não vai para o agente");
 });
 

@@ -1546,7 +1546,7 @@ async fn connect(
     // Designer only works through Braid's own server. In Desenvolvedor the project decides.
     let mut braid = true;
     if mode == Mode::Code {
-        let (store, config) = (state.plugins.clone(), config.clone());
+        let (store, config, npx) = (state.plugins.clone(), config.clone(), servers.npx.clone());
         (servers.setup, braid, servers.notices) = plugins::commands::blocking(move || {
             if let Some(store) = &store {
                 // Without it the project keeps following the default, and the plan tells what is damaged.
@@ -1554,7 +1554,11 @@ async fn connect(
             }
             let mut plan = plugins::plan(store.as_ref(), &current, &config)?;
             let (braid, notices) = (plan.braid, std::mem::take(&mut plan.notices));
-            Ok((plan.place(store.as_ref())?, braid, notices))
+            let mut setup = plan.place(store.as_ref())?;
+            if let Some(store) = &store {
+                plugins::read_keys(store, &mut setup.servers, &config, npx.as_deref());
+            }
+            Ok((setup, braid, notices))
         })
         .await?;
         let preview = state.preview.lock().await;
@@ -2204,6 +2208,7 @@ pub fn run() {
             plugins::commands::set_package_items,
             plugins::commands::remove_package,
             plugins::commands::set_braid_mcp,
+            plugins::commands::set_server_key,
             plugins::commands::set_repository_item,
             plugins::commands::connect_toolkit,
             plugins::commands::dismiss_toolkit,

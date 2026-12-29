@@ -8,13 +8,17 @@
 //! its approval back. Whatever the repository lists later, the item then needs another review.
 
 use super::active::{resolve, Choice, ItemState, Known};
+use super::changes::{changed, kept_keys};
+use super::cited::Index;
 use super::format::{clean, fold, quoted, read_package, shown};
+use super::secrets::{check_value, keys_of, KeyRef, KeyScope, SavedKeys, CITES};
 use super::store::{
     builtin_approvals, default_key, Approval, DefaultSet, PluginStore, ProjectState, Scope, SHADCN,
 };
 use super::{
-    invalid, repository, Content, Item, ItemKind, Package, PackageFile, PackageKind, MAX_FILES,
+    invalid, pin, repository, Content, Item, ItemKind, Package, PackageFile, PackageKind, MAX_FILES,
 };
+use crate::acp::isolation::{asked_variables, takes_value};
 use crate::design_systems::marketplace;
 use crate::error::AppResult;
 use crate::workspace::WorkspaceState;
@@ -113,6 +117,34 @@ impl Current {
                 store.project(repo)?.check_origin(self, &default, key, plugin)
             }
         }
+    }
+
+    /// Whether what counts here for `key` is the approval of the default, and not one of the project.
+    pub(super) fn uses_default(&self, state: &ProjectState, key: &str) -> bool {
+        !state.packages.get(&self.profile).is_some_and(|own| own.contains_key(key))
+    }
+
+    /// Where the approval that counts for `key` in this project is, and its keys with it.
+    fn key_scope(&self, state: &ProjectState, key: &str) -> AppResult<KeyScope> {
+        Ok(match self.uses_default(state, key) {
+            true => KeyScope::Default(self.default_key.clone()),
+            false => KeyScope::Project { repo: self.opened()?.into(), profile: self.profile.clone() },
+        })
+    }
+
+    /// `Selected::keys` of a package of this project.
+    pub(super) fn vault_ids(
+        &self,
+        state: &ProjectState,
+        found: &Found,
+    ) -> AppResult<BTreeMap<String, BTreeMap<String, String>>> {
+        let scope = self.key_scope(state, &found.key)?;
+        let mut ids: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        for key in keys_of(&scope, found.approval.iter().map(|approval| (&found.key, approval))) {
+            let id = key.id();
+            ids.entry(key.server).or_default().insert(key.variable, id);
+        }
+        Ok(ids)
     }
 
     /// What the person agrees to when they connect.
@@ -363,6 +395,18 @@ pub(crate) struct Seen {
     pub digest: String,
 }
 
+/// The variable of a server that the person saw on the screen.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AskedKey {
+    /// `Package::key`.
+    pub package: String,
+    /// Of the files of the package.
+    pub digest: String,
+    /// Item id.
+    pub server: String,
+    pub variable: String,
+}
+
 type ReadDefault<'a> = &'a dyn Fn() -> AppResult<DefaultSet>;
 
 /// The workspace and the app data, for a change that may touch both.
@@ -383,14 +427,17 @@ impl Place<'_> {
         change: impl FnOnce(&mut ProjectState, &mut Option<Choice>, ReadDefault) -> AppResult<()>,
     ) -> AppResult<()> {
         let (repo, mut saved) = (self.current.opened()?, false);
-        let done = self.store.update_project(repo, |state| {
+        let (key, lost) = (&self.current.default_key, Cell::new(false));
+        let change = |state: &mut ProjectState| {
             let mut choice = self.current.choice.clone();
-            let (key, lost) = (&self.current.default_key, Cell::new(false));
             change(state, &mut choice, &|| {
                 let (set, is_damaged) = self.store.read_default(key)?;
                 lost.set(is_damaged);
                 Ok(set)
             })?;
+            Ok(choice)
+        };
+        let done = self.store.update_project_from(repo, Some(key), change, |choice| {
             if choice != self.current.choice {
                 self.save_choice(&self.current.choice, choice)?;
                 saved = true;
@@ -561,6 +608,7 @@ impl Place<'_> {
             let known = set.packages.get(key);
             check_source(known, &new)?;
             new.on.retain(|id| known.is_some_and(|it| it.on.contains(id)));
+            new.keys = self.carried(key, known, &new);
             set.packages.insert(key.into(), new);
             Ok(())
         };
@@ -667,7 +715,9 @@ impl Place<'_> {
     pub fn approve(&self, scope: &Scope, key: &str, mut approval: Approval) -> AppResult<()> {
         if let Scope::Default(default) = scope {
             let change = |set: &mut DefaultSet| {
-                check_source(set.packages.get(key), &approval)?;
+                let known = set.packages.get(key);
+                check_source(known, &approval)?;
+                approval.keys = self.carried(key, known, &approval);
                 put(&mut set.packages, key.into(), approval);
                 Ok(())
             };
@@ -688,6 +738,7 @@ impl Place<'_> {
                 approval.on.extend(on.map(|(id, _)| id.clone()));
             }
             let on = approval.on.clone();
+            approval.keys = self.carried(key, own.get(key), &approval);
             own.insert(key.into(), approval);
             // Not on yet, so it takes the name of a server from the others, as when the person turns it on.
             let named = choice.packages.remove(key);
@@ -703,6 +754,20 @@ impl Place<'_> {
         })
     }
 
+    /// The keys of `old` that `new`, whose files are saved, can have in its place. Read from what is approved now, and
+    /// not from the review, because a key can be given while the person reads it.
+    fn carried(&self, key: &str, old: Option<&Approval>, new: &Approval) -> SavedKeys {
+        let Some(old) = old.filter(|old| !old.keys.is_empty()) else {
+            return SavedKeys::new();
+        };
+        let load = |approval| load(self.store, key, approval).filter(|_| old.digest != new.digest);
+        let changes = load(new).zip(load(old)).map(|(new, before)| {
+            let changes = changed((&new.0, &Index::new(&new.1)), (&before.0, &Index::new(&before.1)), &old.on);
+            (new.0, changes)
+        });
+        kept_keys(old, &new.digest, changes.as_ref().map(|(new, changes)| (new, changes)))
+    }
+
     /// The person reviewed the plugin `key`, and `plugin.on` is everything that they left on: the rest is off,
     /// even if it was on before. `before` is the digest that was approved here when the review was done, because
     /// what it says that changed is only true for that one.
@@ -710,7 +775,7 @@ impl Place<'_> {
         &self,
         scope: &Scope,
         key: &str,
-        plugin: Approval,
+        mut plugin: Approval,
         files: &[PackageFile],
         before: Option<&str>,
     ) -> AppResult<()> {
@@ -725,13 +790,14 @@ impl Place<'_> {
             false => Err(invalid(REVIEW)),
         };
         // Nothing is on until the names of its servers are taken from the others.
-        let new = Approval { on: BTreeSet::new(), ..plugin.clone() };
+        let off = |plugin: &Approval| Approval { on: BTreeSet::new(), ..plugin.clone() };
         if let Scope::Default(default) = scope {
             let change = |set: &mut DefaultSet| {
                 check_origin([(DEFAULT, &set.packages)], key, &plugin)?;
                 check_before(set.packages.get(key))?;
                 save()?;
-                set.packages.insert(key.into(), new);
+                plugin.keys = self.carried(key, set.packages.get(key), &plugin);
+                set.packages.insert(key.into(), off(&plugin));
                 let found = read(self.store, true, None, &set.packages);
                 for (key, id) in turn_on(&found, key, &on)? {
                     if let Some(other) = set.packages.get_mut(&key) {
@@ -748,15 +814,90 @@ impl Place<'_> {
             current.check_connected(state)?;
             let offered = self.offered(state, choice, default)?;
             state.check_origin(current, &offered, key, &plugin)?;
-            check_before(approvals(current, state, default)?.get(key))?;
+            let approved = approvals(current, state, default)?;
+            check_before(approved.get(key))?;
             save()?;
+            plugin.keys = self.carried(key, approved.get(key), &plugin);
             let choice = self.customize(state, choice, default)?;
             let own = state.packages.entry(current.profile.clone()).or_default();
-            own.insert(key.into(), new);
+            own.insert(key.into(), off(&plugin));
             choice.packages.remove(key);
             let found = read(self.store, true, Some(choice), own);
             use_only(&found, choice, own, key, on, &BTreeSet::new())
         })
+    }
+
+    /// Saves the key of a server in the vault, or removes it with an empty `value`. It belongs to the approval of
+    /// `scope`: a project never writes a key of its default, which would also reach the other projects.
+    pub fn set_key(&self, scope: &Scope, asked: &AskedKey, value: &str) -> AppResult<()> {
+        if asked.package == "repository" {
+            return Err(invalid("Um MCP do repositório não pode ter uma chave guardada no Braid."));
+        }
+        let (scope, approval) = match scope {
+            Scope::Default(default) => {
+                let approval = self.store.default_set(default)?.packages.remove(&asked.package);
+                (KeyScope::Default(default.clone()), approval)
+            }
+            Scope::Project(repo) => {
+                let state = self.store.project(repo)?;
+                self.current.check_connected(&state)?;
+                let default = || self.store.default_set(&self.current.default_key);
+                let approval = approvals(self.current, &state, default)?.remove(&asked.package);
+                let of = self.current.key_scope(&state, &asked.package)?;
+                if approval.is_some() && matches!(of, KeyScope::Default(_)) {
+                    return Err(invalid(format!(
+                        "Este pacote vem do padrão do {}. Informe a chave em Configurações: ela vale para os projetos que usam esse padrão.",
+                        self.current.system
+                    )));
+                }
+                (of, approval)
+            }
+        };
+        let approval = approval.ok_or_else(|| invalid(GONE))?;
+        if approval.digest != asked.digest {
+            return Err(invalid("Este pacote mudou. Confira o conteúdo de novo."));
+        }
+        let names = approval.keys.get(&asked.server);
+        let is_saved = names.is_some_and(|names| names.contains(&asked.variable));
+        let key = KeyRef {
+            scope,
+            package: asked.package.clone(),
+            digest: asked.digest.clone(),
+            server: asked.server.clone(),
+            variable: asked.variable.clone(),
+        };
+        let vault = self.store.vault();
+        if value.is_empty() {
+            // Also when the files of the package were lost. The vault goes first: a key that it did not remove
+            // still has its name here, and the person can try again.
+            if is_saved {
+                vault.remove(&key.id())?;
+                // The one of macOS does not tell when it could not.
+                if vault.get(&key.id())?.is_some() {
+                    return Err(invalid("O cofre de senhas do sistema não removeu a chave. Tente de novo."));
+                }
+                self.store.note_key(&key, false)?;
+            }
+            return Ok(());
+        }
+        check_value(value)?;
+        let (package, _) = load(self.store, &asked.package, &approval).ok_or_else(|| invalid(REVIEW))?;
+        let item = package.items.iter().find(|item| item.id == asked.server);
+        let Some(Content::Mcp(spec)) = item.map(|item| &item.content) else {
+            return Err(invalid("Este item não é um MCP do pacote."));
+        };
+        if !asked_variables(spec).contains(&*asked.variable) {
+            return Err(invalid("Este MCP não pede essa variável."));
+        }
+        if let Some(reason) = pin::key_refusal(spec) {
+            return Err(invalid(reason));
+        }
+        if !takes_value(spec, &asked.variable, value) {
+            return Err(invalid(CITES));
+        }
+        vault.set(&key.id(), value)?;
+        // Also when it had a name, because the package can be gone by now. Then nobody would find the value later.
+        self.store.note_key(&key, true).inspect_err(|_| self.store.remove_unnamed(&key))
     }
 
     pub fn set_braid(&self, scope: &Scope, enabled: bool) -> AppResult<()> {

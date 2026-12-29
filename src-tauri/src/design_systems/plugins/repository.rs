@@ -240,6 +240,7 @@ pub(crate) fn included(
                 unsupported: Vec::new(),
             },
             files,
+            keys: BTreeMap::new(),
         }),
         instructions: (!texts.is_empty()).then(|| texts.join("\n\n")),
         excluded_skills,

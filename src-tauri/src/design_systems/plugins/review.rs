@@ -12,7 +12,7 @@
 use super::active::ItemState;
 use super::assemble::build;
 use super::catalog::{self, is_reserved, Origin as Place, Resolved};
-use super::changes::{changed, gone, Changes, Removed};
+use super::changes::{changed, gone, kept_keys, Changes, Removed};
 use super::cited::{uses, Index};
 use super::commands::{self, blocking, needs_key, resolve_scope, AgentSetup, SetupPackage};
 use super::download::{self, failed, Hosts, GITHUB};
@@ -274,6 +274,7 @@ fn draft(
             commit: found.commit.clone(),
             content: found.content,
         }),
+        ..Default::default()
     };
     asked.current.check_origin(&asked.store, &asked.scope, &key, &approval)?;
     let mut others = asked.current.found(&asked.store, &asked.scope)?;
@@ -309,16 +310,21 @@ fn draft(
     }
 
     let off = off(&asked.current, &asked.scope, &package, old.as_ref());
-    let asks_key = |id: &str| package.items.iter().any(|it| it.id == id && needs_key(it, &asked.config));
-    let is_on = |id: &String| {
-        !off.contains(id) && !asks_key(id) && !taken.iter().any(|link| link.id == *id)
-    };
-    let on: Vec<_> = package.items.iter().map(|item| item.id.clone()).filter(is_on).collect();
     let approved = old.as_ref().and_then(|it| Some((it, it.approval.as_ref()?)));
     let mut changes = approved.and_then(|(old, approval)| {
         let files = Index::new(old.files.as_ref()?);
         Some(changed((&reviewed, &index), (&old.package, &files), &approval.on))
     });
+    // The ones that the installation keeps, by the same rule.
+    let new = changes.as_ref().map(|changes| (&reviewed, changes));
+    let keys = approved.map(|(_, old)| kept_keys(old, &approval.digest, new)).unwrap_or_default();
+    let asks_key = |id: &str| {
+        package.items.iter().any(|it| it.id == id && needs_key(it, &asked.config, keys.get(id)))
+    };
+    let is_on = |id: &String| {
+        !off.contains(id) && !asks_key(id) && !taken.iter().any(|link| link.id == *id)
+    };
+    let on: Vec<_> = package.items.iter().map(|item| item.id.clone()).filter(is_on).collect();
     let previous = approved.and_then(|(_, approval)| approval.listed.as_ref()).map(|it| it.repository.clone());
     let review = PackageReview {
         token: token.clone(),
@@ -337,7 +343,7 @@ fn draft(
         package: commands::package(
             Found {
                 key,
-                approval: Some(approval.clone()),
+                approval: Some(Approval { keys: keys.clone(), ..approval.clone() }),
                 states: package.items.iter().map(|item| {
                     // Whoever shows it says that it needs a key, checked or not.
                     let is_on = on.contains(&item.id) || asks_key(&item.id);
@@ -347,6 +353,7 @@ fn draft(
                 files: Some(Vec::new()),
             },
             &asked.config,
+            matches!(asked.scope, Scope::Default(_)),
         ),
         on,
         depends,
@@ -366,7 +373,7 @@ fn build_with(
     files: &[PackageFile],
     on: impl Iterator<Item = String>,
 ) -> AppResult<super::assemble::Built> {
-    build(store, &[&Selected { package: package.clone(), files: files.to_vec(), on: on.collect() }])
+    build(store, &[&Selected { package: package.clone(), files: files.to_vec(), on: on.collect(), keys: BTreeMap::new() }])
 }
 
 /// What the person or the choice of the project already has off. What is new comes on, except a hook that takes

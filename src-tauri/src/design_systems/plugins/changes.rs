@@ -2,8 +2,11 @@
 //! explained by an item is told by its file: an empty answer means that nothing in the package changed.
 
 use super::cited::{cited, Index};
-use super::format::{inside, shown, ENTRY};
-use super::{Content, Item, ItemKind, Package, PackageFile};
+use super::format::{inside, shown, ENTRY, HOOKS, MANIFESTS, SERVERS};
+use super::secrets::SavedKeys;
+use super::store::Approval;
+use super::{Content, Item, ItemKind, McpSpec, Package, PackageFile};
+use crate::acp::isolation::texts;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,6 +20,9 @@ pub(super) struct Changes {
     pub total: usize,
     #[serde(skip)]
     pub removed: Vec<Removed>,
+    /// Whether a file that a server can load is another one, also when an item explains it.
+    #[serde(skip)]
+    pub has_other_code: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,6 +65,37 @@ pub(super) fn gone(new: &Package, old: &Package, on: &BTreeSet<String>) -> Vec<R
     gone.collect()
 }
 
+/// The keys that go from `old` to the files of `digest`: the ones of the servers that are the same, with the files that
+/// they use. One that starts from a folder of the plugin can load any file of it, and no text tells which, so it only
+/// keeps its keys when none of them changed. None when nobody knows what changed.
+pub(super) fn kept_keys(old: &Approval, digest: &str, new: Option<(&Package, &Changes)>) -> SavedKeys {
+    if old.digest == digest {
+        return old.keys.clone();
+    }
+    let Some((new, changes)) = new else {
+        return SavedKeys::new();
+    };
+    let is_same = |id: &str| {
+        let item = new.items.iter().find(|item| item.id == id);
+        item.is_some_and(|item| !(changes.has_other_code && loads_files(item)))
+            && !changes.items.iter().any(|item| item.id == id)
+    };
+    old.keys.iter().filter(|(id, _)| is_same(id)).map(|(id, names)| (id.clone(), names.clone())).collect()
+}
+
+fn loads_files(item: &Item) -> bool {
+    let Content::Mcp(spec @ McpSpec::Local { .. }) = &item.content else {
+        return false;
+    };
+    // Also without the braces, which a shell takes.
+    texts(spec).iter().any(|text| ["CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA"].iter().any(|name| text.contains(name)))
+}
+
+/// Leaves out the texts, and what defines the items: a new version number would take every key.
+fn is_code(path: &str) -> bool {
+    !path.ends_with(".md") && ![ENTRY, HOOKS, SERVERS].contains(&path) && !MANIFESTS.contains(&path)
+}
+
 fn removed(item: &Item) -> Removed {
     Removed { kind: item.kind.id(), name: item.name.clone() }
 }
@@ -82,6 +119,7 @@ pub(super) fn changed(new: (&Package, &Index), old: (&Package, &Index), on: &BTr
     }
     gone.retain(|item| on.contains(&item.id));
     let mut files = other_files(new.1, old.1);
+    let has_other_code = files.iter().any(|(path, _)| is_code(path));
     files.retain(|(path, _)| !explained.contains(path));
     let total = files.len();
     files.truncate(MAX_SHOWN_FILES);
@@ -95,6 +133,7 @@ pub(super) fn changed(new: (&Package, &Index), old: (&Package, &Index), on: &BTr
         files: files.collect(),
         total,
         removed: gone.into_iter().map(removed).collect(),
+        has_other_code,
     }
 }
 

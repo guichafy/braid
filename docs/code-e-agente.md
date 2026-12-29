@@ -110,7 +110,7 @@ Um agente **Personalizado** não é isolado: além dos MCPs enviados, ele usa a 
 
 Um item com problema não impede a conexão. **O que o agente recebe** lista o que vai na próxima conexão e o motivo de cada ausência:
 
-- **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`. As chaves dos provedores, como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, sempre contam como ausentes, para o autor de um MCP não poder pedir a chave do agente. Nesse caso, o aviso é `O Braid não entrega a chave de um agente (<NOME>) a um MCP`. O item mostra os nomes das variáveis que o MCP pede, com essas chaves primeiro.
+- **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`. As chaves dos provedores informadas em **Configurações**, como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, contam como ausentes, para o autor de um MCP não poder pedir a chave do agente. Nesse caso, o aviso também diz que a chave do agente não vai para um MCP. O item mostra os nomes das variáveis que o MCP pede, com essas chaves primeiro.
 - **Sobra uma citação:** o MCP fica fora se algum texto dele, até um nome, ainda tiver `${` depois de o Braid preencher as variáveis. O agente poderia trocar a citação por uma variável dele. Isso vale também para o valor de uma variável informada em **Configurações**.
 - **Falta o npx:** ficam fora só os MCPs que dependem dele. O npx instala e executa a versão fixada de cada pacote sob demanda.
 - **Os arquivos mudaram:** o pacote fica fora se os arquivos guardados não forem os aprovados ou não puderem ser montados.

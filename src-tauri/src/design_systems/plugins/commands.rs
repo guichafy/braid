@@ -6,15 +6,16 @@ use super::address::address;
 use super::download::{is_commit, is_plain, ROOT};
 use super::format::exact;
 use super::project::{
-    self, approvals, choice, is_builtin, is_connected, read, turned_on, Current, Found, Place, Seen,
+    self, approvals, choice, is_builtin, is_connected, read, turned_on, AskedKey, Current, Found, Place, Seen,
 };
 use super::repository::{self, hook_lines, joined, limited, program, HookPlace, RepositoryItem};
+use super::secrets::Key;
 use super::session::{missing, plan, Answered, Delivery};
 use super::store::{
     builtin_approvals, default_key, DefaultSet, Origin, PluginStore, ProjectState, Scope, SetupScope, SHADCN,
 };
 use super::{invalid, pin, Content, Item, McpSpec, NamedServer, PackageKind};
-use crate::acp::isolation::MissingInput;
+use crate::acp::isolation::{asked_variables, MissingInput};
 use crate::acp::protocol::AcpHarnessConfig;
 use crate::acp::turn::Mode;
 use crate::design_systems::marketplace::{self, Market};
@@ -22,7 +23,7 @@ use crate::error::AppResult;
 use crate::workspace::WorkspaceState;
 use crate::ManagedAppState;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tauri::State;
 
@@ -45,6 +46,12 @@ pub(crate) struct SetupItem {
     remote: bool,
     warnings: Vec<String>,
     state: ItemState,
+    /// Names of the variables that an MCP asks for, also the ones that have a default.
+    variables: Vec<String>,
+    /// The ones of `variables` that have a key in the vault. In a review, the ones that keep it.
+    saved_keys: Vec<String>,
+    /// Why Braid does not keep a key for this MCP. `None` when it can have one.
+    key_refusal: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +71,8 @@ pub(crate) struct SetupPackage {
     digest: String,
     /// `false` when only its name is known, because nobody approved it here or its files changed.
     known: bool,
+    /// The approval is the one of the default, and so its keys are given there.
+    in_default: bool,
     items: Vec<SetupItem>,
     unsupported: Vec<String>,
 }
@@ -265,7 +274,11 @@ impl Asked {
             braid,
             notice,
             connects,
-            packages: found.into_iter().map(|it| package(it, config)).collect(),
+            packages: found.into_iter().map(|it| {
+                let state = state.as_ref().map(|(_, state)| state);
+                let in_default = state.is_none_or(|state| current.uses_default(state, &it.key));
+                package(it, config, in_default)
+            }).collect(),
             repository: repository.unwrap_or_default(),
             market,
             default_update,
@@ -359,7 +372,8 @@ fn repository_item(
     }
 }
 
-pub(super) fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
+pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool) -> SetupPackage {
+    let in_default = in_default && found.approval.is_some();
     let approval = found.approval.clone().unwrap_or_default();
     let builtin = is_builtin(&approval);
     // Only what is public can be shown as it is: a source added by hand can have private addresses.
@@ -367,9 +381,14 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
     let items = found.package.items.iter();
     let items = items.map(|item| {
         let mut state = found.state(&item.id);
-        if state == ItemState::On && needs_key(item, config) {
+        let saved = approval.keys.get(&item.id);
+        if state == ItemState::On && needs_key(item, config, saved) {
             state = ItemState::NeedsKey;
         }
+        let asked: Vec<_> = match &item.content {
+            Content::Mcp(spec) => asked_variables(spec).into_iter().map(str::to_owned).collect(),
+            _ => Vec::new(),
+        };
         SetupItem {
             id: item.id.clone(),
             kind: item.kind.id(),
@@ -379,6 +398,12 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
             remote: matches!(item.content, Content::Mcp(McpSpec::Remote { .. })),
             warnings: item.warnings.iter().cloned().chain(pin::warnings(item)).collect(),
             state,
+            saved_keys: saved.into_iter().flatten().cloned().collect(),
+            variables: asked,
+            key_refusal: match &item.content {
+                Content::Mcp(spec) => pin::key_refusal(spec),
+                _ => None,
+            },
         }
     });
     SetupPackage {
@@ -393,6 +418,7 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig) -> SetupPackage {
         builtin,
         digest: approval.digest,
         known: found.files.is_some(),
+        in_default,
         key: found.key,
         name: found.package.name,
         summary: found.package.summary,
@@ -415,8 +441,9 @@ fn page(from: &Origin) -> Option<String> {
     folder.filter(|_| is_known).map(|folder| format!("https://github.com/{}/tree/{}{folder}", from.repository, from.commit))
 }
 
-/// A variable that is not in **Configurações**. The connection leaves the server out for the same reason.
-pub(super) fn needs_key(item: &Item, config: &AcpHarnessConfig) -> bool {
+/// A variable that has no value in **Configurações** nor a key in `saved`. The connection leaves the server out for
+/// the same reason.
+pub(super) fn needs_key(item: &Item, config: &AcpHarnessConfig, saved: Option<&BTreeSet<String>>) -> bool {
     let Content::Mcp(spec) = &item.content else {
         return false;
     };
@@ -427,6 +454,8 @@ pub(super) fn needs_key(item: &Item, config: &AcpHarnessConfig) -> bool {
         plugin_root: PathBuf::from("plugin"),
         plugin_data: PathBuf::from("data"),
         project: None,
+        npx_folder: Some(PathBuf::from("npx")),
+        keys: saved.into_iter().flatten().map(|name| (name.clone(), Key::Saved(String::new()))).collect(),
     };
     matches!(missing(&server, config, None, Some(Path::new("npx"))), Some(MissingInput::Key(_)))
 }
@@ -637,6 +666,41 @@ pub(crate) async fn set_braid_mcp(
     change(&state, scope, move |place, scope| place.set_braid(scope, enabled)).await
 }
 
+/// `shown` is what was on the screen, which a default does not need: its key tells which one it is. An empty `value`
+/// removes. Nothing here answers, logs or repeats the value, not even an error.
+pub(super) async fn set_key(
+    state: &ManagedAppState,
+    scope: SetupScope,
+    shown: Option<Shown>,
+    asked: AskedKey,
+    value: String,
+) -> AppResult<AgentSetup> {
+    let work = move |place: Place, scope: &Scope| {
+        if matches!(scope, Scope::Project(_)) {
+            let shown = shown.ok_or_else(|| invalid(project::MOVED))?;
+            place.current.check_shown(&shown.project, &shown.profile)?;
+        }
+        place.set_key(scope, &asked, &value)
+    };
+    change(state, scope, work).await
+}
+
+/// `digest` is the one of the content that the person saw, and `server` is the id of the item in `package`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn set_server_key(
+    scope: SetupScope,
+    shown: Option<Shown>,
+    package: String,
+    digest: String,
+    server: String,
+    variable: String,
+    value: String,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<AgentSetup> {
+    set_key(&state, scope, shown, AskedKey { package, digest, server, variable }, value).await
+}
+
 /// `hash` is the one of the content that the person saw.
 #[tauri::command]
 pub(crate) async fn set_repository_item(
@@ -704,6 +768,7 @@ pub(crate) async fn get_agent_delivery(state: State<'_, ManagedAppState>) -> App
 
 #[cfg(test)]
 pub(in crate::design_systems) mod tests {
+    use super::super::secrets::tests::MemoryVault;
     use super::super::store::{builtin, Approval};
     use super::super::{Choice, PackageFile};
     use super::*;
@@ -736,6 +801,7 @@ pub(in crate::design_systems) mod tests {
         pub agent: Recorded,
         pub repo: PathBuf,
         pub store: PluginStore,
+        pub vault: Arc<MemoryVault>,
         pub state: ManagedAppState,
     }
 
@@ -799,9 +865,11 @@ pub(in crate::design_systems) mod tests {
         }
 
         pub fn with(agent: Recorded) -> Self {
+            let vault = Arc::new(MemoryVault::default());
             let store = PluginStore::in_data(&agent.folder.path().canonicalize().unwrap().join("data"));
+            let store = store.with_vault(vault.clone());
             let repo = agent.repo();
-            Self { state: state(&agent, &store, &repo), agent, repo, store }
+            Self { state: state(&agent, &store, &repo), agent, repo, store, vault }
         }
 
         /// The same computer, with another project.
@@ -864,7 +932,7 @@ pub(in crate::design_systems) mod tests {
                 version: "0123456789abcdef0123456789abcdef01234567".into(),
                 digest: self.store.save_files(files).unwrap(),
                 on: ids(on),
-                listed: None,
+                ..Default::default()
             }
         }
 

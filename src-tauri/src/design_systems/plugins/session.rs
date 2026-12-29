@@ -12,12 +12,12 @@ use super::repository::{self, included, reason, Found, Included, RepositoryItem}
 use super::store::PluginStore;
 use super::{invalid, ItemKind, McpSpec, NamedServer, Selected, Setup};
 use crate::acp::client::SENT_BRAID;
-use crate::acp::isolation::{server_json, MissingInput};
+use crate::acp::isolation::{missing_input, MissingInput};
 use crate::acp::protocol::{sent_server, AcpHarnessConfig, AgentProvider};
 use crate::acp::providers::{display_name, is_devin_cloud, is_local_devin, refuses_items, takes_only_servers};
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const REPOSITORY: &str = "Encontrados no repositório";
@@ -140,9 +140,10 @@ pub(crate) fn plan(
 
     let (mut selected, mut taken) = (Vec::new(), BTreeSet::new());
     let found = match (store, &state) {
-        (Some(store), Ok(state)) => approvals(current, state, || store.default_set(&current.default_key)).map(|approved| {
+        (Some(store), Ok(state)) => approvals(current, state, || store.default_set(&current.default_key)).and_then(|approved| {
             let connected = is_connected(current, state);
-            read(store, connected, choice(current, state).as_ref(), &approved)
+            let found = read(store, connected, choice(current, state).as_ref(), &approved);
+            found.into_iter().map(|it| Ok((current.vault_ids(state, &it)?, it))).collect()
         }),
         _ => Ok(Vec::new()),
     };
@@ -154,7 +155,7 @@ pub(crate) fn plan(
         notices.push(lists.unread(error));
         Default::default()
     });
-    for it in found {
+    for (keys, it) in found {
         let digest = it.approval.as_ref().map_or("", |it| &it.digest);
         let digits = digest.get(..12).unwrap_or_default();
         let mut on = BTreeSet::new();
@@ -186,6 +187,7 @@ pub(crate) fn plan(
                 package: it.package,
                 files,
                 on,
+                keys,
             });
         }
     }
@@ -314,6 +316,8 @@ fn add_repository(
         package: package.clone(),
         files: files.clone(),
         on,
+        // The person gives a key to what they approved, and this comes from the repository.
+        keys: BTreeMap::new(),
     })
 }
 
@@ -445,7 +449,7 @@ pub(super) fn missing(
     http: Option<bool>,
     npx: Option<&Path>,
 ) -> Option<MissingInput> {
-    server_json(server, npx, http.unwrap_or(true), &config.env).err()
+    missing_input(server, npx, http.unwrap_or(true), &config.env)
 }
 
 /// Names the skills that the session received, from `AcpSessionInfo::sent`.
@@ -630,7 +634,7 @@ mod tests {
             }
             assert_eq!(state_of(&screen.get().await, "plugin:team/mcp:keyed"), "needsKey");
             let left = screen.left().await;
-            let reason = |name: &str| format!("O Braid não entrega a chave de um agente ({name}) a um MCP.");
+            let reason = |name: &str| format!("Falta a variável {name}. A chave do agente, em Configurações, não vai para um MCP.");
             assert_eq!(left["plugin:team/mcp:keyed"], reason("ANTHROPIC_API_KEY"));
             assert_eq!(left["repository/mcp:header"], reason("ANTHROPIC_API_KEY"));
             assert_eq!(left["repository/mcp:other"], reason("WINDSURF_API_KEY"));

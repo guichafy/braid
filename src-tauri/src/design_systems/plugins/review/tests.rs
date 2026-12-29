@@ -2,6 +2,7 @@ use super::super::commands::tests::*;
 use super::super::changes::MAX_SHOWN_FILES;
 use super::super::download::tests::{serve, text_blob, tree_of, COMMIT};
 use super::super::format::digest;
+use super::super::secrets::tests::give;
 use super::super::store::Approval;
 use super::super::{assemble, read_package, McpSpec, PackageFile, PackageKind, Selected};
 use super::*;
@@ -303,13 +304,52 @@ async fn a_server_without_its_key_is_not_sent() {
     assert!(!sent.iter().any(|id| id.ends_with("mcp:keyed") || id.ends_with("mcp:remote")), "{sent:?}");
 }
 
+/// What stays informed is known before the person agrees, and is what they find later.
+#[tokio::test]
+async fn an_update_says_which_servers_keep_their_keys() {
+    let screen = screen().await;
+    let version = |script: &str| {
+        let asks = |argument: &str, name: &str| json!({ "command": "node", "args": [argument], "env": { "KEY": format!("${{{name}}}") } });
+        let servers = json!({
+            "late": asks("late", "LATE_KEY"),
+            "same": asks("same", "SAME_KEY"),
+            "script": asks("${CLAUDE_PLUGIN_ROOT}/server.js", "SCRIPT_KEY"),
+        });
+        [plugin("tools", &["lint"], servers), vec![file("server.js", script)]].concat()
+    };
+    let servers = ["mcp:late", "mcp:same", "mcp:script"];
+    installed(&screen, COMMIT, &version("one")).await;
+    screen.turn(TOOLS, &servers, true).await.unwrap();
+    for key in [("mcp:same", "SAME_KEY"), ("mcp:script", "SCRIPT_KEY")] {
+        give(&screen.state, project(), TOOLS, key, "PRIVATE").await.unwrap();
+    }
+    screen.vault.calls();
+    list(&screen, SECOND);
+    let host = Remote::default().tools(SECOND, &version("two")).host().await;
+    let review = reviewed(&screen, &host, project()).await.unwrap();
+    assert!(screen.vault.calls().is_empty() && !review.to_string().contains("PRIVATE"));
+    let keys = |of: &Value, id: &str| (list_of(&item(of, id)["savedKeys"]), list_of(&item(of, id)["variables"]));
+    assert_eq!(keys(&review, "mcp:same"), (vec!["SAME_KEY".into()], vec!["SAME_KEY".into()]));
+    assert_eq!(keys(&review, "mcp:script"), (vec![], vec!["SCRIPT_KEY".into()]));
+    let shown = servers.map(|id| text(&item(&review, id)["state"]));
+    assert_eq!(shown, ["needsKey", "on", "needsKey"]);
+    assert_eq!(list_of(&review["on"]), ["mcp:same", "skill:lint"]);
+
+    // One more, while they read.
+    give(&screen.state, project(), TOOLS, ("mcp:late", "LATE_KEY"), "PRIVATE").await.unwrap();
+    let setup = approved(&screen, project(), &review, &servers).await.unwrap();
+    let found = servers.map(|id| state_of(&setup, &format!("{TOOLS}/{id}")));
+    assert_eq!(found, ["on", "on", "needsKey"]);
+    assert_eq!((own(&screen).keys.len(), screen.vault.values().len()), (2, 2));
+}
+
 /// The arguments of a server, as a session starts it.
 fn started(screen: &Screen, name: &str) -> Vec<String> {
     let approval = own(screen);
     let mut files = screen.store.load_files(&approval.digest).unwrap();
     assert_eq!(digest(&files), approval.digest);
     let package = read_package(PackageKind::Plugin, &mut files, None).unwrap();
-    let setup = assemble::assemble(&screen.store, &[Selected { package, files, on: approval.on }]).unwrap();
+    let setup = assemble::assemble(&screen.store, &[Selected { package, files, on: approval.on, keys: BTreeMap::new() }]).unwrap();
     let server = setup.servers.into_iter().find(|server| server.name == name).unwrap();
     match server.spec {
         McpSpec::Local { command, args, .. } => [vec![command], args].concat(),

@@ -53,7 +53,7 @@ Um plugin pode ser o repositório inteiro. Quando ele é a raiz da própria font
 
 ## Revisão de um plugin
 
-Todo plugin de uma fonte passa por uma revisão, na instalação e em cada atualização. O Braid baixa os arquivos no commit exato, confere o hash de cada um e mostra os comandos como eles rodam. Nada do plugin é executado, e nada é gravado antes da aprovação: a versão aprovada continua em uso se a revisão falhar ou for abandonada. A aprovação vale só para o conteúdo revisado, uma vez, no projeto ou no padrão em que a revisão foi feita.
+Todo plugin de uma fonte passa por uma revisão, na instalação e em cada atualização. O Braid baixa os arquivos no commit exato, confere o hash de cada um e mostra os comandos como o autor os escreveu, com a versão do npm já fixada. Ao iniciar um MCP com `npx`, o Braid só acrescenta a opção `--prefix`, explicada no fim desta seção. Nada do plugin é executado, e nada é gravado antes da aprovação: a versão aprovada continua em uso se a revisão falhar ou for abandonada. A aprovação vale só para o conteúdo revisado, uma vez, no projeto ou no padrão em que a revisão foi feita.
 
 A revisão não diz quem publicou um commit. O GitHub também entrega commits de forks no endereço do repositório original.
 
@@ -73,7 +73,12 @@ A revisão não diz quem publicou um commit. O GitHub também entrega commits de
 O que a revisão não garante:
 
 - A versão exata vale para o pacote citado. As dependências dele ainda são resolvidas quando o MCP inicia.
-- O MCP inicia na pasta do projeto. O `.npmrc` do projeto e o da pessoa continuam valendo e podem mudar de onde o pacote vem. O plugin não escolhe essa pasta: o campo `cwd` não é usado.
+- O MCP inicia na pasta do projeto. O plugin não escolhe essa pasta: o campo `cwd` não é usado.
+- Quando o comando do MCP é o `npx`, o `.npmrc` e o `node_modules` do projeto não escolhem o pacote do MCP: o Braid passa `--prefix` com uma pasta da sessão. O `~/.npmrc` da pessoa continua valendo e pode mudar de onde o pacote vem. O `npmrc` global do npm, em `<prefixo>/etc/npmrc`, deixa de valer. Se a empresa usa um registry próprio, configure-o em `~/.npmrc`.
+- O npx reaproveita o cache da pessoa. Se o mesmo pacote e versão já tiverem rodado com o registry de um projeto, essa cópia volta a rodar.
+- `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` e `uv run` podem seguir arquivos do projeto e trocar o código do MCP. Eles continuam aceitos, mas o Braid não guarda chaves para eles. Isso vale para o comando do MCP: se um script do plugin iniciar um desses programas, ou o `npx`, o Braid não percebe, e o projeto ainda pode trocar o que roda. O `uvx` só lê a configuração da pessoa, e uma imagem do `docker` tem o hash do conteúdo. Não foi conferido o que `pipx`, `go run` e os interpretadores, como `python -m`, leem do projeto.
+- Ao rodar um pacote, o npx sempre põe o `node_modules/.bin` do projeto e das pastas acima dele antes do `PATH`, mesmo com `--prefix`. Se houver um `node` ali, é ele que executa o MCP, e recebe a chave. Nos outros MCPs, um programa chamado pelo nome vem do `PATH` do agente. Informe chaves só em projetos de confiança.
+- Um MCP do `.mcp.json` do próprio repositório roda como o repositório configurou, sem `--prefix`, e não pode ter chave.
 - Um hook ou script que baixa código, por exemplo com `curl` ou `npm install`, é aceito com um aviso. O Braid não interpreta scripts, então a falta de aviso não prova que nada é baixado. Só um comando que apenas roda um arquivo do plugin ou um pacote com versão exata fica sem o aviso geral. Um pacote que é um interpretador ou só inicia outro programa, como `node`, `bun`, `tsx`, `zx` ou `python`, traz o aviso mesmo com versão exata, porque ela não diz o que roda. Se o pacote vier de `-p`, `--from` ou `--spec`, o comando precisa ter o nome dele. Se o próprio pacote for um programa que baixa outros, como o `pnpm`, o que ele baixa segue as mesmas regras. Uma variável no lugar do programa ou do arquivo, fora a pasta do plugin, traz o aviso, mesmo com valor padrão. Em um hook, basta ela aparecer no comando.
 
 - **Nome.** A chave é o nome do manifesto, que pode ser diferente do nome na lista. `braid` e `shadcn` são reservados. Um nome já usado por um plugin de outra origem é recusado, inclusive em outro perfil do projeto ou no padrão. Se um plugin instalado mudar de nome, remova o antigo antes.

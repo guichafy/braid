@@ -9,7 +9,7 @@ use crate::acp::protocol::{
     sent_server, AcpHarnessConfig, AcpSessionInfo, AcpUiEvent, AgentProvider, JsonRpcOutgoing,
     JsonRpcResponseOut, PermissionOption,
 };
-use crate::design_systems::plugins::{NamedServer, SessionFolder, Setup};
+use crate::design_systems::plugins::{Key, NamedServer, SessionFolder, Setup};
 use crate::error::{AppError, AppResult};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -290,7 +290,11 @@ fn is_devtools_evaluate_script(title: &str) -> bool {
             && (trimmed.contains("chrome-devtools") || trimmed.contains("chrome_devtools")))
 }
 
-fn secrets(config: &AcpHarnessConfig) -> Vec<String> {
+/// Characters of the shortest value that is hidden.
+const MIN_SECRET: usize = 4;
+
+/// What an error of the agent never shows. A key of the vault is here whatever the name of its variable is.
+fn secrets(config: &AcpHarnessConfig, servers: &[NamedServer]) -> Vec<String> {
     let secret = |name: &str| {
         let name = name.to_uppercase();
         ["KEY", "TOKEN", "SECRET", "PASSWORD"]
@@ -298,8 +302,14 @@ fn secrets(config: &AcpHarnessConfig) -> Vec<String> {
             .any(|part| name.contains(part))
     };
     let given = config.env.iter().filter(|(name, _)| secret(name));
-    let mut values: Vec<_> = given.map(|(_, value)| value.trim().to_owned()).collect();
-    values.retain(|value| !value.is_empty());
+    let keys = servers.iter().flat_map(|server| server.keys.values()).filter_map(|key| match key {
+        Key::Value(value) => Some(value),
+        _ => None,
+    });
+    let all = given.map(|(_, value)| value).chain(keys);
+    let mut values: Vec<_> = all.map(|value| value.trim().to_owned()).collect();
+    // A short one is in too many words, and hiding it would tell the value.
+    values.retain(|value| value.chars().count() >= MIN_SECRET);
     values.sort_by_key(|value| std::cmp::Reverse(value.len()));
     values
 }
@@ -617,7 +627,7 @@ impl AcpClientManager {
             target_mode,
             manual_write_guard,
             signs_in: provider == AgentProvider::Codex && !launch.is_mock && !has_codex_api_key,
-            secrets: secrets(&config),
+            secrets: secrets(&config, &servers.setup.servers),
             emit: emitter,
         });
         {
@@ -1040,6 +1050,7 @@ impl Connection {
         mcp_servers.extend(servers.devtools);
         let mut startup_errors = servers.notices;
         let mut setup = servers.setup;
+        let mut not_started = Vec::new();
         let http = init_res["agentCapabilities"]["mcpCapabilities"]["http"] == true;
         setup.servers.retain(|server| {
             let reason = match isolation::server_json(server, servers.npx.as_deref(), http, &config.env) {
@@ -1049,6 +1060,11 @@ impl Connection {
                 }
                 Err(missing) => missing.reason(),
             };
+            if server.keys.values().any(|key| matches!(key, Key::Lost | Key::Unavailable)) {
+                // Nobody else reads the vault, so only this tells why the session does not have it.
+                let left = setup.sent.iter().filter(|it| sent_server(it) == Some(&server.name));
+                not_started.extend(left.cloned());
+            }
             forget_server(&mut setup.sent, &server.name);
             startup_errors.push(format!(
                 "O MCP {} ficou fora desta sessão. {reason}",
@@ -1194,7 +1210,6 @@ impl Connection {
             .collect();
         state.early_tool_titles.clear();
 
-        let mut not_started = Vec::new();
         if mcp_attached && failed.contains(BRAID_STARTUP) {
             mcp_attached = false;
             mcp_live = false;
@@ -1848,6 +1863,15 @@ mod tests {
         assert_eq!(person_home(&config, &trust), other);
         config.env.insert(name.into(), "relative".into());
         assert_eq!(person_home(&config, &trust), Path::new("/data"));
+    }
+
+    #[test]
+    fn a_short_value_is_not_hidden_in_an_error() {
+        let mut config = AcpHarnessConfig::default();
+        for (name, value) in [("A_KEY", " é2é "), ("B_TOKEN", "é2é4"), ("C_KEY", ""), ("PLAIN", "not a secret")] {
+            config.env.insert(name.into(), value.into());
+        }
+        assert_eq!(secrets(&config, &[]), ["é2é4"]);
     }
 
     #[test]

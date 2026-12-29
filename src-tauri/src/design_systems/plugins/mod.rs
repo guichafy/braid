@@ -14,13 +14,16 @@ mod pin;
 mod project;
 mod repository;
 pub(crate) mod review;
+mod secrets;
 mod session;
 mod store;
 
 pub(crate) use active::{lenient_choice, Choice};
 pub(crate) use assemble::{remove_stale, SessionFolder};
 pub(crate) use format::{clean, digest, exact, hex, read_package, skill_permissions, sorted};
+pub(crate) use pin::is_npx;
 pub(crate) use project::{connect_created, keep_braid, Current, Place};
+pub(crate) use secrets::{read_keys, Key};
 pub(crate) use session::{guidance, plan};
 pub(crate) use store::{
     is_executable, not_saved, read_tree, read_up_to, Approval, PluginStore,
@@ -143,6 +146,8 @@ pub(crate) struct Selected {
     pub package: Package,
     pub files: Vec<PackageFile>,
     pub on: BTreeSet<String>,
+    /// Item id of a server → its variables that have a key, with the id in the vault.
+    pub keys: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Variables such as `${CLAUDE_PLUGIN_ROOT}` are still in `spec`: only who knows the agent expands them.
@@ -153,6 +158,12 @@ pub(crate) struct NamedServer {
     pub plugin_data: PathBuf,
     /// The opened folder, only for a server that the repository configures.
     pub project: Option<PathBuf>,
+    /// What `npx` takes for the project, so that the settings and the packages of the opened one do not choose what is
+    /// downloaded. Only for a server of a package.
+    pub npx_folder: Option<PathBuf>,
+    /// By the name of the variable. The names come from what was approved, and the values only when an agent
+    /// connects.
+    pub keys: BTreeMap<String, Key>,
 }
 
 /// What a session receives. Paths are absolute.
