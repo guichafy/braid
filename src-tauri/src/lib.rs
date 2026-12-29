@@ -2217,6 +2217,7 @@ pub fn run() {
             plugins::commands::answer_default_update,
             plugins::commands::accept_builtin_package,
             plugins::review::review_package,
+            plugins::review::review_custom_package,
             plugins::review::approve_package,
             plugins::review::check_package_updates,
             plugins::commands::get_agent_delivery,

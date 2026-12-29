@@ -943,7 +943,7 @@ pub(crate) fn key_id(scope: &Scope, package: &str, digest: &str, server: &str, v
 
 ### Tarefa 22: Adicionar
 
-**Arquivos:** criar `src/design-system/plugins/AddDialog.tsx`. Modificar `plugins/commands.rs`, `PluginsView.tsx`, `ReviewDialog.tsx` e o mock.
+**Arquivos:** criar `plugins/by_hand.rs`, `plugins/by_hand/credentials.rs` e, em `src/design-system/plugins/`, `AddDialog.tsx` e `ServerKeys.tsx`. Modificar `plugins/review.rs`, `store.rs`, `pin.rs`, `project.rs`, `commands.rs`, `PluginReview.tsx`, `SetupDialog.tsx`, `SetupParts.tsx`, `PackageList.tsx`, `PluginsView.tsx`, `ChangeBar.tsx`, `ReturnChanges.tsx`, `ToolkitDefaults.tsx`, os tipos e o mock.
 
 **Produz:** `reviewCustom(scope, input): PackageReview` (`review_custom_package`), com:
 
@@ -959,6 +959,9 @@ type CustomInput =
 - Remoto: só `https`, sem usuário, senha, consulta ou fragmento no endereço. Os cabeçalhos são só nomes, e os valores vão para o cofre.
 - Repositório: as mesmas regras de `marketplace::repository`, com pasta opcional.
 - Um valor que pareça credencial em `args` é recusado com `Guarde credenciais em Variáveis. Argumentos ficam visíveis na revisão.`
+- O erro é `{ field, message }`, para aparecer ao lado do campo, e nunca repete o que foi digitado.
+- A chave é informada só na linha do MCP, em **Instalados** (`ServerKeys.tsx`), no projeto ou em **Configurações**. Um MCP que pede chave vem ligado na revisão, menos quando não pode ter uma.
+- O que é adicionado à mão não entra na busca por versões novas. Adicionar a mesma origem de novo abre a revisão como atualização.
 
 - [ ] **Passo 1: testes que falham.** Rust: `a_custom_server_is_pinned_and_reviewed`, `a_remote_address_refuses_http_credentials_and_queries`, `credentials_are_refused_in_arguments`. Studio: `adds an npm server with a key without showing it again`, `adds a skill from a repository folder`, `every addition goes through the review`.
 - [ ] **Passo 2:** rodar os dois. Esperado: falha.

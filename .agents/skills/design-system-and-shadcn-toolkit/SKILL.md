@@ -36,7 +36,7 @@ Leia [src-tauri/src/design_systems/AGENTS.md](../../../src-tauri/src/design_syst
    - Mude escolhas e aprovações só por `Place` (`plugins/project.rs`) e pelos `update_*` do `PluginStore`. Desligar um item retira a aprovação.
    - Antes de mudar escolhas, aprovações, o padrão ou as chaves dos MCPs (`plugins/secrets.rs`), leia as [regras dos plugins do agente](references/agent-plugins.md). Um valor do cofre nunca vai para tela, log ou erro, e nenhum teste usa o cofre real.
    - Um item ruim ou um estado danificado fica fora com o motivo e nunca impede a conexão. Teste os dois casos.
-   - Ao mudar um estado ou uma ação da aba, atualize o [guia de uso](../../../docs/guia-de-uso.md#plugins-de-cada-design-system), inclusive a lista do que ainda não está disponível.
+   - Ao mudar um estado ou uma ação da aba, atualize o [guia de uso](../../../docs/guia-de-uso.md#plugins-de-cada-design-system).
 
 4. **Temas shadcn e Code Connect (`shadcn_theme.rs`, `code_connect/`):**
    - Sincronização em disco (`allow_disk_sync = true`) só ocorre via ação explícita na UI, nunca pelo MCP de Design (`allow_disk_sync = false`).

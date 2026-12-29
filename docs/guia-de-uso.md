@@ -302,7 +302,7 @@ Duas perguntas podem aparecer no chat ao conectar. O Codex pede para [entrar na 
 - **Explorar** oferece [plugins, skills e MCPs para instalar](#explorar-e-instalar).
 - **O que o agente recebe** lista o que vai na próxima conexão e o que fica de fora, com o motivo.
 
-As verificações aprendidas continuam no chat, em **Skills**.
+**Adicionar**, em **Instalados**, inclui [o que não está em nenhuma fonte](#adicionar-à-mão). As verificações aprendidas continuam no chat, em **Skills**.
 
 #### Conectar o projeto ao padrão
 
@@ -313,7 +313,7 @@ Nos perfis shadcn, se o projeto tem o `components.json` na pasta aberta, o chat 
 - **Segue o padrão:** o projeto usa os itens do padrão do Design System.
 - **Personalizado neste projeto:** começa quando você muda um item do conjunto. Dali em diante, uma mudança no padrão só chega se você aceitar.
 - **Ver padrão** abre o padrão do Design System ativo em **Configurações**.
-- **Voltar ao padrão** lista o que será perdido antes de desfazer as escolhas. O que você incluiu do repositório continua.
+- **Voltar ao padrão** lista o que será perdido antes de desfazer as escolhas, inclusive as [chaves](#informar-a-chave-de-um-mcp) informadas neste projeto, que saem do cofre do sistema. O que você incluiu do repositório continua.
 - **Escolhas da equipe:** a aba oferece aprovar de uma vez o que o seu padrão já tem. O resto espera a sua revisão.
 
 Ligar o item **Braid** ou incluir algo do repositório não personaliza o projeto.
@@ -322,7 +322,7 @@ Ligar o item **Braid** ou incluir algo do repositório não personaliza o projet
 
 Abra **Configurações → Design Systems**, com ou sem projeto aberto, e escolha o Design System. Com um projeto, a tela começa no que ele usa. Todos os perfis shadcn usam o padrão **shadcn/ui**. Com um projeto aberto, a lista inclui os outros perfis dele. Se dois tiverem o mesmo nome, o identificador do perfil aparece ao lado.
 
-A tela tem as visões **Instalados** e **Explorar**, iguais às da aba **Plugins**. Cada mudança é salva na hora, vale para os projetos deste computador que seguem o padrão e chega ao agente na próxima conexão. O botão do **Braid** é a exceção: ele só define como um projeto começa. Enquanto um agente trabalha, a tela só permite consultar.
+A tela tem as visões **Instalados** e **Explorar** e o botão **Adicionar**, iguais aos da aba **Plugins**. Cada mudança é salva na hora, vale para os projetos deste computador que seguem o padrão e chega ao agente na próxima conexão. O botão do **Braid** é a exceção: ele só define como um projeto começa. Enquanto um agente trabalha, a tela só permite consultar.
 
 Dois avisos podem aparecer:
 
@@ -335,7 +335,7 @@ Dois avisos podem aparecer:
 | --- | --- | --- |
 | **Não enviado** | O perfil ainda não foi conectado neste computador | Use **Usar o padrão do…** |
 | **Precisa de revisão** | Ninguém aprovou o item neste computador, ou o conteúdo mudou desde a sua escolha. O agente não o recebe | Ligue o item, confira o conteúdo e confirme. Para recusar, use **Manter desligado** ou desligue o item do repositório |
-| **Precisa de chave** | Um MCP depende de uma variável que falta. O agente não recebe esse MCP. A chave do agente informada em **Configurações** não conta: o Braid nunca a entrega a um MCP | Por enquanto, desligue o item: ainda não há onde informar a chave. Não a escreva no repositório |
+| **Precisa de chave** | Um MCP depende de uma variável que falta. O agente não recebe esse MCP. A chave do agente informada em **Configurações** não conta: o Braid nunca a entrega a um MCP | [Informe a chave](#informar-a-chave-de-um-mcp) na linha do MCP, em **Instalados**. Se ele não puder ter chave, a linha diz o motivo. Não a escreva no repositório |
 | **Não pode ser incluído** | O Braid não consegue entregar esse item do repositório | Leia o motivo no próprio item e corrija o arquivo |
 
 Hooks e itens em revisão sempre mostram o conteúdo antes de ligar. Se ele mudar enquanto a tela está aberta, o Braid recusa a aprovação e mostra o conteúdo atual. Um item que espera revisão continua assim quando você muda outro.
@@ -345,6 +345,8 @@ Se os arquivos aprovados de um pacote mudaram ou sumiram, o próprio pacote ofer
 #### Levar as mudanças ao agente
 
 As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem o que você escolheu, uma barra conta as mudanças e oferece **Reconectar**. Isso inicia uma nova sessão: as mensagens continuam visíveis, mas o agente recomeça sem o contexto anterior. Com o agente desconectado, a barra oferece **Conectar agente**. Durante um pedido, a aba só permite consultar.
+
+Salvar, trocar ou remover a chave de um MCP ligado também só vale na próxima conexão, e a barra avisa. Isso inclui uma chave mudada em **Configurações**, se o projeto aberto usa aquele padrão.
 
 #### Explorar e instalar
 
@@ -363,9 +365,40 @@ Ao clicar em **Instalar** em um plugin, o Braid baixa os arquivos e mostra o que
 3. Os MCPs em outro servidor, as skills, os comandos e os subagentes. Listas longas mostram os primeiros e dizem quantos dos outros têm avisos.
 4. O que cada agente recebe com os itens ligados e o que fica de fora.
 
-Desligue o que não quiser antes de confirmar. Um MCP que precisa de chave começa desligado, porque ainda não há onde informá-la. Um MCP com o nome de outro já ligado também começa desligado, porque ligar um desliga o outro.
+Desligue o que não quiser antes de confirmar. Um MCP que precisa de chave vem ligado, e o Braid leva você ao campo dela depois da instalação. Dois casos começam desligados: um MCP que o Braid não deixa ter chave, com o motivo ao lado, e um com o nome de outro já ligado, porque ligar um desliga o outro.
 
 O Braid não confere o que os programas e scripts baixam ou executam. Veja [o que a revisão não garante](../src-tauri/marketplace/README.md#revisão-de-um-plugin).
+
+#### Adicionar à mão
+
+Use **Adicionar**, em **Instalados**, para o que não está em nenhuma fonte. O botão também está em **Configurações → Design Systems**, onde o item entra no padrão. Em **Plugins**, o projeto precisa já estar conectado ao padrão, exceto para incluir uma fonte.
+
+| Opção | O que informar |
+| --- | --- |
+| **Plugin** ou **Skill** | Um repositório público do GitHub e, se for o caso, a pasta. O Braid usa o commit atual do branch principal e o deixa fixo |
+| **MCP → Pacote do npm** | O pacote, com ou sem a versão exata, os argumentos e os nomes das variáveis. Sem a versão, o Braid usa a mais recente e a deixa fixa. O comando é sempre `npx --yes <pacote>@<versão>` com os seus argumentos |
+| **MCP → Servidor remoto** | Um nome, o endereço e os nomes dos cabeçalhos que levam chave. O endereço começa com `https://` e não pode ter usuário, senha, `?` nem `#` |
+| **Fonte** | Nada aqui: o Braid abre **Adicionar fonte**, em **Explorar** |
+
+**Revisar** mostra a mesma [revisão de um plugin](#revisar-um-plugin), e nada é salvo antes de você confirmar. Se algo não for aceito, o erro aparece ao lado do campo, e o que você digitou continua ali.
+
+Os argumentos ficam visíveis na revisão e na lista, então não coloque credenciais neles. O Braid recusa os que parecem uma, como `--token=…`, mas não reconhece todas e às vezes se engana. Informe só o nome da variável, e o valor é pedido depois. Escreva um argumento por linha: em `--porta 3000`, a opção e o valor são duas linhas.
+
+O endereço de um servidor remoto também aparece na revisão e fica nos dados do app, fora do cofre. Se o serviço põe a chave no próprio endereço, prefira um cabeçalho.
+
+O Braid não procura versões novas do que foi adicionado à mão. Para atualizar, adicione de novo o mesmo pacote, repositório ou servidor: a revisão abre como atualização e mostra o que muda.
+
+#### Informar a chave de um MCP
+
+A chave é informada em um só lugar: a linha do MCP, em **Instalados**. Cada variável mostra **Informada** ou **Falta**. Com o MCP ligado e sem nada faltando, uma que já tem outro valor mostra **Opcional, já tem um valor**. Digite o valor e clique em **Salvar**. Depois, use **Trocar** ou **Remover**. Para o cabeçalho de um servidor remoto adicionado à mão, informe o valor inteiro, como `Bearer …`.
+
+- **Onde fica:** no cofre do sistema deste computador, como o Acesso às Chaves no macOS. Ela não vai para o repositório, e o Braid não a mostra de novo. O sistema pode pedir a sua permissão.
+- **Quem recebe:** só aquele MCP, a partir da próxima conexão. O agente a repassa ao iniciar o servidor.
+- **MCP que vem do padrão:** a chave é informada em **Configurações → Design Systems** e vale para os projetos que usam aquele padrão. A linha tem um atalho para lá.
+- **Quem não pode ter chave:** os MCPs do próprio repositório e os iniciados com `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` ou `uv run`, porque um arquivo do projeto poderia trocar o programa que a recebe.
+- **Quando ela sai do cofre:** ao clicar em **Remover**, ao remover o pacote e ao usar **Voltar ao padrão**, que apaga as chaves próprias do projeto. As do padrão continuam. Em uma atualização, a chave só continua se o MCP não tiver mudado.
+
+Informe chaves só em projetos nos quais você confia. Mesmo com `npx`, um projeto pode ter um `node` próprio que executa o MCP e recebe a chave. Veja [o que a revisão não garante](../src-tauri/marketplace/README.md#revisão-de-um-plugin).
 
 #### Atualizar um plugin
 
@@ -378,11 +411,6 @@ O que você aprova fica nos dados do app, neste computador. Os arquivos aprovado
 Se um desses arquivos estiver danificado, a aba avisa. O agente conecta sem os itens afetados, e nada passa a valer sem a sua aprovação. A próxima mudança guarda o arquivo antigo e recomeça. Veja [o que volta em cada caso](code-e-agente.md#dados-do-conjunto).
 
 Os projetos novos não recebem mais cópias de skills no repositório. Se um projeto antigo ainda tiver a do shadcn em `.claude/skills`, o Claude Code aberto no terminal pode executar comandos da CLI do shadcn sem nova confirmação ao carregá-la.
-
-#### Ainda não disponível
-
-- **Adicionar** um plugin, uma skill ou um MCP que não está em uma fonte. **Adicionar fonte**, que já existe, só inclui um repositório na busca.
-- Informar as chaves de que um MCP precisa.
 
 As regras completas estão em [Plugins do agente](code-e-agente.md#plugins-do-agente).
 

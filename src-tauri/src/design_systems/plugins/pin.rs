@@ -143,7 +143,7 @@ impl Options {
     }
 }
 
-fn is_exact(version: &str) -> bool {
+pub(super) fn is_exact(version: &str) -> bool {
     static EXACT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$").unwrap());
     version.len() <= 100 && EXACT.is_match(version)
@@ -168,7 +168,7 @@ pub(crate) fn is_npx(command: &str) -> bool {
 /// or of the settings of a program, the address that it asks, whom it trusts, where it looks for programs and
 /// libraries, or code that runs before it. Each program reads its own, so the list has the ones of the runners
 /// and of the interpreters.
-fn changes_what_runs(name: &str) -> bool {
+pub(super) fn changes_what_runs(name: &str) -> bool {
     // They only change the output, or what the program does and not which one it is.
     const HARMLESS: [&str; 5] =
         ["node_env", "node_no_warnings", "pythonunbuffered", "pythondontwritebytecode", "pythonutf8"];
@@ -390,7 +390,7 @@ fn fetches(text: &str) -> Option<Fetched> {
 
 /// The name and the version of what `npx` takes, only when it is a package of the registry: an address, a
 /// folder, a repository and another name for a package are not.
-fn npm_package(text: &str) -> Option<(&str, &str)> {
+pub(super) fn npm_package(text: &str) -> Option<(&str, &str)> {
     let end = text.get(1..)?.find('@').map_or(text.len(), |at| at + 1);
     let (name, version) = (&text[..end], text[end..].trim_start_matches('@'));
     let parts: Vec<_> = match name.strip_prefix('@') {
@@ -757,6 +757,17 @@ async fn versions(client: &reqwest::Client, hosts: &Hosts<'_>, name: &str) -> Ap
     };
     let page = serde_json::from_slice(&page).map_err(|_| unknown(failed()))?;
     Ok(Some(page))
+}
+
+/// The version that npm has for an exact one, or the last one when `wanted` is empty. `None` when it has none.
+pub(super) async fn exact_version(
+    client: &reqwest::Client,
+    hosts: &Hosts<'_>,
+    name: &str,
+    wanted: &str,
+) -> AppResult<Option<String>> {
+    let page = versions(client, hosts, name).await?;
+    Ok(page.as_ref().and_then(|page| pick(page, name, wanted)).filter(|found| wanted.is_empty() || found == wanted))
 }
 
 /// The version that npm gives for a tag or a range: the last one, when it is in the range.

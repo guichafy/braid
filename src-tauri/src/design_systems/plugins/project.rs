@@ -16,7 +16,7 @@ use super::store::{
     builtin_approvals, default_key, Approval, DefaultSet, PluginStore, ProjectState, Scope, SHADCN,
 };
 use super::{
-    invalid, pin, repository, Content, Item, ItemKind, Package, PackageFile, PackageKind, MAX_FILES,
+    by_hand, invalid, pin, repository, Content, Item, ItemKind, Package, PackageFile, PackageKind, MAX_FILES,
 };
 use crate::acp::isolation::{asked_variables, takes_value};
 use crate::design_systems::marketplace;
@@ -267,7 +267,11 @@ fn load(
     let mut files = store.load_files(&approval.digest).ok()?;
     let package = read_package(kind(key)?, &mut files, None).ok()?;
     let accepted = package.key() == key
-        && (package.kind == PackageKind::Plugin || marketplace::accepts(approval, &package));
+        && match (&approval.by_hand, package.kind) {
+            (Some(_), _) => by_hand::accepts(approval, &package),
+            (None, PackageKind::Plugin) => true,
+            (None, _) => marketplace::accepts(approval, &package),
+        };
     accepted.then_some((package, files))
 }
 
@@ -768,7 +772,7 @@ impl Place<'_> {
         kept_keys(old, &new.digest, changes.as_ref().map(|(new, changes)| (new, changes)))
     }
 
-    /// The person reviewed the plugin `key`, and `plugin.on` is everything that they left on: the rest is off,
+    /// The person reviewed the package `key`, and `plugin.on` is everything that they left on: the rest is off,
     /// even if it was on before. `before` is the digest that was approved here when the review was done, because
     /// what it says that changed is only true for that one.
     pub fn install(
@@ -781,7 +785,7 @@ impl Place<'_> {
     ) -> AppResult<()> {
         let check_before = |known: Option<&Approval>| match known.map(|it| &*it.digest) == before {
             true => Ok(()),
-            false => Err(invalid("O que estava aprovado mudou depois desta revisão. Revise o plugin de novo.")),
+            false => Err(invalid("O que estava aprovado mudou depois desta revisão. Revise de novo.")),
         };
         let (on, digest) = (plugin.on.clone(), plugin.digest.clone());
         // Only now, so that a review that nobody approved leaves nothing behind.
@@ -1019,7 +1023,8 @@ fn check_source<'a>(
     known: impl IntoIterator<Item = &'a Approval>,
     approval: &Approval,
 ) -> AppResult<()> {
-    if known.into_iter().any(|it| it.source != approval.source) {
+    let is_other = |it: &Approval| it.source != approval.source || it.by_hand.is_some() != approval.by_hand.is_some();
+    if known.into_iter().any(is_other) {
         return Err(invalid("Já existe um recurso com este nome aprovado por outra fonte."));
     }
     Ok(())
@@ -1038,20 +1043,20 @@ fn check_origin<'a>(
             continue;
         };
         if known != key || !is_same_origin(approval, plugin) {
-            let name = known.split_once(':').map_or(&**known, |(_, name)| name);
-            return Err(invalid(format!(
-                "Já existe um plugin “{}” de outra origem {place}. Remova-o antes de instalar este.",
-                shown(name)
-            )));
+            let name = shown(known.split_once(':').map_or(&**known, |(_, name)| name));
+            let kind = kind(key).unwrap_or(PackageKind::Plugin);
+            let start = kind.told("uma skill", "um {}");
+            let end = kind.told("Remova-a antes de instalar esta.", "Remova-o antes de instalar este.");
+            return Err(invalid(format!("Já existe {start} “{name}” de outra origem {place}. {end}")));
         }
     }
     Ok(())
 }
 
-/// The same entry of the same marketplace.
+/// The same entry of the same marketplace, or the same thing added by hand.
 pub(super) fn is_same_origin(one: &Approval, other: &Approval) -> bool {
     let entry = |it: &Approval| it.listed.as_ref().map(|listed| listed.entry.clone());
-    one.source == other.source && entry(one).is_some() && entry(one) == entry(other)
+    by_hand::is_same(one, other) || (one.source == other.source && entry(one).is_some() && entry(one) == entry(other))
 }
 
 /// A project that the app has just created follows its default, whatever was approved for another one that had

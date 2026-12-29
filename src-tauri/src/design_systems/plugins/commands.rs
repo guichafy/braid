@@ -12,9 +12,9 @@ use super::repository::{self, hook_lines, joined, limited, program, HookPlace, R
 use super::secrets::Key;
 use super::session::{missing, plan, Answered, Delivery};
 use super::store::{
-    builtin_approvals, default_key, DefaultSet, Origin, PluginStore, ProjectState, Scope, SetupScope, SHADCN,
+    builtin_approvals, default_key, ByHand, DefaultSet, Origin, PluginStore, ProjectState, Scope, SetupScope, SHADCN,
 };
-use super::{invalid, pin, Content, Item, McpSpec, NamedServer, PackageKind};
+use super::{by_hand, invalid, pin, Content, Item, McpSpec, NamedServer, PackageKind};
 use crate::acp::isolation::{asked_variables, MissingInput};
 use crate::acp::protocol::AcpHarnessConfig;
 use crate::acp::turn::Mode;
@@ -73,6 +73,8 @@ pub(crate) struct SetupPackage {
     known: bool,
     /// The approval is the one of the default, and so its keys are given there.
     in_default: bool,
+    /// The person added it without a marketplace, so nothing tells whether there is another version.
+    by_hand: bool,
     items: Vec<SetupItem>,
     unsupported: Vec<String>,
 }
@@ -277,7 +279,7 @@ impl Asked {
             packages: found.into_iter().map(|it| {
                 let state = state.as_ref().map(|(_, state)| state);
                 let in_default = state.is_none_or(|state| current.uses_default(state, &it.key));
-                package(it, config, in_default)
+                package(it, config, in_default, false)
             }).collect(),
             repository: repository.unwrap_or_default(),
             market,
@@ -372,12 +374,14 @@ fn repository_item(
     }
 }
 
-pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool) -> SetupPackage {
+/// `in_review`: the person is about to use what they have just typed, so an address that can be private is shown too.
+pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool, in_review: bool) -> SetupPackage {
     let in_default = in_default && found.approval.is_some();
     let approval = found.approval.clone().unwrap_or_default();
     let builtin = is_builtin(&approval);
     // Only what is public can be shown as it is: a source added by hand can have private addresses.
-    let public = builtin || marketplace::is_public(&approval.source);
+    let from_npm = matches!(approval.by_hand, Some(ByHand::Npm));
+    let public = builtin || from_npm || marketplace::is_public(&approval.source);
     let items = found.package.items.iter();
     let items = items.map(|item| {
         let mut state = found.state(&item.id);
@@ -394,7 +398,7 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool)
             kind: item.kind.id(),
             name: item.name.clone(),
             summary: item.summary.clone(),
-            detail: detail(item, public),
+            detail: detail(item, public || in_review),
             remote: matches!(item.content, Content::Mcp(McpSpec::Remote { .. })),
             warnings: item.warnings.iter().cloned().chain(pin::warnings(item)).collect(),
             state,
@@ -409,11 +413,14 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool)
     SetupPackage {
         items: items.collect(),
         kind: found.package.kind,
-        docs: match (builtin, approval.listed.as_ref().and_then(page)) {
-            (true, _) => Some("https://ui.shadcn.com/docs/skills".into()),
-            (false, Some(page)) => Some(page),
-            (false, None) => public.then(|| format!("https://github.com/{}", approval.source)),
+        docs: match (&approval.by_hand, approval.listed.as_ref().and_then(page)) {
+            _ if builtin => Some("https://ui.shadcn.com/docs/skills".into()),
+            (Some(ByHand::Npm), _) => by_hand::npm_page(&approval),
+            (Some(ByHand::Repository(origin)), _) => page(origin),
+            (_, Some(page)) => Some(page),
+            _ => public.then(|| format!("https://github.com/{}", approval.source)),
         },
+        by_hand: approval.by_hand.is_some(),
         entry: approval.listed.map(|listed| listed.entry),
         builtin,
         digest: approval.digest,
@@ -423,6 +430,7 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool)
         name: found.package.name,
         summary: found.package.summary,
         source: match public {
+            _ if from_npm => "npm".into(),
             true => approval.source,
             false => String::new(),
         },

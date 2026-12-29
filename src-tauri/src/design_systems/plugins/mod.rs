@@ -4,6 +4,7 @@
 mod active;
 mod address;
 mod assemble;
+mod by_hand;
 pub(crate) mod catalog;
 mod changes;
 mod cited;
@@ -77,6 +78,18 @@ impl ItemKind {
             Self::Command => "command",
             Self::Agent => "agent",
             Self::Hook => "hook",
+        }
+    }
+}
+
+impl PackageKind {
+    /// Chooses between a text about a skill, which is feminine, and one about the others, which has `{}` in the place
+    /// of the kind.
+    fn told(self, skill: &str, other: &str) -> String {
+        match self {
+            Self::Skill => skill.into(),
+            Self::Mcp => other.replace("{}", "MCP"),
+            Self::Plugin | Self::Repository => other.replace("{}", "plugin"),
         }
     }
 }

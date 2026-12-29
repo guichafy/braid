@@ -7,7 +7,7 @@ Detalhes de `src-tauri/src/design_systems/plugins/`. O mapa e as regras gerais f
 Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project.rs), que faz toda mudança por `Place`.
 
 - A escolha vai para o repositório dentro de `update_project`. Ela não é confiável: ao desligar um item, tire-o também de `Approval::on`.
-- Uma aprovação vale só para o que a tela mostrou: recuse outro digest (`set_items`, `set_key`) ou um item fora de `Seen` (`connect`, `follow`).
+- Uma aprovação vale só para o que a tela mostrou: recuse outro digest (`set_items`, `set_key`), projeto ou perfil, ou um item fora de `Seen` (`connect`, `follow`).
 - Mudar um item nunca grava como desligado outro que espera revisão.
 - A conexão (`connected`) é do par perfil e padrão, porque o repositório controla os dois.
 - `customized` marca o perfil que não volta ao padrão se a escolha sumir.
@@ -15,6 +15,17 @@ Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project
 - Essa resposta, `follow` e `set_key` levam o projeto e o perfil da tela (`check_shown`), porque dois podem ter o mesmo padrão.
 - `accept_builtin` aprova a versão do app no padrão e só mantém ligado o que já estava.
 - Não aninhe `update_*`: a trava não é reentrante.
+
+## O que é adicionado à mão
+
+[by_hand.rs](../../../../src-tauri/src/design_systems/plugins/by_hand.rs) atende `review_custom_package`. Ele produz os arquivos e a aprovação, e `review.rs` faz o resto: token, nomes, conflitos e gravação.
+
+- `Approval::by_hand` diz a origem (`Npm`, `Remote` ou `Repository`), separado de `listed`. Por isso o pacote não entra na busca por versões novas. `is_same` decide se uma nova inclusão é a mesma origem, e a revisão abre como atualização. O nome de um remoto é da pessoa: dois podem ter o mesmo endereço.
+- A ordem é: conferências sem rede (`check`), conexão com o padrão e, por último, npm ou GitHub (`find`).
+- O erro é `{ field, message }` (`Refused`), para a tela pôr o texto ao lado do campo. Ele nunca repete o que foi digitado, que pode ser uma chave no campo errado, nem o erro de `pin.rs`, que cita o pacote. A exceção é o nome de um item já instalado. `is_credential_text` também confere o pacote, antes do npm, e o nome do remoto, que vai para o repositório.
+- `accepts` confere a forma ao carregar o que foi salvo, porque os dados do app não provam a revisão. O detector de credenciais e os nomes reservados pelas ofertas ficam fora dela: mudam com o app e tirariam da pessoa o que ela aprovou.
+- [credentials.rs](../../../../src-tauri/src/design_systems/plugins/by_hand/credentials.rs) estima o que parece credencial nos argumentos. Ao mudar uma regra, inclua no teste um caso recusado e um comum que passa. Monte com `concat!` um token no formato de um serviço, porque o GitHub bloqueia o push do texto inteiro. Não reaproveite o `redact_secrets` do `dev_server`: ele corta o texto e trata `--max-tokens=100` como segredo.
+- Cada cabeçalho vira uma variável com o prefixo `HEADER_`, para nunca citar uma que o agente já tenha.
 
 ## Chaves no cofre do sistema
 

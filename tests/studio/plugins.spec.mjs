@@ -759,7 +759,8 @@ test("only the reviewed content of a plugin is installed, once and in its scope"
   const review = await reviewed();
   expect(review).toMatchObject({
     listedAs: "flow-tools", repository: "team/market", commit: "a".repeat(40), update: false, changes: null, previousRepository: null, removed: [], depends: [], taken: [], leftOut: [],
-    on: ["skill:deploy", "command:ship", "mcp:flow", "hook:Stop:1"],
+    // A key can be given after the installation.
+    on: ["skill:deploy", "command:ship", "mcp:flow", "mcp:cloud", "hook:Stop:1"],
     package: { key: FLOW, name: "flow", entry: "flow-tools", source: "team/market", version: "1.0.0", digest: "111111111111", unsupported: ["LSP"] },
   });
   expect(review.package.items.map(({ state }) => state)).toEqual(["on", "on", "on", "needsKey", "on"]);
@@ -787,7 +788,7 @@ test("only the reviewed content of a plugin is installed, once and in its scope"
   // A default takes a plugin without a project.
   await page.evaluate(() => window.leaveRepository());
   const third = await reviewed(defaultScope);
-  expect(states(await approve(third.token, third.on, defaultScope))).toMatchObject({ "hook:Stop:1": "on", "mcp:cloud": "off" });
+  expect(states(await approve(third.token, third.on, defaultScope))).toMatchObject({ "hook:Stop:1": "on", "mcp:cloud": "needsKey" });
 });
 
 test("an update of a plugin keeps what was off, and says what changed and what is gone", async ({ page }) => {
@@ -3254,9 +3255,9 @@ test("nothing is installed without the review", async ({ page }) => {
   await installFlow(page).click();
   await toggle(dialog, "Comando ship").click();
   // A refusal keeps the choices, and offers another review in case this one is over.
-  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Esta revisão não vale mais. Revise o plugin de novo."; });
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Esta revisão não vale mais. Revise de novo."; });
   await install.click();
-  await expect(dialog.getByRole("alert")).toHaveText("Esta revisão não vale mais. Revise o plugin de novo.");
+  await expect(dialog.getByRole("alert")).toHaveText("Esta revisão não vale mais. Revise de novo.");
   await expect(toggle(dialog, "Comando ship")).not.toBeChecked();
   await page.evaluate(() => { window.toolkitFailure = null; });
   await button(dialog, "Revisar de novo").click();
@@ -3265,13 +3266,16 @@ test("nothing is installed without the review", async ({ page }) => {
   await toggle(dialog, "Comando ship").click();
   await install.click();
   await expect(dialog).toHaveCount(0);
+  // One of its servers still needs a key, and that is where the person goes.
+  await expect(view(page, "Instalados")).toHaveAttribute("aria-pressed", "true");
+  await expect(pack(page, "flow").getByLabel("FLOW_KEY de MCP cloud", { exact: true })).toBeFocused();
+  await expect(pack(page, "flow")).toContainText("4 de 5 itens ativos");
+  await view(page, "Explorar").click();
   await expect(inExplorer(page, "Plugin flow-tools")).toContainText("No projeto");
   await expect(installFlow(page)).toHaveCount(0);
   expect((await toolkitRequests(page)).at(-1)).toMatchObject({
-    command: "approve_package", scope, on: ["skill:deploy", "mcp:flow", "hook:Stop:1"],
+    command: "approve_package", scope, on: ["skill:deploy", "mcp:flow", "mcp:cloud", "hook:Stop:1"],
   });
-  await view(page, "Instalados").click();
-  await expect(pack(page, "flow")).toContainText("3 de 5 itens ativos");
 });
 
 test("the review shows commands, hooks and what each agent receives", async ({ page }) => {
@@ -3287,6 +3291,7 @@ test("the review shows commands, hooks and what each agent receives", async ({ p
       { id: "mcp:cloud", kind: "mcp", name: "cloud", remote: true, detail: "https://flow.example/mcp\nParte do endereço não aparece aqui, porque pode ter uma chave.\nEnvia o cabeçalho X-Team." },
       { id: "mcp:local", kind: "mcp", name: "local", detail: "npx --yes @team/local@1.0.0" },
       { id: "mcp:keyed", kind: "mcp", name: "keyed", detail: "npx --yes @team/keyed@1.0.0\nPede a variável FLOW_KEY.", needs: "FLOW_KEY" },
+      { id: "mcp:bun", kind: "mcp", name: "bun", detail: "bunx @team/bun@1.0.0\nPede a variável FLOW_KEY.", needs: "FLOW_KEY" },
       { id: "hook:Stop:1", kind: "hook", name: "Stop", summary: "Tipo: command", detail: "Comando: ./check.sh --all", warnings: ["Pode baixar código que muda sem uma nova revisão (curl)."] },
     ],
   });
@@ -3318,16 +3323,20 @@ test("the review shows commands, hooks and what each agent receives", async ({ p
   await expect(inReview(dialog, "MCP cloud")).toContainText("Este servidor não tem versão. O conteúdo pode mudar sem aviso.");
   await expect(inReview(dialog, "MCP cloud")).toContainText("Parte do endereço não aparece aqui");
   await expect(inReview(dialog, "MCP cloud")).toContainText("Envia o cabeçalho X-Team.");
-  await expect(inReview(dialog, "MCP keyed")).toContainText("Precisa de chave.");
-  await expect(toggle(dialog, "MCP keyed")).not.toBeChecked();
+  await expect(inReview(dialog, "MCP keyed")).toContainText("Precisa de chave. Depois de instalar, você a informa em Instalados. Sem ela, o agente não recebe este MCP.");
+  await expect(toggle(dialog, "MCP keyed")).toBeChecked();
+  await expect(inReview(dialog, "MCP bun")).toContainText("Precisa de chave. O bunx pode seguir arquivos do projeto aberto");
+  await expect(toggle(dialog, "MCP bun")).not.toBeChecked();
 
-  // Turning all of them on leaves out what has a consequence of its own: another server turned off, or a missing key.
+  // Turning all of them on leaves out what has a consequence of its own: another server turned off, or no way to
+  // give the key.
   await button(dialog, "Desligar todos: MCPs neste computador").click();
   await expect(toggle(dialog, "MCP local")).not.toBeChecked();
   await button(dialog, "Ligar todos: MCPs neste computador").click();
   await expect(toggle(dialog, "MCP local")).toBeChecked();
   await expect(toggle(dialog, "MCP docs")).not.toBeChecked();
-  await expect(toggle(dialog, "MCP keyed")).not.toBeChecked();
+  await expect(toggle(dialog, "MCP keyed")).toBeChecked();
+  await expect(toggle(dialog, "MCP bun")).not.toBeChecked();
   await toggle(dialog, "MCP local").click();
 
   // What each agent receives follows the switches.
@@ -3337,9 +3346,12 @@ test("the review shows commands, hooks and what each agent receives", async ({ p
   await toggle(dialog, "Hook Stop").click();
   await expect(agent("Claude Code")).toContainText("1 MCP, 1 skill e 1 comando");
   await expect(agent("Codex")).toContainText("Não recebe 1 comando.");
-  // A key that nobody can give yet does not reach any of them.
+  // The one that is still without its key does not reach any of them.
+  await expect(agent("Personalizado")).toContainText("1 MCP.");
+  await expect(dialog).toContainText("Um MCP que precisa de chave só vai para o agente depois que você a informar.");
   await toggle(dialog, "MCP keyed").click();
   await expect(agent("Personalizado")).toContainText("1 MCP.");
+  await expect(dialog).not.toContainText("só vai para o agente depois");
   await toggle(dialog, "Hook Stop").click();
   await expect(inReview(dialog, "Hook Stop")).not.toContainText("está desligado");
   await toggle(dialog, "Skill deploy").click();
@@ -3429,7 +3441,7 @@ test("a new version goes back to the review with the changed hooks", async ({ pa
   const changed = dialog.getByRole("region", { name: "O que muda" });
   await expect(changed).toContainText("O plugin vinha de team/market e agora vem de other/flow.");
   await expect(changed.getByRole("list", { name: "Itens" }).getByRole("listitem"))
-    .toHaveText(["Novo Hook Start", "Editado Hook Stop", "Editado MCP flow", "Novo Skill new", "Saiu Comando ship"]);
+    .toHaveText(["Novo Hook Start", "Editado Hook Stop", "Editado MCP flow", "Saiu MCP cloud", "Novo Skill new", "Saiu Comando ship"]);
   await expect(changed).toContainText("3 outros arquivos mudaram");
   await expect(changed.getByRole("list", { name: "Arquivos" }).getByRole("listitem"))
     .toHaveText(["Editado README.md", "Novo bin/run", "Saiu commands/ship.md"]);
@@ -3507,6 +3519,8 @@ test("a plugin of a default is reviewed in Settings, with its reach", async ({ p
   await expect(dialog).not.toContainText("Vale só para este projeto");
   await button(dialog, "Instalar").click();
   await expect(dialog).toHaveCount(0);
+  await expect(inDefault(page, "flow").getByLabel("FLOW_KEY de MCP cloud", { exact: true })).toBeFocused();
+  await defaultView(page, "Explorar").click();
   await expect(inDefault(page, "Plugin flow-tools")).toContainText("No padrão");
   expect(await toolkitRequests(page)).toMatchObject([{ command: "approve_package", scope: { kind: "default", key: "shadcn" } }]);
 
@@ -3543,7 +3557,7 @@ test("an update is looked for once, and what could not be checked says why", asy
   await expect(flow).not.toContainText("atualizado");
   for (const name of ["Explorar", "Instalados", "O que o agente recebe", "Instalados"]) await view(page, name).click();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await button(flow, "Itens de flow").click();
+  // It is open, because a server waits for its key.
   await toggle(flow, "Skill deploy").click();
   await expect(toggle(flow, "Skill deploy")).not.toBeChecked();
   expect(await checks()).toBe(1);
@@ -3721,4 +3735,496 @@ test("a review can be read while the agent works, and is approved after it", asy
   await expect(dialog).not.toContainText("Há outra tarefa em andamento");
   await button(dialog, "Atualizar").click();
   await expect(dialog).toHaveCount(0);
+});
+
+const addButton = (page) => button(page.locator("dialog[open]").or(catalog(page)).last(), "Adicionar");
+const adding = (page) => dialogOf(page, "Adicionar");
+const option = (dialog, name) => dialog.getByRole("radio", { name, exact: true });
+const typeIn = (dialog, name) => dialog.getByRole("textbox", { name });
+const keysOf = (container, server) => container.getByRole("group", { name: `Chaves de MCP ${server}` });
+const keyField = (container, name) => container.getByLabel(name, { exact: true });
+const KEY = "not-a-real-key";
+const TOOLS = "e".repeat(40);
+
+/** What npm and GitHub have for what is added by hand. */
+const offerByHand = (page) => page.evaluate((commit) => {
+  window.npmPackages = { "@team/docs": ["1.0.0", "1.2.0"], "@team/plain": ["1.0.0"] };
+  const skill = { id: "skill:lint", kind: "skill", name: "lint", summary: "Revisa o código." };
+  window.publicRepositories = { "team/tools": { commit, folders: {
+    "skills/lint": { kind: "skill", name: "lint", summary: "Revisa o código.", items: [skill] },
+    "plugins/flow": { kind: "plugin", name: "flow", version: "1.0.0", items: [skill, { id: "hook:Stop:1", kind: "hook", name: "Stop", detail: "Comando: ./check.sh" }] },
+  } } };
+}, TOOLS);
+
+/** The value is in no field, text or attribute, and nowhere that the backend was asked to write. */
+async function expectHidden(page, value = KEY) {
+  expect(await page.content()).not.toContain(value);
+  expect(await page.evaluate(() => [...document.querySelectorAll("input, textarea")].map((it) => it.value))).not.toContain(value);
+  expect(JSON.stringify(await toolkitRequests(page))).not.toContain(value);
+  expect(JSON.stringify(await caller(page)("get_agent_setup", { scope }))).not.toContain(value);
+}
+
+async function fillNpm(page, name, { args = "", variables = "" } = {}) {
+  const dialog = adding(page);
+  await option(dialog, "MCP").check();
+  await typeIn(dialog, "Pacote").fill(name);
+  await typeIn(dialog, "Argumentos (opcional)").fill(args);
+  await typeIn(dialog, "Variáveis (opcional)").fill(variables);
+}
+
+test("adds an npm server with a key without showing it again", async ({ page }) => {
+  await follow(page);
+  await offerByHand(page);
+  await openPlugins(page);
+  await addButton(page).click();
+  await fillNpm(page, "@team/docs", { args: "--stdio\n\n ./docs ", variables: "DOCS_KEY" });
+  await review(page, "plugins-add-npm");
+  await typeIn(adding(page), "Pacote").press("Enter");
+  const dialog = dialogOf(page, "Revisar MCP docs");
+  await expect(dialog).toContainText("npx --yes @team/docs@1.2.0 --stdio ./docs");
+  await expect(dialog).toContainText("npm · versão 1.2.0");
+  await expect(dialog).toContainText("O Braid não procura versões novas do que você adiciona.");
+  await expect(dialog).not.toContainText("plugin");
+  await expect(toggle(dialog, "MCP docs")).toBeChecked();
+  await expect(inReview(dialog, "MCP docs")).toContainText("Precisa de chave. Depois de instalar, você a informa em Instalados.");
+  await expect(dialog.getByRole("region", { name: "O que cada agente recebe" })).toContainText("Nada até você informar a chave.");
+  await review(page, "plugins-review-custom");
+  await button(dialog, "Instalar").click();
+
+  // The person goes straight to what is missing.
+  await expect(dialog).toHaveCount(0);
+  const docs = pack(page, "docs");
+  const typed = keyField(docs, "DOCS_KEY de MCP docs");
+  await expect(typed).toBeFocused();
+  await expect(typed).toHaveAttribute("type", "password");
+  await expect(docs).toContainText("MCP · npm · versão 1.2.0 · adicionado por você");
+  await expect(keysOf(docs, "docs")).toContainText("DOCS_KEY · Falta");
+  // Nothing to save yet.
+  await page.keyboard.press("Enter");
+  await typed.fill(KEY);
+  await page.keyboard.press("Enter");
+  await expect(keysOf(docs, "docs")).toContainText("DOCS_KEY · Informada");
+  await expect(typed).toHaveCount(0);
+  await expect(button(docs, "Trocar DOCS_KEY de MCP docs")).toBeFocused();
+  await expect(docs).not.toContainText("Precisa de chave.");
+  expect(await page.evaluate(() => window.typedKeys)).toEqual([{ server: "mcp:docs", variable: "DOCS_KEY", value: KEY }]);
+  await expectHidden(page);
+  expect(await requested(page)).toEqual(["review_custom_package", "approve_package", "set_server_key"]);
+  expect((await toolkitRequests(page))[0].input)
+    .toEqual({ kind: "npm", package: "@team/docs", args: ["--stdio", "./docs"], variables: ["DOCS_KEY"] });
+});
+
+test("adds a skill from a repository folder", async ({ page }) => {
+  await follow(page);
+  await offerByHand(page);
+  await openPlugins(page);
+  await view(page, "Explorar").click();
+  await addButton(page).click();
+  await option(adding(page), "Skill").check();
+  await typeIn(adding(page), "Repositório").fill("https://github.com/Team/Tools");
+  await typeIn(adding(page), "Pasta (opcional)").fill("skills/lint/");
+  await review(page, "plugins-add-repository");
+  await button(adding(page), "Revisar").click();
+  const dialog = dialogOf(page, "Revisar Skill lint");
+  await expect(dialog).toContainText("github.com/team/tools · commit eeeeeee");
+  await expect(dialog).not.toContainText("plugin");
+  await button(dialog, "Instalar").click();
+  await expect(dialog).toHaveCount(0);
+  // It is on the screen, wherever the person was.
+  await expect(view(page, "Instalados")).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle(catalog(page), "Skill lint")).toBeChecked();
+  await expect(pack(page, "lint")).toContainText("team/tools · commit eeeeeee · adicionado por você");
+  await expect(addButton(page)).toBeFocused();
+  // Nobody says whether there is another version, and **Explorar** does not offer it.
+  expect(await page.evaluate(() => window.updateChecks ?? 0)).toBe(0);
+  await view(page, "Explorar").click();
+  await expect(inExplorer(page, "Skill lint")).toHaveCount(0);
+  // The same origin again is an update.
+  await addButton(page).click();
+  await option(adding(page), "Skill").check();
+  await typeIn(adding(page), "Repositório").fill("team/tools");
+  await typeIn(adding(page), "Pasta (opcional)").fill("skills/lint");
+  await button(adding(page), "Revisar").click();
+  await expect(dialog).toContainText("Nada mudou no conteúdo da skill.");
+  await expect(button(dialog, "Atualizar")).toBeVisible();
+});
+
+test("every addition goes through the review", async ({ page }) => {
+  await follow(page);
+  await offerByHand(page);
+  await openPlugins(page);
+  const before = await caller(page)("get_agent_setup", { scope });
+  const dialog = adding(page);
+  await addButton(page).click();
+  await review(page, "plugins-add");
+  const next = button(dialog, "Revisar");
+  const inspect = async (name) => {
+    await next.click();
+    const reviewed = dialogOf(page, `Revisar ${name}`);
+    await expect(button(reviewed, "Instalar")).toBeVisible();
+    // Escape goes back to what was typed.
+    await page.keyboard.press("Escape");
+    await expect(reviewed).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+  };
+  await typeIn(dialog, "Repositório").fill("team/tools");
+  await typeIn(dialog, "Pasta (opcional)").fill("plugins/flow");
+  await inspect("Plugin flow");
+  await expect(option(dialog, "Plugin")).toBeChecked();
+  await expect(typeIn(dialog, "Pasta (opcional)")).toHaveValue("plugins/flow");
+  await option(dialog, "Skill").check();
+  await typeIn(dialog, "Pasta (opcional)").fill("skills/lint");
+  await inspect("Skill lint");
+  await fillNpm(page, "@team/plain@1.0.0");
+  await inspect("MCP plain");
+  await option(dialog, "Servidor remoto").check();
+  await typeIn(dialog, "Nome").fill("cloud");
+  await typeIn(dialog, "Endereço").fill("https://a.example/mcp");
+  await inspect("MCP cloud");
+  await expect(typeIn(dialog, "Endereço")).toHaveValue("https://a.example/mcp");
+  expect(await caller(page)("get_agent_setup", { scope })).toEqual(before);
+  expect(new Set(await requested(page))).toEqual(new Set(["review_custom_package"]));
+
+  // An answer that comes after the person left opens nothing.
+  const answer = await delay(page, "review_custom_package");
+  await next.click();
+  await answer.held();
+  await expect(dialog.getByRole("status")).toContainText("Conferindo, sem executar nem instalar nada.");
+  await button(dialog, "Cancelar").click();
+  await expect(addButton(page)).toBeFocused();
+  await answer.release();
+  await answer.answered();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a field says what is wrong and keeps what was typed", async ({ page }) => {
+  await follow(page);
+  await offerByHand(page);
+  await openPlugins(page);
+  await addButton(page).click();
+  const dialog = adding(page);
+  const next = button(dialog, "Revisar");
+  const refused = async (name, message) => {
+    await next.click();
+    await expect(typeIn(dialog, name)).toHaveAccessibleDescription(new RegExp(`^.*${message}`));
+    await expect(typeIn(dialog, name)).toHaveAttribute("aria-invalid", "true");
+    await expect(typeIn(dialog, name)).toBeFocused();
+    await expect(dialog.getByRole("alert")).toHaveCount(1);
+  };
+  await typeIn(dialog, "Repositório").fill("team");
+  await refused("Repositório", "Informe um repositório público no formato autor/repositório");
+  await typeIn(dialog, "Repositório").fill("team/tools");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await refused("Pasta (opcional)", "não conseguiu ler esta pasta");
+  await expect(typeIn(dialog, "Repositório")).toHaveValue("team/tools");
+
+  await fillNpm(page, "@team/docs@latest", { args: "--token=abc" });
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await refused("Pacote", "Informe a versão exata");
+  await typeIn(dialog, "Pacote").fill("@team/docs");
+  await refused("Argumentos (opcional)", "Guarde credenciais em Variáveis. Argumentos ficam visíveis na revisão.");
+  await review(page, "plugins-add-refused");
+  await expect(typeIn(dialog, "Argumentos (opcional)")).toHaveValue("--token=abc");
+  await expect(typeIn(dialog, "Pacote")).toHaveValue("@team/docs");
+
+  await option(dialog, "Servidor remoto").check();
+  await typeIn(dialog, "Nome").fill("docs");
+  for (const [url, message] of [
+    ["http://a.example/mcp", "comece com https://"], ["https://me:pass@a.example/mcp", "não pode ter usuário nem senha"], ["https://a.example/mcp?key=1", "não pode ter “.” nem “#”"],
+  ]) {
+    await typeIn(dialog, "Endereço").fill(url);
+    await refused("Endereço", message);
+    await expect(typeIn(dialog, "Endereço")).toHaveValue(url);
+  }
+  // What is about no field is said at the end.
+  await option(dialog, "Plugin").check();
+  await addPlugin(page, { name: "Flow", key: "plugin:Flow" });
+  await typeIn(dialog, "Pasta (opcional)").fill("plugins/flow");
+  await next.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Já existe um plugin “Flow” de outra origem no padrão do Design System. Remova-o antes de instalar este.");
+});
+
+test("a private address is only in the review, and a header asks for its whole value", async ({ page }) => {
+  await follow(page);
+  await openPlugins(page);
+  await addButton(page).click();
+  const dialog = adding(page);
+  await option(dialog, "MCP").check();
+  await option(dialog, "Servidor remoto").check();
+  await typeIn(dialog, "Nome").fill("internal");
+  await typeIn(dialog, "Endereço").fill("https://mcp.internal.example/team");
+  await typeIn(dialog, "Cabeçalhos com chave (opcional)").fill("Authorization");
+  await review(page, "plugins-add-remote");
+  await button(dialog, "Revisar").click();
+  const reviewed = dialogOf(page, "Revisar MCP internal");
+  await expect(reviewed).toContainText("https://mcp.internal.example/team");
+  await expect(reviewed).not.toContainText("github.com");
+  await expect(reviewed).toContainText("Este servidor não tem versão.");
+  await button(reviewed, "Instalar").click();
+  const internal = pack(page, "internal");
+  await expect(keyField(internal, "HEADER_AUTHORIZATION de MCP internal")).toBeFocused();
+  await expect(internal).toContainText("Informe o valor inteiro do cabeçalho, como “Bearer …”.");
+  await expect(internal).toContainText("MCP · Adicionado por você");
+  expect(await page.content()).not.toContain("internal.example");
+});
+
+/** One server that asks for a key, approved in the project. */
+const addKeyed = (page, { of = "project", ...more } = {}) => page.evaluate(([of, given]) => {
+  const pkg = {
+    key: "mcp:docs", kind: "mcp", name: "docs", summary: "", source: "npm", origin: "npm:@team/docs", version: "1.2.0", docs: null, builtin: false,
+    byHand: true, entry: null, known: true, unsupported: [], digest: "dddddddddddd", on: ["mcp:docs"],
+    items: [{ id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: "npx --yes @team/docs@1.2.0\nPede a variável DOCS_KEY.", warnings: [], needs: "DOCS_KEY" }], ...given,
+  };
+  if (of === "default") window.toolkitDefaults.shadcn.packages[pkg.key] = pkg;
+  else (window.projectToolkit.packages.shadcn ??= {})[pkg.key] = pkg;
+}, [of, more]);
+
+test("a key is replaced and removed, and counts from the next connection", async ({ page }) => {
+  await follow(page);
+  await addKeyed(page, { keys: { "mcp:docs": ["DOCS_KEY"] } });
+  await openPlugins(page);
+  await button(bar(page), "Conectar agente").click();
+  await expect(bar(page)).toHaveCount(0);
+  const docs = pack(page, "docs");
+  const typed = keyField(docs, "DOCS_KEY de MCP docs");
+  const replace = button(docs, "Trocar DOCS_KEY de MCP docs");
+  await expect(keysOf(docs, "docs")).toContainText("DOCS_KEY · Informada");
+  await replace.scrollIntoViewIfNeeded();
+  await review(page, "plugins-key-saved");
+  await expect(typed).toHaveCount(0);
+  await replace.click();
+  await expect(typed).toBeFocused();
+  await expect(typed).toHaveValue("");
+  // Escape keeps the one that is there.
+  await typed.fill("draft-of-key");
+  await page.keyboard.press("Escape");
+  await expect(typed).toHaveCount(0);
+  await expect(replace).toBeFocused();
+  await replace.click();
+  await expect(typed).toHaveValue("");
+  await typed.fill(KEY);
+  const answer = await holdAnswer(page, "set_server_key");
+  await button(docs, "Salvar DOCS_KEY de MCP docs").click();
+  await answer.held();
+  // Not even while it is on its way.
+  await expect(typed).toHaveValue("");
+  await expectHidden(page);
+  await answer.release();
+  await expect(replace).toBeFocused();
+  // The list of what was sent is the same, and only this tells that the agent still has the old one.
+  await expect(bar(page)).toContainText("Uma chave mudou, e isso vale a partir da próxima conexão");
+  await review(page, "plugins-key-changed");
+  await openDeveloper(page, "app");
+  await openPlugins(page);
+  await expect(bar(page)).toContainText("Uma chave mudou");
+  await button(bar(page), "Reconectar").click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(online(page)).toBeAttached();
+
+  await button(docs, "Remover DOCS_KEY de MCP docs").click();
+  await expect(typed).toBeFocused();
+  await expect(keysOf(docs, "docs")).toContainText("DOCS_KEY · Falta");
+  await expect(toggle(docs, "MCP docs")).toBeChecked();
+  // The server left, which is already a change.
+  await expect(bar(page)).toContainText("1 mudança ainda não chegou ao agente");
+  await expect(bar(page)).not.toContainText("chave");
+  expect(await page.evaluate(() => window.typedKeys.map(({ value }) => value))).toEqual([KEY, ""]);
+});
+
+test("a locked vault keeps the row usable", async ({ page }) => {
+  await follow(page);
+  await addKeyed(page);
+  await openPlugins(page);
+  const docs = pack(page, "docs");
+  const typed = keyField(docs, "DOCS_KEY de MCP docs");
+  await typed.scrollIntoViewIfNeeded();
+  await review(page, "plugins-key-missing");
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: O cofre do sistema está bloqueado. Desbloqueie-o e tente de novo."; });
+  await typed.fill(KEY);
+  await button(docs, "Salvar DOCS_KEY de MCP docs").click();
+  await expect(docs.getByRole("alert")).toHaveText("O cofre do sistema está bloqueado. Desbloqueie-o e tente de novo.");
+  await expect(keysOf(docs, "docs")).toContainText("DOCS_KEY · Falta");
+  await expectHidden(page);
+  await page.evaluate(() => { window.toolkitFailure = null; });
+  await typed.fill(KEY);
+  await typed.press("Enter");
+  await expect(docs.getByRole("alert")).toHaveCount(0);
+  await expect(keysOf(docs, "docs")).toContainText("DOCS_KEY · Informada");
+  // Also while the server is off.
+  await toggle(docs, "MCP docs").click();
+  await expect(toggle(docs, "MCP docs")).not.toBeChecked();
+  await expect(button(docs, "Trocar DOCS_KEY de MCP docs")).toBeVisible();
+});
+
+test("a server that cannot have a key says why in the place of the field", async ({ page }) => {
+  await follow(page);
+  await addPlugin(page, {
+    items: [{ id: "mcp:docs", kind: "mcp", name: "docs", summary: "", detail: "bunx @team/docs@1.2.0", warnings: [], needs: "TEAM_TOKEN" }], on: ["mcp:docs"],
+  });
+  await openPlugins(page);
+  const keys = keysOf(pack(page, "team"), "docs");
+  await expect(keys).toContainText("Por isso, o Braid não guarda uma chave para ele.");
+  await expect(keys.locator("input, button")).toHaveCount(0);
+  await keys.scrollIntoViewIfNeeded();
+  await review(page, "plugins-key-refused");
+});
+
+test("the key of a default is given in Settings", async ({ page }) => {
+  await follow(page);
+  await addKeyed(page, { of: "default" });
+  await openPlugins(page);
+  const docs = pack(page, "docs");
+  await expect(keysOf(docs, "docs")).toContainText("Este MCP vem do padrão.");
+  await expect(docs.locator("input")).toHaveCount(0);
+  await button(docs, "Informar em Configurações a chave de MCP docs").click();
+  const typed = keyField(inDefault(page, "docs"), "DOCS_KEY de MCP docs");
+  await typed.fill(KEY);
+  await typed.press("Enter");
+  await expect(keysOf(inDefault(page, "docs"), "docs")).toContainText("DOCS_KEY · Informada");
+  await expect(inDefault(page, "docs").getByRole("status")).toHaveText("Vale a partir da próxima conexão do agente.");
+  await review(page, "plugins-default-key");
+  await button(inDefault(page, "docs"), "Trocar DOCS_KEY de MCP docs").click();
+  // Escape is about the field, and Settings stays open.
+  await page.keyboard.press("Escape");
+  await expect(settings(page)).toBeVisible();
+  await expect(typed).toHaveCount(0);
+  expect((await toolkitRequests(page)).at(-1)).toMatchObject({ command: "set_server_key", scope: defaultScope, shown: null });
+  await closeSettings(page);
+  await expect(keysOf(docs, "docs")).toContainText("DOCS_KEY · Informada");
+  await expectHidden(page);
+});
+
+test("a key of the default that the open session uses says that it only counts later", async ({ page }) => {
+  const saved = { keys: { "mcp:docs": ["DOCS_KEY"] } };
+  const replaceInDefault = async () => {
+    await button(inDefault(page, "docs"), "Trocar DOCS_KEY de MCP docs").click();
+    await keyField(inDefault(page, "docs"), "DOCS_KEY de MCP docs").fill(KEY);
+    await button(inDefault(page, "docs"), "Salvar DOCS_KEY de MCP docs").click();
+    await expect(inDefault(page, "docs").getByRole("status")).toHaveText("Vale a partir da próxima conexão do agente.");
+    await closeSettings(page);
+  };
+  await follow(page);
+  await addKeyed(page, { of: "default", ...saved });
+  await openPlugins(page);
+  await button(bar(page), "Conectar agente").click();
+  await expect(bar(page)).toHaveCount(0);
+  await button(pack(page, "docs"), "Informar em Configurações a chave de MCP docs").click();
+  await replaceInDefault();
+  await expect(bar(page)).toContainText("Uma chave mudou, e isso vale a partir da próxima conexão");
+  await button(bar(page), "Reconectar").click();
+  await expect(bar(page)).toHaveCount(0);
+
+  // Also when **Plugins** was not on the screen.
+  await openDeveloper(page, "app");
+  await openDefaults(page);
+  await replaceInDefault();
+  await openPlugins(page);
+  await expect(bar(page)).toContainText("Uma chave mudou");
+  await button(bar(page), "Reconectar").click();
+  await expect(bar(page)).toHaveCount(0);
+  await expectHidden(page);
+
+  // A project with its own choices has its own copy of the key.
+  const docs = toggle(pack(page, "docs"), "MCP docs");
+  await docs.click();
+  await expect(docs).not.toBeChecked();
+  await docs.click();
+  await expect(docs).toBeChecked();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(button(pack(page, "docs"), "Trocar DOCS_KEY de MCP docs")).toBeVisible();
+  await openDefaults(page);
+  await replaceInDefault();
+  await expect(online(page)).toBeAttached();
+  await expect(bar(page)).toHaveCount(0);
+});
+
+test("a default takes what is added by hand", async ({ page }) => {
+  await offerByHand(page);
+  await openDefaults(page);
+  await addButton(page).click();
+  await fillNpm(page, "@team/docs", { variables: "DOCS_KEY" });
+  await button(adding(page), "Revisar").click();
+  const dialog = dialogOf(page, "Revisar MCP docs");
+  await expect(dialog).toContainText(reach);
+  await button(dialog, "Instalar").click();
+  await expect(keyField(inDefault(page, "docs"), "DOCS_KEY de MCP docs")).toBeFocused();
+  await review(page, "plugins-default-missing");
+  expect((await toolkitRequests(page)).map(({ scope: of }) => of)).toEqual([defaultScope, defaultScope]);
+});
+
+test("Fonte opens the form of Explorar, also before the project is connected", async ({ page }) => {
+  await openPlugins(page);
+  await addButton(page).click();
+  const dialog = adding(page);
+  await expect(option(dialog, "Fonte")).toBeChecked();
+  await option(dialog, "Skill").check();
+  await expect(dialog).toContainText("Use o padrão do shadcn/ui para adicionar plugins, skills e MCPs.");
+  await expect(button(dialog, "Revisar")).toHaveAttribute("aria-disabled", "true");
+  await option(dialog, "Fonte").check();
+  await button(dialog, "Escolher fonte").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(view(page, "Explorar")).toHaveAttribute("aria-pressed", "true");
+  const address = catalog(page).getByRole("textbox", { name: "Repositório público do GitHub" });
+  await expect(address).toBeFocused();
+  await button(catalog(page), "Cancelar").click();
+  await expect(address).toHaveCount(0);
+  // Again, without leaving **Explorar**.
+  await addButton(page).click();
+  await button(dialog, "Escolher fonte").click();
+  await expect(address).toBeFocused();
+  await openDefaults(page);
+  await addButton(page).click();
+  await option(dialog, "Fonte").check();
+  await button(dialog, "Escolher fonte").click();
+  await expect(settings(page).getByRole("textbox", { name: "Repositório público do GitHub" })).toBeFocused();
+});
+
+test("an update keeps the key only of a server that is the same", async ({ page }) => {
+  const server = (id, detail, more = {}) => ({ id: `mcp:${id}`, kind: "mcp", name: id, detail, needs: "FLOW_KEY", ...more });
+  const root = "node ${CLAUDE_PLUGIN_ROOT}/run.js";
+  await follow(page);
+  await offerPlugin(page, { items: [server("same", "npx --yes @team/same@1.0.0"), server("next", "npx --yes @team/next@1.0.0"), server("local", root)], files: { "run.js": "1", "lib.js": "1" } });
+  await approveFlow(page);
+  const call = caller(page);
+  const { digest } = (await call("get_agent_setup", { scope })).packages.find(({ key }) => key === FLOW);
+  const shown = { project: await page.evaluate(() => window.openedRepository()), profile: "shadcn" };
+  for (const id of ["same", "next", "local"]) {
+    await call("set_server_key", { scope, shown, package: FLOW, digest, server: `mcp:${id}`, variable: "FLOW_KEY", value: KEY });
+  }
+  await offerPlugin(page, {
+    digest: "222222222222", commit: "b".repeat(40), files: { "run.js": "1", "lib.js": "2" },
+    items: [server("same", "npx --yes @team/same@1.0.0"), server("next", "npx --yes @team/next@2.0.0"), server("local", root)],
+  });
+  await openPlugins(page);
+  await button(pack(page, "flow"), "Revisar atualização de flow").click();
+  const dialog = reviewOf(page, "flow");
+  await expect(inReview(dialog, "MCP same")).not.toContainText("Precisa de chave.");
+  // The other version is another program, and the other one can load the file that changed.
+  for (const name of ["MCP next", "MCP local"]) {
+    await expect(inReview(dialog, name)).toContainText("Precisa de chave.");
+    await expect(toggle(dialog, name)).toBeChecked();
+  }
+  await button(dialog, "Atualizar").click();
+  // It was already in the list, closed, and the first one without a key has the focus.
+  await expect(keyField(pack(page, "flow"), "FLOW_KEY de MCP next")).toBeFocused();
+  await expect(keysOf(pack(page, "flow"), "same")).toContainText("FLOW_KEY · Informada");
+  await expect(keysOf(pack(page, "flow"), "local")).toContainText("FLOW_KEY · Falta");
+});
+
+test("leaving a server or the choices of the project says that the keys go too", async ({ page }) => {
+  await follow(page);
+  await addKeyed(page, { keys: { "mcp:docs": ["DOCS_KEY"] } });
+  await page.evaluate(() => { window.projectToolkit.customized = ["shadcn"]; });
+  await openPlugins(page);
+  await button(catalog(page), "Voltar ao padrão").click();
+  await expect(dialogOf(page, "Voltar ao padrão do shadcn/ui?")).toContainText("As chaves informadas neste projeto saem do cofre do sistema.");
+  await page.keyboard.press("Escape");
+  await button(pack(page, "docs"), "Remover docs").click();
+  const dialog = dialogOf(page, "Remover MCP docs?");
+  await expect(dialog).toContainText("As chaves informadas aqui saem do cofre do sistema.");
+  await button(dialog, "Cancelar").click();
+  // Without its files, it is asked for in the same way as before.
+  await page.evaluate(() => { window.projectToolkit.packages.shadcn["mcp:docs"].known = false; window.dispatchEvent(new Event("focus")); });
+  await expect(pack(page, "docs")).toContainText("Use Adicionar com a mesma origem para revisar de novo.");
+  await expect(keysOf(pack(page, "docs"), "docs")).toHaveCount(0);
 });

@@ -23,6 +23,30 @@ export const itemName = ({ kind, name }: { kind: string; name: string }) => [kin
 /** Without its variable, an item is still on: it goes as soon as the person fills it in. */
 export const isOn = ({ state }: SetupItem) => state === "on" || state === "needsKey";
 
+/** Whether a server has the key of `variable`. A value that is not in the vault is of the server itself, or was given
+ *  to the agent, and only a server that is on tells that it has one. */
+export const keyState = ({ savedKeys, state }: Pick<SetupItem, "savedKeys" | "state">, variable: string) =>
+  savedKeys.includes(variable) ? "saved" : state === "on" ? "optional" : "missing";
+
+/** The first server of a package that only waits for its key. */
+export const waitingForKey = ({ packages }: AgentSetup, key: string) =>
+  packages.find((pkg) => pkg.key === key)?.items.find(({ state, keyRefusal }) => state === "needsKey" && !keyRefusal)?.id;
+
+/** A key that changed in a default, of the server `<package>/<item>`. */
+export interface DefaultKey {
+  default: string;
+  server: string;
+}
+
+/** Whether the sessions of this project use it. One with its own choices has its own copy. */
+export const usesKey = ({ connected, defaultKey, packages }: AgentSetup, key: DefaultKey) =>
+  connected && defaultKey === key.default && packages.some((pkg) =>
+    pkg.inDefault && pkg.items.some((item) => `${pkg.key}/${item.id}` === key.server && isOn(item)));
+
+/** Going back to the default takes the keys of the project out of the vault. */
+export const hasOwnKeys = ({ packages }: AgentSetup) =>
+  packages.some(({ inDefault, items }) => !inDefault && items.some(({ savedKeys }) => savedKeys.length));
+
 /** The key of the default of a profile, as in `default_key` of the backend. */
 export const defaultKeyOf = ({ id, spec }: Pick<DesignSystemProfile, "id" | "spec">) => spec === "shadcn-registry" ? "shadcn" : id;
 
@@ -43,8 +67,10 @@ export const versionLabel = (version: string) =>
   /^[0-9a-f]{40}$/.test(version) ? `commit ${version.slice(0, 7)}` : version && `versão ${version}`;
 
 /** Where a package comes from, also when that is not known or cannot be shown. */
-export function packageOrigin({ known, builtin, source, version }: Pick<SetupPackage, "known" | "builtin" | "source" | "version">): string {
-  if (!known && !source && !version) return "Só o nome é conhecido neste computador";
+export function packageOrigin({ known, builtin, source, version, byHand = false }:
+  Pick<SetupPackage, "known" | "builtin" | "source" | "version"> & { byHand?: boolean }): string {
+  if (!known && !source && !version && !byHand) return "Só o nome é conhecido neste computador";
+  if (byHand) return [source, versionLabel(version), source ? "adicionado por você" : "Adicionado por você"].filter(Boolean).join(" · ");
   const from = builtin ? "Acompanha o Braid" : source || "A origem não aparece porque pode ser privada";
   return [from, versionLabel(version)].filter(Boolean).join(" · ");
 }

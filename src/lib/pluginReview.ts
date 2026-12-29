@@ -1,5 +1,22 @@
-import type { PackageReview, SetupItem, SetupItemKind } from "../types/index.ts";
+import type { CustomRefusal, PackageReview, SetupItem, SetupItemKind, SetupPackage } from "../types/index.ts";
+import { plainError } from "../agent/runProject.ts";
 import { itemName, itemNames } from "./agentSetup.ts";
+
+/** How to talk about a package of each kind. */
+export const kindWords: Record<SetupPackage["kind"], Record<"the" | "that" | "This" | "of", string>> = {
+  plugin: { the: "o plugin", that: "este plugin", This: "Este plugin", of: "do plugin" },
+  skill: { the: "a skill", that: "esta skill", This: "Esta skill", of: "da skill" },
+  mcp: { the: "o MCP", that: "este MCP", This: "Este MCP", of: "do MCP" },
+};
+
+/** The names and arguments of a field with one in each line. */
+export const typedLines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+
+/** Why a review was refused, also when it is about no field. */
+export function refusalOf(error: unknown): CustomRefusal {
+  const { field, message } = (typeof error === "object" && error || {}) as Partial<CustomRefusal>;
+  return error instanceof Error || typeof message !== "string" ? { field: null, message: plainError(error) } : { field: field ?? null, message };
+}
 
 export interface ReviewedItem extends SetupItem {
   /** Not the one of another item of the plugin. */
@@ -73,13 +90,17 @@ export function counted(items: Pick<SetupItem, "kind">[]): string {
   return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} e ${parts.at(-1)}`;
 }
 
-/** What each agent gets of what is on now. A server without its key goes to none of them. */
+/** What each agent gets of what is on now. A server without its key goes to none of them, and `waits` tells that
+ *  the agent will get one. */
 export function receivedBy({ agents, package: pkg }: PackageReview, on: ReadonlySet<string>) {
-  const sent = pkg.items.filter((item) => on.has(item.id) && item.state !== "needsKey");
+  const isWaiting = (item: SetupItem) => item.state === "needsKey";
+  const chosen = pkg.items.filter((item) => on.has(item.id));
+  const sent = chosen.filter((item) => !isWaiting(item));
   return agents.map(({ name, receives }) => ({
     name,
     receives: counted(sent.filter((item) => receives.includes(item.id))),
     misses: counted(sent.filter((item) => !receives.includes(item.id))),
+    waits: chosen.some((item) => isWaiting(item) && receives.includes(item.id)),
   }));
 }
 

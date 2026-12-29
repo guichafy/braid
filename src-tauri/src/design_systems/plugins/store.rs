@@ -88,10 +88,24 @@ pub(crate) struct Approval {
     /// Only of a plugin that came from the list of a marketplace.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub listed: Option<Origin>,
+    /// Only of what the person added without a marketplace. `source` is then `owner/name`, `npm:` and the name of a
+    /// package, or the address of a server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<ByHand>,
     /// Only the names. A key is of this content approved in this place: whoever puts another approval here says
     /// which ones go with it (`Place::carried`), and `move_keys` brings the vault along.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: SavedKeys,
+}
+
+/// How a package that is of no marketplace was added.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ByHand {
+    Npm,
+    Remote,
+    /// Without `entry` and `content`, which are of a list.
+    Repository(Origin),
 }
 
 /// Where a plugin came from. `Approval::source` has the marketplace, and the files can be in another repository.
