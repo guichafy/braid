@@ -663,7 +663,8 @@ pub(super) fn apply_ops_with_libraries(
                     component_prop_refs: HashMap::new(),
                     interactions: vec![],
                     flow_start: None,
-                    color_styles: vec![],
+                    fill_style: None,
+        stroke_style: None,
                     mirror: None,
                     arc: None,
                     conversions: Default::default(),
@@ -758,6 +759,7 @@ pub(super) fn apply_ops_with_libraries(
                 let target = find_node_mut(doc, node_id).ok_or_else(|| {
                     AppError::NotFound(format!("Node '{}' not found", node_id))
                 })?;
+                let before = target.fills.clone();
                 if target.fills.is_empty() {
                     target.fills.push(Paint {
                         paint_type: "SOLID".into(),
@@ -781,6 +783,9 @@ pub(super) fn apply_ops_with_libraries(
                     if let Some(c) = color {
                         target.fills[0].color = Some(c.clone());
                     }
+                }
+                if target.fills != before {
+                    target.fill_style = None;
                 }
                 if let Some(t) = token_name {
                     target.bound_variables.insert("fill".into(), t.clone());
@@ -885,7 +890,8 @@ pub(super) fn apply_ops_with_libraries(
                     component_prop_refs: HashMap::new(),
                     interactions: vec![],
                     flow_start: None,
-                    color_styles: vec![],
+                    fill_style: None,
+        stroke_style: None,
                     mirror: None,
                     arc: None,
                     conversions: Default::default(),
@@ -1220,7 +1226,8 @@ fn build_ds_component_instance(
         component_prop_refs: HashMap::new(),
         interactions: vec![],
         flow_start: None,
-        color_styles: vec![],
+        fill_style: None,
+        stroke_style: None,
         mirror: None,
         arc: None,
         conversions: Default::default(),
@@ -1321,7 +1328,8 @@ fn build_ds_component_instance(
         component_prop_refs: HashMap::new(),
         interactions: vec![],
         flow_start: None,
-        color_styles: vec![],
+        fill_style: None,
+        stroke_style: None,
         mirror: None,
         arc: None,
         conversions: Default::default(),
@@ -1498,7 +1506,8 @@ pub(crate) fn build_node_from_spec(id: String, doc_id: String, spec: &CreateNode
         component_prop_refs: HashMap::new(),
         interactions: vec![],
         flow_start: None,
-        color_styles: vec![],
+        fill_style: None,
+        stroke_style: None,
         mirror: None,
         arc: None,
         conversions: Default::default(),
@@ -1574,10 +1583,16 @@ fn apply_node_patch(node: &mut FigNode, patch: &NodePatch) {
         node.corner_radii = Some(radii);
     }
     if let Some(ref fills) = patch.fills {
-        node.fills = fills.clone();
+        if node.fills != *fills {
+            node.fills = fills.clone();
+            node.fill_style = None;
+        }
     }
     if let Some(ref strokes) = patch.strokes {
-        node.strokes = strokes.clone();
+        if node.strokes != *strokes {
+            node.strokes = strokes.clone();
+            node.stroke_style = None;
+        }
     }
     if let Some(sw) = patch.stroke_weight {
         node.stroke_weight = sw.max(0.0);

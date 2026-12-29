@@ -1259,6 +1259,242 @@ fn a_copy_without_the_shared_style_takes_its_typography() {
     }
 }
 
+const FILL_STYLE: &str = "7:10";
+const STROKE_STYLE: &str = "7:11";
+const ROOT_USE: &str = "5:25";
+
+fn paint(r: f64, g: f64, b: f64) -> Paint {
+    Paint {
+        paint_type: "SOLID".into(), visible: true, opacity: 1.0,
+        color: Some(RgbaColor { r, g, b, a: 1.0 }),
+        image_hash: None, bound_variable: None,
+        gradient_stops: vec![], gradient_transform: None, image_scale_mode: None,
+    }
+}
+
+fn color_rgb(paints: &[Paint]) -> Option<(i64, i64, i64)> {
+    let c = paints.first()?.color.as_ref()?;
+    Some(((c.r * 100.0).round() as i64, (c.g * 100.0).round() as i64, (c.b * 100.0).round() as i64))
+}
+
+fn with_shared_color_styles() -> Vec<Value> {
+    let mut changes = nested();
+    let card = changes.iter_mut().find(|c| c["guid"] == key(CARD)).unwrap();
+    card["styleIdForFill"] = json!({ "guid": key(FILL_STYLE) });
+    card["styleIdForStrokeFill"] = json!({ "guid": key(STROKE_STYLE) });
+    card["fillPaints"] = solid(0.1);
+    card["strokePaints"] = solid(0.2);
+    card["strokeWeight"] = json!(1.0);
+    let photo = changes.iter_mut().find(|c| c["guid"] == key(PHOTO)).unwrap();
+    photo["styleIdForFill"] = json!({ "guid": key(FILL_STYLE) });
+    photo["styleIdForStrokeFill"] = json!({ "guid": key(STROKE_STYLE) });
+    photo["fillPaints"] = solid(0.1);
+    photo["strokePaints"] = solid(0.2);
+    photo["strokeWeight"] = json!(1.0);
+    changes.push(change(ROOT_USE, "0:1", "INSTANCE", "Card avulso", of(CARD, json!([]))));
+    changes.push(change("5:31", "0:1", "RECTANGLE", "Bloco", json!({
+        "styleIdForFill": { "guid": key(FILL_STYLE) },
+        "styleIdForStrokeFill": { "guid": key(STROKE_STYLE) },
+        "fillPaints": solid(0.1),
+        "strokePaints": solid(0.2),
+        "strokeWeight": 1.0,
+    })));
+    changes.push(change("5:32", "0:1", "RECTANGLE", "Legado", json!({
+        "inheritFillStyleID": key(FILL_STYLE),
+        "inheritFillStyleIDForStroke": key(STROKE_STYLE),
+        "fillPaints": solid(0.1),
+        "strokePaints": solid(0.2),
+        "strokeWeight": 1.0,
+    })));
+    changes.push(change("5:33", "0:1", "TEXT", "Trecho colorido", json!({
+        "fontSize": 14.0,
+        "fontName": { "family": "Inter", "style": "Regular", "postscript": "Inter-Regular" },
+        "fillPaints": solid(0.1),
+        "textData": {
+            "characters": "Oi cor",
+            "characterStyleIDs": [0, 0, 0, 1, 1, 1],
+            "styleOverrideTable": [{
+                "styleID": 1,
+                "styleIdForFill": { "guid": key(FILL_STYLE) },
+                "fillPaints": solid(0.1),
+            }],
+        },
+    })));
+    changes.push(change("5:34", "0:1", "RECTANGLE", "Externo", json!({
+        "styleIdForFill": { "assetRef": { "key": "ext-fill-key", "version": "1" } },
+        "fillPaints": solid(0.5),
+    })));
+    changes.push(change(FILL_STYLE, "0:2", "RECTANGLE", "Brand/Primary", json!({
+        "styleType": "FILL",
+        "fillPaints": [{ "type": "SOLID", "visible": true, "opacity": 1.0, "blendMode": "NORMAL",
+            "color": { "r": 0.9, "g": 0.2, "b": 0.1, "a": 1.0 } }],
+    })));
+    changes.push(change(STROKE_STYLE, "0:2", "RECTANGLE", "Border/Strong", json!({
+        "styleType": "FILL",
+        "fillPaints": [{ "type": "SOLID", "visible": true, "opacity": 1.0, "blendMode": "NORMAL",
+            "color": { "r": 0.1, "g": 0.3, "b": 0.8, "a": 1.0 } }],
+    })));
+    changes
+}
+
+#[test]
+fn a_shared_color_style_wins_over_what_the_layer_and_the_instance_saved() {
+    let mut changes = with_shared_color_styles();
+    let list = changes.iter_mut().find(|c| c["guid"] == key(USE)).unwrap();
+    list["symbolData"]["symbolOverrides"] = json!([
+        // Stale fill override without detaching the style: the shared style still wins.
+        { "guidPath": { "guids": [key(FIRST), key(PHOTO)] }, "fillPaints": solid(0.4) },
+        // Explicitly detached fill override: custom color wins, stroke keeps following its style.
+        { "guidPath": { "guids": [key(SECOND), key(PHOTO)] }, "fillPaints": solid(0.7),
+            "styleIdForFill": { "guid": { "sessionID": u32::MAX, "localID": u32::MAX } } },
+    ]);
+    let (doc, raw) = file(changes);
+    let fill_rgb = Some((90, 20, 10));
+    let stroke_rgb = Some((10, 30, 80));
+
+    for id in ["5:31", "5:32", ROOT_USE] {
+        assert_eq!(color_rgb(&node(&doc, id).fills), fill_rgb, "{id} fill");
+        assert_eq!(color_rgb(&node(&doc, id).strokes), stroke_rgb, "{id} stroke");
+        assert_eq!(node(&doc, id).fill_style.as_ref().and_then(|s| s.name.as_deref()), Some("Brand/Primary"), "{id} fill_style");
+        assert_eq!(node(&doc, id).stroke_style.as_ref().and_then(|s| s.name.as_deref()), Some("Border/Strong"), "{id} stroke_style");
+    }
+    let seg_color = node(&doc, "5:33").text.as_ref().unwrap().styled_segments[0].color.as_ref().unwrap();
+    assert_eq!(
+        ((seg_color.r * 100.0).round() as i64, (seg_color.g * 100.0).round() as i64, (seg_color.b * 100.0).round() as i64),
+        (90, 20, 10)
+    );
+    let list = node(&doc, USE);
+    assert_eq!(color_rgb(&list.children[0].children[0].fills), fill_rgb);
+    assert_eq!(color_rgb(&list.children[0].children[0].strokes), stroke_rgb);
+    assert!(list.children[0].children[0].fill_style.is_some());
+    assert_eq!(color_rgb(&list.children[1].children[0].fills), Some((70, 0, 0)));
+    assert!(list.children[1].children[0].fill_style.is_none());
+    assert_eq!(color_rgb(&list.children[1].children[0].strokes), stroke_rgb);
+    assert!(list.children[1].children[0].stroke_style.is_some());
+
+    // External style (assetRef) keeps its reference with name: None and falls back to layer paints.
+    let ext = node(&doc, "5:34");
+    assert_eq!(color_rgb(&ext.fills), Some((50, 0, 0)));
+    assert_eq!(ext.fill_style.as_ref().map(|s| (s.id.as_str(), s.name.as_deref())), Some(("ext-fill-key", None)));
+
+    // Saving without edits or after an unrelated edit preserves both style references.
+    let mut moved = doc.clone();
+    let edited = apply(&mut moved, vec![
+        update("5:31", NodePatch { x: Some(40.0), stroke_weight: Some(3.0), ..Default::default() }),
+        update(ROOT_USE, NodePatch { x: Some(80.0), ..Default::default() }),
+    ]);
+    for (doc, edited) in [(&doc, vec![]), (&moved, edited)] {
+        let (opened, saved) = open(&save(doc, &raw, &edited));
+        assert_eq!(raw_change(&saved, "5:31")["styleIdForFill"], json!({ "guid": key(FILL_STYLE) }));
+        assert_eq!(raw_change(&saved, "5:31")["styleIdForStrokeFill"], json!({ "guid": key(STROKE_STYLE) }));
+        assert_eq!(color_rgb(&node(&opened, "5:31").fills), fill_rgb);
+        assert_eq!(color_rgb(&node(&opened, "5:31").strokes), stroke_rgb);
+        assert_eq!(color_rgb(&node(&opened, ROOT_USE).fills), fill_rgb);
+        assert_eq!(color_rgb(&node(&opened, ROOT_USE).strokes), stroke_rgb);
+    }
+}
+
+#[test]
+fn own_color_lets_go_of_the_shared_style_independently_and_undo_keeps_it() {
+    let (mut doc, raw) = file(with_shared_color_styles());
+    let custom_fill = vec![paint(0.2, 0.8, 0.3)];
+    let custom_stroke = vec![paint(0.6, 0.1, 0.9)];
+    let inner_photo = node(&doc, USE).children[0].children[0].id.clone();
+
+    // Edit fill and then undo: saving must keep the original style reference intact.
+    let mut history = EditorHistoryStore::default();
+    let req = TransactionRequest {
+        doc_id: doc.id.clone(),
+        label: "Trocar cor".into(),
+        source: "user".into(),
+        ops: vec![update("5:31", NodePatch { fills: Some(custom_fill.clone()), ..Default::default() })],
+        coalesce_key: None,
+    };
+    execute_transaction(&mut doc, &mut history, &req).unwrap();
+    crate::editor::undo_document(&mut doc, &mut history).unwrap();
+    let undo_mutated: Vec<String> = history.get_or_create(&doc.id).mutated_node_ids.iter().cloned().collect();
+    let (after_undo, saved_undo) = open(&save(&doc, &raw, &undo_mutated));
+    assert_eq!(raw_change(&saved_undo, "5:31")["styleIdForFill"], json!({ "guid": key(FILL_STYLE) }));
+    assert_eq!(color_rgb(&node(&after_undo, "5:31").fills), Some((90, 20, 10)));
+
+    // No-op fill patch keeps the shared fill style.
+    let same_fills = node(&doc, "5:31").fills.clone();
+    apply(&mut doc, vec![update("5:31", NodePatch { fills: Some(same_fills), ..Default::default() })]);
+    assert!(node(&doc, "5:31").fill_style.is_some());
+
+    // Edit fill on plain layer, legacy layer, instance root, and instance child; edit stroke only on 5:32.
+    let edited = apply(&mut doc, vec![
+        update("5:31", NodePatch { fills: Some(custom_fill.clone()), ..Default::default() }),
+        update("5:32", NodePatch { strokes: Some(custom_stroke.clone()), ..Default::default() }),
+        update(ROOT_USE, NodePatch { fills: Some(custom_fill.clone()), ..Default::default() }),
+        update(&inner_photo, NodePatch { fills: Some(custom_fill.clone()), ..Default::default() }),
+    ]);
+    let (opened, saved) = open(&save(&doc, &raw, &edited));
+
+    // 5:31 detached fill only; stroke style stays linked.
+    assert!(raw_change(&saved, "5:31").get("styleIdForFill").is_none());
+    assert_eq!(raw_change(&saved, "5:31")["styleIdForStrokeFill"], json!({ "guid": key(STROKE_STYLE) }));
+    assert_eq!(color_rgb(&node(&opened, "5:31").fills), Some((20, 80, 30)));
+    assert!(node(&opened, "5:31").fill_style.is_none());
+    assert_eq!(color_rgb(&node(&opened, "5:31").strokes), Some((10, 30, 80)));
+    assert!(node(&opened, "5:31").stroke_style.is_some());
+
+    // 5:32 detached legacy stroke only; legacy fill style stays linked.
+    assert!(raw_change(&saved, "5:32").get("inheritFillStyleIDForStroke").is_none());
+    assert_eq!(raw_change(&saved, "5:32")["inheritFillStyleID"], key(FILL_STYLE));
+    assert_eq!(color_rgb(&node(&opened, "5:32").fills), Some((90, 20, 10)));
+    assert!(node(&opened, "5:32").fill_style.is_some());
+    assert_eq!(color_rgb(&node(&opened, "5:32").strokes), Some((60, 10, 90)));
+    assert!(node(&opened, "5:32").stroke_style.is_none());
+
+    // Instance root and instance child detach with u32::MAX sentinel and keep stroke style; master is untouched.
+    let detach = json!({ "guid": { "sessionID": u32::MAX, "localID": u32::MAX } });
+    assert_eq!(raw_change(&saved, ROOT_USE)["styleIdForFill"], detach);
+    assert_eq!(color_rgb(&node(&opened, ROOT_USE).fills), Some((20, 80, 30)));
+    assert!(node(&opened, ROOT_USE).fill_style.is_none());
+    assert_eq!(color_rgb(&node(&opened, ROOT_USE).strokes), Some((10, 30, 80)));
+    assert!(node(&opened, ROOT_USE).stroke_style.is_some());
+    let opened_photo = &node(&opened, USE).children[0].children[0];
+    assert_eq!(edit_at(&saved, USE, &[FIRST, PHOTO])["styleIdForFill"], detach);
+    assert_eq!(color_rgb(&opened_photo.fills), Some((20, 80, 30)));
+    assert!(opened_photo.fill_style.is_none());
+    assert_eq!(color_rgb(&opened_photo.strokes), Some((10, 30, 80)));
+    assert!(opened_photo.stroke_style.is_some());
+    assert_eq!(color_rgb(&node(&opened, CARD).fills), Some((90, 20, 10)));
+    assert!(node(&opened, CARD).fill_style.is_some());
+    assert_eq!(color_rgb(&node(&opened, PHOTO).fills), Some((90, 20, 10)));
+    assert!(node(&opened, PHOTO).fill_style.is_some());
+
+    // Binding a token or editing an external style also detaches the fill style.
+    let mut bound = opened.clone();
+    let bound_edited = apply(&mut bound, vec![
+        EditorOp::BindFillToken {
+            node_id: "5:32".into(),
+            token_name: Some("color/primary".into()),
+            color: Some(RgbaColor { r: 0.3, g: 0.4, b: 0.9, a: 1.0 }),
+        },
+        update("5:34", NodePatch { fills: Some(custom_fill.clone()), ..Default::default() }),
+    ]);
+    assert!(node(&bound, "5:32").fill_style.is_none());
+    let (_, saved_ext) = open(&save(&bound, &raw, &bound_edited));
+    assert!(raw_change(&saved_ext, "5:34").get("styleIdForFill").is_none());
+}
+
+#[test]
+fn a_copy_without_the_shared_color_style_takes_its_colors() {
+    let (doc, raw) = file(with_shared_color_styles());
+    let expected = (Some((90, 20, 10)), Some((10, 30, 80)));
+    for id in ["5:31", ROOT_USE, USE] {
+        let (pasted, _) = copy(&doc, &raw, id);
+        let look = |doc: &ParsedFigDocument| {
+            let found = node(doc, id);
+            let target = if id == USE { &found.children[0].children[0] } else { found };
+            (color_rgb(&target.fills), color_rgb(&target.strokes))
+        };
+        assert_eq!(look(&pasted), expected, "{id}");
+    }
+}
+
 #[test]
 fn rings_and_slices_are_read_saved_and_duplicated() {
     let ring = json!({ "startingAngle": 4.75, "endingAngle": 7.0, "innerRadius": 0.75 });

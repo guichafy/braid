@@ -61,6 +61,7 @@ pub fn import_images(
         };
         let end = node.fills.len().min(1);
         node.fills.splice(..end, [paint]);
+        node.fill_style = None;
         node.bound_variables.remove("fill");
         // History holds the paint references. Retain both assets for undo and redo.
         history.get_or_create(&doc.id).record(

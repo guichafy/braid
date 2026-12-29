@@ -1340,7 +1340,21 @@ fn patch_node_change(nc: &mut Value, node: &FigNode, schema: &KiwiSchema) {
         set_braid_plugin_data(obj, "activeModes", &json!(node.active_modes).to_string());
     }
 
-    for (key, paints) in [("fillPaints", &node.fills), ("strokePaints", &node.strokes)] {
+    for (key, style_key, legacy_key, style, paints) in [
+        ("fillPaints", "styleIdForFill", "inheritFillStyleID", &node.fill_style, &node.fills),
+        ("strokePaints", "styleIdForStrokeFill", "inheritFillStyleIDForStroke", &node.stroke_style, &node.strokes),
+    ] {
+        // Figma draws the style, whatever the layer says, so own colors must let go of it.
+        if style.is_none() {
+            obj.remove(style_key);
+            obj.remove(legacy_key);
+            if style_key == "styleIdForFill" {
+                obj.remove("inheritFillStyleIDForBackground");
+            }
+        } else if obj.contains_key(style_key) || obj.contains_key(legacy_key) || curr_type == "INSTANCE" {
+            // Still following the saved or inherited style: preserve original paints untouched.
+            continue;
+        }
         let mut value = paints_to_kiwi(paints, schema);
         if let Some(original) = obj.get(key) {
             preserve_image_settings(&mut value, original);
@@ -1401,6 +1415,7 @@ fn patch_node_change(nc: &mut Value, node: &FigNode, schema: &KiwiSchema) {
         // Figma draws the style, whatever the layer says, so own typography must let go of it.
         if ts.shared_style.is_none() {
             obj.remove("styleIdForText");
+            obj.remove("inheritTextStyleID");
         }
         obj.insert(
             "fontName".into(),

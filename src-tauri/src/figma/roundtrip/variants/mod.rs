@@ -182,6 +182,7 @@ fn write_text_style(edit: &mut Map<String, Value>, base: &TextStyle, text: &Text
     let follows = !(saving && base.shared_style.is_some());
     if !follows {
         edit.insert("styleIdForText".into(), json!({ "guid": { "sessionID": u32::MAX, "localID": u32::MAX } }));
+        edit.remove("inheritTextStyleID");
     }
     let saved = edit.get("fontSize").and_then(Value::as_f64) == Some(text.font_size);
     set(edit, "fontSize", saved, follows && base.font_size == text.font_size, json!(text.font_size));
@@ -215,13 +216,35 @@ fn write_text_style(edit: &mut Map<String, Value>, base: &TextStyle, text: &Text
 }
 
 /// Bring the appearance of a layer into its override.
-fn write_look(edit: &mut Map<String, Value>, base: &FigNode, node: &FigNode, schema: &KiwiSchema) {
+fn write_look(edit: &mut Map<String, Value>, base: &FigNode, node: &FigNode, schema: &KiwiSchema, saving: bool) {
     let shape = |paints: &[Paint]| -> Vec<Paint> {
         paints.iter().cloned().map(|p| Paint { bound_variable: None, ..p }).collect()
     };
-    for (key, old, new) in [("fillPaints", &base.fills, &node.fills), ("strokePaints", &base.strokes, &node.strokes)] {
+    for (key, style_key, legacy_key, base_style, node_style, old, new) in [
+        ("fillPaints", "styleIdForFill", "inheritFillStyleID", &base.fill_style, &node.fill_style, &base.fills, &node.fills),
+        ("strokePaints", "styleIdForStrokeFill", "inheritFillStyleIDForStroke", &base.stroke_style, &node.stroke_style, &base.strokes, &node.strokes),
+    ] {
+        // Only Figma changes the style of an instance to another shared one. A copy does not take the style along.
+        if saving && node_style.is_some() {
+            continue;
+        }
+        // Without the style, the paints left in the component are not the ones on screen.
+        let detaches = saving && base_style.is_some();
+        if detaches {
+            edit.insert(style_key.into(), json!({ "guid": { "sessionID": u32::MAX, "localID": u32::MAX } }));
+            edit.remove(legacy_key);
+            if style_key == "styleIdForFill" {
+                edit.remove("inheritFillStyleIDForBackground");
+            }
+        } else if saving {
+            edit.remove(style_key);
+            edit.remove(legacy_key);
+            if style_key == "styleIdForFill" {
+                edit.remove("inheritFillStyleIDForBackground");
+            }
+        }
         let saved = edit.get(key).is_some_and(|v| shape(&parse_paints(Some(v))) == shape(new));
-        set(edit, key, saved, old == new, paints_to_kiwi(new, schema));
+        set(edit, key, saved, !detaches && old == new, paints_to_kiwi(new, schema));
     }
     for (key, old, new) in [("opacity", base.opacity, node.opacity), ("strokeWeight", base.stroke_weight, node.stroke_weight)] {
         let saved = edit.get(key).and_then(Value::as_f64).is_some_and(|v| (v - new).abs() < 1e-4);
@@ -514,7 +537,24 @@ fn bind<'a>(
             root[key] = json!(instance.corner_radius);
         }
     }
-    write_look(root.as_object_mut().unwrap(), master, instance, schema);
+    write_look(root.as_object_mut().unwrap(), master, instance, schema, pairing.saving);
+    if pairing.saving {
+        // Figma also reads root instance style overrides directly from the INSTANCE NodeChange.
+        for (style_key, legacy_key, base_style, inst_style) in [
+            ("styleIdForFill", "inheritFillStyleID", &master.fill_style, &instance.fill_style),
+            ("styleIdForStrokeFill", "inheritFillStyleIDForStroke", &master.stroke_style, &instance.stroke_style),
+        ] {
+            if base_style.is_some() && inst_style.is_none() {
+                change[style_key] = json!({ "guid": { "sessionID": u32::MAX, "localID": u32::MAX } });
+                if let Some(obj) = change.as_object_mut() {
+                    obj.remove(legacy_key);
+                    if style_key == "styleIdForFill" {
+                        obj.remove("inheritFillStyleIDForBackground");
+                    }
+                }
+            }
+        }
+    }
     if let (Some(label), Some(_)) = (centered_label(instance), centered_label(master)) {
         let margin = ((instance.width - label.width) / 2.).max(0.);
         if margin > 0. {
@@ -575,7 +615,7 @@ fn bind<'a>(
         }
         let fields = edit.as_object_mut().unwrap();
         prototype::write_override(fields, &base.interactions, &child.interactions);
-        write_look(fields, look, child, schema);
+        write_look(fields, look, child, schema, pairing.saving);
         write_identity(fields, base, child);
         write_grid_and_control(fields, child, Some(base), schema);
         match (pairing.component)(child).filter(|_| nested && symbol_of(child) != symbol_of(base)) {
@@ -1007,10 +1047,18 @@ impl Expander<'_> {
         if change.get("strokeWeight").is_none() {
             node.stroke_weight = master.stroke_weight;
         }
-        if change.get("fillPaints").is_none() {
+        let has_fill_style = change.get("styleIdForFill").is_some() || change.get("inheritFillStyleID").is_some();
+        if !has_fill_style && master.fill_style.is_some() {
+            node.fill_style = master.fill_style.clone();
+            node.fills = master.fills.clone();
+        } else if change.get("fillPaints").is_none() && node.fill_style.is_none() {
             node.fills = master.fills.clone();
         }
-        if change.get("strokePaints").is_none() {
+        let has_stroke_style = change.get("styleIdForStrokeFill").is_some() || change.get("inheritFillStyleIDForStroke").is_some();
+        if !has_stroke_style && master.stroke_style.is_some() {
+            node.stroke_style = master.stroke_style.clone();
+            node.strokes = master.strokes.clone();
+        } else if change.get("strokePaints").is_none() && node.stroke_style.is_none() {
             node.strokes = master.strokes.clone();
         }
         if change.get("stackMode").is_none() && get_braid_plugin_data(change, "gridContainer") != Some("true") {
@@ -1093,7 +1141,8 @@ impl Expander<'_> {
         // Another component brings its own look. The rest of the instance stays.
         let swapped = guid_value_to_string(&edit["overriddenSymbolID"]).and_then(|id| self.raw.get(&id));
         if let Some(symbol) = swapped.filter(|_| change["type"] == "INSTANCE") {
-            for key in ["fillPaints", "strokePaints", "strokeWeight", "effects", "opacity", "blendMode",
+            for key in ["fillPaints", "strokePaints", "styleIdForFill", "styleIdForStrokeFill",
+                "inheritFillStyleID", "inheritFillStyleIDForStroke", "strokeWeight", "effects", "opacity", "blendMode",
                 "rectangleCornerRadiiIndependent", "frameMaskDisabled"].iter().chain(&CORNERS).chain(&STACK)
             {
                 match symbol.get(*key) {

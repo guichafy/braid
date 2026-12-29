@@ -815,6 +815,12 @@ export function DesignEditorPanel({
           )}
         </div>
 
+        {node.fillStyle && (
+          <p className="truncate text-[10px] text-muted" title="Alterar o preenchimento desvincula a camada do estilo.">
+            Estilo: {node.fillStyle.name ?? "de outro arquivo"}
+          </p>
+        )}
+
         {primaryFill && (
           <div className="flex items-center gap-2 rounded-lg border border-line bg-workspace p-1.5">
             {primaryFill.paintType === "IMAGE" ? (
@@ -948,6 +954,12 @@ export function DesignEditorPanel({
             </button>
           )}
         </div>
+
+        {node.strokeStyle && (
+          <p className="truncate text-[10px] text-muted" title="Alterar a borda desvincula a camada do estilo.">
+            Estilo: {node.strokeStyle.name ?? "de outro arquivo"}
+          </p>
+        )}
 
         {primaryStroke && (
           <div className="flex items-center gap-2">
