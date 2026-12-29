@@ -71,6 +71,9 @@ test("a large screen can be implemented one section at a time", async ({ page })
   await openDesigner(page);
   await page.getByRole("button", { name: /^Galeria/ }).first().click();
   await openDeveloper(page);
+  // It is about what the request takes along.
+  await expect(note).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Anexar" }).check();
   await expect(note).toContainText("Esta tela é grande para um pedido só.");
   const sections = note.getByRole("combobox", { name: "Implementar uma seção" });
   await expect(sections.getByRole("option")).toHaveText(["Implementar uma seção…", "Avatar · 40 camadas", "Logo · 12 camadas"]);

@@ -83,6 +83,8 @@ interface Props {
   onClosePanel?: () => void;
   headerStart?: ReactNode;
   onBrowse?: () => void;
+  /** The layer that the person picked in Designer, as `docId/nodeId`. The ones the app selects by itself are not here. */
+  pickedLayer?: string | null;
   /** Whether a screen of the Canvas goes with the next request, and whether the person ticked it. */
   onScreenAttached?: (attached: boolean, ticked: boolean) => void;
   /** The switch of Braid's own server in the project. Designer always has it. */
@@ -377,6 +379,7 @@ export function AgentPanel({
   onClosePanel,
   headerStart,
   onBrowse,
+  pickedLayer = null,
   onScreenAttached,
   braidMcp = true,
   defaultsRevision = 0,
@@ -415,10 +418,10 @@ export function AgentPanel({
   const mcp = session.connected ? session.mcpAttached : braidMcp;
   const design = mode === "design";
   const [draft, setDraft] = useState("");
-  // What the person ticked. A layer of the library is only attached by ticking that layer: a
-  // project without screens selects one by itself.
-  const [attachScreens, setAttachScreens] = useState(true);
-  const [libraryLayer, setLibraryLayer] = useState<string | null>(null);
+  // The layer that the person chose to send. The app always selects one by itself, which is not a choice.
+  const [chosenLayer, setChosenLayer] = useState<string | null>(null);
+  // In Designer, picking a layer on the Canvas is a choice too, until the person unticks one.
+  const [detached, setDetached] = useState(false);
   // What a text prepared by the app asks for, until it is sent or its draft is discarded.
   const [appAttach, setAppAttach] = useState<{ attach: boolean; layer: string | null } | null>(null);
   const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>("general");
@@ -441,14 +444,14 @@ export function AgentPanel({
   const libraryDoc = (id: string | null) => documents.some((doc) => doc.id === id && doc.role === "design_system");
   const library = !design && libraryDoc(docId);
   const layerKey = docId && node ? `${docId}/${node.id}` : null;
-  const ticked = library ? libraryLayer !== null && libraryLayer === layerKey : attachScreens;
-  // In the library it holds only for the layer it was asked about.
-  const attach = appAttach && (!appAttach.attach || !library || appAttach.layer === layerKey) ? appAttach.attach : ticked;
+  const ticked = layerKey !== null && (chosenLayer === layerKey || (design && !detached && pickedLayer === layerKey));
+  // An attachment holds only for the layer it was asked about.
+  const attach = appAttach && (!appAttach.attach || appAttach.layer === layerKey) ? appAttach.attach : ticked;
   /** The choice of the person, which ends the one of the app. */
   function setAttach(value: boolean, doc = docId, layer = node?.id) {
     setAppAttach(null);
-    if (!design && libraryDoc(doc)) setLibraryLayer(value ? `${doc}/${layer}` : null);
-    else setAttachScreens(value);
+    setChosenLayer(value ? `${doc}/${layer}` : null);
+    setDetached(!value);
   }
   const docImages = useMemo(
     () => documents.find((doc) => doc.id === docId)?.images,
@@ -512,6 +515,8 @@ export function AgentPanel({
   function edit(text: string, taskKind: AgentTaskKind = "general", caret?: "end", attachment?: boolean) {
     // Every new text replaces the draft, and with it what the previous one asked for.
     setAppAttach(attachment === undefined ? null : { attach: attachment, layer: layerKey });
+    // The person asked for it with an action about this screen, such as **Implementar**.
+    if (attachment && !library) setChosenLayer(layerKey);
     // An update of the baseline needs a frame, which may not be selected anymore.
     if (taskKind === "design_diff" && !target) taskKind = "general";
     setTab("chat");
@@ -657,7 +662,7 @@ export function AgentPanel({
   // The library is not a screen, even when one of its layers goes with the request.
   const screenAttached = attach && !!target && !libraryDoc(docId);
   const screenTicked = ticked && !!target && !libraryDoc(docId);
-  // Also the values of a new mount, which starts attached again.
+  // Also the values of a new mount, which starts with nothing chosen.
   useEffect(() => onScreenAttached?.(screenAttached, screenTicked), [screenAttached, screenTicked, onScreenAttached]);
   // Without a screen of the Canvas, Desenvolvedor starts from the app instead of the design.
   const fromApp = !design && !turns.length && !screenAttached;
@@ -682,8 +687,15 @@ export function AgentPanel({
   const quickActions = (
     <div className="agent-suggestions">
       {fromApp
-        ? appSuggestions.map(([Icon, name, text]) => (
-            <button key={name} onClick={() => edit(text, "general", "end")}>
+        ? [...appSuggestions, ...(node && !library ? [suggestions[0]] : [])].map(([Icon, name, text]) => (
+            <button
+              key={name}
+              onClick={() => {
+                if (name !== suggestions[0][1]) return edit(text, "general", "end");
+                setAttach(true);
+                edit(text);
+              }}
+            >
               <Icon />
               {name}
               <ArrowUpRight />
@@ -711,7 +723,8 @@ export function AgentPanel({
             <button
               key={name}
               onClick={() => {
-                setAttachScreens(true);
+                // The others are about the selection. A new screen does not need it.
+                if (node && !library && name !== designSuggestions[0][1]) setAttach(true);
                 edit(text);
               }}
             >
@@ -722,7 +735,7 @@ export function AgentPanel({
           ))}
       {!tokensContext && !fromApp && !library && (
         <button onClick={() => {
-          setAttachScreens(true);
+          if (!design) setAttach(true);
           edit(draft.trim() || (design ? "Crie uma tela com Auto Layout e componentes do Design System para " : "Implemente a seleção em blocos reutilizáveis e confira o resultado visual."), "multi_pass");
         }}>
           <WandSparkles />{design ? "Criar em três etapas" : "Implementar em três etapas"}<ArrowUpRight />
@@ -1008,6 +1021,11 @@ export function AgentPanel({
                   ) : design ? (
                     mock ? (
                       "O simulador cria um frame de exemplo com o tema ativo. Você pode editá-lo e salvar o .fig."
+                    ) : node && !attach ? (
+                      <>
+                        Selecione uma camada no Canvas para pedir ajustes ou descreva uma tela com{" "}
+                        {ds?.name ?? "o Design System ativo"}.
+                      </>
                     ) : node ? (
                       <>
                         Peça ajustes em <strong>{node.name}</strong> ou crie uma tela com{" "}

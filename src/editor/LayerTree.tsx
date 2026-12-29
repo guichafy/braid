@@ -48,7 +48,8 @@ interface LayerTreeProps {
   selectedFrameId: string | null;
   selectedNodeId: string | null;
   hoveredNodeId: string | null;
-  onSelectNode: (docId: string, nodeId: string, rootFrameId?: string) => void;
+  /** `opening` tells that the person opened a page, and the layer is only the first one there. */
+  onSelectNode: (docId: string, nodeId: string, rootFrameId?: string, opening?: boolean) => void;
   onHoverNode: (nodeId: string | null) => void;
   onRemoveDocument: (docId: string) => void;
   onCopyPage: (selection: { docId: string; nodeIds: string[] }) => void;

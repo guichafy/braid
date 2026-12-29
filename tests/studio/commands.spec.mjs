@@ -56,6 +56,7 @@ test("three-step prompt is opt-in and does not cross the two chat sessions", asy
   await expect.poll(() => page.evaluate(() => window.prompts[0]?.taskKind)).toBe("multi_pass");
   await openDeveloper(page);
   await expect(button(page, "Remover etapas")).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Anexar" }).check();
   await button(page, "Implementar em três etapas").first().click();
   await button(page, "Remover etapas").click();
   await input.press("Enter");

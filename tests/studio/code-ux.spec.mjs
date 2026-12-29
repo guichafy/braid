@@ -510,14 +510,14 @@ test("a permission request that opens the conversation leaves the focus where th
   await expect(address(page)).toBeFocused();
 });
 
-test("collapsing keeps the reading position and the unticked attachment", async ({ page }) => {
+test("collapsing keeps the reading position and the attachment", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await page.evaluate(() => {
     window.mockAgentReply = Array.from({ length: 80 }, (_, line) => `Parágrafo ${line}.\n\n`).join("");
   });
   await openDeveloper(page);
   const attach = chat(page).getByRole("checkbox", { name: "Anexar" });
-  await attach.uncheck();
+  await attach.check();
   await prompt(page).fill("Explique");
   await prompt(page).press("Enter");
   const log = chat(page).getByRole("log");
@@ -528,7 +528,7 @@ test("collapsing keeps the reading position and the unticked attachment", async 
   await collapse(page).click();
   await expand(page).click();
   await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(200);
-  await expect(attach).not.toBeChecked();
+  await expect(attach).toBeChecked();
 });
 
 test("the inspection action stays at the right with and without the comparison", async ({ page }) => {
@@ -541,6 +541,8 @@ test("the inspection action stays at the right with and without the comparison",
     const [bar, action] = await Promise.all([appPage(page).boundingBox(), inspect.boundingBox()]);
     return Math.round(bar.x + bar.width - action.x - action.width);
   };
+  await expect(inspect).toBeVisible();
+  await attachBox(page).check();
   await expect(button(appPage(page), "Comparar com Figma")).toBeVisible();
   const before = await fromRight();
   await chat(page).getByRole("checkbox", { name: "Anexar" }).uncheck();
@@ -598,6 +600,7 @@ test("with an attached screen the suggestions and the comparison are the ones fr
   await button(page, "Criar tela em branco").click();
   await openDeveloper(page);
   const log = chat(page).getByRole("log");
+  await attachBox(page).check();
   await expect(button(log, "Implementar tela")).toBeVisible();
   await expect(button(log, "Implementar em três etapas")).toBeVisible();
   await expect(button(log, "Criar uma tela")).toHaveCount(0);
@@ -613,10 +616,10 @@ test("with an attached screen the suggestions and the comparison are the ones fr
   await expect(attach).not.toBeChecked();
 });
 
-test("the next project does not inherit an unticked attachment", async ({ page }) => {
+test("the next project does not inherit an attached screen", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await openDeveloper(page);
-  await chat(page).getByRole("checkbox", { name: "Anexar" }).uncheck();
+  await chat(page).getByRole("checkbox", { name: "Anexar" }).check();
   // The blank screen was never saved.
   await page.evaluate(() => { window.confirmAnswer = true; });
   await button(page, "Projetos").click();
@@ -624,10 +627,10 @@ test("the next project does not inherit an unticked attachment", async ({ page }
   await page.getByLabel("Nome do projeto").fill("Vitrine");
   await createIn(page, "/projects");
   await openDeveloper(page);
-  await expect(chat(page).getByRole("checkbox", { name: "Anexar" })).toBeChecked();
-  await address(page).fill("http://localhost:5173");
-  await button(appPage(page), "Abrir").click();
-  await expect(button(appPage(page), "Comparar com Figma")).toBeVisible();
+  await expect(attachBox(page)).toBeEnabled();
+  await expect(attachBox(page)).not.toBeChecked();
+  await openSite(page);
+  await expect(button(appPage(page), "Comparar com Figma")).toHaveCount(0);
 });
 
 /** A new page, so that the project is read for the first time. */
@@ -783,6 +786,7 @@ test("without an attached screen the inspection does not ask for the 1:1 size", 
   await button(page, "Criar tela em branco").click();
   await openDeveloper(page);
   await openSite(page);
+  await attachBox(page).check();
   const inspect = button(appPage(page), "Inspecionar e corrigir");
   const notice = appPage(page).getByText("A medição 1:1 requer");
   await appPage(page).getByLabel("Tamanho da página").selectOption("mobile");
@@ -807,6 +811,7 @@ test("unticking the attachment ends an open comparison", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await openDeveloper(page);
   await openSite(page);
+  await attachBox(page).check();
   await button(appPage(page), "Comparar com Figma").click();
   const comparison = appPage(page).getByText("Modo comparação", { exact: true });
   await expect(comparison).toBeVisible();
@@ -896,8 +901,133 @@ const sendAndRead = async (page) => {
   return lastPrompt(page);
 };
 
+test("a screen goes with a request only after the person chooses it", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await expect(attachBox(page)).toBeEnabled();
+  await expect(attachBox(page)).not.toBeChecked();
+  const log = chat(page).getByRole("log");
+  await expect(log.getByRole("heading", { name: "Explore o projeto" })).toBeVisible();
+  await prompt(page).fill("Explique as rotas");
+  expect(await sendAndRead(page)).toMatchObject({ attachFrameDocId: null, attachFrameNodeId: null });
+  await attachBox(page).check();
+  await prompt(page).fill("Implemente o cabeçalho");
+  expect(await sendAndRead(page)).toMatchObject({ attachFrameNodeId: "1:1" });
+  // The choice is about this screen, and goes on.
+  await expect(attachBox(page)).toBeChecked();
+});
+
+test("with a screen at hand, the empty chat offers to implement it, and that attaches it", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  const log = chat(page).getByRole("log");
+  await expect(button(log, "Criar uma tela")).toBeVisible();
+  await button(log, "Implementar tela").click();
+  await expect(prompt(page)).toHaveValue(/Implemente a seleção/);
+  await expect(attachBox(page)).toBeChecked();
+});
+
+test("Implementar chooses the screen for the next requests too", async ({ page }) => {
+  await button(page, "Criar tela em branco").click();
+  await button(page, "Implementar").click();
+  await expect(attachBox(page)).toBeChecked();
+  expect((await sendAndRead(page)).attachFrameNodeId).toBe("1:1");
+  await expect(attachBox(page)).toBeChecked();
+});
+
+const designChat = (page) => page.getByRole("region", { name: "Chat de Designer" });
+const designAttach = (page) => designChat(page).getByRole("checkbox", { name: "Anexar" });
+
+/** Opens a project with two pages of screens and stays in Designer. */
+async function openScreensProject(page) {
+  await page.goto(origin);
+  await page.evaluate(() => {
+    const node = (id, nodeType, name, children = []) => ({
+      docId: "screens", id, nodeType, name, width: 400, height: 300, x: 0, y: 0, rotation: 0, opacity: 1, visible: true,
+      fills: [], strokes: [], effects: [], children, boundVariables: {}, variantProperties: {},
+    });
+    window.projectDocuments = {
+      documents: [{
+        id: "screens", name: "Telas.fig", filePath: "/projects/Loja/Telas.fig", role: "screen",
+        images: {}, components: [], variableCollections: [], variables: [], nodeCount: 3,
+        pages: [node("1:0", "CANVAS", "Telas", [
+          node("1:1", "FRAME", "Entrada", [node("1:2", "FRAME", "Cartão")]),
+        ]), node("2:0", "CANVAS", "Rascunhos", [node("2:1", "FRAME", "Teste")])],
+      }],
+    };
+  });
+  await button(page, "Abrir projeto").click();
+  await openDesigner(page);
+}
+const sidebar = (page, name) => page.getByRole("tab", { name, exact: true });
+
+test("in Designer the screen that the app opened is not attached, and a layer that the person picks is", async ({ page }) => {
+  await openScreensProject(page);
+  await expect(designAttach(page)).toBeEnabled();
+  await expect(designAttach(page)).not.toBeChecked();
+  await expect(designChat(page).getByRole("log")).toContainText("Selecione uma camada");
+
+  await sidebar(page, "Layers").click();
+  await page.getByText("Cartão", { exact: true }).first().click();
+  await sidebar(page, "Chat").click();
+  await expect(designAttach(page)).toBeChecked();
+  await expect(designChat(page).getByRole("log")).toContainText("Peça ajustes em Cartão");
+
+  // Opening a page only shows its first screen.
+  await sidebar(page, "Layers").click();
+  await page.getByText("Rascunhos", { exact: true }).first().click();
+  await sidebar(page, "Chat").click();
+  await expect(designChat(page)).toContainText("Teste");
+  await expect(designAttach(page)).not.toBeChecked();
+
+  // Unticking holds for the layers picked next.
+  await designAttach(page).check();
+  await designAttach(page).uncheck();
+  await sidebar(page, "Layers").click();
+  await page.getByText("Telas", { exact: true }).first().click();
+  await page.getByText("Entrada", { exact: true }).first().click();
+  await sidebar(page, "Chat").click();
+  await expect(designAttach(page)).not.toBeChecked();
+});
+
+test("a request prepared about a screen does not take another one that is selected later", async ({ page }) => {
+  await openScreensProject(page);
+  await button(page, "Implementar").click();
+  await expect(attachBox(page)).toBeChecked();
+  await openDesigner(page);
+  await sidebar(page, "Layers").click();
+  await page.getByText("Rascunhos", { exact: true }).first().click();
+  await openDeveloper(page);
+  await expect(prompt(page)).toHaveValue(/Entrada/);
+  await expect(attachBox(page)).not.toBeChecked();
+});
+
+test("the screen that the agent designs goes with the next request", async ({ page }) => {
+  await openScreensProject(page);
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Criar tela no Canvas?" }]; });
+  await prompt(page).fill("Crie uma tela de ajuda");
+  await prompt(page).press("Enter");
+  await expect(button(page, "Permitir uma vez")).toBeVisible();
+  expect((await lastPrompt(page)).attachFrameNodeId).toBeNull();
+  await page.evaluate(() => {
+    const documents = structuredClone(window.projectDocuments.documents);
+    const [entry] = documents[0].pages[0].children;
+    documents[0].pages[0].children.push({ ...entry, id: "1:9", name: "Ajuda", x: 500, children: [] });
+    window.permissionRequests = [];
+    window.emitWorkspaceUpdate({ documents });
+  });
+  await button(page, "Permitir uma vez").click();
+  await expect(designChat(page).getByRole("log")).toContainText("Concluído");
+  await expect(designAttach(page)).toBeChecked();
+  await prompt(page).fill("Aumente o título");
+  await prompt(page).press("Enter");
+  await expect.poll(() => lastPrompt(page)).toMatchObject({ attachFrameNodeId: "1:9" });
+});
+
 test("a detachment of the app does not outlive the text it came with", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await attachBox(page).check();
   await prepareTokensRequest(page);
   await askAboutFile(page);
   await expect(attachBox(page)).toBeChecked();
@@ -906,6 +1036,8 @@ test("a detachment of the app does not outlive the text it came with", async ({ 
 
 test("the tick of the person is back once a detached request is sent or its draft discarded", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
+  await openDeveloper(page);
+  await attachBox(page).check();
   await prepareTokensRequest(page);
   expect((await sendAndRead(page)).attachFrameNodeId).toBeNull();
   await expect(attachBox(page)).toBeChecked();
@@ -920,6 +1052,7 @@ test("the tick of the person is back once a detached request is sent or its draf
 test("a screen unticked by the person stays unticked through requests of the app", async ({ page }) => {
   await button(page, "Criar tela em branco").click();
   await openDeveloper(page);
+  await attachBox(page).check();
   await attachBox(page).uncheck();
   await askAboutFile(page);
   await expect(attachBox(page)).not.toBeChecked();

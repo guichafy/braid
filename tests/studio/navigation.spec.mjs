@@ -1092,6 +1092,7 @@ test("opens the browser in isolated mode during a Code turn and upgrades to shar
   await button(server(page), "Iniciar Vite").click();
   await expect(server(page).getByText("Vite · :5173", { exact: true })).toBeVisible();
 
+  await page.getByRole("checkbox", { name: "Anexar" }).check();
   await prompt(page).fill("Implemente a página inicial");
   await prompt(page).press("Enter");
   await expect(button(page, "Permitir uma vez")).toBeVisible();
@@ -1158,6 +1159,10 @@ test("blocks manual Figma comparison on an isolated browser while Canvas agent i
   await page.evaluate(() => {
     window.permissionRequests = [{ title: "Atualizar camada no Canvas?" }];
   });
+  // Comparing needs an attached screen, and nothing is attached while an agent works.
+  await openDeveloper(page);
+  await page.getByRole("checkbox", { name: "Anexar" }).check();
+  await openDesigner(page);
 
   await prompt(page).fill("Ajuste o cabeçalho no Canvas");
   await prompt(page).press("Enter");

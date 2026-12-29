@@ -150,6 +150,9 @@ export default function App() {
   const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null);
   const [reveal, setReveal] = useState<{ id: string } | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  /** The layer that the person picked, as `docId/nodeId`: a selection that the app made by itself is not here. */
+  const [pickedLayer, setPickedLayer] = useState<string | null>(null);
+  const pick = useCallback((docId: string | null, nodeId: string) => setPickedLayer(docId && `${docId}/${nodeId}`), []);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [irResult, setIrResult] = useState<{ docId: string; ir: DesignIRDocument } | null>(null);
   const frameIr = irResult?.docId === selectedDocId && irResult.ir.frameId === selectedFrameId ? irResult.ir : null;
@@ -489,10 +492,11 @@ export default function App() {
     setSelectedDocId(docId);
     setSelectedFrameId(frame.id);
     setSelectedNodeId(nodeId);
+    pick(docId, nodeId);
     setCanvasPage("canvas");
     setInspectorOpen((open) => ({ ...open, canvas: true }));
     return true;
-  }, [workspace?.documents]);
+  }, [workspace?.documents, pick]);
 
   // Refresh Semantic Design IR whenever selected frame or Code Connect registry changes
   useEffect(() => {
@@ -523,6 +527,7 @@ export default function App() {
       setSelectedDocId(added.id);
       setSelectedFrameId(firstFrame.id);
       setSelectedNodeId(firstFrame.id);
+      pick(added.id, firstFrame.id);
     }
     await refreshTokens();
     const source = clipboardSource(payload);
@@ -651,6 +656,8 @@ export default function App() {
       setSelectedDocId(focus.docId);
       setSelectedFrameId(focus.frameId);
       setSelectedNodeId(focus.frameId);
+      // What the agent designs is what the person asked for.
+      if (newFrame && canvas.busy) pick(newFrame.docId, newFrame.frameId);
     }
   }, [workspace, hasDesigned, rootFrame]);
 
@@ -771,6 +778,7 @@ export default function App() {
         setSelectedDocId(created.id);
         setSelectedFrameId(firstFrame.id);
         setSelectedNodeId(firstFrame.id);
+        pick(created.id, firstFrame.id);
       }
       notify(`Documento "${created?.name}" criado!`);
     } catch (err) {
@@ -820,6 +828,7 @@ export default function App() {
     setSelectedDocId(init.docId);
     setSelectedFrameId(init.frameId);
     setSelectedNodeId(init.nodeId);
+    setPickedLayer(null);
     setHoveredNodeId(null);
     setIrResult(null);
     setClipboardSourcePath(null);
@@ -859,6 +868,7 @@ export default function App() {
         const primary = res.transaction.outcome.primarySelectedId;
         if (primary && res.transaction.outcome.createdNodeIds.length > 0) {
           setSelectedNodeId(primary);
+          pick(selectedDocId, primary);
         }
         return primary ?? null;
       } catch (err) {
@@ -868,6 +878,11 @@ export default function App() {
     },
     [selectedDocId, notify]
   );
+
+  const pickNode = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    pick(selectedDocId, nodeId);
+  }, [selectedDocId, pick]);
 
   const handleAddScreen = async (duplicate: boolean) => {
     const screen = selectedDoc && selectedNode && screenOf(selectedDoc, selectedNode.id);
@@ -1622,6 +1637,7 @@ export default function App() {
                 key={projectScope}
                 {...chat}
                 agent={canvas}
+                pickedLayer={pickedLayer}
                 busyElsewhere={code.busy}
                 visible={showTokensChat || (inCanvasEditor && canvasSidebarTab === "chat")}
                 onImplement={handleGenerateFromInspector}
@@ -1648,11 +1664,13 @@ export default function App() {
             selectedFrameId={selectedFrameId}
             selectedNodeId={selectedNodeId}
             hoveredNodeId={hoveredNodeId}
-            onSelectNode={(docId, nodeId, rootId) => {
+            onSelectNode={(docId, nodeId, rootId, opening) => {
               setSelectedDocId(docId);
               setSelectedNodeId(nodeId);
               setHoveredNodeId(null);
               if (rootId) setSelectedFrameId(rootId);
+              if (opening) setPickedLayer(null);
+              else pick(docId, nodeId);
             }}
             onHoverNode={setHoveredNodeId}
             onRemoveDocument={handleRemoveDoc}
@@ -1709,7 +1727,7 @@ export default function App() {
               availableModes={workspace.availableModes ?? []}
               variableCollections={workspace.variableCollections ?? []}
               historyStatus={selectedDocId ? workspace.history?.[selectedDocId] ?? null : null}
-              onSelectNode={(nid) => setSelectedNodeId(nid)}
+              onSelectNode={pickNode}
               onHoverNode={setHoveredNodeId}
               onDispatchOps={handleDispatchOps}
               onUndo={() => void handleUndo()}
@@ -1742,7 +1760,7 @@ export default function App() {
             <InspectorPanel
               prototype={canvasPage === "prototype" && selectedDoc && selectedNode && (
                 <PrototypePanel doc={selectedDoc} node={selectedNode} onDispatchOps={handleDispatchOps}
-                  onSelectNode={setSelectedNodeId} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
+                  onSelectNode={pickNode} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
                   onPlay={() => setPlayFrom(startingScreen(selectedDoc, selectedNode.id))} />
               )}
               onImportImages={handleImageFiles}
@@ -1870,6 +1888,7 @@ export default function App() {
               setSelectedDocId(docId);
               setSelectedFrameId(frameId);
               setSelectedNodeId(frameId);
+              pick(docId, frameId);
               setCanvasSidebarTab("layers");
               showView("designer", { canvasPage: "canvas" });
               notify(truncated ? "Captura parcial. A página excedeu o limite de camadas ou profundidade." : "Tela capturada em um novo arquivo editável.");
