@@ -626,7 +626,7 @@ async fn delivery(state: &ManagedAppState) -> AppResult<Delivery> {
     let answered = Answered {
         http: session.connected.then(|| session.details.takes_remote_servers()),
         failed: session.failed,
-        npx: (state.npx)(),
+        npx: (state.npx)(current.repo.as_deref()),
     };
     let store = state.plugins.clone();
     blocking(move || {
