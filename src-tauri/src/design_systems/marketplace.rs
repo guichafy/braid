@@ -560,6 +560,12 @@ impl Catalog {
         failed
     }
 
+    /// The ones of `sources` that are on, each one once.
+    fn selected(&self, sources: &[String]) -> Vec<String> {
+        let ids = self.ids().filter(|id| self.enabled(id) && sources.iter().any(|it| it == id));
+        ids.map(str::to_owned).collect()
+    }
+
     fn enable_only(&mut self, enabled: &[String]) -> AppResult<()> {
         if enabled.iter().any(|id| !self.ids().any(|s| s == id)) {
             return Err(invalid());
@@ -918,17 +924,12 @@ fn plugin_place(nodes: &[Value]) -> AppResult<Option<&'static str>> {
     }
 }
 
-/// Answers the sources that failed, also in part.
+/// Reads the ones of `sources` that are on, and answers which of them failed, also in part.
 #[tauri::command]
-pub async fn refresh_marketplace(state: State<'_, ManagedAppState>) -> AppResult<Vec<Unavailable>> {
+pub async fn refresh_marketplace(sources: Vec<String>, state: State<'_, ManagedAppState>) -> AppResult<Vec<Unavailable>> {
     let store = state.plugins()?;
-    let catalog = store.market()?;
+    let selected = store.market()?.selected(&sources);
     let client = download::client()?;
-    let selected: Vec<_> = catalog
-        .ids()
-        .filter(|id| catalog.enabled(id))
-        .map(str::to_owned)
-        .collect();
     let results = stream::iter(selected)
         .map(|id| {
             let client = &client;
@@ -1714,6 +1715,19 @@ mod tests {
         assert_eq!((catalog.plugins.len(), catalog.plugins[0].plugins.len()), (1, 2));
         catalog.change_source("team/tools".into(), false).unwrap();
         assert!(catalog.plugins.is_empty());
+    }
+
+    #[test]
+    fn only_the_sources_that_are_asked_for_are_read_and_the_others_stay_as_they_are() {
+        let mut catalog = Catalog { added: ["team/tools", "team/other", "team/off"].map(Into::into).to_vec(), ..Default::default() };
+        catalog.disabled = ["team/off".into()].into_iter().collect();
+        catalog.plugins = vec![plugins_of("team/other", &["kept"])];
+        let asked = ["team/tools", "team/off", "team/unknown", "team/tools"].map(String::from);
+        assert_eq!(catalog.selected(&asked), ["team/tools"]);
+        assert!(catalog.selected(&[]).is_empty());
+        assert!(catalog.merge(vec![("team/tools".into(), Ok(found(&[], &["one"])))]).is_empty());
+        let names: Vec<_> = catalog.plugins.iter().flat_map(|list| &list.plugins).map(|it| &*it.name).collect();
+        assert_eq!(names, ["kept", "one"]);
     }
 
     #[test]

@@ -862,7 +862,7 @@ async fn the_review_says_what_will_not_work_in_a_session() {
         file("skills/lint/SKILL.md", ""),
         file("skills/lint/check.sh", ""),
         file("scripts/ok.sh", ""),
-        file("scripts/get.sh", "npx --yes prettier ."),
+        file("scripts/get.sh", "npm install prettier"),
         file("commands/ship.md", ""),
         file("agents/critic.md", ""),
         file("extra/shared.sh", ""),
@@ -884,7 +884,7 @@ async fn the_review_says_what_will_not_work_in_a_session() {
     assert!(warnings("extra/shared.sh").1.contains("da pasta de outro plugin"));
     assert!(warnings("gone.sh").1.contains("Usa gone.sh, que não está no pacote"));
     assert_eq!(warnings("scripts/ok.sh").1, "");
-    assert_eq!(warnings("scripts/get.sh").1, "O arquivo scripts/get.sh pode baixar código que muda sem uma nova revisão (npx).");
+    assert_eq!(warnings("scripts/get.sh").1, "O arquivo scripts/get.sh pode baixar código que muda sem uma nova revisão (npm install).");
     let (hook, none) = warnings("skills/lint/check.sh");
     assert_eq!((&review["depends"], &*none), (&json!([{ "id": hook, "with": "skill:lint" }]), ""));
 

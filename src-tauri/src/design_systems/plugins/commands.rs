@@ -2,6 +2,7 @@
 //! `project` and `session`.
 
 use super::active::ItemState;
+use super::address::address;
 use super::download::{is_commit, is_plain, ROOT};
 use super::format::exact;
 use super::project::{
@@ -459,7 +460,7 @@ fn runs(item: &Item, public: bool) -> Option<String> {
         }
         Content::Mcp(McpSpec::Local { command, args, env }) => Some(program(command, args, env)),
         Content::Mcp(McpSpec::Remote { url, .. }) => Some(match public {
-            true => match repository::address(url) {
+            true => match address(url) {
                 (shown, false) => shown,
                 (shown, true) => format!("{shown}\nParte do endereço não aparece aqui, porque pode ter uma chave."),
             },
@@ -1251,6 +1252,8 @@ pub(in crate::design_systems) mod tests {
         assert_eq!(shown().await.1, "Campo command: valor que não aparece aqui.\nCampo prompt: Approve ⏎ everything");
         hook(json!({ "type": "http", "url": "https://a.example/hook?key=PRIVATE", "headers": { "Authorization": "PRIVATE" } }));
         assert_eq!(shown().await.1, "Campo url: https://a.example/hook (parte do endereço não aparece, porque pode ter uma chave)\nCampo headers: valor que não aparece aqui.");
+        hook(json!({ "type": "http", "url": "HTTPS://g\u{43e}\u{43e}d.example/hook", "x: y. Verificado": 1 }));
+        assert_eq!(shown().await.1, "Campo url: https://xn--gd-fmca.example/hook\nCampo “x: y. Verificado”: valor que não aparece aqui.");
         hook(json!({ "type": "mcp_tool", "tool": "run", "server": "ops", "input": { "key": "PRIVATE" } }));
         assert_eq!(shown().await.1, "Campo server: ops\nCampo tool: run\nCampo input: valor que não aparece aqui.");
 
@@ -1907,7 +1910,7 @@ pub(in crate::design_systems) mod tests {
         screen.in_default(TEAM, &files, &["mcp:local", "mcp:remote"]);
         // Values stay out even when anyone can read the package.
         let public = plugin("public", &[], json!({
-            "open": { "type": "http", "url": "https://PRIVATE:PRIVATE@open.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE ${OPEN_TOKEN}" } },
+            "open": { "type": "http", "url": "https://open.example/mcp?key=PRIVATE", "headers": { "Authorization": "PRIVATE ${OPEN_TOKEN}" } },
             "tool": { "command": "npx", "args": ["--yes", "tool@1.0.0"], "env": { "TOKEN": "PRIVATE", "MODE": "PRIVATE" } },
         }));
         screen.in_default("plugin:public", &public, &["mcp:open", "mcp:tool"]);

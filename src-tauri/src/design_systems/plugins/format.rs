@@ -6,7 +6,7 @@
 //! which quotes the file.
 
 use super::{
-    check_limits, invalid, is_safe_path, is_valid_name, pin, Content, Item, ItemKind, McpSpec, Package,
+    address, check_limits, invalid, is_safe_path, is_valid_name, pin, Content, Item, ItemKind, McpSpec, Package,
     PackageFile, PackageKind, OWN,
 };
 use crate::error::{AppError, AppResult};
@@ -392,7 +392,7 @@ fn describe(kind: PackageKind, sources: &[&Object]) -> AppResult<Package> {
         kind,
         name: valid_name(name)?.to_owned(),
         summary: clean(text("description")?.unwrap_or_default(), 600),
-        version: text("version")?.map(|version| clean(version, 100)),
+        version: text("version")?.and_then(plain_version),
         items: Vec::new(),
         unsupported: Vec::new(),
     })
@@ -582,7 +582,7 @@ impl<'a> Reader<'a> {
             self.unsupported.insert(match inner {
                 _ if self.shares_root => "Outras skills, fora da lista deste plugin".into(),
                 "" => "Skill da raiz do pacote".into(),
-                _ => format!("Skill {}", shown(inner)),
+                _ => format!("Skill {}", quoted(inner, 120)),
             });
         }
         Ok(())
@@ -801,7 +801,7 @@ impl<'a> Reader<'a> {
         // Other agents would take it for a skill that nobody listed.
         if is_skill_file(path) {
             let kind = if command { "Comando" } else { "Agente" };
-            self.unsupported.insert(format!("{kind} {}", shown(path)));
+            self.unsupported.insert(format!("{kind} {}", quoted(path, 120)));
             return Ok(());
         }
         let text = self.files.text(path);
@@ -874,11 +874,16 @@ impl<'a> Reader<'a> {
                         .get("type")
                         .and_then(Value::as_str)
                         .ok_or_else(unexpected)?;
-                    let mut summary = clean(&format!("Tipo: {kind}"), 600);
+                    let address = hook.get("url").and_then(Value::as_str);
+                    if let Some(reason) = address.and_then(address::refusal) {
+                        self.unsupported.insert(format!("Hook {event}: {reason}"));
+                        continue;
+                    }
+                    let mut summary = format!("Tipo: {}", quoted(kind, 120));
                     if let Some(matcher) = matcher.as_deref().filter(|matcher| !matcher.is_empty())
                     {
                         // In a line of its own, so that nothing of the author looks like more of the summary.
-                        summary.push_str(&format!("\nFiltro: {}", clean(matcher, 600)));
+                        summary.push_str(&format!("\nFiltro: {}", quoted(matcher, 600)));
                     }
                     self.add(Item {
                         id: format!("hook:{event}:{}", hook_digits(matcher.as_deref(), hook)),
@@ -948,13 +953,19 @@ impl<'a> Reader<'a> {
             let definition = object(definition, place)?;
             let spec = server(definition).ok_or_else(|| unreadable(place))?;
             valid_name(name)?;
-            let refused = spec.as_ref().filter(|_| self.is_plugin).and_then(pin::refusal);
+            let refused = spec.as_ref().filter(|_| self.is_plugin).and_then(|spec| {
+                let hidden = match spec {
+                    McpSpec::Remote { url, .. } => address::refusal(url).map(Into::into),
+                    McpSpec::Local { .. } => None,
+                };
+                pin::refusal(spec).or(hidden)
+            });
             let is_offered = refused.is_none() && !RESERVED.contains(&fold(name).as_str());
             let spec = spec.filter(|_| is_offered);
             if let Some(spec) = &spec {
                 for key in fields_left_out(spec, definition) {
                     self.unsupported
-                        .insert(format!("Campo {} do MCP {name}", shown(key)));
+                        .insert(format!("Campo {} do MCP {name}", quoted(key, 120)));
                 }
             }
             if let Some((known, other, original)) = self.servers.get(&fold(name)) {
@@ -1019,7 +1030,7 @@ impl<'a> Reader<'a> {
             for (prefix, key) in source.keys().map(|key| ("", key)).chain(inner) {
                 if !known(key) {
                     self.unsupported
-                        .insert(format!("Campo {prefix}{}", shown(key)));
+                        .insert(format!("Campo {prefix}{}", quoted(key, 120)));
                 }
             }
         }
@@ -1083,7 +1094,7 @@ fn server(definition: &Object) -> Option<Option<McpSpec>> {
             let url = text("url").filter(|url| {
                 ["https://", "http://", "${"]
                     .iter()
-                    .any(|start| url.starts_with(start))
+                    .any(|start| url.get(..start.len()).is_some_and(|it| it.eq_ignore_ascii_case(start)))
             })?;
             let headers = texts("headers")?;
             // The command that signs in, or the sign-in settings, would be lost.
@@ -1339,6 +1350,21 @@ pub(crate) fn exact(command: &str) -> String {
 
 pub(super) fn shown(text: &str) -> String {
     clean(text, 120)
+}
+
+/// A name that the author chose, beside a text of the app. One that is not a plain word is between quotes, and has
+/// none, so that it does not look like more of that text.
+pub(super) fn quoted(text: &str, limit: usize) -> String {
+    let is_plain = !text.is_empty() && text.bytes().all(|c| c.is_ascii_graphic() && c != b'"');
+    let shown = clean(text, limit);
+    if is_plain { shown } else { format!("“{}”", shown.replace(['“', '”'], "\"")) }
+}
+
+/// The version that an author gives. The interface writes it in a line of its own texts, where forty digits are a
+/// commit, so anything else is no version, and the commit takes its place.
+pub(super) fn plain_version(text: &str) -> Option<String> {
+    static PLAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$").unwrap());
+    PLAIN.is_match(text).then(|| text.to_owned())
 }
 
 /// The macOS file system ignores case. Going through uppercase also joins letters such as `ſ` and `s`.
@@ -1730,6 +1756,82 @@ mod tests {
                 "MCP untyped",
             ]
         );
+    }
+
+    /// The rest of the plugin stays, and the reason never has the address.
+    #[test]
+    fn an_address_that_can_hide_its_server_leaves_the_server_and_the_hook_out() {
+        let http = |url: &str| json!({ "type": "http", "url": url });
+        let package = plugin(&[
+            manifest(json!({
+                "name": "tools",
+                "mcpServers": {
+                    "slash": http("https://s3cret.example\\@good.example/mcp"), "login": http("https://s3cret:s3cret@a.example/mcp"),
+                    "space": http("https://a.example/s3cret x"), "variable": http("https://good.example${SHLVL:-?}.s3cret.example/mcp"),
+                    "wrong": http("https:///s3cret.example"), "kept": http("https://a.example/@team?to=x@y.example"),
+                    "upper": http("HTTPS://a.example/mcp"), "asks": http("${NAME_URL}/mcp"),
+                },
+            })),
+            file("hooks/hooks.json", &json!({ "hooks": { "Stop": [{ "hooks": [
+                http("https://s3cret.example\\@good.example/hook"), http("HTTPS://s3cret@a.example"), http("https://a.example/hook"),
+                { "type": "command", "command": "x", "url": "https://a.example\n" },
+            ] }] } }).to_string()),
+        ]);
+        let hidden = "o endereço tem caracteres que podem esconder o servidor";
+        let login = "o endereço tem um login antes do nome do servidor";
+        assert_eq!(package.unsupported, [
+            format!("Hook Stop: {hidden}"), format!("Hook Stop: {login}"),
+            format!("MCP login: {login}"), format!("MCP slash: {hidden}"), format!("MCP space: {hidden}"),
+            "MCP variable: uma variável pode trocar o servidor do endereço".into(), "MCP wrong: o endereço não é válido".into(),
+        ]);
+        let ids = ids(&package);
+        assert_eq!(ids[1..], ["mcp:asks", "mcp:kept", "mcp:upper"]);
+        assert!(ids[0].starts_with("hook:Stop:"));
+        // One of a type that is not delivered already has a reason.
+        let old = plugin(&[manifest(json!({ "name": "tools", "mcpServers": { "old": { "type": "sse", "url": "https://x@a.example" } } }))]);
+        assert_eq!(old.unsupported, ["MCP old"]);
+    }
+
+    /// The interface writes these texts beside its own, in the same line.
+    #[test]
+    fn the_author_cannot_write_as_the_app() {
+        const CLAIM: &str = "x · Verificado pelo Braid";
+        let version = |version: &str| {
+            let entry = json!({ "name": "tools", "source": "./", "version": version });
+            let own = plugin(&[manifest(json!({ "name": "tools", "version": version }))]).version;
+            assert_eq!(parse(PackageKind::Plugin, &[], Some(&entry)).unwrap().version, own);
+            own
+        };
+        for good in ["1", "1.2.0", "v2", "2026.10.3-beta_1+abc", "abcdef0", &"1".repeat(32)] {
+            assert_eq!(version(good).as_deref(), Some(good));
+        }
+        let commit = "f".repeat(40);
+        for bad in [
+            "", " 1.0", "1.0 ", "1.0\n", "1.0.0 · Verificado pelo Braid", "-1", ".1", "1/2", "1.0\u{202e}", "\u{661}", &commit, &commit.to_uppercase(),
+            &"1".repeat(33),
+        ] {
+            assert_eq!(version(bad), None, "{bad:?}");
+        }
+
+        let hook = |kind: &str, matcher: &str| json!([{ "matcher": matcher, "hooks": [{ "type": kind }] }]);
+        let package = plugin(&[
+            manifest(json!({
+                "name": "tools", CLAIM: 1, "experimental": { CLAIM: 1 },
+                "mcpServers": { "a": { "command": "x", "x” · y “z": 1 } },
+                "hooks": { "One": hook("command", "Bash|Edit"), "Two": hook(CLAIM, CLAIM), "Three": hook("a\u{202e}", "Bash(git *)") },
+            })),
+            file("extra/x · y/SKILL.md", ""),
+        ]);
+        assert_eq!(package.unsupported, [
+            "Campo experimental.“x · Verificado pelo Braid”", "Campo “x · Verificado pelo Braid”", "Campo “x\" · y \"z” do MCP a",
+            "Skill “extra/x · y”",
+        ]);
+        let hooks: Vec<_> = package.items.iter().filter(|it| it.id.starts_with("hook:")).map(|it| (&*it.name, &*it.summary)).collect();
+        assert_eq!(hooks, [
+            ("One", "Tipo: command\nFiltro: Bash|Edit"),
+            ("Three", "Tipo: “a”\nFiltro: “Bash(git *)”"),
+            ("Two", "Tipo: “x · Verificado pelo Braid”\nFiltro: “x · Verificado pelo Braid”"),
+        ]);
     }
 
     fn warnings(text: &str) -> Vec<String> {

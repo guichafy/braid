@@ -405,7 +405,7 @@ export const api = {
   changeMarketplaceSource: (source: string, add: boolean) => invoke<void>("change_marketplace_source", { source, add }),
   setMarketplaceSources: (enabled: string[]) => invoke<void>("set_marketplace_sources", { enabled }),
   /** Answers the sources that could not be read, or not all of them. */
-  refreshMarketplace: () => invoke<UnavailableSource[]>("refresh_marketplace"),
+  refreshMarketplace: (sources: string[]) => invoke<UnavailableSource[]>("refresh_marketplace", { sources }),
   // These approve only what the person saw, and the backend refuses anything else.
   approveMarketplaceItem: ({ id, source, version, package: pkg }: MarketplaceItem, scope: SetupScope) =>
     invoke<AgentSetup>("approve_marketplace_item", { id, source, version, package: pkg, scope }),

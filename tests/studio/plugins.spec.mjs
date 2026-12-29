@@ -1176,7 +1176,7 @@ test("what is damaged is said at the top and stops nothing", async ({ page }) =>
   await expect(pack(page, "Skill outra-skill")).toBeVisible();
   // Looking is not enough to put the file aside.
   await twoFrames(page);
-  expect(await page.evaluate(() => [window.marketplaceRefreshes ?? 0, window.marketplace.damaged])).toEqual([0, true]);
+  expect(await page.evaluate(() => [window.marketplaceRefreshes ?? [], window.marketplace.damaged])).toEqual([[], true]);
   await button(catalog(page), "Atualizar online").click();
   await expect(notes).toHaveCount(1);
   await view(page, "Instalados").click();
@@ -1212,7 +1212,8 @@ test("the choice of the team connects with what the default has, and the rest is
   await button(dialogOf(page, "Remover Skill layout?"), "Remover").click();
   await expect(layout).toHaveCount(0);
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
-  await expect(pack(page, "other")).toContainText("Remova o plugin ou volte ao padrão.");
+  // The source can list it with another name, so nobody can say that it does not have it.
+  await expect(pack(page, "other")).toContainText("Procure o plugin em Explorar, onde ele pode ter outro nome. Você também pode removê-lo ou voltar ao padrão.");
   await button(pack(page, "outra-skill"), "Revisar outra-skill em Explorar").click();
   await expect(catalog(page).getByLabel("Buscar em Explorar")).toHaveValue("outra-skill");
   await button(catalog(page), "Instalar Skill outra-skill").click();
@@ -3236,6 +3237,7 @@ test("nothing is installed without the review", async ({ page }) => {
   await expect(dialog).toHaveCount(0);
   await expect(installFlow(page)).toBeFocused();
   await download.release();
+  await download.answered();
   await expect(dialog).toHaveCount(0);
   expect(await toolkitRequests(page)).toEqual([]);
 
@@ -3569,6 +3571,96 @@ test("an update is looked for once, and what could not be checked says why", asy
   await expect(button(flow, "Revisar flow de novo")).toHaveCount(0);
 });
 
+const team = { id: "team/tools", name: "Equipe", enabled: true, custom: true };
+/** The sources of each read of **Explorar**. */
+const reads = (page) => page.evaluate(() => window.marketplaceRefreshes ?? []);
+
+test("a visit to Explorar reuses the last read for an hour, in Plugins and in Settings", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate((team) => {
+    window.marketplace.sources = [{ id: "team/market", name: "Mercado", enabled: true, custom: true }, { ...team, enabled: false }];
+    window.marketplaceListings = [
+      { source: "team/market", id: "first", docs: "https://example.org/docs", version: "a".repeat(40), summary: "" },
+      { source: "team/tools", id: "second", docs: "https://example.org/docs", version: "a".repeat(40), summary: "" },
+    ];
+    window.unavailableSources = [{ source: "team/market", reason: "O GitHub recusou a consulta." }];
+  }, team);
+  await openPlugins(page);
+  const region = page.getByRole("region", { name: "Explorar", exact: true });
+  const failed = region.getByRole("list", { name: "Fontes com problema" }).getByRole("listitem");
+  const status = region.getByRole("status");
+  // The first read is of Settings, and Plugins has what it found.
+  await openDefaults(page);
+  const loading = await holdAnswer(page, "refresh_marketplace");
+  await defaultView(page, "Explorar").click();
+  await loading.held();
+  // Who leaves does not lose the read, and who comes back waits for the same one.
+  await defaultView(page, "Instalados").click();
+  await defaultView(page, "Explorar").click();
+  await expect(status).toHaveText("Consultando GitHub e npm…");
+  await loading.release();
+  await expect(failed).toHaveText(["Mercado: O GitHub recusou a consulta."]);
+  expect(await reads(page)).toEqual([["team/market"]]);
+  await closeSettings(page);
+  for (let visit = 0; visit < 4; visit++) {
+    await view(page, "Explorar").click();
+    await expect(pack(page, "Skill first")).toBeVisible();
+    // The reason stays while the read is reused.
+    await expect(failed).toHaveText(["Mercado: O GitHub recusou a consulta."]);
+    await view(page, "Instalados").click();
+  }
+  expect(await reads(page)).toEqual([["team/market"]]);
+
+  // Only the source that was turned on is read, and turning it off reads nothing.
+  await view(page, "Explorar").click();
+  await region.getByText(/^Gerenciar fontes/).click();
+  await region.getByLabel("Equipe").check();
+  await expect(pack(page, "Skill second")).toBeVisible();
+  expect((await reads(page)).slice(1)).toEqual([["team/tools"]]);
+  await region.getByLabel("Equipe").uncheck();
+  await expect(pack(page, "Skill second")).toHaveCount(0);
+  await region.getByLabel("Equipe").check();
+  await expect(pack(page, "Skill second")).toBeVisible();
+  expect((await reads(page)).slice(2)).toEqual([["team/tools"]]);
+
+  // The ones that failed can be tried again by themselves.
+  await page.evaluate(() => { window.unavailableSources = []; });
+  await button(region, "Tentar de novo").click();
+  await expect(failed).toHaveCount(0);
+  expect((await reads(page)).slice(3)).toEqual([["team/market"]]);
+  await expect(status).toHaveText(/recursos$/);
+  await button(region, "Atualizar online").click();
+  await expect.poll(() => reads(page)).toHaveLength(5);
+  expect((await reads(page)).at(-1)).toEqual(["team/market", "team/tools"]);
+
+  await expect(status).toHaveText(/recursos$/);
+  await view(page, "Instalados").click();
+  await page.clock.fastForward("59:00");
+  await view(page, "Explorar").click();
+  await expect(pack(page, "Skill second")).toBeVisible();
+  await twoFrames(page);
+  expect(await reads(page)).toHaveLength(5);
+  await view(page, "Instalados").click();
+  await page.clock.fastForward("02:00");
+  await view(page, "Explorar").click();
+  await expect.poll(() => reads(page)).toHaveLength(6);
+});
+
+test("two plugins with the same name are told apart by their source", async ({ page }) => {
+  const plugin = { version: null, summary: "", docs: "https://example.org/docs", blocked: null };
+  await page.evaluate(([team, plugin]) => {
+    window.marketplace.sources.push(team);
+    window.marketplaceListings = ["anthropics/skills", "team/tools"].map((source) => ({ ...plugin, name: "twin", source }));
+  }, [team, plugin]);
+  await follow(page);
+  await openPlugins(page);
+  await view(page, "Explorar").click();
+  for (const source of ["anthropics/skills", "team/tools"]) {
+    await expect(button(inExplorer(page, `Plugin twin de ${source}`), `Instalar Plugin twin de ${source}`)).toBeVisible();
+    await expect(button(catalog(page), `Documentação de Plugin twin de ${source}`)).toBeVisible();
+  }
+});
+
 test("a long review is folded and says what is below", async ({ page }) => {
   const many = (kind, count, more = () => ({})) => Array.from({ length: count }, (_, index) =>
     ({ id: `${kind}:${kind}-${index}`, kind, name: `${kind}-${index}`, ...more(index) }));
@@ -3577,6 +3669,7 @@ test("a long review is folded and says what is below", async ({ page }) => {
     items: [
       ...many("skill", 60, (index) => index > 53 ? { warnings: ["Libera o comando Bash."] } : {}),
       ...many("hook", 12, (index) => ({ detail: `Comando: ./hook-${index}.sh` })),
+      ...many("mcp", 22, (index) => ({ detail: "node x", remote: index > 10 })),
     ],
   });
   await openPlugins(page);
@@ -3591,15 +3684,22 @@ test("a long review is folded and says what is below", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(skills.getByRole("switch")).toHaveCount(60);
   await expect(skills.getByRole("listitem").filter({ has: page.getByRole("switch", { name: "Skill skill-57", exact: true }) })).toBeFocused();
+  // What runs on this computer is never below a button.
   const hooks = hooksOf(dialog);
-  await expect(hooks.getByRole("switch")).toHaveCount(8);
+  await expect(hooks.getByRole("switch")).toHaveCount(12);
+  await expect(dialog.getByRole("region", { name: "MCPs neste computador · 11" }).getByRole("switch")).toHaveCount(11);
+  const remote = dialog.getByRole("region", { name: "MCPs em outro servidor · 11" });
+  await expect(remote.getByRole("switch")).toHaveCount(8);
+  await button(remote, "Desligar todos: MCPs em outro servidor").click();
   await button(hooks, "Desligar todos: Hooks").click();
-  await expect(dialog).toContainText("60 de 72 itens ligados.");
-  await button(hooks, "Mostrar os outros 4").click();
+  await expect(dialog).toContainText("71 de 94 itens ligados.");
+  await button(remote, "Mostrar os outros 3").click();
+  await expect(remote.getByRole("switch", { checked: false })).toHaveCount(11);
   await expect(hooks.getByRole("switch", { checked: false })).toHaveCount(12);
+  await expect(dialog).toContainText("As dependências de um pacote não têm versão fixa");
   await button(dialog, "Instalar").click();
   await expect(dialog).toHaveCount(0);
-  expect((await toolkitRequests(page)).at(-1).on).toHaveLength(60);
+  expect((await toolkitRequests(page)).at(-1).on).toHaveLength(71);
 });
 
 test("a review can be read while the agent works, and is approved after it", async ({ page }) => {
@@ -3615,10 +3715,10 @@ test("a review can be read while the agent works, and is approved after it", asy
   await openPlugins(page);
   await button(pack(page, "flow"), "Revisar atualização de flow").click();
   const dialog = reviewOf(page, "flow");
-  await expect(dialog).toContainText("Aguarde o agente terminar para atualizar.");
+  await expect(dialog).toContainText("Há outra tarefa em andamento. Você pode atualizar quando ela terminar.");
   await expect(button(dialog, "Atualizar")).toHaveAttribute("aria-disabled", "true");
   await turn.release();
-  await expect(dialog).not.toContainText("Aguarde o agente");
+  await expect(dialog).not.toContainText("Há outra tarefa em andamento");
   await button(dialog, "Atualizar").click();
   await expect(dialog).toHaveCount(0);
 });

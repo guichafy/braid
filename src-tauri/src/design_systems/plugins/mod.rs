@@ -2,6 +2,7 @@
 //! `Package`: a set of files with a digest and the items that a project can turn on.
 
 mod active;
+mod address;
 mod assemble;
 pub(crate) mod catalog;
 mod changes;

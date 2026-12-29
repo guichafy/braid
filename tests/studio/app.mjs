@@ -159,19 +159,29 @@ export async function delay(page, command) {
   await page.evaluate((delayed) => {
     const tauri = window.__TAURI_INTERNALS__;
     const invoke = tauri.invoke;
-    window.waiting = false;
+    window.waiting = window.answered = false;
     tauri.invoke = async (name, ...args) => {
-      if (name === delayed && !window.waiting) {
+      const isLate = name === delayed && !window.waiting;
+      if (isLate) {
         window.waiting = true;
         await new Promise((resolve) => { window.proceed = resolve; });
       }
-      return invoke(name, ...args);
+      try {
+        return await invoke(name, ...args);
+      } finally {
+        if (isLate) window.answered = true;
+      }
     };
   }, command);
   return {
     held: () => expect.poll(() => page.evaluate(() => window.waiting)).toBe(true),
     release: async () => {
       await page.evaluate(() => window.proceed());
+      await twoFrames(page);
+    },
+    // For a test of what the answer does not do, which would also pass before it arrives.
+    answered: async () => {
+      await expect.poll(() => page.evaluate(() => window.answered)).toBe(true);
       await twoFrames(page);
     },
   };

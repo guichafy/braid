@@ -2379,7 +2379,7 @@ async function openExplorer(page, listings = []) {
   await openDeveloper(page, "components");
   await button(sections(page), "Plugins").click();
   await expect(page.getByRole("switch", { name: "Braid", exact: true })).toBeVisible();
-  expect(await page.evaluate(() => window.marketplaceRefreshes ?? 0)).toBe(0);
+  expect(await page.evaluate(() => window.marketplaceRefreshes ?? [])).toEqual([]);
   await button(page, "Explorar").click();
 }
 
@@ -2495,7 +2495,7 @@ test("plugins of a source are listed apart from the skills, and only a compatibl
   await expect(market.getByText(/Nenhum recurso encontrado/)).toBeVisible();
 });
 
-test("hundreds of plugins stay quick to search, and more rows come with the keyboard", async ({ page }) => {
+test("hundreds of plugins can be searched, and more rows come with the keyboard", async ({ page }) => {
   const source = "anthropics/skills";
   const plugin = (name, more) => ({ source, name, version: null, summary: "", docs: "https://github.com/anthropics/skills", blocked: null, ...more });
   await openExplorer(page, [

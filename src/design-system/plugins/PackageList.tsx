@@ -151,7 +151,9 @@ function Unknown({ pkg, connected, offered, approvable, inDefault, lost, canRevi
     : canReviewAgain ? " Revise o plugin de novo para voltar a usá-lo."
     : lost ? " Para revisar de novo, ative a fonte dele em Explorar. Você também pode remover o plugin."
     : offered ? " Revise o item em Explorar para instalá-lo aqui."
-    : pkg.kind === "plugin" ? inDefault ? pkg.builtin ? "" : " Remova o plugin." : " Remova o plugin ou volte ao padrão."
+    : pkg.kind === "plugin" ? inDefault && pkg.builtin ? ""
+      // The list of a source can have another name, and only a review tells the one that is here.
+      : ` Procure o plugin em Explorar, onde ele pode ter outro nome. Você também pode removê-lo${inDefault ? "" : " ou voltar ao padrão"}.`
     : " Nenhuma fonte ativa oferece este item. Adicione a fonte em Explorar ou remova o item.";
   return (
     <p className="text-warning">

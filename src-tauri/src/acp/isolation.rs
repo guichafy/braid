@@ -348,7 +348,7 @@ pub(crate) fn instructions(setup: &Setup) -> Option<&str> {
 }
 
 /// Where a server is, for the ones that cite it.
-const FOLDERS: [&str; 3] = ["CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR"];
+pub(crate) const FOLDERS: [&str; 3] = ["CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR"];
 
 /// The server as `session/new` takes it. `npx` is where that program is in this computer. `given` has the
 /// variables that the person configured for the agent. The credentials of the providers count as missing for
