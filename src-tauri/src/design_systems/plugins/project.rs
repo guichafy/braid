@@ -8,7 +8,7 @@
 //! its approval back. Whatever the repository lists later, the item then needs another review.
 
 use super::active::{resolve, Choice, ItemState, Known};
-use super::format::{clean, fold, read_package, shown};
+use super::format::{clean, fold, quoted, read_package, shown};
 use super::store::{
     builtin_approvals, default_key, Approval, DefaultSet, PluginStore, ProjectState, Scope, SHADCN,
 };
@@ -267,7 +267,7 @@ fn named_only<'a>(key: &'a str, ids: impl Iterator<Item = &'a String>) -> Packag
         (!name.is_empty() && clean(name, 200) == name).then(|| Item {
             id: id.into(),
             kind,
-            name: name.into(),
+            name: quoted(name, 200),
             summary: String::new(),
             warnings: Vec::new(),
             content: Content::Folder(PathBuf::new()),
@@ -276,7 +276,7 @@ fn named_only<'a>(key: &'a str, ids: impl Iterator<Item = &'a String>) -> Packag
     let name = key.split_once(':').map_or(key, |(_, name)| name);
     Package {
         kind: kind.unwrap_or(PackageKind::Plugin),
-        name: shown(name),
+        name: quoted(name, 120),
         summary: String::new(),
         version: None,
         items: items.collect(),

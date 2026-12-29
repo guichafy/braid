@@ -348,7 +348,7 @@ As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem 
 
 #### Explorar e instalar
 
-Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **Plugins**, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão ou clicar em **Atualizar online**, o Braid consulta o GitHub e o npm. Se uma fonte não puder ser lida por inteiro, a tela diz o motivo e mantém o que já era conhecido. A lista começa com 40 recursos, e **Mostrar mais** traz os seguintes. Os plugins que não são compatíveis ficam no fim, com o motivo e sem botão.
+Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **Plugins**, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão, o Braid consulta o GitHub e o npm e reaproveita essa leitura por uma hora, também em **Configurações**. **Atualizar online** consulta tudo de novo na hora, e ativar uma fonte consulta só ela. Se uma fonte não puder ser lida por inteiro, a tela diz o motivo, mantém o que já era conhecido e oferece **Tentar de novo**. A lista começa com 40 recursos, e **Mostrar mais** traz os seguintes. Os plugins que não são compatíveis ficam no fim, com o motivo e sem botão.
 
 **Instalar** mostra a origem, a versão exata e os avisos. Em **Plugins**, exige um projeto já conectado ao padrão. Em **Configurações**, o item entra no padrão, sem precisar de projeto.
 

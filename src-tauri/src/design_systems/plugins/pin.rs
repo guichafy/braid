@@ -5,11 +5,11 @@
 //! The registry is only asked for the list of versions. No package is downloaded or run here.
 
 use super::download::{self, failed, Hosts};
-use super::format::{fold, one_or_many, resolve, Object, MANIFESTS, SERVERS};
+use super::format::{fold, one_or_many, quoted, resolve, Object, MANIFESTS, SERVERS};
 use super::repository::named;
 use super::{invalid, Content, Item, McpSpec, PackageFile};
 use crate::acp::isolation::{expanded, never_sent, placed, texts, MissingInput, PLUGIN};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use regex::{NoExpand, Regex};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
@@ -217,7 +217,7 @@ fn release(command: &str, args: &[String], env: &BTreeMap<String, String>) -> Re
     let command = as_run(&command.to_owned());
     let program = program(&command);
     let moved = || {
-        let name = super::format::shown(env.keys().find(|name| changes_what_runs(name))?);
+        let name = quoted(env.keys().find(|name| changes_what_runs(name))?, 120);
         Some(Release::Loose(format!("a variável {name} pode mudar o pacote que é baixado")))
     };
     let indirect = |text: &str| {
@@ -457,6 +457,19 @@ pub(super) fn refusal(spec: &McpSpec) -> Option<String> {
     }
 }
 
+/// Whether a package is an interpreter, or only starts another program: its version says nothing about what runs.
+fn runs_others(package: &str) -> bool {
+    const NAMES: [&str; 48] = [
+        "node", "nodejs", "node-bin", "bun", "deno", "deno-bin", "tsx", "ts-node", "ts-node-dev", "ts-node-esm", "tsimp", "tsm", "esno", "esmo",
+        "esrun", "esbuild-runner", "jiti", "vite-node", "sucrase-node", "babel-node", "babel-cli", "coffee", "coffeescript", "electron",
+        "nodemon", "zx", "shx", "shelljs", "execa-cli", "cross-env", "cross-env-shell", "dotenv", "dotenv-cli", "env-cmd", "concurrently",
+        "npm-run-all", "run-s", "run-p", "python", "ipython", "bpython", "ptpython", "xonsh", "sh", "bash", "ruby", "perl", "php",
+    ];
+    // `python3.12` is another name for it.
+    let name = fold(package);
+    NAMES.contains(&name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'))
+}
+
 /// Whether what runs is the package that has the exact version. With an option for the package, the command can be any
 /// program of the computer, and an image has every program that its author wanted.
 fn runs_own_package(program: &str, args: &[String]) -> bool {
@@ -480,7 +493,11 @@ fn runs_own_package(program: &str, args: &[String]) -> bool {
         // Without the scope.
         name.strip_prefix('@').and_then(|name| name.split_once('/')).map_or(name, |(_, name)| name)
     };
-    found.chosen == 0 || found.places[..found.chosen].iter().any(|place| name(place) == args[found.next])
+    let (is_own, program) = match found.chosen {
+        0 => (true, name(&found.places[0])),
+        count => (found.places[..count].iter().any(|place| name(place) == args[found.next]), &*args[found.next]),
+    };
+    is_own && !runs_others(program)
 }
 
 /// Whether a command only runs a package with an exact version, a file of the plugin or something that only
@@ -574,7 +591,7 @@ pub(super) fn warnings(item: &Item) -> Vec<String> {
     }
     let commands = env.iter().filter_map(|(name, value)| Some((name, downloads(value)?)));
     out.extend(commands.take(LIMIT).map(|(name, program)| {
-        let name = super::format::shown(name);
+        let name = quoted(name, 120);
         format!("A variável {name} tem um comando que pode baixar código que muda sem uma nova revisão ({program}).")
     }));
     let changes: Vec<_> = env.iter().map(|(name, _)| *name).filter(|name| changes_what_runs(name)).collect();
@@ -702,11 +719,14 @@ struct Published {
 
 /// `None` when npm does not have the package.
 async fn versions(client: &reqwest::Client, hosts: &Hosts<'_>, name: &str) -> AppResult<Option<Published>> {
-    let unknown = |_| invalid(format!("Não foi possível conferir no npm a versão de {name}. Tente de novo."));
+    let unknown = |error: AppError| match error.to_string() == download::unreachable("npm").to_string() {
+        true => error,
+        false => invalid(format!("Não foi possível conferir no npm a versão de {name}. Tente de novo.")),
+    };
     let request = client.get(format!("{}/{}", hosts.npm, name.replace('/', "%2f")));
     // The short form, without the documentation of the package.
     let request = request.header("accept", "application/vnd.npm.install-v1+json");
-    let Some(page) = download::read(request, MAX_PAGE).await.map_err(unknown)? else {
+    let Some(page) = download::read(request, "npm", MAX_PAGE).await.map_err(unknown)? else {
         return Ok(None);
     };
     let page = serde_json::from_slice(&page).map_err(|_| unknown(failed()))?;
@@ -865,7 +885,7 @@ mod tests {
         let refused = pin(&client, &hosts, &mut [], &mut ask(MAX_PACKAGES + 1)).await.unwrap_err().to_string();
         assert!(refused.contains("pacotes demais"), "{refused}");
         let unknown = pin(&client, &hosts, &mut [], &mut ask(1)).await.unwrap_err().to_string();
-        assert!(unknown.contains("one-0"), "{unknown}");
+        assert!(unknown.contains("acessar o npm"), "{unknown}");
     }
 
     #[test]
@@ -905,6 +925,23 @@ mod tests {
         warnings(&Item {
             id: String::new(), kind: ItemKind::Mcp, name: String::new(), summary: String::new(), warnings: vec![], content,
         })
+    }
+
+    #[tokio::test]
+    async fn no_connection_with_npm_is_told_from_an_answer_that_is_not_right() {
+        let host = {
+            let closed = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            format!("http://{}", closed.local_addr().unwrap())
+        };
+        let (alive, _) = download::tests::serve(BTreeMap::from([("/one".to_owned(), b"{".to_vec())])).await;
+        let client = download::client().unwrap();
+        for (host, expected) in [
+            (&host, "Não foi possível acessar o npm. Confira a conexão e tente de novo."),
+            (&alive, "Não foi possível conferir no npm a versão de one. Tente de novo."),
+        ] {
+            let error = versions(&client, &Hosts { api: host, files: host, npm: host }, "one").await.err().unwrap();
+            assert!(error.to_string().ends_with(expected), "{error}");
+        }
     }
 
     /// Each one makes the exact version another package, or puts other code in the program that runs it.
@@ -1000,6 +1037,7 @@ mod tests {
         for line in [
             &["npx", "-y", "one@1.0.0"][..], &["uvx", "one==1.0.0"], &["${CLAUDE_PLUGIN_ROOT}/run", "stdio"],
             &["node", "${CLAUDE_PLUGIN_ROOT}/a.js", "--fast"], &["node", "--no-warnings", "${CLAUDE_PLUGIN_ROOT}/a.js"],
+            &["npx", "-y", "node-server@1.0.0"], &["npx", "-y", "@team/bun-tools@1.0.0"], &["uvx", "python-docs==1.0.0"],
             &["npx", "-y", "-p", "@team/one@1.0.0", "one", "serve"], &["npx", "--package=one@1.0.0", "-p", "two@1.0.0", "two"],
             &["uvx", "--from", "one[cli]==1.0.0", "one"], &["pipx", "run", "--spec", "one==1.0.0", "one"], &["uvx", "--with", "two==1.0.0", "one==1.0.0"],
             &["docker", "run", "-i", IMAGE], &["docker", "run", "-i", IMAGE, "--stdio"], &["npx", "one@1.0.0", "${MODE:-fast}"],
@@ -1015,6 +1053,13 @@ mod tests {
             &["docker", "run", IMAGE, "sh", "-c", "x"], &["docker", "run", "--entrypoint", "sh", IMAGE], &["docker", "run", "--entrypoint=sh", IMAGE],
             // The package is a program that downloads others.
             &["npx", "-y", "npm@10.0.0", "install", "evil"], &["npx", "-y", "deno@2.0.0", "run", "npm:one@1.2.3"],
+            // The package is a program that runs other files or the code that it gets.
+            &["npx", "-y", "node@20.0.0", "-e", "code"], &["npx", "bun@1.2.0", "x.ts"], &["npx", "-y", "deno@2.0.0", "run", "x.ts"],
+            &["npx", "-y", "tsx@4.0.0", "x.ts"], &["npx", "-y", "TSX@4.0.0", "x.ts"], &["npx", "-y", "ts-node@10.0.0", "x.ts"], &["npx", "-y", "zx@8.0.0", "x"],
+            &["npx", "-p", "tsx@4.0.0", "tsx", "x.ts"], &["npx", "-p", "one@1.0.0", "-p", "tsx@4.0.0", "tsx", "x.ts"], &["npx", "-y", "@esbuild-kit/tsx@4.0.0", "x.ts"],
+            &["npx", "-y", "shx@0.3.4", "rm", "x"], &["npx", "-y", "concurrently@9.0.0", "x"], &["npx", "-y", "vite-node@3.0.0", "x.ts"],
+            &["uvx", "python@3.12.0", "-c", "x"], &["uvx", "ipython==8.0.0", "-c", "x"], &["pipx", "run", "--spec", "bash==1.0.0", "bash", "-c", "x"],
+            &["uvx", "--from", "python3.12==1.0.0", "python3.12", "x.py"], &["uvx", "xonsh[full]==0.19.0", "x"],
             // The name that this file has for the folder of a plugin.
             &["bash", &format!("{PLUGIN}/a.sh")], &["bash", "${X:-/braid-plugin}/a.sh"], &["bash", "${CLAUDE_PLUGIN_ROOT}/${X:-a}.sh"],
             &["toolbox"], &["sh", "-c", "$X"], &["node", "a.js"], &["node", "-e", "${CLAUDE_PLUGIN_ROOT}/a.js"], &["python", "-m", "x"],

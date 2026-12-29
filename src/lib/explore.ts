@@ -4,8 +4,9 @@ import { itemName, marketState } from "./agentSetup.ts";
 /** One row of **Explorar**. */
 export type Offer = {
   key: string;
-  /** With its kind, because a skill and a plugin can have the same name. */
+  /** With its kind, because a skill and a plugin can have the same name, and with its source when it repeats. */
   label: string;
+  isRepeated: boolean;
   name: string;
   source: string;
   /** What the search looks at. */
@@ -28,7 +29,7 @@ export function offersOf(setup: AgentSetup): Offer[] {
   const { sources, items, plugins } = setup.market;
   const isEnabled = (id: string) => sources.some((source) => source.id === id && source.enabled);
   const row = (kind: Offer["kind"], name: string, source: string, summary: string, ...more: string[]) => ({
-    key: `${kind}:${name} ${source}`, label: itemName({ kind, name }), name, source,
+    key: `${kind}:${name} ${source}`, label: itemName({ kind, name }), isRepeated: false, name, source,
     text: fold([name, summary, source, sources.find(({ id }) => id === source)?.name, ...more].join(" ")),
   });
   // What was installed stays in the list when its source is off, or does not have it anymore.
@@ -50,6 +51,12 @@ export function offersOf(setup: AgentSetup): Offer[] {
       };
     }),
   ];
+  const times = new Map<string, number>();
+  for (const { label } of all) times.set(fold(label), (times.get(fold(label)) ?? 0) + 1);
+  for (const offer of all) {
+    offer.isRepeated = times.get(fold(offer.label))! > 1;
+    if (offer.isRepeated) offer.label += ` de ${offer.source}`;
+  }
   return all.sort((a, b) => Number(a.blocked) - Number(b.blocked) || compare(a.name, b.name));
 }
 

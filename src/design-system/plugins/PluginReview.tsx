@@ -90,7 +90,7 @@ export function PluginReview({ setup, download, source, name, pending, locked, e
               <ActionButton onClick={again}>Revisar de novo</ActionButton>
             </div>
           )}
-          {locked && !pending && <p>Aguarde o agente terminar para {review.update ? "atualizar" : "instalar"}.</p>}
+          {locked && !pending && <p>Há outra tarefa em andamento. Você pode {review.update ? "atualizar" : "instalar"} quando ela terminar.</p>}
           <Origin review={review} />
           {usable && (reach || (!setup.customized && <p>Vale só para este projeto, que passa a ter escolhas próprias.</p>))}
           <Contents review={review} on={on} locked={pending} onTurn={(ids, turnOn) => setOn((current) => {
@@ -248,7 +248,7 @@ function Contents({ review, ...choice }: ContentsProps) {
       <Items title="MCPs neste computador" note="Cada um executa um programa neste computador, com acesso ao projeto." items={local} {...choice} />
       {hooks.length || local.length ? (
         <p>
-          O Braid não confere o que estes programas e scripts baixam ou executam. As dependências de um pacote npm não têm
+          O Braid não confere o que estes programas e scripts baixam ou executam. As dependências de um pacote não têm
           versão fixa, e o Braid não avisa quando um pacote com versão fixa ganha uma versão nova.
         </p>
       ) : <p>Nenhum hook ou MCP deste plugin vai rodar neste computador.</p>}
@@ -275,8 +275,10 @@ function Contents({ review, ...choice }: ContentsProps) {
 /** One kind of item, each with its switch. A long list starts with what changed and with what has a warning. */
 function Items({ title, note, items, on, locked, onTurn }: Omit<ContentsProps, "review"> & { title: string; note: string; items: ReviewedItem[] }) {
   const heading = useId();
-  const isRunning = items.some(({ kind }) => kind === "hook" || kind === "mcp");
-  const { list, count, more } = useReveal<HTMLUListElement>(isRunning ? 8 : 3);
+  // What runs on this computer is already on, so none of it can be below a button.
+  const isLocal = items.some(({ kind, remote }) => kind === "hook" || (kind === "mcp" && !remote));
+  const isRemote = items.some(({ remote }) => remote);
+  const { list, count, more } = useReveal<HTMLUListElement>(isLocal ? items.length : isRemote ? 8 : 3);
   if (!items.length) return null;
   const rest = items.slice(count);
   const [changed, warned] = [rest.filter(({ change }) => change).length, rest.filter(({ warnings }) => warnings.length).length];

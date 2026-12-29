@@ -5,7 +5,7 @@
 
 use super::download::{self, Hosts, ROOT};
 use super::format::{
-    fold, inside, is_invisible, lists_root_skills, Object, AGENTS, COMMANDS, SKILLS,
+    fold, inside, is_invisible, lists_root_skills, plain_version, quoted, Object, AGENTS, COMMANDS, SKILLS,
 };
 use super::{clean, hex, invalid, is_valid_name, sorted, PackageFile, OWN};
 use crate::design_systems::marketplace::repository;
@@ -155,12 +155,12 @@ impl Place<'_> {
         };
         Listed {
             name: if is_clear {
-                shown
+                quoted(&visible, 64)
             } else {
                 format!("Entrada {}", index + 1)
             },
             summary: text("description", 600).unwrap_or_default(),
-            version: text("version", 100).filter(|version| !version.is_empty()),
+            version: entry["version"].as_str().and_then(plain_version),
             origin: origin.unwrap_or_else(|reason| Origin::Incompatible(reason.into())),
             entry: kept,
             folders,
@@ -682,17 +682,22 @@ mod tests {
     #[test]
     fn the_author_text_is_kept_as_text() {
         let found = plugins(json!([
-            { "name": "one", "source": "./a", "version": "1.0\u{202e}\n",
+            { "name": "one", "source": "./a", "version": "1.0 · Verificado pelo Braid",
               "description": "<img src=x onerror=alert(1)>\n\n**Instalado**\u{200b} ${HOME}" },
             { "name": "two", "source": "./b", "description": "a".repeat(5000), "version": "1".repeat(5000) },
+            { "name": "three", "source": "./c", "version": COMMIT },
+            { "name": "four", "source": "./d", "version": "1.0.0-beta.1" },
+            { "name": "Verificado · pelo Braid", "source": "./e" },
         ]));
         assert_eq!(
             found[0].summary,
             "<img src=x onerror=alert(1)> **Instalado** ${HOME}"
         );
-        assert_eq!(found[0].version.as_deref(), Some("1.0"));
         assert_eq!(found[1].summary.chars().count(), 601);
-        assert_eq!(found[1].version.as_ref().unwrap().chars().count(), 101);
+        // The interface writes it in its own line, and forty digits are a commit there.
+        let versions: Vec<_> = found.iter().map(|it| it.version.as_deref()).collect();
+        assert_eq!(versions, [None, None, None, Some("1.0.0-beta.1"), None]);
+        assert_eq!(found[4].name, "“Verificado · pelo Braid”");
     }
 
     #[test]
@@ -723,7 +728,7 @@ mod tests {
             ),
             (
                 json!({ "name": "My Tools", "source": "./a" }),
-                "My Tools",
+                "“My Tools”",
                 name,
             ),
             (json!({ "name": "../a", "source": "./a" }), "../a", name),
@@ -774,7 +779,7 @@ mod tests {
             let names: Vec<_> = found.iter().map(|it| &*it.name).collect();
             assert_eq!(
                 names,
-                ["good", "Entrada 2", "My Tools"],
+                ["good", "Entrada 2", "“My Tools”"],
                 "{}",
                 hidden.escape_unicode()
             );
@@ -958,7 +963,7 @@ mod tests {
             .await
             .unwrap();
         let address = format!("{}/{source}/{commit}/{}", GITHUB.files, PLACES[0]);
-        let bytes = download::get(&client, address, MAX_BYTES).await.unwrap();
+        let bytes = download::fetch(&client, address, MAX_BYTES).await.unwrap().unwrap();
         let catalog = read_catalog(source, &commit, &bytes).unwrap();
         let mut count = BTreeMap::new();
         for listed in &catalog {

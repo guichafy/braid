@@ -53,25 +53,23 @@ pub(crate) fn client() -> AppResult<reqwest::Client> {
         .map_err(|_| failed())
 }
 
-pub(crate) async fn get(client: &reqwest::Client, url: String, limit: usize) -> Option<Vec<u8>> {
-    fetch(client, url, limit).await.ok().flatten()
-}
-
 /// `None` when the server says that there is nothing there. An error means that nobody knows.
 pub(crate) async fn fetch(
     client: &reqwest::Client,
     url: String,
     limit: usize,
 ) -> AppResult<Option<Vec<u8>>> {
-    read(client.get(url), limit).await
+    let server = server_of(&url);
+    read(client.get(url), server, limit).await
 }
 
-/// `fetch` for who needs to say more in the request.
+/// `fetch` for who needs to say more in the request. `server` is the name that the person knows.
 pub(super) async fn read(
     request: reqwest::RequestBuilder,
+    server: &str,
     limit: usize,
 ) -> AppResult<Option<Vec<u8>>> {
-    let mut response = request.send().await.map_err(|_| failed())?;
+    let mut response = request.send().await.map_err(|_| unreachable(server))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -83,7 +81,7 @@ pub(super) async fn read(
         });
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| unreachable(server))? {
         if bytes.len() + chunk.len() > limit {
             return Err(failed());
         }
@@ -190,8 +188,8 @@ pub(super) async fn package_from(
     let files = stream::iter(listed)
         .map(|file| async move {
             let url = format!("{}/{source}/{commit}/{prefix}{}", hosts.files, file.path);
-            let bytes = get(client, url, file.size)
-                .await
+            let bytes = fetch(client, url, file.size)
+                .await?
                 .filter(|bytes| bytes.len() == file.size && blob_sha(bytes) == file.sha)
                 .ok_or_else(failed)?;
             Ok(PackageFile {
@@ -283,6 +281,15 @@ pub(super) fn is_plain(path: &str) -> bool {
 /// Also for an offer that is not there any more: the way out is the same.
 pub(crate) fn failed() -> AppError {
     invalid("Não foi possível validar o recurso. Em Explorar, use Atualizar online e tente novamente.")
+}
+
+/// Nothing arrived, so the person has to look at the connection. Without the address and the error, which has it.
+pub(super) fn unreachable(server: &str) -> AppError {
+    invalid(format!("Não foi possível acessar o {server}. Confira a conexão e tente de novo."))
+}
+
+fn server_of(url: &str) -> &'static str {
+    if url.starts_with(GITHUB.npm) { "npm" } else { "GitHub" }
 }
 
 #[cfg(test)]
@@ -482,6 +489,37 @@ pub(super) mod tests {
                 assert_eq!(error.to_string().contains("60 consultas por hora"), is_limit, "{error}");
             }
         }
+    }
+
+    /// A person without a connection is not sent to another screen, and an answer that did arrive has its own reason.
+    #[tokio::test]
+    async fn no_connection_is_told_from_an_answer_that_is_not_right() {
+        let tree = json!({ "sha": COMMIT, "truncated": false, "tree": [text_blob("a/one.md", "100644", "one")] }).to_string();
+        let served = BTreeMap::from([(format!("/repos/team/tools/git/trees/{COMMIT}?recursive=1"), tree.into_bytes())]);
+        let (alive, _) = serve(served).await;
+        let port = || async { tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap() };
+        // Nobody listens in the first one, and the second one never answers.
+        let closed = format!("http://{}", port().await.local_addr().unwrap());
+        let silent = port().await;
+        let slow = format!("http://{}", silent.local_addr().unwrap());
+        let quick = reqwest::Client::builder().timeout(Duration::from_millis(200)).build().unwrap();
+        for host in [&closed, &slow] {
+            let all = Hosts { api: host, files: host, npm: host };
+            let files = Hosts { api: &alive, files: host, npm: host };
+            for error in [
+                commit_from(&quick, &all, "team/tools", None).await.err().unwrap(),
+                tree_from(&quick, &all, "team/tools", COMMIT).await.err().unwrap(),
+                package_from(&quick, &files, "team/tools", COMMIT, "a", &[]).await.err().unwrap(),
+            ] {
+                assert_eq!(error.to_string(), unreachable("GitHub").to_string());
+                assert!(error.to_string().ends_with("Não foi possível acessar o GitHub. Confira a conexão e tente de novo."));
+            }
+        }
+        let hosts = Hosts { api: &alive, files: &alive, npm: &alive };
+        let error = package_from(&quick, &hosts, "team/tools", COMMIT, "a", &[]).await.err().unwrap();
+        assert_eq!(error.to_string(), failed().to_string(), "the file is not there");
+        assert_eq!(server_of("https://registry.npmjs.org/one"), "npm");
+        assert_eq!(server_of("https://raw.githubusercontent.com/a"), "GitHub");
     }
 
     /// The one of `git hash-object`.

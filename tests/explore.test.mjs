@@ -42,10 +42,18 @@ test("an installed plugin is known by its entry, and stays when its source is of
   const packages = [installed("flow"), installed("gone"), { ...installed("lost"), known: false }, { ...installed(null), builtin: true }];
   const offers = offersOf(setup({ plugins: [plugin("flow"), plugin("flow-inside"), plugin("lost"), plugin("flow", { source: "team/tools" })], packages }));
   assert.deepEqual(offers.filter((it) => it.installed).map(({ name, source }) => `${name} ${source}`), ["flow team/market", "gone team/market"]);
-  assert.deepEqual(names(searchOffers(offers, { ...all, kind: "installed" })), ["Plugin flow", "Plugin gone"]);
+  assert.deepEqual(names(searchOffers(offers, { ...all, kind: "installed" })), ["Plugin flow de team/market", "Plugin gone"]);
   // An incompatible version of what is installed is not something that the person cannot have.
   assert.equal(offersOf(setup({ plugins: [plugin("flow", { blocked: "Distribuído pelo npm" })], packages }))[0].blocked, false);
   assert.ok(offersOf(setup({ plugins: [plugin("flow")], packages, connected: false })).every((it) => !it.installed));
+});
+
+test("a name that repeats has its source, and only then", () => {
+  const offers = offersOf(setup({
+    items: [item("twin")], plugins: [plugin("twin"), plugin("Twin", { source: "team/tools" }), plugin("other")],
+  }));
+  assert.deepEqual(names(offers).sort(), ["Plugin Twin de team/tools", "Plugin other", "Plugin twin de team/market", "Skill twin"]);
+  assert.equal(new Set(names(offers)).size, 4);
 });
 
 test("a source that is off only keeps what is in the project", () => {

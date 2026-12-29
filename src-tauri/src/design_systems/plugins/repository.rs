@@ -8,9 +8,10 @@
 //! the rest. The texts never have arguments, addresses or the values of variables and headers.
 
 use super::format::{
-    clean, digest, exact, fold, hex, is_invisible, is_skill_file, join, read_package, shown,
+    clean, digest, exact, fold, hex, is_invisible, is_skill_file, join, quoted, read_package, shown,
     sorted, ENTRY, HOOKS, MANIFESTS, RESERVED, SERVERS,
 };
+use super::address::address;
 use super::store::{is_executable, read_up_to};
 use super::{
     check_limits, is_safe_path, is_valid_name, Content, Item, McpSpec, Package, PackageFile,
@@ -265,7 +266,7 @@ impl Entry {
         let item = RepositoryItem {
             id,
             kind,
-            name: shown(name),
+            name: quoted(name, 120),
             path: shown(path),
             detail: String::new(),
             hash: String::new(),
@@ -630,10 +631,15 @@ pub(super) fn variables(spec: &McpSpec) -> Option<String> {
 
 /// Names of an author, at most `limit` of them.
 pub(super) fn named(names: &[&str], limit: usize) -> String {
-    let shown: Vec<_> = names.iter().take(limit).map(|name| clean(name, 64)).collect();
-    match names.len() - shown.len() {
-        0 => shown.join(", "),
-        more => format!("{} e mais {more}", shown.join(", ")),
+    some_of(&names.iter().map(|name| quoted(name, 64)).collect::<Vec<_>>(), limit)
+}
+
+/// `named` for texts that can be shown as they are.
+pub(super) fn some_of(texts: &[String], limit: usize) -> String {
+    let shown = texts[..limit.min(texts.len())].join(", ");
+    match texts.len().saturating_sub(limit) {
+        0 => shown,
+        more => format!("{shown} e mais {more}"),
     }
 }
 
@@ -816,24 +822,13 @@ pub(super) fn hook_lines(definition: &Value, place: HookPlace) -> Vec<String> {
                 _ => None,
             };
             let text = text.unwrap_or_else(|| "valor que não aparece aqui.".into());
-            format!("Campo {}: {text}", shown(key))
+            format!("Campo {}: {text}", quoted(key, 120))
         }));
     } else if !others.is_empty() {
-        let names: Vec<_> = others.into_iter().map(|(key, _)| shown(key)).collect();
+        let names: Vec<_> = others.into_iter().map(|(key, _)| quoted(key, 120)).collect();
         detail.push(format!("Outros campos: {}.", clean(&names.join(", "), 600)));
     }
     detail
-}
-
-/// The part of an address that can be shown, and whether there is another one, which can have a key: what comes before
-/// the name of the server, and what follows `?` or `#`.
-pub(super) fn address(url: &str) -> (String, bool) {
-    let end = url.find(['?', '#']).unwrap_or(url.len());
-    let shown = &url[..end];
-    let start = shown.find("://").map_or(0, |at| at + 3);
-    let server = shown[start..].find('/').map_or(end, |at| start + at);
-    let login = shown[start..server].rfind('@').map_or(start, |at| start + at + 1);
-    (exact(&format!("{}{}", &shown[..start], &shown[login..])), url.len() > end + 1 || login > start)
 }
 
 /// With quotes where the spaces would hide how many there are.
@@ -1630,11 +1625,25 @@ mod tests {
             .iter()
             .find(|item| item.id.starts_with("mcp:#"))
             .unwrap();
-        assert_eq!(odd.name, "SECRET");
+        assert_eq!(odd.name, "“SECRET”");
         assert!(odd.blocked.as_ref().unwrap().contains("não é aceito"));
         let all = repo.all();
         assert_eq!(on(&all).len(), 17);
         assert_eq!(all.refused.len(), 3);
+    }
+
+    /// These are of a list of the app, and some have two words.
+    #[test]
+    fn a_program_of_a_warning_is_not_a_quote() {
+        assert_eq!(some_of(&["curl".into(), "npm install".into()], 5), "curl, npm install");
+        assert_eq!(some_of(&["curl".into(), "npm install".into()], 1), "curl e mais 1");
+    }
+
+    #[test]
+    fn a_name_of_the_author_is_a_quote_beside_the_text_of_the_app() {
+        let names = ["TOKEN", "X-Key", "A. Verificado pelo Braid", "b” e “c", "d\u{202e}"];
+        assert_eq!(named(&names, 9), "TOKEN, X-Key, “A. Verificado pelo Braid”, “b\" e \"c”, “d”");
+        assert_eq!(named(&names, 1), "TOKEN e mais 4");
     }
 
     #[test]
@@ -1676,6 +1685,12 @@ mod tests {
         );
         assert!(repo.blocked("file:.claude/settings.json").contains("hooks"));
         assert_eq!(items.len(), 4);
+
+        // One with an address that can hide its server is not offered, and the others stay.
+        let hidden = r#"{"type":"http","url":"https://SECRET.test\\@good.test"}"#;
+        repo.hooks(&format!(r#"{{"Stop": [{{"hooks": [{BASH_HOOK}, {hidden}]}}]}}"#));
+        assert_eq!(scan(&repo.root).iter().filter(|item| item.kind == Found::Hook && item.blocked.is_none()).count(), 1);
+        assert!(!repo.blocked("file:.claude/settings.json").contains("SECRET"));
     }
 
     #[test]
@@ -1953,7 +1968,7 @@ mod tests {
             lines[0],
             "Comando: # formats the code ⏎ rm -rf ~[U+202E] [tem caracteres invisíveis]"
         );
-        assert_eq!(lines[1], "Outros campos: shell, async, secret.");
+        assert_eq!(lines[1], "Outros campos: shell, async, “secret”.");
         let detail = hook(json!({ "type": "command", "command": "a".repeat(5000) }));
         assert!(detail.contains("aaa… [faltam 3000 caracteres, confira o original]\n"));
     }

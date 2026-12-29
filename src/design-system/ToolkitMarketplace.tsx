@@ -1,10 +1,11 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, Package, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { plainError } from "../agent/runProject";
 import { isOn, marketKey, marketState, packageOrigin } from "../lib/agentSetup";
 import { failuresByReason, offersOf, pluginOf, searchOffers, type Offer, type Search as Wanted } from "../lib/explore";
+import { marketReads } from "../lib/marketReads";
 import { api } from "../lib/tauri";
-import type { AgentSetup, MarketplacePreview, SetupScope, UnavailableSource } from "../types";
+import type { AgentSetup, MarketplacePreview, SetupScope } from "../types";
 import { ActionButton, Described, Foreign, PageLink } from "./plugins/controls";
 import { useReveal } from "./plugins/useReveal";
 import { button, field, literal, primary } from "./registryUi";
@@ -21,6 +22,15 @@ interface Props {
   onInstall: (offer: Offer) => void;
 }
 
+/** For all the screens with **Explorar**, while the app is open. */
+const reads = marketReads(async (sources) => {
+  try {
+    return await api.refreshMarketplace(sources);
+  } catch (error) {
+    return sources.map((source) => ({ source, reason: plainError(error) }));
+  }
+});
+
 /** The official source alone has hundreds of plugins. */
 const pageSize = 40;
 const ofScope = ({ kind }: SetupScope) => kind === "default" ? "No padrão" : "No projeto";
@@ -29,9 +39,9 @@ const ofScope = ({ kind }: SetupScope) => kind === "default" ? "No padrão" : "N
 export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery, onChanged, onInstall }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState<Wanted["kind"]>("all");
-  const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState<UnavailableSource[]>([]);
+  const [ready, setReady] = useState(false);
+  /** How many reads this screen waits for. */
+  const [waiting, setLoading] = useState(0);
   const [source, setSource] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -43,10 +53,11 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
   const { sources, damaged } = setup.market;
   const enabled = sources.filter((s) => s.enabled).map((s) => s.id);
   const enabledKey = enabled.join(",");
-  const lastQuery = useRef<{ revision: number; sources: string[] } | null>(null);
+  const loading = !ready || waiting > 0;
+  const failed = reads.failures(enabled);
   // A default is always connected, with or without a project.
   const canInstall = setup.connected && (hasRepo || scope.kind === "default");
-  const { list, count, more, reset } = useReveal<HTMLDivElement>(pageSize, pageSize);
+  const { list, count: shown, more, reset } = useReveal<HTMLDivElement>(pageSize, pageSize);
   const manage = useRef<HTMLDetailsElement>(null);
   const editing = adding || !!removing;
   useEffect(() => {
@@ -54,33 +65,30 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
     if (!editing && document.activeElement === document.body && manage.current?.open) manage.current.querySelector("summary")?.focus();
   }, [editing]);
 
+  const visited = useRef(false);
+  const load = useCallback(async (wanted: string[], again = false) => {
+    setLoading((count) => count + 1);
+    try {
+      await reads.read(wanted, again);
+      // Also when the person has left, because the screen around this one can still be there.
+      await onChanged();
+    } finally {
+      setLoading((count) => count - 1);
+    }
+  }, [onChanged]);
+
   useEffect(() => {
     if (saving) return;
-    const next = enabledKey ? enabledKey.split(",") : [];
-    const previous = lastQuery.current;
-    // An update starts a damaged file again, so the person has to ask for it.
-    const waits = damaged && !revision;
-    if (waits || !next.length || (previous?.revision === revision && next.every((id) => previous.sources.includes(id)))) {
-      if (!waits) lastQuery.current = { revision, sources: next };
-      setFailed((current) => current.filter((it) => next.includes(it.source)));
-      setLoading(false);
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    const timer = window.setTimeout(() => {
-      void api.refreshMarketplace().then(
-        async (unavailable) => {
-          if (!active) return;
-          lastQuery.current = { revision, sources: next };
-          await onChanged();
-          if (active) setFailed(unavailable);
-        },
-        (err) => { if (active) setFailed(next.map((id) => ({ source: id, reason: plainError(err) }))); },
-      ).finally(() => { if (active) setLoading(false); });
-    }, 180);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [revision, enabledKey, damaged, onChanged, saving]);
+    const isFirst = !visited.current;
+    visited.current = true;
+    setReady(true);
+    // An update starts a damaged file again, without what was read, so the person has to ask for it.
+    if (damaged) return reads.clear();
+    const wanted = enabledKey ? enabledKey.split(",") : [];
+    if (!reads.isRecent(wanted)) void load(wanted);
+    // Another screen may have read them after this one got its list.
+    else if (isFirst) void onChanged();
+  }, [enabledKey, damaged, load, onChanged, saving]);
 
   async function toggle(id: string, checked: boolean) {
     setSaving(true);
@@ -88,7 +96,10 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
     try {
       await api.setMarketplaceSources(checked ? [...enabled, id] : enabled.filter((key) => key !== id));
       await onChanged();
-      if (!checked && source === id) setSource("");
+      if (!checked) {
+        reads.forget(id);
+        if (source === id) setSource("");
+      }
     } catch (err) {
       setError(plainError(err));
     } finally {
@@ -117,14 +128,15 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
       const id = preview?.source ?? removing;
       await api.changeMarketplaceSource(id, !!preview);
       if (preview) {
-        lastQuery.current?.sources.push(id);
-        const { problem } = preview;
-        if (problem) setFailed((current) => [...current.filter((it) => it.source !== id), { source: id, reason: problem }]);
+        reads.record(id, preview.problem ?? undefined);
         setQuery("");
         setFilter("all");
         setSource(id);
         reset();
-      } else if (source === id) setSource("");
+      } else {
+        reads.forget(id);
+        if (source === id) setSource("");
+      }
       await onChanged();
       resetForm();
     } catch (err) {
@@ -167,11 +179,11 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
           <p role="status" className="text-muted">
             {!enabled.length && !total ? "Ative uma fonte para ver os recursos." : loading ? "Consultando GitHub e npm…" :
               `${found.length} de ${total} ${total === 1 ? "recurso" : "recursos"}`
-                + (found.length > count ? ` · mostrando ${count}` : "")
+                + (found.length > shown ? ` · mostrando ${shown}` : "")
                 + (failed.length ? " · nem todas as fontes foram lidas" : "")}
           </p>
           {!!enabled.length && (
-            <ActionButton locked={locked || saving || loading} onClick={() => setRevision((value) => value + 1)}
+            <ActionButton locked={locked || saving || loading} onClick={() => void load(enabled, true)}
               icon={<RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />}>
               Atualizar online
             </ActionButton>
@@ -185,6 +197,8 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
                 <li key={it.reason}><Foreign className="font-medium text-ink">{it.sources}</Foreign>: <Foreign>{it.reason}</Foreign></li>
               ))}
             </ul>
+            <ActionButton className="font-medium text-accent hover:underline" locked={locked || saving}
+              onClick={() => void load(failed.map((it) => it.source), true)}>Tentar de novo</ActionButton>
           </div>
         )}
         {/* Before the rows, which can be hundreds. */}
@@ -259,13 +273,13 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
         {!!total && !loading && !found.length && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
         {!!found.length && (
           <div ref={list} className="divide-y divide-line border-y border-line">
-            {found.slice(0, count).map((offer) => <OfferRow key={offer.key} offer={offer} setup={setup} scope={scope}
+            {found.slice(0, shown).map((offer) => <OfferRow key={offer.key} offer={offer} setup={setup} scope={scope}
               canInstall={canInstall} locked={locked || saving} onInstall={onInstall} />)}
           </div>
         )}
-        {found.length > count && (
+        {found.length > shown && (
           <ActionButton className={button + " w-full justify-center"} onClick={more}>
-            Mostrar mais {Math.min(pageSize, found.length - count)}
+            Mostrar mais {Math.min(pageSize, found.length - shown)}
           </ActionButton>
         )}
       </section>
@@ -282,7 +296,7 @@ const icons = { plugin: Package, skill: BookOpen, mcp: Plug };
 const kinds = { plugin: "Plugin", skill: "Skill", mcp: "MCP" };
 
 function OfferRow({ offer, setup, scope, canInstall, locked, onInstall }: OfferProps) {
-  const { kind, label, name, source, installed, blocked } = offer;
+  const { kind, label, name, source, installed, blocked, isRepeated } = offer;
   const { version: offered, summary, docs } = offer.kind === "plugin" ? offer.plugin : offer.item;
   const isTaken = offer.kind !== "plugin" && marketState(setup, offer.item) === "taken";
   const pkg = offer.kind === "plugin" ? pluginOf(setup, offer.plugin) : setup.packages.find((it) => it.key === marketKey(offer.item));
@@ -317,7 +331,7 @@ function OfferRow({ offer, setup, scope, canInstall, locked, onInstall }: OfferP
             {scope.kind === "default" ? "O padrão" : "O projeto"} já tem {kind === "mcp" ? "um MCP" : "uma skill"} com este nome, de outra fonte. Remova em Instalados para instalar este recurso.
           </p>
         )}
-        {docs && <PageLink label="Documentação" name={name} url={docs} />}
+        {docs && <PageLink label="Documentação" name={isRepeated ? label : name} url={docs} />}
       </div>
     </article>
   );

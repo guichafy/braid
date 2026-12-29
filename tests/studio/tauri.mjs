@@ -2397,15 +2397,16 @@ export function installTauri() {
           if (window.updateChecksError) throw window.updateChecksError;
           return packageUpdates(args.scope);
         case "refresh_marketplace": {
-          window.marketplaceRefreshes = (window.marketplaceRefreshes ?? 0) + 1;
+          // Each one is a list of the sources that were asked for.
+          (window.marketplaceRefreshes ??= []).push(args.sources);
           if (window.marketplaceOffline) throw new Error("Offline");
+          const wasAsked = ({ source }) => readMarket().sources.some((s) => s.id === source && s.enabled) && args.sources.includes(source);
           changeMarket((market) => {
-            const found = (window.marketplaceListings ?? []).filter((i) =>
-              market.sources.some((s) => s.id === i.source && s.enabled));
-            market.items = found.filter((i) => !isPlugin(i));
-            market.plugins = found.filter(isPlugin);
+            const found = (window.marketplaceListings ?? []).filter(wasAsked);
+            market.items = [...market.items.filter((i) => !wasAsked(i)), ...found.filter((i) => !isPlugin(i))];
+            market.plugins = [...market.plugins.filter((i) => !wasAsked(i)), ...found.filter(isPlugin)];
           });
-          return window.unavailableSources ?? [];
+          return (window.unavailableSources ?? []).filter(wasAsked);
         }
         case "get_agent_setup": return agentSetup(args.scope);
         case "list_toolkit_defaults": {

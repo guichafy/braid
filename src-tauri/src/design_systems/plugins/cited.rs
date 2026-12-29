@@ -4,8 +4,8 @@
 //! What a script opens is only known when it runs. So everything that a used file seems to mention counts as used
 //! too: to say that something changed when it did not costs a look, and the opposite hides a change.
 
-use super::format::{fold, inside, resolve, ENTRY, HOOKS, MANIFESTS, SERVERS};
-use super::repository::named;
+use super::format::{fold, inside, quoted, resolve, ENTRY, HOOKS, MANIFESTS, SERVERS};
+use super::repository::{named, some_of};
 use super::{pin, Content, McpSpec, Package, PackageFile};
 use regex::Regex;
 use serde_json::Value;
@@ -182,7 +182,7 @@ pub(super) fn uses(
         if kept.iter().any(|kept| is_at(kept, path)) {
             continue;
         }
-        let shown = super::format::shown(path);
+        let shown = quoted(path, 120);
         let is_in_package = index.files().iter().any(|(file, _)| is_at(file, path));
         let is_left_out = left_out.iter().any(|folder| is_at(path, folder));
         found.warnings.push(match (is_in_package, is_left_out) {
@@ -213,9 +213,9 @@ pub(super) fn uses(
     // The ones that the text says come first, because only a few are shown.
     paths.sort_by_key(|path| !cited.contains(&Some((*path).to_owned())));
     if !paths.is_empty() {
-        let programs = named(&programs.into_iter().collect::<Vec<_>>(), 5);
+        let programs = some_of(&programs.into_iter().map(String::from).collect::<Vec<_>>(), 5);
         let start = match paths.len() {
-            1 => format!("O arquivo {} pode", super::format::shown(paths[0])),
+            1 => format!("O arquivo {} pode", quoted(paths[0], 120)),
             _ => format!("Os arquivos {} podem", named(&paths, 5)),
         };
         found.warnings.push(format!("{start} baixar código que muda sem uma nova revisão ({programs})."));
