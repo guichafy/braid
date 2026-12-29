@@ -1351,7 +1351,9 @@ fn patch_node_change(nc: &mut Value, node: &FigNode, schema: &KiwiSchema) {
             if style_key == "styleIdForFill" {
                 obj.remove("inheritFillStyleIDForBackground");
             }
-        } else if obj.contains_key(style_key) || obj.contains_key(legacy_key) || curr_type == "INSTANCE" {
+        } else if obj.contains_key(style_key) || obj.contains_key(legacy_key) || curr_type == "INSTANCE"
+            || (style_key == "styleIdForFill" && obj.contains_key("inheritFillStyleIDForBackground"))
+        {
             // Still following the saved or inherited style: preserve original paints untouched.
             continue;
         }

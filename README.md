@@ -41,7 +41,7 @@ Built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, and **Tailwind 
 ## Core workflow
 
 1. **Start or open a project:** In **Projects**, start directly from code, create a blank design, pick a template (or **My templates**), import a local `.fig` file, or open an existing Node.js folder. Click **Run project** to launch the app (approved projects auto-start in **Developer**).
-2. **Design & prototype (`Designer`):** Edit on the **Canvas** manually or via **Chat** (MCP bridge), adjust themes, variable modes, and **Code Connect** links, and test flows in **Prototype**.
+2. **Design & prototype (`Designer`):** Edit on the **Canvas** manually or via **Chat** (MCP bridge), adjust themes, variable modes, and **Code Connect** links, and test flows in **Prototype**. Moving or resizing a frame preserves its legacy background style when you save the `.fig`.
 3. **Implement & iterate (`Developer`):** Work directly next to the running **App**, or click **Implement** in **Designer** to bring the selected frame, Design System, and **Code Connect** links into the isolated code session. Manage **Components**, **Theme**, and agent **Plugins** in the same workspace.
 4. **Verify & deliver:** Check the running app in **App**, refine visual fidelity with **Compare with Figma** or **Inspect and fix**, restore checkpoints if needed, and finish with **Save .fig** or **Copy to Figma**.
 

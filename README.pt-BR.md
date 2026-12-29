@@ -40,7 +40,7 @@ Construído com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **Tailwin
 ## Fluxo principal
 
 1. **Projeto ou template:** em **Projetos**, comece direto pelo código, crie uma tela em branco, escolha um template (ou **Meus templates**), importe um `.fig` local ou abra uma pasta Node.js existente. Clique em **Rodar projeto** para ver o app (projetos aprovados iniciam sozinhos em **Desenvolvedor**).
-2. **Design e protótipo (`Designer`):** edite no **Canvas** manualmente ou via **Chat** (ponte MCP), ajuste tema, modos de variáveis e **Vínculos** do Code Connect, e teste fluxos em **Protótipo**.
+2. **Design e protótipo (`Designer`):** edite no **Canvas** manualmente ou via **Chat** (ponte MCP), ajuste tema, modos de variáveis e **Vínculos** do Code Connect, e teste fluxos em **Protótipo**. Mover ou redimensionar um frame preserva o estilo de fundo legado ao salvar o `.fig`.
 3. **Implementação (`Desenvolvedor`):** trabalhe direto ao lado do **App** em execução, ou clique em **Implementar** no **Designer** para levar a seleção, o Design System e os vínculos do Code Connect para a sessão isolada de código. Gerencie **Componentes**, **Tema** e **Plugins** do agente no mesmo lugar.
 4. **Validação e entrega:** confira o app em **App**, refine o visual com **Comparar com Figma** ou **Inspecionar e corrigir**, use pontos de restauração se precisar e conclua com **Salvar .fig** ou **Copiar p/ Figma**.
 

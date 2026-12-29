@@ -1047,7 +1047,8 @@ impl Expander<'_> {
         if change.get("strokeWeight").is_none() {
             node.stroke_weight = master.stroke_weight;
         }
-        let has_fill_style = change.get("styleIdForFill").is_some() || change.get("inheritFillStyleID").is_some();
+        let has_fill_style = change.get("styleIdForFill").is_some() || change.get("inheritFillStyleID").is_some()
+            || change.get("inheritFillStyleIDForBackground").is_some();
         if !has_fill_style && master.fill_style.is_some() {
             node.fill_style = master.fill_style.clone();
             node.fills = master.fills.clone();
@@ -1142,7 +1143,8 @@ impl Expander<'_> {
         let swapped = guid_value_to_string(&edit["overriddenSymbolID"]).and_then(|id| self.raw.get(&id));
         if let Some(symbol) = swapped.filter(|_| change["type"] == "INSTANCE") {
             for key in ["fillPaints", "strokePaints", "styleIdForFill", "styleIdForStrokeFill",
-                "inheritFillStyleID", "inheritFillStyleIDForStroke", "strokeWeight", "effects", "opacity", "blendMode",
+                "inheritFillStyleID", "inheritFillStyleIDForBackground", "inheritFillStyleIDForStroke",
+                "strokeWeight", "effects", "opacity", "blendMode",
                 "rectangleCornerRadiiIndependent", "frameMaskDisabled"].iter().chain(&CORNERS).chain(&STACK)
             {
                 match symbol.get(*key) {

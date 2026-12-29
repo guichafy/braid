@@ -1338,6 +1338,44 @@ fn with_shared_color_styles() -> Vec<Value> {
 }
 
 #[test]
+fn legacy_background_style_keeps_an_unresolved_reference() {
+    let (mut doc, raw) = file(vec![change("5:35", "0:1", "FRAME", "Fundo", json!({
+        "inheritFillStyleIDForBackground": key("7:88"),
+        "fillPaints": solid(0.5),
+    }))]);
+    let moved = apply(&mut doc, vec![update("5:35", NodePatch { x: Some(40.0), ..Default::default() })]);
+    let (opened, saved) = open(&save(&doc, &raw, &moved));
+    assert_eq!(raw_change(&saved, "5:35")["inheritFillStyleIDForBackground"], key("7:88"));
+    assert_eq!(color_rgb(&node(&opened, "5:35").fills), Some((50, 0, 0)));
+}
+
+#[test]
+fn legacy_background_style_survives_a_move_until_the_fill_changes() {
+    let mut changes = with_shared_color_styles();
+    changes.push(change("5:35", "0:1", "FRAME", "Fundo", json!({
+        "inheritFillStyleIDForBackground": key(FILL_STYLE),
+        "fillPaints": solid(0.1),
+    })));
+    let instance = changes.iter_mut().find(|c| c["guid"] == key(ROOT_USE)).unwrap();
+    instance["inheritFillStyleIDForBackground"] = key(STROKE_STYLE);
+    let (mut doc, raw) = file(changes);
+    let moved = apply(&mut doc, vec![update("5:35", NodePatch { x: Some(40.0), ..Default::default() })]);
+    let (mut opened, saved) = open(&save(&doc, &raw, &moved));
+    let frame = raw_change(&saved, "5:35");
+    assert_eq!(frame["inheritFillStyleIDForBackground"], key(FILL_STYLE));
+    assert_eq!(frame["fillPaints"], raw_change(&raw, "5:35")["fillPaints"]);
+    assert_eq!(color_rgb(&node(&opened, "5:35").fills), Some((90, 20, 10)));
+    assert_eq!(color_rgb(&node(&opened, ROOT_USE).fills), Some((10, 30, 80)));
+
+    let edited = apply(&mut opened, vec![update("5:35", NodePatch {
+        fills: Some(vec![paint(0.2, 0.8, 0.3)]), ..Default::default()
+    })]);
+    let (reopened, saved) = open(&save(&opened, &saved, &edited));
+    assert!(raw_change(&saved, "5:35").get("inheritFillStyleIDForBackground").is_none());
+    assert_eq!(color_rgb(&node(&reopened, "5:35").fills), Some((20, 80, 30)));
+}
+
+#[test]
 fn a_shared_color_style_wins_over_what_the_layer_and_the_instance_saved() {
     let mut changes = with_shared_color_styles();
     let list = changes.iter_mut().find(|c| c["guid"] == key(USE)).unwrap();
