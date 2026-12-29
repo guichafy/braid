@@ -32,6 +32,16 @@ test("prototype and canvas changes build once and combine specs with an edited t
   assert.doesNotMatch(commands.at(-1), /plugins/);
 });
 
+test("the plugin helpers select the screens that use them", () => {
+  assert.deepEqual(affectedCommands(["src/lib/pluginReview.ts"]), [...quick, "pnpm build", `${studio} tests/studio/plugins.spec.mjs`]);
+  for (const file of ["src/lib/explore.ts", "src/lib/marketReads.ts"]) {
+    const commands = affectedCommands([file]);
+    for (const spec of ["component-catalog", "plugins"]) {
+      assert.ok(commands.at(-1).includes(`/${spec}.spec.mjs`), `${file}: ${spec}`);
+    }
+  }
+});
+
 test("Rust combines module filters, local integrations and a single round-trip run", () => {
   assert.deepEqual(affectedCommands(["src-tauri/src/editor/mod.rs", "src-tauri/src/figma/grid.rs", "src-tauri/src/editor/images.rs"]), [
     ...quick, `${cargo} editor:: figma::`, "pnpm test:figma",
