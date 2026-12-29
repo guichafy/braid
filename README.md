@@ -1,100 +1,106 @@
 # <img src="src/assets/braid.svg" width="36" height="36" align="center" alt=""> braid
 
-**Design, code, ship. Woven together.**<br>
-[Design, código e deploy. Entrelaçados.](docs/identidade.md)
+**Design, code, ship. Woven together.**
 
-Aplicativo desktop para criar e modificar projetos web. Comece por um design, em um arquivo `.fig` local ou em um template, rode o app com um clique e transforme as telas em código com os componentes do seu Design System e a ajuda de um agente.
+English | [Português (Brasil)](README.pt-BR.md)
+
+Desktop app for building and evolving **shadcn/ui** web projects (**Radix UI** and **Base UI**). Work across two views of the same project — **Designer** and **Developer** — starting directly from code, a local `.fig` file, a built-in template, or an existing Node.js repository, with one-click app launch and isolated ACP coding agents.
+
+> *The desktop interface and detailed guides in [`docs/`](docs/README.md) are currently written in Brazilian Portuguese.*
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="Projetos, Canvas, Protótipo, Code Connect, comparação visual e tokens no Braid" width="100%">
+  <img src="docs/assets/demo.gif" alt="Projects, Canvas, Prototype, Code Connect, 1x visual comparison, and tokens in Braid" width="100%">
   <br>
-  <sub><em>Projeto de demonstração com dados simulados. Do Canvas à comparação visual no Desenvolvedor.</em></sub>
+  <sub><em>Demo project with mock data — from Canvas to 1× visual comparison in Developer.</em></sub>
 </p>
 
-Construído com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **Tailwind CSS v4**. A leitura e gravação do formato binário Kiwi são 100% offline (sem API do Figma), e o aplicativo usa o identificador `dev.braid.app`, a pasta `.braid/` e o arquivo `braid.connect.json`.
+Built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, and **Tailwind CSS v4**. Kiwi binary `.fig` reading and writing are 100% offline (no Figma API or token). Braid uses the app identifier `dev.braid.app`, the `.braid/` directory, and `braid.connect.json` (see [Brand identity](docs/identidade.md)).
 
-## Por dentro do Braid
+## Inside Braid
 
 | Designer | Code Connect |
 | :---: | :---: |
-| ![Designer com o painel de Design aberto](docs/assets/canvas-ir.png)<br><sub>Edição offline de `.fig`, inspetor recolhível, protótipos e auditoria do frame pelo indicador de cobertura do DS.</sub> | ![Code Connect lado a lado entre Figma e React](docs/assets/code-connect.png)<br><sub>Comparação lado a lado entre `.fig` e componentes React reais, com mapeamento de props e JSX.</sub> |
+| ![Designer view with the Design panel open](docs/assets/canvas-ir.png)<br><sub>Offline `.fig` editing, collapsible inspector, interactive prototypes, and frame audit via the Design System coverage badge.</sub> | ![Side-by-side Code Connect between Figma and React](docs/assets/code-connect.png)<br><sub>Side-by-side comparison between `.fig` layers and real React components, with prop mapping and JSX.</sub> |
 
-| Desenvolvedor, Agente ACP e Comparação 1× | Design Tokens e Drift |
+| Developer, ACP Agent & 1× Comparison | Design Tokens & Drift |
 | :---: | :---: |
-| ![Desenvolvedor com Devin via ACP e comparação visual pixel a pixel](docs/assets/code-compare.png)<br><sub>O modo de comparação sobrepõe a seleção do Figma e a captura do Chrome na mesma escala.</sub> | ![Design Tokens W3C DTCG, Tailwind v4 e detector de drift](docs/assets/tokens.png)<br><sub>Exportação em Tailwind v4 `@theme`, CSS `:root` e W3C DTCG JSON com alerta de valores sem token.</sub> |
+| ![Developer view with Devin over ACP and pixel-accurate visual comparison](docs/assets/code-compare.png)<br><sub>Comparison mode overlays the Figma selection and the live Chrome capture at the same 1× scale.</sub> | ![W3C DTCG Design Tokens, Tailwind v4, and drift detection](docs/assets/tokens.png)<br><sub>Export to Tailwind v4 `@theme`, CSS `:root`, and W3C DTCG JSON with alerts for unmapped values.</sub> |
 
-## Principais recursos
+## Key features
 
-- **Criar e rodar projetos web:** cada projeto novo já nasce com um app React + Vite + TypeScript, os tokens do Design System escolhido e respostas de exemplo para a API. **Rodar projeto** instala, inicia e mostra o app, também em repositórios Node.js existentes.
-- **`.fig` offline e clipboard do Figma:** decodificador e gravador Kiwi em Rust puro (Zstd/DEFLATE/Zlib), suporte a múltiplos arquivos abertos com propagação de componentes (`.ds.fig`), recuperação local de imagens e copiar/colar bidirecional no macOS (`⌘C`/`⌘V`).
-- **Designer + Protótipos:** canvas infinito 2D com redlines, réguas e inspetor recolhível, auditoria do frame pelo indicador de cobertura do DS, edição visual com desfazer/refazer, gravação atômica e reprodução de protótipos navegáveis com troca de variantes.
-- **Multi-Design System e Tokens:** perfis em 3 camadas (marca, arquitetura/spec e primitivos headless), templates reutilizáveis, importação `shadcn` e exportação de tokens em **W3C DTCG**, CSS e Tailwind v4 `@theme` com detecção de drift.
-- **[Biblioteca de componentes](docs/guia-de-uso.md#componentes-react-do-projeto)** reúne exports TSX do projeto e itens de registries atualizados por clique. Experimente o React local via Vite, ajuste propriedades e copie o JSX. A prévia temporária de itens externos compatíveis exige macOS 26 com Apple Silicon e autorização por sessão. A instalação tem revisão própria.
-- **Code Connect e Componentes** permitem vincular componentes ao Figma, montar **Composições** com JSX, comparar o React em execução via Vite com o Figma e aplicar tokens de cor, tipografia, espaçamento e raio dos cantos diretamente no TSX. Use **Analisar todos** para conferir os vínculos salvos, inclusive componentes fora da página com providers React configuráveis, revisar as correções por arquivo e aplicá-las em vários componentes. **Desfazer tudo** reverte o último lote. Revise os vínculos de tokens em **Designer → Tokens**.
-- **[Registries do shadcn/ui](docs/guia-de-uso.md#componentes-do-shadcnui):** escolha os registries do projeto, veja os itens de cada um com código, pacotes e base (Radix ou Base UI), revise e instale com a CLI oficial em versão fixa. Também é possível inicializar um projeto e gerar o seu próprio registry.
-- **[Plugins, skills e MCPs do agente](docs/guia-de-uso.md#plugins-de-cada-design-system):** cada Design System tem um padrão, que os novos projetos já seguem. Na aba **Plugins**, escolha o que o agente de Desenvolvedor recebe, instale ou adicione à mão plugins, skills e MCPs, guarde as chaves deles no cofre do sistema e veja o que fica de fora e por quê. Só vale o que você aprovou neste computador. O Claude Code e o Codex começam [sem a configuração pessoal](docs/code-e-agente.md#o-que-a-sessão-não-lê), e o Devin, com parte dela.
-- **Agente ACP multi-provedor com servidor MCP próprio:** integração de primeira classe com **Devin CLI** (`devin acp`), **Claude Code** (`claude-agent-acp` ou fallback `npx` confirmado), **Codex** (`codex-acp` ou fallback `npx` confirmado) e executáveis ACP v1 **Personalizados**, mantendo sessões, histórico e permissões isolados entre **Designer** (39 ferramentas MCP, edição local e bloqueio de escrita no repositório) e **Desenvolvedor** (8 ferramentas de leitura e comparação visual).
-- **App compartilhado, Fast Refresh e comparação 1×:** aba controlada do Chrome com Chrome DevTools MCP, detecção e setup assistido de Fast Refresh (React + Vite), salvamento automático de prévias e comparação visual pixel a pixel com o Figma.
+- **Two views, one project:** Switch between **Designer** (Canvas, Prototype, Tokens, Links) and **Developer** (App, Components, Files, Theme) without losing chat, selection, dev server, or open browser tab. Start directly from code (React + Vite + TypeScript + Tailwind v4 + shadcn/ui + in-page mock API responses), from a design/template, or from an existing Node.js repository. **Run project** installs, starts, and opens the app in one click; approved projects auto-start when opening **Developer**.
+- **Offline `.fig` engine, Figma clipboard & CLI:** Pure-Rust Kiwi decoder/writer (Zstd/DEFLATE/Zlib), multi-file workspaces with `.ds.fig` component propagation, local SHA-1 image recovery, bidirectional macOS Figma copy/paste (`⌘C`/`⌘V`), and the headless [`braid-cli`](docs/cli-e-mcp.md) for querying, diffing, linting, exporting SVG/PNG/PDF/tokens, and opt-in read-only local MCP access.
+- **Designer Canvas & Prototypes:** Infinite 2D Canvas (DOM/SVG and Skia/CanvasKit) with Auto Layout and CSS Grid, redlines, rulers, collapsible inspector, DS coverage audit, transactional undo/redo, atomic `.fig` saves with disk-conflict detection, and interactive prototype playback with variant swaps, variables, and conditional actions.
+- **Design Systems, shadcn/ui Theme Studio & Tokens:** 3-layer profiles (brand, spec, headless primitives), offline `Biblioteca.ds.fig` (20 `ComponentSet`s, 32 Lucide icons, independent `Theme` and `Style` variable collections) paired with 20 React components (**Radix UI** or **Base UI**), guided [shadcn/ui Theme Studio](docs/temas-e-formulas.md) (presets, saved themes & favorites, OKLCH/radius/typography/shadow/density controls, contrast checks, preset/tweakcn CSS import, live Canvas & optional React preview, review-gated code sync), and token export to **W3C DTCG**, CSS, and Tailwind v4 `@theme` with drift detection.
+- **[Component Library](docs/guia-de-uso.md#componentes-react-do-projeto) & [shadcn/ui Registries](docs/guia-de-uso.md#componentes-do-shadcnui):** Combines local TSX exports with click-refreshed registry catalogs. Interactively preview local React components via Vite Workbench, inspect parts and props, copy JSX, browse external registry items (with optional session-authorized interactive preview on macOS 26 Apple Silicon), review and install via a pinned shadcn CLI, or build your own registry.
+- **Code Connect & Live Style Fixes:** Link components to Figma, assemble **Compositions** with JSX, compare live Vite-rendered React against Figma (colors, typography, spacing, border radius), and apply CSS tokens directly to TSX. **Analyze all** checks saved links—including off-page components via isolated Vite mounting and configurable React providers—with per-file review and batch **Undo all**.
+- **[Agent Plugins, Skills & MCPs](docs/guia-de-uso.md#plugins-de-cada-design-system):** Each Design System defines defaults in **Settings**, customizable per project under **Components → Plugins** (`Installed`, `Explore`, `What the agent receives`). Install third-party plugins from GitHub marketplaces or add plugins, skills, and MCPs by hand with review before enabling, OS keychain storage for MCP keys, and a per-project toggle for Braid's own MCP in **Developer**. Only what you approve on this machine is delivered: Claude Code and Codex start [isolated from personal and repository config](docs/code-e-agente.md#o-que-a-sessão-não-lê) (Codex uses a dedicated Braid sign-in folder), while Devin uses partial isolation and asks for approval whenever a repository configures Devin hooks, MCPs, or plugins.
+- **Multi-provider ACP agents & built-in MCP server:** First-class ACP v1 support for **Devin CLI** (`devin acp`), **Claude Code** (`claude-agent-acp` or hash-confirmed pinned `npx` fallback), **Codex** (`codex-acp` or hash-confirmed pinned `npx` fallback), **Custom** ACP v1 executables, and an offline **Local simulator**. Sessions, history, and permissions stay strictly isolated between **Designer** (39 MCP tools, local Canvas editing, disk writes blocked) and **Developer** (8 tools for read-only Figma context, grounding, diff, and 1× comparison).
+- **Shared Chrome App, Fast Refresh & 1× Comparison:** Controlled Chrome tab shared with `chrome-devtools-mcp`, route picker (`src/routes.ts`), responsive viewport grid, restore checkpoints and isolated worktrees, assisted React + Vite Fast Refresh setup, automatic preview snapshots, and pixel-accurate 1× visual comparison against Figma.
 
-## Fluxo principal
+## Core workflow
 
-1. **Projeto ou template:** comece em **Projetos** abrindo uma pasta existente, criando uma tela em branco, usando um template (ou **Meus templates**) ou importando um `.fig` local. Clique em **Rodar projeto** para ver o app.
-2. **Design e protótipo (`Designer`):** edite o desenho manualmente ou via **Chat** (ponte MCP), ajuste propriedades/modos e teste fluxos na aba **Protótipo**.
-3. **Implementação (`Desenvolvedor`):** clique em **Implementar** para levar a seleção, o Design System e os vínculos do **Code Connect** para a sessão isolada de código.
-4. **Validação e entrega:** confira o app no **App**, use **Comparar com Figma** ou **Inspecionar e corrigir** para refinar o visual e use **Salvar .fig** ou **Copiar p/ Figma** quando concluir.
+1. **Start or open a project:** In **Projects**, start directly from code, create a blank design, pick a template (or **My templates**), import a local `.fig` file, or open an existing Node.js folder. Click **Run project** to launch the app (approved projects auto-start in **Developer**).
+2. **Design & prototype (`Designer`):** Edit on the **Canvas** manually or via **Chat** (MCP bridge), adjust themes, variable modes, and **Code Connect** links, and test flows in **Prototype**.
+3. **Implement & iterate (`Developer`):** Work directly next to the running **App**, or click **Implement** in **Designer** to bring the selected frame, Design System, and **Code Connect** links into the isolated code session. Manage **Components**, **Theme**, and agent **Plugins** in the same workspace.
+4. **Verify & deliver:** Check the running app in **App**, refine visual fidelity with **Compare with Figma** or **Inspect and fix**, restore checkpoints if needed, and finish with **Save .fig** or **Copy to Figma**.
 
-> **Testar sem credenciais:** ative **Usar simulador local** em **Configurar agente** e crie um projeto com **Começar pelo design → Usar template → shadcn/ui → Checkout**.
+> **Try without credentials:** Enable **Use local simulator** in **Configure agent**, then create a project with **Start from design → Use template → shadcn/ui → Checkout** (or **Start from code**).
 
-## Como executar
+## Getting started
 
-### Pré-requisitos
+### Prerequisites
 
-- **Rust** estável (`cargo` e `rustc`)
-- **Node.js 22.12+** e **`pnpm`** (CI usa Node.js 24)
-- **Google Chrome** instalado (ou variável `CHROME_PATH` com o caminho absoluto) para o navegador integrado; o pacote `chrome-devtools-mcp` já vem incluído
-- *Opcional:* um agente ACP autenticado — **Devin CLI** (`devin auth login` ou `WINDSURF_API_KEY`), **Claude Code** (`claude login` ou `ANTHROPIC_API_KEY`) ou **Codex** (**Entrar no Codex**, no app, ou `CODEX_API_KEY`) — para geração real via ACP
+- **Rust** stable (`cargo` and `rustc`)
+- **Node.js 22.12+** and **`pnpm`** (CI runs Node.js 24 and `pnpm@12.15.0`)
+- **Google Chrome** installed (or `CHROME_PATH` set to the executable path) for the integrated browser; `chrome-devtools-mcp` is bundled
+- *Optional:* an authenticated ACP coding agent — **Devin CLI** (`devin auth login` or `WINDSURF_API_KEY`), **Claude Code** (`claude login` or `ANTHROPIC_API_KEY`), or **Codex** (**Sign in to Codex** in the app, or `CODEX_API_KEY`) — for live ACP generation
 
-### Comandos essenciais
+### Essential commands
 
 ```bash
-# Instalar dependências e o Chromium do Playwright (primeira execução)
+# Install dependencies and Playwright Chromium (first run)
 pnpm install --frozen-lockfile
 pnpm exec playwright install --only-shell chromium
 
-# Abrir o aplicativo desktop em desenvolvimento
+# Launch the desktop app in development
 pnpm tauri:dev
 
-# Validar tipos e build do frontend
+# Type-check and build the frontend
 pnpm build
 
-# Validar a mudança local e os commits da branch
+# Run checks affected by local changes and branch commits
 pnpm test:affected
 
-# Gerar o build desktop nativo
+# Build the native desktop bundle
 pnpm tauri:build
 ```
 
-| Comando | O que executa |
+| Command | What it runs |
 | --- | --- |
-| `pnpm test:affected --dry-run` | Mostra quais comandos a [validação local](docs/testes-e-qualidade.md#validação-local-por-impacto) selecionou, sem executá-los |
-| `pnpm test` / `pnpm test:agent` | Testes unitários Node.js do frontend e do cliente de conversa/preview |
-| `pnpm test:studio` | Build + testes Playwright da interface com IPC Tauri simulado |
-| `pnpm test:rust` / `pnpm test:figma` | Suíte Rust completa / apenas round-trip, imagens e clipboard `.fig` |
-| `pnpm check:harness` | Integridade de `AGENTS.md`, skills e paridade de comandos IPC |
-| `pnpm icons` | Recria os ícones do app após editar `src/assets/braid.svg` |
+| `pnpm test:affected --dry-run` | Prints the commands selected for [impact-based local validation](docs/testes-e-qualidade.md#validação-local-por-impacto) without running them |
+| `pnpm test` / `pnpm test:agent` | Node.js unit tests for pure TypeScript utilities and agent/preview helpers |
+| `pnpm test:studio` | Frontend build + Playwright UI suite with strict mocked Tauri IPC |
+| `pnpm test:rust` / `pnpm test:figma` | Full Rust test suite / `.fig` round-trip, image recovery, and clipboard suite |
+| `pnpm check:harness` | Integrity check for `AGENTS.md`, skills, IPC parity, and MCP tool counts |
+| `pnpm icons` | Regenerates desktop app icons after editing `src/assets/braid.svg` |
 
-Suítes opcionais (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-refresh`, `pnpm test:compat`), manutenção de fixtures/snapshots e análise estática com Semgrep (`pnpm lint:semgrep`, `pnpm test:semgrep`) estão documentadas em [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md).
+Optional suites (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-refresh`, `pnpm test:compat`), fixture/snapshot maintenance, and Semgrep checks (`pnpm lint:semgrep`, `pnpm test:semgrep`) are documented in [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md).
 
-## Documentação
+## Documentation
 
-| Documento | Conteúdo |
+*All detailed reference guides below are currently in Brazilian Portuguese.*
+
+| Document | Contents |
 | --- | --- |
-| [docs/guia-de-uso.md](docs/guia-de-uso.md) | Projetos, templates, aparência, Designer, protótipos, copiar/colar com o Figma, imagens/instâncias, Design Systems, Code Connect e Componentes |
-| [docs/code-e-agente.md](docs/code-e-agente.md) | Fluxo em Desenvolvedor, navegador Chrome compartilhado, recuperação de capturas, Fast Refresh, comparação visual 1×, skills, sessão ACP, agentes (**Devin CLI**, **Claude Code**, **Codex**), permissões e limites |
-| [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md) | Suítes automatizadas, manutenção de fixtures, Semgrep e compatibilidade com arquivos reais do Figma |
-| [docs/product-decisions.md](docs/product-decisions.md) | Decisões permanentes de produto e contratos comportamentais |
-| [docs/README.md](docs/README.md) | Índice geral de documentação, análises técnicas, especificações e arquivo histórico |
+| [docs/guia-de-uso.md](docs/guia-de-uso.md) | Projects, templates, appearance, Designer, prototypes, Figma copy/paste, images/instances, Design Systems, Code Connect, and Component Library |
+| [docs/code-e-agente.md](docs/code-e-agente.md) | Developer workflow, shared Chrome browser, capture recovery, Fast Refresh, 1× visual comparison, skills, ACP sessions (**Devin CLI**, **Claude Code**, **Codex**), permissions, and isolation |
+| [docs/temas-e-formulas.md](docs/temas-e-formulas.md) | shadcn/ui Theme Studio, CSS/preset import, contrast checks, code sync, and variable formulas |
+| [docs/cli-e-mcp.md](docs/cli-e-mcp.md) | Headless `braid-cli` inspection/export, opt-in local read-only MCP access, and MCP activity log |
+| [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md) | Automated suites, fixture maintenance, Semgrep, and real Figma file compatibility |
+| [docs/product-decisions.md](docs/product-decisions.md) | Permanent product decisions and behavioral contracts |
+| [docs/README.md](docs/README.md) | Complete documentation index, architecture notes, specifications, and archive |
 
 ---
 
-O recálculo de métricas de texto usa a fonte [Inter 3.19](https://github.com/rsms/inter/releases/tag/v3.19), incluída sob a [SIL Open Font License](src-tauri/fonts/Inter-LICENSE.txt).
+Text metric recalculation uses the [Inter 3.19](https://github.com/rsms/inter/releases/tag/v3.19) typeface, bundled under the [SIL Open Font License](src-tauri/fonts/Inter-LICENSE.txt).

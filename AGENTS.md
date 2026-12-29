@@ -1,48 +1,48 @@
 # AGENTS.md
 
-O **Braid** é um aplicativo desktop Tauri v2 (Rust, React, TypeScript, Vite e Tailwind CSS) para criar e rodar projetos web com **shadcn/ui** (**Radix UI** e **Base UI**). Lê e grava `.fig` offline, oferece edição em **Designer → Canvas** e integra Code Connect e agentes ACP.
+**Braid** — app desktop Tauri v2 (Rust, React 19, TypeScript, Vite e Tailwind CSS v4) para projetos web **shadcn/ui** (**Radix UI** e **Base UI**): visões **Designer** e **Desenvolvedor**, início por código ou design, `.fig` offline, Code Connect, biblioteca de componentes, Tema shadcn e agentes ACP isolados.
 
-Ao mudar comportamento, consulte e atualize a documentação da área na mesma mudança. Comece pelo [README](README.md) ou pelo [índice da documentação](docs/README.md).
+Ao mudar comportamento, atualize a documentação da área na mesma mudança: [README](README.md) (EN), [README.pt-BR](README.pt-BR.md) e [índice](docs/README.md).
 
 ## Ambiente
 
-Use Node.js 24, pnpm e Rust estável. A versão do pnpm está no [workflow de testes](.github/workflows/tests.yml). Instale as dependências antes de compilar o Rust, pois o Tauri empacota `node_modules/chrome-devtools-mcp`. Instale o Chromium para rodar os testes de interface.
+Node.js 24, `pnpm` ([versão no CI](.github/workflows/tests.yml)) e Rust estável. Instale as dependências antes do Rust (Tauri empacota `chrome-devtools-mcp`) e o Chromium para os testes de UI:
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm exec playwright install --only-shell chromium
 ```
 
-`pnpm tauri:dev` abre o aplicativo desktop. `pnpm dev` serve apenas o frontend na porta `1420`.
+`pnpm tauri:dev` abre o app desktop · `pnpm dev` serve só o frontend na porta `1420`.
 
 ## Mapa de módulos (`AGENTS.md` locais)
 
-Leia o `AGENTS.md` local antes de editar.
+Leia o `AGENTS.md` do módulo antes de editar.
 
 ### Backend (`src-tauri/`)
 
-- [src-tauri](src-tauri/AGENTS.md) — estado, IPC, `image_protocol.rs`, `braid-cli`
-- [figma](src-tauri/src/figma/AGENTS.md) — Kiwi, parser, round-trip `.fig`, `shadcn_kit`, IR
-- [editor](src-tauri/src/editor/AGENTS.md) — cena, `EditorOp`, histórico, Auto Layout, Variable Modes
-- [acp](src-tauri/src/acp/AGENTS.md) — ACP, arquivos confinados, turnos, skills
-- [mcp_server](src-tauri/src/mcp_server/AGENTS.md) — MCP embutido, ponte loopback, acesso externo
-- [browser](src-tauri/src/browser/AGENTS.md) — Chrome isolado, CDP, inspeção, revisão 1x
-- [dev_server](src-tauri/src/dev_server/AGENTS.md) — detecção, instalação, aprovações, servidor
+- [src-tauri](src-tauri/AGENTS.md) — estado, IPC, `fs_atomic`, `image_protocol`, `braid-cli`
+- [figma](src-tauri/src/figma/AGENTS.md) — Kiwi, parser, round-trip `.fig`, `shadcn_kit`, IR, CLI
+- [editor](src-tauri/src/editor/AGENTS.md) — cena, `EditorOp`, histórico, Auto Layout/Grid, Variable Modes
+- [acp](src-tauri/src/acp/AGENTS.md) — ACP v1, isolamento, login Codex, aceite Devin, `files.rs`, turnos
+- [mcp_server](src-tauri/src/mcp_server/AGENTS.md) — MCP embutido (Canvas/Code), pontes loopback, HTTP externo
+- [browser](src-tauri/src/browser/AGENTS.md) — Chrome isolado, CDP, inspeção React, revisão 1×, capturas
+- [dev_server](src-tauri/src/dev_server/AGENTS.md) — detecção, instalação, aprovações, servidor e conflitos
 - [fast_refresh](src-tauri/src/fast_refresh/AGENTS.md) — AST e plugin Vite React
-- [workspace](src-tauri/src/workspace/AGENTS.md) — projetos, apps, `design_start`, iteração, templates
-- [design_systems](src-tauri/src/design_systems/AGENTS.md) — perfis 3 camadas, `shadcn_theme`, registries, toolkit
-- [code_connect](src-tauri/src/code_connect/AGENTS.md) — vínculos (`braid.connect.json`), descoberta, TSX
-- [storybook](src-tauri/src/storybook/AGENTS.md) — catálogo e prévia Vite com inspetor React
+- [workspace](src-tauri/src/workspace/AGENTS.md) — projetos, apps, código/`design_start`, iteração, templates
+- [design_systems](src-tauri/src/design_systems/AGENTS.md) — perfis, Tema shadcn, registries/CLI, biblioteca, prévia externa, plugins/cofre
+- [code_connect](src-tauri/src/code_connect/AGENTS.md) — vínculos (`braid.connect.json`), descoberta, ajustes TSX
+- [storybook](src-tauri/src/storybook/AGENTS.md) — catálogo TSX, monitoramento e prévia Vite
 
 ### Frontend (`src/`) e testes (`tests/`)
 
-- [src](src/AGENTS.md) — regras de UI, casca, IPC, utilitários
-- [agent](src/agent/AGENTS.md) — chat, ACP, permissões, navegador, prévias
+- [src](src/AGENTS.md) — UI transversal, casca, navegação, IPC, utilitários
+- [agent](src/agent/AGENTS.md) — Desenvolvedor, chat ACP, permissões, navegador, servidor local
 - [canvas](src/canvas/AGENTS.md) — DOM/SVG, Skia/CanvasKit, exportação, índice espacial
 - [editor](src/editor/AGENTS.md) — viewport Canvas, inspetor, camadas, propriedades
-- [prototype](src/prototype/AGENTS.md) — painel, reprodutor navegável, gestos
-- [design-system](src/design-system/AGENTS.md) — Code Connect, perfis, registries, tokens
-- [projects](src/projects/AGENTS.md) — projetos e construtor de templates
+- [prototype](src/prototype/AGENTS.md) — painel, reprodutor navegável, gestos, controles
+- [design-system](src/design-system/AGENTS.md) — Code Connect, biblioteca, registries, plugins, Tema shadcn, tokens
+- [projects](src/projects/AGENTS.md) — projetos (código/design) e construtor de templates
 - [tests](tests/AGENTS.md) — Node, Playwright Studio, Semgrep
 
 ## Skills (`.agents/skills/` ↔ `.claude/skills/`)
@@ -51,11 +51,11 @@ Consulte a skill correspondente antes de editar.
 
 - [tauri-ipc-command](.agents/skills/tauri-ipc-command/SKILL.md) — IPC Rust ↔ `tauri.ts`/tipos/mock/permissões
 - [figma-roundtrip-change](.agents/skills/figma-roundtrip-change/SKILL.md) — Kiwi, parser, round-trip, clipboard, protótipos `.fig`
-- [editor-op-change](.agents/skills/editor-op-change/SKILL.md) — `EditorOp`, histórico, Auto Layout, Variable Modes
-- [browser-visual-review](.agents/skills/browser-visual-review/SKILL.md) — Chrome/CDP, aba compartilhada, diff 1x, Fast Refresh
+- [editor-op-change](.agents/skills/editor-op-change/SKILL.md) — `EditorOp`, histórico, Auto Layout/Grid, Variable Modes
+- [browser-visual-review](.agents/skills/browser-visual-review/SKILL.md) — Chrome/CDP, aba compartilhada, diff 1×, Fast Refresh
 - [dev-server-and-run-project](.agents/skills/dev-server-and-run-project/SKILL.md) — detecção, instalação, aprovações, **Rodar projeto**
-- [mcp-server-and-acp-change](.agents/skills/mcp-server-and-acp-change/SKILL.md) — MCP embutido, ACP, permissões, dogfooding
-- [design-system-and-shadcn-toolkit](.agents/skills/design-system-and-shadcn-toolkit/SKILL.md) — perfis DS, registries, `Biblioteca.ds.fig`, Code Connect
+- [mcp-server-and-acp-change](.agents/skills/mcp-server-and-acp-change/SKILL.md) — MCP embutido, ACP, isolamento, permissões, dogfooding
+- [design-system-and-shadcn-toolkit](.agents/skills/design-system-and-shadcn-toolkit/SKILL.md) — perfis DS, registries, `Biblioteca.ds.fig`, plugins/cofre, tema, Code Connect
 - [web-app-template-change](.agents/skills/web-app-template-change/SKILL.md) — `templates/web/`, `web_app/`, `test-web-app.mjs`
 - [shadcn-mcp-templates](.agents/skills/shadcn-mcp-templates/SKILL.md) — MCP `shadcn` em templates/registries (nunca na raiz)
 - [studio-e2e-test](.agents/skills/studio-e2e-test/SKILL.md) — specs `tests/studio/` e mock IPC
@@ -63,31 +63,24 @@ Consulte a skill correspondente antes de editar.
 
 ## Validação
 
-**O comando de testes local do Braid é `pnpm test:affected`.** Use esta regra também no Superpowers, nos planos e nas tarefas delegadas. As listas de comandos dos módulos e das skills servem para diagnóstico e validação complementar.
+**Comando local padrão: `pnpm test:affected`** (também no Superpowers, planos e tarefas delegadas).
 
-1. Durante o TDD, rode o teste focado e confirme a falha antes da correção e o sucesso depois.
-2. Na verificação final, rode `pnpm test:affected` na raiz após a última edição. Confira se a seleção cobre a mudança e acrescente o teste específico se faltar. `pnpm test:affected --dry-run` só mostra a seleção.
-3. Informe o que passou, falhou ou ficou pendente. Deixe a regressão completa para a pipeline do PR. Rode `pnpm test:ci` localmente apenas a pedido ou para reproduzir uma falha do CI.
-
-O [seletor](scripts/test-affected.mjs) usa a base comum com `origin/main` e inclui alterações locais e arquivos novos. Ao incluir uma área ou mover specs, atualize o mapa e seus [testes](tests/affected.test.mjs).
+1. **TDD:** rode o teste focado (falha antes, passa depois).
+2. **Final:** rode `pnpm test:affected` na raiz (`--dry-run` só lista); acrescente o teste específico se faltar cobertura. Ao criar áreas ou mover specs, atualize [test-affected.mjs](scripts/test-affected.mjs) e [affected.test.mjs](tests/affected.test.mjs).
+3. **Relato:** informe o que passou, falhou ou ficou pendente; deixe a regressão completa para o PR (`pnpm test:ci` só a pedido ou para reproduzir CI).
 
 | Área | Comando |
 | --- | --- |
-| `AGENTS.md`, skills, hooks, IPC/MCP | `pnpm check:harness` |
-| Build e tipos | `pnpm build` |
-| TS puro (`src/lib/`, `src/agent/`, `src/canvas/tiles.ts`, mocks, `scripts/`, AST) | `pnpm test` |
-| UI, navegação, IPC | `pnpm test:studio` |
-| Rust / `.fig` | `pnpm test:rust` / `pnpm test:figma` |
-| ACP, MCP, Vite/Storybook, `dev_server` (`pnpm`) | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored` |
-| Navegador/CDP, Fast Refresh | `pnpm test:browser` / `pnpm test:fast-refresh` |
-| Apps gerados (`templates/web/`, `web_app/`) | `pnpm test:template` (npm, internet, Chromium) |
-| Semgrep (`.semgrep/`) | `pnpm test:semgrep` e `pnpm lint:semgrep` (`uv`) |
+| Harness (`AGENTS.md`, skills, hooks, IPC/MCP) | `pnpm check:harness` |
+| Build/tipos · TS puro · UI Studio | `pnpm build` · `pnpm test` · `pnpm test:studio` |
+| Rust · `.fig` · serviços locais | `pnpm test:rust` · `pnpm test:figma` · `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored` |
+| Chrome/CDP · Fast Refresh *(fora do CI e seletor)* | `pnpm test:browser` · `pnpm test:fast-refresh` |
+| Apps gerados · Semgrep *(cobertos no CI)* | `pnpm test:template` · `pnpm test:semgrep` e `pnpm lint:semgrep` |
 
-Chrome real e Fast Refresh ficam fora do CI e do seletor. Rode a suíte correspondente ao alterar essas integrações. A pipeline cobre a instalação dos templates e o Semgrep. Rode `test:compat` apenas quando solicitado. Os pré-requisitos estão no [guia de testes](docs/testes-e-qualidade.md). As verificações do Antigravity estão em [`.agents/hooks.json`](.agents/hooks.json).
-
-Para isolar um teste, filtre pelo nome.
+Rode a integração real ao alterar Chrome ou Fast Refresh; rode `pnpm test:compat` só sob pedido. Pré-requisitos em [testes-e-qualidade.md](docs/testes-e-qualidade.md) e hooks em [`.agents/hooks.json`](.agents/hooks.json).
 
 ```bash
+# Isolar testes por nome
 node --experimental-strip-types --test --test-name-pattern="nome" tests/agent.test.mjs
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib nome
 pnpm build && pnpm exec playwright test --config tests/studio/playwright.config.mjs -g "nome"
@@ -95,20 +88,19 @@ pnpm build && pnpm exec playwright test --config tests/studio/playwright.config.
 
 ## Convenções e invariantes
 
-- Escreva UI e documentação em português do Brasil, com acentuação e a voz de produto “a pessoa”. Use inglês em identificadores, comentários e nomes de testes. Comente o motivo ou a restrição e siga a formatação do arquivo. Restrinja `cargo fmt` ao código alterado.
-- Mantenha a integração com o Figma offline, sem API ou token. Isole sessões ACP, histórico e permissões de **Designer** e **Desenvolvedor**. O MCP só edita **Designer → Canvas** durante um pedido de **Designer**.
-- Resolva caminhos relativos do repositório via [`src-tauri/src/acp/files.rs`](src-tauri/src/acp/files.rs), sem travessia de diretórios ou links simbólicos. Proteja credenciais, variáveis de ambiente, URLs privadas e argumentos de servidores na UI, nos logs e nos testes.
-- Preserve `dev.braid.app`, `.braid/`, `braid.connect.json`, as chaves `braid.*`, os metadados `braid` no `.fig`, as referências em `src-tauri/tests/fixtures/` e os artefatos gerados ou locais, salvo pedido explícito. Nunca regenere referências só para passar um teste. [Arquivos ignorados pelo Git](.gitignore)
+- **Idioma e estilo:** UI e docs internas (`docs/`, `AGENTS.md`, skills) em PT-BR (“a pessoa”); `README.md` em inglês espelhado em `README.pt-BR.md`; identificadores, comentários e testes em inglês; `cargo fmt` só no alterado.
+- **Offline e isolamento:** `.fig` 100% offline (sem API/token). Isole sessão ACP, histórico e permissões entre **Designer** e **Desenvolvedor** (MCP só edita **Canvas** em turno de **Designer**). Claude Code e Codex iniciam sem config pessoal/do repositório; plugins, skills, MCPs e hooks exigem revisão e aprovação local (nada no repositório; chaves só no cofre do sistema).
+- **Arquivos e segredos:** caminhos do repositório só via [`src-tauri/src/acp/files.rs`](src-tauri/src/acp/files.rs) (sem travessia/symlinks; pastas de agentes protegidas). Nunca exponha credenciais, `env`, URLs privadas ou argumentos de servidores em UI, logs, disco ou testes.
+- **Identidade e fixtures:** preserve `dev.braid.app`, `.braid/`, `braid.connect.json`, `braid.*`, metadados `braid` no `.fig`, `src-tauri/tests/fixtures/` (nunca regenere para passar teste) e [`.gitignore`](.gitignore).
 
 ## Git
 
-Confira `git status` e preserve alterações existentes. Faça commit e push apenas quando solicitado. Use Conventional Commits em inglês. Nunca versione arquivos `.fig` privados, credenciais ou `.braid/`.
+Confira `git status`, preserve alterações existentes e faça commit/push só quando solicitado (Conventional Commits em inglês). Nunca versione `.fig` privados, credenciais ou `.braid/`.
 
 ### Fluxo trunk-based
 
-`main` exige histórico linear e pull request. Push direto, force push e exclusão estão bloqueados. [Regra de proteção](https://github.com/guichafy/braid/settings/rules/30535555)
+`main` exige histórico linear e PR ([regra](https://github.com/guichafy/braid/settings/rules/30535555)); push direto, force push e exclusão são bloqueados.
 
-1. Se a tarefa já tem branch, continue nela. Ao iniciar outra, use uma árvore de trabalho limpa e crie uma branch curta a partir de `origin/main` atualizado. Abra um PR pequeno com mudança, testes e pendências. Use rascunho enquanto o trabalho estiver incompleto.
-2. Se `main` avançar, atualize `origin/main`, faça rebase e revalide. Use `--force-with-lease` apenas na sua branch e com autorização para reescrever o histórico.
-3. Antes de integrar, confira se a branch está atualizada, as conversas foram resolvidas e `checks`, `rust`, `template` e `semgrep` passaram no commit mais recente.
-4. Com autorização para integrar, use **Rebase and merge** ou ative **auto-merge** se ainda houver verificações em andamento. Confirme que o PR chegou a `Merged`.
+1. Use a branch da tarefa ou crie branch curta a partir de `origin/main` limpo; abra PR pequeno (rascunho se incompleto) com mudança, testes e pendências.
+2. Se `main` avançar, faça rebase em `origin/main` e revalide (`--force-with-lease` só na própria branch e com autorização).
+3. Integre só com autorização, via **Rebase and merge** (ou **auto-merge**), após branch atualizada, conversas resolvidas e `checks`, `rust`, `template` e `semgrep` verdes; confirme `Merged`.

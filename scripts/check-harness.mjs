@@ -343,17 +343,19 @@ try {
   const mcpDocs = [
     path.join(ROOT, "src-tauri", "src", "mcp_server", "AGENTS.md"),
     path.join(ROOT, "README.md"),
+    path.join(ROOT, "README.pt-BR.md"),
     path.join(ROOT, "docs", "code-e-agente.md"),
   ];
   for (const docPath of mcpDocs) {
     if (!fs.existsSync(docPath)) continue;
     const text = fs.readFileSync(docPath, "utf8");
     const docRel = rel(docPath);
-    const matches = [...text.matchAll(/\b(\d+)\s+ferramentas\b/g)].map((m) => Number(m[1]));
-    for (const n of matches) {
+    const matches = [...text.matchAll(/\b(\d+)\s+(?:ferramentas|(?:MCP\s+)?tools)\b/g)];
+    for (const match of matches) {
+      const n = Number(match[1]);
       if (n !== canvasCount && n !== codeCount) {
         errors.push(
-          `${docRel}: contagem de ferramentas MCP desatualizada (${n} ferramentas; atual: ${canvasCount} em Canvas, ${codeCount} em Code).`
+          `${docRel}: contagem de ferramentas MCP desatualizada (${match[0]}; atual: ${canvasCount} em Canvas, ${codeCount} em Code).`
         );
       }
     }
