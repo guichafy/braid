@@ -747,7 +747,7 @@ mod tests {
     async fn without_npx_only_the_servers_that_need_it_stay_out() {
         for agent in agents() {
             let mut screen = full(agent, true).await;
-            screen.state.npx = || None;
+            screen.state.npx = |_| None;
             let (session, errors) = screen.start(Mode::Code).await;
             assert_eq!(session.sent, screen.sent().await);
             let sent = without_digits(&session.sent);

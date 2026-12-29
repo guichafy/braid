@@ -106,7 +106,7 @@ pub struct ManagedAppState {
     /// What the person is reading before they install or update a plugin.
     pub(crate) reviews: plugins::review::Reviews,
     /// Finds the program that starts the servers that come from npm.
-    pub(crate) npx: fn() -> Option<std::path::PathBuf>,
+    pub(crate) npx: fn(Option<&std::path::Path>) -> Option<std::path::PathBuf>,
 }
 
 impl ManagedAppState {
@@ -138,7 +138,7 @@ impl ManagedAppState {
             code_bridge: Default::default(),
             plugins,
             reviews: Default::default(),
-            npx: || Some("/bin/npx".into()),
+            npx: |_| Some("/bin/npx".into()),
         }
     }
 
@@ -1539,7 +1539,7 @@ async fn connect(
     };
     let mut servers = SessionServers {
         read_only: mode == Mode::Code,
-        npx: (state.npx)(),
+        npx: (state.npx)(Some(&cwd)),
         accepted_devin,
         ..Default::default()
     };

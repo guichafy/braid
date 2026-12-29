@@ -2127,7 +2127,7 @@ mod tests {
             fs::set_permissions(package.join("run.js"), fs::Permissions::from_mode(0o755)).unwrap();
             symlink("../braid-probe/run.js", bin.join("braid-probe")).unwrap();
         }
-        let npx = crate::acp::providers::find_npx().expect("npx");
+        let npx = crate::acp::providers::find_npx(None).expect("npx");
         let run = |owner: Option<PathBuf>| {
             let mut server = server(local("npx", &["--yes", "braid-probe@1.0.0"], &[]));
             (server.npx_folder, server.project) = (Some(neutral.clone()), owner);

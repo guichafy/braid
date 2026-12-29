@@ -117,17 +117,17 @@ async fn sign_in(
         )
     };
     let exe = std::env::current_exe().map_err(|_| not_started())?;
-    // The most restricted area: no session opens here.
-    let launch = resolve_launch(&config, Mode::Design, &exe, trust)?;
     let folder = tempfile::tempdir()?;
     let cwd = folder.path().canonicalize()?;
+    // The most restricted area: no session opens here.
+    let launch = resolve_launch(&config, Mode::Design, &exe, trust, &cwd)?;
     let home = person_home(&config, trust);
     let setup = Setup::default();
     let mut isolation =
         isolation::prepare(&config, Mode::Design, &home, trust.folder(), &cwd, &setup).await?;
     let lock = isolation.take_lock();
 
-    let mut command = agent_command(&config, &launch, &isolation, &cwd);
+    let mut command = agent_command(&config, &launch, &isolation, &cwd, trust.folder())?;
     command.stderr(Stdio::null());
     #[cfg(unix)]
     command.process_group(0);

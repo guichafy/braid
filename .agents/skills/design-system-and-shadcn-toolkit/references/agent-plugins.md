@@ -58,6 +58,7 @@ Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project
 
 - `npx` obedece ao `.npmrc` e ao `node_modules` do projeto em que inicia, e o agente inicia o MCP no projeto aberto. Por isso `server_json` põe `--prefix <sessão>/npx` antes dos argumentos: só na linha de comando o npm toma essa pasta por projeto, e o MCP continua no projeto aberto. `~/.npmrc` vale, e o `npmrc` global do npm não.
 - Isso não fecha tudo: o npm põe o `node_modules/.bin` do projeto antes do `PATH`, e um `node` dali executa o MCP. O cache do npx também pode ter a cópia que o registry de um projeto deu.
+- O adaptador do agente também recebe as chaves. O `npx` dele não usa `--prefix`: inicia fora do projeto (`agent_command`, em [acp](../../../../src-tauri/src/acp/AGENTS.md)).
 - A pasta fica na sessão porque `SessionFolder::place` confere o conteúdo a cada conexão. O npm também a passa ao MCP como `npm_config_prefix`, e um `npm install -g` dele gravaria nela.
 - Um MCP do repositório (`project: Some`) roda como o repositório configurou. Os outros limites estão no [README do marketplace](../../../../src-tauri/marketplace/README.md#revisão-de-um-plugin).
 

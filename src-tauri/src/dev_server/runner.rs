@@ -230,7 +230,7 @@ pub(super) fn manager_names(manager: PackageManager) -> Vec<String> {
 /// working directory, and a link stored in the repository can be repointed by it. Selecting such a
 /// link also breaks shims that look for `node` next to the path they were started by. A folder
 /// anywhere whose `node` leads into the repository goes too: `/usr/bin/env node` would run it.
-fn dirs_outside_repo(dirs: &[PathBuf], repo_root: &Path) -> Vec<PathBuf> {
+pub(crate) fn dirs_outside_repo(dirs: &[PathBuf], repo_root: &Path) -> Vec<PathBuf> {
     let root = repo_root
         .canonicalize()
         .unwrap_or_else(|_| repo_root.to_owned());
