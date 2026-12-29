@@ -1,6 +1,6 @@
 # Fontes do marketplace
 
-As fontes oferecem plugins, skills e MCPs avulsos. Os plugins ainda não têm um botão para instalar em **Explorar**. As regras da [revisão](#revisão-de-um-plugin) já valem no backend.
+As fontes oferecem plugins, skills e MCPs avulsos. Em **Explorar**, **Instalar** mostra cada item antes de aprovar. Um plugin passa por uma [revisão completa](#revisão-de-um-plugin).
 
 Em **Desenvolvedor → Componentes → Plugins → Explorar → Gerenciar fontes**, marque as fontes que devem aparecer. O Braid guarda a escolha e a última consulta nos dados locais do aplicativo, em `plugins-v1/market.json`, e elas valem para todos os projetos deste computador. As versões aprovadas ficam na mesma pasta, por projeto e perfil. Nada disso acompanha um clone do repositório.
 
@@ -36,7 +36,7 @@ A consulta não instala arquivos nem inicia processos. Ao aprovar uma skill desc
 
 O Braid lê um arquivo por fonte, com até 4 MiB e 1.000 plugins, no formato do [Claude Code](https://code.claude.com/docs/en/plugins/marketplace-reference) ou do [Codex](https://developers.openai.com/codex/plugins/build). Das fontes incluídas no app, só **Plugins da Anthropic** é lida assim. Ler a lista não baixa nem executa nada dos plugins.
 
-Os nomes, as descrições e os endereços que o Braid guarda de uma fonte somam até 512 KiB. A lista da Anthropic usa cerca de 120 KiB. Se a lista não puder ser lida ou passar de um limite, a consulta dessa fonte conta como falha e a última lista continua valendo, mesmo que as skills e os MCPs sejam atualizados. O contrário também vale: se nenhuma skill ou MCP puder ser consultado, os últimos continuam. Quando a fonte deixa de ter um deles, ele sai do catálogo.
+Os nomes, as descrições e os endereços que o Braid guarda de uma fonte somam até 512 KiB. A lista da Anthropic usa cerca de 120 KiB. Se a lista não puder ser lida ou passar de um limite, **Explorar** cita a fonte com o motivo e a última lista continua valendo, mesmo que as skills e os MCPs sejam atualizados. O contrário também vale. Se só uma parte das skills e dos MCPs for lida, ela é atualizada, o resto continua como estava, e a tela avisa. A prévia de uma fonte nova também diz quando a leitura foi parcial. Quando a fonte deixa de ter um deles, ele sai do catálogo.
 
 | Origem do plugin | O que o Braid faz |
 | --- | --- |

@@ -1229,6 +1229,14 @@ export interface MarketplacePreview {
   servers: string[];
   /** Only the compatible ones. */
   plugins: string[];
+  /** What was not read of the source, and why. */
+  problem: string | null;
+}
+
+/** A source that an update could not read, or not all of it. The last catalog of that part is still there. */
+export interface UnavailableSource {
+  source: string;
+  reason: string;
 }
 
 /** A plugin of a source. It is only installed after `reviewPackage`, so it is apart from `MarketplaceItem`. */

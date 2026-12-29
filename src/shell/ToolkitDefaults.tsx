@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { plainError } from "../agent/runProject";
 import { ActionButton } from "../design-system/plugins/controls";
+import { toInstall } from "../design-system/plugins/SetupDialog";
 import { SetupItems, SetupNotes, useAsked, Views } from "../design-system/plugins/SetupParts";
 import { BuiltinNotice } from "../design-system/plugins/UpdateNotices";
 import { useAgentSetup } from "../design-system/plugins/useAgentSetup";
+import { usePackageUpdates } from "../design-system/plugins/usePackageUpdates";
 import { ToolkitMarketplace } from "../design-system/ToolkitMarketplace";
 import { defaultNames } from "../lib/agentSetup";
 import { api } from "../lib/tauri";
@@ -81,6 +83,7 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
   const scope = useMemo<SetupScope>(() => ({ kind: "default", key: defaultKey }), [defaultKey]);
   const reading = useAgentSetup({ scope, config, busy, revision, covered, onSaved: onChanged, onLost });
   const { setup, reload, changes, clearFailure } = reading;
+  const updates = usePackageUpdates(setup, scope);
   const { root, ask, dialog } = useAsked(reading, busy);
   const [page, setPage] = useState<(typeof pages)[number]>("Instalados");
   const [query, setQuery] = useState("");
@@ -103,7 +106,7 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
       {setup && page === "Instalados" && (
         <>
           <BuiltinNotice setup={setup} locked={locked} changes={changes} />
-          <SetupItems setup={setup} locked={locked} changes={changes} onAsk={ask} onExplore={(name) => {
+          <SetupItems setup={setup} locked={locked} changes={changes} updates={updates} onAsk={ask} onExplore={(name) => {
             setQuery(name);
             setPage("Explorar");
           }} />
@@ -111,7 +114,7 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
       )}
       {setup && page === "Explorar" && (
         <ToolkitMarketplace setup={setup} scope={scope} hasRepo={false} locked={locked} initialQuery={query} onChanged={sourcesChanged}
-          onInstall={(item) => ask({ kind: "install", shown: setup, item })} />
+          onInstall={(offer) => ask(toInstall(setup, offer))} />
       )}
       {dialog}
     </div>

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, Package, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { plainError } from "../agent/runProject";
-import { isOn, itemName, marketKey, marketState, packageOrigin } from "../lib/agentSetup";
+import { isOn, marketKey, marketState, packageOrigin } from "../lib/agentSetup";
+import { failuresByReason, offersOf, pluginOf, searchOffers, type Offer, type Search as Wanted } from "../lib/explore";
 import { api } from "../lib/tauri";
-import type { AgentSetup, MarketplaceItem, MarketplacePlugin, MarketplacePreview, SetupScope } from "../types";
+import type { AgentSetup, MarketplacePreview, SetupScope, UnavailableSource } from "../types";
 import { ActionButton, Described, Foreign, PageLink } from "./plugins/controls";
+import { useReveal } from "./plugins/useReveal";
 import { button, field, literal, primary } from "./registryUi";
 
 interface Props {
@@ -16,19 +18,20 @@ interface Props {
   initialQuery: string;
   /** The sources or what they offer changed, and the setup has to be read again. */
   onChanged: () => Promise<void>;
-  onInstall: (item: MarketplaceItem) => void;
+  onInstall: (offer: Offer) => void;
 }
 
-const kindOf = (item: MarketplaceItem) => item.server ? "mcp" : "skill";
+/** The official source alone has hundreds of plugins. */
+const pageSize = 40;
 const ofScope = ({ kind }: SetupScope) => kind === "default" ? "No padrão" : "No projeto";
 
-/** **Explorar**: what the sources of this computer have. Only skills and MCP servers can be installed yet. */
+/** **Explorar**: what the sources of this computer have. */
 export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery, onChanged, onInstall }: Props) {
   const [query, setQuery] = useState(initialQuery);
-  const [filter, setFilter] = useState("Todos");
+  const [filter, setFilter] = useState<Wanted["kind"]>("all");
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState<string[]>([]);
+  const [failed, setFailed] = useState<UnavailableSource[]>([]);
   const [source, setSource] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -37,13 +40,13 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
   const [preview, setPreview] = useState<MarketplacePreview>();
   const [removing, setRemoving] = useState("");
   const [sourceError, setSourceError] = useState("");
-  const { sources, items, plugins, damaged } = setup.market;
+  const { sources, damaged } = setup.market;
   const enabled = sources.filter((s) => s.enabled).map((s) => s.id);
   const enabledKey = enabled.join(",");
   const lastQuery = useRef<{ revision: number; sources: string[] } | null>(null);
   // A default is always connected, with or without a project.
   const canInstall = setup.connected && (hasRepo || scope.kind === "default");
-  const installed = ofScope(scope);
+  const { list, count, more, reset } = useReveal<HTMLDivElement>(pageSize, pageSize);
   const manage = useRef<HTMLDetailsElement>(null);
   const editing = adding || !!removing;
   useEffect(() => {
@@ -59,7 +62,7 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
     const waits = damaged && !revision;
     if (waits || !next.length || (previous?.revision === revision && next.every((id) => previous.sources.includes(id)))) {
       if (!waits) lastQuery.current = { revision, sources: next };
-      setFailed((current) => current.filter((id) => next.includes(id)));
+      setFailed((current) => current.filter((it) => next.includes(it.source)));
       setLoading(false);
       return;
     }
@@ -73,7 +76,7 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
           await onChanged();
           if (active) setFailed(unavailable);
         },
-        () => { if (active) setFailed(next); },
+        (err) => { if (active) setFailed(next.map((id) => ({ source: id, reason: plainError(err) }))); },
       ).finally(() => { if (active) setLoading(false); });
     }, 180);
     return () => { active = false; window.clearTimeout(timer); };
@@ -115,9 +118,12 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
       await api.changeMarketplaceSource(id, !!preview);
       if (preview) {
         lastQuery.current?.sources.push(id);
+        const { problem } = preview;
+        if (problem) setFailed((current) => [...current.filter((it) => it.source !== id), { source: id, reason: problem }]);
         setQuery("");
-        setFilter("Todos");
+        setFilter("all");
         setSource(id);
+        reset();
       } else if (source === id) setSource("");
       await onChanged();
       resetForm();
@@ -128,18 +134,12 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
     }
   }
 
-  const inProject = (item: MarketplaceItem) => marketState(setup, item) === "installed";
-  // What is in the project stays, even when its source is off.
-  const catalog = items.filter((item) => enabled.includes(item.source) || inProject(item));
-  const matches = (from: string, ...texts: string[]) =>
-    (!source || from === source)
-    && [...texts, from, sources.find((s) => s.id === from)?.name]
-      .join(" ").toLowerCase().includes(query.trim().toLowerCase());
-  const entries = catalog.filter((item) =>
-    (filter === "Todos" || (filter === installed ? inProject(item) : filter === (item.server ? "MCPs" : "Skills")))
-    && matches(item.source, item.id, item.summary, item.package ?? ""));
-  const listed = plugins.filter((plugin) => ["Todos", "Plugins"].includes(filter) && matches(plugin.source, plugin.name, plugin.summary));
-  const [shown, total] = [entries.length + listed.length, catalog.length + plugins.length];
+  const offers = useMemo(() => offersOf(setup), [setup]);
+  // Typing does not wait for the rows.
+  const wanted = useDeferredValue(query);
+  const found = useMemo(() => searchOffers(offers, { query: wanted, source, kind: filter }), [offers, wanted, source, filter]);
+  const names = useMemo(() => new Map(sources.map(({ id, name }) => [id, name])), [sources]);
+  const total = offers.length;
 
   return (
     <>
@@ -151,21 +151,24 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
           <label className="relative min-w-48 flex-1">
             <Search className="absolute left-3 top-2.5 size-3.5 text-muted" aria-hidden="true" />
             <input type="search" className={field + " w-full pl-9"} aria-label="Buscar em Explorar" {...literal}
-              placeholder="Buscar por nome, autor ou função" value={query} onChange={(e) => setQuery(e.target.value)} />
+              placeholder="Buscar por nome, autor ou função" value={query} onChange={(e) => { setQuery(e.target.value); reset(); }} />
           </label>
-          <select aria-label="Filtrar por fonte" className={field} value={source} onChange={(e) => setSource(e.target.value)}>
+          <select aria-label="Filtrar por fonte" className={field} value={source} onChange={(e) => { setSource(e.target.value); reset(); }}>
             <option value="">Todas as fontes</option>
             {sources.filter((s) => s.enabled).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
-          <select aria-label="Filtrar por tipo" className={field} value={filter} onChange={(e) => setFilter(e.target.value)}>
-            {["Todos", "Plugins", "Skills", "MCPs", installed].map((value) => <option key={value}>{value}</option>)}
+          <select aria-label="Filtrar por tipo" className={field} value={filter}
+            onChange={(e) => { setFilter(e.target.value as Wanted["kind"]); reset(); }}>
+            {Object.entries({ all: "Todos", plugin: "Plugins", skill: "Skills", mcp: "MCPs", installed: ofScope(scope) })
+              .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-muted">
             {!enabled.length && !total ? "Ative uma fonte para ver os recursos." : loading ? "Consultando GitHub e npm…" :
-              `${shown} de ${total} ${total === 1 ? "recurso" : "recursos"}`
-                + (failed.length ? " · Fontes indisponíveis usam o catálogo local." : "")}
+              `${found.length} de ${total} ${total === 1 ? "recurso" : "recursos"}`
+                + (found.length > count ? ` · mostrando ${count}` : "")
+                + (failed.length ? " · nem todas as fontes foram lidas" : "")}
           </p>
           {!!enabled.length && (
             <ActionButton locked={locked || saving || loading} onClick={() => setRevision((value) => value + 1)}
@@ -174,140 +177,147 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
             </ActionButton>
           )}
         </div>
-        {!!total && !loading && !shown && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
-        <div className="divide-y divide-line border-y border-line">
-          {entries.map((item) => <Offer key={`${marketKey(item)} ${item.source}`} item={item} setup={setup} scope={scope}
-            canInstall={canInstall} locked={locked || saving} onInstall={onInstall} />)}
-          {listed.map((plugin) => <PluginOffer key={`plugin:${plugin.name} ${plugin.source}`} plugin={plugin} />)}
-        </div>
-      </section>
-      <details ref={manage} className="rounded-xl border border-line bg-panel p-4">
-        <summary className="cursor-pointer font-semibold text-ink">Gerenciar fontes · {enabled.length} de {sources.length} ativas</summary>
-        <p className="mt-2 text-muted">Escolha os catálogos deste computador. Eles valem para todos os projetos. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos.</p>
-        <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))]">
-          {sources.map(({ id, name, enabled: on, custom }) => {
-            const count = [...items, ...plugins].filter((item) => item.source === id).length;
-            return (
-              <div key={id} className="flex min-w-0 items-center gap-2 rounded-md border border-line bg-workspace p-2">
-                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                  <input type="checkbox" aria-label={name} className="accent-accent" checked={on} aria-disabled={locked || saving || undefined}
-                    onChange={(e) => { if (!locked && !saving) void toggle(id, e.target.checked); }} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-ink">{name}</span>
-                    <span className="block break-all text-muted">{id}</span>
-                  </span>
-                  <span className="text-muted">{!on ? "Inativa" : loading ? "…" : (failed.includes(id) ? "Local · " : "") + count}</span>
-                </label>
-                {custom && (
-                  <ActionButton className="p-1 text-muted hover:text-danger" label={`Remover ${id}`} locked={locked || saving}
-                    icon={<Trash2 className="size-3.5" aria-hidden="true" />} onClick={() => { resetForm(); setRemoving(id); }} />
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {!editing ? (
-          <ActionButton className={button + " mt-3"} locked={locked || saving} onClick={() => setAdding(true)}
-            icon={<Plus className="size-3.5" aria-hidden="true" />}>Adicionar fonte</ActionButton>
-        ) : (
-          <form className="mt-3 space-y-2 rounded-lg border border-line bg-workspace p-3"
-            onSubmit={(e) => { e.preventDefault(); if (!saving && !locked) void manageSource(); }}>
-            {removing ? (
-              <p className="break-words">Remover <strong>{removing}</strong> das suas fontes? O que já está nos projetos continua.</p>
-            ) : (
-              <>
-                <label className="block font-medium text-ink">Repositório público do GitHub
-                  <input className={field + " mt-1 block w-full"} {...literal} placeholder="autor/repositório ou https://github.com/autor/repositório"
-                    value={address} required autoFocus maxLength={180} readOnly={saving}
-                    onChange={(e) => { setAddress(e.target.value); setPreview(undefined); setSourceError(""); }} />
-                </label>
-                {!preview && <p className="text-muted">Buscamos a lista de plugins do repositório, skills em skills/ e pacotes MCP publicados no npm na raiz, em src/ ou packages/.</p>}
-                {preview && (
-                  <div className="space-y-2 break-words">
-                    <p className="font-medium"><Foreign>{preview.source}</Foreign>{" "}
-                      <PageLink label="Ver repositório" name={preview.source} url={"https://github.com/" + preview.source} /></p>
-                    <ul className="max-h-36 overflow-auto">
-                      {preview.plugins.map((name) => <li key={"plugin-" + name}>Plugin · <Foreign>{name}</Foreign></li>)}
-                      {preview.skills.map((id) => <li key={"skill-" + id}>Skill · <Foreign>{id}</Foreign></li>)}
-                      {preview.servers.map((pkg) => <li key={"mcp-" + pkg}>MCP · <Foreign>{pkg}</Foreign></li>)}
-                    </ul>
-                    <p>Confira o autor antes de confiar nesta fonte. Adicioná-la permite novas consultas em todos os projetos deste computador. Cada instalação exige sua escolha.</p>
-                  </div>
-                )}
-              </>
-            )}
-            {sourceError && <p role="alert" className="text-danger">{sourceError}</p>}
-            <div className="flex flex-wrap gap-2">
-              <button type="submit" className={primary + " aria-disabled:opacity-50"} autoFocus={!!removing}
-                aria-disabled={locked || saving || undefined}>
-                {saving ? "Aguarde…" : removing ? "Remover fonte" : preview ? "Confiar e adicionar" : "Verificar fonte"}
-              </button>
-              <ActionButton locked={saving} onClick={resetForm}>Cancelar</ActionButton>
-            </div>
-          </form>
+        {!!failed.length && !loading && (
+          <div className="space-y-1 rounded-lg border border-warning bg-panel p-3">
+            <p className="font-medium text-ink">Algumas fontes não foram lidas por inteiro. O que já era conhecido delas continua na lista.</p>
+            <ul aria-label="Fontes com problema" className="list-disc space-y-1 pl-4">
+              {failuresByReason(failed, names).map((it) => (
+                <li key={it.reason}><Foreign className="font-medium text-ink">{it.sources}</Foreign>: <Foreign>{it.reason}</Foreign></li>
+              ))}
+            </ul>
+          </div>
         )}
-        {error && <p role="alert" className="mt-2 text-danger wrap-anywhere">Não foi possível salvar as fontes deste computador. {error}</p>}
-      </details>
+        {/* Before the rows, which can be hundreds. */}
+        <details ref={manage} className="rounded-xl border border-line bg-panel p-4">
+          <summary className="cursor-pointer font-semibold text-ink">Gerenciar fontes · {enabled.length} de {sources.length} ativas</summary>
+          <p className="mt-2 text-muted">Escolha os catálogos deste computador. Eles valem para todos os projetos. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos.</p>
+          <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))]">
+            {sources.map(({ id, name, enabled: on, custom }) => {
+              const offered = offers.filter((offer) => offer.source === id).length;
+              return (
+                <div key={id} className="flex min-w-0 items-center gap-2 rounded-md border border-line bg-workspace p-2">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input type="checkbox" aria-label={name} className="accent-accent" checked={on} aria-disabled={locked || saving || undefined}
+                      onChange={(e) => { if (!locked && !saving) void toggle(id, e.target.checked); }} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium text-ink">{name}</span>
+                      <span className="block break-all text-muted">{id}</span>
+                    </span>
+                    <span className="text-muted">{!on ? "Inativa" : loading ? "…" : (failed.some((it) => it.source === id) ? "Com falha · " : "") + offered}</span>
+                  </label>
+                  {custom && (
+                    <ActionButton className="p-1 text-muted hover:text-danger" label={`Remover ${id}`} locked={locked || saving}
+                      icon={<Trash2 className="size-3.5" aria-hidden="true" />} onClick={() => { resetForm(); setRemoving(id); }} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {!editing ? (
+            <ActionButton className={button + " mt-3"} locked={locked || saving} onClick={() => setAdding(true)}
+              icon={<Plus className="size-3.5" aria-hidden="true" />}>Adicionar fonte</ActionButton>
+          ) : (
+            <form className="mt-3 space-y-2 rounded-lg border border-line bg-workspace p-3"
+              onSubmit={(e) => { e.preventDefault(); if (!saving && !locked) void manageSource(); }}>
+              {removing ? (
+                <p className="break-words">Remover <strong>{removing}</strong> das suas fontes? O que já está nos projetos continua.</p>
+              ) : (
+                <>
+                  <label className="block font-medium text-ink">Repositório público do GitHub
+                    <input className={field + " mt-1 block w-full"} {...literal} placeholder="autor/repositório ou https://github.com/autor/repositório"
+                      value={address} required autoFocus maxLength={180} readOnly={saving}
+                      onChange={(e) => { setAddress(e.target.value); setPreview(undefined); setSourceError(""); }} />
+                  </label>
+                  {!preview && <p className="text-muted">Buscamos a lista de plugins do repositório, skills em skills/ e pacotes MCP publicados no npm na raiz, em src/ ou packages/.</p>}
+                  {preview && (
+                    <div className="space-y-2 break-words">
+                      <p className="font-medium"><Foreign>{preview.source}</Foreign>{" "}
+                        <PageLink label="Ver repositório" name={preview.source} url={"https://github.com/" + preview.source} /></p>
+                      {preview.problem && <p className="text-warning">Só uma parte da fonte foi lida. <Foreign>{preview.problem}</Foreign></p>}
+                      <ul className="max-h-36 overflow-auto">
+                        {preview.plugins.map((name) => <li key={"plugin-" + name}>Plugin · <Foreign>{name}</Foreign></li>)}
+                        {preview.skills.map((id) => <li key={"skill-" + id}>Skill · <Foreign>{id}</Foreign></li>)}
+                        {preview.servers.map((pkg) => <li key={"mcp-" + pkg}>MCP · <Foreign>{pkg}</Foreign></li>)}
+                      </ul>
+                      <p>Confira o autor antes de confiar nesta fonte. Adicioná-la permite novas consultas em todos os projetos deste computador. Cada instalação exige sua escolha.</p>
+                    </div>
+                  )}
+                </>
+              )}
+              {sourceError && <p role="alert" className="text-danger">{sourceError}</p>}
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" className={primary + " aria-disabled:opacity-50"} autoFocus={!!removing}
+                  aria-disabled={locked || saving || undefined}>
+                  {saving ? "Aguarde…" : removing ? "Remover fonte" : preview ? "Confiar e adicionar" : "Verificar fonte"}
+                </button>
+                <ActionButton locked={saving} onClick={resetForm}>Cancelar</ActionButton>
+              </div>
+            </form>
+          )}
+          {error && <p role="alert" className="mt-2 text-danger wrap-anywhere">Não foi possível salvar as fontes deste computador. {error}</p>}
+        </details>
+        {!!total && !loading && !found.length && <p>Nenhum recurso encontrado. Tente outro nome ou filtro.</p>}
+        {!!found.length && (
+          <div ref={list} className="divide-y divide-line border-y border-line">
+            {found.slice(0, count).map((offer) => <OfferRow key={offer.key} offer={offer} setup={setup} scope={scope}
+              canInstall={canInstall} locked={locked || saving} onInstall={onInstall} />)}
+          </div>
+        )}
+        {found.length > count && (
+          <ActionButton className={button + " w-full justify-center"} onClick={more}>
+            Mostrar mais {Math.min(pageSize, found.length - count)}
+          </ActionButton>
+        )}
+      </section>
     </>
   );
 }
 
 interface OfferProps extends Pick<Props, "setup" | "scope" | "locked" | "onInstall"> {
-  item: MarketplaceItem;
+  offer: Offer;
   canInstall: boolean;
 }
 
-function Offer({ item, setup, scope, canInstall, locked, onInstall }: OfferProps) {
-  const state = marketState(setup, item);
-  const name = itemName({ kind: kindOf(item), name: item.id });
-  const isActive = state === "installed" && !!setup.packages.find((pkg) => pkg.key === marketKey(item))?.items.some(isOn);
-  const Icon = item.server ? Plug : BookOpen;
+const icons = { plugin: Package, skill: BookOpen, mcp: Plug };
+const kinds = { plugin: "Plugin", skill: "Skill", mcp: "MCP" };
+
+function OfferRow({ offer, setup, scope, canInstall, locked, onInstall }: OfferProps) {
+  const { kind, label, name, source, installed, blocked } = offer;
+  const { version: offered, summary, docs } = offer.kind === "plugin" ? offer.plugin : offer.item;
+  const isTaken = offer.kind !== "plugin" && marketState(setup, offer.item) === "taken";
+  const pkg = offer.kind === "plugin" ? pluginOf(setup, offer.plugin) : setup.packages.find((it) => it.key === marketKey(offer.item));
+  // Beside **No projeto**, the source can already have another one.
+  const version = installed && pkg ? pkg.version : offered;
+  const Icon = icons[kind];
   return (
-    <article aria-label={name} className="flex gap-3 py-4">
+    <article aria-label={label} className="flex gap-3 py-4">
       <Icon className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold text-ink"><Foreign>{item.id}</Foreign></h3>
+            <h3 className="text-sm font-semibold text-ink"><Foreign>{name}</Foreign></h3>
             <p className="text-muted">
-              {item.server ? "MCP" : "Skill"} · <Foreign>{packageOrigin({ ...item, known: true, builtin: false })}</Foreign>
+              {kinds[kind]} · <Foreign>{packageOrigin({ source, version: version ?? "", known: true, builtin: false })}</Foreign>
             </p>
           </div>
-          {state === "installed" ? (
+          {installed ? (
             <span className="inline-flex shrink-0 items-center gap-1 text-success">
-              <Check className="size-3.5" aria-hidden="true" />{ofScope(scope)}{isActive ? "" : " · desligado"}
+              <Check className="size-3.5" aria-hidden="true" />{ofScope(scope)}{pkg?.items.some(isOn) ? "" : " · desligado"}
             </span>
-          ) : state === "available" && canInstall && (
-            <ActionButton className={primary} label={`Instalar ${name}`} locked={locked} onClick={() => onInstall(item)}>Instalar</ActionButton>
+          ) : canInstall && !blocked && !isTaken && (
+            <ActionButton className={primary} label={`Instalar ${label}`} locked={locked} onClick={() => onInstall(offer)}>Instalar</ActionButton>
           )}
         </div>
-        {item.summary && <Described text={item.summary} />}
-        {item.warning && <p className="text-warning"><Foreign>{item.warning}</Foreign></p>}
-        {state === "taken" && (
+        {summary && <Described text={summary} />}
+        {offer.kind === "plugin"
+          ? blocked && <p className="text-muted">Não compatível com o Braid: <Foreign>{offer.plugin.blocked!}</Foreign>.</p>
+          : offer.item.warning && <p className="text-warning"><Foreign>{offer.item.warning}</Foreign></p>}
+        {isTaken && (
           <p className="text-muted">
-            {scope.kind === "default" ? "O padrão" : "O projeto"} já tem {item.server ? "um MCP" : "uma skill"} com este nome, de outra fonte. Remova em Instalados para instalar este recurso.
+            {scope.kind === "default" ? "O padrão" : "O projeto"} já tem {kind === "mcp" ? "um MCP" : "uma skill"} com este nome, de outra fonte. Remova em Instalados para instalar este recurso.
           </p>
         )}
-        <PageLink label="Documentação" name={item.id} url={item.docs} />
-      </div>
-    </article>
-  );
-}
-
-/** Without a button, because no screen shows its review yet. */
-function PluginOffer({ plugin }: { plugin: MarketplacePlugin }) {
-  const { name, source, version, summary, docs, blocked } = plugin;
-  return (
-    <article aria-label={itemName({ kind: "plugin", name })} className="flex gap-3 py-4">
-      <Package className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <h3 className="text-sm font-semibold text-ink"><Foreign>{name}</Foreign></h3>
-        <p className="text-muted">
-          Plugin · <Foreign>{packageOrigin({ source, version: version ?? "", known: true, builtin: false })}</Foreign>
-        </p>
-        {summary && <Described text={summary} />}
-        {blocked && <p className="text-muted">Não compatível com o Braid: {blocked}.</p>}
-        <PageLink label="Documentação" name={name} url={docs} />
+        {docs && <PageLink label="Documentação" name={name} url={docs} />}
       </div>
     </article>
   );

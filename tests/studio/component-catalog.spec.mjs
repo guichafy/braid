@@ -2458,12 +2458,13 @@ test("sources discover new resources, keep their choice and never take what is i
   await install(page, "MCP memory");
   await page.evaluate(() => { window.marketplaceOffline = true; });
   await button(market, "Atualizar online").click();
-  await expect(market.getByRole("status")).toContainText("catálogo local");
+  await expect(market.getByRole("status")).toContainText("nem todas as fontes foram lidas");
+  await expect(market.getByRole("list", { name: "Fontes com problema" }).getByRole("listitem")).toHaveText([/^shadcn\/ui, .*Model Context Protocol: Offline$/]);
   await expect(market.getByRole("article", { name: "MCP memory" })).toContainText("No projeto");
   expect(await sentPackages(page)).toEqual(expect.arrayContaining(["skill frontend-design", "mcp memory"]));
 });
 
-test("plugins of a source are listed without a way to install them", async ({ page }) => {
+test("plugins of a source are listed apart from the skills, and only a compatible one can be installed", async ({ page }) => {
   const source = "team/plugins";
   await page.evaluate((id) => {
     window.marketplace.sources.push({ id, name: "Plugins da equipe", enabled: true, custom: false });
@@ -2481,7 +2482,8 @@ test("plugins of a source are listed without a way to install them", async ({ pa
   await expect(row("outra-skill")).toContainText("Plugin · team/plugins · versão 1.2.0");
   await expect(row("outra-skill")).toContainText("<img src=x onerror=alert(1)> **Revisa**");
   await expect(row("xcode")).toContainText("Não compatível com o Braid: Executa um comando para ser lido.");
-  await expect(market.getByRole("button", { name: /Instalar/ })).toHaveCount(0);
+  await expect(market.getByRole("button", { name: /Instalar/ })).toHaveText(["Instalar"]);
+  await expect(button(row("outra-skill"), "Instalar Plugin outra-skill")).toBeVisible();
   await market.getByLabel("Filtrar por tipo").selectOption("Todos");
   // The skill with the same name is another thing.
   await install(page, "Skill outra-skill");
@@ -2491,6 +2493,79 @@ test("plugins of a source are listed without a way to install them", async ({ pa
   await page.getByText(/^Gerenciar fontes/).click();
   await page.getByLabel("Plugins da equipe").uncheck();
   await expect(market.getByText(/Nenhum recurso encontrado/)).toBeVisible();
+});
+
+test("hundreds of plugins stay quick to search, and more rows come with the keyboard", async ({ page }) => {
+  const source = "anthropics/skills";
+  const plugin = (name, more) => ({ source, name, version: null, summary: "", docs: "https://github.com/anthropics/skills", blocked: null, ...more });
+  await openExplorer(page, [
+    plugin("a-blocked", { blocked: "Distribuído pelo npm" }),
+    plugin("zeta-review", { summary: "Revisão de código" }),
+    ...Array.from({ length: 300 }, (_, index) => plugin(`plugin-${index}`, { summary: index === 7 ? "Combina com review" : "" })),
+  ]);
+  const market = page.getByRole("region", { name: "Explorar" });
+  const rows = market.getByRole("article");
+  const status = market.getByRole("status");
+  await expect(status).toHaveText("305 de 305 recursos · mostrando 40");
+  await expect(rows).toHaveCount(40);
+  await button(market, "Mostrar mais 40").focus();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(80);
+  // The keyboard and the screen reader go on from the first new one.
+  await expect(rows.nth(40)).toBeFocused();
+  const search = market.getByLabel("Buscar em Explorar");
+  await search.fill("plugin");
+  await expect(rows).toHaveCount(40);
+  // Without accents, and the one that has it in the name comes first.
+  await search.fill("REVISAO");
+  await expect(rows).toHaveCount(1);
+  await search.fill("review");
+  await expect(rows.first()).toHaveAccessibleName("Plugin zeta-review");
+  await expect(rows).toHaveCount(2);
+  await search.fill("nada-disso");
+  await expect(market.getByText(/Nenhum recurso encontrado/)).toBeVisible();
+  await search.fill("");
+  await market.getByLabel("Filtrar por tipo").selectOption("Plugins");
+  await expect(status).toHaveText("302 de 305 recursos · mostrando 40");
+  while (await button(market, /^Mostrar mais/).count()) await button(market, /^Mostrar mais/).click();
+  await expect(rows).toHaveCount(302);
+  await expect(rows.last()).toHaveAccessibleName("Plugin a-blocked");
+  await expect(status).toHaveText("302 de 305 recursos");
+});
+
+test("each source that failed says why, and so does a new one that was read in part", async ({ page }) => {
+  await openExplorer(page, [{ source: "team/tools", id: "layout", docs: "https://example.org/docs", version: "a".repeat(40), summary: "Layout" }]);
+  const market = page.getByRole("region", { name: "Explorar" });
+  const failed = market.getByRole("list", { name: "Fontes com problema" }).getByRole("listitem");
+  await expect(failed).toHaveCount(0);
+  const [limit, plugins] = ["O GitHub recusou a consulta. Tente de novo em 12 minutos.", "Os plugins não foram lidos. O arquivo tem um erro."];
+  await page.evaluate(([limit, plugins]) => {
+    window.unavailableSources = [
+      { source: "anthropics/skills", reason: limit }, { source: "vercel-labs/agent-skills", reason: limit },
+      { source: "modelcontextprotocol/servers", reason: plugins },
+    ];
+  }, [limit, plugins]);
+  await button(market, "Atualizar online").click();
+  // The same reason is said once.
+  await expect(failed).toHaveCount(2);
+  await expect(failed.first()).toContainText("Anthropic");
+  await expect(failed.first()).toContainText(limit);
+  await expect(failed.last()).toContainText(plugins);
+  await expect(market.getByRole("article")).toHaveCount(3);
+  await page.evaluate((problem) => {
+    window.unavailableSources = [];
+    window.previewProblem = problem;
+  }, plugins);
+  await button(market, "Atualizar online").click();
+  await expect(market.getByRole("status")).toHaveText("3 de 3 recursos");
+  await expect(failed).toHaveCount(0);
+  await page.getByText(/^Gerenciar fontes/).click();
+  await button(page, "Adicionar fonte").click();
+  await page.getByLabel("Repositório público do GitHub").fill("team/tools");
+  await button(page, "Verificar fonte").click();
+  await expect(page.getByText(`Só uma parte da fonte foi lida. ${plugins}`)).toBeVisible();
+  await button(page, "Confiar e adicionar").click();
+  await expect(failed).toHaveText([new RegExp(`^.*: ${plugins}$`)]);
 });
 
 test("a source of the person is previewed before it is trusted, and can be removed", async ({ page }) => {

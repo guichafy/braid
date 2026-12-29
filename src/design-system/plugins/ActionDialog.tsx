@@ -4,7 +4,9 @@ import { ActionButton } from "./controls";
 interface Props {
   title: string;
   children: ReactNode;
-  confirm: string;
+  /** Without it there is only the way out. */
+  confirm?: string;
+  dismiss?: string;
   /** Closing waits for the answer, which is shown here. */
   pending: boolean;
   /** There is still nothing to confirm. */
@@ -15,7 +17,7 @@ interface Props {
 }
 
 /** Confirms a change and stays open while it can be refused. Escape is the same as **Cancelar**. */
-export function ActionDialog({ title, children, confirm, pending, locked = false, error, onConfirm, onClose }: Props) {
+export function ActionDialog({ title, children, confirm, dismiss = "Cancelar", pending, locked = false, error, onConfirm, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   useEffect(() => {
@@ -41,11 +43,13 @@ export function ActionDialog({ title, children, confirm, pending, locked = false
       <div className="shrink-0 space-y-3 border-t border-line px-6 py-4 text-[13px]">
         {error && <p role="alert" className="text-danger wrap-anywhere">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2 font-medium">
-          <ActionButton className="rounded-lg px-4 py-2 hover:bg-hover" locked={pending} onClick={onClose}>Cancelar</ActionButton>
-          <ActionButton className="rounded-lg bg-action px-4 py-2 text-white hover:bg-action-hover"
-            locked={pending || locked} onClick={onConfirm}>
-            {pending ? "Aguarde…" : confirm}
-          </ActionButton>
+          <ActionButton className="rounded-lg px-4 py-2 hover:bg-hover" locked={pending} onClick={onClose}>{dismiss}</ActionButton>
+          {confirm && (
+            <ActionButton className="rounded-lg bg-action px-4 py-2 text-white hover:bg-action-hover"
+              locked={pending || locked} onClick={onConfirm}>
+              {pending ? "Aguarde…" : confirm}
+            </ActionButton>
+          )}
         </div>
       </div>
     </dialog>

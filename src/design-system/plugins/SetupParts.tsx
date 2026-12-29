@@ -1,12 +1,14 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { MonitorCog } from "lucide-react";
 import { marketKey } from "../../lib/agentSetup";
 import { api } from "../../lib/tauri";
-import type { AgentSetup, SetupPackage } from "../../types";
+import type { AgentSetup, PackageReview, SetupPackage } from "../../types";
 import { ActionButton, Foreign, Group, Refusal, Switch } from "./controls";
 import { PackageList } from "./PackageList";
+import type { Download } from "./PluginReview";
 import { SetupDialog, type Asked } from "./SetupDialog";
 import type { SetupChanges, useAgentSetup } from "./useAgentSetup";
+import type { Updates } from "./usePackageUpdates";
 
 type Reading = ReturnType<typeof useAgentSetup>;
 
@@ -25,6 +27,18 @@ export function useAsked({ changes, latest, clearFailure }: Reading, busy: boole
     }
   }, [asked, changes.pending]);
 
+  // A second download of the same plugin would end the first, whichever came last.
+  const downloads = useRef(new Map<string, Promise<PackageReview>>());
+  const { scope } = changes;
+  const download = useCallback<Download>((source, name) => {
+    const key = JSON.stringify([scope, source, name]);
+    const known = downloads.current.get(key);
+    if (known) return known;
+    const review = api.reviewPackage(scope, source, name).finally(() => downloads.current.delete(key));
+    downloads.current.set(key, review);
+    return review;
+  }, [scope]);
+
   function close() {
     setAsked(undefined);
     clearFailure();
@@ -39,8 +53,8 @@ export function useAsked({ changes, latest, clearFailure }: Reading, busy: boole
     root,
     ask: setAsked,
     dialog: asked && (
-      <SetupDialog asked={asked} scope={changes.scope} pending={changes.pending === "dialog"} locked={busy || !!changes.pending}
-        confirm={confirm} onClose={close} error={changes.failure?.at === "dialog" ? changes.failure.message : ""} />
+      <SetupDialog asked={asked} scope={scope} pending={changes.pending === "dialog"} locked={busy || !!changes.pending}
+        confirm={confirm} download={download} clearError={clearFailure} onClose={close} error={changes.failure?.at === "dialog" ? changes.failure.message : ""} />
     ),
   };
 }
@@ -106,6 +120,7 @@ interface ItemsProps {
   setup: AgentSetup;
   locked: boolean;
   changes: SetupChanges;
+  updates: Updates;
   /** Why something that is on stays out, by `<package>/<item>`. */
   reasons?: Map<string, string>;
   /** Without a project there is nothing to turn on, except in a default. */
@@ -117,13 +132,16 @@ interface ItemsProps {
 const nobodySaid = new Map<string, string>();
 
 /** The plugins, and the skills and MCP servers apart from them, of a project or of a default. */
-export function SetupItems({ setup, locked, changes, reasons = nobodySaid, hasRepo = true, onExplore, onAsk }: ItemsProps) {
+export function SetupItems({ setup, locked, changes, updates, reasons = nobodySaid, hasRepo = true, onExplore, onAsk }: ItemsProps) {
   const plugins = setup.packages.filter((pkg) => pkg.kind === "plugin");
   const loose = setup.packages.filter((pkg) => pkg.kind !== "plugin");
   const list = {
-    all: setup.packages, connected: setup.connected, locked, changes, reasons, onExplore,
+    all: setup.packages, connected: setup.connected, locked, changes, updates, reasons, onExplore,
     isApprovable: (pkg: SetupPackage) => setup.connects.some(({ id }) => id.startsWith(`${pkg.key}/`)),
-    isOffered: (pkg: SetupPackage) => setup.market.items.some((item) => marketKey(item) === pkg.key),
+    isOffered: (pkg: SetupPackage) => setup.market.items.some((item) => marketKey(item) === pkg.key)
+      || setup.market.plugins.some(({ name, blocked }) => !blocked && `plugin:${name}` === pkg.key),
+    isEnabled: (source: string) => setup.market.sources.some(({ id, enabled }) => id === source && enabled),
+    onPlugin: ({ source, entry }: SetupPackage) => entry !== null && onAsk({ kind: "plugin", shown: setup, source, name: entry }),
     onReview: (pkg: SetupPackage, ids?: string[]) => onAsk({ kind: "items", shown: setup, key: pkg.key, ids }),
     onRemove: (pkg: SetupPackage) => onAsk({ kind: "remove", shown: setup, pkg }),
   };

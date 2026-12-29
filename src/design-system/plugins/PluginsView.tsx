@@ -10,9 +10,11 @@ import { ActionButton, Foreign, Group } from "./controls";
 import { DefaultCard } from "./DefaultCard";
 import { DeliveryView } from "./DeliveryView";
 import { RepositoryList } from "./RepositoryList";
+import { toInstall } from "./SetupDialog";
 import { SetupItems, SetupNotes, useAsked, Views } from "./SetupParts";
 import { BuiltinNotice, DefaultNotice } from "./UpdateNotices";
 import { projectScope, useAgentSetup, useDelivery } from "./useAgentSetup";
+import { usePackageUpdates } from "./usePackageUpdates";
 
 interface Props {
   /** Folder of the project on the screen. */
@@ -47,6 +49,7 @@ export function PluginsView({
   const reading = useAgentSetup({ config, busy, revision: defaultsRevision });
   const { setup, loadError, reload, changes, clearFailure } = reading;
   const delivery = useDelivery(setup, agent.session, config, hasRepo);
+  const updates = usePackageUpdates(setup, projectScope, hasRepo);
   const [query, setQuery] = useState("");
   const { root, ask, dialog } = useAsked(reading, busy);
   const repository = useRef<HTMLElement>(null);
@@ -97,7 +100,7 @@ export function PluginsView({
                     onConnect={() => void changes.change("connect", () => api.connectToolkit(setup.connects))} />
                 </>
               )}
-              <SetupItems setup={setup} locked={locked} changes={changes} reasons={reasons} hasRepo={hasRepo} onAsk={ask}
+              <SetupItems setup={setup} locked={locked} changes={changes} updates={updates} reasons={reasons} hasRepo={hasRepo} onAsk={ask}
                 onExplore={(name) => {
                   setQuery(name);
                   onPage("Explorar");
@@ -126,7 +129,7 @@ export function PluginsView({
           )}
           {setup && page === "Explorar" && (
             <ToolkitMarketplace setup={setup} scope={projectScope} hasRepo={hasRepo} locked={locked} initialQuery={query} onChanged={reload}
-              onInstall={(item) => ask({ kind: "install", shown: setup, item })} />
+              onInstall={(offer) => ask(toInstall(setup, offer))} />
           )}
           {hasRepo && page === "O que o agente recebe" && (
             <DeliveryView {...delivery} repository={setup?.repository ?? []} config={config} session={agent.session} onReload={delivery.reload} />

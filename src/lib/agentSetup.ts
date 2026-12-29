@@ -166,6 +166,9 @@ const byOrder = (_: unknown, order: number) => `, ${order + 1}`;
 export const distinctNames = (items: Pick<RepositoryItem, "id" | "kind" | "name" | "path">[]) =>
   toldApart(items, itemName, [(item) => ` em ${item.path}`, byOrder]);
 
+/** The same for the items of one package. Two hooks can have the same event. */
+export const itemNames = (items: Pick<SetupItem, "id" | "kind" | "name">[]) => toldApart(items, itemName, [byOrder]);
+
 /** By key, how to call each default. The name of a profile comes from the repository, which can give the same one to
  *  two of them, or the one of shadcn/ui. */
 export const defaultNames = (defaults: ToolkitDefault[]) => toldApart(
