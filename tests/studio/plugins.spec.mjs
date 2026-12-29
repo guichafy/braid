@@ -2633,6 +2633,75 @@ async function turnInDefault(page, name, on) {
   await expect(item).toBeChecked({ checked: on });
 }
 
+const discard = (page) => page.getByRole("dialog", { name: "Descartar as alterações do agente?", exact: true });
+const agentArgs = (page) => settings(page).getByLabel("Argumentos", { exact: true });
+const leaving = {
+  "a click outside": (page) => page.mouse.click(4, 4),
+  "Escape": (page) => page.keyboard.press("Escape"),
+  "the close button": closeSettings,
+};
+
+/** As in WKWebView without `closedby`, where the app itself closes on a click outside. */
+const withoutClosedBy = (page) => page.addInitScript(() => {
+  delete HTMLDialogElement.prototype.closedBy;
+  const set = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    if (name !== "closedby") set.call(this, name, value);
+  };
+});
+
+for (const [name, leave, prepare] of [
+  ...Object.entries(leaving),
+  ["a click outside in an engine without closedby", leaving["a click outside"], withoutClosedBy],
+]) {
+  test(`${name} asks before losing what was typed about the agent`, async ({ page }) => {
+    if (prepare) {
+      await prepare(page);
+      await page.reload();
+      await button(page, "Abrir projeto").click();
+    }
+    await settingsButton(page).click();
+    const before = await agentArgs(page).inputValue();
+    // With nothing typed there is nothing to ask.
+    await leave(page);
+    await expect(settings(page)).toBeHidden();
+    await expect(discard(page)).toHaveCount(0);
+
+    await settingsButton(page).click();
+    await agentArgs(page).fill("acp --rascunho");
+    await leave(page);
+    await expect(discard(page)).toBeVisible();
+    await button(discard(page), "Cancelar").click();
+    await expect(discard(page)).toHaveCount(0);
+    await expect(agentArgs(page)).toHaveValue("acp --rascunho");
+
+    await leave(page);
+    await button(discard(page), "Descartar").click();
+    await expect(settings(page)).toBeHidden();
+    await expect(discard(page)).toHaveCount(0);
+    await settingsButton(page).click();
+    await expect(agentArgs(page)).toHaveValue(before);
+  });
+}
+
+test("the draft of the agent is asked about from the other section too, and not after Cancelar or saving", async ({ page }) => {
+  await settingsButton(page).click();
+  await agentArgs(page).fill("acp --rascunho");
+  await settingsSection(page, "Design Systems").click();
+  await closeSettings(page);
+  await button(discard(page), "Cancelar").click();
+  await expect(settings(page)).toBeVisible();
+  await settingsSection(page, "Agente").click();
+  await button(settings(page), "Cancelar").click();
+  await expect(settings(page)).toBeHidden();
+
+  await settingsButton(page).click();
+  await agentArgs(page).fill("acp --salvo");
+  await saveSettings(page).click();
+  await expect(settings(page)).toBeHidden();
+  await expect(discard(page)).toHaveCount(0);
+});
+
 test("the default is edited in Settings without a project", async ({ page }) => {
   await page.reload();
   await addPlugin(page, { on: [] });
@@ -2772,12 +2841,13 @@ test("a draft of the agent settings survives a visit to Design Systems", async (
   await expect(settings(page)).toBeHidden();
   expect(await page.evaluate(() => window.savedConfigs.at(-1).args)).toEqual(["acp", "--sandbox"]);
 
-  // Closing leaves a draft behind, in any section.
+  // Giving up a draft leaves it behind, in any section.
   await settingsButton(page).click();
   await expect(settingsSection(page, "Agente")).toHaveAttribute("aria-pressed", "true");
   await args.fill("acp --cloud");
   await settingsSection(page, "Design Systems").click();
   await closeSettings(page);
+  await button(discard(page), "Descartar").click();
   await settingsButton(page).click();
   await expect(args).toHaveValue("acp --sandbox");
 });
