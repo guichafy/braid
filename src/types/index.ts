@@ -1074,7 +1074,8 @@ export interface AcpSessionInfo {
   failed: string[];
   details: {
     options: AcpSetting[];
-    commands: { name: string; category: string | null; description?: string | null }[] | null;
+    /** `sent` marks a skill that Braid sent. */
+    commands: { name: string; category: string | null; description?: string | null; sent?: boolean }[] | null;
     plugins: { name: string; version: string | null; skills: string[] }[] | null;
     capabilities: string[];
     mcpTools: string[];

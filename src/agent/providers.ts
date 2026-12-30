@@ -186,18 +186,15 @@ export function presetConfig(
   };
 }
 
+/** The name of the product. An adapter announces the one of its package, so only a custom agent names itself. */
 export function agentDisplayName(
   config: AcpHarnessConfig,
   session?: Pick<AcpSessionInfo, "connected" | "isMock" | "agentName">,
 ): string {
-  if (session?.connected) {
-    if (session.isMock) return "Simulador local";
-    const name = session.agentName?.trim();
-    if (name) return name;
-    return PROVIDERS[resolveProvider(config)].label;
-  }
-  if (config.useMockAgent) return "Simulador local";
-  return PROVIDERS[resolveProvider(config)].label;
+  if (session?.connected ? session.isMock : config.useMockAgent) return "Simulador local";
+  const provider = resolveProvider(config);
+  const announced = provider === "custom" && session?.connected && session.agentName?.trim();
+  return announced || PROVIDERS[provider].label;
 }
 
 export function canShareCodeBrowser(config: AcpHarnessConfig): boolean {

@@ -29,6 +29,12 @@ export function sentServers({ sent }: Pick<AcpSessionInfo, "sent">): string[] {
   return sent.filter((entry) => !entry.startsWith("braid/")).flatMap((entry) => /^[^/]*\/mcp:(.+)@/.exec(entry)?.[1] ?? []);
 }
 
+/** Names of the skills in `sent`. The one of a skill of the repository is a path. */
+export function sentSkills({ sent }: Pick<AcpSessionInfo, "sent">): string[] {
+  const names = sent.flatMap((entry) => /^[^/]*\/skill:(.+)@/.exec(entry)?.[1].split("/").at(-1) ?? []);
+  return [...new Set(names)];
+}
+
 export function sessionEvent(current: AcpSessionInfo, event: AcpUiEvent) {
   if (event.eventType === "disconnected") return offline;
   if (event.eventType === "connected") return event.info;
