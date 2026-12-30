@@ -471,10 +471,12 @@ async fn a_server_only_takes_the_name_of_another_when_the_person_turns_it_on() {
 
 #[tokio::test]
 async fn a_late_download_cannot_replace_a_newer_review() {
+    use futures_util::FutureExt;
+
     let screen = screen().await;
     let host = Remote::default().tools(COMMIT, &plugin("tools", &["lint"], json!({}))).host().await;
     let mut left = std::pin::pin!(reviewed(&screen, &host, project()));
-    assert!(futures_util::poll!(&mut left).is_pending());
+    assert!(left.as_mut().now_or_never().is_none());
     let visible = reviewed(&screen, &host, project()).await.unwrap();
     let late = left.await;
     approved(&screen, project(), &visible, &["skill:lint"]).await.unwrap();
@@ -482,7 +484,7 @@ async fn a_late_download_cannot_replace_a_newer_review() {
 
     // The newer review can also be temporarily out of the list during a failed approval.
     let mut left = std::pin::pin!(reviewed(&screen, &host, project()));
-    assert!(futures_util::poll!(&mut left).is_pending());
+    assert!(left.as_mut().now_or_never().is_none());
     let visible = reviewed(&screen, &host, project()).await.unwrap();
     let (round, trying) = screen.state.reviews.take(&text(&visible["token"]), &project()).unwrap();
     let _ = left.await;
