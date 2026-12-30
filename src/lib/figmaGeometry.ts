@@ -11,6 +11,14 @@ import type {
   VectorPathData,
 } from "../types";
 
+/** Figma can store a scaled stroke as a closed outline alongside its network.
+ * Network centerlines are open. Keep authored paths without a network as strokes. */
+export function paintStrokeOutline(node: FigNode): FigNode {
+  if (node.nodeType !== "VECTOR" || !node.vectorNetwork || !node.vectorPaths?.length ||
+      !node.vectorPaths.every(path => path.isStroke && path.data.trimEnd().endsWith("Z"))) return node;
+  return { ...node, fills: node.strokes, strokes: [], vectorPaths: node.vectorPaths.map(path => ({ ...path, isStroke: false })) };
+}
+
 export function strokeCap(path: VectorPathData) {
   return path.strokeCap === "ROUND" ? "round" : path.strokeCap === "SQUARE" ? "square" : "butt";
 }

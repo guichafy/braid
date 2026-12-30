@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
-import { layerTrail } from "../lib/interactive";
-import { dragFrom, fire, fireAt, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
+import { layerTrail, screenDisplacement } from "../lib/interactive";
+import { usesSmartAnimate } from "./motion";
+import { afterSwap, dragFrom, fire, fireAt, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
 import type { ParsedFigDocument } from "../types";
 
 /** A smaller movement while pressing is still a click. */
@@ -27,19 +28,31 @@ interface Drag {
   focusId: string | null;
   axis: "x" | "y";
   distance: number;
+  followPointer: boolean;
   progress: number;
   animations: Animation[];
 }
 
-function dragBounds(stage: HTMLElement, path: string[], doc: ParsedFigDocument, before: Playback, next: Playback) {
+function dragDistance(stage: HTMLElement, path: string[], doc: ParsedFigDocument, before: Playback, next: Playback, axis: "x" | "y") {
+  const dimension = axis === "x" ? "width" : "height";
   let id = next.swaps !== before.swaps ? next.fade?.hostId : undefined;
   if (!id) {
     const screen = shownScreen(doc, before);
-    const trail = screen && layerTrail(screen, path.at(-1)!);
-    id = trail?.reverse().find((node) => node.interactions?.some((link) => link.trigger === "DRAG"))?.id;
+    const trail = screen ? layerTrail(screen, path.at(-1)!) : [];
+    while (trail.length && !trail.at(-1)!.interactions?.some(link => link.trigger === "DRAG")) trail.pop();
+    id = trail.at(-1)?.id;
+    if (screen && trail.length > 1 && next.step !== before.step && next.motion && usesSmartAnimate(next.motion.link)) {
+      const destination = shownScreen(doc, next);
+      const travel = destination && screenDisplacement(trail, destination)?.[axis];
+      const root = stage.querySelector("[data-playing] [data-fig-layer]");
+      if (travel && root && screen[dimension] > 0) {
+        const scale = root.getBoundingClientRect()[dimension] / screen[dimension];
+        return { size: Math.abs(travel) * scale, followPointer: true };
+      }
+    }
   }
   const layer = id && stage.querySelector(`[data-playing] [data-fig-layer="${CSS.escape(id)}"]`);
-  return (layer || stage).getBoundingClientRect();
+  return { size: (layer || stage).getBoundingClientRect()[dimension], followPointer: false };
 }
 
 function seek(drag: Drag) {
@@ -63,7 +76,8 @@ interface Press {
  * the latest playback and tells whether it did something. Clicks come from the pointer events because
  * a variant shown while pressing removes the pressed element, and the browser would not send the click.
  */
-export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply: (change: (old: Playback) => Playback) => boolean, onMiss: () => void) {
+export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, transitioning: boolean,
+  apply: (change: (old: Playback) => Playback) => boolean, onMiss: () => void) {
   const hovered = useRef<string[]>([]);
   const pointer = useRef({ x: NaN, y: NaN });
   const press = useRef<Press | null>(null);
@@ -87,11 +101,13 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
       clearTimeout(timer);
       timers.current.delete(key);
     }
+    // Preserve unrelated deadlines, but start new waits only when the destination has settled.
+    if (transitioning) return;
     for (const { key, layerId, delay } of due) {
       if (timers.current.has(key)) continue;
       timers.current.set(key, setTimeout(() => fireTimer(layerId), delay));
     }
-  }, [state, doc, dragging]);
+  }, [state, doc, dragging, transitioning]);
   useLayoutEffect(() => () => {
     timers.current.forEach(clearTimeout);
     timers.current.clear();
@@ -116,12 +132,11 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
       apply((old) => {
         const next = dragFrom(old, doc, pressed.path, gesture);
         if (next === old) return old;
-        const rect = dragBounds(stage, pressed.path, doc, old, next);
         const axis = Math.abs(gesture.x) >= Math.abs(gesture.y) ? "x" : "y";
-        const size = axis === "x" ? rect.width : rect.height;
+        const { size, followPointer } = dragDistance(stage, pressed.path, doc, old, next, axis);
         pressed.drag = {
           before: old, stage, focusId: document.activeElement?.getAttribute("data-fig-layer") ?? null,
-          axis, distance: Math.sign(gesture[axis]) * Math.max(1, size), progress: 0, animations: [],
+          axis, followPointer, distance: Math.sign(gesture[axis]) * Math.max(1, size), progress: 0, animations: [],
         };
         return next;
       });
@@ -163,6 +178,12 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
       const held = next.held.find((item) => item.link.trigger === "ON_PRESS");
       next = releaseHeld(next, doc, "ON_PRESS");
       if (cancelled || drag) return next;
+      // A hover swap can move the click to a child of the same knob between down and up.
+      const down = pressed.path.at(-1);
+      if (down && !path.includes(down) && next.held.some(item => item.link.trigger === "ON_HOVER" && item.hostId === next.fade?.hostId)) {
+        const replacement = afterSwap(next, doc, down);
+        if (replacement && path.includes(replacement)) return fire(next, doc, path, "ON_CLICK");
+      }
       // As in the browser, a click belongs to the layers that got both the press and the release.
       const clicked = held && path.includes(held.hostId) ? pressed.path : pressed.path.filter((id, index) => path[index] === id);
       return fire(next, doc, clicked, "ON_CLICK");
@@ -199,7 +220,10 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
       }
       const drag = press.current?.drag;
       if (!drag) return;
-      for (const animation of animations) animation.pause();
+      for (const animation of animations) {
+        animation.pause();
+        if (drag.followPointer) animation.effect?.updateTiming({ easing: "linear" });
+      }
       drag.animations.push(...animations);
       seek(drag);
     },

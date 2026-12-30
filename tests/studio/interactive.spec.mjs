@@ -481,3 +481,96 @@ test("cancelling a Back drag restores the scrolled visit and keeps the previous 
   await button(player(page), "Reiniciar").click();
   await expect.poll(position).toBe(0);
 });
+
+test("a destination timer starts after its incoming animation finishes", async ({ page }) => {
+  await page.clock.install();
+  await open(page, undefined, () => {
+    const [home, end] = window.prototypeDocument.pages[0].children;
+    const exit = home.children.find(node => node.id === "exit").interactions[0];
+    Object.assign(exit, { transition: "SMART_ANIMATE", durationMs: 10000 });
+    end.interactions = [{ ...exit, trigger: "AFTER_TIMEOUT", timeoutMs: 2000, destinationId: home.id, transition: "INSTANT_TRANSITION" }];
+  });
+  await button(page, "Reproduzir").click();
+  await played(page, "exit").click();
+  const stage = player(page).locator("[data-prototype-stage]").first();
+  await stage.evaluate(el => el.getAnimations({ subtree: true }).forEach(animation => animation.pause()));
+  await page.clock.fastForward(3000);
+  await twoFrames(page);
+  expect(await played(page, "end").count()).toBe(1);
+  await stage.evaluate(el => el.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+  await expect(player(page).locator('[data-fig-layer="home"]')).toHaveCount(0);
+  await page.clock.fastForward(2500);
+  await expect(played(page, "home")).toBeVisible();
+});
+
+for (const throughIcon of [false, true]) {
+  test(`Smart Animate drag follows the handle's travel${throughIcon ? " through a decorative icon" : ""}`, async ({ page }) => {
+    await open(page, undefined, () => {
+      const [home, end] = window.prototypeDocument.pages[0].children;
+      const handle = home.children.find(node => node.id === "exit");
+      Object.assign(handle, { x: 20, width: 55, height: 55 });
+      Object.assign(handle.interactions[0], { trigger: "DRAG", transition: "SMART_ANIMATE" });
+      home.children = [handle, { ...handle, id: "icon", name: "Arrow", x: 30, y: 220, width: 35, height: 15, interactions: [] }];
+      end.children = [{ ...handle, id: "moved", x: 245, interactions: [] }];
+    });
+    await button(page, "Reproduzir").click();
+    const box = await played(page, "exit").boundingBox();
+    const x = box.x + 27, y = box.y + (throughIcon ? 27 : 10);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 56, y);
+    await twoFrames(page);
+    const moved = await played(page, "moved").boundingBox();
+    expect(moved?.x).toBeCloseTo(box.x + 56, 0);
+    await page.mouse.up();
+    await expect.poll(async () => (await played(page, "moved").boundingBox()).x).toBeCloseTo(box.x + 225, 0);
+  });
+}
+
+test("Smart Animate moves the knob while the instance's stacked solid fills change", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home, , , , variants] = window.prototypeDocument.pages[0].children;
+    const [idle, , done] = variants.children;
+    const instance = home.children.find(child => child.id === "inner");
+    const white = { ...idle.children[0].fills[0], color: { r: 1, g: 1, b: 1, a: 1 } };
+    const fills = r => [white, { ...white, opacity: 0.8, color: { r, g: 0, b: 0, a: 1 } }];
+    idle.fills = instance.fills = fills(0);
+    done.fills = fills(1);
+    done.children[0].x = 40;
+    instance.children[0].interactions = idle.children[0].interactions = [
+      { ...idle.children[0].interactions[1], transition: "SMART_ANIMATE", easing: "LINEAR", durationMs: 5000 },
+    ];
+  });
+  await button(page, "Reproduzir").click();
+  await played(page, "inner-idle-knob").click();
+  const knob = played(page, "inner/done-knob");
+  const middle = await knob.evaluate(el => {
+    const host = el.closest('[data-fig-layer="inner"]');
+    for (const animation of host.getAnimations({ subtree: true })) {
+      animation.pause();
+      animation.currentTime = 2500;
+    }
+    return [el.getBoundingClientRect().left - host.getBoundingClientRect().left, getComputedStyle(host).backgroundColor];
+  });
+  expect(middle).toEqual([20, "rgb(153, 51, 51)"]);
+});
+
+test("a click survives the hover variant replacing the pressed layer before pointerup", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home, , , , variants] = window.prototypeDocument.pages[0].children;
+    const [idle, over] = variants.children;
+    const instance = home.children.find(child => child.id === "inner");
+    const [press, click] = idle.children[0].interactions;
+    instance.children[0].interactions = idle.children[0].interactions = [{ ...press, trigger: "ON_HOVER" }, click];
+    // The hover variant moves the click from the knob to its inner face.
+    over.children[0].children = [{ ...over.children[0], id: "face", name: "Face", interactions: [click] }];
+  });
+  await button(page, "Reproduzir").click();
+  await played(page, "inner-idle-knob").evaluate(el => {
+    for (const name of ["pointermove", "pointerdown"]) {
+      el.dispatchEvent(new PointerEvent(name, { bubbles: true, pointerId: 3, pointerType: "mouse", clientX: 12 }));
+    }
+  });
+  await played(page, "inner/face").dispatchEvent("pointerup", { pointerId: 3, pointerType: "mouse" });
+  await expect(played(page, "inner/done-knob")).toBeVisible();
+});

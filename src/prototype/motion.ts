@@ -1,4 +1,4 @@
-import type { PrototypeLink } from "../types";
+import type { FigNode, PrototypeLink } from "../types";
 
 const DIRECTIONAL = /^(MOVE|SLIDE|PUSH)_(FROM|OUT_TO)_(LEFT|RIGHT|TOP|BOTTOM)$/;
 
@@ -98,17 +98,27 @@ export interface TransitionFrames {
 export function transitionFrames(link: PrototypeLink, reverse: boolean): TransitionFrames | null {
   if (link.transition === "INSTANT_TRANSITION" || !Number.isFinite(link.durationMs) || link.durationMs <= 0) return null;
   const base = { duration: Math.min(link.durationMs, 10000), easing: easingOf(link) ?? "ease-out" };
+  const frames = directionalFrames(link, reverse);
+  return frames ? { ...base, ...frames }
+    : { ...base, enterOnTop: true, enter: [{ opacity: 0 }, { opacity: 1 }], leave: [{ opacity: 1 }, { opacity: 1 }] };
+}
+
+export function directionalFrames(link: PrototypeLink, reverse: boolean, screen?: Pick<FigNode, "width" | "height">) {
   const [, kind, path, side] = direction(link) ?? [];
-  if (!kind) {
-    return { ...base, enterOnTop: true, enter: [{ opacity: 0 }, { opacity: 1 }], leave: [{ opacity: 1 }, { opacity: 1 }] };
-  }
+  if (!kind) return null;
   const axis = side === "LEFT" || side === "RIGHT" ? "X" : "Y";
   const sign = side === "LEFT" || side === "TOP" ? -1 : 1;
-  const at = (percent: number) => ({ transform: percent ? `translate${axis}(${percent}%)` : "none" });
+  const at = (percent: number): Keyframe => {
+    if (!screen) return { transform: percent ? `translate${axis}(${percent}%)` : "none" };
+    // A layer moves by the screen's extent, independently of its own size and rotation.
+    return { translate: axis === "X" ? `${screen.width * percent / 100}px` : `0px ${screen.height * percent / 100}px` };
+  };
   const over = [at(sign * 100), at(0)];
-  const under = [at(0), at(kind === "PUSH" ? sign * -100 : kind === "SLIDE" ? sign * -30 : 0)];
+  const under = kind === "SLIDE"
+    ? [{ ...at(0), filter: "brightness(1)" }, { ...at(sign * -25), filter: "brightness(0.5)" }]
+    : [at(0), at(kind === "PUSH" ? sign * -100 : 0)];
   const enterOnTop = (path === "FROM") !== reverse;
   return enterOnTop
-    ? { ...base, enterOnTop, enter: over, leave: under }
-    : { ...base, enterOnTop, enter: under.reverse(), leave: over.reverse() };
+    ? { enterOnTop, enter: over, leave: under }
+    : { enterOnTop, enter: under.reverse(), leave: over.reverse() };
 }
