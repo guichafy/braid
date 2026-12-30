@@ -10,6 +10,26 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 
+#[test]
+fn isolated_keyring_round_trip() {
+    let id = "round-trip";
+    let credential = keyring::mock::default_credential_builder()
+        .build(None, "braid-vault-test", id)
+        .unwrap();
+    let vault = SystemVault {
+        id,
+        entry: keyring::Entry::new_with_credential(credential),
+    };
+    let value = uuid::Uuid::new_v4().to_string();
+
+    assert!(vault.get(id).unwrap().is_none());
+    vault.set(id, &value).unwrap();
+    assert!(vault.get(id).unwrap().as_ref() == Some(&value));
+    vault.remove(id).unwrap();
+    assert!(vault.get(id).unwrap().is_none());
+    vault.remove(id).unwrap();
+}
+
 /// The vault of the tests.
 #[derive(Default)]
 pub struct MemoryVault {

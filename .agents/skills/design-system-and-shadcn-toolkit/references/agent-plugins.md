@@ -67,4 +67,4 @@ Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project
 - O valor é salvo como foi digitado. Recuse, ao salvar, quebras de linha, caracteres de controle, `${` (também o que se forma com o texto do autor, em `takes_value`) e mais de 1.280 unidades UTF-16, o limite do Windows.
 - Só `NoEntry` é uma chave ausente. Os outros erros são de acesso: o macOS informa uma recusa como `PlatformFailure`. Troque cada erro por um texto do app, porque `BadEncoding` leva os bytes do valor.
 - `Key` não tem `Debug`. Os valores lidos também entram em `Connection::secrets`, que os oculta nos erros do agente a partir de 4 caracteres.
-- `SystemVault` não existe na compilação de testes. Use `MemoryVault`, e nunca o cofre real.
+- Use `MemoryVault` nos testes de plugins. O teste de `SystemVault` só usa uma entrada simulada do `keyring` em memória. O acesso nativo fica fora da compilação de testes. Nunca use o cofre real.

@@ -30,31 +30,48 @@ pub(crate) trait Vault: Send + Sync {
     fn remove(&self, id: &str) -> AppResult<()>;
 }
 
-/// The tests are built without it, so that none of them can touch the keys of the person.
+/// Only production can open entries in the system vault.
 #[cfg(not(test))]
 pub(super) struct SystemVault;
 
-#[cfg(not(test))]
+// The mock keeps the value on the entry itself, so reuse it across operations.
+#[cfg(test)]
+struct SystemVault {
+    id: &'static str,
+    entry: keyring::Entry,
+}
+
 impl SystemVault {
-    /// The service has the name of the folder of the app data, so that a copy of the app with another one, for a
-    /// test by hand, has other keys.
-    fn with<T>(id: &str, work: impl FnOnce(keyring::Entry) -> keyring::Result<T>) -> AppResult<Option<T>> {
-        found(keyring::Entry::new(APP_DATA_DIR, id).and_then(work))
+    fn with<T>(
+        &self,
+        id: &str,
+        work: impl FnOnce(&keyring::Entry) -> keyring::Result<T>,
+    ) -> AppResult<Option<T>> {
+        #[cfg(not(test))]
+        {
+            // A build with a separate app data folder also uses a separate service.
+            found(keyring::Entry::new(APP_DATA_DIR, id).and_then(|entry| work(&entry)))
+        }
+        #[cfg(test)]
+        {
+            assert_eq!(id, self.id);
+            found(work(&self.entry))
+        }
     }
 }
 
-#[cfg(not(test))]
 impl Vault for SystemVault {
     fn get(&self, id: &str) -> AppResult<Option<String>> {
-        Self::with(id, |entry| entry.get_password())
+        self.with(id, keyring::Entry::get_password)
     }
 
     fn set(&self, id: &str, value: &str) -> AppResult<()> {
-        Self::with(id, |entry| entry.set_password(value))?.ok_or_else(|| invalid(LOCKED))
+        self.with(id, |entry| entry.set_password(value))?
+            .ok_or_else(|| invalid(LOCKED))
     }
 
     fn remove(&self, id: &str) -> AppResult<()> {
-        Self::with(id, |entry| entry.delete_credential()).map(drop)
+        self.with(id, keyring::Entry::delete_credential).map(drop)
     }
 }
 
@@ -79,7 +96,6 @@ const LOCKED: &str = "O cofre de senhas do sistema não está disponível, está
 
 /// Never uses the text of the error: `BadEncoding` has the value, and the others can have what the system wrote. The
 /// macOS tells a refusal of the person as a failure of the platform.
-#[cfg_attr(test, allow(dead_code))]
 fn found<T>(result: keyring::Result<T>) -> AppResult<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),

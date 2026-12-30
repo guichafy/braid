@@ -84,6 +84,8 @@ pnpm tauri:build
 | `pnpm check:harness` | Integridade de `AGENTS.md`, skills, paridade de comandos IPC e contagem de ferramentas MCP |
 | `pnpm icons` | Recria os ícones do app após editar `src/assets/braid.svg` |
 
+A CI compila o adaptador do cofre nativo no macOS, Windows e Linux. O [teste do cofre](docs/testes-e-qualidade.md#cofre-nos-três-sistemas) roda em memória nos três sistemas.
+
 Suítes opcionais (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-refresh`, `pnpm test:compat`), manutenção de fixtures/snapshots e análise estática com Semgrep (`pnpm lint:semgrep`, `pnpm test:semgrep`) estão documentadas em [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md).
 
 ## Documentação

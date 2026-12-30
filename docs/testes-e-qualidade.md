@@ -116,6 +116,19 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --features integration-
 - Em Unix, o teste de cancelamento acompanha os processos de instalação e seus filhos, a remoção do diretório temporário e a integridade do projeto. O último comando é opcional e requer rede, Node.js e npm. Confira que um teste foi executado. Ele consulta `@shadcn/calendar` e `@shadcn/button` nas duas bases, prepara o pacote real e compara todos os arquivos do diretório descartável, inclusive CSS, manifesto e lockfile. Não executa o componente nem instala no projeto.
 - No desktop, use `pnpm tauri:dev` com dois apps descartáveis, um por base, sem componentes na rota inicial. Busque **AvatarFallback**, edite as iniciais e o tamanho, compare prévia e JSX e salve uma mudança externa no TSX. Inclua e oculte um export próprio em **Gerenciar** e confira a escolha ao reabrir. Pare o Workbench antes de comparar os arquivos para evitar mudanças do cache do Vite. Atualize os registries e compare os cartões Accordion de CupertinoUI e shadcn/ui em claro e escuro. Confira se cada detalhe amplia a imagem da própria origem, sem pedir autorização. Em Calendar, clique em **Testar componente**, autorize, encerre, autorize novamente e clique em **Instalar**. Confira que o projeto continua intacto. Confirme a instalação, verifique o arquivo gravado, o número de cartões e a montagem pelo Vite. Abra **Revisar instalação** e confira a origem. Registre separadamente a plataforma e os resultados do Studio, do empacotador e da janela real.
 
+### Cofre nos três sistemas
+
+A [CI](../.github/workflows/tests.yml) compila a biblioteca Rust com o adaptador nativo do cofre no macOS 15 (job `rust`), no Windows Server 2025 e no Ubuntu 24.04 (jobs opcionais `vault`). No macOS, o teste faz parte da suíte Rust completa.
+
+O [teste isolado](../src-tauri/src/design_systems/plugins/secrets/tests.rs) grava, lê e apaga um valor temporário e repete a exclusão. Ele usa o simulador em memória do `keyring` com um serviço exclusivo de teste. A compilação verifica a integração com as bibliotecas nativas. Os diálogos, as permissões e a persistência do cofre do sistema ficam fora desse teste.
+
+Para repetir a verificação na plataforma atual, instale as dependências do projeto e execute na raiz:
+
+```bash
+cargo build --manifest-path src-tauri/Cargo.toml --locked --lib
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib isolated_keyring_round_trip
+```
+
 ### Comandos Rust opcionais
 
 ```bash
