@@ -195,7 +195,7 @@ export default function App() {
   const defaultKeysSeen = useCallback(() => setDefaultKeys([]), []);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [playback, setPlayback] = useState<{
-    docId: string; startId: string; selectedId: string | null; pinned: boolean;
+    session: number; docId: string; startId: string; selectedId: string | null; pinned: boolean;
   } | null>(null);
   const [clipboardSourcePath, setClipboardSourcePath] = useState<string | null>(null);
   const [readingSource, setReadingSource] = useState(false);
@@ -1491,8 +1491,9 @@ export default function App() {
     if (!document.activeElement?.closest("dialog[popover]")) void action();
   });
   const play = (startId: string | null) => {
-    if (playback) setPlayback({ ...playback, pinned: false });
-    else if (startId && selectedDoc) setPlayback({ docId: selectedDoc.id, startId, selectedId: selectedNodeId, pinned: false });
+    if (startId && selectedDoc) setPlayback({
+      session: (playback?.session ?? 0) + 1, docId: selectedDoc.id, startId, selectedId: selectedNodeId, pinned: false,
+    });
   };
   const hasTheme = inProject && activeDesignSystem?.spec === "shadcn-registry";
   const canvasView = (page: CanvasPage) => {
@@ -1772,7 +1773,7 @@ export default function App() {
               prototype={canvasPage === "prototype" && selectedDoc && selectedNode && (
                 <PrototypePanel doc={selectedDoc} node={selectedNode} onDispatchOps={handleDispatchOps}
                   onSelectNode={pickNode} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
-                  onPlay={() => play(startingScreen(selectedDoc, selectedNode.id))} />
+                  onPlay={() => playback ? setPlayback({ ...playback, pinned: false }) : play(startingScreen(selectedDoc, selectedNode.id))} />
               )}
               onImportImages={handleImageFiles}
               notify={notify}
@@ -2142,7 +2143,7 @@ export default function App() {
       )}
 
       {inProject && playback && selectedDoc?.id === playback.docId && (
-        <PrototypePlayer doc={selectedDoc} documents={workspace?.documents} startId={playback.startId}
+        <PrototypePlayer key={playback.session} doc={selectedDoc} documents={workspace?.documents} startId={playback.startId}
           selectedId={playback.selectedId} pinned={playback.pinned} besideInspector={inCanvasEditor && showInspector}
           onPin={(pinned) => setPlayback({ ...playback, pinned })} onClose={() => setPlayback(null)} />
       )}
