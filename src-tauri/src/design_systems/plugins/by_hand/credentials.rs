@@ -71,6 +71,10 @@ fn words(name: &str) -> Vec<String> {
 
 /// The last word tells what the value is: `--token-file` has a path, and `--max-tokens` a number.
 fn gives_secret(name: &str, value: &str) -> bool {
+    // The caller checks the declaration. A literal beside the reference still needs inspection.
+    if value.strip_prefix("${").and_then(|rest| rest.strip_suffix('}')).is_some_and(super::is_variable) {
+        return false;
+    }
     const SECRETS: [&str; 13] = [
         "token", "secret", "password", "passwd", "passphrase", "pwd", "pass", "pat", "bearer", "credential", "credentials", "authorization", "cookie",
     ];

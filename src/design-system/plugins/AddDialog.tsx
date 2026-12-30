@@ -116,8 +116,8 @@ export function AddDialog({ setup, blocked, download, locked, onSource, onClose,
             {server === "npm" ? (
               <>
                 {of("package", "Pacote", "Sem a versão, o Braid usa a mais recente do npm. Nos dois casos, ela fica fixa.", { placeholder: "@equipe/mcp ou mcp-docs@1.2.3" })}
-                {of("args", "Argumentos (opcional)", "Um por linha, com a opção e o valor dela em linhas separadas. Eles ficam visíveis na revisão, então não coloque credenciais aqui.", { lines: 3, placeholder: "--stdio" })}
-                {of("variables", "Variáveis (opcional)", "Só os nomes, um por linha. O valor é pedido depois da instalação.", { lines: 2, placeholder: "API_KEY" })}
+                {of("args", "Argumentos (opcional)", "Um por linha. Separe a opção e o valor em linhas diferentes. Para usar uma variável, escreva ${NOME} e declare o nome em Variáveis. Nunca digite a chave aqui. Outros programas do computador podem ver o valor passado por argumento.", { lines: 3 })}
+                {of("variables", "Variáveis (opcional)", "Só os nomes, um por linha. O valor é pedido depois da instalação.", { lines: 2 })}
               </>
             ) : (
               <>

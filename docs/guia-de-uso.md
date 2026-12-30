@@ -398,11 +398,15 @@ Use **Adicionar**, em **Instalados**, para o que não está em nenhuma fonte. O 
 
 **Revisar** mostra a mesma [revisão de um plugin](#revisar-um-plugin), e nada é salvo antes de você confirmar. Se algo não for aceito, o erro aparece ao lado do campo, e o que você digitou continua ali.
 
-Os argumentos ficam visíveis na revisão e na lista, então não coloque credenciais neles. O Braid recusa os que parecem uma, como `--token=…`, mas não reconhece todas e às vezes se engana. Informe só o nome da variável, e o valor é pedido depois. Escreva um argumento por linha: em `--porta 3000`, a opção e o valor são duas linhas.
-
 O endereço de um servidor remoto também aparece na revisão e fica nos dados do app, fora do cofre. Se o serviço põe a chave no próprio endereço, prefira um cabeçalho.
 
 O Braid não procura versões novas do que foi adicionado à mão. Para atualizar, adicione de novo o mesmo pacote, repositório ou servidor: a revisão abre como atualização e mostra o que muda.
+
+#### Variáveis nos argumentos de um MCP
+
+Em **MCP → Pacote do npm**, escreva um argumento por linha. Separe a opção e o valor em linhas diferentes. Se o servidor exigir uma chave por argumento, informe apenas o nome em **Variáveis** e use `${NOME}` em **Argumentos**, com as mesmas letras maiúsculas e minúsculas. O Braid recusa referências sem declaração ou com valor padrão. Informe a chave em **Instalados** depois de aprovar o MCP.
+
+**Outros programas do computador podem ver o valor passado por argumento.** Se o servidor aceitar a variável diretamente, prefira essa opção. O Braid só preenche a referência ao preparar a conexão. A revisão e a lista ocultam os argumentos que usam referências. Argumentos comuns continuam visíveis. Nunca digite credenciais nesse campo, pois o Braid pode não reconhecer todas.
 
 #### Informar a chave de um MCP
 
