@@ -595,11 +595,15 @@ test("pinned timers restart when the destination or interval changes in the insp
   await button(player(page), "Fixar prévia").click();
   const title = preview(page).getByRole("heading");
   await page.clock.fastForward(30000);
-  await link.getByLabel("Destino").selectOption("statement");
+  const destination = link.getByLabel("Destino");
+  await destination.selectOption("statement");
+  await expect(destination).toHaveValue("statement");
   await page.clock.fastForward(35000);
   await expect(title).toHaveText("Tela de Login");
-  await delay.fill("45000");
+  // Only the committed interval drops the leading zero. Wait for it before advancing the clock.
+  await delay.fill("045000");
   await delay.press("Enter");
+  await expect(delay).toHaveValue("45000");
   await page.clock.fastForward(30000);
   await expect(title).toHaveText("Tela de Login");
   await page.clock.fastForward(20000);
