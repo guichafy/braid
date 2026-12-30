@@ -22,6 +22,8 @@ export function changedFiles(cwd = process.cwd()) {
   return [...files];
 }
 
+const agentSpecs = ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server"];
+
 // First match wins. Some Studio inputs are embedded in Rust too.
 const areas = [
   [/^tests\/studio\/(live-react\.mjs|library-harness\.jsx)$/, ["component-catalog"]],
@@ -47,7 +49,8 @@ const areas = [
   [/^src\/(agent\/AgentMarkdown\.tsx|lib\/agentMarkdown\.ts)$/, ["code-ux", "chat-history"]],
   [/^src\/agent\/(CodeBrowser\.tsx|browser\.ts)$/, ["code-ux", "navigation", "run-project", "dev-server", "design-start"]],
   [/^src\/(design-system\/plugins\/|lib\/(agentSetup|pluginReview)\.ts$|shell\/ToolkitDefaults\.tsx$)/, ["plugins"]],
-  [/^src\/(agent\/|lib\/(commands|codeEditor|codeHighlight|previewContext)\.ts$)/, ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server"]],
+  [/^src\/agent\/AgentPanel\.tsx$/, [...agentSpecs, "navigation", "template", "shadcn-canvas"]],
+  [/^src\/(agent\/|lib\/(commands|codeEditor|codeHighlight|previewContext)\.ts$)/, agentSpecs],
   [/^src\/design-system\/(ComponentExplorer|LibraryDetail|LibraryGallery|LibraryManage|LibraryPreview|RegistryPreview)\.tsx$/, ["component-catalog", "registry-preview", "navigation"]],
   [/^src\/design-system\/(ShadcnThemeDialog\.tsx|SavedThemes\.tsx|Theme\w+\.tsx|useThemeDraft\.ts)$/, ["shadcn-canvas", "tokens", "navigation"]],
   [/^src\/design-system\/DesignSystemsDialog\.tsx$/, ["new-project", "navigation", "tokens"]],

@@ -77,7 +77,7 @@ pnpm tauri:build
 
 | Comando | O que executa |
 | --- | --- |
-| `pnpm test:affected --dry-run` | Mostra quais comandos a [validação local](docs/testes-e-qualidade.md#validação-local-por-impacto) selecionou, sem executá-los |
+| `pnpm test:affected --dry-run` | Lista os [testes afetados](docs/testes-e-qualidade.md#validação-local-por-impacto) sem executá-los. Mudanças em `AgentPanel.tsx` também selecionam testes de baseline, implementação por seção e anexos do Canvas |
 | `pnpm test` / `pnpm test:agent` | Testes unitários Node.js do frontend e do cliente de conversa/preview |
 | `pnpm test:studio` | Build + testes Playwright da interface com IPC Tauri simulado |
 | `pnpm test:rust` / `pnpm test:figma` | Suíte Rust completa / apenas round-trip, imagens e clipboard `.fig` |
