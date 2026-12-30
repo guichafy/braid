@@ -103,4 +103,4 @@ Optional suites (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-refr
 
 ---
 
-Text metric recalculation uses the [Inter 3.19](https://github.com/rsms/inter/releases/tag/v3.19) typeface, bundled under the [SIL Open Font License](src-tauri/fonts/Inter-LICENSE.txt).
+When saving edited text to `.fig`, Braid [rebuilds the glyphs](docs/fontes-locais.md#como-o-texto-é-medido) with vertical alignment, letter case, underline and strikethrough while keeping the original characters editable. The fallback typeface is [Inter 3.19](https://github.com/rsms/inter/releases/tag/v3.19), bundled under the [SIL Open Font License](src-tauri/fonts/Inter-LICENSE.txt).

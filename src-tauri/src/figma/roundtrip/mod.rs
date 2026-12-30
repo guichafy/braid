@@ -2077,6 +2077,34 @@ mod tests {
     }
 
     #[test]
+    fn saved_text_rebuilds_formatted_outlines_only_for_the_edited_layer() {
+        let (app, source) = clipboard_source();
+        let clip = export_nodes_to_figma_clipboard(&app, &["20:200".into()], Some(&source)).unwrap();
+        let (mut doc, mut raw) = crate::figma::parser::parse_figma_clipboard_with_archive(&clip.html, None).unwrap();
+        let changes = raw.raw_message["nodeChanges"].as_array_mut().unwrap();
+        let title = changes.iter_mut().find(|n| n["name"] == "PixTitle").unwrap();
+        title["textCase"] = json!("UPPER");
+        title["textAlignVertical"] = json!("BOTTOM");
+        title["textDecoration"] = json!("UNDERLINE");
+        let other = changes.iter().find(|n| n["type"] == "TEXT" && n["name"] != "PixTitle").unwrap().clone();
+        let title = crate::editor::ops::find_node_mut(&mut doc, "20:201").unwrap();
+        title.text.as_mut().unwrap().characters = "ßa".into();
+        title.height = 100.;
+        let saved = serialize_document_to_fig_bytes_with_thumbnail(&doc, Some(&raw),
+            &HashSet::from(["20:201".into()]), &HashSet::new(), None).unwrap();
+        let (_, archive) = parse_fig_bytes_with_archive(&saved, None, "Edited".into(), DocumentRole::Screen).unwrap();
+        let changes = archive.raw_message["nodeChanges"].as_array().unwrap();
+        let title = changes.iter().find(|n| n["name"] == "PixTitle").unwrap();
+        assert_eq!(title["textData"]["characters"], "ßa");
+        let data = &title["derivedTextData"];
+        assert_eq!(data["glyphs"].as_array().unwrap().len(), 3);
+        assert!(data["baselines"][0]["lineY"].as_f64().unwrap() > 0.);
+        assert!(data["decorations"][0]["rects"][0]["w"].as_f64().unwrap() > 0.);
+        let untouched = changes.iter().find(|n| n["guid"] == other["guid"]).unwrap();
+        assert_eq!(untouched["derivedTextData"], other["derivedTextData"]);
+    }
+
+    #[test]
     fn edited_clipboard_title_rebuilds_glyphs_after_save_and_recopy() {
         let (app, source) = clipboard_source();
         let clip = export_nodes_to_figma_clipboard(&app, &["20:200".into()], Some(&source)).unwrap();

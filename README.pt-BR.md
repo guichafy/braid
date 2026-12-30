@@ -100,4 +100,4 @@ Suítes opcionais (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-re
 
 ---
 
-O recálculo de métricas de texto usa a fonte [Inter 3.19](https://github.com/rsms/inter/releases/tag/v3.19), incluída sob a [SIL Open Font License](src-tauri/fonts/Inter-LICENSE.txt).
+Ao salvar texto editado em `.fig`, o Braid [recalcula os glifos](docs/fontes-locais.md#como-o-texto-é-medido) com alinhamento vertical, caixa, sublinhado e tachado e mantém os caracteres originais editáveis. A fonte de reserva é a [Inter 3.19](https://github.com/rsms/inter/releases/tag/v3.19), incluída sob a [SIL Open Font License](src-tauri/fonts/Inter-LICENSE.txt).
