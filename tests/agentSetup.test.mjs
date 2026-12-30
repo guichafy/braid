@@ -222,7 +222,12 @@ test("the chat offers shadcn/ui only while the project can still be connected", 
   }
   // The profile of shadcn/ui is also the one of a project that nobody configured, such as one in Vue.
   assert.equal(toolkitOffer(opened(), false), null);
-  assert.equal(toolkitOffer(opened({ customized: true }), false), null);
+  const team = opened({ customized: true });
+  assert.deepEqual(toolkitOffer(team, false), offered(team));
+  assert.match(toolkitOffer(opened({ customized: true, connects: [] }), false).text, /revise cada um/);
+  for (const change of [{ connected: true }, { dismissed: true }, { defaultKey: "minha-marca" }]) {
+    assert.equal(toolkitOffer({ ...team, ...change }, false), null);
+  }
 });
 
 test("the offer only promises what connecting turns on, and names everything else", () => {

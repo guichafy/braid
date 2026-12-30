@@ -138,6 +138,9 @@ pub(crate) struct DevServerTarget {
     pub lifecycle_commands: Vec<String>,
     pub display_command: String,
     pub cwd_relative: String,
+    /// Only for nested apps. The workspace already monitors the root configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uses_shadcn: Option<bool>,
     pub default_port: Option<u16>,
     pub revision: String,
     pub trusted: bool,
@@ -769,6 +772,9 @@ fn extract_targets_for_manifest(
     if candidates.is_empty() {
         return Vec::new();
     }
+    let uses_shadcn = (!cwd_relative.is_empty()).then(|| {
+        crate::design_systems::registry::detect_shadcn_components_json(&working_dir).is_some()
+    });
     let revision = ctx
         .revision
         .get_or_init(|| Revision::read(ctx.root, ctx.manager));
@@ -852,6 +858,7 @@ fn extract_targets_for_manifest(
                 lifecycle_commands,
                 display_command,
                 cwd_relative: cwd_relative.to_owned(),
+                uses_shadcn,
                 default_port,
                 revision,
                 trusted,

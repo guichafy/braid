@@ -65,6 +65,10 @@ pub(super) fn parse_config(raw: &[u8]) -> Option<Value> {
         return None;
     }
     let config: Value = serde_json::from_slice(raw).ok()?;
+    // Older shadcn/ui projects omit the schema. Other frameworks share the same fields.
+    if config.get("$schema").is_some_and(|schema| schema != "https://ui.shadcn.com/schema.json") {
+        return None;
+    }
     (config["aliases"].is_object()
         || config["tailwind"].is_object()
         || config["registries"].is_object())
@@ -401,6 +405,27 @@ fn kebab_to_pascal(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn components_config_respects_the_declared_schema_and_legacy_styles() {
+        let dir = tempfile::tempdir().unwrap();
+        let detect = |config: Value| {
+            std::fs::write(dir.path().join("components.json"), config.to_string()).unwrap();
+            detect_shadcn_components_json(dir.path())
+        };
+        for host in ["shadcn-vue.com", "shadcn-svelte.com", "other.example"] {
+            let config = serde_json::json!({
+                "$schema": format!("https://{host}/schema.json"), "style": "new-york", "aliases": {}
+            });
+            assert!(detect(config).is_none(), "{host}");
+        }
+        for (style, base) in [("new-york", "radix"), ("base-nova", "base")] {
+            let mut config = serde_json::json!({ "style": style, "aliases": { "ui": "@/ui" } });
+            assert_eq!(detect(config.clone()).unwrap().base.as_deref(), Some(base));
+            config["$schema"] = "https://ui.shadcn.com/schema.json".into();
+            assert_eq!(detect(config).unwrap().base.as_deref(), Some(base));
+        }
+    }
 
     #[test]
     fn test_parse_shadcn_registry_detects_base_ui_primitives() {

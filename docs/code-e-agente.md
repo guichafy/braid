@@ -80,7 +80,9 @@ O projeto recebe os itens depois de conectado ao padrão do Design System. Os pr
 
 A conexão vale para o perfil e o Design System vistos na tela. Outro perfil do mesmo projeto, inclusive um que chegue por `git pull`, começa sem itens, mesmo que use o mesmo padrão. Voltar a um perfil já conectado não pede nada.
 
-Se o projeto tem um `components.json` válido na pasta aberta e o perfil shadcn ainda não foi conectado, o chat de **Desenvolvedor** mostra o aviso **Este projeto usa shadcn/ui**, um atalho para a mesma ação da aba. Sem esse arquivo, por exemplo em um projeto Vue comum ou na raiz de um monorepo com o app em uma subpasta, só a ação da aba aparece. O aviso traz:
+Para um perfil shadcn ainda sem conexão, o chat de **Desenvolvedor** oferece um atalho para a ação de **Plugins**. O aviso **Este projeto usa shadcn/ui** considera o `components.json` da pasta aberta. Ao escolher um app em uma subpasta pelo seletor de servidor local, a oferta passa a considerar o arquivo desse app. Tema, registries e biblioteca continuam usando a raiz.
+
+Se o arquivo declara um esquema, o Braid reconhece o do shadcn/ui e ignora os de outras bibliotecas, como shadcn-vue e shadcn-svelte. Configurações antigas sem esquema seguem os critérios anteriores. Mesmo sem o arquivo, uma seleção personalizada no repositório aparece como **Plugins escolhidos pela equipe**. A pessoa pode escolher uma destas ações.
 
 - **Conectar** liga os itens citados no aviso e reconecta o agente. O npx só baixa pacotes depois do clique. Se o padrão mudou com o aviso aberto, nada é ligado e a lista é atualizada. As mensagens continuam visíveis, mas o agente começa uma sessão nova. Se outra tarefa começar antes, a conexão espera por ela e o aviso diz o motivo. Mudar de perfil não cancela essa espera. Mudar de projeto ou de agente cancela.
 - **Ver detalhes** abre **Plugins**.

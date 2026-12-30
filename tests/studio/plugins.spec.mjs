@@ -2042,6 +2042,45 @@ test("dismissing keeps the option in Plugins", async ({ page }) => {
   await expect(offer(page)).toBeVisible();
 });
 
+test("the offer follows the selected app in a monorepo", async ({ page }) => {
+  await page.evaluate(() => {
+    window.emitCatalogUpdate({ detectedShadcn: null });
+    const targets = ["other", "web"].map((name) => ({
+      id: `apps/${name}:dev`, name, cwdRelative: `apps/${name}`, usesShadcn: name === "web",
+      framework: "vite", frameworkLabel: "Vite", packageManager: "npm", scriptName: "dev", scriptCommand: "vite",
+      displayCommand: "npm run dev", defaultPort: 5173, revision: "one", trusted: false, dependenciesInstalled: true, portBlocked: false,
+    }));
+    window.devServerPlan = { targets, recommendedId: targets[0].id, warnings: [], repoPath: "/projects/Loja" };
+    window.emitDevServerUpdate({});
+  });
+  await readSetup(page, () => openDeveloper(page, "app"));
+  const choose = async (name) => {
+    await button(page, "Escolher servidor local").click();
+    await page.getByRole("menuitemradio", { name }).click();
+  };
+  await expect(offer(page)).toHaveCount(0);
+  await choose("web");
+  await expect(offer(page)).toBeVisible();
+  await review(page, "monorepo-offer");
+  await choose("other");
+  await expect(offer(page)).toHaveCount(0);
+  expect(await toolkitRequests(page)).toEqual([]);
+});
+
+test("the team choice is offered even without a root config", async ({ page }) => {
+  await page.evaluate(() => {
+    window.emitCatalogUpdate({ detectedShadcn: null });
+    window.projectToolkit.choices = { shadcn: { "skill:layout": [] } };
+  });
+  await openDeveloper(page, "app");
+  const card = developer(page).getByRole("region", { name: "Plugins escolhidos pela equipe" });
+  await expect(card).toContainText("O padrão não tem nenhum desses itens");
+  await expect(offer(page)).toHaveCount(0);
+  await review(page, "team-offer");
+  await button(card, "Agora não").click();
+  await expect(card).toHaveCount(0);
+});
+
 test("a project without shadcn/ui is only offered the default in Plugins", async ({ page }) => {
   // The one of shadcn/ui is also the profile of a project that nobody configured, such as one in Vue.
   await page.reload();

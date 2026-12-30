@@ -80,6 +80,7 @@ interface Props {
   onMappings?: () => void;
   /** Opens **Plugins**, maybe at what the repository has. Only the chat of Desenvolvedor has it. */
   onPlugins?: (toRepository: boolean) => void;
+  usesShadcn?: boolean;
   onOpenTokens?: () => void;
   onClosePanel?: () => void;
   headerStart?: ReactNode;
@@ -366,6 +367,7 @@ export function AgentPanel({
   onImplement,
   onMappings,
   onPlugins,
+  usesShadcn = false,
   onOpenTokens,
   onClosePanel,
   headerStart,
@@ -851,7 +853,7 @@ export function AgentPanel({
       )}
       {!design && onPlugins && targetRepoPath && !refusesItems(config) && (
         <ToolkitNotice key={JSON.stringify([ds?.id, config.provider, config.binary, config.args])} agent={agent} config={config}
-          usesShadcn={!!workspace.detectedShadcn} visible={visible} defaultsRevision={defaultsRevision} wait={wait} covered={asksForAccount || asksForDevin}
+          usesShadcn={usesShadcn} visible={visible} defaultsRevision={defaultsRevision} wait={wait} covered={asksForAccount || asksForDevin}
           onPlugins={onPlugins} onLeave={focusPage} />
       )}
       {tab === "history" ? (
