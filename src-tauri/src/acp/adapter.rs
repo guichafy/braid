@@ -515,9 +515,9 @@ printf '{"optionalDependencies":{"@openai/codex-this":"1","@openai/codex-other":
     }
 
     #[tokio::test]
-    async fn keyed_npx_uses_a_fresh_cache_and_the_runtime_outside_the_project() {
+    async fn keyed_npx_reuses_only_its_private_cache_and_runs_outside_the_project() {
         use crate::acp::{isolation::{server_json, MissingInput}, keyed::prepare};
-        use crate::design_systems::plugins::{Key, McpSpec, NamedServer};
+        use crate::design_systems::plugins::{Key, McpSpec, NamedServer, PluginStore};
 
         let computer = Computer::new("", "");
         let project = computer.data.join("project");
@@ -530,7 +530,9 @@ printf '{"optionalDependencies":{"@openai/codex-this":"1","@openai/codex-other":
         computer.program("npm", r#"
 set -e
 while [ "$#" -gt 0 ] && [ "$1" != "--cache" ]; do shift; done
-test "$2" = "$PWD/cache" && mkdir "$2" || exit 1
+test -n "$2"
+mkdir -p "$2"
+if [ -f "$2/ready" ]; then touch "$2/reused"; else touch "$2/ready"; fi
 mkdir -p node_modules/probe
 echo '{"name":"probe","version":"1.0.0","bin":{"run":"index.js"}}' > node_modules/probe/package.json
 touch node_modules/probe/index.js
@@ -552,9 +554,12 @@ touch node_modules/probe/index.js
         };
         let npx = Some(Path::new("npx"));
         let given = Default::default();
+        let store = PluginStore::at(computer.data.join("store"));
+        store.private_folder(store.sessions()).unwrap();
+        let cache = store.sessions().join("npm-cache");
         let mut servers = [server(), server(), server()];
         servers[2].keys.clear();
-        let folders = prepare(&mut servers, &project, npx, &given, probe).await;
+        let folders = prepare(&mut servers, &project, &store, npx, &given, probe).await;
         assert_eq!(folders.len(), 2);
         assert!(servers[2].spec == original);
         for server in &servers[..2] {
@@ -566,10 +571,17 @@ touch node_modules/probe/index.js
         let first = folders[0].path().to_owned();
         drop(folders);
         assert!(!first.exists());
+        assert!(cache.join("ready").is_file());
+        assert_eq!(fs::metadata(&cache).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = fs::remove_file(cache.join("reused"));
+        let mut next = [server()];
+        let fresh = prepare(&mut next, &project, &store, npx, &given, probe).await;
+        assert!(fresh.len() == 1 && fresh[0].path() != first);
+        assert!(cache.join("reused").is_file());
 
         computer.program("node", &format!("echo '{}'", local.join("node").display()));
         let mut servers = [server()];
-        assert!(prepare(&mut servers, &project, npx, &given, probe).await.is_empty());
+        assert!(prepare(&mut servers, &project, &store, npx, &given, probe).await.is_empty());
         assert!(matches!(server_json(&servers[0], npx, true, &given), Err(MissingInput::Install)));
     }
 

@@ -6,7 +6,7 @@ use super::{
     isolation::{server_json, MissingInput},
     providers::EnvProbe,
 };
-use crate::design_systems::plugins::{npx_packages, McpSpec, NamedServer};
+use crate::design_systems::plugins::{npx_packages, McpSpec, NamedServer, PluginStore};
 use crate::dev_server::runner::manager_command;
 use futures_util::{stream, StreamExt};
 use serde_json::Value;
@@ -21,6 +21,7 @@ use tokio::process::Command;
 pub(super) async fn prepare(
     servers: &mut [NamedServer],
     project: &Path,
+    store: &PluginStore,
     npx: Option<&Path>,
     given: &HashMap<String, String>,
     probe: impl Fn() -> EnvProbe,
@@ -36,9 +37,9 @@ pub(super) async fn prepare(
                     Err(MissingInput::Install)
                 )
         })
-        .map(|server| install(&mut server.spec, project, probe()))
+        .map(|server| install(&mut server.spec, project, store, probe()))
         .collect::<Vec<_>>();
-    // Leave room in the ACP handshake. An unfinished server still fails closed in server_json.
+    // An unfinished server still fails closed in server_json.
     let mut jobs = stream::iter(jobs).buffer_unordered(3);
     let collect = async {
         while let Some(folder) = jobs.next().await {
@@ -49,7 +50,12 @@ pub(super) async fn prepare(
     packages
 }
 
-async fn install(spec: &mut McpSpec, project: &Path, probe: EnvProbe) -> Option<TempDir> {
+async fn install(
+    spec: &mut McpSpec,
+    project: &Path,
+    store: &PluginStore,
+    probe: EnvProbe,
+) -> Option<TempDir> {
     let McpSpec::Local { command, args, .. } = spec else {
         return None;
     };
@@ -59,10 +65,13 @@ async fn install(spec: &mut McpSpec, project: &Path, probe: EnvProbe) -> Option<
     let node = probe.find_binary(&["node"])?;
     let npm = probe.find_binary(&["npm"])?;
     let temp = std::env::temp_dir().canonicalize().ok()?;
-    if temp.starts_with(project) {
+    if temp.starts_with(project) || store.sessions().canonicalize().ok()?.starts_with(project) {
         return None;
     }
 
+    // Reuse npm downloads only. Never execute a cached npx installation.
+    let cache = store.sessions().join("npm-cache");
+    store.private_folder(&cache).ok()?;
     let staging = new_staging(&temp).ok()?;
     let root = staging.path();
 
@@ -89,13 +98,14 @@ async fn install(spec: &mut McpSpec, project: &Path, probe: EnvProbe) -> Option<
         .args([
             "install",
             "--ignore-scripts",
+            "--prefer-offline",
             "--no-audit",
             "--no-fund",
             "--prefix",
         ])
         .arg(root)
         .arg("--cache")
-        .arg(root.join("cache"))
+        .arg(cache)
         .args(&packages)
         .current_dir(root)
         .env("PATH", path)

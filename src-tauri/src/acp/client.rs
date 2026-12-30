@@ -439,7 +439,7 @@ struct State {
     isolation: Arc<Isolation>,
     /// What the agent reads from the items during the session.
     folder: Option<Arc<SessionFolder>>,
-    packages: Vec<tempfile::TempDir>,
+    _packages: Vec<tempfile::TempDir>,
     /// Hash of what the repository makes Devin run, as the person accepted it.
     accepted_devin: Option<String>,
     /// For an agent that only reads them in a prompt. Gone after the first one that it reads.
@@ -576,6 +576,14 @@ impl AcpClientManager {
         };
 
         servers.setup = accepted(&config, area, servers.setup);
+        // A slow download must not consume the agent's handshake timeout.
+        let packages = match &servers.setup.folder {
+            Some(folder) => super::keyed::prepare(
+                &mut servers.setup.servers, &cwd, &folder.store, servers.npx.as_deref(),
+                &config.env, super::providers::EnvProbe::from_system,
+            ).await,
+            None => Vec::new(),
+        };
         let home = person_home(&config, trust);
         let mut isolation =
             isolation::prepare(&config, area, &home, trust.folder(), &cwd, &servers.setup).await?;
@@ -615,6 +623,7 @@ impl AcpClientManager {
                 child: Some(child),
                 isolation: Arc::new(isolation),
                 folder: servers.setup.folder.clone(),
+                _packages: packages,
                 accepted_devin,
                 instructions: isolation::instructions(&servers.setup)
                     .filter(|_| is_local_devin(&config))
@@ -1068,10 +1077,6 @@ impl Connection {
         let mut missing_node = Vec::new();
         let http = init_res["agentCapabilities"]["mcpCapabilities"]["http"] == true;
         let npx = servers.npx.as_deref();
-        let packages = super::keyed::prepare(
-            &mut setup.servers, &self.cwd, npx, &config.env, super::providers::EnvProbe::from_system,
-        ).await;
-        self.state.lock().packages = packages;
         setup.servers.retain(|server| {
             let reason = match isolation::server_json(server, npx, http, &config.env) {
                 Ok(server) => {

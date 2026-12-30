@@ -853,8 +853,6 @@ impl PluginStore {
         if !self.has_folder(path.parent().ok_or_else(refused)?)? {
             return Ok(None);
         }
-        // The read below follows a link put here after this check. That takes someone who can already
-        // write to the app data, and so change the file itself.
         match metadata(path)? {
             None => return Ok(None),
             Some(found) if !found.is_file() => return Err(refused()),
