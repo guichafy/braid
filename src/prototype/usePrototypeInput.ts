@@ -1,15 +1,16 @@
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
-import { dragFrom, fire, fireAt, releaseHeld, timersOf, type Playback } from "../lib/prototype";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { layerTrail } from "../lib/interactive";
+import { dragFrom, fire, fireAt, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
 import type { ParsedFigDocument } from "../types";
 
 /** A smaller movement while pressing is still a click. */
 const DRAG_DISTANCE = 8;
 
-/** Layer IDs from the screen to the one under the pointer. */
 function liveControl(target: EventTarget | null) {
   return target instanceof Element && !!target.closest("[data-live-control]");
 }
 
+/** Layer IDs from the screen to the one under the pointer. */
 function pathOf(target: EventTarget | null): string[] {
   const ids: string[] = [];
   let layer = target instanceof Element ? target.closest("[data-fig-layer]") : null;
@@ -20,11 +21,39 @@ function pathOf(target: EventTarget | null): string[] {
   return ids;
 }
 
+interface Drag {
+  before: Playback;
+  stage: HTMLElement;
+  focusId: string | null;
+  axis: "x" | "y";
+  distance: number;
+  progress: number;
+  animations: Animation[];
+}
+
+function dragBounds(stage: HTMLElement, path: string[], doc: ParsedFigDocument, before: Playback, next: Playback) {
+  let id = next.swaps !== before.swaps ? next.fade?.hostId : undefined;
+  if (!id) {
+    const screen = shownScreen(doc, before);
+    const trail = screen && layerTrail(screen, path.at(-1)!);
+    id = trail?.reverse().find((node) => node.interactions?.some((link) => link.trigger === "DRAG"))?.id;
+  }
+  const layer = id && stage.querySelector(`[data-playing] [data-fig-layer="${CSS.escape(id)}"]`);
+  return (layer || stage).getBoundingClientRect();
+}
+
+function seek(drag: Drag) {
+  for (const animation of drag.animations) {
+    if (animation.effect) animation.currentTime = drag.progress * Number(animation.effect.getComputedTiming().endTime);
+  }
+}
+
 interface Press {
+  pointerId: number;
   path: string[];
   x: number;
   y: number;
-  dragged: boolean;
+  drag?: Drag;
   /** The press itself did something, so releasing outside a click is not a miss. */
   acted: boolean;
 }
@@ -38,10 +67,20 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
   const hovered = useRef<string[]>([]);
   const pointer = useRef({ x: NaN, y: NaN });
   const press = useRef<Press | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const restoreFocus = useRef<Drag | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
+  useLayoutEffect(() => {
+    const drag = restoreFocus.current;
+    if (!drag) return;
+    restoreFocus.current = null;
+    const target = drag.focusId && drag.stage.querySelector<HTMLElement>(`[data-playing] [data-fig-layer="${CSS.escape(drag.focusId)}"][tabindex]`);
+    (target || drag.stage).focus({ preventScroll: true });
+  }, [state]);
+
   useEffect(() => {
-    const due = timersOf(state, doc);
+    const due = dragging ? [] : timersOf(state, doc);
     for (const [key, timer] of timers.current) {
       if (due.some((item) => item.key === key)) continue;
       clearTimeout(timer);
@@ -51,7 +90,7 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
       if (timers.current.has(key)) continue;
       timers.current.set(key, setTimeout(() => apply((old) => fireAt(old, doc, layerId, "AFTER_TIMEOUT")), delay));
     }
-  }, [state, doc]);
+  }, [state, doc, dragging]);
   useEffect(() => () => {
     timers.current.forEach(clearTimeout);
     timers.current.clear();
@@ -70,60 +109,114 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
     });
   };
 
+  const moveDrag = (pressed: Press, stage: HTMLElement, gesture: { x: number; y: number }) => {
+    if (!pressed.drag) {
+      if (Math.hypot(gesture.x, gesture.y) < DRAG_DISTANCE) return false;
+      apply((old) => {
+        const next = dragFrom(old, doc, pressed.path, gesture);
+        if (next === old) return old;
+        const rect = dragBounds(stage, pressed.path, doc, old, next);
+        const axis = Math.abs(gesture.x) >= Math.abs(gesture.y) ? "x" : "y";
+        const size = axis === "x" ? rect.width : rect.height;
+        pressed.drag = {
+          before: old, stage, focusId: document.activeElement?.getAttribute("data-fig-layer") ?? null,
+          axis, distance: Math.sign(gesture[axis]) * Math.max(1, size), progress: 0, animations: [],
+        };
+        return next;
+      });
+      if (!pressed.drag) return false;
+      stage.setPointerCapture(pressed.pointerId);
+      setDragging(true);
+    }
+    const drag = pressed.drag;
+    drag.progress = Math.min(1, Math.max(0, gesture[drag.axis] / drag.distance));
+    seek(drag);
+    return true;
+  };
+
   const release = (path: string[], cancelled: boolean) => {
     const pressed = press.current;
     press.current = null;
     if (!pressed) return;
+    const { drag } = pressed;
+    if (drag) {
+      setDragging(false);
+      if (drag.stage.hasPointerCapture(pressed.pointerId)) drag.stage.releasePointerCapture(pressed.pointerId);
+      for (const animation of drag.animations) {
+        if (cancelled) animation.cancel();
+        else if (drag.progress === 1) animation.finish();
+        else animation.play();
+      }
+      if (cancelled) restoreFocus.current = drag;
+    }
     const acted = apply((old) => {
+      if (cancelled && drag) {
+        const before = releaseHeld(drag.before, doc, "ON_PRESS");
+        // An instant return restores the visit's saved scroll without replaying the old transition.
+        if (old.step !== before.step) return {
+          ...before, step: old.step + 1, motion: { from: old.current, reverse: true, link: newLink(before.current) },
+        };
+        return { ...before, fade: null, swaps: old.swaps === before.swaps ? before.swaps : old.swaps + 1 };
+      }
       let next = cancelled ? old : fire(old, doc, path, "MOUSE_UP");
       const held = next.held.find((item) => item.link.trigger === "ON_PRESS");
       next = releaseHeld(next, doc, "ON_PRESS");
-      if (cancelled || pressed.dragged) return next;
+      if (cancelled || drag) return next;
       // As in the browser, a click belongs to the layers that got both the press and the release.
       const clicked = held && path.includes(held.hostId) ? pressed.path : pressed.path.filter((id, index) => path[index] === id);
       return fire(next, doc, clicked, "ON_CLICK");
     });
-    if (!acted && !pressed.acted && !pressed.dragged && !cancelled && path.length) onMiss();
+    if (!acted && !pressed.acted && !drag && !cancelled && path.length) onMiss();
   };
   const latestRelease = useRef(release);
   latestRelease.current = release;
 
   useEffect(() => {
     // The button may be released outside the prototype.
-    const up = (event: globalThis.PointerEvent) =>
-      latestRelease.current(pathOf(event.target), event.type === "pointercancel");
+    const up = (event: globalThis.PointerEvent) => {
+      if (event.pointerId === press.current?.pointerId) latestRelease.current(pathOf(event.target), event.type === "pointercancel");
+    };
+    const cancel = () => latestRelease.current([], true);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+    window.addEventListener("blur", cancel);
     return () => {
+      press.current?.drag?.animations.forEach((animation) => animation.cancel());
+      press.current = null;
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
+      window.removeEventListener("blur", cancel);
     };
   }, []);
 
   return {
-    onPointerMove(event: PointerEvent) {
+    bindDragAnimations(animations: Animation[]) {
+      const drag = press.current?.drag;
+      if (!drag) return;
+      for (const animation of animations) animation.pause();
+      drag.animations.push(...animations);
+      seek(drag);
+    },
+    onPointerMove(event: PointerEvent<HTMLElement>) {
       const { clientX: x, clientY: y } = event;
+      const pressed = press.current;
+      if (pressed && event.pointerId !== pressed.pointerId) return;
       // The browser repeats the event when the layers change under a still pointer. Reacting to it
       // would alternate variants of different sizes forever.
       if (x === pointer.current.x && y === pointer.current.y) return;
       pointer.current = { x, y };
+      if (pressed && moveDrag(pressed, event.currentTarget, { x: x - pressed.x, y: y - pressed.y })) return;
       if (event.pointerType !== "touch") hover(pathOf(event.target));
-      const pressed = press.current;
-      if (!pressed || pressed.dragged) return;
-      const gesture = { x: x - pressed.x, y: y - pressed.y };
-      if (Math.hypot(gesture.x, gesture.y) >= DRAG_DISTANCE) {
-        pressed.dragged = apply((old) => dragFrom(old, doc, pressed.path, gesture));
-      }
     },
     onPointerLeave() {
       pointer.current = { x: NaN, y: NaN };
-      hover([]);
+      if (!press.current?.drag) hover([]);
     },
     onPointerDown(event: PointerEvent) {
-      if (event.button !== 0 || liveControl(event.target)) return;
+      if (press.current || event.button !== 0 || liveControl(event.target)) return;
       const path = pathOf(event.target);
       const acted = apply((old) => fire(fire(old, doc, path, "MOUSE_DOWN"), doc, path, "ON_PRESS"));
-      press.current = { path, x: event.clientX, y: event.clientY, dragged: false, acted };
+      press.current = { pointerId: event.pointerId, path, x: event.clientX, y: event.clientY, acted };
     },
     onClick(event: MouseEvent) {
       // Native controls own the pointer and keyboard. Labels also dispatch a forwarded input click.
