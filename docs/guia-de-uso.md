@@ -376,7 +376,7 @@ Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **
 
 **Instalar** mostra a origem, a versão exata e os avisos. Em **Plugins**, exige um projeto já conectado ao padrão. Em **Configurações**, o item entra no padrão, sem precisar de projeto.
 
-Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale para todos os projetos deste computador. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos. Para incluir outra, clique em **Adicionar fonte** e cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O ícone de lixeira remove uma fonte sua. Consulte os [formatos aceitos para plugins, skills e MCPs](../src-tauri/marketplace/README.md#adicionar-uma-fonte).
+Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale para todos os projetos deste computador. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos. Você pode adicionar até oito fontes por computador, além das que vêm com o Braid. As fontes inativas também contam. Se já tiver oito ou mais, a lista continua disponível. Remova fontes até ficar com menos de oito para incluir outra. Clique em **Adicionar fonte** e cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O ícone de lixeira remove uma fonte sua. Consulte os [formatos aceitos para plugins, skills e MCPs](../src-tauri/marketplace/README.md#adicionar-uma-fonte).
 
 #### Revisar um plugin
 

@@ -20,7 +20,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, oneshot, OwnedMutexGuard};
+use tokio::sync::{mpsc, oneshot};
 
 pub type EventEmitter = Arc<dyn Fn(AcpUiEvent) + Send + Sync>;
 
@@ -29,7 +29,7 @@ use super::details::{Change, SessionDetails};
 use super::devin_repository;
 use super::files::{folded_name, read_scoped_file};
 use super::inventory::{self, Inventory};
-use super::isolation::{self, CodexSessions, Isolation, MissingInput};
+use super::isolation::{self, CodexStart, Isolation, MissingInput};
 pub(crate) use super::files::write_scoped_file;
 use super::providers::{
     accepted, auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin,
@@ -989,7 +989,7 @@ impl Connection {
         has_codex_api_key: bool,
         requested_model: Option<String>,
         servers: SessionServers,
-        lock: Option<OwnedMutexGuard<CodexSessions>>,
+        lock: Option<CodexStart>,
     ) -> AppResult<AcpSessionInfo> {
         // 1. Handshake: `initialize`
         let init_res = self

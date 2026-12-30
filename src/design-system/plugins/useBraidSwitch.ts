@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/tauri";
-import { projectScope } from "./useAgentSetup";
 
 /**
  * Whether Desenvolvedor receives Braid's own server in the open project, for what is said before connecting.
@@ -18,9 +17,9 @@ export function useBraidSwitch(of: string, hasRepo: boolean, revision: number) {
     if (!hasRepo) return;
     let active = true;
     const before = told.current;
-    void api.getAgentSetup(projectScope).then(
+    void api.getBraidSwitch().then(
       // What **Plugins** told meanwhile is newer.
-      ({ braid }) => { if (active && told.current === before) setKnown({ of, on: braid }); },
+      (braid) => { if (active && told.current === before) setKnown({ of, on: braid }); },
       // **Plugins** says what is wrong.
       () => {},
     );

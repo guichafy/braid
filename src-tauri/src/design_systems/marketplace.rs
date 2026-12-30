@@ -246,6 +246,9 @@ struct Plugin {
 /// How long a list is good to look for updates. GitHub only answers a few requests an hour.
 const RECENT: u64 = 60 * 60;
 
+/// Eight 512 KiB lists leave room for the built-in list, skills, servers and preview in 8 MiB.
+const MAX_ADDED: usize = 8;
+
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |it| it.as_secs())
 }
@@ -485,7 +488,7 @@ impl Catalog {
                 blocked: it.blocked,
             })
         });
-        Market { sources, items, plugins: plugins.collect(), damaged: false }
+        Market { sources, items, plugins: plugins.collect(), damaged: false, source_limit: MAX_ADDED }
     }
 
     /// `view` with what the app itself offers, except the plugin that is always there.
@@ -616,6 +619,8 @@ fn is_offer_approved(item: &Item, approval: &Approval, store: &PluginStore) -> b
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Market {
+    #[serde(rename = "sourceLimit")]
+    source_limit: usize,
     sources: Vec<Source>,
     items: Vec<Item>,
     /// Apart from `items`, because a plugin is only installed after its review.
@@ -954,7 +959,7 @@ pub async fn refresh_marketplace(sources: Vec<String>, state: State<'_, ManagedA
         .buffered(3)
         .collect::<Vec<_>>()
         .await;
-    store.update_market(|catalog| Ok(catalog.merge(results)))
+    blocking(move || store.update_market(|catalog| Ok(catalog.merge(results)))).await
 }
 
 #[tauri::command]
@@ -963,9 +968,8 @@ pub async fn set_marketplace_sources(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<()> {
     let _turn = state.reserve_turn()?;
-    state
-        .plugins()?
-        .update_market(|catalog| catalog.enable_only(&enabled))
+    let store = state.plugins()?;
+    blocking(move || store.update_market(|catalog| catalog.enable_only(&enabled))).await
 }
 
 #[derive(Serialize)]
@@ -990,7 +994,9 @@ pub async fn preview_marketplace_source(
                 .into(),
         )
     })?;
-    if store.market()?.ids().any(|s| s == source) {
+    let catalog = store.market()?;
+    catalog.room_for_source()?;
+    if catalog.ids().any(|s| s == source) {
         return refuse("Esta fonte já está cadastrada neste computador.");
     }
     let found = discover(&download::client()?, &source).await.map_err(for_new_source)?.for_preview()?;
@@ -1009,20 +1015,29 @@ pub async fn preview_marketplace_source(
         }
     }
     // The webview can only confirm the selection discovered here.
-    store.update_market(|catalog| {
+    blocking(move || store.update_market(|catalog| {
+        catalog.room_for_source()?;
         catalog.preview = found.entries.read;
         catalog.preview_plugins = found.plugins.into_iter().flatten().collect();
         Ok(())
-    })?;
+    })).await?;
     Ok(preview)
 }
 
 impl Catalog {
+    fn room_for_source(&self) -> AppResult<()> {
+        if self.added.len() >= MAX_ADDED {
+            return refuse("Limite de fontes adicionadas. Remova uma fonte para adicionar outra.");
+        }
+        Ok(())
+    }
+
     fn change_source(&mut self, source: String, add: bool) -> AppResult<()> {
         if !custom(&source) || self.added.contains(&source) == add {
             return Err(invalid());
         }
         if add {
+            self.room_for_source()?;
             let is_known = |list: &PluginList| list.source == source && list.valid();
             if (self.preview.is_empty() && self.preview_plugins.is_empty())
                 || !self
@@ -1055,9 +1070,8 @@ pub async fn change_marketplace_source(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<()> {
     let _turn = state.reserve_turn()?;
-    state
-        .plugins()?
-        .update_market(|catalog| catalog.change_source(source, add))
+    let store = state.plugins()?;
+    blocking(move || store.update_market(|catalog| catalog.change_source(source, add))).await
 }
 
 /// The UI confirms an identity already discovered here. The default or the project keeps this exact commit or
@@ -1144,7 +1158,7 @@ impl Reviewed {
     }
 
     fn save(self, place: Place, scope: &Scope) -> AppResult<()> {
-        let digest = place.store.save_files(&self.files)?;
+        let (digest, _hold) = place.store.stage(&self.files)?;
         place.approve(scope, &self.package.key(), Approval { digest, ..self.approval })
     }
 }
@@ -1295,7 +1309,12 @@ mod tests {
 
         /// The state after it, with the choice that it wrote in the repository.
         async fn approve(&self, profile: &str, scope: Scope, found: Reviewed) -> AppResult<ManagedAppState> {
-            let state = self.state(self.open(profile));
+            let mut ws = self.open(profile);
+            if let Some(saved) = crate::design_systems::DesignSystemStore::load_from_path(&self.repo)? {
+                ws.design_systems = saved;
+                ws.design_systems.set_active(profile)?;
+            }
+            let state = self.state(ws);
             let current = Current::of(&state.workspace.lock());
             super::approve(&state, current, scope, found).await.map(|()| state)
         }
@@ -1712,6 +1731,21 @@ mod tests {
         ]);
         assert!(!serde_json::to_string(&found).unwrap().contains("secret"));
         assert!(found.valid());
+    }
+
+    #[test]
+    fn the_source_limit_preserves_existing_choices_and_allows_removal() {
+        let mut catalog = Catalog::default();
+        for i in 0..8 {
+            catalog.trust(&format!("team/tools-{i}")).unwrap();
+        }
+        assert!(catalog.trust("team/extra").is_err());
+        catalog.added.push("team/older".into());
+        let mut catalog = catalog.checked();
+        assert!(catalog.enabled("team/older"));
+        catalog.untrust("team/older").unwrap();
+        catalog.untrust("team/tools-0").unwrap();
+        catalog.trust("team/extra").unwrap();
     }
 
     #[test]

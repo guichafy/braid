@@ -1289,6 +1289,7 @@ export interface MarketplaceItem {
 }
 
 export interface Market {
+  sourceLimit: number;
   sources: { id: string; name: string; enabled: boolean; custom: boolean }[];
   items: MarketplaceItem[];
   plugins: MarketplacePlugin[];

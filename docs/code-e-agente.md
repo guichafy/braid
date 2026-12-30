@@ -168,6 +168,10 @@ A pessoa [informa a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha d
 
 As aprovações, as escolhas e as cópias dos arquivos ficam em `dev.braid.app/plugins-v1`, na pasta de dados do app. As pastas montadas para cada sessão ficam no cache do sistema. Se o sistema as apagar, o Braid as recria com o mesmo conteúdo antes do próximo pedido ou pede para reconectar.
 
+Ao iniciar e ao substituir ou remover uma versão, o Braid confere todas as aprovações dos projetos e padrões deste computador. A limpeza preserva as versões em aprovação ou usadas por sessões abertas, inclusive em outra cópia do app. Depois que a última sessão fecha, a versão sem uso sai na próxima limpeza. Se não conseguir ler um arquivo de aprovações, o Braid adia a limpeza. Os dados próprios de cada plugin ficam intactos.
+
+Duas cópias do app coordenam as gravações. Se a escolha de plugins do projeto mudou no disco, reabra o projeto antes de editar. Ao abrir um projeto ou trocar de perfil, o Braid consulta a opção do próprio MCP separadamente, sem repetir a busca no repositório.
+
 Um arquivo danificado não impede a conexão nem aprova nada:
 
 | Arquivo danificado | O que acontece | Quando recomeça |
