@@ -2160,6 +2160,9 @@ export function installTauri() {
             boundTokensCount: 0, hardcodedValuesCount: 0, unmappedInstances: 0 },
           sections: window.irSections?.[args.nodeId],
         };
+        case "layout_presentation":
+          if (window.mockPresentationLayout) return window.mockPresentationLayout(args.layers);
+          return args.layers.map(({ x, y, width, height }) => [x, y, width, height]);
         case "layout_canvas_text": {
           if (window.mockTextLayout) return window.mockTextLayout(args.boxes);
           const names = new Set(args.boxes.map(({ text }) => text.fontFamily));

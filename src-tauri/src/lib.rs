@@ -2164,6 +2164,7 @@ pub fn run() {
             get_frame_ir,
             set_missing_fonts,
             figma::text_layout::layout_canvas_text,
+            editor::layout::layout_presentation,
             get_design_tokens,
             scan_repo_tokens,
             code_connect::styles::plan_component_styles,
