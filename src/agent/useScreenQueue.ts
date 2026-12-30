@@ -12,6 +12,7 @@ const TRY_AGAIN = 3_000;
 export function useScreenQueue(agent: AgentController, project: string, wait: string, mock: boolean) {
   const [held, setHeld] = useState<{ project: string; queue: ScreenQueue; retry?: boolean } | null>(null);
   const sending = useRef(false);
+  const reconnecting = agent.reconnection?.state === "waiting" || agent.reconnection?.state === "connecting";
   const queue = held?.project === project ? held.queue : null;
   const change = (next: (queue: ScreenQueue) => ScreenQueue) =>
     setHeld((current) => (current?.project === project ? { project, queue: next(current.queue) } : current));
@@ -25,7 +26,7 @@ export function useScreenQueue(agent: AgentController, project: string, wait: st
   }, [queue, held]);
 
   useEffect(() => {
-    if (queue?.status !== "running" || held?.retry || wait || agent.busy || sending.current) return;
+    if (queue?.status !== "running" || held?.retry || wait || reconnecting || agent.busy || sending.current) return;
     const screen = queue.screens[queue.done];
     sending.current = true;
     void agent.send(screenRequest(screen), { docId: screen.docId, nodeId: screen.nodeId, name: screen.name }, mock)
@@ -38,11 +39,11 @@ export function useScreenQueue(agent: AgentController, project: string, wait: st
           return { project, queue: afterTurn(current.queue, outcome), retry: outcome.kind === "waiting" };
         });
       });
-  }, [queue, wait, agent.busy, held?.retry]);
+  }, [queue, wait, reconnecting, agent.busy, held?.retry]);
 
   return {
     queue,
-    wait: agent.busy ? "" : wait,
+    wait: reconnecting ? "Aguardando a reconexão" : agent.busy ? "" : wait,
     start: (screens: DesignScreen[]) => setHeld({ project, queue: startQueue(screens) }),
     stop: () => {
       change(stopQueue);

@@ -30,7 +30,7 @@ use super::{
 use crate::acp::protocol::{AcpHarnessConfig, AgentProvider};
 use crate::acp::providers::display_name;
 use crate::design_systems::marketplace::PluginList;
-use crate::design_systems::offers;
+use crate::design_systems::{offers, DesignSystemStore};
 use crate::error::AppResult;
 use crate::ManagedAppState;
 use parking_lot::Mutex;
@@ -100,6 +100,9 @@ struct Link {
 
 /// What is ready to be installed, with where it was reviewed.
 struct Pending {
+    order: u64,
+    /// Server id to the package that the person was told would lose it.
+    owners: BTreeMap<String, String>,
     token: String,
     scope: SetupScope,
     current: Current,
@@ -125,10 +128,22 @@ pub(crate) struct Reviews(Mutex<Held>);
 struct Held {
     /// Grows with each `clear`, so that a download that was on its way is not kept.
     round: u64,
+    started: u64,
     /// The oldest one first.
     pending: Vec<Arc<Pending>>,
     /// Last commit of the branches that plugins follow, by repository and branch.
     branches: HashMap<(String, Option<String>), (Instant, String)>,
+}
+
+impl Held {
+    // Leaving a page does not cancel its download. Only a later request can replace a review.
+    fn replace_older(&mut self, new: &Pending) -> bool {
+        if self.pending.iter().any(|it| it.order > new.order && it.is_of(&new.scope, &new.approval)) {
+            return false;
+        }
+        self.pending.retain(|it| !it.is_of(&new.scope, &new.approval));
+        true
+    }
 }
 
 impl Reviews {
@@ -139,8 +154,10 @@ impl Reviews {
         held.pending.clear();
     }
 
-    fn round(&self) -> u64 {
-        self.0.lock().round
+    fn begin(&self) -> (u64, u64) {
+        let mut held = self.0.lock();
+        held.started += 1;
+        (held.round, held.started)
     }
 
     fn keep(&self, round: u64, new: Pending) -> AppResult<()> {
@@ -148,7 +165,9 @@ impl Reviews {
         if held.round != round {
             return Err(invalid(MOVED));
         }
-        held.pending.retain(|it| !it.is_of(&new.scope, &new.approval));
+        if !held.replace_older(&new) {
+            return Err(invalid(EXPIRED));
+        }
         held.pending.push(Arc::new(new));
         let extra = held.pending.len().saturating_sub(MAX_PENDING);
         held.pending.drain(..extra);
@@ -163,11 +182,10 @@ impl Reviews {
         Ok((held.round, held.pending.remove(found)))
     }
 
-    /// The approval failed, and the person can try again. Not if there is another review of the plugin already.
+    /// The approval failed, and the person can try again unless there is a newer review.
     fn put_back(&self, round: u64, old: Arc<Pending>) {
         let mut held = self.0.lock();
-        let is_replaced = held.pending.iter().any(|it| it.is_of(&old.scope, &old.approval));
-        if held.round == round && !is_replaced && held.pending.len() < MAX_PENDING {
+        if held.round == round && held.replace_older(&old) && held.pending.len() < MAX_PENDING {
             held.pending.insert(0, old);
         }
     }
@@ -224,7 +242,7 @@ async fn review(
     source: String,
     name: String,
 ) -> AppResult<PackageReview> {
-    let round = state.reviews.round();
+    let (round, order) = state.reviews.begin();
     let asked = Asked::new(state, &scope)?;
     let from = source.clone();
     let (asked, list) = blocking(move || {
@@ -240,7 +258,6 @@ async fn review(
     let mut found = catalog::resolve(&client, hosts, &entries, listed).await?;
     let mut entry = listed.entry.clone();
     pin::pin(&client, hosts, &mut found.files, &mut entry).await?;
-    let token = uuid::Uuid::new_v4().to_string();
     let (review, pending) = blocking(move || {
         // It may have been turned off or removed meanwhile.
         asked.list(&source)?;
@@ -253,7 +270,7 @@ async fn review(
         };
         let approval = Approval { source, version: found.commit, listed: Some(origin), ..Default::default() };
         let left_out = found.left_out;
-        draft(asked, scope, token, Brought { kind: PackageKind::Plugin, files: found.files, entry, approval, left_out })
+        draft(asked, scope, order, Brought { kind: PackageKind::Plugin, files: found.files, entry, approval, left_out })
     })
     .await?;
     state.reviews.keep(round, pending)?;
@@ -267,7 +284,7 @@ pub(super) async fn review_by_hand(
     scope: SetupScope,
     input: CustomInput,
 ) -> Result<PackageReview, Refused> {
-    let round = state.reviews.round();
+    let (round, order) = state.reviews.begin();
     let wanted = by_hand::check(input)?;
     let asked = Asked::new(state, &scope)?;
     let asked = blocking(move || {
@@ -285,10 +302,9 @@ pub(super) async fn review_by_hand(
         // Apart from the other reasons, because only this one is about the folder.
         read_package(found.kind, &mut found.files.clone(), Some(&entry)).map_err(|error| by_hand::unread(found.kind, error))?;
     }
-    let token = uuid::Uuid::new_v4().to_string();
     let (review, pending) = blocking(move || {
         let by_hand::Found { kind, files, approval } = found;
-        draft(asked, scope, token, Brought { kind, files, entry, approval, left_out: Vec::new() })
+        draft(asked, scope, order, Brought { kind, files, entry, approval, left_out: Vec::new() })
     })
     .await?;
     state.reviews.keep(round, pending)?;
@@ -298,7 +314,7 @@ pub(super) async fn review_by_hand(
 fn draft(
     asked: Asked,
     scope: SetupScope,
-    token: String,
+    order: u64,
     brought: Brought,
 ) -> AppResult<(PackageReview, Pending)> {
     let Brought { kind, mut files, entry, mut approval, left_out } = brought;
@@ -349,14 +365,11 @@ fn draft(
         depends.extend(uses.depends.into_iter().map(|with| Link { id: item.id.clone(), with }));
         item.warnings.extend(uses.warnings);
     }
+    let mut owners = BTreeMap::new();
     let mut taken = Vec::new();
-    for item in package.items.iter().filter(|item| item.kind == ItemKind::Mcp) {
-        let is_same = |other: &Found| {
-            let mut items = other.package.items.iter();
-            items.any(|it| it.kind == ItemKind::Mcp && it.name == item.name && other.state(&it.id) == ItemState::On)
-        };
-        let owner = others.iter().find(|other| is_same(other));
-        taken.extend(owner.map(|it| Link { id: item.id.clone(), with: it.package.name.clone() }));
+    for (id, owner) in server_owners(&package, &others) {
+        owners.insert(id.to_owned(), owner.key.clone());
+        taken.push(Link { id: id.to_owned(), with: owner.package.name.clone() });
     }
 
     let off = off(&asked.current, &asked.scope, &package, old.as_ref());
@@ -377,7 +390,7 @@ fn draft(
         asks_key(id) && package.items.iter().any(|it| it.id == id && refuses(it))
     };
     let is_on = |id: &String| {
-        !off.contains(id) && !is_stuck(id) && !taken.iter().any(|link| link.id == *id)
+        !off.contains(id) && !is_stuck(id) && !owners.contains_key(id)
     };
     let on: Vec<_> = package.items.iter().map(|item| item.id.clone()).filter(is_on).collect();
     let previous = approved.and_then(|(_, approval)| approval.listed.as_ref()).map(|it| it.repository.clone());
@@ -387,6 +400,7 @@ fn draft(
         _ => None,
     };
     let (repository, commit) = origin.map(|it| (it.repository, it.commit)).unzip();
+    let token = uuid::Uuid::new_v4().to_string();
     let review = PackageReview {
         token: token.clone(),
         listed_as: listed_as.filter(|name| *name != package.name),
@@ -424,8 +438,20 @@ fn draft(
         left_out,
     };
     let before = approved.map(|(old, _)| old.digest().to_owned());
-    let pending = Pending { token, scope, current: asked.current, package: reviewed, files, approval, before };
+    let pending = Pending { order, owners, token, scope, current: asked.current, package: reviewed, files, approval, before };
     Ok((review, pending))
+}
+
+fn server_owners<'a>(package: &'a Package, found: &'a [Found]) -> impl Iterator<Item = (&'a str, &'a Found)> {
+    let key = package.key();
+    package.items.iter().filter(|item| item.kind == ItemKind::Mcp).filter_map(move |item| {
+        let owner = found.iter().find(|other| {
+            other.key != key && other.package.items.iter().any(|it| {
+                it.kind == ItemKind::Mcp && it.name == item.name && other.state(&it.id) == ItemState::On
+            })
+        })?;
+        Some((item.id.as_str(), owner))
+    })
 }
 
 /// Checks what a session would do with these items on, in memory.
@@ -504,6 +530,21 @@ pub(super) async fn approve(
         let on: BTreeSet<_> = on.into_iter().collect();
         if on.iter().any(|id| !reviewed.package.items.iter().any(|item| item.id == *id)) {
             return Err(invalid("Um dos itens escolhidos não está nesta revisão. Confira os itens e tente de novo."));
+        }
+        if let Scope::Project(repo) = scope {
+            // A pull can precede the workspace update. Do not overwrite choices we have not read.
+            let disk = DesignSystemStore::load_from_path(repo)
+                .map_err(|_| invalid("Não foi possível conferir as escolhas de plugins no disco. Reabra o projeto e revise de novo."))?;
+            let profile = disk.as_ref().and_then(|ds| ds.profiles.iter().find(|it| it.id == now.profile));
+            if profile.and_then(|it| it.agent_toolkit.as_ref()) != now.choice.as_ref() {
+                return Err(invalid("As escolhas de plugins mudaram no disco. Reabra o projeto e revise de novo."));
+            }
+        }
+        let found = now.found(place.store, scope)?;
+        for (id, owner) in server_owners(&reviewed.package, &found) {
+            if on.contains(id) && reviewed.owners.get(id) != Some(&owner.key) {
+                return Err(invalid("Outro item passou a usar o nome deste MCP. Revise de novo."));
+            }
         }
         build_with(place.store, &reviewed.package, &reviewed.files, on.iter().cloned())?;
         let plugin = Approval { on, ..reviewed.approval.clone() };

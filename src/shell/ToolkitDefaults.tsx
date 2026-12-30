@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
 import { plainError } from "../agent/runProject";
 import { ActionButton } from "../design-system/plugins/controls";
 import { toInstall } from "../design-system/plugins/SetupDialog";
@@ -83,8 +83,8 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
   onSaving: (saving: boolean) => void;
 }) {
   const scope = useMemo<SetupScope>(() => ({ kind: "default", key: defaultKey }), [defaultKey]);
-  const reading = useAgentSetup({ scope, config, busy, revision, covered, onSaved: onChanged, onLost });
-  const { setup, reload, changes, clearFailure } = reading;
+  const reading = useAgentSetup({ scope, config, busy, revision, onSaved: onChanged, onLost });
+  const { setup, reload, changes, clearFailure, seen } = reading;
   const updates = usePackageUpdates(setup, scope);
   const [page, setPage] = useState<(typeof pages)[number]>("Instalados");
   const [query, setQuery] = useState("");
@@ -101,6 +101,10 @@ function DefaultItems({ defaultKey, config, busy, revision, covered, onChanged, 
       setToSource(true);
     },
   });
+  // The dialog can already be closed while React waits for its native close event.
+  useLayoutEffect(() => {
+    if (changes.failure && !covered && root.current?.closest("dialog")?.open) seen();
+  }, [changes.failure, covered, root, seen]);
   const saving = !!changes.pending;
   const locked = busy || saving;
   useEffect(() => onSaving(saving), [saving, onSaving]);

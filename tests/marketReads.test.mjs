@@ -75,6 +75,21 @@ test("a source that is turned off during its read is read again when it comes ba
   assert.equal(reads.isRecent(["b"]), false);
 });
 
+test("a source disabled before a queued read starts is not cached", async () => {
+  const { asked, answer, reads } = screen();
+  void reads.read(["a"]);
+  await settled();
+  void reads.read(["b", "c"], true);
+  reads.forget("b");
+  await answer();
+  await answer();
+  assert.equal(reads.isRecent(["b"]), false);
+  void reads.read(["b", "c"]);
+  await settled();
+  assert.deepEqual(asked, ["a", "c", "b"]);
+  await answer();
+});
+
 test("a read that ends with an error does not stop the next ones", async () => {
   let fails = true;
   const reads = marketReads(async () => { if (fails) throw new Error("Offline"); return []; });

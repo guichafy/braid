@@ -470,11 +470,57 @@ async fn a_server_only_takes_the_name_of_another_when_the_person_turns_it_on() {
 }
 
 #[tokio::test]
+async fn a_late_download_cannot_replace_a_newer_review() {
+    let screen = screen().await;
+    let host = Remote::default().tools(COMMIT, &plugin("tools", &["lint"], json!({}))).host().await;
+    let mut left = std::pin::pin!(reviewed(&screen, &host, project()));
+    assert!(futures_util::poll!(&mut left).is_pending());
+    let visible = reviewed(&screen, &host, project()).await.unwrap();
+    let late = left.await;
+    approved(&screen, project(), &visible, &["skill:lint"]).await.unwrap();
+    assert!(late.is_err());
+
+    // The newer review can also be temporarily out of the list during a failed approval.
+    let mut left = std::pin::pin!(reviewed(&screen, &host, project()));
+    assert!(futures_util::poll!(&mut left).is_pending());
+    let visible = reviewed(&screen, &host, project()).await.unwrap();
+    let (round, trying) = screen.state.reviews.take(&text(&visible["token"]), &project()).unwrap();
+    let _ = left.await;
+    screen.state.reviews.put_back(round, trying);
+    approved(&screen, project(), &visible, &["skill:lint"]).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_pull_that_activates_a_server_cannot_silently_give_its_name_away() {
+    let screen = screen().await;
+    let docs = || json!({ "docs": { "command": "docs" } });
+    screen.in_project(TEAM, &plugin("team", &[], docs()), &["mcp:docs"]);
+    screen.state.workspace.lock().design_systems.active_mut().agent_toolkit = Some(Default::default());
+    let host = Remote::default().tools(COMMIT, &plugin("tools", &["lint"], docs())).host().await;
+    let review = reviewed(&screen, &host, project()).await.unwrap();
+    assert_eq!(review["taken"], json!([]));
+    let mut pulled = screen.state.workspace.lock().design_systems.clone();
+    pulled.active_mut().agent_toolkit.as_mut().unwrap().packages.insert(TEAM.into(), vec![]);
+    pulled.save_to_path(&screen.repo).unwrap();
+    // The repository changed before the workspace saw the pull.
+    let refused = approved(&screen, project(), &review, &["mcp:docs"]).await.unwrap_err();
+    assert!(refused.contains("Reabra o projeto"));
+    screen.state.workspace.lock().design_systems = pulled;
+    assert_eq!(state_of(&screen.get().await, "plugin:team/mcp:docs"), "on");
+    let refused = approved(&screen, project(), &review, &["mcp:docs"]).await.unwrap_err();
+    assert!(refused.contains("Outro item passou"));
+    assert_eq!(state_of(&screen.get().await, "plugin:team/mcp:docs"), "on");
+    let current = reviewed(&screen, &host, project()).await.unwrap();
+    assert_eq!(current["taken"], json!([{ "id": "mcp:docs", "with": "team" }]));
+    approved(&screen, project(), &current, &["mcp:docs"]).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_review_ends_with_the_project_and_the_profile_where_it_was_done() {
     let screen = screen().await;
     let host = Remote::default().tools(COMMIT, &plugin("tools", &["lint"], json!({}))).host().await;
     let review = reviewed(&screen, &host, project()).await.unwrap();
-    let round = screen.state.reviews.round();
+    let (round, _) = screen.state.reviews.begin();
     // The profile changes, even if nothing else noticed it.
     screen.activate("shadcn-base-ui");
     screen.connect().await;
