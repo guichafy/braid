@@ -1,5 +1,6 @@
 import type { FigNode, Paint, PrototypeLink, RawFigmaVariable, RgbaColor } from "../types";
 import type { Components } from "./interactive.ts";
+import type { Playback } from "./prototype.ts";
 
 type Scalar = string | number | boolean;
 type Kiwi = Record<string, unknown>;
@@ -40,8 +41,9 @@ function targetVariable(action: Kiwi) {
   return id(object(action.targetVariable).id) ?? id(action.targetVariableID);
 }
 
-/** Inspect every branch without evaluating it or changing which branch playback takes. */
-export function stateWarnings(doc: Components, link: PrototypeLink, inspect: (action: PrototypeLink, screenId?: string) => string): string {
+/** Inspect every branch without evaluating it or changing which branch playback takes. `follow` moves as playback does. */
+export function stateWarnings(doc: Components, link: PrototypeLink, from: Playback,
+  follow: (state: Playback, link: PrototypeLink) => Playback, inspect: (action: PrototypeLink, screenId: string) => string): string {
   const warnings = new Set<string>();
   let refs: ReturnType<typeof environment> | undefined;
   const references = () => refs ??= environment(doc, { values: {}, modes: {} });
@@ -53,7 +55,11 @@ export function stateWarnings(doc: Components, link: PrototypeLink, inspect: (ac
     const args = list(object(data.expressionValue).expressionArguments);
     return args.length <= 3 && args.every((arg) => checkValue(arg, path, depth + 1));
   }
-  function visit(items: unknown[], depth: number, path: string, stacks: string[][]): string[][] | undefined {
+  // Only Back reads the history. Otherwise, paths that reach the same screens are one, or a few conditions use up the budget.
+  const goesBack = JSON.stringify(link.source ?? null).includes('"connectionType":"BACK"');
+  const keyOf = ({ current, overlays, history }: Playback) =>
+    JSON.stringify([current, ...[overlays, goesBack ? history : []].map((items) => items.map((item) => item.screenId))]);
+  function visit(items: unknown[], depth: number, path: string, states: Playback[]): Playback[] | undefined {
     if (items.length > 128 || depth > 16) return;
     for (const raw of items) {
       if (--budget < 0) return;
@@ -63,19 +69,19 @@ export function stateWarnings(doc: Components, link: PrototypeLink, inspect: (ac
         const branches = list(action.conditionalActions);
         if (branches.length > 128 || !branches.length) return;
         // A shared continuation can run on any branch's final screen, including fallthrough without Else.
-        const exits = new Map<string, string[]>();
+        const exits = new Map<string, Playback>();
         for (const [i, branch] of branches.entries()) {
           const label = `${path}Ramo ${i + 1}. `;
           const condition = object(branch).condition ?? list(action.conditions)[i];
           if (condition != null && !checkValue(condition, label)) return;
-          const result = visit(list(object(branch).actions), depth + 1, label, stacks);
+          const result = visit(list(object(branch).actions), depth + 1, label, states);
           if (!result || (budget -= result.length) < 0) return;
-          for (const stack of result) exits.set(JSON.stringify(stack), stack);
+          for (const state of result) exits.set(keyOf(state), state);
           if (i === branches.length - 1 && condition != null) {
-            for (const stack of stacks) exits.set(JSON.stringify(stack), stack);
+            for (const state of states) exits.set(keyOf(state), state);
           }
         }
-        stacks = [...exits.values()];
+        states = [...exits.values()];
       } else if (kind === "SET_VARIABLE") {
         if (!references().variables.has(targetVariable(action) ?? "")) warnings.add(path + "A variável não foi encontrada.");
         if (!checkValue(action.targetVariableData ?? action.targetVariableValue, path)) return;
@@ -84,21 +90,18 @@ export function stateWarnings(doc: Components, link: PrototypeLink, inspect: (ac
         if (typeof mode === "string") warnings.add(path + mode);
       } else {
         const nav = navigationOf(link, action);
-        budget -= stacks.length - 1;
+        budget -= states.length - 1;
         if (budget < 0) return;
-        for (const stack of stacks) {
-          const issue = inspect(nav, stack.at(-1));
+        for (const state of states) {
+          const issue = inspect(nav, state.overlays.at(-1)?.screenId ?? state.current);
           if (issue) warnings.add(path + issue);
         }
-        if (["CLOSE", "BACK", "SWAP"].includes(nav.action)) stacks = stacks.map((stack) => stack.slice(0, -1));
-        const to = nav.destinationId;
-        if (to && nav.action === "NAVIGATE") stacks = [[to]];
-        if (to && ["OVERLAY", "SWAP"].includes(nav.action)) stacks = stacks.map((stack) => [...stack, to]);
+        states = states.map((state) => follow(state, nav));
       }
     }
-    return stacks;
+    return states;
   }
-  if (!visit(list(object(link.source).actions), 0, "", [[]])) warnings.add("Não foi possível verificar toda a sequência.");
+  if (!visit(list(object(link.source).actions), 0, "", [from])) warnings.add("Não foi possível verificar toda a sequência.");
   return [...warnings].join(" ");
 }
 

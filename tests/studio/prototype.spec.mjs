@@ -417,6 +417,32 @@ test("scroll to reveals a layer inside an offscreen scrolling frame", async ({ p
   await expect.poll(() => dialog.locator('[data-prototype-scroll="list"]').evaluate((el) => el.scrollTop)).toBe(450);
 });
 
+// A fixed overlay has nothing to scroll, so only the backdrop keeps the action away from the base.
+for (const kind of ["scrolling", "fixed"]) test(`scroll to inside a ${kind} overlay reveals the layer and keeps the base still`, async ({ page }) => {
+  await page.evaluate((scrolls) => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    login.height = 2000;
+    login.children[0].interactions[0].action = "OVERLAY";
+    const [go] = dashboard.children;
+    const anchor = { ...go, id: "anchor", x: 0, y: 500, children: [], interactions: [] };
+    const list = !scrolls ? { ...anchor, y: 300 } : { ...anchor, id: "list", y: 1100, height: 200, scrollDirection: "VERTICAL", clipsContent: true,
+      children: [anchor, { ...anchor, id: "end", y: 844 }] };
+    Object.assign(dashboard, { height: 500, scrollDirection: scrolls ? "VERTICAL" : "NONE",
+      children: [go, list, ...(scrolls ? [{ ...anchor, id: "tail", y: 1400 }] : [])] });
+    Object.assign(go.interactions[0], { action: "SCROLL_TO", destinationId: anchor.id, transition: "INSTANT_TRANSITION" });
+  }, kind === "scrolling");
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  // Without a device, the stage scrolls the base, and the overlay is inside it.
+  await dialog.getByLabel("Escala").selectOption("actual");
+  await dialog.getByRole("button", { name: /^Entrar\./ }).click();
+  const overlay = dialog.getByRole("dialog", { name: "Dashboard" });
+  await overlay.getByRole("button", { name: /^Transferir\./ }).click();
+  await expect(overlay.locator('[data-fig-layer="anchor"]')).toBeInViewport({ ratio: 0.99 });
+  expect(await dialog.locator("[data-prototype-stage]").evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test("scroll to waits for the device layout and keeps editor coordinates intact", async ({ page }) => {
   await page.evaluate(() => {
     const [screen] = window.prototypeDocument.pages[0].children;

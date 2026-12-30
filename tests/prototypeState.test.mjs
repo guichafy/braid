@@ -220,6 +220,34 @@ test("diagnostics follow the screens reached before a shared scroll action", () 
   assert.match(prototypeWarnings(screen, file)[0], /camada de destino/);
 });
 
+test("diagnostics agree with playback after closing or swapping overlays", () => {
+  const file = structuredClone(doc);
+  const [screen] = file.pages[0].children;
+  const [button] = screen.children;
+  const go = (navigationType, id) => ({ ...navigate(id), navigationType });
+  const close = { connectionType: "CLOSE" };
+  const before = start(screen.id);
+  for (const [actions, problem] of [
+    [[navigate(7), close, go("OVERLAY", 2)]],
+    [[go("OVERLAY", 6), close, go("SCROLL_TO", 4)]],
+    [[navigate(6), navigate(7), { connectionType: "BACK" }, go("OVERLAY", 2)]],
+    [[navigate(7), close, go("OVERLAY", 7)], /tela de destino/],
+    [[go("SWAP", 7), close, go("OVERLAY", 7)], /tela de destino/],
+    [[go("OVERLAY", 6), go("SWAP", 2), go("SCROLL_TO", 4)], /camada de destino/],
+  ]) {
+    // The increment changes the state, so only a cancelled sequence returns the same playback.
+    button.interactions = [link(increment, ...actions)];
+    const warnings = prototypeWarnings(screen, file);
+    assert.equal(fireAt(before, file, button.id, "ON_CLICK") === before, !!problem);
+    if (problem) assert.match(warnings[0], problem);
+    else assert.deepEqual(warnings, []);
+  }
+  // Many conditions in a row still fit in the budget when they lead to the same screens.
+  const either = conditional({ condition: alias(13), actions: [navigate(6)] }, { actions: [navigate(7)] });
+  button.interactions = [link(...Array(20).fill(either))];
+  assert.deepEqual(prototypeWarnings(screen, file), []);
+});
+
 test("invalid destinations cancel all changes in the selected branch", () => {
   for (const bad of [navigate(999), { ...navigate(6), navigationType: "SWAP_STATE" },
     { ...navigate(4), navigationType: "OVERLAY" }, { ...navigate(999), navigationType: "SWAP" },

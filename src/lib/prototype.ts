@@ -144,8 +144,8 @@ function resolveAction(screen: FigNode, layerId: string, link: PrototypeLink, do
 export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink, doc: Components): string {
   if (!TRIGGERS.includes(link.trigger) || (TEMPORARY.includes(link.trigger) && link.action !== SWAP))
     return "Este gatilho não funciona com a ação durante a reprodução.";
-  const inspect = (item: PrototypeLink, screenId?: string) => {
-    const active = screenId ? screensOf(doc).find((s) => s.id === screenId) : screen;
+  const inspect = (item: PrototypeLink, screenId = screen.id) => {
+    const active = screenId === screen.id ? screen : screensOf(doc).find((s) => s.id === screenId);
     const resolved = resolveAction(active ?? screen, layer.id, item, doc);
     if (typeof resolved === "string") return resolved;
     const { action, transition, durationMs } = item;
@@ -154,7 +154,7 @@ export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink
     if (!supportsTransition(item)) return "Esta transição usa Dissolver.";
     return supportsEasing(item) ? "" : "Esta curva usa Desacelerar.";
   };
-  return hasStateActions(link) ? stateWarnings(doc, link, inspect) : inspect(link);
+  return hasStateActions(link) ? stateWarnings(doc, link, start(screen.id), follow, inspect) : inspect(link);
 }
 
 export function prototypeWarnings(screen: FigNode, doc: Components): string[] {
