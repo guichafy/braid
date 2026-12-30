@@ -54,6 +54,7 @@ import {
   modelWithLevel,
   permissionModesFor,
   permissionSettings,
+  sentSkills,
   sessionEvent,
 } from "../src/agent/session.ts";
 import {
@@ -561,9 +562,16 @@ test("providers resolve explicitly or by binary, match known executables, and ex
 
   assert.equal(agentDisplayName(claudePreset), "Claude Code");
   assert.equal(agentDisplayName({ ...claudePreset, useMockAgent: true }), "Simulador local");
+  const named = (agentName) => ({ connected: true, isMock: false, agentName });
+  assert.equal(agentDisplayName(claudePreset, named("@agentclientprotocol/claude-agent-acp")), "Claude Code");
+  assert.equal(agentDisplayName(codexPreset, named("@agentclientprotocol/codex-acp")), "Codex");
+  assert.equal(agentDisplayName(devinCfg, named("Affogato")), "Devin CLI");
+  assert.equal(agentDisplayName(customPreset, named(" Meu agente ")), "Meu agente");
+  assert.equal(agentDisplayName(customPreset, named(null)), "Personalizado");
+  assert.equal(agentDisplayName(customPreset, named(" ")), "Personalizado");
   assert.equal(
-    agentDisplayName(claudePreset, { connected: true, isMock: false, agentName: "Claude Agent" }),
-    "Claude Agent",
+    agentDisplayName(customPreset, { connected: false, isMock: false, agentName: "Stale" }),
+    "Personalizado",
   );
   assert.equal(
     agentDisplayName(claudePreset, { connected: true, isMock: true, agentName: "Mock" }),
@@ -652,6 +660,19 @@ test("isSkillCommand recognizes category skills and dollar-prefixed names", () =
   assert.equal(isSkillCommand({ name: "$frontend-design", category: null }), true);
   assert.equal(isSkillCommand({ name: "compact", category: "Session" }), false);
   assert.equal(isSkillCommand({ name: "help", category: null }), false);
+});
+
+test("sentSkills lists what Braid sent by name, once each", () => {
+  const sent = [
+    "braid/mcp:braid@app",
+    "plugin:shadcn/mcp:shadcn@0123456789ab",
+    "plugin:shadcn/skill:shadcn@0123456789ab",
+    "skill:given/skill:given@000000000000",
+    "repository/skill:.claude/skills/deploy@abcabcabcabc",
+    "plugin:team/skill:deploy@abcabcabcabc",
+  ];
+  assert.deepEqual(sentSkills({ sent }), ["shadcn", "given", "deploy"]);
+  assert.deepEqual(sentSkills({ sent: [] }), []);
 });
 
 test("hasModelArg detects explicit --model flags only for Devin", () => {

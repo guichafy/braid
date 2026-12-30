@@ -1533,11 +1533,13 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     {
       label: /Claude Code/,
       name: "Claude Code",
+      adapter: "@agentclientprotocol/claude-agent-acp 1.0.0 · ACP v1",
       npxConfirm: "Confirmo executar @agentclientprotocol/claude-agent-acp@0.119.2 via npx",
     },
     {
       label: /Codex/,
       name: "Codex",
+      adapter: "@agentclientprotocol/codex-acp 1.0.0 · ACP v1",
       npxConfirm: "Confirmo executar @agentclientprotocol/codex-acp@2.16.1 via npx",
     },
   ];
@@ -1553,10 +1555,15 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
 
     const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
     await chat.getByTitle("Conectar agente", { exact: true }).click();
-    await expect(chat.getByTitle("Configurar agente")).toContainText(agent.name);
-    await expect(chat.getByTitle("Configurar agente")).not.toContainText("Devin");
+    const composer = chat.getByTitle("Configurar agente");
+    await expect(composer.locator("strong")).toHaveText(agent.name);
+    await expect(composer.locator("small")).toHaveText("modelo-code · Médio");
 
     await chat.getByTitle("Ver detalhes da sessão ACP").click();
+    const panel = chat.locator(".session-info > section");
+    await expect(panel.first().locator("small").first()).toHaveText(agent.name);
+    await expect(panel.filter({ has: page.getByRole("heading", { name: "Conexão" }) })).toContainText(agent.adapter);
+    await expect(chat.getByText("@agentclientprotocol")).toHaveCount(1);
     await expect(chat).toContainText("Recursos da sessão");
     await expect(chat).not.toContainText("Devin");
     await chat.getByTitle("Voltar à conversa").click();
@@ -1573,6 +1580,32 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     await button(tokensView, "Ocultar agente").click();
     await openDeveloper(page, "files");
   }
+});
+
+test("tells the skills that Braid sent from the ones of the agent", async ({ page }) => {
+  await openDeveloper(page);
+  await page.evaluate(async () => {
+    const { invoke } = window.__TAURI_INTERNALS__;
+    const setup = await invoke("get_agent_setup", { scope: { kind: "project" } });
+    await invoke("connect_toolkit", { seen: setup.connects });
+    window.agentCommands = [
+      { name: "review", category: null, description: "Revisa as mudanças", sent: false },
+      { name: "$shadcn", category: null, description: "Componentes do shadcn/ui", sent: true },
+      { name: "$skill-creator", category: null, description: "Cria skills", sent: false },
+    ];
+  });
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await chat.getByTitle("Ver detalhes da sessão ACP").click();
+
+  const group = (name) => chat.locator(".session-info details").filter({ has: page.locator("summary", { hasText: name }) });
+  await expect(group("Skills enviadas pelo Braid").getByRole("listitem", { includeHidden: true }))
+    .toHaveText(["shadcnComponentes do shadcn/ui"]);
+  await expect(group("Skills do agente").getByRole("listitem", { includeHidden: true }))
+    .toHaveText(["$skill-creatorCria skills"]);
+  await expect(group("Todos os comandos").getByRole("listitem", { includeHidden: true })).toHaveCount(3);
+  await expect(group("Verificações do projeto ligadas")).toHaveCount(1);
+  await expect(chat).not.toContainText("Skills do projeto habilitadas");
 });
 
 test("marks a baseline and prepares a focused Code update only on request", async ({ page }) => {

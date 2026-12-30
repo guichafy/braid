@@ -59,8 +59,8 @@ export function installTauri() {
   };
   const agentNames = {
     devin: "Devin",
-    claude_code: "Claude Code",
-    codex: "Codex",
+    claude_code: "@agentclientprotocol/claude-agent-acp",
+    codex: "@agentclientprotocol/codex-acp",
   };
   const agentNameFor = (cfg) => {
     if (cfg.useMockAgent) return "Simulador local";
@@ -389,7 +389,7 @@ export function installTauri() {
             optionType: "boolean", choices: [],
           },
         ] : [],
-        commands: null, plugins: null, usage: null, capabilities: [], mcpTools: [],
+        commands: (connected && window.agentCommands) || null, plugins: null, usage: null, capabilities: [], mcpTools: [],
       },
     };
   }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Plug, RefreshCw, Settings2 } from "lucide-react";
 import type { AcpHarnessConfig, AcpSessionInfo, AcpSetting, AgentInventory, AgentProvider } from "../types";
 import { api } from "../lib/tauri";
-import { DEVIN_NOT_ASKED, isDevinRepository, PROVIDERS, supportsLocalInventory } from "./providers";
+import { agentDisplayName, DEVIN_NOT_ASKED, isDevinRepository, PROVIDERS, supportsLocalInventory } from "./providers";
 import {
   announcedMode,
   choiceName,
@@ -14,6 +14,7 @@ import {
   modelOption,
   permissionModesFor,
   sentServers,
+  sentSkills,
 } from "./session";
 
 interface Props {
@@ -255,7 +256,12 @@ export function SessionPanel({
   const mock = connected ? session.isMock : config.useMockAgent;
   const context = contextWindow(session);
   const model = modelOption(session);
-  const skills = commands?.filter(isSkillCommand);
+  const skills = commands?.filter(isSkillCommand) ?? [];
+  const own = skills.filter((c) => !c.sent);
+  const sent = sentSkills(session).map((name) => ({
+    name,
+    description: skills.find((c) => c.sent && c.name.replace(/^[/$]/, "") === name)?.description,
+  }));
 
   return (
     <div className="session-info">
@@ -267,7 +273,7 @@ export function SessionPanel({
       ) : (
         <>
           <section>
-            <small>{session.agentName} {session.agentVersion} · ACP v{session.protocolVersion}</small>
+            <small>{agentDisplayName(config, session)}</small>
             <h3 className="session-model">{modelWithLevel(session) ?? "Modelo não informado"}</h3>
             {model && <small>{model.current}</small>}
             <div className="session-line mt-4">
@@ -298,11 +304,25 @@ export function SessionPanel({
           </section>
           <section>
             <h3>Recursos da sessão</h3>
-            {skills && skills.length > 0 && (
+            {sent.length > 0 && (
               <details>
-                <summary>Skills por comando <strong>{skills.length}</strong></summary>
+                <summary>Skills enviadas pelo Braid <strong>{sent.length}</strong></summary>
                 <ul>
-                  {skills.map((c) => (
+                  {sent.map((s) => (
+                    <li key={s.name}>
+                      {s.name}
+                      {s.description && <small>{s.description}</small>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {own.length > 0 && (
+              <details>
+                <summary>Skills do agente <strong>{own.length}</strong></summary>
+                <small>O agente anunciou estas skills. Elas não foram enviadas pelo Braid.</small>
+                <ul>
+                  {own.map((c) => (
                     <li key={c.name}>
                       {commandLabel(c.name)}
                       {c.description && <small>{c.description}</small>}
@@ -367,11 +387,11 @@ export function SessionPanel({
         )}
         {projectSkills ? (
           <details>
-            <summary>Skills do projeto habilitadas <strong>{projectSkills.length}</strong></summary>
-            <small>O Braid inclui as verificações relevantes ao anexar uma seleção.</small>
+            <summary>Verificações do projeto ligadas <strong>{projectSkills.length}</strong></summary>
+            <small>Ficam na aba Skills. O Braid inclui as relevantes ao anexar uma seleção.</small>
             <ul>{projectSkills.map((title) => <li key={title}>{title}</li>)}</ul>
           </details>
-        ) : <small>Skills do projeto indisponíveis. Confira a aba Skills.</small>}
+        ) : <small>Verificações do projeto indisponíveis. Confira a aba Skills.</small>}
       </section>
       <section>
         <div className="flex items-center justify-between">
@@ -386,6 +406,12 @@ export function SessionPanel({
             ? "Simulador local"
             : config.binary || (launch.provider === "devin" ? "devin" : "Detecção automática / npx")}
         </small>
+        {connected && !mock && (
+          <small>
+            {session.agentName && `${[session.agentName, session.agentVersion].filter(Boolean).join(" ")} · `}
+            ACP v{session.protocolVersion}
+          </small>
+        )}
         {launch.devin && <div className="session-line">Devin <strong>{launch.cloud ? "Cloud" : "Local"}</strong></div>}
         {launch.model && <div className="session-line">Modelo solicitado <strong>{launch.model}</strong></div>}
         {launch.devin && launch.agentType && <div className="session-line">Tipo solicitado <strong>{launch.agentType}</strong></div>}
