@@ -586,7 +586,7 @@ async fn who_has_no_key_never_sees_the_vault() {
 async fn repository_keys_follow_only_the_reviewed_server_and_profile() {
     use super::super::project::{AskedKey, Current};
     use super::super::session::plan;
-    use crate::acp::isolation::server_json;
+    use crate::acp::isolation::{server_json, MissingInput};
 
     let screen = Screen::new();
     let name = "example";
@@ -637,8 +637,8 @@ async fn repository_keys_follow_only_the_reviewed_server_and_profile() {
     let config = screen.state.workspace.lock().acp_config.clone();
     read_keys(&screen.store, &mut active, &config, npx);
     let local = active.iter().find(|it| it.name == "local").unwrap();
-    let sent = server_json(local, npx, true, &Default::default()).unwrap();
-    assert!(sent["args"][1].as_str().is_some_and(|path| Some(Path::new(path)) == local.npx_folder.as_deref()));
+    // A keyed server must never go to the agent as a raw npx invocation.
+    assert!(matches!(server_json(local, npx, true, &Default::default()), Err(MissingInput::Install)));
     assert!(server_json(active.iter().find(|it| it.name == "remote").unwrap(), npx, true, &Default::default()).is_ok());
     screen.activate("shadcn-base-ui");
     assert!(servers().iter().all(|it| it.keys.is_empty()));

@@ -56,6 +56,9 @@ include_dir = "0.7"
 node-semver = "2"
 notify = "8.2.0"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 

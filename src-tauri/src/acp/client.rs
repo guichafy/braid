@@ -439,6 +439,7 @@ struct State {
     isolation: Arc<Isolation>,
     /// What the agent reads from the items during the session.
     folder: Option<Arc<SessionFolder>>,
+    packages: Vec<tempfile::TempDir>,
     /// Hash of what the repository makes Devin run, as the person accepted it.
     accepted_devin: Option<String>,
     /// For an agent that only reads them in a prompt. Gone after the first one that it reads.
@@ -1066,8 +1067,13 @@ impl Connection {
         let mut not_started = Vec::new();
         let mut missing_node = Vec::new();
         let http = init_res["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+        let npx = servers.npx.as_deref();
+        let packages = super::keyed::prepare(
+            &mut setup.servers, &self.cwd, npx, &config.env, super::providers::EnvProbe::from_system,
+        ).await;
+        self.state.lock().packages = packages;
         setup.servers.retain(|server| {
-            let reason = match isolation::server_json(server, servers.npx.as_deref(), http, &config.env) {
+            let reason = match isolation::server_json(server, npx, http, &config.env) {
                 Ok(server) => {
                     mcp_servers.push(server);
                     return true;
@@ -1932,6 +1938,26 @@ mod tests {
         assert_eq!(person_home(&config, &trust), other);
         config.env.insert(name.into(), "relative".into());
         assert_eq!(person_home(&config, &trust), Path::new("/data"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_personal_adapter_can_still_read_the_project_version_manager_file() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join(".node-version"), "22").unwrap();
+        let mut launch = ResolvedLaunch {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "test -f .node-version".into()],
+            extra_env: Vec::new(),
+            is_mock: false,
+            folder: None,
+        };
+        let start = |launch: &ResolvedLaunch| agent_command(&AcpHarnessConfig::default(), launch, &Isolation::default(), &project);
+        assert!(start(&launch).status().await.unwrap().success());
+        launch.folder = Some(root.path().into());
+        assert!(!start(&launch).status().await.unwrap().success());
     }
 
     #[test]

@@ -143,6 +143,22 @@ impl Options {
     }
 }
 
+/// Only literal, reviewed package selectors go to npm. The rest stays with the server.
+pub(crate) fn npx_packages(args: &[String]) -> Option<(Vec<&str>, Option<&str>, usize)> {
+    let found = NPX.packages(args)?;
+    let mut packages = Vec::new();
+    for (at, start) in found.places {
+        let text = &args[at][start..];
+        let (name, version) = npm_package(text)?;
+        if !is_exact(version) || text != format!("{name}@{version}") {
+            return None;
+        }
+        packages.push(text);
+    }
+    let bin = (found.chosen > 0).then(|| args[found.next].as_str());
+    Some((packages, bin, found.next + 1))
+}
+
 pub(super) fn is_exact(version: &str) -> bool {
     static EXACT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$").unwrap());
@@ -525,9 +541,9 @@ pub(super) fn repository_key_refusal(spec: &McpSpec) -> Option<String> {
 
 /// Why a server cannot have a key: its program reads settings of the folder where it starts, which is the opened
 /// project. They can put another code in the place of the version that was approved, and it would receive the key.
-/// `npx` does it too, but not the one of a session (`is_npx`). `uvx` only reads the settings of the person, and an image
+/// A keyed `npx` package is installed separately. `uvx` only reads the settings of the person, and an image
 /// has the hash of its content. What `pipx`, `go run` and the interpreters read was not checked, and a script of the
-/// plugin that starts one of these programs is not found here.
+/// plugin that starts one of these programs only gets a warning during review.
 pub(super) fn key_refusal(spec: &McpSpec) -> Option<String> {
     static FOLLOWS: LazyLock<Regex> = LazyLock::new(|| programs(r"(bunx|pnpx|bun|deno|npm|pnpm|yarn|yarnpkg)|(uv) (run)"));
     let McpSpec::Local { command, args, .. } = spec else {

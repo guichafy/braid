@@ -1068,8 +1068,29 @@ fn write_file(path: &Path, file: &PackageFile) -> io::Result<()> {
 /// The size on disk may change after it is checked, so the limit is on what is read.
 pub(crate) fn read_up_to(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit + 1)
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    // Check the opened file, even if the directory entry changed after inspection.
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(refused());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { // FILE_ATTRIBUTE_REPARSE_POINT
+            return Err(refused());
+        }
+    }
+    file.take(limit + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(refused());
@@ -1445,6 +1466,19 @@ mod tests {
         let mut loaded = store.load_files(&id).unwrap();
         let again = read_package(PackageKind::Plugin, &mut loaded, None).unwrap();
         assert!(package == again);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_for_a_link_after_inspection_is_not_read() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("file");
+        let moved = root.path().join("moved");
+        fs::write(&path, "original").unwrap();
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        fs::rename(&path, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &path).unwrap();
+        assert!(read_up_to(&path, 100).is_err());
     }
 
     #[test]

@@ -318,9 +318,15 @@ async fn install(
         .map_err(|error| adapter.not_written(&error))
 }
 
-fn new_staging(root: &Path) -> io::Result<TempDir> {
+pub(super) fn new_staging(root: &Path) -> io::Result<TempDir> {
     fs::create_dir_all(root)?;
-    let staging = tempfile::Builder::new().prefix(STAGING).tempdir_in(root)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let staging = builder.prefix(STAGING).tempdir_in(root)?;
     // Without this file, npm would install in the closest folder above that has one.
     fs::write(staging.path().join("package.json"), "{}")?;
     Ok(staging)
@@ -506,6 +512,65 @@ printf '{"optionalDependencies":{"@openai/codex-this":"1","@openai/codex-other":
 
     fn codex() -> &'static Adapter {
         Adapter::of(AgentProvider::Codex).unwrap()
+    }
+
+    #[tokio::test]
+    async fn keyed_npx_uses_a_fresh_cache_and_the_runtime_outside_the_project() {
+        use crate::acp::{isolation::{server_json, MissingInput}, keyed::prepare};
+        use crate::design_systems::plugins::{Key, McpSpec, NamedServer};
+
+        let computer = Computer::new("", "");
+        let project = computer.data.join("project");
+        let local = project.join("node_modules/.bin");
+        fs::create_dir_all(&local).unwrap();
+        fs::copy(computer.bin.join("node"), local.join("node")).unwrap();
+        let runtime = computer.bin.join("runtime");
+        computer.program("runtime", "exit 0");
+        computer.program("node", &format!("test ! -e node_modules/.bin/node && echo '{}'", runtime.display()));
+        computer.program("npm", r#"
+set -e
+while [ "$#" -gt 0 ] && [ "$1" != "--cache" ]; do shift; done
+test "$2" = "$PWD/cache" && mkdir "$2" || exit 1
+mkdir -p node_modules/probe
+echo '{"name":"probe","version":"1.0.0","bin":{"run":"index.js"}}' > node_modules/probe/package.json
+touch node_modules/probe/index.js
+"#);
+        let probe = || EnvProbe::with_dirs(vec![local.clone(), computer.bin.clone(), "/bin".into()]);
+        let original = McpSpec::Local {
+            command: "npx".into(),
+            args: vec!["probe@1.0.0".into()],
+            env: Default::default(),
+        };
+        let server = || NamedServer {
+            name: "probe".into(),
+            spec: original.clone(),
+            plugin_root: Default::default(),
+            plugin_data: Default::default(),
+            project: Some(project.clone()),
+            npx_folder: Some(computer.data.clone()),
+            keys: [(String::new(), Key::Value(uuid::Uuid::new_v4().to_string()))].into(),
+        };
+        let npx = Some(Path::new("npx"));
+        let given = Default::default();
+        let mut servers = [server(), server(), server()];
+        servers[2].keys.clear();
+        let folders = prepare(&mut servers, &project, npx, &given, probe).await;
+        assert_eq!(folders.len(), 2);
+        assert!(servers[2].spec == original);
+        for server in &servers[..2] {
+            let sent = server_json(server, npx, true, &given).unwrap();
+            assert!(sent["command"].as_str().is_some_and(|p| Path::new(p) == runtime));
+            let entry = Path::new(sent["args"][0].as_str().unwrap());
+            assert!(entry.is_file() && folders.iter().any(|f| entry.starts_with(f.path())));
+        }
+        let first = folders[0].path().to_owned();
+        drop(folders);
+        assert!(!first.exists());
+
+        computer.program("node", &format!("echo '{}'", local.join("node").display()));
+        let mut servers = [server()];
+        assert!(prepare(&mut servers, &project, npx, &given, probe).await.is_empty());
+        assert!(matches!(server_json(&servers[0], npx, true, &given), Err(MissingInput::Install)));
     }
 
     #[tokio::test]
