@@ -22,7 +22,7 @@ mod store;
 pub(crate) use active::{lenient_choice, Choice};
 pub(crate) use assemble::{remove_stale, SessionFolder};
 pub(crate) use format::{clean, digest, exact, hex, read_package, skill_identity, skill_permissions, sorted};
-pub(crate) use pin::is_npx;
+pub(crate) use pin::{is_npx, npx_packages};
 pub(crate) use project::{connect_created, keep_braid, Current, Place};
 pub(crate) use secrets::{read_keys, Key};
 pub(crate) use session::{guidance, plan};

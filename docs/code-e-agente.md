@@ -136,7 +136,7 @@ O Devin ainda lê as skills de `.agents/skills` do repositório e, fora do sandb
 
 Em **Plugins → Instalados → Encontrados no repositório**, abra o arquivo e confira o destino e o conteúdo antes de incluir o MCP. Depois da inclusão, a linha do servidor permite informar, trocar ou remover a chave. Isso independe da conexão com o padrão. A mudança vale na próxima conexão do agente.
 
-Um servidor remoto precisa ter destino fixo. Para um servidor local, o Braid aceita somente o próprio pacote do npm iniciado diretamente pelo `npx` com versão exata. Quando há chave, o npm usa a pasta isolada da sessão, como nos plugins. A linha explica a recusa se o comando puder executar um arquivo do projeto ou se o Braid não conseguir confirmar o que será executado.
+Um servidor remoto precisa ter destino fixo. Para um servidor local, o Braid aceita somente o próprio pacote do npm iniciado diretamente pelo `npx` com versão exata. Quando há chave, o Braid faz a [instalação temporária](#chaves-dos-mcps) usada também para plugins. A linha explica a recusa se o comando puder executar um arquivo do projeto ou se o Braid não conseguir confirmar o que será executado.
 
 O valor fica no cofre do sistema, vinculado ao projeto, ao perfil, ao servidor, à variável e ao conteúdo aprovado. Se a definição mudar, o MCP fica fora da próxima conexão até nova revisão. Ao aprovar outro conteúdo ou deixar de incluir o MCP, o Braid remove as chaves da aprovação anterior em todos os perfis do projeto. Informe a chave novamente para o conteúdo novo.
 
@@ -164,6 +164,12 @@ A pessoa [informa a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha d
 - Uma chave pode ter o nome da credencial de um provedor, como `OPENAI_API_KEY`, porque a pessoa a digitou para aquele MCP. A do agente continua fora.
 - O agente recebe o valor para iniciar o servidor. O Braid o oculta nos erros de conexão, mas não controla o que o agente ou o MCP fazem com ele.
 
+**Pacotes do npm com chave.** Ao conectar, o Braid resolve o Node.js fora do projeto e instala a versão aprovada em uma pasta temporária com cache próprio. O npm não executa os scripts de instalação nem recebe a chave do MCP. O agente inicia o servidor na pasta do projeto com os caminhos completos do Node.js e do arquivo indicado pelo pacote. Assim, o projeto não escolhe o interpretador e uma cópia anterior do cache do `npx` não substitui o pacote.
+
+A cada conexão pode haver outro download. O Braid prepara até três pacotes por vez e reserva até 30 segundos para o conjunto. Se a instalação falhar ou o Braid não identificar o programa do pacote, o chat avisa e o MCP fica de fora. A cópia temporária é removida ao encerrar a conexão. Pacotes que dependem de scripts de instalação ou de um executável que o Node.js não interpreta podem não funcionar. A configuração pessoal do npm ainda determina a origem dos pacotes. A versão aprovada não fixa todas as dependências.
+
+**Limites da revisão.** A revisão avisa quando um script citado pelo plugin menciona `npx`, `bunx` ou `uv run`. O aviso não impede guardar a chave. A análise procura texto, pode perder comandos montados em tempo de execução e não isola programas iniciados pelo próprio script. O MCP continua podendo ler arquivos do projeto. Um [adaptador instalado pela pessoa](#conexão-acp-adaptadores-servidor-mcp-e-limites) também pode seguir a versão escolhida pelo projeto.
+
 #### Dados do conjunto
 
 As aprovações, as escolhas e as cópias dos arquivos ficam em `dev.braid.app/plugins-v1`, na pasta de dados do app. As pastas montadas para cada sessão ficam no cache do sistema. Se o sistema as apagar, o Braid as recria com o mesmo conteúdo antes do próximo pedido ou pede para reconectar.
@@ -171,6 +177,8 @@ As aprovações, as escolhas e as cópias dos arquivos ficam em `dev.braid.app/p
 Ao iniciar e ao substituir ou remover uma versão, o Braid confere todas as aprovações dos projetos e padrões deste computador. A limpeza preserva as versões em aprovação ou usadas por sessões abertas, inclusive em outra cópia do app. Depois que a última sessão fecha, a versão sem uso sai na próxima limpeza. Se não conseguir ler um arquivo de aprovações, o Braid adia a limpeza. Os dados próprios de cada plugin ficam intactos.
 
 Duas cópias do app coordenam as gravações. Se a escolha de plugins do projeto mudou no disco, reabra o projeto antes de editar. Ao abrir um projeto ou trocar de perfil, o Braid consulta a opção do próprio MCP separadamente, sem repetir a busca no repositório.
+
+Na leitura de arquivos guardados, o Braid recusa um link colocado no lugar do arquivo depois da conferência. A proteção cobre o último componente do caminho. Ainda existe um intervalo em que outro processo com acesso à pasta pode trocar uma pasta superior.
 
 Um arquivo danificado não impede a conexão nem aprova nada:
 

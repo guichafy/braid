@@ -153,6 +153,7 @@ pub(crate) enum MissingInput {
     Vault,
     /// This computer does not have the program that starts it.
     Npx,
+    Install,
     HttpUnsupported,
     /// A `${` that is not one of the two known forms, or that is still there after filling them.
     Malformed,
@@ -169,6 +170,7 @@ impl MissingInput {
             Self::Key(name) => format!("Falta a variável {name}."),
             Self::Vault => "O cofre de senhas do sistema não liberou a chave deste MCP. Desbloqueie o cofre, permita o acesso do Braid e reconecte o agente.".into(),
             Self::Npx => "Instale o Node.js em nodejs.org e reconecte o agente.".into(),
+            Self::Install => "O Braid não conseguiu preparar o pacote em uma pasta isolada. Confira a instalação do Node.js e do npm e reconecte o agente.".into(),
             Self::HttpUnsupported => "O agente não aceita MCPs remotos.".into(),
             Self::Malformed => {
                 "A configuração cita uma variável em um formato que o Braid não entende.".into()
@@ -413,6 +415,9 @@ pub(crate) fn server_json(
     match server.keys.values().any(|key| matches!(key, Key::Saved(_))) {
         // Nobody read the vault, and what is there is only the stand-in.
         true => Err(MissingInput::Vault),
+        // Even with a prefix, npx adds the project's binaries ahead of the system Node.
+        false if !server.keys.is_empty() && matches!(&server.spec, McpSpec::Local { command, .. }
+            if is_npx(command) || filled["command"].as_str().is_some_and(is_npx)) => Err(MissingInput::Install),
         false => Ok(filled),
     }
 }
@@ -534,8 +539,7 @@ fn fill(
                 command => fill(command)?,
             };
             let mut sent = Vec::new();
-            // Only here npm takes it for the project: its settings and packages are then the ones of this folder, and
-            // the server still starts in the opened one. Keyed repository servers need the same isolation.
+            // Validate the session folder even when server_json will require a separate install.
             if (server.project.is_none() || !server.keys.is_empty()) && is_npx(&command) {
                 let folder = server.npx_folder.as_ref().ok_or(MissingInput::Npx)?;
                 sent.extend(["--prefix".to_owned(), folder.to_string_lossy().into_owned()]);

@@ -7,6 +7,7 @@ pub(crate) mod devin_repository;
 pub mod diagnostics;
 pub mod inventory;
 pub(crate) mod isolation;
+mod keyed;
 pub mod mock_agent;
 pub mod protocol;
 pub mod providers;

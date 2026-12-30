@@ -405,6 +405,7 @@ dependencies = [
  "imagesize",
  "include_dir",
  "keyring",
+ "libc",
  "node-semver",
  "notify",
  "objc2-app-kit",

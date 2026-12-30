@@ -978,7 +978,7 @@ async fn a_plugin_that_changes_its_name_is_not_installed_twice() {
 async fn the_review_says_what_will_not_work_in_a_session() {
     let screen = screen().await;
     let command = |path: &str| json!({ "type": "command", "command": format!("bash ${{CLAUDE_PLUGIN_ROOT}}/{path}") });
-    let paths = ["bin/run", "skills/lint/check.sh", "extra/shared.sh", "gone.sh", "scripts/ok.sh", "scripts/get.sh"];
+    let paths = ["bin/run", "skills/lint/check.sh", "extra/shared.sh", "gone.sh", "scripts/ok.sh", "scripts/get.sh", "scripts/a", "scripts/b", "scripts/c"];
     let events = json!({ "Stop": [{ "hooks": paths.map(command) }] });
     let own = [
         file(".claude-plugin/plugin.json", json!({ "name": "tools", "lspServers": {} }).to_string()),
@@ -987,6 +987,9 @@ async fn the_review_says_what_will_not_work_in_a_session() {
         file("skills/lint/SKILL.md", ""),
         file("skills/lint/check.sh", ""),
         file("scripts/ok.sh", ""),
+        file("scripts/a", "npx"),
+        file("scripts/b", "bunx"),
+        file("scripts/c", "uv run"),
         file("scripts/get.sh", "npm install prettier"),
         file("commands/ship.md", ""),
         file("agents/critic.md", ""),
@@ -1010,6 +1013,9 @@ async fn the_review_says_what_will_not_work_in_a_session() {
     assert!(warnings("gone.sh").1.contains("Usa gone.sh, que não está no pacote"));
     assert_eq!(warnings("scripts/ok.sh").1, "");
     assert_eq!(warnings("scripts/get.sh").1, "O arquivo scripts/get.sh pode baixar código que muda sem uma nova revisão (npm install).");
+    for (path, program) in [("scripts/a", "npx"), ("scripts/b", "bunx"), ("scripts/c", "uv")] {
+        assert!(warnings(path).1.contains(&format!("({program})")));
+    }
     let (hook, none) = warnings("skills/lint/check.sh");
     assert_eq!((&review["depends"], &*none), (&json!([{ "id": hook, "with": "skill:lint" }]), ""));
 
@@ -1017,7 +1023,7 @@ async fn the_review_says_what_will_not_work_in_a_session() {
         let all = review["agents"].as_array().unwrap();
         list_of(&all.iter().find(|it| it["name"] == name).unwrap()["receives"])
     };
-    assert_eq!(received("Claude Code").len(), 9);
+    assert_eq!(received("Claude Code").len(), 12);
     assert_eq!((received("Codex"), received("Devin CLI")), (vec!["skill:lint".into()], vec!["skill:lint".into()]));
     assert!(received("Personalizado").is_empty());
 }
