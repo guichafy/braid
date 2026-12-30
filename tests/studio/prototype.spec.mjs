@@ -4,6 +4,7 @@ import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const player = (page) => page.getByRole("dialog", { name: "Reprodução do protótipo" });
+const preview = (page) => page.getByRole("dialog", { name: "Prévia do protótipo" });
 const heading = (page, name) => player(page).getByRole("heading", { name, exact: true });
 const lastPatch = (page) => page.evaluate(() => window.editorRequests.at(-1).ops[0]);
 
@@ -99,6 +100,85 @@ test("plays the whole transfer flow and never edits the document", async ({ page
   await expect(player(page)).toBeHidden();
   await expect(button(page, "Reproduzir")).toBeFocused();
   expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
+});
+
+test("pinned preview follows inspector edits and keeps playback when expanded", async ({ page }) => {
+  await button(page, "Expandir Dashboard").click();
+  await layer(page, "Transferir").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await dialog.getByLabel("Escala").selectOption("actual");
+  await button(dialog, "Tela cheia").click();
+  await expect(button(dialog, "Sair da tela cheia")).toBeVisible();
+  await button(dialog, "Fixar prévia").click();
+  const panel = preview(page);
+  await expect(panel.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.windowFullscreen)).toBe(false);
+  await review(page, "pinned");
+  await page.keyboard.press("ControlOrMeta+d");
+  await page.keyboard.press("ControlOrMeta+z");
+  expect(await page.evaluate(() => [window.editorRequests, window.undoRedoRequests])).toEqual([[], []]);
+
+  const target = page.getByRole("group", { name: "Ligação 1" }).getByLabel("Destino");
+  await target.selectOption({ label: "Confirmação" });
+  await button(panel, "Transferir. Ir para Confirmação").click();
+  await expect(panel.getByRole("heading", { name: "Confirmação" })).toBeVisible();
+  await page.keyboard.press("Delete");
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+  await button(panel, "Voltar").click();
+  await button(panel, "Expandir prévia").click();
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await expect(dialog.getByLabel("Escala")).toHaveValue("actual");
+  await button(dialog, "Fixar prévia").click();
+  await button(page, "Reproduzir").click();
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await button(dialog, "Fixar prévia").click();
+  await button(panel, "Reiniciar").click();
+  await expect(panel.getByRole("heading", { name: "Tela de Login" })).toBeVisible();
+  await openDesigner(page, "canvas");
+  await button(page, "Zoom (Z)").click();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeVisible();
+  await layer(page, "Transferir").click();
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(layer(page, "Transferir Copy")).toBeVisible();
+  await button(panel, "Fechar").click();
+  await expect(panel).toBeHidden();
+  await openDesigner(page, "prototype");
+  await button(page, "Reproduzir").click();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("timed navigation in a pinned preview leaves focus in the editor", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    const [login] = window.prototypeDocument.pages[0].children;
+    Object.assign(login.children[0].interactions[0], { trigger: "AFTER_TIMEOUT", timeoutMs: 60000 });
+  });
+  await button(page, "Adicionar ligação").click();
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Fixar prévia").click();
+  const name = page.getByLabel("Nome do fluxo");
+  await name.focus();
+  await page.clock.fastForward(60000);
+  await expect(preview(page).getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(name).toBeFocused();
+  await button(page, "Projetos").click();
+  await expect(preview(page)).toBeHidden();
+});
+
+test("pinned preview closes when another document opens", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Fixar prévia").click();
+  await expect(preview(page)).toBeVisible();
+  await page.evaluate(() => { window.prototypeDocument = null; });
+  await button(page, "Novo arquivo .fig").click();
+  await page.getByRole("button", { name: /Tela Desktop/ }).click();
+  await expect(preview(page)).toBeHidden();
+  await expect(player(page)).toBeHidden();
 });
 
 test("the palette starts and restarts on the selected layer's screen even with a different flow", async ({ page }) => {
@@ -291,6 +371,11 @@ test("the panel and the player are available in the dark theme", async ({ page }
   await button(page, "Reproduzir").click();
   await expect(heading(page, "Tela de Login")).toBeVisible();
   await review(page, "player");
+  await button(player(page), "Fixar prévia").click();
+  await review(page, "pinned");
+  await page.keyboard.press("Escape");
+  await expect(preview(page)).toBeHidden();
+  await expect(button(page, "Reproduzir")).toBeFocused();
 });
 
 test("hotspots work with the keyboard and a miss reveals them", async ({ page }) => {
