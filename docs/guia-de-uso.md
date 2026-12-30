@@ -380,6 +380,8 @@ Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale 
 
 #### Revisar um plugin
 
+Se a conexão falhar ou o npm não responder como esperado, use **Tentar de novo** quando o serviço voltar. Se o pacote passar de 300 arquivos ou 4 MiB, feche a revisão. Para instalar, a fonte precisa oferecer uma versão dentro dos limites.
+
 Ao clicar em **Instalar** em um plugin, o Braid baixa os arquivos e mostra o que ele traz. Nada é executado, e nada é instalado até você confirmar. Você pode cancelar durante o download. A revisão mostra, nesta ordem:
 
 1. O repositório e o commit. Se o plugin tiver outro nome na fonte, os dois aparecem.
@@ -441,7 +443,7 @@ Cada hook ou MCP editado mostra **Antes** e **Agora** ao lado da opção de liga
 
 O que você aprova fica nos dados do app, neste computador. Os arquivos aprovados não são copiados para o repositório, que guarda só os nomes escolhidos.
 
-Se um desses arquivos estiver danificado, a aba avisa. O agente conecta sem os itens afetados, e nada passa a valer sem a sua aprovação. A próxima mudança guarda o arquivo antigo e recomeça. Veja [o que volta em cada caso](code-e-agente.md#dados-do-conjunto).
+Se um desses arquivos estiver danificado, a aba avisa. O agente conecta sem os itens afetados, e nada passa a valer sem a sua aprovação. Na próxima mudança, o Braid guarda o arquivo antigo com outro nome e recomeça. Se o arquivo danificado for o do padrão e não houver projeto aberto, o aviso explica que editar esse padrão faz o Braid recomeçar com tudo desligado. Veja [o que volta em cada caso](code-e-agente.md#dados-do-conjunto).
 
 Os projetos novos não recebem mais cópias de skills no repositório. Se um projeto antigo ainda tiver a do shadcn em `.claude/skills`, o Claude Code aberto no terminal pode executar comandos da CLI do shadcn sem nova confirmação ao carregá-la.
 

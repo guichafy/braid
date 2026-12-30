@@ -675,8 +675,8 @@ pub(crate) async fn review_package(
     source: String,
     name: String,
     state: State<'_, ManagedAppState>,
-) -> AppResult<PackageReview> {
-    review(&state, &GITHUB, scope, source, name).await
+) -> Result<PackageReview, Refused> {
+    review(&state, &GITHUB, scope, source, name).await.map_err(Refused::from)
 }
 
 /// The same for a server, a skill or a plugin that is of no source. The error says which field has to change.

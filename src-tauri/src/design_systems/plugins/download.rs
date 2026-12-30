@@ -285,7 +285,7 @@ pub(crate) fn failed() -> AppError {
 
 /// Nothing arrived, so the person has to look at the connection. Without the address and the error, which has it.
 pub(super) fn unreachable(server: &str) -> AppError {
-    invalid(format!("Não foi possível acessar o {server}. Confira a conexão e tente de novo."))
+    AppError::PluginDownload(format!("Não foi possível acessar o {server}. Confira a conexão e tente de novo."))
 }
 
 fn server_of(url: &str) -> &'static str {

@@ -15,6 +15,15 @@ const TOOLS: &str = "plugin:tools";
 const SECOND: &str = "89abcdef0123456789abcdef0123456789abcdef";
 const THIRD: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
+#[test]
+fn retrying_a_review_is_for_temporary_download_failures() {
+    let retry = |error| json!(Refused::from(error))["retry"] == true;
+    assert!(retry(download::unreachable("GitHub")));
+    assert!(retry(download::unreachable("npm")));
+    assert!(!retry(super::super::check_limits(301, 0).unwrap_err()));
+    assert!(!retry(failed()));
+}
+
 /// What GitHub and npm answer. There is no other server.
 #[derive(Default)]
 pub struct Remote(BTreeMap<String, Vec<u8>>);

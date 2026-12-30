@@ -808,7 +808,7 @@ struct Published {
 async fn versions(client: &reqwest::Client, hosts: &Hosts<'_>, name: &str) -> AppResult<Option<Published>> {
     let unknown = |error: AppError| match error.to_string() == download::unreachable("npm").to_string() {
         true => error,
-        false => invalid(format!("Não foi possível conferir no npm a versão de {name}. Tente de novo.")),
+        false => AppError::PluginDownload(format!("Não foi possível conferir no npm a versão de {name}. Tente de novo.")),
     };
     let request = client.get(format!("{}/{}", hosts.npm, name.replace('/', "%2f")));
     // The short form, without the documentation of the package.

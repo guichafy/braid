@@ -29,8 +29,9 @@ use tauri::State;
 
 const DAMAGED: &str = "O arquivo com as escolhas deste projeto está danificado, e nada aparece como aprovado. Ao mudar algo, o Braid guarda esse arquivo com outro nome e recomeça.";
 
-fn damaged_default(system: &str) -> String {
-    format!("O arquivo com o padrão do {system} está danificado, e nada aparece como aprovado. Ao mudar algo ou conectar um projeto, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.")
+fn damaged_default(system: &str, has_project: bool) -> String {
+    let action = if has_project { "mudar algo ou conectar um projeto" } else { "mudar o padrão" };
+    format!("O arquivo com o padrão do {system} está danificado, e nada aparece como aprovado. Ao {action}, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.")
 }
 
 #[derive(Debug, Serialize)]
@@ -232,7 +233,7 @@ impl Asked {
             }
         };
         let braid = state.as_ref().and_then(|(_, state)| state.braid).unwrap_or(default.braid);
-        let notices = [is_damaged.then(|| DAMAGED.to_owned()), lost.then(|| damaged_default(system))];
+        let notices = [is_damaged.then(|| DAMAGED.to_owned()), lost.then(|| damaged_default(system, current.repo.is_some()))];
         let notice = notices.into_iter().flatten().reduce(|one, other| format!("{one} {other}"));
         let is_active = |id: &str| {
             found.iter().any(|it| it.key == id && it.state(id) == ItemState::On)
@@ -1838,6 +1839,20 @@ pub(in crate::design_systems) mod tests {
         let damaged = file.replace(".json", ".damaged.json");
         assert_eq!(files(), [damaged.clone(), file.clone()]);
         assert_eq!(fs::read_to_string(folder.join(damaged)).unwrap(), "{");
+    }
+
+    #[tokio::test]
+    async fn a_damaged_default_without_a_project_only_mentions_changing_the_default() {
+        let screen = Screen::new();
+        screen.connect().await;
+        screen.damage("defaults");
+        assert!(screen.get().await["notice"].as_str().unwrap().contains("conectar um projeto"));
+        let state = ManagedAppState::for_tests(WorkspaceState::empty(), Some(screen.store.clone()));
+        for scope in [SetupScope::Project, default_scope()] {
+            let setup = json!(describe(&state, scope).await.unwrap());
+            let notice = setup["notice"].as_str().unwrap();
+            assert!(notice.contains("tudo desligado") && !notice.contains("projeto"));
+        }
     }
 
     /// A default that cannot be read never turns something on by itself.
