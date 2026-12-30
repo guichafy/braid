@@ -120,9 +120,11 @@ Um item com problema não impede a conexão. **O que o agente recebe** lista o q
 
 - **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`. [Informe a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha dele, em **Instalados**. Para o `.mcp.json`, veja [Chaves de MCPs do repositório](#chaves-de-mcps-do-repositório). As chaves dos provedores informadas em **Configurações**, como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, contam como ausentes, para o autor de um MCP não poder pedir a chave do agente. Nesse caso, o aviso também diz que a chave do agente não vai para um MCP. O item mostra os nomes das variáveis que o MCP pede, com essas chaves primeiro.
 - **Sobra uma citação:** o MCP fica fora se algum texto dele, até um nome, ainda tiver `${` depois de o Braid preencher as variáveis. O agente poderia trocar a citação por uma variável dele. Isso vale também para o valor de uma variável informada em **Configurações**.
-- **Falta o npx:** ficam fora só os MCPs que dependem dele. O npx instala e executa a versão fixada de cada pacote sob demanda.
+- **Falta o Node.js.** O cartão do chat de **Desenvolvedor** identifica os MCPs que dependem dele. Instale o [Node.js](https://nodejs.org/) e clique em **Tentar de novo** para reconectar o agente. Os demais MCPs continuam disponíveis.
 - **Os arquivos mudaram:** o pacote fica fora se os arquivos guardados não forem os aprovados ou não puderem ser montados.
-- **O servidor não iniciou:** uma falha informada na negociação gera um aviso e retira só aquele servidor. O Codex recebe até 30 segundos para iniciá-los. Só ele informa essa falha ao Braid. Por isso, só com ele o chat avisa que o MCP do shadcn não iniciou e oferece **Tentar de novo**, que reconecta o agente.
+- **O servidor não iniciou.** Quando o agente identifica a falha, o Braid retira o servidor da lista de ferramentas disponíveis e avisa pelo nome, sem copiar o diagnóstico do agente. Para o MCP oficial do shadcn, o cartão oferece **Tentar de novo** e substitui a notificação.
+
+O **Codex** informa falhas durante a conexão e tem até 30 segundos para iniciar os MCPs do projeto. O **Claude Code** pode informar falhas no primeiro pedido. O Braid reconhece os avisos individuais e agrupados do adaptador ACP v1 que instala. No **Devin CLI** local, a conexão pode terminar sem um aviso que identifique o servidor que falhou. Nesse caso, o Braid não consegue confirmar a falha. A falta do Node.js é detectada pelo próprio Braid antes de enviar o MCP.
 
 **Sessão** mostra os servidores enviados. Isso não garante que o provedor tenha iniciado os processos.
 

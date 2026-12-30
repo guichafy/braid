@@ -249,7 +249,7 @@ fn run_provider_fixture(variant: &str) -> bool {
             let _ = next_msg();
             true
         }
-        "claude-code-code" | "claude-code-code-bypass" => {
+        "claude-code-code" | "claude-code-code-bypass" | "claude-code-mcp" => {
             let is_bypass = variant == "claude-code-code-bypass";
             let init = next_msg().unwrap();
             assert_eq!(init["method"], "initialize");
@@ -294,6 +294,24 @@ fn run_provider_fixture(variant: &str) -> bool {
                 "result": {"sessionId": "cc-code", "configOptions": make_opts(&mode, &model, &effort, fast)}
             }));
             while let Some(msg) = next_msg() {
+                if msg["method"] == "session/prompt" && variant == "claude-code-mcp" {
+                    for mut report in [
+                        json!({"server": "shadcn"}),
+                        json!({"servers": ["shadcn", "unknown", "docs", "braid", "chrome-devtools"]}),
+                    ] {
+                        report["kind"] = json!("mcpServerStatus");
+                        report["status"] = json!("failed");
+                        send(json!({"method": "session/update", "params": {
+                            "sessionId": "cc-code",
+                            "update": {
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": "adapter notice"},
+                                "_meta": {"claudeCode": report}
+                            }
+                        }}));
+                    }
+                    send(json!({"id": msg["id"], "result": {"stopReason": "end_turn"}}));
+                }
                 if msg["method"] == "session/set_config_option" {
                     let config_id = msg["params"]["configId"].as_str().unwrap();
                     match config_id {
@@ -1627,8 +1645,71 @@ async fn shadcn_startup_failure_keeps_the_code_bridge_and_other_tools() {
         .mcp_tools
         .iter()
         .any(|n| n == "get_design_grounding"));
-    assert!(std::iter::from_fn(|| rx.try_recv().ok())
-        .any(|evt| matches!(evt, AcpUiEvent::Error { message } if message.contains("shadcn"))));
+    assert!(!std::iter::from_fn(|| rx.try_recv().ok())
+        .any(|evt| matches!(evt, AcpUiEvent::Error { .. })));
+    client.disconnect().await;
+}
+
+#[tokio::test]
+async fn claude_startup_failure_on_first_prompt_replaces_the_transcript_notice() {
+    let repo = tempfile::tempdir().unwrap();
+    let (_dir, trust) = temp_trust();
+    let client = AcpClientManager::default();
+    let cfg = provider_config(AgentProvider::ClaudeCode, "claude-code-mcp");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut setup = shadcn_setup();
+    setup.servers.push(local_server("docs", &[]));
+    setup.sent.push("repository/mcp:docs@abc".into());
+    let info = client
+        .connect_for_area(
+            cfg,
+            Mode::Code,
+            repo.path().into(),
+            SessionServers {
+                setup,
+                bridge: Some(Default::default()),
+                read_only: true,
+                devtools: Some(json!({"name": "chrome-devtools"})),
+                ..Default::default()
+            },
+            &trust,
+            Arc::new(move |evt| {
+                let _ = tx.send(evt);
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(info.has_server("shadcn") && info.mcp_attached && info.devtools_attached);
+    client
+        .send_prompt("hello".into(), Arc::new(|_| {}))
+        .await
+        .unwrap();
+    let session = client.status().await;
+    assert!(!session.mcp_attached && !session.mcp_live && !session.devtools_attached);
+    assert!(session.details.mcp_tools.is_empty());
+    assert_eq!(
+        session.failed,
+        [
+            "plugin:shadcn/mcp:shadcn@000000000000",
+            "repository/mcp:docs@abc",
+            "braid/mcp:braid@app"
+        ]
+    );
+    assert!(session.sent.is_empty());
+    let mut errors = Vec::new();
+    let mut changed = false;
+    while let Ok(evt) = rx.try_recv() {
+        match evt {
+            AcpUiEvent::SessionChanged { info } => changed |= info.failed == session.failed,
+            AcpUiEvent::Error { message } => errors.push(message),
+            AcpUiEvent::SessionUpdate { text: Some(_), .. } => {
+                panic!("unexpected transcript notice")
+            }
+            _ => {}
+        }
+    }
+    assert!(changed);
+    assert_eq!(errors, ["O MCP docs não iniciou. O MCP Braid não iniciou. O MCP do Chrome DevTools não iniciou."]);
     client.disconnect().await;
 }
 
@@ -2124,8 +2205,8 @@ async fn no_server_receives_the_key_of_a_provider() {
             _ => None,
         })
         .collect();
-    let reasons = names.iter().map(|(id, name)| {
-        format!("O MCP {id} ficou fora desta sessão. Falta a variável {name}. A chave do agente, em Configurações, não vai para um MCP.")
+    let reasons = names.iter().map(|(id, _)| {
+        format!("O MCP {id} ficou fora desta sessão. Confira a chave em Plugins.")
     });
     assert_eq!(errors, reasons.collect::<Vec<_>>());
     assert_eq!(errors.len(), count);
@@ -2211,7 +2292,7 @@ async fn a_server_without_its_variable_or_its_protocol_is_left_out_alone() {
     assert_eq!(
         errors,
         [
-            "O MCP needs-key ficou fora desta sessão. Falta a variável ABSENT.",
+            "O MCP needs-key ficou fora desta sessão. Confira a chave em Plugins.",
             "O MCP remote ficou fora desta sessão. O agente não aceita MCPs remotos.",
         ]
     );

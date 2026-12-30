@@ -137,6 +137,9 @@ pub struct AcpSessionInfo {
     /// MCP servers that did not start, as they would be in `sent`.
     #[serde(default)]
     pub failed: Vec<String>,
+    /// Names for the retry card. These servers were never sent to the agent.
+    #[serde(default)]
+    pub missing_node: Vec<String>,
     #[serde(default)]
     pub details: Box<super::details::SessionDetails>,
 }

@@ -29,7 +29,7 @@ use super::details::{Change, SessionDetails};
 use super::devin_repository;
 use super::files::{folded_name, read_scoped_file};
 use super::inventory::{self, Inventory};
-use super::isolation::{self, CodexSessions, Isolation};
+use super::isolation::{self, CodexSessions, Isolation, MissingInput};
 pub(crate) use super::files::write_scoped_file;
 use super::providers::{
     accepted, auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin,
@@ -921,6 +921,21 @@ fn forget_server(sent: &mut Vec<String>, name: &str) {
     sent.retain(|entry| sent_server(entry) != Some(name));
 }
 
+/// Only a server we actually sent can fail. Moving its id also deduplicates reports.
+fn server_failed(
+    area: Mode,
+    name: &str,
+    sent: &mut Vec<String>,
+    failed: &mut Vec<String>,
+) -> Option<String> {
+    let entry = sent.iter().find(|entry| sent_server(entry) == Some(name))?;
+    let card = area == Mode::Code && entry.starts_with("plugin:shadcn/mcp:shadcn@");
+    failed.push(entry.clone());
+    forget_server(sent, name);
+    let name = if name == "braid" { "Braid" } else { name };
+    (!card).then(|| format!("O MCP {name} não iniciou."))
+}
+
 impl Connection {
     /// The system can empty the folders of the session, and a cleanup removes the ones that nobody uses for a
     /// week. Without them the agent would work with less than what the person sees, or with its personal
@@ -1049,6 +1064,7 @@ impl Connection {
         let mut startup_errors = servers.notices;
         let mut setup = servers.setup;
         let mut not_started = Vec::new();
+        let mut missing_node = Vec::new();
         let http = init_res["agentCapabilities"]["mcpCapabilities"]["http"] == true;
         setup.servers.retain(|server| {
             let reason = match isolation::server_json(server, servers.npx.as_deref(), http, &config.env) {
@@ -1056,6 +1072,12 @@ impl Connection {
                     mcp_servers.push(server);
                     return true;
                 }
+                Err(MissingInput::Npx) if self.area == Mode::Code => {
+                    missing_node.push(server.name.clone());
+                    forget_server(&mut setup.sent, &server.name);
+                    return false;
+                }
+                Err(MissingInput::Key(_)) => "Confira a chave em Plugins.".into(),
                 Err(missing) => missing.reason(),
             };
             if server.keys.values().any(|key| matches!(key, Key::Lost | Key::Unavailable)) {
@@ -1229,10 +1251,9 @@ impl Connection {
         }
         for NamedServer { name, .. } in &setup.servers {
             if failed.contains(&format!("mcp__{name}__startup")) {
-                let failed = setup.sent.iter().filter(|it| sent_server(it) == Some(name));
-                not_started.extend(failed.cloned());
-                forget_server(&mut setup.sent, name);
-                startup_errors.push(format!("O MCP {name} não iniciou. Confira o npx e a conexão de rede antes de reconectar."));
+                if let Some(message) = server_failed(self.area, name, &mut setup.sent, &mut not_started) {
+                    startup_errors.push(message);
+                }
             }
         }
         if devtools_attached && failed.contains(DEVTOOLS_STARTUP) {
@@ -1261,6 +1282,7 @@ impl Connection {
             devtools_attached,
             sent: setup.sent,
             failed: not_started,
+            missing_node,
         };
         self.check_mode(&info)?;
         state.info = info.clone();
@@ -1520,6 +1542,39 @@ impl Connection {
         });
     }
 
+    fn claude_startup_failure(&self, info: &mut AcpSessionInfo, report: &Value) {
+        let before = info.failed.len();
+        let mut notices = Vec::new();
+        let group = report["servers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        for name in report["server"].as_str().into_iter().chain(group) {
+            if name == "chrome-devtools" && info.devtools_attached {
+                info.devtools_attached = false;
+                notices.push("O MCP do Chrome DevTools não iniciou.".into());
+                continue;
+            }
+            if name == "braid" && info.mcp_attached {
+                info.mcp_attached = false;
+                info.mcp_live = false;
+                info.details.mcp_tools.clear();
+            }
+            if let Some(message) = server_failed(self.area, name, &mut info.sent, &mut info.failed) {
+                notices.push(message);
+            }
+        }
+        if info.failed.len() != before || !notices.is_empty() {
+            (self.emit)(AcpUiEvent::SessionChanged { info: info.clone() });
+        }
+        if !notices.is_empty() {
+            (self.emit)(AcpUiEvent::Error {
+                message: notices.join(" "),
+            });
+        }
+    }
+
     fn handle_message(&self, msg: Value) {
         let mut state = self.state.lock();
         if state.child.is_none() {
@@ -1540,6 +1595,19 @@ impl Connection {
             let Some(session) = params["sessionId"].as_str() else {
                 return;
             };
+            // Claude ACP v1 reports startup on the first prompt, in a transcript chunk.
+            // Its free-form content can contain diagnostics. Only match names against this session.
+            let report = &update["_meta"]["claudeCode"];
+            if self.provider == AgentProvider::ClaudeCode
+                && update["sessionUpdate"] == "agent_message_chunk"
+                && report["kind"] == "mcpServerStatus"
+                && report["status"] == "failed"
+            {
+                if valid_session {
+                    self.claude_startup_failure(&mut state.info, report);
+                }
+                return;
+            }
             if !state.info.connected {
                 if let Some(change) = Change::parse(update) {
                     if state.early_updates.len() < 64 {

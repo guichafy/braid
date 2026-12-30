@@ -1101,7 +1101,7 @@ export function installTauri() {
         id: `${pkg.key}/${item.id}@${pkg.digest}`, kind: item.kind, name: item.name, from: pkg.name,
         reason: reasons[item.state] ?? refused ?? notTaken(item.kind)
           ?? (item.state === "needsKey" ? lackReason(lacking(item, pkg.keys?.[item.id])[0]) : null)
-          ?? (window.withoutNpx && item.detail?.startsWith("npx ") ? "Instale o Node.js, que traz o npx, para usar este MCP." : null)
+          ?? (window.withoutNpx && item.detail?.startsWith("npx ") ? "Instale o Node.js em nodejs.org e reconecte o agente." : null)
           ?? (item.remote && provider === "custom" && !sessions.has("code")
             ? "Depende do agente. O Braid só envia um MCP remoto se ele aceitar." : null),
       }))),
@@ -2697,6 +2697,7 @@ export function installTauri() {
             sessions.set(mode, connected);
             const { sent, left } = agentDelivery();
             connected.sent = sent.map((entry) => entry.id);
+            connected.missingNode = left.filter((entry) => entry.reason.startsWith("Instale o Node.js")).map((entry) => entry.name);
             connected.failed = left.filter((entry) => entry.reason === "Não iniciou nesta sessão").map((entry) => entry.id);
             connected.mcpAttached = connected.sent.includes("braid/mcp:braid@app");
             connected.mcpLive &&= connected.mcpAttached;

@@ -7,7 +7,7 @@
 - [README.md](../README.md) ([PT-BR](../README.pt-BR.md)) — visão geral compacta do produto, fluxo principal e comandos essenciais.
 - [Identidade do Braid](identidade.md) — símbolo, paleta, tipografia e identificadores do aplicativo.
 - [guia-de-uso.md](guia-de-uso.md) — comportamento detalhado de projetos, templates, Designer, protótipos com overlays, rolagem, simulação de dispositivos, prévia fixa e apresentação em tela cheia, estilos de fundo legados, copiar/colar com o Figma, Design Systems, Code Connect e Componentes.
-- [code-e-agente.md](code-e-agente.md) — fluxo em Desenvolvedor, navegador Chrome compartilhado, Fast Refresh, comparação visual 1×, skills, sessão ACP, agentes multi-provedor (**Devin CLI**, **Claude Code**, **Codex**), permissões, sandbox do Devin e limites.
+- [code-e-agente.md](code-e-agente.md) — fluxo em Desenvolvedor, navegador Chrome compartilhado, Fast Refresh, comparação visual 1×, skills, sessão ACP, agentes multi-provedor (**Devin CLI**, **Claude Code**, **Codex**), [avisos de falha de MCP e instalação do Node.js](code-e-agente.md#quando-um-item-fica-fora), permissões, sandbox do Devin e limites.
 - [Contexto compacto](contexto-compacto.md), [correspondências no projeto](correspondencias-do-projeto.md) e [comparação de alterações](comparar-alteracoes.md) — implementação de telas e atualizações por baseline da camada original.
 - [Temas e fórmulas](temas-e-formulas.md) — importação de CSS, contraste e variáveis calculadas.
 - [Comandos e diagnóstico](comandos-e-diagnostico.md) — atalhos, provedores e pedidos em etapas.

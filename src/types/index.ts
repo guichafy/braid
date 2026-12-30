@@ -1080,6 +1080,8 @@ export interface AcpSessionInfo {
   sent: string[];
   /** MCP servers that did not start, as they would be in `sent`. */
   failed: string[];
+  /** MCP names left out before startup because Node.js was unavailable. */
+  missingNode?: string[];
   details: {
     options: AcpSetting[];
     /** `sent` marks a skill that Braid sent. */
