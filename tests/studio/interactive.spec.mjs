@@ -263,6 +263,9 @@ test("the panel creates a swap, offers only variants of the component and the tr
   const variant = item.getByRole("combobox", { name: "Variante", exact: true });
   await expect(variant.getByRole("option")).toHaveText(["Slide=2", "Slide=3"]);
   await variant.selectOption({ label: "Slide=3" });
+  await item.getByLabel("Transição").selectOption("SMART_ANIMATE");
+  await item.getByLabel("Ritmo").selectOption("GENTLE_SPRING");
+  expect((await patch()).patch.interactions[0]).toMatchObject({ transition: "SMART_ANIMATE", easing: "GENTLE_SPRING" });
   expect((await patch()).patch.interactions[0]).toMatchObject({ action: "SWAP_STATE", destinationId: "v3" });
   await item.getByLabel("Gatilho").selectOption({ label: "Ao passar o mouse" });
   expect((await patch()).patch.interactions[0]).toMatchObject({ trigger: "ON_HOVER", destinationId: "v3" });
@@ -302,4 +305,28 @@ test("drawing over an instance adds the layer to the screen, not to the instance
   // Slide 1 is 100 to the right of the carousel, which is at 50, 20.
   expect(Math.abs(op.spec.x - 154)).toBeLessThan(5);
   expect(Math.abs(op.spec.y - 24)).toBeLessThan(5);
+});
+
+test("Smart Animate matches a slide across variant IDs and keeps the active instance interactive", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home, , slides] = window.prototypeDocument.pages[0].children;
+    for (const node of [home.children[0], slides.children[0]]) {
+      Object.assign(node.children[3].interactions[0], { transition: "SMART_ANIMATE", durationMs: 2000, easing: "LINEAR" });
+    }
+  });
+  await button(page, "Reproduzir").click();
+  await player(page).getByLabel("Escala").selectOption("actual");
+  await button(played(page, "carousel"), "Avançar. Trocar para Slide=2").click();
+  const x = await played(page, "carousel").evaluate((host) => {
+    const slide = host.querySelector('[data-fig-layer$="v2-s2"]');
+    for (const animation of slide.getAnimations()) {
+      animation.pause();
+      animation.currentTime = 1000;
+    }
+    return slide.getBoundingClientRect().x - host.getBoundingClientRect().x;
+  });
+  expect(x).toBeCloseTo(150, 0);
+  await button(played(page, "carousel"), "Avançar. Trocar para Slide=3").click();
+  await expect.poll(() => middle(page)).toBe(BLUE);
+  expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
 });

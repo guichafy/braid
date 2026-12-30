@@ -54,7 +54,7 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
       onClick={(event) => {
         if (event.target === event.currentTarget && screen.overlayBackgroundInteraction === "CLOSE_ON_CLICK_OUTSIDE") dismiss();
       }}>
-      <div role="dialog" aria-label={screen.name} tabIndex={-1} data-playing={active ? "" : undefined}
+      <div role="dialog" aria-label={screen.name} tabIndex={-1}
         className="absolute overflow-hidden outline-none" style={{
           left: position.x * scale, top: position.y * scale, width: screen.width * scale, height: screen.height * scale,
         }}>

@@ -9,7 +9,8 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 - [presentation.ts](../lib/presentation.ts) — escala e sequência de telas visíveis em páginas sem ligações ativas.
 - [PlaybackOverlay.tsx](PlaybackOverlay.tsx) e [overlay.ts](overlay.ts) — pilha, fundo, posição e transições de overlays.
 - [PrototypeScroll.tsx](PrototypeScroll.tsx) e [usePlaybackScroll.ts](usePlaybackScroll.ts) — rolagem por eixo, fixos, adesivos e histórico por visita.
-- [usePresentationLayout.ts](usePresentationLayout.ts) — simulação de dispositivo e recálculo do Auto Layout em cópia local.
+- [motion.ts](motion.ts) e [smartAnimate.ts](smartAnimate.ts) — curvas, transições de tela e interpolação de camadas com a Web Animations API.
+- [usePresentationLayout.ts](usePresentationLayout.ts) e [presentationLayout.ts](presentationLayout.ts) — simulação de dispositivo e recálculo do Auto Layout em cópia local.
 - [PrototypePanel.tsx](PrototypePanel.tsx) — página **Protótipo** (inspetor **Interações**): ligações, gatilhos, transições, `flowStart` (`clearFlowStart: true`), `liveControl`, **Nova tela** / **Duplicar tela**.
 - [usePrototypeInput.ts](usePrototypeInput.ts) — ponteiro (arraste 8 px, hover, press), `AFTER_TIMEOUT` e ativação (`Enter`/`Space`).
 - [LiveControls.tsx](LiveControls.tsx) — controles HTML nativos (setas/`Home`/`End` em `tabs`) com estado temporário.
