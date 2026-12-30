@@ -7,7 +7,7 @@ const lifetime = 60 * 60 * 1000;
  *  again. One that failed also waits, because the limit of GitHub is the usual reason. */
 export function marketReads(refresh: (sources: string[]) => Promise<UnavailableSource[]>, now = () => Date.now()) {
   const done = new Map<string, { at: number; reason?: string }>();
-  const reading = new Set<string>();
+  const pending = new Set<Set<string>>();
   let last: Promise<void> = Promise.resolve();
 
   function isRecent(source: string) {
@@ -28,25 +28,27 @@ export function marketReads(refresh: (sources: string[]) => Promise<UnavailableS
     /** The next read asks for it. An answer that is on its way does not count, because the backend leaves it out. */
     forget(source: string) {
       done.delete(source);
-      reading.delete(source);
+      for (const read of pending) read.delete(source);
     },
     clear() {
       done.clear();
-      reading.clear();
+      for (const read of pending) read.clear();
     },
     /** Reads the ones without a recent read, or all of them when the person asks. One read at a time, so that a second
      *  screen uses the first one. */
     read(sources: string[], again = false): Promise<void> {
+      // A source can be disabled while this read is still behind another one.
+      const requested = new Set(sources);
+      pending.add(requested);
       const next = last.then(async () => {
-        const wanted = again ? sources : sources.filter((source) => !isRecent(source));
+        const wanted = [...requested].filter((source) => again || !isRecent(source));
         if (!wanted.length) return;
-        for (const source of wanted) reading.add(source);
         const failed = await refresh(wanted);
         const at = now();
         for (const source of wanted) {
-          if (reading.delete(source)) done.set(source, { at, reason: failed.find((it) => it.source === source)?.reason });
+          if (requested.has(source)) done.set(source, { at, reason: failed.find((it) => it.source === source)?.reason });
         }
-      });
+      }).finally(() => pending.delete(requested));
       last = next.catch(() => {});
       return next;
     },

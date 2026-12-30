@@ -3428,6 +3428,22 @@ test("the end of Plugins says that the project is not connected yet", async ({ p
   await expect(footer).not.toContainText("Os plugins vêm");
 });
 
+test("a refusal arriving as Settings closes is still reported", async ({ page }) => {
+  await follow(page);
+  await openDefaults(page);
+  await page.evaluate(() => { window.toolkitFailure = "Invalid input: Aguarde a execução atual."; });
+  const change = await delay(page, "set_package_items");
+  await toggle(inDefault(page, "shadcn"), "shadcn").click();
+  await change.held();
+  // The native dialog has closed, but its close event has not reached React yet.
+  await settings(page).evaluate((dialog) => {
+    dialog.close();
+    window.proceed();
+  });
+  await change.answered();
+  await expect(page.getByText("O padrão do Design System não mudou. Aguarde a execução atual.", { exact: true })).toBeVisible();
+});
+
 test("a refusal that arrives in Agente is said when Settings closes, unless the person saw it", async ({ page }) => {
   await follow(page);
   const told = page.getByText("O padrão do Design System não mudou. Aguarde a execução atual.", { exact: true });

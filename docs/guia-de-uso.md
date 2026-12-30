@@ -79,7 +79,7 @@ Depois de importar um `.fig`, o Braid mostra as telas e as cores que encontrou. 
 
 - **Páginas:** cada tela marcada vira um arquivo em `src/pages/` e um endereço, como `#/sign-in`, em `src/routes.ts`. O app abre com a lista de páginas, e cada uma mostra o nome da tela e o aviso de que falta implementar. O nome da tela pode coincidir com um tipo do React, como `Component Type`. A geração das rotas dispensa o agente. Telas são os quadros com tamanho de dispositivo, com a mesma regra de [**Tokens → Em uso**](#exportar-tokens-em-css-e-tailwind).
 - **Cores:** nos apps com shadcn/ui, a prévia mostra o resultado antes de gravar. O fundo vem da cor mais comum entre as telas e decide se o app é claro ou escuro. As demais cores vêm dos vínculos sugeridos pelos nomes, os mesmos de **Tokens**. O que o design não define recebe a cor padrão do app para aquele fundo, e um texto sem contraste é ajustado. As cores também passam para o Design System do projeto, e as próximas exportações as mantêm.
-- **Implementação:** o agente recebe um pedido por página, com o design da tela, e começa a próxima quando a anterior termina. O chat de **Desenvolvedor** mostra o progresso, como em `Implementando 2 de 7 · Tables`. **Parar** interrompe o pedido atual. Se o agente ainda estiver conectando, a tela fica sem envio. **Continuar** retoma a mesma tela. Se o agente informar que a instalação ainda está em andamento, a fila aguarda três segundos antes de tentar de novo. Outras falhas interrompem a sequência. Fechar o projeto encerra a sequência.
+- **Implementação:** o agente recebe um pedido por página, com o design da tela, e começa a próxima quando a anterior termina. O chat de **Desenvolvedor** mostra o progresso, como em `Implementando 2 de 7 · Tables`. **Parar** interrompe o pedido atual. Se o agente ainda estiver conectando, a tela fica sem envio. **Continuar** retoma a mesma tela. Se houver uma reconexão em espera ou em andamento, a fila mostra **Aguardando a reconexão** e só envia a tela depois que a tentativa termina. Se o agente informar que a instalação ainda está em andamento, a fila aguarda três segundos antes de tentar de novo. Outras falhas interrompem a sequência. Fechar o projeto encerra a sequência.
 
 **Pular** deixa o projeto como foi criado. O Braid pergunta uma única vez, e só altera arquivos que ainda estão como ele os criou.
 
@@ -344,7 +344,7 @@ Ligar o item **Braid** ou incluir algo do repositório não personaliza o projet
 
 Abra **Configurações → Design Systems**, com ou sem projeto aberto, e escolha o Design System. Com um projeto, a tela começa no que ele usa. Todos os perfis shadcn usam o padrão **shadcn/ui**. Com um projeto aberto, a lista inclui os outros perfis dele. Se dois tiverem o mesmo nome, o identificador do perfil aparece ao lado.
 
-A tela tem as visões **Instalados** e **Explorar** e o botão **Adicionar**, iguais aos da aba **Plugins**. Cada mudança é salva na hora, vale para os projetos deste computador que seguem o padrão e chega ao agente na próxima conexão. O botão do **Braid** é a exceção: ele só define como um projeto começa. Enquanto um agente trabalha, a tela só permite consultar.
+A tela tem as visões **Instalados** e **Explorar** e o botão **Adicionar**, iguais aos da aba **Plugins**. Cada mudança é salva na hora, vale para os projetos deste computador que seguem o padrão e chega ao agente na próxima conexão. Se você fechar **Configurações** antes de ver uma recusa, o aviso aparece na tela principal. O botão do **Braid** é a exceção: ele só define como um projeto começa. Enquanto um agente trabalha, a tela só permite consultar.
 
 Dois avisos podem aparecer:
 
@@ -372,13 +372,15 @@ Salvar, trocar ou remover a chave de um MCP ligado também só vale na próxima 
 
 #### Explorar e instalar
 
-Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **Plugins**, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão, o Braid consulta o GitHub e o npm e reaproveita essa leitura por uma hora, também em **Configurações**. **Atualizar online** consulta tudo de novo na hora, e ativar uma fonte consulta só ela. Se uma fonte não puder ser lida por inteiro, a tela diz o motivo, mantém o que já era conhecido e oferece **Tentar de novo**. Em **Verificar fonte** e **Atualizar online**, o aviso informa quantas skills da fonte não puderam ser lidas. A lista começa com 40 recursos, e **Mostrar mais** traz os seguintes. Os plugins que não são compatíveis ficam no fim, com o motivo e sem botão.
+Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **Plugins**, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão, o Braid consulta o GitHub e o npm e reaproveita essa leitura por uma hora, também em **Configurações**. **Atualizar online** consulta tudo de novo na hora, e ativar uma fonte consulta só ela. Desligar e religar uma fonte inicia uma nova leitura, mesmo que a anterior ainda esteja na fila. Se uma fonte não puder ser lida por inteiro, a tela diz o motivo, mantém o que já era conhecido e oferece **Tentar de novo**. Em **Verificar fonte** e **Atualizar online**, o aviso informa quantas skills da fonte não puderam ser lidas. A lista começa com 40 recursos, e **Mostrar mais** traz os seguintes. Os plugins que não são compatíveis ficam no fim, com o motivo e sem botão.
 
 **Instalar** mostra a origem, a versão exata e os avisos. Em **Plugins**, exige um projeto já conectado ao padrão. Em **Configurações**, o item entra no padrão, sem precisar de projeto.
 
 Em **Gerenciar fontes**, marque os catálogos que quer oferecer. A escolha vale para todos os projetos deste computador. Desativar uma fonte oculta o que ela oferece e preserva o que já está nos projetos. Para incluir outra, clique em **Adicionar fonte** e cole a URL de um repositório público do GitHub ou digite `autor/repositório`. Use **Verificar fonte**, confira o autor e a lista de recursos e selecione **Confiar e adicionar**. O ícone de lixeira remove uma fonte sua. Consulte os [formatos aceitos para plugins, skills e MCPs](../src-tauri/marketplace/README.md#adicionar-uma-fonte).
 
 #### Revisar um plugin
+
+Se você sair durante o download e abrir outra revisão do mesmo plugin, vale a mais recente. Ao aprovar, o Braid confere de novo quem usa cada nome de MCP. Se outro item passou a usar um nome escolhido, revise de novo para decidir qual manter. Se as escolhas mudaram no disco e ainda não aparecem no Braid, reabra o projeto antes de revisar.
 
 Se a conexão falhar ou o npm não responder como esperado, use **Tentar de novo** quando o serviço voltar. Se o pacote passar de 300 arquivos ou 4 MiB, feche a revisão. Para instalar, a fonte precisa oferecer uma versão dentro dos limites.
 

@@ -156,6 +156,32 @@ test("stopping during connection sends nothing until the first screen is resumed
   expect(await requests(page)).toEqual([["9:1", "src/pages/Dashboard.tsx"], ["9:2", "src/pages/Tables.tsx"], ["9:3", "src/pages/SignIn.tsx"]]);
 });
 
+test("a resumed screen queue waits for a pending reconnection", async ({ page }) => {
+  await importDesign(page);
+  await implement(page).check();
+  await page.evaluate(() => { window.withoutNpx = true; });
+  const first = await holdAnswer(page, "acp_connect");
+  await button(dialog(page), "Aplicar ao app").click();
+  await first.held();
+  await button(queue(page), "Parar").click();
+  await first.release();
+  const retry = button(page.getByRole("region", { name: "Instalar Node.js" }), "Tentar de novo");
+  await expect(retry).toBeEnabled();
+  const next = await holdAnswer(page, "acp_connect");
+  // Both actions become ready in the same render.
+  await retry.evaluate((connect, resume) => {
+    window.withoutNpx = false;
+    connect.click();
+    resume.click();
+  }, await button(queue(page), "Continuar").elementHandle());
+  await next.held();
+  await expect(queue(page).getByRole("status")).toHaveText("Aguardando a reconexão · 1 de 3 · Dashboard");
+  expect(await requests(page)).toEqual([]);
+  await next.release();
+  await expect(queue(page).getByRole("status")).toHaveText("3 telas enviadas ao agente");
+  expect(await requests(page)).toEqual([["9:1", "src/pages/Dashboard.tsx"], ["9:2", "src/pages/Tables.tsx"], ["9:3", "src/pages/SignIn.tsx"]]);
+});
+
 test("resuming before connection completes keeps the new request running", async ({ page }) => {
   await importDesign(page);
   await implement(page).check();
