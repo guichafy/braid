@@ -74,6 +74,7 @@ test("overlays stack and swap above the base, and Back dismisses one before navi
   assert.equal(help.history, base.history);
   assert.equal(shownScreen(file, back(help)).id, "menu");
   const dismissed = click(back(help), "dismiss");
+  assert.deepEqual(dismissed.overlayExit, close);
   assert.equal(dismissed.step, base.step);
   assert.equal(shownScreen(file, dismissed).id, "base");
   assert.equal(follow(dismissed, close), dismissed);

@@ -1,7 +1,7 @@
 # Protótipos interativos, fase 2: overlays, rolagem e componentes interativos
 
 - **Data:** 21/12/2026
-- **Situação:** etapas 4 (instâncias completas) e 5 (componentes interativos e gatilhos) implementadas, seguindo o [plano](../plans/2026-12-21-prototipo-componentes-interativos.md). As etapas 1 a 3 (arquivo de referência, overlays e rolagem) continuam como proposta.
+- **Situação:** etapas 4 (instâncias completas) e 5 (componentes interativos e gatilhos) implementadas, seguindo o [plano](../plans/2026-12-21-prototipo-componentes-interativos.md). A reprodução de overlays e rolagem foi implementada com testes sintéticos de ida e volta. A conferência manual com um arquivo real de referência continua pendente.
 - **Depende de:** fase 1, já implementada (ligações, reprodução, voltar, fluxos e transições simples).
 - **Próxima fase:** [Smart Animate, variáveis e condições](2026-12-21-prototipo-fase-3-design.md).
 
@@ -166,7 +166,7 @@ As linhas do subtítulo da tela **Preview** apareciam sobrepostas porque a altur
 - As variantes ficam como estavam ao voltar a uma tela. `transitionResetInteractiveComponents` ainda não é lido.
 - O intervalo mínimo é de 50 ms, para que variantes sem espera não travem o app. Sem valor no arquivo, usa 800 ms.
 - Uma variante de tamanho diferente cresce conforme a restrição da instância: centro, lado oposto ou, nos demais casos, a partir do canto superior esquerdo. **(deduzido; comparar com o Figma)**
-- O Auto Layout ao redor da instância não é recalculado durante a reprodução.
+- O reprodutor recalcula o Auto Layout na cópia temporária.
 
 ### Painel
 

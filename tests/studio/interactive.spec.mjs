@@ -67,12 +67,13 @@ function installComponents() {
   };
 }
 
-async function open(page, interval) {
+async function open(page, interval, setup) {
   await serveApp(page);
   await page.addInitScript((value) => { window.interval = value; }, interval);
   await page.addInitScript(installTauri);
   await page.addInitScript(installComponents);
   await page.goto(origin);
+  if (setup) await page.evaluate(setup);
   await button(page, "Abrir projeto").click();
   await button(page, "Criar tela em branco").click();
   await openDesigner(page, "prototype");
@@ -93,6 +94,58 @@ const middle = (page) => played(page, "carousel").evaluate((host) => {
   return getComputedStyle(slide).backgroundColor;
 });
 const YELLOW = "rgb(255, 255, 0)", GREEN = "rgb(0, 255, 0)", BLUE = "rgb(0, 0, 255)";
+
+test("prototype scroll areas honor each axis, offsets and pinned layers only during playback", async ({ page }) => {
+  await open(page, undefined, () => {
+    const home = window.prototypeDocument.pages[0].children[0];
+    const frame = (id, fields = {}) => ({ ...home, id, name: id, width: 100, height: 120, children: [], ...fields });
+    home.children = ["VERTICAL", "HORIZONTAL", "BOTH"].map((direction, index) => frame(direction, {
+      x: index * 120, scrollDirection: direction, scrollOffset: { x: 20, y: 30 },
+      children: [
+        frame(direction + "-content", { width: 400, height: 400 }),
+        frame(direction + "-fixed", { x: 10, y: 5, width: 40, height: 15, scrollBehavior: "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" }),
+        frame(direction + "-sticky", { x: 10, y: 60, width: 40, height: 15, scrollBehavior: "STICKY_SCROLLS" }),
+      ],
+    }));
+  });
+  await expect(page.locator("[data-prototype-scroll]")).toHaveCount(0);
+  await button(page, "Reproduzir").click();
+  const scroller = (id) => player(page).locator(`[data-prototype-scroll="${id}"]`);
+  const position = (id) => scroller(id).evaluate((el) => [el.scrollLeft, el.scrollTop]);
+  await expect(scroller("VERTICAL")).toBeVisible();
+  expect(await position("VERTICAL")).toEqual([0, 30]);
+  expect(await position("HORIZONTAL")).toEqual([20, 0]);
+  expect(await position("BOTH")).toEqual([20, 30]);
+  const bounds = await played(page, "BOTH").boundingBox();
+  const relative = (layer) => played(page, "BOTH-" + layer).boundingBox().then(({ x, y }) => [x - bounds.x, y - bounds.y]);
+  expect(await relative("fixed")).toEqual([10, 5]);
+  expect(await relative("sticky")).toEqual([-10, 30]);
+  await scroller("BOTH").evaluate((el) => el.scrollTo(80, 100));
+  await expect.poll(() => relative("sticky")).toEqual([-70, 0]);
+  expect(await relative("fixed")).toEqual([10, 5]);
+  expect(await relative("content")).toEqual([-80, -100]);
+  await button(player(page), "Reiniciar").click();
+  await expect.poll(() => position("BOTH")).toEqual([20, 30]);
+  expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
+});
+
+test("a long prototype keeps fixed and sticky layers in the stage as it scrolls", async ({ page }) => {
+  await open(page, undefined, () => {
+    const home = window.prototypeDocument.pages[0].children[0];
+    home.height = 2200;
+    home.children = [
+      { ...home, id: "fixed", height: 30, y: 10, children: [], scrollBehavior: "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" },
+      { ...home, id: "sticky", height: 30, y: 100, children: [], scrollBehavior: "STICKY_SCROLLS" },
+    ];
+  });
+  await button(page, "Reproduzir").click();
+  const stage = player(page).locator("[data-prototype-stage]").first();
+  await expect(stage).toBeVisible();
+  const { y } = await stage.boundingBox();
+  await stage.evaluate((el) => el.scrollTop = 220);
+  await expect.poll(async () => (await played(page, "sticky").boundingBox()).y).toBeCloseTo(y);
+  expect((await played(page, "fixed").boundingBox()).y).toBeCloseTo(y + 10);
+});
 
 test("a carousel advances by click and keyboard, keeps the changes of the instance and never edits the document", async ({ page }) => {
   await open(page);

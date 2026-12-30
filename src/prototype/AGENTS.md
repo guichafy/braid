@@ -7,6 +7,9 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 - [PrototypePlayer.tsx](PrototypePlayer.tsx) — modal sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx): foco, `afterSwap`, variáveis em memória e `prefers-reduced-motion`.
 - [usePresentationFullscreen.ts](usePresentationFullscreen.ts) — alterna a janela pelo Tauri ou pela API do navegador e restaura o estado ao sair.
 - [presentation.ts](../lib/presentation.ts) — escala e sequência de telas visíveis em páginas sem ligações ativas.
+- [PlaybackOverlay.tsx](PlaybackOverlay.tsx) e [overlay.ts](overlay.ts) — pilha, fundo, posição e transições de overlays.
+- [PrototypeScroll.tsx](PrototypeScroll.tsx) e [usePlaybackScroll.ts](usePlaybackScroll.ts) — rolagem por eixo, fixos, adesivos e histórico por visita.
+- [usePresentationLayout.ts](usePresentationLayout.ts) — simulação de dispositivo e recálculo do Auto Layout em cópia local.
 - [PrototypePanel.tsx](PrototypePanel.tsx) — página **Protótipo** (inspetor **Interações**): ligações, gatilhos, transições, `flowStart` (`clearFlowStart: true`), `liveControl`, **Nova tela** / **Duplicar tela**.
 - [usePrototypeInput.ts](usePrototypeInput.ts) — ponteiro (arraste 8 px, hover, press), `AFTER_TIMEOUT` e ativação (`Enter`/`Space`).
 - [LiveControls.tsx](LiveControls.tsx) — controles HTML nativos (setas/`Home`/`End` em `tabs`) com estado temporário.
@@ -15,7 +18,7 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 
 - **Somente leitura:** `PrototypePlayer` mescla em memória variáveis `design_system` sem mutar o workspace nem marcar `.fig` como `dirty`, respeitando `prefers-reduced-motion`.
 - **Lista permitida (`LiveControls.tsx`):** só 7 controles `shadcn:*` (`switch`, `checkbox`, `slider`, `tabs`, `input`, `textarea`, `select`) em HTML nativo — **nunca** monte ou execute código do projeto da pessoa no Estúdio.
-- **Estado e orçamento.** `SET_VARIABLE`, `SET_VARIABLE_MODE`, `CONDITIONAL` e `MULTIPLE` interpretam localmente os dados de `link.source` e aplicam mudanças de estado de forma atômica. Preserve o conteúdo das ações não editáveis e mantenha sobreposições, URLs, código e rolagem fora da execução. O avaliador TS limita a 512 passos, listas de 128 ações, 16 níveis de condicionais e 24 níveis de expressões. A visita a destinos de troca em Rust compartilha os limites de lista e condicionais. [Avaliador TS](../lib/prototypeState.ts) e [parser Rust](../../src-tauri/src/figma/prototype/mod.rs)
+- **Estado e orçamento.** `SET_VARIABLE`, `SET_VARIABLE_MODE`, `CONDITIONAL` e `MULTIPLE` interpretam localmente os dados de `link.source` e aplicam mudanças de estado de forma atômica. Preserve o conteúdo das ações não editáveis e mantenha URLs e código fora da execução. Só o topo da pilha recebe interações. A rolagem e os ajustes do dispositivo pertencem à reprodução. O avaliador TS limita a 512 passos, listas de 128 ações, 16 níveis de condicionais e 24 níveis de expressões. A visita a destinos de troca em Rust compartilha os limites de lista e condicionais. [Avaliador TS](../lib/prototypeState.ts) e [parser Rust](../../src-tauri/src/figma/prototype/mod.rs)
 - **Gestos e herança:** `usePrototypeInput` sintetiza `ON_CLICK` em `pointerdown` + `window` `pointerup`/`pointercancel` (`ON_PRESS` pode desmontar o alvo), ignora `pointermove` estacionário e delega `[data-live-control]`. Em `PrototypePanel`, editar ligação herdada limpa `inherited: false` (override no Rust); herdadas não são excluíveis.
 
 ## Validação e skills

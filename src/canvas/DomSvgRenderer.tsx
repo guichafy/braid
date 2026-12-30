@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties,
 import { figmaBlendMode, flattenSolids, isRadial, isSolid, layerPaths, linearGradientLine, mirrorTransform, splitAtMask, strokeCap, strokeJoin, visiblePaints } from "../lib/figmaGeometry";
 import { embedImages, embeddedImages, type FigImages } from "../lib/figImages";
 import { fontStack, italicText, listenToTypography, nativeLayout, typographyRevision } from "../lib/textLayout";
+import { PrototypeScroll } from "../prototype/PrototypeScroll";
 import type { FigNode, Paint, RgbaColor } from "../types";
 import { exportNodeToSvg, layerBounds } from "./exporter";
 import type { CanvasRendererProps, OptimisticRect } from "./renderer";
@@ -129,7 +130,7 @@ export function DomSvgRenderer({
     >
       <NodeSurface
         node={rootFrame}
-        isRoot
+        rootScale={zoom}
         images={images}
         optimisticRect={optimisticRect}
         editingTextNodeId={editingTextNodeId}
@@ -141,14 +142,16 @@ export function DomSvgRenderer({
 
 function NodeSurface({
   node,
-  isRoot,
+  rootScale,
+  scrollingParent,
   images,
   optimisticRect,
   editingTextNodeId,
   hotspots,
 }: {
   node: FigNode;
-  isRoot?: boolean;
+  rootScale?: number;
+  scrollingParent?: boolean;
   images?: Record<string, string>;
   optimisticRect: OptimisticRect | null;
   editingTextNodeId: string | null;
@@ -156,6 +159,7 @@ function NodeSurface({
 }) {
   if (!node.visible) return null;
 
+  const isRoot = rootScale != null;
   const hotspot = hotspots?.get(node.id);
   const layerProps = {
     "data-fig-layer": node.id,
@@ -167,6 +171,12 @@ function NodeSurface({
   const y = isRoot ? 0 : isOpt ? optimisticRect.localY : node.y;
   const width = Math.max(isOpt ? optimisticRect.width : node.width, 2);
   const height = Math.max(isOpt ? optimisticRect.height : node.height, 2);
+  const pinned: CSSProperties | undefined = !scrollingParent ? undefined
+    : node.scrollBehavior === "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME"
+      ? { translate: "var(--scroll-x) var(--scroll-y)", zIndex: 2 }
+      : node.scrollBehavior === "STICKY_SCROLLS"
+        ? { translate: `0 max(0px, calc(var(--scroll-y) - ${y}px))`, zIndex: 1 }
+        : undefined;
 
   const lines = node.text && nativeLayout(node.text, width);
   const fills = visiblePaints(node.fills);
@@ -222,6 +232,7 @@ function NodeSurface({
           position: isRoot ? "relative" : "absolute",
           left: x,
           top: y,
+          ...pinned,
           width,
           height: Math.max(height, sw + 4),
           opacity: node.opacity,
@@ -255,6 +266,7 @@ function NodeSurface({
           position: isRoot ? "relative" : "absolute",
           left: x,
           top: y,
+          ...pinned,
           width,
           height,
           opacity: node.opacity,
@@ -310,6 +322,7 @@ function NodeSurface({
     position: isRoot ? "relative" : "absolute",
     left: x,
     top: y,
+    ...pinned,
     width,
     height,
     ...(base && paintToCssBackground(base, width, height)),
@@ -332,6 +345,8 @@ function NodeSurface({
   }
 
   const isEditingThisText = editingTextNodeId === node.id;
+  const scroll = !!hotspots && (!!node.scrollDirection && node.scrollDirection !== "NONE"
+    || isRoot && node.children.some((child) => child.scrollBehavior && child.scrollBehavior !== "SCROLLS"));
 
   const renderChildren = (children: FigNode[]): ReactNode => {
     const split = splitAtMask(children);
@@ -341,6 +356,7 @@ function NodeSurface({
           <NodeSurface
             key={child.id}
             node={child}
+            scrollingParent={scroll}
             images={images}
             optimisticRect={optimisticRect}
             editingTextNodeId={editingTextNodeId}
@@ -457,7 +473,9 @@ function NodeSurface({
         </div>
       )}
 
-      {renderChildren(node.children)}
+      {scroll
+        ? <PrototypeScroll node={node} rootScale={rootScale}>{renderChildren(node.children)}</PrototypeScroll>
+        : renderChildren(node.children)}
     </div>
   );
 }
