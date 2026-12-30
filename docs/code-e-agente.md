@@ -166,7 +166,11 @@ A pessoa [informa a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha d
 
 **Pacotes do npm com chave.** Ao conectar, o Braid resolve o Node.js fora do projeto e instala a versão aprovada em uma pasta temporária com cache próprio. O npm não executa os scripts de instalação nem recebe a chave do MCP. O agente inicia o servidor na pasta do projeto com os caminhos completos do Node.js e do arquivo indicado pelo pacote. Assim, o projeto não escolhe o interpretador e uma cópia anterior do cache do `npx` não substitui o pacote.
 
-O Braid mantém um cache privado de downloads do npm, separado do cache pessoal do `npx`. A cada conexão, cria outra cópia para execução. Se todos os dados necessários estiverem no cache, o MCP pode iniciar sem rede. A primeira instalação ou a limpeza do cache pelo sistema pode exigir novo download.
+**Downloads e uso offline.** O Braid separa os downloads pelo conjunto de pacotes e versões exatas. A cada conexão, cria uma cópia temporária para execução. Quando todos os dados necessários estão no cache privado, o MCP pode iniciar sem rede. O cache pessoal do `npx` permanece intacto.
+
+Ao abrir, o Braid remove os downloads sem uso há mais de sete dias. Uma instalação em andamento ou uma sessão aberta, inclusive em outra cópia do app, protege os respectivos downloads. A preparação e o encerramento da sessão renovam o prazo mesmo quando o npm só lê arquivos. A primeira instalação e a reconexão depois de uma limpeza podem exigir rede.
+
+Ao atualizar, o Braid ainda consulta o cache compartilhado da versão anterior em modo offline. Se encontrar o pacote ali, preserva esse cache em conjunto. Novos downloads ficam separados. Na primeira limpeza em que o cache antigo já parece vencido, o Braid dá mais sete dias para reutilizá-lo, porque as versões anteriores não registravam cada uso.
 
 O Braid prepara até três pacotes por vez e reserva até 30 segundos para o conjunto antes de iniciar o agente. Esse tempo não consome o prazo de conexão do agente. Se a instalação falhar ou o Braid não identificar o programa do pacote, o chat avisa e o MCP fica de fora. A cópia temporária é removida ao encerrar a conexão. Pacotes que dependem de scripts de instalação ou de um executável que o Node.js não interpreta podem não funcionar. A configuração pessoal do npm ainda determina a origem dos pacotes. A versão aprovada não fixa todas as dependências.
 

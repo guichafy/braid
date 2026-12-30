@@ -439,7 +439,7 @@ struct State {
     isolation: Arc<Isolation>,
     /// What the agent reads from the items during the session.
     folder: Option<Arc<SessionFolder>>,
-    _packages: Vec<tempfile::TempDir>,
+    _packages: Vec<super::keyed::Installed>,
     /// Hash of what the repository makes Devin run, as the person accepted it.
     accepted_devin: Option<String>,
     /// For an agent that only reads them in a prompt. Gone after the first one that it reads.

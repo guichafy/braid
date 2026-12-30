@@ -532,7 +532,14 @@ set -e
 while [ "$#" -gt 0 ] && [ "$1" != "--cache" ]; do shift; done
 test -n "$2"
 mkdir -p "$2"
-if [ -f "$2/ready" ]; then : > "$2/reused"; else : > "$2/ready"; fi
+if [ -f "$2/ready" ]; then
+  : > "$2/reused"
+else
+  test ! -f "$0.offline"
+  : > "$2/ready"
+fi
+while [ -f "$0.wait" ]; do sleep 0.05; done
+test -f "$2/ready"
 mkdir -p node_modules/probe
 echo '{"name":"probe","version":"1.0.0","bin":{"run":"index.js"}}' > node_modules/probe/package.json
 : > node_modules/probe/index.js
@@ -556,7 +563,8 @@ echo '{"name":"probe","version":"1.0.0","bin":{"run":"index.js"}}' > node_module
         let given = Default::default();
         let store = PluginStore::at(computer.data.join("store"));
         store.private_folder(store.sessions()).unwrap();
-        let cache = store.sessions().join("npm-cache");
+        let caches = || fs::read_dir(store.sessions()).unwrap()
+            .map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
         let mut servers = [server(), server(), server()];
         servers[2].keys.clear();
         let folders = prepare(&mut servers, &project, &store, npx, &given, probe).await;
@@ -566,18 +574,52 @@ echo '{"name":"probe","version":"1.0.0","bin":{"run":"index.js"}}' > node_module
             let sent = server_json(server, npx, true, &given).unwrap();
             assert!(sent["command"].as_str().is_some_and(|p| Path::new(p) == runtime));
             let entry = Path::new(sent["args"][0].as_str().unwrap());
-            assert!(entry.is_file() && folders.iter().any(|f| entry.starts_with(f.path())));
+            assert!(entry.is_file() && folders.iter().any(|f| entry.starts_with(f.folder.path())));
         }
-        let first = folders[0].path().to_owned();
+        let first = folders[0].folder.path().to_owned();
+        let [cache]: [PathBuf; 1] = caches().try_into().unwrap();
         drop(folders);
         assert!(!first.exists());
         assert!(cache.join("ready").is_file());
         assert_eq!(fs::metadata(&cache).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = fs::remove_file(cache.join("reused"));
+        let other = PluginStore::at(computer.data.join("store"));
+        let clean = || {
+            let old = std::time::SystemTime::now() - Duration::from_secs(8 * 86400);
+            fs::File::open(&cache).unwrap().set_modified(old).unwrap();
+            crate::design_systems::plugins::remove_stale(&other, Duration::from_secs(7 * 86400));
+        };
+        fs::write(computer.bin.join("npm.offline"), "").unwrap();
         let mut next = [server()];
-        let fresh = prepare(&mut next, &project, &store, npx, &given, probe).await;
-        assert!(fresh.len() == 1 && fresh[0].path() != first);
+        let pause = computer.bin.join("npm.wait");
+        fs::write(&pause, "").unwrap();
+        let during_install = async {
+            while !cache.join("reused").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            clean();
+            fs::remove_file(pause).unwrap();
+        };
+        let install = prepare(&mut next, &project, &store, npx, &given, probe);
+        let (fresh, cleaned) = tokio::join!(install, timeout(Duration::from_secs(5), during_install));
+        cleaned.unwrap();
+        assert!(fresh.len() == 1 && fresh[0].folder.path() != first);
         assert!(cache.join("reused").is_file());
+        clean();
+        assert!(cache.is_dir());
+        let again = prepare(&mut [server()], &project, &store, npx, &given, probe).await;
+        assert_eq!(again.len(), 1, "an open session must still reconnect offline");
+        drop((fresh, again));
+        clean();
+        assert!(!cache.exists(), "unused downloads must be removed");
+
+        // Upgrading offline still finds packages that predate per-version caches.
+        let legacy = store.sessions().join("npm-cache");
+        store.private_folder(&legacy).unwrap();
+        fs::write(legacy.join("ready"), "").unwrap();
+        let upgrade = prepare(&mut [server()], &project, &store, npx, &given, probe).await;
+        assert_eq!(upgrade.len(), 1);
+        assert!(legacy.join("reused").is_file());
 
         computer.program("node", &format!("echo '{}'", local.join("node").display()));
         let mut servers = [server()];
