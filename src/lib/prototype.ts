@@ -154,7 +154,7 @@ export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink
     if (!supportsTransition(item)) return "Esta transição usa Dissolver.";
     return supportsEasing(item) ? "" : "Esta curva usa Desacelerar.";
   };
-  return hasStateActions(link) ? stateWarnings(link, inspect) : inspect(link);
+  return hasStateActions(link) ? stateWarnings(doc, link, inspect) : inspect(link);
 }
 
 export function prototypeWarnings(screen: FigNode, doc: Components): string[] {

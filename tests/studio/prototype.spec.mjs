@@ -152,6 +152,49 @@ test("pinned preview follows inspector edits and keeps playback when expanded", 
   await expect(dialog).toBeHidden();
 });
 
+test("pinned preview restarts on a remaining screen after its origin is deleted", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Fixar prévia").click();
+  const panel = preview(page);
+  await page.evaluate(() => {
+    window.prototypeDocument.pages[0].children.shift();
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await button(panel, "Reiniciar").click();
+  await expect(panel.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await page.evaluate(() => {
+    window.prototypeDocument.pages[0].children = [];
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await expect(button(panel, "Reiniciar")).toBeDisabled();
+  await expect(panel.getByRole("alert")).toContainText(/feche/i);
+});
+
+test("pinned preview restores interaction when the active overlay is deleted", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    login.children[0].interactions[0].action = "OVERLAY";
+    dashboard.height = 300;
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Fixar prévia").click();
+  const panel = preview(page);
+  const enter = panel.getByRole("button", { name: /^Entrar\./ });
+  await enter.click();
+  await expect(panel.getByRole("dialog", { name: "Dashboard" })).toBeVisible();
+  await page.evaluate(() => {
+    const screens = window.prototypeDocument.pages[0].children;
+    screens.splice(1, 1);
+    Object.assign(screens[0].children[0].interactions[0], { action: "NAVIGATE", destinationId: "confirm" });
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await expect(panel.getByRole("heading", { name: "Tela de Login" })).toBeVisible();
+  await enter.click();
+  await expect(panel.getByRole("heading", { name: "Confirmação" })).toBeVisible();
+});
+
 test("the explicit selection command starts a new flow even while a preview is pinned", async ({ page }) => {
   await button(page, "Reproduzir").click();
   await button(player(page), "Entrar. Ir para Dashboard").click();
@@ -354,6 +397,26 @@ test("scroll to a layer honors offset in a device viewport and keeps the chosen 
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
 });
 
+test("scroll to reveals a layer inside an offscreen scrolling frame", async ({ page }) => {
+  await page.evaluate(() => {
+    const [screen] = window.prototypeDocument.pages[0].children;
+    screen.height = 2000;
+    const [enter] = screen.children;
+    const anchor = { ...enter, id: "anchor", x: 0, y: 500, children: [], interactions: [] };
+    screen.children.push({ ...anchor, id: "list", y: 1100, height: 200, scrollDirection: "VERTICAL",
+      clipsContent: true, children: [anchor, { ...anchor, id: "end", y: 844 }] });
+    Object.assign(enter.interactions[0], { action: "SCROLL_TO", destinationId: anchor.id,
+      source: { actions: [{ extraScrollOffset: { x: 0, y: -50 } }] } });
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Dispositivo").selectOption("phone");
+  await dialog.getByRole("button", { name: /^Entrar\./ }).click();
+  await expect(dialog.locator('[data-fig-layer="anchor"]')).toBeInViewport({ ratio: 0.99 });
+  await expect.poll(() => dialog.locator('[data-prototype-scroll="list"]').evaluate((el) => el.scrollTop)).toBe(450);
+});
+
 test("scroll to waits for the device layout and keeps editor coordinates intact", async ({ page }) => {
   await page.evaluate(() => {
     const [screen] = window.prototypeDocument.pages[0].children;
@@ -464,6 +527,30 @@ test("names, starts and removes flows, and the player switches between them", as
   await button(player(page), "Fechar").click();
   await button(page, "Remover fluxo").click();
   expect((await lastPatch(page)).patch).toEqual({ clearFlowStart: true });
+});
+
+test("the inspector and player resolve variables from the same open libraries", async ({ page }) => {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const login = doc.pages[0].children[0];
+    login.interactions = [{ ...login.children[0].interactions[0], action: "SET_VARIABLE", destinationId: null,
+      source: { actions: [{ connectionType: "SET_VARIABLE", targetVariableID: { sessionID: 1, localID: 70 },
+        targetVariableValue: { floatValue: 2 } }] } }];
+    window.emitWorkspaceUpdate({ documents: [doc] });
+  });
+  const link = page.getByRole("group", { name: "Ligação 1" });
+  await expect(link.getByRole("status")).toContainText(/variável/i);
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const library = { ...doc, id: "library", role: "design_system", name: "Library.ds.fig", pages: [],
+      variables: [{ id: "1:70", name: "count", valueType: "FLOAT", value: 0, modeValues: {} }] };
+    window.emitWorkspaceUpdate({ documents: [doc, library] });
+  });
+  await expect(link.getByRole("status")).toHaveCount(0);
+  await expect(link).toContainText("Definir variável");
+  await button(page, "Reproduzir").click();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await expect(player(page).getByText(/avisos? de compatibilidade/)).toHaveCount(0);
 });
 
 test("shows preserved Figma actions and broken destinations without losing them", async ({ page }) => {
