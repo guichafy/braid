@@ -63,6 +63,8 @@ const position = (area: HTMLElement, scale = 1): Position =>
 
 export function usePlaybackScroll(stage: RefObject<HTMLDivElement | null>, state: Playback, scale: number) {
   const visits = useRef<Visit[]>([]);
+  // Only a cancelled drag reuses the exact history array from before the gesture.
+  const departures = useRef(new WeakMap<Playback["history"], Visit>());
   const shown = useRef({ step: -1, scale: 1, request: undefined as Playback["scrollTo"] });
 
   useLayoutEffect(() => {
@@ -71,10 +73,11 @@ export function usePlaybackScroll(stage: RefObject<HTMLDivElement | null>, state
     if (!area || !base || !scale) return;
     const page = base.closest<HTMLElement>("[data-device-scroll]") ?? area;
     const last = shown.current;
+    const cancelled = last.step !== state.step && state.motion?.reverse ? departures.current.get(state.history) : undefined;
     if (last.step !== state.step) {
       const mode = transitionScroll(state.motion);
       const depth = state.history.length;
-      const visit = mode === "reset" ? undefined : visits.current[mode === "restore" ? depth : depth - 1];
+      const visit = mode === "reset" ? undefined : cancelled ?? visits.current[mode === "restore" ? depth : depth - 1];
       visits.current.length = depth;
       if (page !== area) area.scrollTo((visit?.stage?.left ?? 0) * scale, (visit?.stage?.top ?? 0) * scale);
       const left = visit?.page.left ?? (Number(base.dataset.scrollX) || 0);
@@ -88,7 +91,7 @@ export function usePlaybackScroll(stage: RefObject<HTMLDivElement | null>, state
       const ratio = scale / last.scale;
       page.scrollTo(page.scrollLeft * ratio, page.scrollTop * ratio);
     }
-    if (state.scrollTo && last.request !== state.scrollTo) scrollToLayer(area, state.scrollTo, scale);
+    if (!cancelled && state.scrollTo && last.request !== state.scrollTo) scrollToLayer(area, state.scrollTo, scale);
     shown.current = { step: state.step, scale, request: state.scrollTo };
   }, [stage, state.step, state.scrollTo, scale]);
 
@@ -107,5 +110,6 @@ export function usePlaybackScroll(stage: RefObject<HTMLDivElement | null>, state
       stage: device ? position(area, shown.current.scale) : undefined,
       frames,
     };
+    departures.current.set(old.history, visits.current[old.history.length]);
   };
 }

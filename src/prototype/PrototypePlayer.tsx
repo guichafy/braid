@@ -257,6 +257,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     const viewport = { width: Math.min(frame.width, size.width / scale), height: Math.min(frame.height, size.height / scale) };
     return (
       <PlaybackOverlay key={key} entry={entry} screen={screen} viewport={viewport} scale={scale} active={active}
+        bindDragAnimations={bindDragAnimations}
         dismiss={() => apply(back)} closing={leaving ? () => setClosing(undefined) : undefined}>
         <div tabIndex={-1} className="absolute inset-0 outline-none" data-playing={active ? "" : undefined}>
           <Screen screen={screen} images={doc.images} scale={scale} hotspots={leaving ? NO_HOTSPOTS : hotspotsFor(screen)} />
