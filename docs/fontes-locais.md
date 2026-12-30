@@ -22,7 +22,9 @@ O comando local `layout_canvas_text` recebe lotes com até 128 caixas e 1 MiB de
 
 O backend usa `fontdb` para encontrar a face e o índice da coleção, `rustybuzz` para posicionar os glifos e `ttf-parser` para desenhar os contornos. Aplica o peso e a inclinação nas fontes que oferecem esses eixos. Os trechos de uma linha seguem a ordem visual Unicode, inclusive em texto misto com escrita da direita para a esquerda. Quebras forçadas respeitam grupos de caracteres, como uma letra com acento combinante. Uma caixa de largura automática conserva as quebras digitadas. Caixas com truncamento explícito recebem reticências quando excedem o limite de linhas.
 
-O DOM, o texto do Skia, o PNG e o SVG usam os mesmos intervalos e avanços. Ao recalcular `derivedTextData`, o gravador deriva os contornos e as linhas desse mesmo cálculo. O arquivo conserva os nomes originais e reaproveita os glifos já presentes enquanto o texto e as métricas não mudarem.
+O DOM, o texto do Skia, o PNG e o SVG usam os mesmos intervalos e avanços. O arquivo conserva os nomes originais das fontes e reaproveita os glifos já presentes enquanto o texto e as métricas não mudarem.
+
+Ao salvar um texto editado em `.fig`, o gravador calcula o desenho (`derivedTextData`) com a formatação da camada. Aplica maiúsculas, minúsculas ou iniciais maiúsculas antes de medir as quebras de linha e conserva o texto digitado em `textData`. Alinha o bloco de linhas ao topo, ao centro ou à base da caixa e posiciona o sublinhado ou o tachado pelas métricas da fonte. Se a fonte omitir essas métricas, o gravador estima a posição e a espessura a partir do tamanho da letra.
 
 Uma família pode cobrir apenas parte dos caracteres. Para textos árabes, hebraicos e do leste asiático, o cálculo também procura glifos em outras famílias locais. O aviso lista essas famílias junto da substituta principal. Sem nenhuma face compatível, o resultado depende dos caracteres disponíveis. A suavização do navegador e uma versão diferente da fonte podem mudar pixels. Um SVG aberto fora do Braid depende das fontes do leitor.
 

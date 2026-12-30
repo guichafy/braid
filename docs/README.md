@@ -17,7 +17,7 @@
 - [Inspeção e diagnósticos do Chrome](inspecao-e-diagnosticos.md) — seletor de elementos, congelamento e resumo de erros.
 - [Pontos de restauração, worktrees e prévias](iteracao-em-code.md) — reversão por pedido, experimentos isolados e grade responsiva.
 - [testes-e-qualidade.md](testes-e-qualidade.md) — [seleção de testes por impacto](testes-e-qualidade.md#validação-local-por-impacto), suítes automatizadas, manutenção de fixtures/snapshots, Semgrep e testes de compatibilidade local.
-- [Fontes locais e quebras de linha](fontes-locais.md) — substituições, métricas do texto e glifos do arquivo.
+- [Fontes locais e quebras de linha](fontes-locais.md) — substituições, métricas e formatação do texto editado ao salvar em `.fig`.
 - [Desempenho do Canvas](desempenho-canvas.md) — histórico compartilhado, atualizações incrementais e medições com 10 mil camadas.
 - [AGENTS.md](../AGENTS.md) — índice do harness de engenharia, regras globais, mapa de `AGENTS.md` por módulo e catálogo de skills em `.agents/skills/`.
 - [product-decisions.md](product-decisions.md) — decisões permanentes de produto e invariantes comportamentais que devem ser preservadas em evoluções futuras.

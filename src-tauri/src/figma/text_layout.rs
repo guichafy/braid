@@ -101,6 +101,8 @@ struct Glyph {
 
 struct Paragraph<'a> {
     style: &'a TextStyle,
+    text_case: Option<&'a str>,
+    initials: Vec<bool>,
     first: usize,
     chars: Vec<char>,
     level: Level,
@@ -187,8 +189,17 @@ impl Paragraph<'_> {
         if ellipsis {
             buf.add('…', start as u32);
         } else {
-            for (at, c) in chars.iter().enumerate() {
-                buf.add(*c, (start + at) as u32);
+            for (at, &c) in chars.iter().enumerate() {
+                // Case expansions share their source cluster for wrapping and editing.
+                let index = (start + at) as u32;
+                match self.text_case {
+                    Some("UPPER") => c.to_uppercase().for_each(|ch| buf.add(ch, index)),
+                    Some("TITLE") if self.initials[range.start + at] => {
+                        c.to_uppercase().for_each(|ch| buf.add(ch, index))
+                    }
+                    Some("LOWER") => c.to_lowercase().for_each(|ch| buf.add(ch, index)),
+                    _ => buf.add(c, index),
+                }
             }
         }
         buf.set_direction(if rtl {
@@ -376,13 +387,21 @@ impl Paragraph<'_> {
     }
 }
 
-fn layout(fonts: &mut Fonts, style: &TextStyle, width: f64) -> Vec<Line> {
+fn layout(fonts: &mut Fonts, style: &TextStyle, width: f64, text_case: Option<&str>) -> Vec<Line> {
     let mut lines = vec![];
     let mut first = 0;
     let mut paragraphs = style.characters.split('\n').peekable();
     while let Some(text) = paragraphs.next() {
         let paragraph = Paragraph {
             style,
+            text_case,
+            initials: if text_case == Some("TITLE") {
+                text.split_word_bounds()
+                    .flat_map(|word| word.chars().enumerate().map(|(i, _)| i == 0))
+                    .collect()
+            } else {
+                vec![]
+            },
             first,
             chars: text.chars().collect(),
             level: ParagraphBidiInfo::new(text, None).paragraph_level,
@@ -426,7 +445,7 @@ pub(super) fn svg_text(
     let chars: Vec<_> = style.characters.chars().collect();
     let mut out = String::new();
     let height = style.line_height.unwrap_or(style.font_size * 1.21).max(1.);
-    for (row, line) in layout(fonts, style, width).iter().enumerate() {
+    for (row, line) in layout(fonts, style, width, None).iter().enumerate() {
         let (mut pen, y) = line.origin(style, width, row as f64 * height, height);
         for run in &line.runs {
             let text = if run.ellipsis {
@@ -488,7 +507,7 @@ fn canvas_metrics(boxes: &[TextBox]) -> Typography {
                 .iter()
                 .filter_map(|seg| seg.font_family.as_ref()),
         );
-        let mut lines = layout(&mut fonts, &item.text, item.width);
+        let mut lines = layout(&mut fonts, &item.text, item.width, None);
         // The window needs cluster ranges and advances only. Do not retain
         // glyph buffers for a full IPC batch.
         for run in lines.iter_mut().flat_map(|line| &mut line.runs) {
@@ -539,17 +558,25 @@ impl Writer {
             return None;
         }
         let width = node["size"]["x"].as_f64()?;
-        let lines = layout(&mut self.fonts, &style, width);
+        let lines = layout(&mut self.fonts, &style, width, node["textCase"].as_str());
         let line_height = style.line_height.unwrap_or(style.font_size * 1.21).max(1.);
+        let height = lines.len() as f64 * line_height;
+        let space = node["size"]["y"].as_f64().unwrap_or(height) - height;
+        let origin = match node["textAlignVertical"].as_str() {
+            Some("CENTER") => space / 2.,
+            Some("BOTTOM") => space,
+            _ => 0.,
+        };
         let mut offsets = vec![0.; style.characters.chars().count()];
         let mut glyphs = vec![];
+        let mut decorations = vec![];
         let mut metadata = vec![];
         let mut baselines = vec![];
         let mut directions = vec![];
         let mut truncated = None;
         let data = &node["textData"];
         for (row, line) in lines.iter().enumerate() {
-            let top = row as f64 * line_height;
+            let top = origin + row as f64 * line_height;
             let (x, baseline) = line.origin(&style, width, top, line_height);
             let mut pen = 0.;
             for run in &line.runs {
@@ -572,6 +599,26 @@ impl Writer {
                 if run.ellipsis {
                     truncated = Some(run.start);
                 }
+                let width = run.width.min(line.width - pen);
+                if width > 0. {
+                    let metrics = match node["textDecoration"].as_str() {
+                        Some("UNDERLINE") => Some((face.underline_metrics(), -0.1)),
+                        Some("STRIKETHROUGH") => Some((face.strikeout_metrics(), 0.3)),
+                        _ => None,
+                    };
+                    if let Some((metrics, fallback)) = metrics {
+                        let scale = run.size / em;
+                        let offset =
+                            metrics.map_or(run.size * fallback, |m| m.position as f64 * scale);
+                        let h = metrics
+                            .filter(|m| m.thickness > 0)
+                            .map_or(run.size / 16., |m| m.thickness as f64 * scale);
+                        decorations.push(json!({"styleID":id, "rects":[{
+                            "x":x + pen, "y":baseline - offset - h / 2., "w":width, "h":h
+                        }]}));
+                    }
+                }
+                let mut previous = None;
                 for g in &run.glyphs {
                     let blob = outlines.entry(g.id.0).or_insert_with(|| {
                         let mut path = Outline {
@@ -582,8 +629,11 @@ impl Writer {
                         blobs.push(json!({"bytes":STANDARD.encode(path.bytes)}));
                         blobs.len() - 1
                     });
-                    if let Some(offset) = offsets.get_mut(g.index) {
-                        *offset = pen;
+                    if previous != Some(g.index) {
+                        if let Some(offset) = offsets.get_mut(g.index) {
+                            *offset = pen;
+                        }
+                        previous = Some(g.index);
                     }
                     let mut shape = json!({"commandsBlob":*blob, "fontSize":run.size,
                         "firstCharacter":g.index, "rotation":0., "advance":g.advance,
@@ -600,12 +650,16 @@ impl Writer {
                 "lineHeight":line_height,"width":line.width}));
             directions.push(json!({"directionality":if line.rtl {"RTL"} else {"LTR"}}));
         }
-        Some(json!({
+        let mut result = json!({
             "layoutSize":node["size"],"baselines":baselines,"glyphs":glyphs,
             "logicalIndexToCharacterOffsetMap":offsets,"fontMetaData":metadata,
-            "derivedLines":directions,"truncatedHeight":if truncated.is_some(){lines.len() as f64*line_height}else{-1.},
+            "derivedLines":directions,"truncatedHeight":if truncated.is_some(){height}else{-1.},
             "truncationStartIndex":truncated.map(|i|i as i64).unwrap_or(-1)
-        }))
+        });
+        if !decorations.is_empty() {
+            result["decorations"] = Value::Array(decorations);
+        }
+        Some(result)
     }
 }
 
@@ -679,6 +733,62 @@ mod tests {
         let before = text.clone();
         add_text_layout([&mut text], &mut vec![]);
         assert_eq!(text, before);
+    }
+
+    #[test]
+    fn kiwi_shapes_display_case_before_wrapping_and_keeps_source_indices() {
+        let mut writer = Writer::default();
+        let mut blobs = vec![];
+        for (case, source, display) in [
+            ("UPPER", "ação", "AÇÃO"),
+            ("LOWER", "AÇÃO", "ação"),
+            ("TITLE", "olá mundo", "Olá Mundo"),
+            ("TITLE", "a\u{301}rvore d'água", "A\u{301}rvore D'água"),
+        ] {
+            let mut text = node(source, 38.);
+            text["textCase"] = json!(case);
+            let expected = writer.derived(&node(display, 38.), &mut blobs).unwrap();
+            let actual = writer.derived(&text, &mut blobs).unwrap();
+            assert_eq!(actual["baselines"], expected["baselines"], "{case}");
+            assert_eq!(actual["glyphs"], expected["glyphs"], "{case}");
+        }
+        let mut text = node("ßa", 100.);
+        text["textCase"] = json!("UPPER");
+        let data = writer.derived(&text, &mut blobs).unwrap();
+        let glyphs = data["glyphs"].as_array().unwrap();
+        let indices: Vec<_> = glyphs
+            .iter()
+            .map(|g| g["firstCharacter"].as_u64().unwrap())
+            .collect();
+        assert_eq!(indices, [0, 0, 1]);
+        assert_eq!(data["logicalIndexToCharacterOffsetMap"][0], 0.);
+        assert_eq!(data["baselines"][0]["endCharacter"], 2);
+    }
+
+    #[test]
+    fn kiwi_aligns_the_whole_block_and_decorates_each_visible_line() {
+        let mut text = node("Olá\nmundo", 100.);
+        text["size"]["y"] = json!(84.);
+        let mut writer = Writer::default();
+        for (align, top, decoration) in [
+            ("CENTER", 21., "UNDERLINE"),
+            ("BOTTOM", 42., "STRIKETHROUGH"),
+        ] {
+            text["textAlignVertical"] = json!(align);
+            text["textDecoration"] = json!(decoration);
+            let data = writer.derived(&text, &mut vec![]).unwrap();
+            for (i, first) in [0, 3].into_iter().enumerate() {
+                let line = &data["baselines"][i];
+                assert_eq!(line["lineY"], top + i as f64 * 21.);
+                let y = line["position"]["y"].as_f64().unwrap();
+                assert_eq!(data["glyphs"][first]["position"]["y"], y);
+                let rect = &data["decorations"][i]["rects"][0];
+                assert_eq!(rect["x"], line["position"]["x"]);
+                assert_eq!(rect["w"], line["width"]);
+                assert!(rect["h"].as_f64().unwrap() > 0.);
+                assert_eq!(rect["y"].as_f64().unwrap() > y, decoration == "UNDERLINE");
+            }
+        }
     }
 
     #[test]
