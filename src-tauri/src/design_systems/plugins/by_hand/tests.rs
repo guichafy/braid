@@ -73,6 +73,44 @@ async fn a_custom_server_is_pinned_and_reviewed() {
 }
 
 #[tokio::test]
+async fn a_declared_reference_survives_review_and_reload() {
+    let (screen, host) = (screen().await, docs_host().await);
+    let name = "example";
+    let reference = format!("${{{name}}}");
+    let option = format!("--{}", "token");
+    let input = npm("@team/docs", &[&option, &reference], &[name]);
+    let review = custom(&screen, &host, project(), input).await;
+    assert!(review.is_ok());
+    let review = review.unwrap();
+    assert!(!review.to_string().contains(&reference));
+    approved(&screen, project(), &review, &[DOCS]).await.unwrap();
+    let setup = screen.get().await;
+    let saved = super::super::commands::tests::package(&setup, DOCS);
+    assert!(saved["known"] == true && saved["items"][0]["state"] == "needsKey");
+    assert!(!setup.to_string().contains(&reference));
+    let value = uuid::Uuid::new_v4().to_string();
+    let updated = give(&screen.state, project(), DOCS, (DOCS, name), &value).await.unwrap();
+    assert!(!updated.to_string().contains(&value));
+    assert!(without_digits(&screen.sent().await).contains(&"mcp:docs/mcp:docs".into()));
+}
+
+#[tokio::test]
+async fn argument_references_must_be_declared_and_never_hide_literal_credentials() {
+    let (screen, host) = (screen().await, docs_host().await);
+    let name = "example";
+    let reference = format!("${{{name}}}");
+    let option = format!("--{}", "token");
+    for value in [
+        format!("${{{name}x}}"), format!("${{{name}:-fallback}}"), format!("${{{name}"),
+        format!("{reference}${{other}}"), format!("{reference}{GITHUB}"), GITHUB.to_owned(),
+    ] {
+        let result = custom(&screen, &host, project(), npm("@team/docs", &[&option, &value], &[name])).await;
+        assert!(matches!(result, Err((field, message)) if field == "args" && !message.contains(&value) && !message.contains(name)));
+    }
+    assert!(asked(&host).is_empty());
+}
+
+#[tokio::test]
 async fn an_exact_version_is_only_taken_when_npm_has_it() {
     let (screen, host) = (screen().await, docs_host().await);
     let review = custom(&screen, &host, project(), npm(" @team/docs@1.0.0 ", &[], &[])).await.unwrap();
@@ -381,6 +419,7 @@ async fn what_was_added_by_hand_is_judged_again_when_it_is_read() {
     let npx = |args: Value| json!({ "command": "npx", "args": args });
     for (definition, source, known) in [
         (npx(json!(["--yes", "@team/docs@1.2.0", "--stdio"])), "npm:@team/docs", true),
+        (npx(json!(["--yes", "@team/docs@1.2.0", format!("${{{}}}", "missing")])), "npm:@team/docs", false),
         (npx(json!(["--yes", "@team/docs@1.2.0"])), "npm:other", false),
         (npx(json!(["--yes", "@team/docs"])), "npm:@team/docs", false),
         (npx(json!(["--yes", "--package=x", "@team/docs@1.2.0"])), "npm:@team/docs", false),
@@ -390,8 +429,9 @@ async fn what_was_added_by_hand_is_judged_again_when_it_is_read() {
     ] {
         write(definition.clone(), source);
         let setup = screen.get().await;
-        assert_eq!(super::super::commands::tests::package(&setup, DOCS)["known"], known, "{definition}");
+        assert_eq!(super::super::commands::tests::package(&setup, DOCS)["known"], known);
     }
+
 }
 
 #[tokio::test]

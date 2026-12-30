@@ -84,7 +84,7 @@ pub(super) fn check(input: CustomInput) -> Checked<Wanted> {
             if !version.is_empty() && !pin::is_exact(version) {
                 return refused("package", "Informe a versão exata, como 1.2.3, ou só o nome para usar a última.");
             }
-            check_args(&args)?;
+            check_args(&args, &variables)?;
             check_variables(&variables)?;
             Ok(Wanted::Npm { name: name.into(), version: version.into(), args, variables })
         }
@@ -121,15 +121,24 @@ fn check_repository(kind: PackageKind, repository: &str, path: &str) -> Checked<
     Ok(Wanted::Repository { kind, source, folder })
 }
 
-fn check_args(args: &[String]) -> Checked<()> {
+/// Only names declared by this server, with no defaults or nested substitutions.
+fn declared_references(args: &[String], declared: impl Fn(&str) -> bool) -> bool {
+    args.iter().all(|arg| {
+        arg.split("${").skip(1).all(|part| {
+            part.split_once('}').is_some_and(|(name, _)| is_variable(name) && declared(name))
+        })
+    })
+}
+
+fn check_args(args: &[String], variables: &[String]) -> Checked<()> {
     if args.len() > MAX_ARGS {
         return refused("args", format!("Use até {MAX_ARGS} argumentos."));
     }
     if args.iter().any(|arg| arg.contains(|c: char| c.is_control() || is_invisible(c))) {
         return refused("args", "Os argumentos não podem ter caracteres invisíveis. Escreva um por linha.");
     }
-    if args.iter().any(|arg| arg.contains("${")) {
-        return refused("args", "Um argumento não pode citar uma variável. O MCP já recebe as que você informar em Variáveis.");
+    if !declared_references(args, |name| variables.iter().any(|variable| variable == name)) {
+        return refused("args", "Use apenas nomes informados em Variáveis, entre chaves e com o sinal de dólar antes delas.");
     }
     if has_credential(args) {
         return refused("args", HIDE);
@@ -360,7 +369,7 @@ pub(super) fn accepts(approval: &Approval, saved: &Package) -> bool {
             is_same
                 && command == "npx"
                 && yes == "--yes"
-                && !rest.iter().any(|arg| arg.contains("${"))
+                && declared_references(rest, |name| env.contains_key(name) && !FOLDERS.contains(&name))
                 && is_own(env)
                 && env.iter().all(|(name, value)| *value == format!("${{{name}}}"))
                 && pin::refusal(spec).is_none()
