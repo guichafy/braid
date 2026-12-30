@@ -6,7 +6,7 @@ import { overlayFrames, overlayPosition } from "./overlay";
 
 type Overlay = Playback["overlays"][number];
 
-export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismiss, children, closing }: {
+export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismiss, children, closing, bindDragAnimations }: {
   entry: Overlay;
   screen: FigNode;
   viewport: { width: number; height: number };
@@ -15,6 +15,7 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
   dismiss: () => void;
   children: ReactNode;
   closing?: () => void;
+  bindDragAnimations: (animations: Animation[]) => void;
 }) {
   const backdrop = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
@@ -40,8 +41,11 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
       done.current?.();
       return;
     }
-    const animation = backdrop.current!.animate(motion.frames, { duration: motion.duration, easing: motion.easing });
+    const animation = backdrop.current!.animate(motion.frames, {
+      duration: motion.duration, easing: motion.easing, fill: done.current ? "both" : "none",
+    });
     animation.onfinish = () => done.current?.();
+    bindDragAnimations([animation]);
     return () => animation.cancel();
   }, [entry, !!closing]);
 

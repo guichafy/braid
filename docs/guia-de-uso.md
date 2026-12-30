@@ -178,7 +178,7 @@ A reprodução não altera o documento. A opção de movimento reduzido do siste
 
 ### Editar com a prévia aberta
 
-Clique em **Fixar prévia** para manter a tela atual ao lado do inspetor. Você pode mudar uma ligação e testá-la sem reiniciar o fluxo. A prévia ajusta a escala ao espaço disponível. Enquanto o foco estiver nela, os atalhos de edição não alteram o Canvas. Com o foco no editor, uma transição automática deixa a pessoa continuar digitando.
+Clique em **Fixar prévia** para manter a tela atual ao lado do inspetor. Você pode mudar uma ligação e testá-la sem reiniciar o fluxo. A prévia ajusta a escala ao espaço disponível. Enquanto o foco estiver nela, os atalhos de edição não alteram o Canvas. Com o foco no editor, uma transição automática deixa a pessoa continuar digitando. Alterar uma ligação temporizada reinicia a contagem. Editar outra camada mantém o prazo e a ação usa o documento atualizado.
 
 Use **Expandir prévia** ou **Reproduzir** para retomar a apresentação na mesma tela, com a escala e o histórico da sessão. Para começar de novo em outra camada, escolha **Reproduzir a partir da seleção** na paleta. **Esc** com foco na prévia, **Fechar** e a troca de arquivo ou projeto encerram a sessão.
 
@@ -191,7 +191,7 @@ Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de flux
 | Gatilho | Comportamento na reprodução |
 | --- | --- |
 | Ao clicar | Também responde a **Tab** e **Enter** |
-| Ao arrastar | Após 8 px, a transição acompanha o ponteiro. Solte para concluir. Cancelar o gesto recupera o estado anterior. Com mais de um destino, escolhe a variante em que a camada arrastada mais se move na direção do gesto |
+| Ao arrastar | Após 8 px, a transição de tela, variante ou overlay acompanha o ponteiro. Solte para concluir. Cancelar o gesto recupera o estado e a rolagem anteriores. Com mais de um destino, escolhe a variante em que a camada arrastada mais se move na direção do gesto |
 | Ao passar o mouse e Ao pressionar | Só trocam variantes, e a variante anterior volta quando o gesto termina |
 | Após um intervalo | Disponível em telas e variantes. O intervalo é cancelado ao trocar de variante, sair da tela, reiniciar ou fechar |
 

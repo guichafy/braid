@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { layerTrail } from "../lib/interactive";
 import { dragFrom, fire, fireAt, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
 import type { ParsedFigDocument } from "../types";
@@ -79,7 +79,8 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
     (target || drag.stage).focus({ preventScroll: true });
   }, [state]);
 
-  useEffect(() => {
+  const fireTimer = useEffectEvent((layerId: string) => apply((old) => fireAt(old, doc, layerId, "AFTER_TIMEOUT")));
+  useLayoutEffect(() => {
     const due = dragging ? [] : timersOf(state, doc);
     for (const [key, timer] of timers.current) {
       if (due.some((item) => item.key === key)) continue;
@@ -88,10 +89,10 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
     }
     for (const { key, layerId, delay } of due) {
       if (timers.current.has(key)) continue;
-      timers.current.set(key, setTimeout(() => apply((old) => fireAt(old, doc, layerId, "AFTER_TIMEOUT")), delay));
+      timers.current.set(key, setTimeout(() => fireTimer(layerId), delay));
     }
   }, [state, doc, dragging]);
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     timers.current.forEach(clearTimeout);
     timers.current.clear();
   }, []);
@@ -191,6 +192,11 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, apply
 
   return {
     bindDragAnimations(animations: Animation[]) {
+      // An overlay remounted by pointer cancellation is already at its destination.
+      if (restoreFocus.current) {
+        for (const animation of animations) animation.finish();
+        return;
+      }
       const drag = press.current?.drag;
       if (!drag) return;
       for (const animation of animations) animation.pause();
