@@ -35,7 +35,7 @@ Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project
 
 - O id é o SHA-256 de uma lista em JSON com o lugar da aprovação (projeto e perfil, ou padrão), o pacote, o digest, o servidor e a variável. Ele não mostra o caminho do projeto. Um campo novo entra na lista, nunca em um texto concatenado.
 - O lugar é o da aprovação que vale (`Current::key_scope`), e não o da tela. Um projeto não grava a chave de um pacote do padrão, que chegaria aos outros projetos: a pessoa a informa em **Configurações**.
-- Um MCP do `.mcp.json` do repositório não pode ter chave. Um cujo comando é um destes programas, que leem arquivos do projeto aberto, também não (`pin::key_refusal`): `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` e `uv run`. Um script do plugin que inicia um deles não é percebido. `SetupItem::key_refusal` leva o motivo à tela.
+- Um MCP do `.mcp.json` só pode ter chave depois de incluído e enquanto o hash corresponder. Confira `pin::repository_key_refusal` ao gravar e ao montar a sessão. Só aceite destino remoto fixo ou o próprio pacote npm com versão exata iniciado diretamente por `npx`. Arquivos do projeto ficam de fora. Um cujo comando é um destes programas, que leem arquivos do projeto aberto, também não (`pin::key_refusal`): `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` e `uv run`. Um script do plugin que inicia um deles não é percebido. `SetupItem::key_refusal` leva o motivo à tela.
 - O serviço no cofre tem o nome de `APP_DATA_DIR`. Para que uma cópia do app não veja as chaves da pessoa, troque esse nome: mudar só o `identifier` do Tauri ou o `HOME` não basta.
 
 ### Quando o cofre é chamado
@@ -60,7 +60,7 @@ Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project
 - Isso não fecha tudo: o npm põe o `node_modules/.bin` do projeto antes do `PATH`, e um `node` dali executa o MCP. O cache do npx também pode ter a cópia que o registry de um projeto deu.
 - O adaptador do agente também recebe as chaves. O que o Braid instalou inicia fora do projeto (`agent_command`, em [acp](../../../../src-tauri/src/acp/AGENTS.md)).
 - A pasta fica na sessão porque `SessionFolder::place` confere o conteúdo a cada conexão. O npm também a passa ao MCP como `npm_config_prefix`, e um `npm install -g` dele gravaria nela.
-- Um MCP do repositório (`project: Some`) roda como o repositório configurou. Os outros limites estão no [README do marketplace](../../../../src-tauri/marketplace/README.md#revisão-de-um-plugin).
+- Um MCP do repositório com chave usa a mesma pasta isolada do npm que um plugin. Sem chave, continua como o repositório configurou. `ProjectState::repository_keys` guarda só os nomes por perfil e servidor. O hash de `repository` entra no id do cofre junto com o projeto, o perfil, o servidor e a variável. Ao retirar a inclusão ou aprovar outro hash, retire os nomes de todos os perfis antes de calcular as cópias. Nunca transfira chaves entre definições do repositório. Os outros limites estão no [README do marketplace](../../../../src-tauri/marketplace/README.md#revisão-de-um-plugin).
 
 ### Valores e erros
 

@@ -145,6 +145,10 @@ struct Entry {
 }
 
 pub(crate) fn scan(root: &Path) -> Vec<RepositoryItem> {
+    scan_with(root, |item, _| item)
+}
+
+pub(super) fn scan_with<T>(root: &Path, project: impl Fn(RepositoryItem, Option<Item>) -> T) -> Vec<T> {
     let mut found = read(root);
     for index in 0..found.len() {
         let Loaded::Text(own) = &found[index].loaded else {
@@ -154,7 +158,21 @@ pub(crate) fn scan(root: &Path) -> Vec<RepositoryItem> {
         let others = others.filter(|other| matches!(&other.loaded, Loaded::Text(text) if text.has(own)));
         found[index].item.within = others.map(|other| other.item.id.clone()).collect();
     }
-    found.into_iter().map(|entry| entry.item).collect()
+    found.into_iter().map(|entry| {
+        let server = match entry.loaded {
+            Loaded::Item(item, _) if item.kind == super::ItemKind::Mcp => Some(item),
+            _ => None,
+        };
+        project(entry.item, server)
+    }).collect()
+}
+
+pub(super) fn reviewed_server(root: &Path, id: &str, hash: &str) -> Option<McpSpec> {
+    let entry = servers(root).into_iter().find(|entry| entry.item.id == id && entry.item.hash == hash)?;
+    match entry.loaded {
+        Loaded::Item(Item { content: Content::Mcp(spec), .. }, _) => Some(spec),
+        _ => None,
+    }
 }
 
 /// `accepted` has the hash of each item id. `taken` holds the ids already enabled by packages, such as

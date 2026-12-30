@@ -39,6 +39,11 @@ fn cites_folder(text: &str) -> bool {
     FOLDERS.iter().any(|folder| text.contains(&format!("${{{folder}")))
 }
 
+/// The reviewed definition must determine the recipient even after variable expansion.
+pub(super) fn fixed_server(url: &str) -> bool {
+    refusal(url).is_none() && !url[..server(url).1].contains("${")
+}
+
 /// Why a plugin cannot bring this address. Never with the address, which can have a key.
 pub(super) fn refusal(url: &str) -> Option<&'static str> {
     if url.len() > MAX_ADDRESS {

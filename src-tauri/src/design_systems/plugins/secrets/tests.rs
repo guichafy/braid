@@ -563,6 +563,79 @@ async fn who_has_no_key_never_sees_the_vault() {
 }
 
 #[tokio::test]
+async fn repository_keys_follow_only_the_reviewed_server_and_profile() {
+    use super::super::project::{AskedKey, Current};
+    use super::super::session::plan;
+    use crate::acp::isolation::server_json;
+
+    let screen = Screen::new();
+    let name = "example";
+    let reference = format!("${{{name}}}");
+    let write = |version: u8| screen.put(".mcp.json", json!({ "mcpServers": {
+        "local": { "command": "npx", "args": [format!("docs@1.0.{version}")], "env": {name: reference} },
+        "remote": { "type": "http", "url": "https://example.invalid", "headers": {name: reference} },
+        "file": { "command": "node", "args": ["./server.js"], "env": {name: reference} },
+        "floating": { "command": "npx", "args": ["docs"], "env": {name: reference} },
+        "dynamic": { "type": "http", "url": format!("https://{reference}.invalid"), "headers": {name: reference} },
+    }}).to_string());
+    write(0);
+    let before = tree(&screen.repo);
+    let save = async |id: &str, hash: &str, value: String| {
+        let asked = AskedKey { package: "repository".into(), server: id.into(), digest: hash.into(), variable: name.into() };
+        screen.change(move |place, scope| place.set_key(scope, &asked, &value)).await
+    };
+    let fresh = || uuid::Uuid::new_v4().to_string();
+    for id in ["mcp:local", "mcp:remote", "mcp:file", "mcp:floating", "mcp:dynamic"] {
+        let setup = screen.get().await;
+        let row = setup["repository"].as_array().unwrap().iter().find(|row| row["id"] == id).unwrap();
+        let hash = text(&row["hash"]);
+        assert!(save(id, &hash, fresh()).await.is_err());
+        let included = screen.include(id).await.unwrap();
+        let row = included["repository"].as_array().unwrap().iter().find(|row| row["id"] == id).unwrap();
+        let value = fresh();
+        let result = save(id, &hash, value.clone()).await;
+        if matches!(id, "mcp:file" | "mcp:floating" | "mcp:dynamic") {
+            assert!(result.is_err());
+            assert!(row["server"]["keyRefusal"].is_string());
+        } else {
+            assert!(row["server"]["keyRefusal"].is_null());
+            assert!(result.is_ok());
+            assert!(!result.unwrap().to_string().contains(&value));
+            assert!(!json!(screen.saved()).to_string().contains(&value));
+        }
+    }
+    assert!(tree(&screen.repo) == before);
+    let servers = || {
+        let ws = screen.state.workspace.lock();
+        let planned = plan(Some(&screen.store), &Current::of(&ws), &ws.acp_config).unwrap();
+        planned.place(Some(&screen.store)).unwrap().servers
+    };
+    let mut active = servers();
+    assert!(screen.vault.calls().iter().all(|call| *call != "get"));
+    assert_eq!(active.iter().filter(|it| !it.keys.is_empty()).count(), 2);
+    let npx = Some(Path::new("npx"));
+    let config = screen.state.workspace.lock().acp_config.clone();
+    read_keys(&screen.store, &mut active, &config, npx);
+    let local = active.iter().find(|it| it.name == "local").unwrap();
+    let sent = server_json(local, npx, true, &Default::default()).unwrap();
+    assert!(sent["args"][1].as_str().is_some_and(|path| Some(Path::new(path)) == local.npx_folder.as_deref()));
+    assert!(server_json(active.iter().find(|it| it.name == "remote").unwrap(), npx, true, &Default::default()).is_ok());
+    screen.activate("shadcn-base-ui");
+    assert!(servers().iter().all(|it| it.keys.is_empty()));
+    screen.activate("shadcn-ui");
+    let old = screen.saved().repository["mcp:local"].clone();
+    write(1);
+    assert!(save("mcp:local", &old, fresh()).await.is_err());
+    assert!(servers().iter().all(|it| it.name != "local"));
+    screen.include("mcp:local").await.unwrap();
+    assert!(servers().iter().all(|it| it.name == "remote" || it.keys.is_empty()));
+    assert_eq!(screen.vault.values().len(), 1);
+    let hash = screen.saved().repository["mcp:remote"].clone();
+    save("mcp:remote", &hash, String::new()).await.unwrap();
+    assert!(screen.vault.values().is_empty());
+}
+
+#[tokio::test]
 async fn a_key_is_only_for_what_was_on_the_screen() {
     let screen = in_project().await;
     screen.put(".mcp.json", json!({ "mcpServers": { "local": { "command": "node", "env": { "A": "${TEAM_TOKEN}" } } } }).to_string());

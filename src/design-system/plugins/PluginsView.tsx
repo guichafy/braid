@@ -86,6 +86,10 @@ export function PluginsView({
   }, [setup, defaultKeys, onDefaultKeys, connected, sessionId]);
   const repository = useRef<HTMLElement>(null);
   const locked = busy || !!changes.pending;
+  const keys = {
+    ...wanted, hasBar: true,
+    onChanged: () => { if (connected && sessionId) noteKeys(sessionId); },
+  };
 
   const braid = setup?.braid;
   useEffect(() => { if (braid !== undefined) onBraid(braid); }, [braid, onBraid]);
@@ -132,10 +136,7 @@ export function PluginsView({
               )}
               <SetupItems setup={setup} locked={locked} changes={changes} updates={updates} reasons={reasons} hasRepo={hasRepo} onAsk={ask}
                 shown={project ? { project, profile: setup.profile } : undefined}
-                keys={{
-                  ...wanted, hasBar: true, onDefault: () => onDefault(setup.defaultKey),
-                  onChanged: () => { if (connected && sessionId) noteKeys(sessionId); },
-                }}
+                keys={{ ...keys, onDefault: () => onDefault(setup.defaultKey) }}
                 onExplore={(name) => {
                   setQuery(name);
                   onPage("Explorar");
@@ -147,6 +148,7 @@ export function PluginsView({
                     : "Nenhuma skill, MCP, hook ou instrução neste repositório."}>
                   {!!setup.repository.length && (
                     <RepositoryList items={setup.repository} locked={locked} changes={changes} reasons={reasons} editorLink={editorLink}
+                      keys={{ ...keys, shown: project ? { project, profile: setup.profile } : null }}
                       onReview={(item) => ask({ kind: "repository", shown: setup, id: item.id })} />
                   )}
                 </Group>

@@ -16,7 +16,7 @@ use super::store::{
     builtin_approvals, default_key, Approval, DefaultSet, PluginStore, ProjectState, Scope, SHADCN,
 };
 use super::{
-    by_hand, invalid, pin, repository, Content, Item, ItemKind, Package, PackageFile, PackageKind, MAX_FILES,
+    by_hand, invalid, pin, repository, Content, Item, ItemKind, McpSpec, Package, PackageFile, PackageKind, MAX_FILES,
 };
 use crate::acp::isolation::{asked_variables, takes_value};
 use crate::design_systems::marketplace;
@@ -835,7 +835,22 @@ impl Place<'_> {
     /// `scope`: a project never writes a key of its default, which would also reach the other projects.
     pub fn set_key(&self, scope: &Scope, asked: &AskedKey, value: &str) -> AppResult<()> {
         if asked.package == "repository" {
-            return Err(invalid("Um MCP do repositório não pode ter uma chave guardada no Braid."));
+            let changed = || invalid("O MCP do repositório mudou ou não está incluído. Confira o conteúdo de novo.");
+            let Scope::Project(repo) = scope else { return Err(changed()) };
+            let state = self.store.project(repo)?;
+            if state.repository.get(&asked.server) != Some(&asked.digest) {
+                return Err(changed());
+            }
+            let profile = &self.current.profile;
+            let names = state.repository_keys.get(profile).and_then(|items| items.get(&asked.server));
+            let scope = KeyScope::Project { repo: repo.clone(), profile: profile.clone() };
+            return self.save_key(scope, asked, names, value, || {
+                let spec = repository::reviewed_server(repo, &asked.server, &asked.digest).ok_or_else(changed)?;
+                if let Some(reason) = pin::repository_key_refusal(&spec) {
+                    return Err(invalid(reason));
+                }
+                Ok(spec)
+            });
         }
         let (scope, approval) = match scope {
             Scope::Default(default) => {
@@ -862,6 +877,23 @@ impl Place<'_> {
             return Err(invalid("Este pacote mudou. Confira o conteúdo de novo."));
         }
         let names = approval.keys.get(&asked.server);
+        self.save_key(scope, asked, names, value, || {
+            let (package, _) = load(self.store, &asked.package, &approval).ok_or_else(|| invalid(REVIEW))?;
+            match package.items.into_iter().find(|item| item.id == asked.server).map(|item| item.content) {
+                Some(Content::Mcp(spec)) => Ok(spec),
+                _ => Err(invalid("Este item não é um MCP do pacote.")),
+            }
+        })
+    }
+
+    fn save_key(
+        &self,
+        scope: KeyScope,
+        asked: &AskedKey,
+        names: Option<&BTreeSet<String>>,
+        value: &str,
+        server: impl FnOnce() -> AppResult<McpSpec>,
+    ) -> AppResult<()> {
         let is_saved = names.is_some_and(|names| names.contains(&asked.variable));
         let key = KeyRef {
             scope,
@@ -885,11 +917,7 @@ impl Place<'_> {
             return Ok(());
         }
         check_value(value)?;
-        let (package, _) = load(self.store, &asked.package, &approval).ok_or_else(|| invalid(REVIEW))?;
-        let item = package.items.iter().find(|item| item.id == asked.server);
-        let Some(Content::Mcp(spec)) = item.map(|item| &item.content) else {
-            return Err(invalid("Este item não é um MCP do pacote."));
-        };
+        let spec = &server()?;
         if !asked_variables(spec).contains(&*asked.variable) {
             return Err(invalid("Este MCP não pede essa variável."));
         }

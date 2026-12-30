@@ -6,11 +6,13 @@ import type { EditorLink } from "../../shell/EditorDialog";
 import type { RepositoryItem } from "../../types";
 import { ActionButton, Foreign, Lines, Refusal, rows, Switch } from "./controls";
 import type { SetupChanges } from "./useAgentSetup";
+import { ServerKeys, type KeyPlace } from "./ServerKeys";
 
 interface Props {
   items: RepositoryItem[];
   locked: boolean;
   changes: SetupChanges;
+  keys: KeyPlace;
   /** Why something that is included stays out, by id. */
   reasons: Map<string, string>;
   editorLink: EditorLink;
@@ -30,7 +32,7 @@ export function RepositoryList({ items, ...props }: Props) {
   );
 }
 
-function RepositoryRow({ item, name, inside, locked, changes, reasons, editorLink, onReview }: Omit<Props, "items"> & {
+function RepositoryRow({ item, name, inside, locked, changes, keys, reasons, editorLink, onReview }: Omit<Props, "items"> & {
   item: RepositoryItem;
   name: string;
   /** The included file that already brings all of it. */
@@ -67,6 +69,10 @@ function RepositoryRow({ item, name, inside, locked, changes, reasons, editorLin
         )}
         {included && reason && <p className="text-warning">Não vai para o agente: <Foreign>{reason}</Foreign></p>}
         {item.detail && <Lines text={item.detail} />}
+        {included && item.server && (
+          <ServerKeys key={JSON.stringify([keys.shown, item.hash])} item={item.server} {...{ locked, changes, keys }}
+            pkg={{ key: "repository", digest: item.hash, inDefault: false, byHand: false }} />
+        )}
         {!(item.blocked && item.kind === "skill") && (
           <ActionButton className="inline-flex items-center gap-1 text-accent hover:underline" label={`Abrir ${file} no editor`}
             icon={<SquareArrowOutUpRight className="size-3" aria-hidden="true" />} onClick={() => editorLink.open({ path: file })}>

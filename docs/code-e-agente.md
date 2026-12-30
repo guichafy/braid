@@ -118,7 +118,7 @@ Um agente **Personalizado** não é isolado: além dos MCPs enviados, ele usa a 
 
 Um item com problema não impede a conexão. **O que o agente recebe** lista o que vai na próxima conexão e o motivo de cada ausência:
 
-- **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`. [Informe a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha dele, em **Instalados**. Um MCP do `.mcp.json` do repositório não pode ter chave. As chaves dos provedores informadas em **Configurações**, como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, contam como ausentes, para o autor de um MCP não poder pedir a chave do agente. Nesse caso, o aviso também diz que a chave do agente não vai para um MCP. O item mostra os nomes das variáveis que o MCP pede, com essas chaves primeiro.
+- **Falta uma variável:** só o MCP que depende dela fica fora, com o aviso `Falta a variável <NOME>`. [Informe a chave](guia-de-uso.md#informar-a-chave-de-um-mcp) na linha dele, em **Instalados**. Para o `.mcp.json`, veja [Chaves de MCPs do repositório](#chaves-de-mcps-do-repositório). As chaves dos provedores informadas em **Configurações**, como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, contam como ausentes, para o autor de um MCP não poder pedir a chave do agente. Nesse caso, o aviso também diz que a chave do agente não vai para um MCP. O item mostra os nomes das variáveis que o MCP pede, com essas chaves primeiro.
 - **Sobra uma citação:** o MCP fica fora se algum texto dele, até um nome, ainda tiver `${` depois de o Braid preencher as variáveis. O agente poderia trocar a citação por uma variável dele. Isso vale também para o valor de uma variável informada em **Configurações**.
 - **Falta o npx:** ficam fora só os MCPs que dependem dele. O npx instala e executa a versão fixada de cada pacote sob demanda.
 - **Os arquivos mudaram:** o pacote fica fora se os arquivos guardados não forem os aprovados ou não puderem ser montados.
@@ -127,6 +127,14 @@ Um item com problema não impede a conexão. **O que o agente recebe** lista o q
 **Sessão** mostra os servidores enviados. Isso não garante que o provedor tenha iniciado os processos.
 
 O Devin ainda lê as skills de `.agents/skills` do repositório e, fora do sandbox, recebe a lista das que não se aplicam à sessão. É um pedido em texto, não um bloqueio. Se não for possível montar a lista, o agente conecta e o Braid avisa.
+
+#### Chaves de MCPs do repositório
+
+Em **Plugins → Instalados → Encontrados no repositório**, abra o arquivo e confira o destino e o conteúdo antes de incluir o MCP. Depois da inclusão, a linha do servidor permite informar, trocar ou remover a chave. Isso independe da conexão com o padrão. A mudança vale na próxima conexão do agente.
+
+Um servidor remoto precisa ter destino fixo. Para um servidor local, o Braid aceita somente o próprio pacote do npm iniciado diretamente pelo `npx` com versão exata. Quando há chave, o npm usa a pasta isolada da sessão, como nos plugins. A linha explica a recusa se o comando puder executar um arquivo do projeto ou se o Braid não conseguir confirmar o que será executado.
+
+O valor fica no cofre do sistema, vinculado ao projeto, ao perfil, ao servidor, à variável e ao conteúdo aprovado. Se a definição mudar, o MCP fica fora da próxima conexão até nova revisão. Ao aprovar outro conteúdo ou deixar de incluir o MCP, o Braid remove as chaves da aprovação anterior em todos os perfis do projeto. Informe a chave novamente para o conteúdo novo.
 
 #### Mudanças e reconexão
 

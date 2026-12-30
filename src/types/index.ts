@@ -1430,6 +1430,8 @@ export interface SeenItem {
 
 /** Something that the repository would give to an agent opened outside Braid. */
 export interface RepositoryItem {
+  /** Key controls only for an included MCP whose reviewed hash still matches. */
+  server: SetupItem | null;
   id: string;
   kind: "skill" | "mcp" | "hook" | "instructions";
   name: string;

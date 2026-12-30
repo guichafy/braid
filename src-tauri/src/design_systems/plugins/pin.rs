@@ -502,6 +502,27 @@ pub(super) fn refusal(spec: &McpSpec) -> Option<String> {
     }
 }
 
+/// A repository can change a local script without changing the reviewed definition.
+pub(super) fn repository_key_refusal(spec: &McpSpec) -> Option<String> {
+    match spec {
+        McpSpec::Remote { url, .. } => {
+            if !super::address::fixed_server(url) {
+                return Some("O endereço deste MCP não identifica um servidor fixo para receber a chave.".into());
+            }
+        }
+        McpSpec::Local { command, args, .. } => {
+            if command != "npx"
+                || refusal(spec).is_some()
+                || NPX.packages(args).is_none_or(|found| found.chosen != 0)
+                || !runs_own_package(command, review_args(command, args))
+            {
+                return Some("Este MCP pode executar código que muda sem revisão. Para guardar uma chave, use um servidor remoto ou um pacote iniciado diretamente pelo npx com versão exata.".into());
+            }
+        }
+    }
+    key_refusal(spec)
+}
+
 /// Why a server cannot have a key: its program reads settings of the folder where it starts, which is the opened
 /// project. They can put another code in the place of the version that was approved, and it would receive the key.
 /// `npx` does it too, but not the one of a session (`is_npx`). `uvx` only reads the settings of the person, and an image
