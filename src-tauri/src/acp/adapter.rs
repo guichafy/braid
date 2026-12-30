@@ -532,10 +532,10 @@ set -e
 while [ "$#" -gt 0 ] && [ "$1" != "--cache" ]; do shift; done
 test -n "$2"
 mkdir -p "$2"
-if [ -f "$2/ready" ]; then touch "$2/reused"; else touch "$2/ready"; fi
+if [ -f "$2/ready" ]; then : > "$2/reused"; else : > "$2/ready"; fi
 mkdir -p node_modules/probe
 echo '{"name":"probe","version":"1.0.0","bin":{"run":"index.js"}}' > node_modules/probe/package.json
-touch node_modules/probe/index.js
+: > node_modules/probe/index.js
 "#);
         let probe = || EnvProbe::with_dirs(vec![local.clone(), computer.bin.clone(), "/bin".into()]);
         let original = McpSpec::Local {
