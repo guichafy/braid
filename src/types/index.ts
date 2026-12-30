@@ -211,6 +211,16 @@ export interface FigNode {
   componentPropRefs?: Record<string, string>;
   interactions?: PrototypeLink[];
   flowStart?: FlowStart | null;
+  scrollDirection?: "NONE" | "HORIZONTAL" | "VERTICAL" | "BOTH";
+  scrollBehavior?: "SCROLLS" | "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" | "STICKY_SCROLLS";
+  scrollOffset?: { x: number; y: number };
+  overlayPositionType?: "CENTER" | "TOP_LEFT" | "TOP_CENTER" | "TOP_RIGHT"
+    | "BOTTOM_LEFT" | "BOTTOM_CENTER" | "BOTTOM_RIGHT" | "MANUAL";
+  overlayBackgroundInteraction?: "NONE" | "CLOSE_ON_CLICK_OUTSIDE";
+  overlayBackgroundAppearance?: {
+    backgroundType?: "NONE" | "SOLID_COLOR";
+    backgroundColor?: RgbaColor;
+  };
   /** Only when the ellipse is a ring, a slice or an open arc. Angles in radians, clockwise from the right side. */
   arc?: EllipseArc;
   /** Flip inside the box of the layer, applied before the rotation. */

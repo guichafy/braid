@@ -3,7 +3,7 @@
 
 use crate::error::{AppError, AppResult};
 use crate::figma::compat::get_braid_plugin_data;
-use crate::figma::prototype::{read_flow, read_instance_links, read_links, FlowStart, PrototypeLink};
+use crate::figma::prototype::{read_flow, read_instance_links, read_links, FlowStart, PlaybackSettings, PrototypeLink};
 use crate::figma::kiwi::{
     decode_binary_schema, decode_message_within, extract_figma_clipboard_bytes, KiwiSchema,
 };
@@ -416,6 +416,8 @@ pub struct Layer {
     pub interactions: Vec<PrototypeLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow_start: Option<FlowStart>,
+    #[serde(flatten)]
+    pub playback: PlaybackSettings,
     /// Only when the ellipse is a ring, a slice or an open arc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arc: Option<EllipseArc>,
@@ -1490,6 +1492,7 @@ fn build_document_from_message(
             component_prop_refs: HashMap::new(),
             interactions: vec![],
             flow_start: None,
+            playback: Default::default(),
             fill_style: None,
             stroke_style: None,
             mirror: None,
@@ -2377,6 +2380,7 @@ fn read_layer(
         component_prop_refs,
         interactions,
         flow_start: read_flow(nc),
+        playback: PlaybackSettings::deserialize(nc).unwrap_or_default(),
         arc: parse_arc(nc),
         mirror,
         conversions: read_conversions(nc),

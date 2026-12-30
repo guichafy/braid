@@ -11,7 +11,7 @@
 use crate::editor::ops::find_node_mut;
 use crate::error::{AppError, AppResult};
 use crate::figma::kiwi::KiwiSchema;
-use crate::figma::parser::{find_node, FigNode, ParsedFigDocument};
+use crate::figma::parser::{find_node, is_instance_layer, FigNode, ParsedFigDocument, RgbaColor};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -53,9 +53,43 @@ pub struct FlowStart {
     pub position: String,
 }
 
-/// Changes the variant of an instance, instead of the screen.
-pub(crate) const SWAP: &str = "SWAP_STATE";
-const EDITABLE: [&str; 3] = ["NAVIGATE", "BACK", SWAP];
+/// Read-only Kiwi settings, flattened into the layer sent to the player.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_direction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_behavior: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_offset: Option<ScrollOffset>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay_position_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay_background_interaction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay_background_appearance: Option<Box<OverlayBackgroundAppearance>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScrollOffset {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayBackgroundAppearance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<RgbaColor>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+pub(crate) const SWAP_STATE: &str = "SWAP_STATE";
+const EDITABLE: [&str; 7] = ["NAVIGATE", "BACK", SWAP_STATE, "OVERLAY", "SWAP", "CLOSE", "SCROLL_TO"];
 /// Triggers that end with the gesture, so they can only show another variant for a moment.
 const TEMPORARY: [&str; 2] = ["ON_HOVER", "ON_PRESS"];
 const TRIGGERS: [&str; 6] = ["ON_CLICK", "DRAG", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP"];
@@ -85,7 +119,7 @@ pub(crate) fn visit_swap_targets(link: &PrototypeLink, visit: &mut impl FnMut(&s
         let Some(items) = source["actions"].as_array().filter(|items| items.len() <= 128) else { return };
         for action in items {
             match action["connectionType"].as_str() {
-                Some("INTERNAL_NODE") if action["navigationType"] == SWAP => {
+                Some("INTERNAL_NODE") if action["navigationType"] == SWAP_STATE => {
                     let target = &action["transitionNodeID"];
                     if let Some(id) = guid_to_string(target.get("guid").unwrap_or(target)) {
                         visit(&id);
@@ -103,7 +137,7 @@ pub(crate) fn visit_swap_targets(link: &PrototypeLink, visit: &mut impl FnMut(&s
         }
     }
     match link.action.as_str() {
-        SWAP => {
+        SWAP_STATE => {
             if let Some(id) = &link.destination_id {
                 visit(id);
             }
@@ -311,8 +345,8 @@ fn link_value(link: &PrototypeLink) -> Value {
         fields.remove("transitionNodeID");
         fields.remove("navigationType");
         let destination = link.destination_id.as_deref().and_then(guid_from_string);
-        if link.action == "BACK" {
-            fields.insert("connectionType".into(), json!("BACK"));
+        if matches!(link.action.as_str(), "BACK" | "CLOSE") {
+            fields.insert("connectionType".into(), json!(link.action));
         } else {
             fields.insert("connectionType".into(), json!("INTERNAL_NODE"));
             fields.insert("navigationType".into(), json!(link.action));
@@ -341,6 +375,14 @@ pub(super) fn write(change: &mut Map<String, Value>, node: &FigNode, schema: &Ki
     let supports = |field: &str| {
         schema.definitions.iter().any(|d| d.name == "NodeChange" && d.fields.iter().any(|f| f.name == field))
     };
+    // The original values stay untouched. Copies and new archives have no NodeChange to inherit.
+    if let Value::Object(fields) = json!(node.playback) {
+        for (key, value) in fields {
+            if supports(&key) {
+                change.entry(key).or_insert(value);
+            }
+        }
+    }
     if supports("prototypeInteractions") {
         write_links(change, &node.interactions);
     }
@@ -471,6 +513,11 @@ pub(crate) fn update(
     // Figma only connects screens of the same page.
     let nearby = doc.pages.iter().find(|page| find_in(page, node_id).is_some()).map(page_screens).unwrap_or_default();
     let is_target = |id: &str| nearby.iter().any(|screen| screen.id == id);
+    let is_scroll_target = |id: &str| {
+        !is_instance_layer(id) && nearby.iter().any(|screen| {
+            screen.id != id && find_in(screen, node_id).is_some() && find_in(screen, id).is_some()
+        })
+    };
 
     let variants = variants_around(doc, node_id);
 
@@ -486,22 +533,25 @@ pub(crate) fn update(
                 (&old.action, &old.destination_id, &old.source) == (&link.action, &link.destination_id, &link.source)
             });
             let valid = same_target || match link.action.as_str() {
-                "NAVIGATE" => link.destination_id.as_deref().is_some_and(is_target),
-                "SWAP_STATE" => link.destination_id.as_deref().is_some_and(|id| variants.contains(id)),
+                "NAVIGATE" | "OVERLAY" | "SWAP" => link.destination_id.as_deref().is_some_and(is_target),
+                "SCROLL_TO" => link.destination_id.as_deref().is_some_and(is_scroll_target),
+                SWAP_STATE => link.destination_id.as_deref().is_some_and(|id| variants.contains(id)),
+                "CLOSE" => link.destination_id.is_none(),
                 "BACK" => true,
                 _ => false,
             };
             if !valid {
-                return Err(AppError::InvalidInput(if link.action == "SWAP_STATE" {
-                    "Escolha uma variante do mesmo componente como destino da ligação.".into()
-                } else {
-                    "Escolha uma tela desta página como destino da ligação.".into()
-                }));
+                return Err(AppError::InvalidInput(match link.action.as_str() {
+                    SWAP_STATE => "Escolha uma variante do mesmo componente como destino da ligação.",
+                    "SCROLL_TO" => "Escolha uma camada da mesma tela como destino da rolagem.",
+                    "CLOSE" => "Fechar overlay não aceita destino.",
+                    _ => "Escolha uma tela desta página como destino da ligação.",
+                }.into()));
             }
             let trigger = link.trigger.as_str();
             let valid = known.is_some_and(|old| old.trigger == link.trigger && old.action == link.action)
                 || TRIGGERS.contains(&trigger)
-                || (TEMPORARY.contains(&trigger) && link.action == "SWAP_STATE")
+                || (TEMPORARY.contains(&trigger) && link.action == SWAP_STATE)
                 || (trigger == TIMEOUT && (is_screen(node_id) || node.node_type == "SYMBOL"));
             if !valid {
                 return Err(AppError::InvalidInput("Este gatilho não pode ser usado nesta camada ou com esta ação.".into()));
