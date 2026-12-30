@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, twoFrames } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -182,6 +182,81 @@ test("dragging the slide goes in the direction of the gesture and is not a click
   await expect.poll(() => middle(page)).toBe(YELLOW);
   await drag(5);
   await expect.poll(() => middle(page)).toBe(YELLOW);
+});
+
+const dragProgress = (page) => player(page).locator("[data-prototype-stage]").first().evaluate((stage) =>
+  stage.getAnimations({ subtree: true }).filter((animation) => animation.playState === "paused")
+    .map((animation) => Math.round(100 * animation.currentTime / animation.effect.getTiming().duration)));
+
+test("dragging scrubs a dissolve across the visible instance and releasing finishes it", async ({ page }) => {
+  await open(page);
+  await button(page, "Reproduzir").click();
+  await player(page).getByLabel("Escala").selectOption("width");
+  const box = await played(page, "carousel").boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height * 0.3;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - box.width / 4, y);
+  await expect.poll(() => dragProgress(page)).toEqual([25]);
+  await page.mouse.move(x - box.width / 2, y);
+  await twoFrames(page);
+  expect(await dragProgress(page)).toEqual([50]);
+  await page.mouse.up();
+  await expect(player(page).locator("[data-fig-layer='carousel']")).toHaveCount(1);
+  expect(await middle(page)).toBe(GREEN);
+});
+
+test("reduced motion swaps immediately but defers the carousel timer until release", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.install();
+  await open(page, 60000);
+  await button(page, "Reproduzir").click();
+  const box = await played(page, "carousel").boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height * 0.3;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 40, y);
+  await expect.poll(() => middle(page)).toBe(GREEN);
+  await expect(player(page).locator("[data-fig-layer='carousel']")).toHaveCount(1);
+  await page.clock.fastForward(61000);
+  await twoFrames(page);
+  expect(await middle(page)).toBe(GREEN);
+  await page.mouse.up();
+  await twoFrames(page);
+  await page.clock.fastForward(61000);
+  await expect.poll(() => middle(page)).toBe(BLUE);
+});
+
+test("cancelling a vertical drag restores the screen and focus without clicking", async ({ page }) => {
+  await open(page, undefined, () => {
+    const home = window.prototypeDocument.pages[0].children[0];
+    home.height = 2200;
+    const exit = home.children.find((node) => node.id === "exit");
+    exit.y = 1200;
+    exit.interactions.push({ ...exit.interactions[0], id: "drag", trigger: "DRAG", transition: "DISSOLVE" });
+  });
+  await button(page, "Reproduzir").click();
+  const exit = played(page, "exit");
+  const stage = player(page).locator("[data-prototype-stage]");
+  await exit.scrollIntoViewIfNeeded();
+  await stage.evaluate((el) => el.addEventListener("pointerdown", (event) => {
+    window.dragPointer = event.pointerId;
+  }, { once: true }));
+  const box = await exit.boundingBox();
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + box.height * 0.75);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + box.height * 0.25);
+  await expect(played(page, "end")).toBeVisible();
+  await expect.poll(() => dragProgress(page)).toEqual([50, 50]);
+  await stage.evaluate((el) => el.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: window.dragPointer })));
+  await page.mouse.up();
+  await expect(exit).toBeFocused();
+  expect((await exit.boundingBox()).y).toBeCloseTo(box.y);
+  await expect(button(player(page), "Voltar")).toBeDisabled();
+  await expect(played(page, "end")).toHaveCount(0);
+  await exit.click();
+  await expect(played(page, "end")).toBeVisible();
 });
 
 test("hover and press last as long as the gesture and do not flicker under a still pointer", async ({ page }) => {
