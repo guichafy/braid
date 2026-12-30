@@ -1,4 +1,5 @@
 import type { TextBox, Typography } from "./textLayout";
+import type { PresentationBox, PresentationLayer } from "../prototype/presentationLayout";
 import type { BrowserAction, BrowserFrame, InspectedElement, OpenBrowser } from "../agent/browser";
 import type { ConflictAction, DevServerSnapshot, EnvironmentReport } from "../agent/devServer";
 import type { VisualCapture, VisualReference } from "../agent/visualReview";
@@ -359,6 +360,7 @@ export const api = {
   getFrameIr: (docId: string, nodeId: string) =>
     invoke<DesignIRDocument>("get_frame_ir", { docId, nodeId }),
   layoutCanvasText: (boxes: TextBox[]) => invoke<Typography>("layout_canvas_text", { boxes }),
+  layoutPresentation: (layers: PresentationLayer[]) => invoke<PresentationBox[]>("layout_presentation", { layers }),
   setMissingFonts: (families: string[]) => invoke<void>("set_missing_fonts", { families }),
   /** The list is always complete. `everything` also writes in the formats what no screen uses. */
   getDesignTokens: (everything = false) => invoke<TokenExportBundle>("get_design_tokens", { everything }),

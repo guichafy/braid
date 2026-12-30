@@ -4,6 +4,7 @@
 //! DOM/SVG renderer (Level 1), Skia/CanvasKit renderer (Level 2), Devin MCP edits,
 //! and `.fig` round-trip export.
 
+use crate::error::{AppError, AppResult};
 use crate::figma::parser::{AutoLayout, FigNode, ParsedFigDocument};
 use taffy::prelude::*;
 
@@ -384,5 +385,184 @@ fn apply_grid_style(style: &mut Style, node: &FigNode, parent: Option<&FigNode>)
             cell.map_or(1, |c| c.row_span),
             &mut style.size.height,
         );
+    }
+}
+
+/// Visible layers in preorder. A flat payload lets us bound depth before building a tree.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PresentationLayer {
+    depth: usize,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    #[serde(default)]
+    absolute: bool,
+    auto_layout: Option<AutoLayout>,
+    grid: Option<Box<crate::figma::grid::Grid>>,
+}
+
+fn invalid_layout() -> AppError {
+    AppError::InvalidInput("Layout da apresentação inválido ou grande demais.".into())
+}
+
+fn presentation_tree(
+    layers: &mut std::iter::Peekable<std::vec::IntoIter<PresentationLayer>>,
+    depth: usize,
+) -> AppResult<FigNode> {
+    let layer = layers.next().ok_or_else(invalid_layout)?;
+    let valid = |n: f64| n.abs() <= 1_000_000.;
+    if depth > 32
+        || layer.depth != depth
+        || !valid(layer.x)
+        || !valid(layer.y)
+        || !(0.0..=1_000_000.).contains(&layer.width)
+        || !(0.0..=1_000_000.).contains(&layer.height)
+    {
+        return Err(invalid_layout());
+    }
+    if let Some(layout) = &layer.auto_layout {
+        if !matches!(layout.mode.as_str(), "HORIZONTAL" | "VERTICAL" | "GRID")
+            || ![
+                layout.spacing,
+                layout.padding_top,
+                layout.padding_right,
+                layout.padding_bottom,
+                layout.padding_left,
+            ]
+            .into_iter()
+            .all(valid)
+        {
+            return Err(invalid_layout());
+        }
+    }
+    if let Some(grid) = &layer.grid {
+        grid.validate()?;
+    }
+    let mut node = crate::figma::shadcn_kit::make_frame(
+        String::new(),
+        "",
+        "",
+        layer.x,
+        layer.y,
+        layer.width,
+        layer.height,
+        None,
+        None,
+    );
+    node.auto_layout = layer.auto_layout;
+    node.grid = layer.grid;
+    if layer.absolute {
+        node.layout_positioning = "ABSOLUTE".into();
+    }
+    while layers.peek().is_some_and(|next| next.depth > depth) {
+        let mut child = presentation_tree(layers, depth + 1)?;
+        // A free frame is a leaf in its parent's stack. Its children start independent layouts.
+        if node.auto_layout.is_none() {
+            child.layout_positioning = "ABSOLUTE".into();
+        }
+        node.children.push(child);
+    }
+    Ok(node)
+}
+
+#[tauri::command]
+pub(crate) async fn layout_presentation(
+    layers: Vec<PresentationLayer>,
+) -> AppResult<Vec<[f64; 4]>> {
+    fn collect(node: &FigNode, boxes: &mut Vec<[f64; 4]>) {
+        boxes.push([node.x, node.y, node.width, node.height]);
+        for child in &node.children {
+            collect(child, boxes);
+        }
+    }
+    if layers.len() > 4096 {
+        return Err(invalid_layout());
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut boxes = Vec::with_capacity(layers.len());
+        let mut layers = layers.into_iter().peekable();
+        let mut root = presentation_tree(&mut layers, 0)?;
+        if layers.next().is_some() {
+            return Err(invalid_layout());
+        }
+        recompute_node_layout(&mut root);
+        collect(&root, &mut boxes);
+        Ok(boxes)
+    })
+    .await
+    .map_err(|_| invalid_layout())?
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn presentation_reflows_a_visible_stack_inside_a_free_frame() {
+        let layers = json!([
+            {"depth":0, "x":100, "y":0, "width":390, "height":900},
+            {"depth":1, "x":5, "y":10, "width":380, "height":80, "autoLayout":{
+                "mode":"HORIZONTAL", "primarySizing":"FIXED", "counterSizing":"AUTO",
+                "spacing":10, "wrap":false, "primaryAlign":"MIN", "counterAlign":"MIN",
+                "paddingTop":5, "paddingRight":0, "paddingBottom":5, "paddingLeft":0
+            }},
+            {"depth":2, "x":0, "y":0, "width":100, "height":30},
+            {"depth":2, "x":30, "y":0, "width":60, "height":20, "absolute":true},
+            {"depth":2, "x":40, "y":0, "width":50, "height":20}
+        ]);
+        let boxes = layout_presentation(serde_json::from_value(layers).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            boxes,
+            [
+                [100., 0., 390., 900.],
+                [5., 10., 380., 40.],
+                [0., 5., 100., 30.],
+                [30., 0., 60., 20.],
+                [110., 5., 50., 20.],
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn presentation_reaches_a_stack_below_a_free_child_of_another_stack() {
+        let stack = json!({
+            "mode":"VERTICAL", "primarySizing":"AUTO", "counterSizing":"FIXED",
+            "spacing":0, "wrap":false, "primaryAlign":"MIN", "counterAlign":"MIN",
+            "paddingTop":10, "paddingRight":0, "paddingBottom":0, "paddingLeft":0
+        });
+        let layers = json!([
+            {"depth":0, "x":0, "y":0, "width":390, "height":900, "autoLayout":stack},
+            {"depth":1, "x":0, "y":0, "width":380, "height":80},
+            {"depth":2, "x":10, "y":20, "width":100, "height":30, "autoLayout":stack},
+            {"depth":3, "x":30, "y":0, "width":60, "height":40}
+        ]);
+        let boxes = layout_presentation(serde_json::from_value(layers).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(boxes[2], [10., 20., 100., 50.]);
+        assert_eq!(boxes[3], [0., 10., 60., 40.]);
+    }
+
+    #[tokio::test]
+    async fn presentation_rejects_invalid_trees_and_unbounded_geometry() {
+        let layer = json!({"depth":0, "x":0, "y":0, "width":100, "height":100});
+        for invalid in [
+            json!([]),
+            json!([layer, layer]),
+            json!([layer, {"depth":2, "x":0, "y":0, "width":5, "height":5}]),
+            json!([{"depth":0, "x":0, "y":0, "width":1e100, "height":5}]),
+            json!([{"depth":0, "x":0, "y":0, "width":5, "height":5, "grid":{"rowSpan":0}}]),
+        ] {
+            assert!(
+                layout_presentation(serde_json::from_value(invalid).unwrap())
+                    .await
+                    .is_err()
+            );
+        }
     }
 }
