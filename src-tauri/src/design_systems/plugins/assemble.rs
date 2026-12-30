@@ -239,6 +239,53 @@ pub(super) fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Bu
     })
 }
 
+/// Like a session, a cache has a digest, a last use and a shared lock across app processes.
+pub(crate) struct Downloads {
+    pub path: PathBuf,
+    store: PluginStore,
+    _holds: Vec<fs::File>,
+}
+
+impl Downloads {
+    pub fn renew(&self) {
+        let _ = renew(&self.store, &self.path);
+    }
+}
+
+const LEGACY_NPM: &str = "npm-cache";
+
+fn cache_id(packages: &[&str]) -> String {
+    hex(&Sha256::digest(json!([LEGACY_NPM, packages]).to_string()))
+}
+
+impl PluginStore {
+    /// Try the old shared cache only before the first dedicated installation.
+    pub fn legacy_downloads(&self, packages: &[&str]) -> Option<Downloads> {
+        if self.has_folder(&self.sessions().join(cache_id(packages))).ok()? {
+            return None;
+        }
+        self.npm_downloads(&[])
+    }
+
+    pub fn npm_downloads(&self, packages: &[&str]) -> Option<Downloads> {
+        let id = cache_id(packages);
+        let path = self.sessions().join(if packages.is_empty() { LEGACY_NPM } else { &id });
+        if packages.is_empty() && !path.try_exists().ok()? {
+            return None;
+        }
+        let holds = self.hold(std::iter::once(id.as_str())).ok()?;
+        if packages.is_empty() {
+            if !self.has_folder(&path).ok()? {
+                return None;
+            }
+        } else {
+            self.private_folder(&path).ok()?;
+            renew(self, &path).ok()?;
+        }
+        Some(Downloads { path, store: self.clone(), _holds: holds })
+    }
+}
+
 /// Removes session folders that no session used for `older_than`, and what an interrupted save left. It
 /// is only a cleanup, so whatever fails stays for the next time.
 pub(crate) fn remove_stale(store: &PluginStore, older_than: Duration) {
@@ -259,6 +306,16 @@ pub(crate) fn remove_stale(store: &PluginStore, older_than: Duration) {
             }
             if name.starts_with(TEMPORARY) {
                 let _ = fs::remove_dir_all(&path);
+            } else if folder == sessions && name == LEGACY_NPM {
+                store.idle_session(&cache_id(&[]), || {
+                    // Its date predates explicit renewals. Give old offline installs a grace period.
+                    let marker = path.join(".braid-seen");
+                    if marker.is_file() {
+                        remove_session(sessions, &name, older_than);
+                    } else {
+                        let _ = fs::File::create_new(marker);
+                    }
+                });
             } else if folder == sessions && is_digest(&name) {
                 store.idle_session(&name, || remove_session(sessions, &name, older_than));
             }
@@ -1829,6 +1886,39 @@ mod tests {
         }
         assert_eq!(fs::read(root.join("data/old/cache")).unwrap(), b"kept");
         assert!(store.load_files(&files).is_ok());
+    }
+
+    #[test]
+    fn npm_downloads_expire_per_version_and_reuse_renews_the_date() {
+        let (_folder, root) = root();
+        let store = at(&root);
+        let old = store.npm_downloads(&["probe@1.0.0"]).unwrap().path.clone();
+        let used = store.npm_downloads(&["probe@2.0.0"]).unwrap().path.clone();
+        age(&old, 8 * DAY);
+        age(&used, 8 * DAY);
+        let active = store.npm_downloads(&["probe@2.0.0"]).unwrap();
+        assert_eq!(active.path, used);
+        remove_stale(&at(&root), 7 * DAY);
+        assert!(!old.exists());
+        assert!(used.is_dir());
+        drop(active);
+        remove_stale(&at(&root), 7 * DAY);
+        assert!(used.is_dir());
+    }
+
+    #[test]
+    fn the_legacy_npm_cache_gets_a_grace_period_then_expires_without_a_hit() {
+        let (_folder, root) = root();
+        let store = at(&root);
+        let old = store.sessions().join(LEGACY_NPM);
+        store.private_folder(&old).unwrap();
+        age(&old, 30 * DAY);
+        remove_stale(&store, 7 * DAY);
+        assert!(old.is_dir());
+        age(&old, 8 * DAY);
+        drop(store.npm_downloads(&[]).unwrap());
+        remove_stale(&store, 7 * DAY);
+        assert!(!old.exists());
     }
 
     #[test]

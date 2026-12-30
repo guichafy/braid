@@ -6,7 +6,7 @@ use super::{
     isolation::{server_json, MissingInput},
     providers::EnvProbe,
 };
-use crate::design_systems::plugins::{npx_packages, McpSpec, NamedServer, PluginStore};
+use crate::design_systems::plugins::{npx_packages, Downloads, McpSpec, NamedServer, PluginStore};
 use crate::dev_server::runner::manager_command;
 use futures_util::{stream, StreamExt};
 use serde_json::Value;
@@ -18,6 +18,18 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::process::Command;
 
+pub(super) struct Installed {
+    pub folder: TempDir,
+    downloads: Downloads,
+}
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        // A long-lived session can outlast the cleanup interval.
+        self.downloads.renew();
+    }
+}
+
 pub(super) async fn prepare(
     servers: &mut [NamedServer],
     project: &Path,
@@ -25,7 +37,7 @@ pub(super) async fn prepare(
     npx: Option<&Path>,
     given: &HashMap<String, String>,
     probe: impl Fn() -> EnvProbe,
-) -> Vec<TempDir> {
+) -> Vec<Installed> {
     let mut packages = Vec::new();
     let jobs = servers
         .iter_mut()
@@ -55,7 +67,7 @@ async fn install(
     project: &Path,
     store: &PluginStore,
     probe: EnvProbe,
-) -> Option<TempDir> {
+) -> Option<Installed> {
     let McpSpec::Local { command, args, .. } = spec else {
         return None;
     };
@@ -69,9 +81,6 @@ async fn install(
         return None;
     }
 
-    // Reuse npm downloads only. Never execute a cached npx installation.
-    let cache = store.sessions().join("npm-cache");
-    store.private_folder(&cache).ok()?;
     let staging = new_staging(&temp).ok()?;
     let root = staging.path();
 
@@ -94,31 +103,52 @@ async fn install(
         return None;
     }
 
-    let status = manager_command(&npm)
-        .args([
-            "install",
-            "--ignore-scripts",
-            "--prefer-offline",
-            "--no-audit",
-            "--no-fund",
-            "--prefix",
-        ])
-        .arg(root)
-        .arg("--cache")
-        .arg(cache)
-        .args(&packages)
-        .current_dir(root)
-        .env("PATH", path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .status()
-        .await
-        .ok()?;
-    if !status.success() {
-        return None;
+    let run = async |root: &Path, cache: &Path, mode: &str| {
+        manager_command(&npm)
+            .args([
+                "install",
+                "--ignore-scripts",
+                mode,
+                "--no-audit",
+                "--no-fund",
+                "--prefix",
+            ])
+            .arg(root)
+            .arg("--cache")
+            .arg(cache)
+            .args(&packages)
+            .current_dir(root)
+            .env("PATH", &path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status()
+            .await
+            .is_ok_and(|status| status.success())
+    };
+    // Only the old cache may have this download when upgrading offline. Never add new packages to it.
+    let mut folder = staging;
+    let mut hit = None;
+    if let Some(old) = store.legacy_downloads(&packages) {
+        if run(folder.path(), &old.path, "--offline").await {
+            hit = Some(old);
+        } else {
+            folder = new_staging(&temp).ok()?;
+        }
     }
+    let downloads = match hit {
+        Some(old) => old,
+        None => {
+            let cache = store.npm_downloads(&packages)?;
+            if !run(folder.path(), &cache.path, "--prefer-offline").await {
+                return None;
+            }
+            cache
+        }
+    };
+    let installed = Installed { folder, downloads };
+    let root = installed.folder.path();
     let entry = packages
         .iter()
         .find_map(|package| entry_point(root, package, bin))?;
@@ -129,7 +159,7 @@ async fn install(
     }
     *command = node.to_owned();
     args.splice(..skip, [entry.to_owned()]);
-    Some(staging)
+    Some(installed)
 }
 
 /// npm selects the single distinct bin or the one named after the unscoped package.
