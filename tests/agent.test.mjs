@@ -425,6 +425,24 @@ test("every Devin of this computer asks about the repository", () => {
   assert.ok(!isLocalDevin({ ...devin, provider: "custom" }));
 });
 
+test("Devin sandbox from settings or the app disables items and mode", () => {
+  const devin = { provider: "devin", binary: "devin", args: ["acp"], useMockAgent: false };
+  for (const [overrides, enabled] of [
+    [{ devinSandboxEnv: true }, true],
+    [{ devinSandboxEnv: false }, false],
+    [{ env: { DEVIN_SANDBOX: "1" } }, true],
+    [{ env: { DEVIN_SANDBOX: "" }, devinSandboxEnv: true }, false],
+    [{ args: ["acp", "--sandbox"], env: { DEVIN_SANDBOX: "" } }, true],
+  ]) {
+    const config = { ...devin, ...overrides };
+    assert.equal(refusesItems(config), enabled);
+    assert.equal(launchOptions(config).permission, enabled ? null : "manual");
+    assert.ok(runsDevinRepository(config));
+    assert.equal(refusesItems({ ...config, provider: "custom" }), enabled);
+    assert.ok(!refusesItems({ ...config, provider: "custom", binary: "wrapper" }));
+  }
+});
+
 test("the agents that receive nothing are the ones of the backend", () => {
   const devin = { provider: "devin", binary: "devin", args: ["acp"], useMockAgent: false };
   for (const provider of ["devin", "custom", null]) {

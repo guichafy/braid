@@ -266,7 +266,7 @@ async fn prepare_files(
         AgentProvider::Devin if is_local_devin(config) => {
             let personal = personal_config(config, home);
             let limits = sandbox_file(config, &personal, cwd);
-            let needs_limits = asks_for_sandbox(config, home);
+            let needs_limits = is_devin_sandbox(config);
             let store = devin_homes(data);
             let (cwd, shared, sent) =
                 (cwd.to_owned(), setup.shared_dir.clone(), setup.sent.clone());
@@ -852,12 +852,6 @@ fn variable(config: &AcpHarnessConfig, home: &Path, name: &str) -> Option<OsStri
         value.filter(|_| dirs::home_dir().as_deref() == Some(home))
     };
     config.env.get(name).map(Into::into).or_else(own)
-}
-
-/// Whether the person turned the sandbox on. An organization can also require it, and the app does not know.
-fn asks_for_sandbox(config: &AcpHarnessConfig, home: &Path) -> bool {
-    let by_variable = || variable(config, home, "DEVIN_SANDBOX").is_some_and(|it| !it.is_empty());
-    is_devin_sandbox(config) || by_variable()
 }
 
 /// Where the person limits the sandbox: only the configuration of the person can have it, and `--config` takes
