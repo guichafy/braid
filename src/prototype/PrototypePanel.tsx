@@ -3,7 +3,7 @@ import { ArrowRight, Copy, Play, Plus, Trash2 } from "lucide-react";
 import { hasStateActions } from "../lib/prototypeState";
 import { controlKind } from "./LiveControls";
 import { layerTrail, variantsFor } from "../lib/interactive";
-import { BACK, DEFAULT_WAIT, NAVIGATE, SWAP, flowsOf, isEditable, linkedLayers, newLink, screenOf, screensOf, targetsOf, triggersFor } from "../lib/prototype";
+import { BACK, DEFAULT_WAIT, NAVIGATE, SWAP, actionName, flowsOf, linkWarning, isEditable, linkedLayers, newLink, screenOf, screensOf, targetsOf, triggersFor } from "../lib/prototype";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
 
 interface PrototypePanelProps {
@@ -28,21 +28,6 @@ const EASINGS: [string, string][] = [
   ["INOUT_CUBIC", "Acelerar e desacelerar"],
   ["LINEAR", "Linear"],
 ];
-const FIGMA_ACTIONS: Record<string, string> = {
-  NAVIGATE: "Ir para uma tela",
-  BACK: "Voltar",
-  OVERLAY: "Abrir overlay",
-  SWAP: "Trocar overlay",
-  SWAP_STATE: "Trocar variante",
-  SCROLL_TO: "Rolar até uma seção",
-  CLOSE: "Fechar overlay",
-  URL: "Abrir link",
-  SET_VARIABLE: "Definir variável",
-  SET_VARIABLE_MODE: "Trocar modo de variável",
-  CONDITIONAL: "Ação condicional",
-  MULTIPLE: "Várias ações",
-};
-
 const TRIGGERS: Record<string, string> = {
   ON_CLICK: "Ao clicar",
   ON_HOVER: "Ao passar o mouse",
@@ -90,7 +75,7 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   const inPlace = new Set((screen ? layerTrail(screen, node.id) : []).flatMap((item) => [item.id, item.instanceRef?.symbolId]));
   const otherVariants = variants.filter((item) => !inPlace.has(item.id));
   const destinationOf = (layer: FigNode, link: PrototypeLink) => (link.action === BACK ? "Tela anterior"
-    : !isEditable(link) ? FIGMA_ACTIONS[link.action] ?? "Outra ação"
+    : !isEditable(link) ? actionName(link.action)
       : (link.action === SWAP ? variantsFor(doc, layer.id) : screens).find((item) => item.id === link.destinationId)?.name ?? "Sem destino");
 
   const patch = (label: string, change: NodePatch, key?: string) =>
@@ -162,6 +147,7 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
           <LinkEditor key={link.id || index} index={index} link={link} targets={targets}
             variants={variants.filter((item) => !inPlace.has(item.id) || item.id === link.destinationId)}
             triggers={triggersFor(link.action, node, screen?.id === node.id)}
+            warning={screen ? linkWarning(screen, node, link, doc) : ""}
             missing={!!link.destinationId && !(link.action === SWAP ? variants : screens).some((item) => item.id === link.destinationId)}
             onEdit={(change) => edit(index, change)}
             onRemove={inherited ? undefined : () => save("Remover ligação", links.filter((_, i) => i !== index))} />
@@ -202,13 +188,14 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   );
 }
 
-function LinkEditor({ index, link, targets, variants, triggers, missing, onEdit, onRemove }: {
+function LinkEditor({ index, link, targets, variants, triggers, missing, warning, onEdit, onRemove }: {
   index: number;
   link: PrototypeLink;
   targets: FigNode[];
   variants: FigNode[];
   triggers: string[];
   missing: boolean;
+  warning: string;
   onEdit: (change: Partial<PrototypeLink>) => void;
   onRemove?: () => void;
 }) {
@@ -242,9 +229,9 @@ function LinkEditor({ index, link, targets, variants, triggers, missing, onEdit,
           </Labeled>
         ) : (
           <p className="leading-relaxed text-body">
-            {TRIGGERS[link.trigger] ?? "Outro gatilho"}: <strong className="font-semibold">{FIGMA_ACTIONS[link.action] ?? "Outra ação"}</strong>
+            {TRIGGERS[link.trigger] ?? "Outro gatilho"}: <strong className="font-semibold">{actionName(link.action)}</strong>
             <br />
-            <span className="text-muted">{hasStateActions(link) ? "Usa o estado local da reprodução. O arquivo original fica preservado." : "Criada no Figma. Fica preservada no arquivo, mas ainda não é reproduzida aqui."}</span>
+            <span className="text-muted">{hasStateActions(link) ? "Usa o estado local da reprodução. O arquivo original fica preservado." : "Criada no Figma. Fica preservada no arquivo."}</span>
           </p>
         )}
         {onRemove && (
@@ -254,6 +241,9 @@ function LinkEditor({ index, link, targets, variants, triggers, missing, onEdit,
           </button>
         )}
       </div>
+      {warning && !(editable && missing) && (
+        <p role="status" className="leading-relaxed text-body">{warning}</p>
+      )}
       {editable && link.trigger === "AFTER_TIMEOUT" && (
         <Labeled label="Intervalo (ms)">
           <DraftInput type="number" min={0} max={60000} step={100} value={String(link.timeoutMs ?? DEFAULT_WAIT)}

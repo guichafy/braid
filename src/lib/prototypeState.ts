@@ -25,6 +25,41 @@ export function hasStateActions(link: PrototypeLink): boolean {
     ["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL"].includes(String(object(action).connectionType)));
 }
 
+function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
+  const kind = action.navigationType ?? "NAVIGATE";
+  return { ...link, action: typeof kind === "string" ? kind : "", destinationId: id(action.transitionNodeID) ?? null,
+    transition: typeof action.transitionType === "string" ? action.transitionType : link.transition,
+    durationMs: finite(action.transitionDuration) ? action.transitionDuration * 1000 : link.durationMs };
+}
+
+/** Inspect every branch without evaluating it or changing which branch playback takes. */
+export function stateWarnings(link: PrototypeLink, inspect: (action: PrototypeLink) => string): string {
+  const warnings = new Set<string>();
+  let budget = 512;
+  function visit(items: unknown[], depth: number, path: string): boolean {
+    if (items.length > 128 || depth > 16) return false;
+    for (const raw of items) {
+      if (--budget < 0) return false;
+      const action = object(raw);
+      const kind = action.connectionType;
+      if (kind === "CONDITIONAL") {
+        const branches = list(action.conditionalActions);
+        if (branches.length > 128 || !branches.length) return false;
+        for (const [i, branch] of branches.entries()) {
+          if (!visit(list(object(branch).actions), depth + 1, `${path}Ramo ${i + 1}. `)) return false;
+        }
+      } else if (kind !== "SET_VARIABLE" && kind !== "SET_VARIABLE_MODE" && kind !== "BACK") {
+        const issue = inspect(kind === "INTERNAL_NODE" ? navigationOf(link, action)
+          : { ...link, action: typeof kind === "string" ? kind : "" });
+        if (issue) warnings.add(path + issue);
+      }
+    }
+    return true;
+  }
+  if (!visit(list(object(link.source).actions), 0, "")) warnings.add("Não foi possível verificar toda a sequência.");
+  return [...warnings].join(" ");
+}
+
 function colorOf(value: unknown): RgbaColor | undefined {
   if (typeof value !== "string" || !/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) return;
   const [r, g, b, a = 1] = value.slice(1).match(/../g)!.map((pair) => parseInt(pair, 16) / 255);
@@ -93,7 +128,8 @@ function calculate(op: unknown, a: Scalar, b?: Scalar): Scalar | undefined {
 }
 
 /** One interaction is atomic. An invalid test must never accidentally select Else. */
-export function executeActions(doc: Components, link: PrototypeLink, previous?: LocalState, inherited: Record<string, string> = {}) {
+export function executeActions(doc: Components, link: PrototypeLink, previous?: LocalState,
+  inherited: Record<string, string> = {}, validTarget?: (link: PrototypeLink) => boolean) {
   const state = { values: { ...previous?.values }, modes: { ...previous?.modes } };
   const { variables, collections, read } = environment(doc, state);
   let budget = 512;
@@ -159,12 +195,9 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
           navigation = { ...link, action: "BACK", destinationId: null };
           break;
         case "INTERNAL_NODE": {
-          const destinationId = id(action.transitionNodeID);
-          const kind = action.navigationType ?? "NAVIGATE";
-          if (!destinationId || (kind !== "NAVIGATE" && kind !== "SWAP_STATE")) return false;
-          navigation = { ...link, action: kind, destinationId,
-            transition: typeof action.transitionType === "string" ? action.transitionType : link.transition,
-            durationMs: finite(action.transitionDuration) ? action.transitionDuration * 1000 : link.durationMs };
+          navigation = navigationOf(link, action);
+          if (!navigation.destinationId || (navigation.action !== "NAVIGATE" && navigation.action !== "SWAP_STATE")) return false;
+          if (validTarget && !validTarget(navigation)) return false;
           break;
         }
         default: return false;

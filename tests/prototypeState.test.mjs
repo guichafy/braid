@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canPlay, fireAt, hotspotsOf, newLink, shownScreen, start } from "../src/lib/prototype.ts";
+import { canPlay, fireAt, hotspotsOf, newLink, prototypeWarnings, shownScreen, start } from "../src/lib/prototype.ts";
 import { executeActions } from "../src/lib/prototypeState.ts";
 
 const guid = (localID) => ({ sessionID: 1, localID });
@@ -88,6 +88,45 @@ test("multiple actions and nested conditions swap a complete variant from the in
     assert.equal(after.instanceRef.symbolId, "1:32");
     assert.deepEqual(after.children.map((child) => child.name), ["N42"]);
     assert.equal(host.children[0].name, "N41");
+  }
+});
+
+test("diagnostics identify each affected link and branch without blocking valid actions", () => {
+  const file = structuredClone(doc);
+  const screen = file.pages[0].children[0];
+  const [button] = screen.children;
+  button.interactions = [
+    link(conditional(
+      { condition: alias(13), actions: [navigate(999)] },
+      { actions: [increment, navigate(6)] },
+    )),
+    link(increment, { connectionType: "URL", url: "do-not-show" }),
+    { ...newLink("1:6"), transition: "SMART_ANIMATE" },
+    { ...newLink("1:6"), action: "OVERLAY" },
+    newLink("1:7"),
+  ];
+  const warnings = prototypeWarnings(screen, file);
+  assert.equal(warnings.length, 4);
+  assert.match(warnings[0], /N3.*1.*[Rr]amo 1.*destino/);
+  assert.match(warnings[1], /N3.*2.*[Ll]ink/);
+  assert.doesNotMatch(warnings.join(" "), /do-not-show/);
+  assert.match(warnings[2], /Smart Animate.*Dissolver/);
+  assert.match(warnings[3], /overlay/);
+  const played = fireAt(start("1:2"), file, button.id, "ON_CLICK");
+  assert.equal(played.current, "1:6");
+  assert.equal(played.local.values["1:10"], 1);
+});
+
+test("missing screens and invalid swaps cancel all changes in the selected branch", () => {
+  for (const bad of [navigate(999), { ...navigate(6), navigationType: "SWAP_STATE" }]) {
+    const file = structuredClone(doc);
+    const button = file.pages[0].children[0].children[0];
+    const before = fireAt(start("1:2"), file, button.id, "ON_CLICK");
+    for (const actions of [[bad], [bad, navigate(7)]]) {
+      button.interactions = [link(increment, conditional({ actions }))];
+      assert.equal(fireAt(before, file, button.id, "ON_CLICK"), before);
+      assert.equal(shownScreen(file, before).children[1].text.characters, "1");
+    }
   }
 });
 

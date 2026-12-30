@@ -37,7 +37,7 @@ const areas = [
   [/^scripts\/test-fast-refresh\.mjs$/, [], "fast_refresh"],
   [/^src-tauri\/src\/prompt_tests\.rs$/, [], "prompt_tests"],
   [/\.md$|^(docs\/assets\/|\.agents\/|tests\/[^/]+\.test\.mjs$|scripts\/[^/]+\.mjs$)/, []],
-  [/^src\/(prototype\/|lib\/(interactive|prototype|prototypeState)\.ts$)/, ["prototype", "interactive", "grid-prototype"]],
+  [/^src\/(prototype\/|lib\/(interactive|presentation|prototype|prototypeState)\.ts$)/, ["prototype", "interactive", "grid-prototype"]],
   [/^src\/(canvas\/|lib\/(fonts|figImages|figmaGeometry|textLayout)\.ts$)/, ["rendering", "masks", "tiles", "grid-renderers"]],
   [/^src\/(editor\/|lib\/layerTree\.ts$)/, ["layers", "design-panel", "grid-renderers", "grid-prototype", "save-fig", "unsaved"]],
   [/^src\/(projects\/|lib\/(designStart|projects|projectMemory|startScreen)\.ts$)/, ["new-project", "design-start", "template", "unsaved"]],

@@ -101,6 +101,78 @@ test("plays the whole transfer flow and never edits the document", async ({ page
   expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
 });
 
+test("the palette starts and restarts on the selected layer's screen even with a different flow", async ({ page }) => {
+  await button(page, "Expandir Dashboard").click();
+  await layer(page, "Transferir").click();
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", { name: "Buscar comando" });
+  await search.fill("Reproduzir a partir da seleção");
+  await search.press("Enter");
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await button(player(page), "Ver extrato. Ir para Extrato").click();
+  await button(player(page), "Reiniciar").click();
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
+});
+
+test("presentation steps through an unlinked page with buttons and keys even with the toolbar hidden", async ({ page }) => {
+  await page.evaluate(() => {
+    for (const screen of window.prototypeDocument.pages[0].children) {
+      for (const child of screen.children) child.interactions = [];
+    }
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await expect(button(dialog, "Tela anterior")).toBeDisabled();
+  await button(dialog, "Próxima tela").click();
+  await expect(dialog.getByText("2 / 6")).toBeVisible();
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await button(dialog, "Ocultar controles").click();
+  await expect(dialog.locator("header")).toBeHidden();
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.locator('[data-fig-layer="transfer"]')).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Escape");
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await button(dialog, "Reiniciar").click();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
+test("presentation changes scale and hotspot hints without resetting the flow", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await expect(button(dialog, "Próxima tela")).toHaveCount(0);
+  const scale = dialog.getByLabel("Escala");
+  await scale.selectOption("width");
+  const screen = dialog.locator('[data-fig-layer="dashboard"]');
+  expect((await screen.boundingBox()).width).toBeGreaterThan(900);
+  await scale.selectOption("actual");
+  expect((await screen.boundingBox()).width).toBe(390);
+  const hints = dialog.getByLabel("Dicas de clique");
+  await hints.selectOption("always");
+  await expect(dialog.locator("[data-reveal]")).toHaveCount(1);
+  await hints.selectOption("never");
+  await screen.click({ position: { x: 20, y: 30 } });
+  await expect(dialog.locator("[data-reveal]")).toHaveCount(0);
+  await expect(heading(page, "Dashboard")).toBeVisible();
+});
+
+test("presentation identifies a limited link next to a working one", async ({ page }) => {
+  await page.evaluate(() => {
+    window.prototypeDocument.pages[0].children[1].children[1].interactions[0].action = "URL";
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Entrar. Ir para Dashboard").click();
+  await player(page).getByText(/1 aviso/).click();
+  await expect(player(page).getByRole("list")).toContainText("Ver extrato");
+  await button(player(page), "Transferir. Ir para Transferências").click();
+  await expect(heading(page, "Transferências")).toBeVisible();
+});
+
 test("the panel and the player are available in the dark theme", async ({ page }) => {
   await button(page, "Ativar modo escuro").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -237,4 +309,28 @@ test("adds a blank screen beside the others and selects it", async ({ page }) =>
   await button(page, "Duplicar tela").click();
   expect(await lastPatch(page)).toMatchObject({ op: "duplicate_nodes", nodeIds: ["new:6"], offsetY: 0 });
   await expect(page.getByRole("heading", { name: "Tela 7 Copy" })).toBeVisible();
+});
+
+test("Escape leaves fullscreen before closing the player and closing restores the window", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Tela cheia").click();
+  await expect(button(player(page), "Sair da tela cheia")).toBeVisible();
+  expect(await page.evaluate(() => window.windowFullscreen)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(button(player(page), "Tela cheia")).toBeVisible();
+  expect(await page.evaluate(() => window.windowFullscreen)).toBe(false);
+  await button(player(page), "Tela cheia").click();
+  await button(player(page), "Fechar").click();
+  await expect.poll(() => page.evaluate(() => window.windowFullscreen)).toBe(false);
+});
+
+test("an already fullscreen window returns to fullscreen after playback", async ({ page }) => {
+  await page.evaluate(() => { window.windowFullscreen = true; });
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Sair da tela cheia").click();
+  await expect(button(player(page), "Tela cheia")).toBeVisible();
+  expect(await page.evaluate(() => window.windowFullscreen)).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(player(page)).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.windowFullscreen)).toBe(true);
 });

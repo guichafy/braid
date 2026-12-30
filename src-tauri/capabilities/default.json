@@ -7,6 +7,7 @@
     "core:default",
     "core:app:allow-set-app-theme",
     "core:window:allow-destroy",
+    "core:window:allow-set-fullscreen",
     "dialog:default",
     "opener:default"
   ]

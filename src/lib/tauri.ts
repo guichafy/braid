@@ -607,6 +607,8 @@ export const api = {
     ].filter(Boolean).join("\n\n"),
     { title, kind: "warning", okLabel, cancelLabel: "Cancelar" },
   ),
+  isFullscreen: () => getCurrentWindow().isFullscreen(),
+  setFullscreen: (value: boolean) => getCurrentWindow().setFullscreen(value),
   /** The window only closes when `canClose` resolves to true. */
   listenCloseRequested: async (canClose: () => Promise<boolean>): Promise<UnlistenFn> => {
     if (!isTauriRuntime()) {

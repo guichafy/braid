@@ -1569,6 +1569,10 @@ export function installTauri() {
           window.confirmRequests.push({ title: args.title, message: args.message });
           return args.buttons.OkCancelCustom[window.confirmAnswer ? 0 : 1];
         }
+        case "plugin:window|is_fullscreen": return window.windowFullscreen ?? false;
+        case "plugin:window|set_fullscreen":
+          window.windowFullscreen = args.value;
+          return;
         case "plugin:window|destroy":
           window.windowDestroyed = true;
           return;

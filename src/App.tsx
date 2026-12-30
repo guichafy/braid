@@ -1506,7 +1506,7 @@ export default function App() {
     settings: !agentBusy && openSettings,
     systems: !agentBusy && (() => setDesignSystemsOpen(true)),
     theme: hasTheme && !agentBusy && (() => setThemeScope(projectScope)),
-    play: inProject && !!selectedDoc && !!selectedNode && (() => setPlayFrom(startingScreen(selectedDoc, selectedNode.id))),
+    play: inProject && !!selectedDoc && !!selectedNode && (() => setPlayFrom(screenOf(selectedDoc, selectedNode.id)?.id ?? startingScreen(selectedDoc, null))),
     open: inProject && !agentBusy && (() => void handleOpenFig("screen")),
     library: inProject && !agentBusy && (() => void handleOpenFig("design_system")),
     paste: inProject && !agentBusy && (() => setClipboardOpen(true)),

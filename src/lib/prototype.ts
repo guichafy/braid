@@ -1,4 +1,4 @@
-import { applyLocalState, executeActions, hasStateActions, type LocalState } from "./prototypeState.ts";
+import { applyLocalState, executeActions, hasStateActions, stateWarnings, type LocalState } from "./prototypeState.ts";
 import { displacement, layerTrail, materialize, successor, swapHost, type Components, type Variants } from "./interactive.ts";
 import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
 
@@ -21,16 +21,17 @@ export function newLink(destinationId: string | null): PrototypeLink {
   };
 }
 
-function framesIn(parent: FigNode): FigNode[] {
+export function framesIn(parent: FigNode, visibleOnly = false): FigNode[] {
   return parent.children.flatMap((node) => {
-    if (node.nodeType === "SECTION") return framesIn(node);
+    if (visibleOnly && !node.visible) return [];
+    if (node.nodeType === "SECTION") return framesIn(node, visibleOnly);
     return ["FRAME", "SYMBOL", "INSTANCE"].includes(node.nodeType) ? [node] : [];
   });
 }
 
 /** Top-level frames, including the ones organized in sections. Mirrors `prototype::screens`. */
 export function screensOf(doc: Pages): FigNode[] {
-  return doc.pages.flatMap(framesIn);
+  return doc.pages.flatMap((page) => framesIn(page));
 }
 
 function contains(node: FigNode, id: string): boolean {
@@ -87,6 +88,52 @@ export function triggersFor(action: string, node: FigNode, isScreen: boolean): s
 
 export function linkedLayers(node: FigNode): FigNode[] {
   return [...(node.interactions?.length ? [node] : []), ...node.children.flatMap(linkedLayers)];
+}
+
+const FIGMA_ACTIONS: Record<string, string> = {
+  NAVIGATE: "Ir para uma tela",
+  BACK: "Voltar",
+  OVERLAY: "Abrir overlay",
+  SWAP: "Trocar overlay",
+  SWAP_STATE: "Trocar variante",
+  SCROLL_TO: "Rolar até uma seção",
+  CLOSE: "Fechar overlay",
+  URL: "Abrir link",
+  SET_VARIABLE: "Definir variável",
+  SET_VARIABLE_MODE: "Trocar modo de variável",
+  CONDITIONAL: "Ação condicional",
+  MULTIPLE: "Várias ações",
+};
+
+export function actionName(action: string): string {
+  return Object.hasOwn(FIGMA_ACTIONS, action) ? FIGMA_ACTIONS[action] : "Outra ação";
+}
+
+const DIRECTIONAL = /^(MOVE|SLIDE|PUSH)_FROM_(LEFT|RIGHT|TOP|BOTTOM)$/;
+
+export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink, doc: Components): string {
+  if (!TRIGGERS.includes(link.trigger) || (TEMPORARY.includes(link.trigger) && link.action !== SWAP))
+    return "Este gatilho não funciona com a ação durante a reprodução.";
+  const inspect = ({ action, destinationId, transition, durationMs, easing }: PrototypeLink) => {
+    if (action === BACK) return "";
+    if (action === NAVIGATE) {
+      if (!screensOf(doc).some((s) => s.id === destinationId)) return "A tela de destino não foi encontrada.";
+    } else if (action === SWAP) {
+      if (!destinationId || !swapHost(screen, layer.id, destinationId, doc)) return "A variante de destino não está neste componente.";
+    } else return `A ação “${actionName(action)}” ainda não é reproduzida aqui.`;
+    if (transition === "INSTANT_TRANSITION" || durationMs <= 0) return "";
+    if (transition !== "DISSOLVE" && (action === SWAP || !DIRECTIONAL.test(transition)))
+      return `${transition === "SMART_ANIMATE" ? "Smart Animate" : "Esta transição"} usa Dissolver.`;
+    return Object.hasOwn(EASINGS, easing) ? "" : "Esta curva usa Desacelerar.";
+  };
+  return hasStateActions(link) ? stateWarnings(link, inspect) : inspect(link);
+}
+
+export function prototypeWarnings(screen: FigNode, doc: Components): string[] {
+  return visibleLayers(screen).flatMap((layer) => (layer.interactions ?? []).flatMap((link, index) => {
+    const warning = linkWarning(screen, layer, link, doc);
+    return warning ? [`${layer.name} · Ligação ${index + 1}. ${warning}`] : [];
+  }));
 }
 
 export interface Hotspot {
@@ -244,17 +291,16 @@ function layerIds(node: FigNode): string[] {
 function run(state: Playback, doc: Components, screen: FigNode, { layerId, link, hostId }: Action): Playback {
   if (hasStateActions(link)) {
     const modes = Object.assign({}, ...layerTrail(screen, layerId).map((node) => node.activeModes));
-    const result = executeActions(doc, link, state.local, modes);
+    const result = executeActions(doc, link, state.local, modes, (nav) => {
+      if (nav.action === NAVIGATE) return screensOf(doc).some((s) => s.id === nav.destinationId);
+      hostId = swapHost(screen, layerId, nav.destinationId!, doc);
+      return !!hostId;
+    });
     if (!result) return state;
     const next = { ...state, local: result.state };
     const nav = result.navigation;
     if (!nav) return next;
-    if (nav.action === SWAP) {
-      const host = swapHost(screen, layerId, nav.destinationId!, doc);
-      return host ? run(next, doc, screen, { layerId, link: nav, hostId: host }) : next;
-    }
-    if (nav.action === NAVIGATE && !screensOf(doc).some((s) => s.id === nav.destinationId)) return next;
-    return follow(next, nav);
+    return nav.action === SWAP ? run(next, doc, screen, { layerId, link: nav, hostId }) : follow(next, nav);
   }
   if (!hostId) return follow(state, link);
   const to = link.destinationId!;
@@ -370,7 +416,7 @@ export interface TransitionFrames {
 export function transitionFrames(link: PrototypeLink, reverse: boolean): TransitionFrames | null {
   if (link.transition === "INSTANT_TRANSITION" || link.durationMs <= 0) return null;
   const base = { duration: link.durationMs, easing: EASINGS[link.easing] ?? "ease-out", enterOnTop: !reverse };
-  const [, kind, side] = /^(MOVE|SLIDE|PUSH)_FROM_(LEFT|RIGHT|TOP|BOTTOM)$/.exec(link.transition) ?? [];
+  const [, kind, side] = DIRECTIONAL.exec(link.transition) ?? [];
   // Transitions of the next phases, such as Smart Animate, still show the change of screen.
   if (!kind) {
     return { ...base, enterOnTop: true, enter: [{ opacity: 0 }, { opacity: 1 }], leave: [{ opacity: 1 }, { opacity: 1 }] };
