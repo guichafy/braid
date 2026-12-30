@@ -160,6 +160,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     const animations = previous && layout && state.motion && usesSmartAnimate(state.motion.link)
       ? smartAnimate(previous, layout, leaving.current, entering.current.querySelector<HTMLElement>("[data-playing-base]")!, timing)
       : [entering.current.animate(frames.enter, timing), leaving.current.animate(frames.leave, timing)];
+    bindDragAnimations(animations);
     animations[0].onfinish = () => setSettledStep(state.step);
     return () => animations.forEach((animation) => animation.cancel());
   }, [state.step, settledStep, pending]);
@@ -183,6 +184,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     const animations = usesSmartAnimate(state.fade.link)
       ? smartAnimate(replaced, current, fading.current, destination, timing)
       : [fading.current.animate([{ opacity: 1 }, { opacity: 0 }], timing)];
+    bindDragAnimations(animations);
     animations[0].onfinish = () => setSettledSwap(state.swaps);
     return () => animations.forEach((animation) => animation.cancel());
   }, [state.swaps, settledSwap, pending, overlayLayout.pending]);
@@ -193,7 +195,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     return () => clearTimeout(timer);
   }, [reveal]);
 
-  const input = usePrototypeInput(doc, state, apply, () => hints === "click" && setReveal(true));
+  const { bindDragAnimations, ...input } = usePrototypeInput(doc, state, apply, () => hints === "click" && setReveal(true));
 
   const initialScroll = !layout?.scrollDirection || layout.scrollDirection === "NONE" ? layout?.scrollOffset : undefined;
   const frame = device ?? layout;
