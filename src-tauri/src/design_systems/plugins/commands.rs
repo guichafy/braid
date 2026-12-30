@@ -1699,7 +1699,8 @@ pub(in crate::design_systems) mod tests {
             let screen = Screen::with(agent);
             screen.connect().await;
             let (session, errors) = screen.start(Mode::Code).await;
-            assert_eq!((session.failed.len(), errors.len()), (1, 1), "{title} {errors:?}");
+            assert_eq!(session.failed.len(), 1);
+            assert_eq!(errors.len(), usize::from(title == "mcp__braid__startup"));
             names_only(&screen.ask(Mode::Code).await.unwrap(), has, title);
             screen.state.code.disconnect().await;
         }

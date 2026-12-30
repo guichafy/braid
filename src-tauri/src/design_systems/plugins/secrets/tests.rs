@@ -458,7 +458,7 @@ async fn a_key_that_is_gone_from_the_vault_never_becomes_another_value() {
     screen.vault.empty();
     let (servers, errors) = received(&screen).await;
     assert!(!servers.contains_key("keyed"));
-    assert!(errors.iter().any(|it| it.contains("keyed") && it.contains("Falta a variável MODE.")), "{errors:?}");
+    assert!(errors.iter().any(|it| it.contains("keyed") && it.contains("Confira a chave em Plugins.")), "{errors:?}");
 }
 
 #[tokio::test]
@@ -477,7 +477,7 @@ async fn only_the_vault_gives_a_credential_of_an_agent_to_a_server() {
     let (servers, errors) = received(&screen).await;
     assert_eq!(servers["keyed"], ["of the server"]);
     assert!(!servers.contains_key("other"));
-    assert!(errors.iter().any(|it| it.contains("other") && it.contains("Falta a variável OPENAI_API_KEY.")), "{errors:?}");
+    assert!(errors.iter().any(|it| it.contains("other") && it.contains("Confira a chave em Plugins.")), "{errors:?}");
 }
 
 /// The state of the project and of the default, the repository and the vault.

@@ -780,8 +780,9 @@ mod tests {
             servers.sort();
             assert_eq!(servers, ["braid", "docs", "local"]);
             let reason = &screen.left().await["plugin:shadcn/mcp:shadcn"];
-            assert!(reason.contains("npx"), "{reason}");
-            assert!(errors.iter().any(|it| it.contains("shadcn") && it.contains(&**reason)), "{errors:?}");
+            assert_eq!(reason, "Instale o Node.js em nodejs.org e reconecte o agente.");
+            assert!(!errors.iter().any(|it| it.contains("shadcn")));
+            assert_eq!(session.missing_node, ["shadcn", "keyed"]);
             // The variable is still what the person can fill in.
             assert_eq!(state_of(&screen.get().await, "plugin:team/mcp:keyed"), "needsKey");
             screen.state.code.disconnect().await;

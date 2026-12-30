@@ -42,7 +42,12 @@ export function ToolkitNotice({ agent, config, usesShadcn, visible, defaultsRevi
 
   const onlyServers = resolveProvider(config) === "custom";
   const offer = setup && toolkitOffer(setup, usesShadcn, onlyServers);
-  const failure = setup && session.connected ? toolkitFailure(setup, session) : "";
+  const missing = session.connected ? session.missingNode : undefined;
+  const node = missing?.length
+    ? `${missing.length === 1 ? `O MCP ${missing[0]} precisa` : `Os MCPs ${missing.join(", ")} precisam`} do Node.js. Instale em nodejs.org e reconecte o agente.`
+    : "";
+  const shadcn = setup && session.connected ? toolkitFailure(setup, session) : "";
+  const failure = [node, shadcn].filter(Boolean).join(" ");
   // What is on its way comes before the offer of another profile, and a failure does not hide that offer.
   const card = covered ? ""
     : reconnection && reconnection.state !== "failed" ? "connecting"
@@ -76,7 +81,7 @@ export function ToolkitNotice({ agent, config, usesShadcn, visible, defaultsRevi
   });
   const label = {
     offer: "Este projeto usa shadcn/ui", connecting: queued ? "Conexão em espera" : "Conectando o agente",
-    error: "O agente não conectou", failure: "MCP do shadcn",
+    error: "O agente não conectou", failure: node ? "Instalar Node.js" : "MCP do shadcn",
   };
 
   return (
@@ -84,7 +89,7 @@ export function ToolkitNotice({ agent, config, usesShadcn, visible, defaultsRevi
       {card && (
         <section aria-label={label[card]} data-plain className="shrink-0 space-y-2 border-b border-line px-4 py-3 text-left text-xs text-body">
           {card === "failure" ? (
-            <p role="status" className="flex gap-2 text-ink">
+            <p role="status" className="braid-scroll flex max-h-24 gap-2 overflow-auto text-ink [overflow-wrap:anywhere]">
               <TriangleAlert size={15} className="mt-px shrink-0 text-warning" aria-hidden="true" />{failure}
             </p>
           ) : (

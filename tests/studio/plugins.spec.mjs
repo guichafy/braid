@@ -455,7 +455,7 @@ test("a custom agent receives only the MCP servers of the setup", async ({ page 
   // Only the servers that need it stay out.
   await page.evaluate(() => { window.withoutNpx = true; });
   expect((await call("acp_connect", { mode: "code" })).sent).toEqual(sent.slice(0, 2));
-  expect(await reasons()).toMatchObject({ "plugin:shadcn/mcp:shadcn": "Instale o Node.js, que traz o npx, para usar este MCP." });
+  expect(await reasons()).toMatchObject({ "plugin:shadcn/mcp:shadcn": "Instale o Node.js em nodejs.org e reconecte o agente." });
 
   await configureAgent(page, async (dialog) => {
     await dialog.getByLabel("Executável ACP").fill("/opt/bin/devin");
@@ -2060,6 +2060,21 @@ test("a project without shadcn/ui is only offered the default in Plugins", async
   await expect(offer(page)).toHaveCount(0);
   await page.evaluate(() => window.emitCatalogUpdate({ detectedShadcn: { uiAlias: "@/components/ui", registries: [] } }));
   await expect(offer(page)).toBeVisible();
+});
+
+test("a missing Node.js installation names the MCP and offers a retry", async ({ page }) => {
+  await follow(page);
+  await page.evaluate(() => { window.withoutNpx = true; });
+  await openDeveloper(page, "app");
+  await connect(developer(page)).click();
+  const card = developer(page).getByRole("region", { name: "Instalar Node.js" });
+  await expect(card).toContainText("O MCP shadcn precisa do Node.js. Instale em nodejs.org e reconecte o agente.");
+  await expect(card).not.toContainText("npx");
+  await review(page, "missing-node");
+  await page.evaluate(() => { window.withoutNpx = false; });
+  await button(card, "Tentar de novo").click();
+  await expect.poll(() => connections(page)).toBe(2);
+  await expect(card).toHaveCount(0);
 });
 
 test("a server that fails to start can be tried again", async ({ page }) => {

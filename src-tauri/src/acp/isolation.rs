@@ -170,7 +170,7 @@ impl MissingInput {
             }
             Self::Key(name) => format!("Falta a variável {name}."),
             Self::Vault => "O cofre de senhas do sistema não liberou a chave deste MCP. Desbloqueie o cofre, permita o acesso do Braid e reconecte o agente.".into(),
-            Self::Npx => "Instale o Node.js, que traz o npx, para usar este MCP.".into(),
+            Self::Npx => "Instale o Node.js em nodejs.org e reconecte o agente.".into(),
             Self::HttpUnsupported => "O agente não aceita MCPs remotos.".into(),
             Self::Malformed => {
                 "A configuração cita uma variável em um formato que o Braid não entende.".into()
