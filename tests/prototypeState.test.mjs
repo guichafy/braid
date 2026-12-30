@@ -177,6 +177,24 @@ test("each branch resolves scroll destinations in the frame that it opens", () =
   assert.match(prototypeWarnings(screen, file)[0], /camada de destino/);
 });
 
+test("diagnostics follow the screens reached before a shared scroll action", () => {
+  const file = structuredClone(doc);
+  const [screen, next] = file.pages[0].children;
+  const [button] = screen.children;
+  next.children = [node(9)];
+  const scroll = { ...navigate(9), navigationType: "SCROLL_TO" };
+  const branch = { condition: alias(13), actions: [navigate(6)] };
+  button.interactions = [link(conditional(branch, { actions: [navigate(6)] }), scroll)];
+  const played = fireAt(start(screen.id), file, button.id, "ON_CLICK");
+  assert.equal(played.current, next.id);
+  assert.equal(played.scrollTo.layerId, "1:9");
+  assert.deepEqual(prototypeWarnings(screen, file), []);
+  button.interactions = [link(conditional(branch, { actions: [navigate(7)] }), scroll)];
+  assert.match(prototypeWarnings(screen, file)[0], /camada de destino/);
+  button.interactions = [link(conditional(branch), scroll)];
+  assert.match(prototypeWarnings(screen, file)[0], /camada de destino/);
+});
+
 test("invalid destinations cancel all changes in the selected branch", () => {
   for (const bad of [navigate(999), { ...navigate(6), navigationType: "SWAP_STATE" },
     { ...navigate(4), navigationType: "OVERLAY" }, { ...navigate(999), navigationType: "SWAP" },

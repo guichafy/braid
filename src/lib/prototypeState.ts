@@ -40,32 +40,45 @@ function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
 export function stateWarnings(link: PrototypeLink, inspect: (action: PrototypeLink, screenId?: string) => string): string {
   const warnings = new Set<string>();
   let budget = 512;
-  function visit(items: unknown[], depth: number, path: string, screens: string[]): boolean {
-    if (items.length > 128 || depth > 16) return false;
+  function visit(items: unknown[], depth: number, path: string, stacks: string[][]): string[][] | undefined {
+    if (items.length > 128 || depth > 16) return;
     for (const raw of items) {
-      if (--budget < 0) return false;
+      if (--budget < 0) return;
       const action = object(raw);
       const kind = action.connectionType;
       if (kind === "CONDITIONAL") {
         const branches = list(action.conditionalActions);
-        if (branches.length > 128 || !branches.length) return false;
+        if (branches.length > 128 || !branches.length) return;
+        // A shared continuation can run on any branch's final screen, including fallthrough without Else.
+        const exits = new Map<string, string[]>();
         for (const [i, branch] of branches.entries()) {
-          if (!visit(list(object(branch).actions), depth + 1, `${path}Ramo ${i + 1}. `, [...screens])) return false;
+          const label = `${path}Ramo ${i + 1}. `;
+          const condition = object(branch).condition ?? list(action.conditions)[i];
+          const result = visit(list(object(branch).actions), depth + 1, label, stacks);
+          if (!result || (budget -= result.length) < 0) return;
+          for (const stack of result) exits.set(JSON.stringify(stack), stack);
+          if (i === branches.length - 1 && condition != null) {
+            for (const stack of stacks) exits.set(JSON.stringify(stack), stack);
+          }
         }
+        stacks = [...exits.values()];
       } else if (kind !== "SET_VARIABLE" && kind !== "SET_VARIABLE_MODE") {
         const nav = navigationOf(link, action);
-        const issue = inspect(nav, screens.at(-1));
-        if (issue) warnings.add(path + issue);
-        if (nav.action === "CLOSE" || nav.action === "BACK" || nav.action === "SWAP") screens.pop();
-        if (nav.destinationId && ["OVERLAY", "SWAP", "NAVIGATE"].includes(nav.action)) {
-          if (nav.action === "NAVIGATE") screens.length = 0;
-          screens.push(nav.destinationId);
+        budget -= stacks.length - 1;
+        if (budget < 0) return;
+        for (const stack of stacks) {
+          const issue = inspect(nav, stack.at(-1));
+          if (issue) warnings.add(path + issue);
         }
+        if (["CLOSE", "BACK", "SWAP"].includes(nav.action)) stacks = stacks.map((stack) => stack.slice(0, -1));
+        const to = nav.destinationId;
+        if (to && nav.action === "NAVIGATE") stacks = [[to]];
+        if (to && ["OVERLAY", "SWAP"].includes(nav.action)) stacks = stacks.map((stack) => [...stack, to]);
       }
     }
-    return true;
+    return stacks;
   }
-  if (!visit(list(object(link.source).actions), 0, "", [])) warnings.add("Não foi possível verificar toda a sequência.");
+  if (!visit(list(object(link.source).actions), 0, "", [[]])) warnings.add("Não foi possível verificar toda a sequência.");
   return [...warnings].join(" ");
 }
 

@@ -172,7 +172,7 @@ Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da c
 - Em **Escala**, escolha **Automática**, **100%**, **Ajustar à largura** ou **Caber na janela**. A opção automática mantém páginas longas roláveis.
 - Em **Dicas de clique**, escolha se as áreas clicáveis ficam destacadas sempre, ao clicar fora delas ou nunca. A navegação por teclado continua disponível.
 - Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
-- Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O diagnóstico examina também ramos de condições sem executar expressões. Uma sequência que aponta para uma tela ou variante inválida é cancelada sem aplicar mudanças parciais.
+- Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O diagnóstico examina os ramos de cada condição sem executar expressões. Se **Rolar até** vier depois da condição, o Braid verifica a camada em cada tela que pode ficar aberta. Sem um ramo “senão”, a tela anterior também é uma possibilidade. Uma sequência que aponta para uma tela ou variante inválida é cancelada sem aplicar mudanças parciais.
 
 A reprodução não altera o documento. A opção de movimento reduzido do sistema desativa as transições.
 
