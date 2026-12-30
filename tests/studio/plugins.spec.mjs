@@ -3603,6 +3603,30 @@ test("an incompatible plugin says why", async ({ page }) => {
   expect(await toolkitRequests(page)).toEqual([]);
 });
 
+test("edited commands are compared beside their switches", async ({ page }) => {
+  await follow(page);
+  const items = (version) => [
+    { id: `hook:Stop:${version}`, kind: "hook", name: "Stop", detail: `Comando: ./scripts/check-project-before-finishing-${version}.sh` },
+    { id: "mcp:flow", kind: "mcp", name: "flow", detail: `Programa: flow-${version}.` },
+  ];
+  await offerPlugin(page, { items: items("one") });
+  await approveFlow(page);
+  await offerPlugin(page, { version: "2.0.0", commit: "b".repeat(40), digest: "222222222222", items: items("two") });
+  await openPlugins(page);
+  await button(pack(page, "flow"), "Revisar atualização de flow").click();
+  const dialog = reviewOf(page, "flow");
+  for (const [index, name] of ["Hook Stop", "MCP flow"].entries()) {
+    const comparison = inReview(dialog, name).getByRole("group", { name: `Comparação de ${name}` });
+    await expect(comparison.getByRole("term")).toHaveText(["Antes", "Agora"]);
+    await expect(comparison.getByRole("definition")).toHaveText([items("one")[index].detail, items("two")[index].detail]);
+    await comparison.scrollIntoViewIfNeeded();
+    expect(await comparison.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+  await inReview(dialog, "Hook Stop").scrollIntoViewIfNeeded();
+  await review(page, "command-comparison");
+  await button(dialog, "Cancelar").click();
+});
+
 test("a new version goes back to the review with the changed hooks", async ({ page }) => {
   await follow(page);
   await offerPlugin(page);
@@ -3649,6 +3673,7 @@ test("a new version goes back to the review with the changed hooks", async ({ pa
   await page.evaluate(() => { window.projectToolkit.packages.shadcn["plugin:flow"].known = false; window.dispatchEvent(new Event("focus")); });
   await button(flow, "Revisar flow de novo").click();
   await expect(changed).toContainText("Não dá para comparar");
+  await expect(dialog.getByRole("group", { name: /^Comparação de/ })).toHaveCount(0);
   await expect(dialog).not.toContainText("Nada mudou");
   await expect(button(dialog, "Atualizar")).toBeVisible();
   await button(dialog, "Cancelar").click();

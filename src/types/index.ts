@@ -1409,7 +1409,7 @@ export interface PackageReview {
 /** Without items and files, and without `previousRepository`, nothing in the package changed. */
 export interface PackageChanges {
   /** Items of every kind. An item with another name is new, and comes checked even if the old one was off. */
-  items: { id: string; change: "new" | "edited" }[];
+  items: { id: string; change: "new" | "edited"; previous?: string }[];
   /** Files that no item above explains, at most 100. A hook or a server may use one without citing it. The ones of an
    *  item in `removed` are here too. The entry of the marketplace has a name instead of a path. */
   files: { path: string; change: "new" | "edited" | "removed" }[];

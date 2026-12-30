@@ -29,6 +29,8 @@ pub(super) struct Changes {
 pub(super) struct ChangedItem {
     pub id: String,
     pub change: Change,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -115,7 +117,8 @@ pub(super) fn changed(new: (&Package, &Index), old: (&Package, &Index), on: &BTr
         explained.extend(own_files(item, new.1));
         explained.extend(before.into_iter().flat_map(|before| own_files(before, old.1)));
         let change = if before.is_some() { Change::Edited } else { Change::New };
-        items.push(ChangedItem { id: item.id.clone(), change });
+        let previous = before.and_then(|old_item| super::commands::comparison(old_item, old.0.kind));
+        items.push(ChangedItem { id: item.id.clone(), change, previous });
     }
     gone.retain(|item| on.contains(&item.id));
     let mut files = other_files(new.1, old.1);

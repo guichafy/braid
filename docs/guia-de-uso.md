@@ -435,6 +435,8 @@ Informe chaves só em projetos nos quais você confia. Mesmo com `npx`, um proje
 
 Em **Instalados**, um plugin com versão nova mostra **Revisar atualização**. A revisão começa por **O que muda**: itens novos, editados e removidos, outros arquivos e a troca de repositório. A versão aprovada continua em uso até você clicar em **Atualizar**, e o que estava desligado continua desligado. Se não for possível conferir se há uma versão nova, o plugin diz o motivo e oferece **Conferir de novo**.
 
+Cada hook ou MCP editado mostra **Antes** e **Agora** ao lado da opção de ligar ou desligar o item. Compare o comando do hook ou o programa que inicia o MCP. Os argumentos do MCP, os endereços privados e os valores de variáveis ficam ocultos. Se o texto for igual, confira também os arquivos e avisos do item. Se os arquivos aprovados sumiram ou foram alterados, o Braid avisa que não consegue comparar as versões.
+
 #### Onde ficam os dados
 
 O que você aprova fica nos dados do app, neste computador. Os arquivos aprovados não são copiados para o repositório, que guarda só os nomes escolhidos.

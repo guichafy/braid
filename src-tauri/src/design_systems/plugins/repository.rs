@@ -595,24 +595,29 @@ const PACKAGE_MANAGERS: [&str; 10] = [
 ];
 
 /// Only what has the form of a name, because an author may put a key anywhere in the command.
-pub(super) fn program(command: &str, args: &[String], env: &BTreeMap<String, String>) -> String {
+pub(super) fn program_name(command: &str) -> String {
     static NAME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.+@-]{1,64}$").unwrap());
-    let command = command.replace('\\', "/");
     let last = command.rsplit('/').next().unwrap_or_default();
     // A program from a path only has the name of a known one.
     let is_bare = last == command;
     let (name, place) = if is_bare {
-        (command.clone(), "")
+        (command.to_owned(), "")
     } else {
-        program_place(&command, last)
+        program_place(command, last)
     };
-    let mut parts = vec![match name.split('/').all(|part| NAME.is_match(part)) {
+    match name.split('/').all(|part| NAME.is_match(part)) {
         true => format!("Programa: {name}{place}."),
         false => format!("Programa com nome fora do comum{place}."),
-    }];
+    }
+}
+
+pub(super) fn program(command: &str, args: &[String], env: &BTreeMap<String, String>) -> String {
+    let command = command.replace('\\', "/");
+    let last = command.rsplit('/').next().unwrap_or_default();
+    let mut parts = vec![program_name(&command)];
     let downloads = PACKAGE_MANAGERS.contains(&last);
-    if is_bare && downloads {
+    if last == command && downloads {
         parts.push(match package(last, args, env) {
             Some(package) => format!("Pacote: {package}."),
             None => "Pacote não identificado.".into(),

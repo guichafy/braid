@@ -22,6 +22,7 @@ export interface ReviewedItem extends SetupItem {
   /** Not the one of another item of the plugin. */
   label: string;
   change?: "new" | "edited";
+  previous?: string;
   /** Items that it uses. */
   depends: { id: string; label: string }[];
   /** The package whose server is turned off when this one is on. */
@@ -34,11 +35,11 @@ const order: SetupItemKind[] = ["hook", "mcp", "skill", "command", "agent"];
 /** The items of a review by what they do. In each group, what changed comes first, and then what has a warning. */
 export function reviewedItems({ package: pkg, changes, depends, taken }: PackageReview) {
   const labels = itemNames(pkg.items);
-  const changed = new Map(changes?.items.map(({ id, change }) => [id, change]));
+  const changed = new Map(changes?.items.map((edit) => [edit.id, edit]));
   const items = pkg.items.map((item): ReviewedItem => ({
     ...item,
     label: labels.get(item.id)!,
-    change: changed.get(item.id),
+    ...changed.get(item.id),
     depends: depends.filter(({ id }) => id === item.id).map((link) => ({ id: link.with, label: labels.get(link.with) ?? link.with })),
     takes: taken.find(({ id }) => id === item.id)?.with,
   }));

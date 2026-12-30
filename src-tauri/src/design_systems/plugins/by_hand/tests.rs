@@ -248,6 +248,10 @@ async fn a_private_address_is_only_in_the_review() {
     }
     let chosen = std::fs::read_to_string(screen.repo.join(".braid/design-systems.json")).unwrap();
     assert!(chosen.contains(DOCS) && !chosen.contains("internal.example"), "{chosen}");
+    let input = remote("docs", &screen.saved().packages["shadcn-ui"][DOCS].source, &[]);
+    let next = custom(&screen, &host, project(), input).await.unwrap();
+    assert!(next["changes"]["items"][0]["previous"].is_string());
+    assert!(!next.to_string().contains("internal.example"));
 }
 
 #[test]
@@ -358,6 +362,9 @@ async fn adding_the_same_origin_again_is_an_update() {
     // Another version is another program, so it asks for the key again.
     let next = custom(&screen, &host, project(), npm("@team/docs", &[], &["DOCS_KEY"])).await.unwrap();
     assert_eq!((&next["update"], changes(&next)), (&json!(true), vec!["edited mcp:docs".to_owned()]));
+    for shown in [&next["changes"]["items"][0]["previous"], &item(&next, DOCS)["detail"]] {
+        assert!(shown.as_str() == Some("Programa: npx. Argumentos ocultos."));
+    }
     assert_eq!((&item(&next, DOCS)["savedKeys"], list_of(&next["on"])), (&json!([]), vec![DOCS.to_owned()]));
     approved(&screen, project(), &next, &[DOCS]).await.unwrap();
     assert!(screen.vault.values().is_empty());

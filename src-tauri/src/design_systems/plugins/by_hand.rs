@@ -17,7 +17,8 @@ use super::{is_valid_name, pin, Content, McpSpec, Package, PackageFile, PackageK
 use crate::acp::isolation::FOLDERS;
 use crate::design_systems::{marketplace, offers};
 use crate::error::AppError;
-use credentials::{has_credential, is_credential_text, HIDE};
+pub(super) use credentials::has_credential;
+use credentials::{is_credential_text, HIDE};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
