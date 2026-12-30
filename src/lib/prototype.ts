@@ -1,3 +1,4 @@
+import { supportsEasing, supportsTransition } from "../prototype/motion.ts";
 import { applyLocalState, executeActions, hasStateActions, stateWarnings, type LocalState } from "./prototypeState.ts";
 import { displacement, layerTrail, materialize, successor, swapHost, type Components, type Variants } from "./interactive.ts";
 import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
@@ -121,8 +122,6 @@ export function actionName(action: string): string {
   return Object.hasOwn(FIGMA_ACTIONS, action) ? FIGMA_ACTIONS[action] : "Outra ação";
 }
 
-const DIRECTIONAL = /^(?!PUSH_OUT_TO_)(MOVE|SLIDE|PUSH)_(FROM|OUT_TO)_(LEFT|RIGHT|TOP|BOTTOM)$/;
-
 function resolveAction(screen: FigNode, layerId: string, link: PrototypeLink, doc: Components): Action | string {
   const { action, destinationId } = link;
   let hostId = null;
@@ -149,12 +148,11 @@ export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink
     const active = screenId ? screensOf(doc).find((s) => s.id === screenId) : screen;
     const resolved = resolveAction(active ?? screen, layer.id, item, doc);
     if (typeof resolved === "string") return resolved;
-    const { action, transition, durationMs, easing } = item;
-    if (action === BACK || action === CLOSE || action === SCROLL_TO) return "";
+    const { action, transition, durationMs } = item;
+    if (action === BACK || action === SCROLL_TO) return "";
     if (transition === "INSTANT_TRANSITION" || durationMs <= 0) return "";
-    if (transition !== "DISSOLVE" && (action === SWAP || !DIRECTIONAL.test(transition)))
-      return `${transition === "SMART_ANIMATE" ? "Smart Animate" : "Esta transição"} usa Dissolver.`;
-    return Object.hasOwn(EASINGS, easing) ? "" : "Esta curva usa Desacelerar.";
+    if (!supportsTransition(item)) return "Esta transição usa Dissolver.";
+    return supportsEasing(item) ? "" : "Esta curva usa Desacelerar.";
   };
   return hasStateActions(link) ? stateWarnings(link, inspect) : inspect(link);
 }
@@ -447,40 +445,7 @@ export function timersOf(state: Playback, doc: Components): Timer[] {
   });
 }
 
-const EASINGS: Record<string, string> = {
-  LINEAR: "linear",
-  IN_CUBIC: "ease-in",
-  OUT_CUBIC: "ease-out",
-  INOUT_CUBIC: "ease-in-out",
-};
-
-export interface TransitionFrames {
-  enter: Keyframe[];
-  leave: Keyframe[];
-  duration: number;
-  easing: string;
-  /** Going back, the screen that came over the other one has to leave above it. */
-  enterOnTop: boolean;
-}
-
-export function transitionFrames(link: PrototypeLink, reverse: boolean): TransitionFrames | null {
-  if (link.transition === "INSTANT_TRANSITION" || link.durationMs <= 0) return null;
-  const [, kind, direction, side] = DIRECTIONAL.exec(link.transition) ?? [];
-  if (direction === "OUT_TO") reverse = !reverse;
-  const base = { duration: link.durationMs, easing: EASINGS[link.easing] ?? "ease-out", enterOnTop: !reverse };
-  // Transitions of the next phases, such as Smart Animate, still show the change of screen.
-  if (!kind) {
-    return { ...base, enterOnTop: true, enter: [{ opacity: 0 }, { opacity: 1 }], leave: [{ opacity: 1 }, { opacity: 1 }] };
-  }
-  const axis = side === "LEFT" || side === "RIGHT" ? "X" : "Y";
-  const sign = side === "LEFT" || side === "TOP" ? -1 : 1;
-  const at = (percent: number) => ({ transform: percent ? `translate${axis}(${percent}%)` : "none" });
-  const over = [at(sign * 100), at(0)];
-  const under = [at(0), at(kind === "PUSH" ? sign * -100 : kind === "SLIDE" ? sign * -30 : 0)];
-  return reverse
-    ? { ...base, enter: under.reverse(), leave: over.reverse() }
-    : { ...base, enter: over, leave: under };
-}
+export { transitionFrames, type TransitionFrames } from "../prototype/motion.ts";
 
 const SCREEN_GAP = 80;
 

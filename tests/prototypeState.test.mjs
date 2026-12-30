@@ -106,11 +106,10 @@ test("diagnostics identify each affected link and branch without blocking valid 
     newLink("1:7"),
   ];
   const warnings = prototypeWarnings(screen, file);
-  assert.equal(warnings.length, 3);
+  assert.equal(warnings.length, 2);
   assert.match(warnings[0], /N3.*1.*[Rr]amo 1.*destino/);
   assert.match(warnings[1], /N3.*2.*[Ll]ink/);
   assert.doesNotMatch(warnings.join(" "), /do-not-show/);
-  assert.match(warnings[2], /Smart Animate.*Dissolver/);
   const played = fireAt(start("1:2"), file, button.id, "ON_CLICK");
   assert.equal(played.current, "1:6");
   assert.equal(played.local.values["1:10"], 1);

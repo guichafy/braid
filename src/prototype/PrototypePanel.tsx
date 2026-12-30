@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Copy, Play, Plus, Trash2 } from "lucide-react";
 import { hasStateActions } from "../lib/prototypeState";
+import { supportsEasing, usesSmartAnimate } from "./motion";
 import { controlKind } from "./LiveControls";
 import { layerTrail, variantsFor } from "../lib/interactive";
 import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, linkWarning, isEditable, linkedLayers, newLink, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
@@ -19,6 +20,7 @@ const SIDES = [["RIGHT", "da direita", "à direita"], ["LEFT", "da esquerda", "�
 const TRANSITIONS: [string, string][] = [
   ["INSTANT_TRANSITION", "Instantânea"],
   ["DISSOLVE", "Dissolver"],
+  ["SMART_ANIMATE", "Smart Animate"],
   ...[["MOVE", "Entrar"], ["PUSH", "Empurrar"], ["SLIDE", "Deslizar"]].flatMap(([kind, label]) =>
     SIDES.map(([side, from]): [string, string] => [`${kind}_FROM_${side}`, `${label} ${from}`])),
   ...[["MOVE", "Sair"], ["SLIDE", "Deslizar"]].flatMap(([kind, label]) =>
@@ -29,6 +31,15 @@ const EASINGS: [string, string][] = [
   ["IN_CUBIC", "Acelerar"],
   ["INOUT_CUBIC", "Acelerar e desacelerar"],
   ["LINEAR", "Linear"],
+  ["IN_BACK_CUBIC", "Antecipar"],
+  ["OUT_BACK_CUBIC", "Ultrapassar"],
+  ["INOUT_BACK_CUBIC", "Antecipar e ultrapassar"],
+  ["SPRING", "Mola"],
+  ["GENTLE_SPRING", "Mola suave"],
+  ["SPRING_PRESET_ONE", "Mola rápida"],
+  ["SPRING_PRESET_TWO", "Mola saltitante"],
+  ["SPRING_PRESET_THREE", "Mola lenta"],
+  ["HOLD", "Manter até o fim"],
 ];
 const TRIGGERS: Record<string, string> = {
   ON_CLICK: "Ao clicar",
@@ -213,15 +224,16 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
   };
   const destinations = destinationsFor(link.action);
   const missing = !!link.destinationId && !destinations.some((item) => item.id === link.destinationId);
-  // Figma only fades between variants. The directions belong to screens.
-  const transitions = swaps ? TRANSITIONS.slice(0, 2) : TRANSITIONS;
+  const transitionsFor = (action: string) => action === SWAP ? TRANSITIONS.slice(0, 3) :
+    action === NAVIGATE ? TRANSITIONS : TRANSITIONS.filter(([id]) => id !== "SMART_ANIMATE");
+  const transitions = transitionsFor(link.action);
   const changeAction = (action: string) => {
     const options = destinationsFor(action);
     const first = options.find((item) => item.id === link.destinationId) ?? options[0];
-    const directional = action === SWAP && !TRANSITIONS.slice(0, 2).some(([id]) => id === link.transition);
+    const incompatible = !transitionsFor(action).some(([id]) => id === link.transition);
     onEdit({
       action, destinationId: first?.id ?? null,
-      ...(directional && { transition: "INSTANT_TRANSITION" }),
+      ...(incompatible && { transition: "INSTANT_TRANSITION" }),
       // Hover and press go back by themselves, so they only work with variants.
       ...(action !== SWAP && !isEditable({ ...link, action }) && { trigger: "ON_CLICK" }),
     });
@@ -294,7 +306,7 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
             <select className={field} value={link.transition} onChange={(event) => onEdit({ transition: event.target.value })}>
               {!known && (
                 <option value={link.transition}>
-                  {link.transition === "SMART_ANIMATE" ? "Smart Animate" : "Transição do Figma"} (reproduz como Dissolver)
+                  {usesSmartAnimate(link) ? "Smart Animate (Figma)" : "Transição do Figma (reproduz como Dissolver)"}
                 </option>
               )}
               {transitions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -308,7 +320,7 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
               </Labeled>
               <Labeled label="Ritmo">
                 <select className={field} value={link.easing} onChange={(event) => onEdit({ easing: event.target.value })}>
-                  {!knownEasing && <option value={link.easing}>Curva do Figma (reproduz como Desacelerar)</option>}
+                  {!knownEasing && <option value={link.easing}>{supportsEasing(link) ? "Curva do Figma" : "Curva do Figma (reproduz como Desacelerar)"}</option>}
                   {EASINGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </Labeled>
