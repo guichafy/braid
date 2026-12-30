@@ -3,7 +3,7 @@ import { api, isTauriRuntime } from "../lib/tauri";
 
 const failure = "Não foi possível alterar o modo de tela cheia.";
 
-export function usePresentationFullscreen() {
+export function usePresentationFullscreen(active: boolean) {
   const native = isTauriRuntime();
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenError, setError] = useState<string | null>(null);
@@ -11,10 +11,19 @@ export function usePresentationFullscreen() {
   const current = useRef(false);
   const pending = useRef<Promise<void> | null>(null);
 
+  const track = (request: Promise<void>) => {
+    const operation = request.catch(() => setError(failure)).finally(() => {
+      if (pending.current === operation) pending.current = null;
+    });
+    pending.current = operation;
+  };
+
   useEffect(() => {
+    if (!active) return;
     let closed = false;
     const sync = async () => {
-      if (pending.current) return;
+      if (pending.current) await pending.current;
+      if (closed || pending.current) return;
       try {
         const value = native ? await api.isFullscreen() : !!document.fullscreenElement;
         if (closed || pending.current) return;
@@ -33,13 +42,15 @@ export function usePresentationFullscreen() {
       window.removeEventListener("resize", sync);
       document.removeEventListener("fullscreenchange", sync);
       // A close request can race the window manager's response.
-      void Promise.resolve(pending.current).then(() => {
-        if (initial.current === null || initial.current === current.current) return;
-        if (native) return api.setFullscreen(initial.current);
+      track(Promise.resolve(pending.current).then(() => {
+        const restore = initial.current;
+        initial.current = null;
+        if (restore === null || restore === current.current) return;
+        if (native) return api.setFullscreen(restore);
         if (document.fullscreenElement) return document.exitFullscreen();
-      }).catch(() => {});
+      }));
     };
-  }, [native]);
+  }, [native, active]);
 
   const toggleFullscreen = () => {
     if (pending.current) return;
@@ -54,7 +65,7 @@ export function usePresentationFullscreen() {
       setFullscreen(next);
       setError(null);
     };
-    pending.current = change().catch(() => setError(failure)).finally(() => { pending.current = null; });
+    track(change());
   };
 
   const onFullscreenCancel = (event: SyntheticEvent<HTMLDialogElement>) => {
