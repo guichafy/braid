@@ -173,6 +173,115 @@ test("presentation identifies a limited link next to a working one", async ({ pa
   await expect(heading(page, "Transferências")).toBeVisible();
 });
 
+test("overlays stack, swap, dismiss and restore focus without navigating the base", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard, transfer, confirm] = window.prototypeDocument.pages[0].children;
+    const link = (button, action, destinationId = null) =>
+      Object.assign(button.interactions[0], { action, destinationId, transition: "INSTANT_TRANSITION" });
+    link(login.children[0], "OVERLAY", dashboard.id);
+    link(dashboard.children[0], "OVERLAY", transfer.id);
+    link(dashboard.children[1], "CLOSE");
+    link(transfer.children[0], "SWAP", confirm.id);
+    link(confirm.children[0], "CLOSE");
+    for (const frame of [dashboard, transfer, confirm]) {
+      frame.height = 300;
+      frame.overlayBackgroundInteraction = "CLOSE_ON_CLICK_OUTSIDE";
+      frame.overlayBackgroundAppearance = { backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.4 } };
+    }
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const enter = dialog.getByRole("button", { name: /^Entrar\./ });
+  await enter.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("dialog", { name: "Dashboard" })).toBeVisible();
+  await enter.evaluate((element) => element.focus());
+  await expect(dialog.getByRole("button", { name: /^Transferir\./ })).toBeFocused();
+  await dialog.getByRole("button", { name: /^Transferir\./ }).click();
+  await dialog.getByRole("button", { name: /^Continuar\./ }).click();
+  await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toBeVisible();
+  await button(dialog, "Voltar").click();
+  await expect(dialog.getByRole("dialog", { name: "Dashboard" })).toBeVisible();
+  await dialog.getByRole("button", { name: /^Ver extrato\./ }).click();
+  await expect(enter).toBeFocused();
+  await enter.click();
+  await dialog.locator("[data-overlay-backdrop]").click({ position: { x: 10, y: 10 } });
+  await expect(enter).toBeFocused();
+  await expect(button(dialog, "Voltar")).toBeDisabled();
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
+test("returning to a long page restores its position and restarting clears it", async ({ page }) => {
+  await page.evaluate(() => {
+    const [screen] = window.prototypeDocument.pages[0].children;
+    screen.height = 2400;
+    screen.children[0].y = 1200;
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const stage = dialog.locator(".braid-scroll").last();
+  await stage.evaluate((element) => { element.scrollTop = 1000; });
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await button(dialog, "Voltar").click();
+  await expect.poll(() => stage.evaluate((element) => element.scrollTop)).toBe(1000);
+  await button(dialog, "Reiniciar").click();
+  await expect.poll(() => stage.evaluate((element) => element.scrollTop)).toBe(0);
+});
+
+test("scroll to a layer honors offset in a device viewport and keeps the chosen preset", async ({ page }) => {
+  await page.evaluate(() => {
+    const [screen] = window.prototypeDocument.pages[0].children;
+    screen.height = 2200;
+    const anchor = { ...screen.children[0], id: "destination", y: 1200, name: "Seção", children: [], interactions: [] };
+    screen.children.push(anchor);
+    Object.assign(screen.children[0].interactions[0], {
+      action: "SCROLL_TO", destinationId: anchor.id, source: { actions: [{ extraScrollOffset: { x: 0, y: -50 } }] },
+    });
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Dispositivo").selectOption("phone");
+  await dialog.getByLabel("Escala").selectOption("actual");
+  const viewport = dialog.locator("[data-device-scroll]");
+  await expect(viewport).toHaveCSS("height", "844px");
+  await dialog.getByRole("button", { name: /^Entrar\./ }).click();
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(1150);
+  await button(dialog, "Reiniciar").click();
+  await expect(viewport).toHaveCSS("width", "390px");
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(0);
+  await dialog.getByLabel("Dispositivo").selectOption("tablet");
+  await expect(viewport).toHaveCSS("width", "768px");
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
+test("scroll to waits for the device layout and keeps editor coordinates intact", async ({ page }) => {
+  await page.evaluate(() => {
+    const [screen] = window.prototypeDocument.pages[0].children;
+    screen.height = 2400;
+    screen.autoLayout = { mode: "VERTICAL", spacing: 12, paddingLeft: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0,
+      primarySizing: "FIXED", counterSizing: "FIXED", primaryAlign: "MIN", counterAlign: "MIN", wrap: false };
+    screen.children.push({ ...screen.children[0], id: "destination", y: 800, name: "Seção", children: [], interactions: [] });
+    Object.assign(screen.children[0].interactions[0], { action: "SCROLL_TO", destinationId: "destination" });
+    window.mockPresentationLayout = (layers) => new Promise((resolve) => {
+      window.finishLayout = () => resolve(layers.map(({ x, y, width, height }, index) => [x, index === 3 ? 1200 : y, width, height]));
+    });
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Escala").selectOption("actual");
+  await dialog.getByLabel("Dispositivo").selectOption("phone");
+  await page.waitForFunction(() => !!window.finishLayout);
+  await dialog.getByRole("button", { name: /^Entrar\./ }).click();
+  await page.evaluate(() => window.finishLayout());
+  await expect.poll(() => dialog.locator("[data-device-scroll]").evaluate((element) => element.scrollTop)).toBe(1200);
+  expect(await page.evaluate(() => window.prototypeDocument.pages[0].children[0].children[1].y)).toBe(800);
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
 test("the panel and the player are available in the dark theme", async ({ page }) => {
   await button(page, "Ativar modo escuro").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -226,7 +335,12 @@ test("creates, edits and removes a link", async ({ page }) => {
   expect((await lastPatch(page)).patch.interactions[0]).toMatchObject({
     id: "statement-0", destinationId: "confirm", transition: "PUSH_FROM_RIGHT", durationMs: 450,
   });
-  await item.getByRole("combobox", { name: "Ação", exact: true }).selectOption({ label: "Voltar" });
+  const action = item.getByRole("combobox", { name: "Ação", exact: true });
+  await action.selectOption("OVERLAY");
+  expect((await lastPatch(page)).patch.interactions[0]).toMatchObject({ action: "OVERLAY", destinationId: "confirm" });
+  await action.selectOption("CLOSE");
+  expect((await lastPatch(page)).patch.interactions[0]).toMatchObject({ action: "CLOSE", destinationId: null });
+  await action.selectOption({ label: "Voltar" });
   expect((await lastPatch(page)).patch.interactions[0]).toMatchObject({ action: "BACK", destinationId: null });
   await expect(item.getByLabel("Destino")).toHaveCount(0);
   await button(item, "Remover ligação").click();
@@ -258,7 +372,9 @@ test("shows preserved Figma actions and broken destinations without losing them"
   }, source);
   await button(page, "Adicionar ligação").click();
   await layer(page, "Extrato").click();
-  await expect(page.getByRole("group", { name: "Ligação 1" })).toContainText("Ao clicar: Abrir overlay");
+  const first = page.getByRole("group", { name: "Ligação 1" });
+  await expect(first.getByRole("combobox", { name: "Ação", exact: true })).toHaveValue("OVERLAY");
+  await expect(first.getByLabel("Destino")).toHaveValue("login");
   await expect(page.getByText("A tela de destino foi excluída. Escolha outra.")).toBeVisible();
   await page.getByRole("group", { name: "Ligação 2" }).getByLabel("Destino").selectOption({ label: "Dashboard" });
   const saved = (await lastPatch(page)).patch.interactions;

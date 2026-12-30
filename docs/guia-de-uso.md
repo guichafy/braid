@@ -161,7 +161,7 @@ Em um projeto criado pelo Braid, o destino padrão é `src/styles/theme.css`, e 
 A aba **Designer → Protótipo** liga as telas de uma mesma página do arquivo `.fig`, como no Figma, e simula a navegação sem gerar código.
 
 1. Crie as telas com **Nova tela** ou **Duplicar tela**, ou abra um arquivo que já tenha várias.
-2. Selecione uma camada, como um botão, e clique em **Adicionar ligação**. Escolha o gatilho, a ação (**Ir para uma tela**, **Voltar** ou **Trocar variante**), o destino e a transição: instantânea, dissolver, entrar, empurrar ou deslizar, com duração e ritmo.
+2. Selecione uma camada, como um botão, e clique em **Adicionar ligação**. Escolha o gatilho, a ação (navegar, voltar, trocar variante, abrir, trocar ou fechar overlay ou rolar até uma camada), o destino e a transição: instantânea, dissolver, entrar, empurrar ou deslizar, com duração e ritmo.
 3. Selecione a tela inicial e clique em **Iniciar fluxo aqui**. Um arquivo pode ter vários fluxos, cada um com seu nome.
 4. Clique em **Reproduzir**. A reprodução começa no fluxo da tela selecionada, no primeiro fluxo do arquivo ou, sem fluxos, na tela selecionada. Clicar fora de uma ligação destaca as áreas clicáveis. **Tab** e **Enter** também funcionam, e **Esc** fecha.
 
@@ -189,9 +189,16 @@ Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de flux
 | Ao passar o mouse e Ao pressionar | Só trocam variantes, e a variante anterior volta quando o gesto termina |
 | Após um intervalo | Disponível em telas e variantes. O intervalo é cancelado ao trocar de variante, sair da tela, reiniciar ou fechar |
 
-Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no Figma, também são reproduzidos. A troca de variante não recalcula o Auto Layout ao redor: se a nova variante for maior, ela cresce a partir do canto superior esquerdo, do centro ou do lado oposto, conforme a restrição da instância.
+Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no Figma, também são reproduzidos. As trocas de variante e ações de estado podem alterar o tamanho de uma instância. O reprodutor usa uma cópia para recalcular o Auto Layout sem gerar operações no histórico de edição.
 
-O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Overlays, ações de rolagem e gatilhos de teclado criados no Figma ficam preservados ao salvar e aparecem na aba, mas ainda não são reproduzidos. Smart Animate e as demais transições sem suporte são reproduzidas como dissolver. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
+### Testar modais, rolagem e dispositivos
+
+- Para simular uma confirmação, crie a tela do modal e ligue o botão da tela principal a **Abrir overlay**. Dentro do modal, use **Trocar overlay** para substituir a confirmação ou **Fechar overlay** para descartá-la. **Voltar** fecha primeiro o overlay superior. A tela por baixo mantém os dados preenchidos.
+- Ao importar um protótipo, a posição e o fundo vêm da tela do overlay. O clique fora só fecha quando o arquivo permite. A posição manual usa o deslocamento da ligação em relação à camada de origem.
+- Use **Rolar até** para levar a pessoa a uma camada da mesma tela. Em arquivos importados, as regiões roláveis seguem os eixos do frame e respeitam camadas fixas ou adesivas. **Voltar** recupera a posição anterior, salvo redefinição explícita na ligação. **Reiniciar** limpa as visitas.
+- Em **Dispositivo**, escolha **Celular** (390 × 844), **Tablet** (768 × 1024) ou **Desktop** (1440 × 900). A seleção simula a área de conteúdo. **Escala** controla seu tamanho na janela. **Sem dispositivo** recupera as dimensões originais.
+
+O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Gatilhos de teclado criados no Figma ficam preservados ao salvar e aparecem na aba, mas ainda não são reproduzidos. Smart Animate e as demais transições sem suporte são reproduzidas como dissolver. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
 
 ## Copiar e colar entre o Figma e o Braid no macOS
 

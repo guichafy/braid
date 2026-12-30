@@ -242,6 +242,7 @@ export interface Playback {
   history: { screenId: string; link: PrototypeLink }[];
   overlays: { screenId: string; link: PrototypeLink; layerId: string }[];
   overlayStep: number;
+  overlayExit?: PrototypeLink;
   scrollTo?: { layerId: string; link: PrototypeLink };
   motion: Motion | null;
   /** Changes on every navigation, even when a screen links to itself. */
@@ -262,7 +263,7 @@ export function start(screenId: string): Playback {
 function leave(state: Playback): Playback {
   const variants = { ...state.variants };
   for (const held of [...state.held].reverse()) if (variants[held.hostId] === held.to) restore(variants, held);
-  return { ...state, variants, held: [], fade: null, scrollTo: undefined };
+  return { ...state, variants, held: [], fade: null, scrollTo: undefined, overlayExit: undefined };
 }
 
 function restore(variants: Record<string, string>, held: Held) {
@@ -285,7 +286,7 @@ export function back(state: Playback): Playback {
 
 export function follow(state: Playback, link: PrototypeLink, layerId = state.overlays.at(-1)?.screenId ?? state.current): Playback {
   if (link.action === BACK) return back(state);
-  if (link.action === CLOSE) return state.overlays.length ? back(state) : state;
+  if (link.action === CLOSE) return state.overlays.length ? { ...back(state), overlayExit: link } : state;
   if (!link.destinationId) return state;
   if (link.action === SCROLL_TO) return { ...state, scrollTo: { layerId: link.destinationId, link } };
   if (!SCREEN_ACTIONS.includes(link.action)) return state;

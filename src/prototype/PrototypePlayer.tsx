@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Eye, EyeOff, Maximize, Minimize, RotateCcw, X } from "lucide-react";
 import { DomSvgRenderer } from "../canvas/DomSvgRenderer";
-import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownScreen, start, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
+import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
 import { presentationScale, presentationScreens, type PresentationScale } from "../lib/presentation";
 import { usePresentationFullscreen } from "./usePresentationFullscreen";
+import { PlaybackOverlay } from "./PlaybackOverlay";
+import { usePlaybackScroll } from "./usePlaybackScroll";
+import { usePresentationLayout } from "./usePresentationLayout";
 import { usePrototypeInput } from "./usePrototypeInput";
 
 interface PrototypePlayerProps {
@@ -15,6 +18,12 @@ interface PrototypePlayerProps {
   selectedId: string | null;
   onClose: () => void;
 }
+
+const devices = [
+  { id: "phone", label: "Celular", width: 390, height: 844 },
+  { id: "tablet", label: "Tablet", width: 768, height: 1024 },
+  { id: "desktop", label: "Desktop", width: 1440, height: 900 },
+];
 
 const NO_HOTSPOTS: Map<string, Hotspot> = new Map();
 const headerButton = "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-body hover:bg-hover hover:text-ink disabled:hover:bg-transparent";
@@ -37,12 +46,33 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   const focused = useRef<string | null>(null);
   const [origin, setOrigin] = useState(startId);
   const [state, setState] = useState(() => start(startId));
+  const [device, setDevice] = useState<typeof devices[number] | null>(null);
+  const [closing, setClosing] = useState<Playback["overlays"][number]>();
+  const openers = useRef<string[]>([]);
+  const restoreFocus = useRef<string | undefined>(undefined);
   // Several triggers can run before the next render, so each one starts from the latest playback.
   const latest = useRef(state);
   const apply = (change: (old: Playback) => Playback): boolean => {
     const old = latest.current;
     latest.current = change(old);
-    setState(latest.current);
+    const next = latest.current;
+    if (next.step !== old.step) {
+      rememberScroll(old);
+      openers.current = [];
+      restoreFocus.current = undefined;
+      setClosing(undefined);
+    } else if (next.overlays !== old.overlays) {
+      const top = next.overlays.at(-1);
+      if (top && next.overlays.length > old.overlays.length) openers.current.push(top.layerId);
+      if (next.overlays.length < old.overlays.length) {
+        restoreFocus.current = openers.current.pop();
+        const last = old.overlays.at(-1)!;
+        setClosing(next.overlayExit ? { ...last, link: next.overlayExit } : last);
+      } else if (top?.link.transition.includes("_OUT_TO_") && old.overlays.length) {
+        setClosing({ ...old.overlays.at(-1)!, link: top.link });
+      } else setClosing(undefined);
+    }
+    setState(next);
     return latest.current !== old;
   };
   const [settledStep, setSettledStep] = useState(0);
@@ -55,18 +85,24 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   const [reveal, setReveal] = useState(false);
 
   const screens = useMemo(() => screensOf(doc), [doc]);
-  const current = useMemo(() => shownScreen(doc, state), [doc, state.current, state.variants, state.local]);
+  const top = state.overlays.at(-1);
+  const base = useMemo(() => shownFrame(doc, state, state.current), [doc, state.current, state.variants, state.local]);
+  const changed = !!state.local || Object.keys(state.variants).length > 0;
+  const { screen: layout, error: layoutError, pending } = usePresentationLayout(base, device, changed);
+  const activeOverlay = useMemo(() => top ? shownScreen(doc, state) : null, [doc, top, state.variants, state.local]);
+  const overlayLayout = usePresentationLayout(activeOverlay, null, changed);
+  const current = top ? overlayLayout.screen : layout;
   const from = settledStep === state.step ? undefined : state.motion?.from;
-  const previous = useMemo(() => (from ? shownScreen(doc, { ...state, current: from }) : null), [doc, from]);
+  const previous = useMemo(() => (from ? shownFrame(doc, state, from) : null), [doc, from]);
   const faded = settledSwap === state.swaps ? null : state.fade;
   const replaced = useMemo(() => (faded ? shownScreen(doc, { ...state, variants: faded.variants }) : null), [doc, faded]);
   const [values, setValues] = useState<Record<string, ControlValue>>({});
-  const hotspots = useMemo(() => {
-    if (!current) return NO_HOTSPOTS;
-    const layers = new Map<string, PlayableLayer>(hotspotsOf(current, screens, doc));
-    addControls(layers, current, values, (id, value) => setValues((old) => ({ ...old, [id]: value })));
+  const hotspotsFor = (screen: FigNode) => {
+    const layers = new Map<string, PlayableLayer>(hotspotsOf(screen, screens, doc));
+    addControls(layers, screen, values, (id, value) => setValues((old) => ({ ...old, [id]: value })));
     return layers;
-  }, [current, screens, doc, values]);
+  };
+  const baseHotspots = useMemo(() => layout ? hotspotsFor(layout) : NO_HOTSPOTS, [layout, screens, doc, values]);
 
   const sequence = useMemo(() => presentationScreens(doc, state.current), [doc, state.current]);
   const index = sequence.findIndex((screen) => screen.id === state.current);
@@ -104,7 +140,6 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   useLayoutEffect(() => {
     if (!state.step) return;
     const area = stage.current!;
-    area.scrollTo(0, 0);
     // The layer that had the focus is gone with its screen.
     if (!area.contains(document.activeElement) && !dialog.current!.contains(document.activeElement)
       || leaving.current?.contains(document.activeElement)) area.focus({ preventScroll: true });
@@ -149,7 +184,36 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
 
   const input = usePrototypeInput(doc, state, apply, () => hints === "click" && setReveal(true));
 
-  const scale = current && size.width ? presentationScale(current, size, mode) : 0;
+  const initialScroll = !layout?.scrollDirection || layout.scrollDirection === "NONE" ? layout?.scrollOffset : undefined;
+  const frame = device ?? layout;
+  const scale = frame && size.width ? presentationScale(frame, size, mode) : 0;
+  const rememberScroll = usePlaybackScroll(stage, state, pending || overlayLayout.pending ? 0 : scale);
+  useLayoutEffect(() => {
+    const active = stage.current?.querySelector<HTMLElement>("[data-playing]");
+    if (!active) return;
+    const opener = restoreFocus.current;
+    restoreFocus.current = undefined;
+    if (opener) {
+      const target = active.querySelector<HTMLElement>(`[data-fig-layer="${CSS.escape(opener)}"]`);
+      (target?.hasAttribute("tabindex") ? target : stage.current)?.focus({ preventScroll: true });
+    } else if (top) {
+      (active.querySelector<HTMLElement>("button, input, select, textarea, [tabindex='0']") ?? active).focus({ preventScroll: true });
+    }
+  }, [top]);
+
+  const overlay = (entry: Playback["overlays"][number], key: string, leaving = false) => {
+    if (!frame || !scale) return null;
+    const active = !leaving && entry === top;
+    const screen = active ? current : shownFrame(doc, state, entry.screenId);
+    if (!screen) return null;
+    const viewport = { width: Math.min(frame.width, size.width / scale), height: Math.min(frame.height, size.height / scale) };
+    return (
+      <PlaybackOverlay key={key} entry={entry} screen={screen} viewport={viewport} scale={scale} active={active}
+        dismiss={() => apply(back)} closing={leaving ? () => setClosing(undefined) : undefined}>
+        <Screen screen={screen} images={doc.images} scale={scale} hotspots={leaving ? NO_HOTSPOTS : hotspotsFor(screen)} />
+      </PlaybackOverlay>
+    );
+  };
 
   return (
     <dialog ref={dialog} tabIndex={-1} aria-label="Reprodução do protótipo" onClose={onClose}
@@ -183,7 +247,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
               <button type="button" className={headerButton} aria-label="Próxima tela" title="Próxima tela (→)"
                 disabled={index === sequence.length - 1} onClick={() => step(1)}><ChevronRight size={16} /></button>
             </> : (
-              <button type="button" className={headerButton} disabled={!state.history.length}
+              <button type="button" className={headerButton} disabled={!top && !state.history.length}
                 onClick={() => apply(back)}>
                 <ArrowLeft size={15} aria-hidden="true" /> Voltar
               </button>
@@ -200,6 +264,11 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
                 {origins.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
             )}
+            <select aria-label="Dispositivo" title="Dispositivo" className={`${selectClass} w-36`} value={device?.id ?? ""}
+              onChange={(event) => setDevice(devices.find((item) => item.id === event.target.value) ?? null)}>
+              <option value="">Sem dispositivo</option>
+              {devices.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.width} × {item.height}</option>)}
+            </select>
             <select aria-label="Escala" title="Escala" className={selectClass} value={mode}
               onChange={(event) => setMode(event.target.value as PresentationScale)}>
               <option value="auto">Automática</option>
@@ -240,33 +309,42 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
         )}
       </>}
       {fullscreenError && <p role="alert" className="p-2 text-center text-xs">{fullscreenError}</p>}
-      <div className={hidden ? "min-h-0 flex-1" : "min-h-0 flex-1 p-6"}>
-        <div ref={stage} tabIndex={-1} data-reveal={hints === "always" || reveal || undefined}
-          className="braid-scroll flex h-full select-none overflow-auto outline-none"
+      {(layoutError || overlayLayout.error) && <p role="alert" className="p-2 text-center text-xs">{overlayLayout.error ?? layoutError}</p>}
+      <div className={hidden ? "relative min-h-0 flex-1" : "relative min-h-0 flex-1 m-6"}>
+        <div ref={stage} data-prototype-stage="" tabIndex={-1} data-reveal={hints === "always" || reveal || undefined}
+          className={`braid-scroll flex h-full select-none outline-none ${top ? "overflow-hidden" : "overflow-auto"}`}
           onFocus={(event) => { focused.current = event.target.getAttribute("data-fig-layer"); }}
           {...input}>
-          {current && scale > 0 ? (
-            <div className="relative m-auto shrink-0 overflow-hidden"
-              style={{ width: current.width * scale, height: current.height * scale }}>
+          {layout && frame && scale > 0 ? (
+            <div inert={!!top} className="relative m-auto shrink-0 overflow-hidden"
+              style={{ width: frame.width * scale, height: frame.height * scale }}>
               {previous && (
                 <div key={`${previous.id}-${state.step}-from`} ref={leaving} inert className="absolute inset-0">
-                  <Screen screen={previous} images={doc.images} scale={presentationScale(previous, size, mode)} hotspots={NO_HOTSPOTS} />
+                  <Screen screen={previous} images={doc.images} scale={device ? scale : presentationScale(previous, size, mode)} hotspots={NO_HOTSPOTS} />
                 </div>
               )}
-              <div key={`${current.id}-${state.step}`} ref={entering} className="absolute inset-0">
-                <div data-playing=""><Screen screen={current} images={doc.images} scale={scale} hotspots={hotspots} /></div>
-                {replaced && (
+              <div key={`${layout.id}-${state.step}`} ref={entering} className="absolute inset-0"
+                data-device-scroll={device ? "" : undefined} data-prototype-stage={device ? "" : undefined}
+                style={device ? { overflow: "auto", scrollbarWidth: "none" } : undefined}>
+                <div data-playing-base="" data-playing={top ? undefined : ""} data-scroll-x={initialScroll?.x}
+                  data-scroll-y={initialScroll?.y} className="relative overflow-hidden"
+                  style={{ width: layout.width * scale, height: layout.height * scale }}>
+                  <Screen screen={layout} images={doc.images} scale={scale} hotspots={baseHotspots} />
+                </div>
+                {replaced && !top && (
                   <div key={state.swaps} ref={fading} inert className="absolute inset-0">
                     <Screen screen={replaced} images={doc.images} scale={scale} hotspots={NO_HOTSPOTS} />
                   </div>
                 )}
               </div>
             </div>
-          ) : !current && (
+          ) : !base && (
             <p role="alert" className="m-auto text-sm text-muted">
               Esta tela foi excluída. Reinicie o fluxo ou feche a reprodução.
             </p>
           )}
+          {state.overlays.map((entry, index) => overlay(entry, `${index}-${entry.screenId}`))}
+          {closing && overlay(closing, "closing", true)}
         </div>
       </div>
     </dialog>

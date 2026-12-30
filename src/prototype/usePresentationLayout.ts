@@ -32,6 +32,6 @@ export function usePresentationLayout(screen: FigNode | null, device: Device | n
   }, [request]);
 
   return result?.request === request
-    ? { screen: result.screen, error: result.error }
-    : { screen: request?.screen ?? null, error: request?.error ?? null };
+    ? { screen: result.screen, error: result.error, pending: false }
+    : { screen: request?.screen ?? null, error: request?.error ?? null, pending: !!request?.layers.length };
 }
