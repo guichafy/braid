@@ -112,10 +112,14 @@ export function SettingsDialog({
     apiKey !== (savedApiKeyEnv ? config.env[savedApiKeyEnv] ?? "" : "");
   const hasDraft = useRef(unsaved);
   hasDraft.current = unsaved;
+  /** Until the answer nobody knows whether the draft was saved, so nothing changes it and nothing closes the dialog. */
+  const isSaving = useRef(saving);
+  isSaving.current = saving;
   /** What waits for the person to give up the draft. */
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   /** Every way out but **Cancelar**, which already says it, and saving. */
   const leave = useCallback((go: () => void) => {
+    if (isSaving.current) return;
     if (hasDraft.current) setLeaving(() => go);
     else go();
   }, []);
@@ -212,7 +216,7 @@ export function SettingsDialog({
     };
     // Escape and, where `closedby` exists, a click outside.
     const handleCancel = (event: Event) => {
-      if (event.target !== dialog || !hasDraft.current) return;
+      if (event.target !== dialog || !(hasDraft.current || isSaving.current)) return;
       event.preventDefault();
       leave(close);
     };
@@ -319,11 +323,20 @@ export function SettingsDialog({
     };
   }
 
+  /** What had the focus, which the browser takes away from a disabled field. */
+  const focused = useRef<Element | null>(null);
+  useEffect(() => {
+    if (saving) return;
+    if (dialogRef.current?.open && focused.current instanceof HTMLElement) focused.current.focus();
+    focused.current = null;
+  }, [saving]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving || mustConfirm || mustConfirmNpx || permissions.invalid || missingCustomBinary) {
       return;
     }
+    focused.current = document.activeElement;
     setSaving(true);
     setError(null);
     try {
@@ -343,7 +356,8 @@ export function SettingsDialog({
       className="braid-dialog"
       // The same height in every section, also in the one without a footer.
       style={{ maxWidth: "min(860px, calc(100vw - 32px))", height: 840 }}
-      {...({ closedby: "any" } as Record<string, string>)}
+      // Chromium closes at the third Escape in a row even if the page refuses, so `cancel` alone is not enough while saving.
+      {...({ closedby: saving ? "none" : "any" } as Record<string, string>)}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-4">
         <h1 id={titleId} className="text-sm font-semibold text-ink">
@@ -352,8 +366,9 @@ export function SettingsDialog({
         <button
           type="button"
           aria-label="Fechar configurações"
+          disabled={saving}
           onClick={() => leave(close)}
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink disabled:opacity-45"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -389,7 +404,8 @@ export function SettingsDialog({
           {CODE_EDITORS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
       </div>
-      <form id={formId} onSubmit={handleSubmit} className="space-y-4">
+      <form id={formId} onSubmit={handleSubmit}>
+      <fieldset disabled={saving} className="min-w-0 space-y-4">
         {session.connected && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-selected px-3 py-2 text-accent">
             <strong>Sessão atual · {modelName(session) ?? "Modelo não informado"}</strong>
@@ -730,6 +746,7 @@ export function SettingsDialog({
             />
           </div>
         )}
+      </fieldset>
       </form>
       </div>
       {open && (visited || inDefaults) && (
@@ -740,8 +757,9 @@ export function SettingsDialog({
         {error && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-danger">{error}</p>}
         <button
           type="button"
-          onClick={() => dialogRef.current?.close()}
-          className="min-h-8 shrink-0 rounded-lg border border-line px-3.5 py-1.5 text-xs text-body hover:bg-surface"
+          disabled={saving}
+          onClick={close}
+          className="min-h-8 shrink-0 rounded-lg border border-line px-3.5 py-1.5 text-xs text-body hover:bg-surface disabled:opacity-45"
         >
           Cancelar
         </button>
