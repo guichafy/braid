@@ -10,20 +10,34 @@ test("outgoing screens move above the destination and retrace their path on Back
   for (const [transition, exit, behind] of [
     ["MOVE_OUT_TO_LEFT", "translateX(-100%)", "none"],
     ["MOVE_OUT_TO_BOTTOM", "translateY(100%)", "none"],
-    ["SLIDE_OUT_TO_TOP", "translateY(-100%)", "translateY(30%)"],
-    ["SLIDE_OUT_TO_RIGHT", "translateX(100%)", "translateX(-30%)"],
+    ["SLIDE_OUT_TO_TOP", "translateY(-100%)", "translateY(25%)"],
+    ["SLIDE_OUT_TO_RIGHT", "translateX(100%)", "translateX(-25%)"],
   ]) {
     const out = { ...link, transition };
     assert.equal(supportsTransition(out), true);
     const forward = transitionFrames(out, false);
     assert.equal(forward.enterOnTop, false);
     assert.deepEqual(forward.leave, [{ transform: "none" }, { transform: exit }]);
-    assert.deepEqual(forward.enter, [{ transform: behind }, { transform: "none" }]);
+    assert.deepEqual(forward.enter, transition.startsWith("SLIDE") ? [
+      { transform: behind, filter: "brightness(0.5)" },
+      { transform: "none", filter: "brightness(1)" },
+    ] : [{ transform: behind }, { transform: "none" }]);
     const back = transitionFrames(out, true);
     assert.equal(back.enterOnTop, true);
     assert.deepEqual(back.enter, forward.leave.toReversed());
     assert.deepEqual(back.leave, forward.enter.toReversed());
   }
+});
+
+test("Slide dims the receding screen and moves it a quarter of the foreground distance", () => {
+  const slide = { ...link, transition: "SLIDE_FROM_RIGHT" };
+  const forward = transitionFrames(slide, false);
+  assert.deepEqual(forward.enter, [{ transform: "translateX(100%)" }, { transform: "none" }]);
+  assert.deepEqual(forward.leave, [
+    { transform: "none", filter: "brightness(1)" },
+    { transform: "translateX(-25%)", filter: "brightness(0.5)" },
+  ]);
+  assert.deepEqual(transitionFrames(slide, true).enter, forward.leave.toReversed());
 });
 
 test("back curves allow anticipation and overshoot, and hold waits for the end", () => {

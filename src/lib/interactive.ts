@@ -175,6 +175,21 @@ const center = (trail: FigNode[]) => {
   };
 };
 
+/** Follow the same named path in the destination, excluding the frames' Canvas positions. */
+export function screenDisplacement(trail: FigNode[], destination: FigNode) {
+  const target = [destination];
+  for (let i = 1; i < trail.length; i++) {
+    const parent = trail[i - 1];
+    const index = matching(parent, parent.children.indexOf(trail[i]), target[i - 1]);
+    const child = target[i - 1].children[index];
+    if (!child?.visible || child.nodeType !== trail[i].nodeType) return;
+    target.push(child);
+  }
+  if (trail.length < 2) return;
+  const from = center(trail.slice(1)), to = center(target.slice(1));
+  return { x: to.x - from.x, y: to.y - from.y };
+}
+
 /** How far a layer of the instance moves when the instance changes to another variant. */
 export function displacement(screen: FigNode, hostId: string, layerId: string, destinationId: string, doc: Components): { x: number; y: number } {
   const next = counterpartTrail(screen, hostId, layerId, destinationId, doc);

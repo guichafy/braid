@@ -2,7 +2,7 @@ import type { FigNode, Paint, RgbaColor } from "../types";
 import { embedImages } from "../lib/figImages";
 import { fontStack, italicText, layoutText, measureInBrowser, type MeasureText } from "../lib/textLayout";
 import { drawShape2D, drawText2D, paintChildren2D, traceRoundedPath2D } from "./SkiaCanvasRenderer";
-import { figmaBlendMode, flattenSolids, isSolid, layerPaths, linearGradientLine, mirrorTransform, splitAtMask, strokeCap, strokeJoin, textBaseline, visiblePaints } from "../lib/figmaGeometry";
+import { figmaBlendMode, flattenSolids, isSolid, layerPaths, linearGradientLine, mirrorTransform, paintStrokeOutline, splitAtMask, strokeCap, strokeJoin, textBaseline, visiblePaints } from "../lib/figmaGeometry";
 
 function rgbaToCss(c: RgbaColor, opacity = 1): string {
   const r = Math.round(c.r * 255);
@@ -90,6 +90,7 @@ export function exportNodeToSvg(
 
   const renderNode = (node: FigNode, isRoot: boolean): string => {
     if (!node.visible) return "";
+    node = paintStrokeOutline(node);
     const x = isRoot ? 0 : node.x;
     const y = isRoot ? 0 : node.y;
     const w = Math.max(node.width, 1);

@@ -187,7 +187,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     entering.current.style.zIndex = frames.enterOnTop ? "1" : "0";
     leaving.current.style.zIndex = frames.enterOnTop ? "0" : "1";
     const animations = previous && layout && state.motion && usesSmartAnimate(state.motion.link)
-      ? smartAnimate(previous, layout, leaving.current, entering.current.querySelector<HTMLElement>("[data-playing-base]")!, timing)
+      ? smartAnimate(previous, layout, leaving.current, entering.current.querySelector<HTMLElement>("[data-playing-base]")!, timing, state.motion)
       : [entering.current.animate(frames.enter, timing), leaving.current.animate(frames.leave, timing)];
     bindDragAnimations(animations);
     animations[0].onfinish = () => setSettledStep(state.step);
@@ -224,7 +224,8 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     return () => clearTimeout(timer);
   }, [reveal]);
 
-  const { bindDragAnimations, ...input } = usePrototypeInput(doc, state, apply, () => hints === "click" && setReveal(true));
+  const { bindDragAnimations, ...input } = usePrototypeInput(doc, state, !!previous || !!replaced,
+    apply, () => hints === "click" && setReveal(true));
 
   const initialScroll = !layout?.scrollDirection || layout.scrollDirection === "NONE" ? layout?.scrollOffset : undefined;
   const frame = device ?? layout;

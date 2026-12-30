@@ -200,6 +200,22 @@ test("a pasted frame renders consistently in the canvas and SVG export", async (
       const svg = exportNodeToSvg({ ...avatar, nodeType: "INSTANCE", name: "LaranjaInput", fills: [] });
       assert.doesNotMatch(svg, />LaranjaInput<\/text>/);
     });
+    await t.test("a horizontal arrow's expanded stroke is filled only once", async () => {
+      const { DomSvgRenderer } = await vite.ssrLoadModule("/src/canvas/DomSvgRenderer.tsx");
+      const { createElement } = await import("react");
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      const node = { ...avatar, nodeType: "VECTOR", x: 0, y: 0, height: 0, effects: [], fills: [], strokeWeight: 2,
+        vectorNetwork: { vertices: [], segments: [], regions: [], drawnSize: [100, 0] },
+        strokes: [{ visible: true, paintType: "SOLID", opacity: 1, color: stops[0].color }],
+        vectorPaths: [{ data: "M 0 1 L 33 1 L 33 -1 L 0 -1 Z", isStroke: true, windingRule: "nonzero" }] };
+      const dom = renderToStaticMarkup(createElement(DomSvgRenderer, { rootFrame: node, pan: { x: 0, y: 0 }, zoom: 1 }));
+      for (const svg of [exportNodeToSvg(node), dom]) {
+        assert.match(svg, /<path [^>]*fill="rgba\(0, 0, 0, 1\)"/);
+        assert.doesNotMatch(svg, /stroke-width/);
+      }
+      assert.equal(node.vectorPaths[0].isStroke, true);
+      assert.match(exportNodeToSvg({ ...node, vectorNetwork: null }), /stroke-width="2"/);
+    });
     await t.test("the open trend line preserves rounded caps and joins", () => {
       const svg = exportNodeToSvg({
         ...avatar, nodeType: "VECTOR", fills: [], strokeWeight: 3,

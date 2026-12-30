@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, readPixels } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -631,4 +631,58 @@ test("pinned timers keep their deadline and read the current document after unre
   await button(page, "Remover fluxo").click();
   await page.clock.fastForward(35000);
   await expect(preview(page).locator('[data-fig-layer="login-0-text"]')).toHaveText("2");
+});
+
+test("Push with Smart Animate moves unmatched layers by the screen width and respects fixed layers on Back", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    Object.assign(login.children[0].interactions[0], {
+      transition: "PUSH_FROM_RIGHT", durationMs: 4000, easing: "LINEAR",
+      source: { actions: [{ transitionShouldSmartAnimate: true }] },
+    });
+    const fixed = "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME";
+    for (const screen of [login, dashboard]) {
+      const copy = { ...screen.children[0], interactions: [], children: [], y: 300, width: 60 };
+      const x = screen === login ? 10 : 90;
+      screen.children.push(
+        { ...copy, id: screen.id + "-marker", name: "Marker", x },
+        { ...copy, id: screen.id + "-bar", name: "Bar", y: 0, x, scrollBehavior: fixed },
+        { ...copy, id: screen.id + "-badge", name: screen.id + " badge", y: 400, scrollBehavior: fixed },
+      );
+    }
+    login.children[0].fills[0].color = { r: 1, g: 0, b: 0, a: 1 };
+    dashboard.children[0].fills[0].color = { r: 0, g: 1, b: 0, a: 1 };
+    dashboard.children[0].rotation = -15;
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Escala").selectOption("actual");
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  for (const destination of ["dashboard", "login"]) {
+    if (destination === "login") await button(dialog, "Voltar").click();
+    const root = dialog.locator(`[data-playing] [data-fig-layer="${destination}"]`);
+    const result = await root.evaluate((screen) => {
+      const dialog = screen.closest("dialog");
+      for (const animation of dialog.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = 2000;
+      }
+      const layer = (id) => dialog.querySelector(`[data-fig-layer="${id}"]`);
+      const x = (id) => Math.round(layer(id).getBoundingClientRect().left - screen.getBoundingClientRect().left);
+      return {
+        login: x("login-0"), dashboard: x("dashboard-0"),
+        rotation: getComputedStyle(layer("dashboard-0")).transform,
+        marker: x(screen.dataset.figLayer + "-marker"),
+        bar: x(screen.dataset.figLayer + "-bar"),
+        badge: getComputedStyle(layer(screen.dataset.figLayer + "-badge")).opacity,
+      };
+    });
+    expect(result).toMatchObject({ login: 40 - 195, dashboard: 40 + 195, marker: 50, bar: destination === "login" ? 10 : 90, badge: "0.5" });
+    expect(result.rotation).not.toBe("none");
+    // The opaque screen fill must not cover the outgoing card.
+    const { x, y } = await root.boundingBox();
+    const strip = await page.screenshot({ clip: { x, y: y + 110, width: 390, height: 4 } });
+    expect(await readPixels(page, strip.toString("base64"), [[.15, .5], [.7, .5]])).toEqual(["255,0,0", "0,255,0"]);
+  }
 });

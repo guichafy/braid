@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import CanvasKitInit, { type CanvasKit, type Surface } from "canvaskit-wasm";
 import canvaskitWasmUrl from "canvaskit-wasm/bin/canvaskit.wasm?url";
-import { buildFrameGeometryIndex, figmaBlendMode, flattenSolids, imageDrawRect, isRadial, isSolid, layerPaths, linearGradientLine, mirrorTransform, splitAtMask, strokeCap, strokeJoin, textBaseline, visiblePaints } from "../lib/figmaGeometry";
+import { buildFrameGeometryIndex, figmaBlendMode, flattenSolids, imageDrawRect, isRadial, isSolid, layerPaths, linearGradientLine, mirrorTransform, paintStrokeOutline, splitAtMask, strokeCap, strokeJoin, textBaseline, visiblePaints } from "../lib/figmaGeometry";
 import type { NodeBounds } from "../lib/figmaGeometry";
 import { imagesOf } from "../lib/figImages";
 import { cssFont, forgetTextLayouts, listenToTypography, savedTextLayout } from "../lib/textLayout";
@@ -449,6 +449,7 @@ function makeSkiaRRect(ck: CanvasKit, w: number, h: number, node: FigNode) {
 function paintNodeSkia(scene: SkiaScene, node: FigNode, isRoot: boolean) {
   const { ck, canvas, visibleSet, optimisticRect } = scene;
   if (!node.visible || !visibleSet.has(node.id)) return;
+  node = paintStrokeOutline(node);
 
   const isOpt = optimisticRect?.nodeId === node.id;
   const x = isRoot ? 0 : isOpt ? optimisticRect.localX : node.x;
@@ -947,6 +948,7 @@ export function drawShape2D(
   h: number,
   images?: ReadonlyMap<string, HTMLImageElement>
 ) {
+  node = paintStrokeOutline(node);
   ctx.globalCompositeOperation = figmaBlendMode(node.blendMode) ?? "source-over";
   const strokeColor = flattenSolids(node.strokes);
   if (node.nodeType === "LINE") {

@@ -187,6 +187,19 @@ pub(crate) fn render_with_images(
         if !node.visible || node.opacity <= 0. {
             return Ok(String::new());
         }
+        // As in paintStrokeOutline, a saved closed stroke beside its network already has width.
+        if node.node_type == "VECTOR"
+            && node.vector_network.is_some()
+            && !node.vector_paths.is_empty()
+            && node.vector_paths.iter().all(|p| p.is_stroke && p.data.trim_end().ends_with('Z'))
+        {
+            let mut outline = node.clone();
+            outline.fills = std::mem::take(&mut outline.strokes);
+            for path in &mut outline.vector_paths {
+                path.is_stroke = false;
+            }
+            return walk(&outline, is_root, defs);
+        }
         let x = if is_root { 0.0 } else { node.x };
         let y = if is_root { 0.0 } else { node.y };
         let w = node.width.max(1.0);
@@ -341,6 +354,31 @@ pub(crate) fn render_with_images(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizontal_arrow_outline_is_not_stroked_twice() {
+        let mut node = crate::figma::shadcn_kit::make_frame(
+            "a".into(), "d", "Arrow", 0., 0., 33., 0., Some("#112233"), None,
+        );
+        node.node_type = "VECTOR".into();
+        node.strokes = std::mem::take(&mut node.fills);
+        node.stroke_weight = 2.;
+        node.vector_network = Some(crate::figma::vectors::VectorNetwork {
+            vertices: vec![],
+            segments: vec![],
+            regions: vec![],
+            drawn_size: Some([100., 0.]),
+        });
+        node.vector_paths.push(crate::figma::vectors::VectorPathData {
+            data: "M 0 1 L 33 1 L 33 -1 L 0 -1 Z".into(),
+            winding_rule: "nonzero".into(),
+            is_stroke: true,
+            stroke_cap: None,
+            stroke_join: None,
+        });
+        let svg = render_node_to_svg_rust(&node);
+        assert!(svg.contains("fill=\"#112233\"") && !svg.contains("stroke-width"), "{svg}");
+    }
 
     #[test]
     fn native_svg_wraps_and_truncates_text_using_the_canvas_layout() {

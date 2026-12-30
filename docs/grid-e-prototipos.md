@@ -23,7 +23,11 @@ O reprodutor reconhece as chaves da biblioteca e usa elementos HTML locais com s
 
 Em **Transição**, selecione **Smart Animate**. Dê às camadas o mesmo nome, tipo e caminho de grupos nas duas telas ou variantes. Nomes repetidos entre irmãos seguem a ordem das camadas. Experimente manter o nome de um botão e mudar sua posição, largura, cor ou raio na tela seguinte.
 
-O reprodutor interpola as camadas correspondentes. As demais aparecem ou desaparecem gradualmente. Conteúdos incompatíveis, como textos diferentes, usam dissolução. O ritmo pode usar curvas de antecipação, ultrapassagem, espera ou mola. A reprodução aproxima as molas por amostragem e aceita curvas cúbicas personalizadas válidas que já estejam no arquivo. A preferência de movimento reduzido desativa a animação.
+O reprodutor interpola as camadas correspondentes. Quando há várias cores sólidas no fundo de uma instância, ele combina as tintas antes de animar a cor. Assim, os elementos internos continuam se movendo durante a troca de variante. As demais aparecem ou desaparecem gradualmente. Conteúdos incompatíveis, como textos diferentes, usam dissolução. O ritmo pode usar curvas de antecipação, ultrapassagem, espera ou mola. A reprodução aproxima as molas por amostragem e aceita curvas cúbicas personalizadas válidas que já estejam no arquivo. A preferência de movimento reduzido desativa a animação.
+
+Ao arrastar uma camada que muda de posição entre telas, o controle acompanha o ponteiro pelo percurso até o destino. Por exemplo, se um botão de 55 px se desloca 225 px, arraste 225 px na escala de 100% para completar o movimento. Um ícone decorativo sobre o botão deixa o gesto passar. Ao desenhar setas com contorno fechado já calculado pelo Figma e rede vetorial, o Braid preenche o contorno uma única vez.
+
+Em arquivos do Figma que combinam Smart Animate com uma transição direcional, as camadas sem par seguem a transição principal. As camadas fixas com par ficam no lugar e as fixas sem par usam dissolução. Em **Deslizar**, o fundo se desloca um quarto da tela e perde metade do brilho. Ao voltar, o movimento se inverte.
 
 ## Executar ações importadas
 

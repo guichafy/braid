@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { figmaBlendMode, flattenSolids, isRadial, isSolid, layerPaths, linearGradientLine, mirrorTransform, splitAtMask, strokeCap, strokeJoin, visiblePaints } from "../lib/figmaGeometry";
+import { figmaBlendMode, flattenSolids, isRadial, isSolid, layerPaths, linearGradientLine, mirrorTransform, paintStrokeOutline, splitAtMask, strokeCap, strokeJoin, visiblePaints } from "../lib/figmaGeometry";
 import { embedImages, embeddedImages, type FigImages } from "../lib/figImages";
 import { fontStack, italicText, listenToTypography, nativeLayout, typographyRevision } from "../lib/textLayout";
 import { PrototypeScroll } from "../prototype/PrototypeScroll";
@@ -159,10 +159,14 @@ function NodeSurface({
 }) {
   if (!node.visible) return null;
 
+  node = paintStrokeOutline(node);
   const isRoot = rootScale != null;
   const hotspot = hotspots?.get(node.id);
   const layerProps = {
     "data-fig-layer": node.id,
+    // Decorative leaves such as an arrow above a drag handle must let the gesture through.
+    ...(hotspots && !isRoot && !hotspot && !node.instanceRef && !node.interactions?.length && !node.children.length &&
+      { className: "pointer-events-none" }),
     ...(hotspot && { "data-hotspot": "", role: "button", tabIndex: 0, "aria-label": hotspot.label }),
   };
 
@@ -317,7 +321,9 @@ function NodeSurface({
   // The first color or gradient is the background of the layer. The other paints go over it.
   const [first] = node.nodeType === "TEXT" ? [] : fills;
   const base = first && first.paintType !== "IMAGE" ? first : undefined;
-  const above = node.nodeType === "TEXT" ? [] : fills.slice(base ? 1 : 0);
+  // Smart Animate needs one interpolable background for a stack of solid paints.
+  const combined = hotspots && fills.length > 1 && fills.every(isSolid) && solidFill;
+  const above = node.nodeType === "TEXT" || combined ? [] : fills.slice(base ? 1 : 0);
   const style: CSSProperties = {
     position: isRoot ? "relative" : "absolute",
     left: x,
@@ -325,7 +331,7 @@ function NodeSurface({
     ...pinned,
     width,
     height,
-    ...(base && paintToCssBackground(base, width, height)),
+    ...(base && (combined ? { backgroundColor: combined } : paintToCssBackground(base, width, height))),
     borderRadius,
     opacity: node.opacity,
     transform,
