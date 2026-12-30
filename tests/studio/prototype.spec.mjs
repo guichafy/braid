@@ -315,9 +315,12 @@ test("returning to a long page restores its position and restarting clears it", 
   await button(page, "Remover fluxo").click();
   await button(page, "Reproduzir").click();
   const dialog = player(page);
-  const stage = dialog.locator(".braid-scroll").last();
+  const stage = dialog.locator("[data-prototype-stage]");
+  const enter = button(dialog, "Entrar. Ir para Dashboard");
+  await expect(enter).toBeVisible();
   await stage.evaluate((element) => { element.scrollTop = 1000; });
-  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await expect(stage).toHaveJSProperty("scrollTop", 1000);
+  await enter.click();
   await button(dialog, "Voltar").click();
   await expect.poll(() => stage.evaluate((element) => element.scrollTop)).toBe(1000);
   await button(dialog, "Reiniciar").click();

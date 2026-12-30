@@ -140,7 +140,7 @@ test("a long prototype keeps fixed and sticky layers in the stage as it scrolls"
   });
   await button(page, "Reproduzir").click();
   const stage = player(page).locator("[data-prototype-stage]").first();
-  await expect(stage).toBeVisible();
+  await expect(played(page, "sticky")).toBeVisible();
   const { y } = await stage.boundingBox();
   await stage.evaluate((el) => el.scrollTop = 220);
   await expect.poll(async () => (await played(page, "sticky").boundingBox()).y).toBeCloseTo(y);
