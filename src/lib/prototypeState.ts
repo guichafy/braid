@@ -36,36 +36,69 @@ function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
     source: { ...object(link.source), actions: [action] } };
 }
 
+function targetVariable(action: Kiwi) {
+  return id(object(action.targetVariable).id) ?? id(action.targetVariableID);
+}
+
 /** Inspect every branch without evaluating it or changing which branch playback takes. */
-export function stateWarnings(link: PrototypeLink, inspect: (action: PrototypeLink, screenId?: string) => string): string {
+export function stateWarnings(doc: Components, link: PrototypeLink, inspect: (action: PrototypeLink, screenId?: string) => string): string {
   const warnings = new Set<string>();
+  let refs: ReturnType<typeof environment> | undefined;
+  const references = () => refs ??= environment(doc, { values: {}, modes: {} });
   let budget = 512;
-  function visit(items: unknown[], depth: number, path: string, screens: string[]): boolean {
-    if (items.length > 128 || depth > 16) return false;
+  function checkValue(raw: unknown, path: string, depth = 0): boolean {
+    if (--budget < 0 || depth > 24) return false;
+    const data = object(object(raw).value ?? raw);
+    if (data.alias && !references().variables.has(id(data.alias) ?? "")) warnings.add(path + "A variável não foi encontrada.");
+    const args = list(object(data.expressionValue).expressionArguments);
+    return args.length <= 3 && args.every((arg) => checkValue(arg, path, depth + 1));
+  }
+  function visit(items: unknown[], depth: number, path: string, stacks: string[][]): string[][] | undefined {
+    if (items.length > 128 || depth > 16) return;
     for (const raw of items) {
-      if (--budget < 0) return false;
+      if (--budget < 0) return;
       const action = object(raw);
       const kind = action.connectionType;
       if (kind === "CONDITIONAL") {
         const branches = list(action.conditionalActions);
-        if (branches.length > 128 || !branches.length) return false;
+        if (branches.length > 128 || !branches.length) return;
+        // A shared continuation can run on any branch's final screen, including fallthrough without Else.
+        const exits = new Map<string, string[]>();
         for (const [i, branch] of branches.entries()) {
-          if (!visit(list(object(branch).actions), depth + 1, `${path}Ramo ${i + 1}. `, [...screens])) return false;
+          const label = `${path}Ramo ${i + 1}. `;
+          const condition = object(branch).condition ?? list(action.conditions)[i];
+          if (condition != null && !checkValue(condition, label)) return;
+          const result = visit(list(object(branch).actions), depth + 1, label, stacks);
+          if (!result || (budget -= result.length) < 0) return;
+          for (const stack of result) exits.set(JSON.stringify(stack), stack);
+          if (i === branches.length - 1 && condition != null) {
+            for (const stack of stacks) exits.set(JSON.stringify(stack), stack);
+          }
         }
-      } else if (kind !== "SET_VARIABLE" && kind !== "SET_VARIABLE_MODE") {
+        stacks = [...exits.values()];
+      } else if (kind === "SET_VARIABLE") {
+        if (!references().variables.has(targetVariable(action) ?? "")) warnings.add(path + "A variável não foi encontrada.");
+        if (!checkValue(action.targetVariableData ?? action.targetVariableValue, path)) return;
+      } else if (kind === "SET_VARIABLE_MODE") {
+        const mode = references().targetMode(action);
+        if (typeof mode === "string") warnings.add(path + mode);
+      } else {
         const nav = navigationOf(link, action);
-        const issue = inspect(nav, screens.at(-1));
-        if (issue) warnings.add(path + issue);
-        if (nav.action === "CLOSE" || nav.action === "BACK" || nav.action === "SWAP") screens.pop();
-        if (nav.destinationId && ["OVERLAY", "SWAP", "NAVIGATE"].includes(nav.action)) {
-          if (nav.action === "NAVIGATE") screens.length = 0;
-          screens.push(nav.destinationId);
+        budget -= stacks.length - 1;
+        if (budget < 0) return;
+        for (const stack of stacks) {
+          const issue = inspect(nav, stack.at(-1));
+          if (issue) warnings.add(path + issue);
         }
+        if (["CLOSE", "BACK", "SWAP"].includes(nav.action)) stacks = stacks.map((stack) => stack.slice(0, -1));
+        const to = nav.destinationId;
+        if (to && nav.action === "NAVIGATE") stacks = [[to]];
+        if (to && ["OVERLAY", "SWAP"].includes(nav.action)) stacks = stacks.map((stack) => [...stack, to]);
       }
     }
-    return true;
+    return stacks;
   }
-  if (!visit(list(object(link.source).actions), 0, "", [])) warnings.add("Não foi possível verificar toda a sequência.");
+  if (!visit(list(object(link.source).actions), 0, "", [[]])) warnings.add("Não foi possível verificar toda a sequência.");
   return [...warnings].join(" ");
 }
 
@@ -109,7 +142,15 @@ function environment(doc: Components, state: LocalState) {
     if (alias) return read(alias, modes, depth + 1);
     return scalar(raw) ? raw : undefined;
   }
-  return { variables, collections, read };
+  function targetMode(action: Kiwi) {
+    const group = id(action.targetVariableSetID);
+    const mode = id(action.targetVariableModeID);
+    const collection = group && collections.get(group);
+    if (!group || !collection) return "A coleção de variáveis não foi encontrada.";
+    if (!mode || !collection.modes.some((item) => item.modeId === mode)) return "O modo não foi encontrado nesta coleção.";
+    return { group, mode };
+  }
+  return { variables, targetMode, read };
 }
 
 function calculate(op: unknown, a: Scalar, b?: Scalar): Scalar | undefined {
@@ -140,7 +181,7 @@ function calculate(op: unknown, a: Scalar, b?: Scalar): Scalar | undefined {
 export function executeActions(doc: Components, link: PrototypeLink, previous?: LocalState,
   inherited: Record<string, string> = {}) {
   const state = { values: { ...previous?.values }, modes: { ...previous?.modes } };
-  const { variables, collections, read } = environment(doc, state);
+  const { variables, targetMode, read } = environment(doc, state);
   let budget = 512;
   let changed = false;
   const navigations: PrototypeLink[] = [];
@@ -173,7 +214,7 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
       const action = object(raw);
       switch (action.connectionType) {
         case "SET_VARIABLE": {
-          const target = id(object(action.targetVariable).id) ?? id(action.targetVariableID);
+          const target = targetVariable(action);
           const variable = target && variables.get(target);
           const value = evaluate(action.targetVariableData ?? action.targetVariableValue, 0);
           if (!variable || value === undefined || !matches(variable, value)) return false;
@@ -182,10 +223,9 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
           break;
         }
         case "SET_VARIABLE_MODE": {
-          const group = id(action.targetVariableSetID);
-          const mode = id(action.targetVariableModeID);
-          if (!group || !mode || !collections.get(group)?.modes.some((item) => item.modeId === mode)) return false;
-          state.modes[group] = mode;
+          const target = targetMode(action);
+          if (typeof target === "string") return false;
+          state.modes[target.group] = target.mode;
           changed = true;
           break;
         }

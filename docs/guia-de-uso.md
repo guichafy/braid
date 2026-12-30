@@ -172,13 +172,15 @@ Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da c
 - Em **Escala**, escolha **Automática**, **100%**, **Ajustar à largura** ou **Caber na janela**. A opção automática mantém páginas longas roláveis.
 - Em **Dicas de clique**, escolha se as áreas clicáveis ficam destacadas sempre, ao clicar fora delas ou nunca. A navegação por teclado continua disponível.
 - Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
-- Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O diagnóstico examina também ramos de condições sem executar expressões. Uma sequência que aponta para uma tela ou variante inválida é cancelada sem aplicar mudanças parciais.
+- Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O inspetor e a prévia verificam se as variáveis, coleções e modos existem no documento ou nas bibliotecas abertas. Depois de uma condição, o diagnóstico verifica os destinos em cada tela possível, sem executar expressões. Se a sequência executada tiver uma referência inválida, a reprodução cancela toda a sequência.
 
 A reprodução não altera o documento. A opção de movimento reduzido do sistema desativa as transições.
 
 ### Editar com a prévia aberta
 
 Clique em **Fixar prévia** para manter a tela atual ao lado do inspetor. Você pode mudar uma ligação e testá-la sem reiniciar o fluxo. A prévia ajusta a escala ao espaço disponível. Enquanto o foco estiver nela, os atalhos de edição não alteram o Canvas. Com o foco no editor, uma transição automática deixa a pessoa continuar digitando. Alterar uma ligação temporizada reinicia a contagem. Editar outra camada mantém o prazo e a ação usa o documento atualizado.
+
+Se você excluir o overlay aberto, a prévia volta ao overlay anterior ou à tela de fundo. Se excluir a tela inicial, **Reiniciar** procura outra tela pelo mesmo critério de **Reproduzir**. Quando não restarem telas, feche a prévia para continuar.
 
 Use **Expandir prévia** ou **Reproduzir** para retomar a apresentação na mesma tela, com a escala e o histórico da sessão. Para começar de novo em outra camada, escolha **Reproduzir a partir da seleção** na paleta. **Esc** com foco na prévia, **Fechar** e a troca de arquivo ou projeto encerram a sessão.
 
@@ -201,7 +203,7 @@ Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no 
 
 - Para simular uma confirmação, crie a tela do modal e ligue o botão da tela principal a **Abrir overlay**. Dentro do modal, use **Trocar overlay** para substituir a confirmação ou **Fechar overlay** para descartá-la. **Voltar** fecha primeiro o overlay superior. A tela por baixo mantém os dados preenchidos.
 - Ao importar um protótipo, a posição e o fundo vêm da tela do overlay. O clique fora só fecha quando o arquivo permite. A posição manual usa o deslocamento da ligação em relação à camada de origem.
-- Use **Rolar até** para levar a pessoa a uma camada da mesma tela. Em arquivos importados, as regiões roláveis seguem os eixos do frame e respeitam camadas fixas ou adesivas. **Voltar** recupera a posição anterior, salvo redefinição explícita na ligação. **Reiniciar** limpa as visitas.
+- Use **Rolar até** para levar a pessoa a uma camada da mesma tela. Em frames roláveis aninhados, a ação aplica o deslocamento uma vez e rola os frames externos só o necessário para revelar a camada. Dentro de um overlay, a tela de fundo fica parada. Em arquivos importados, as regiões roláveis seguem os eixos do frame e respeitam camadas fixas ou adesivas. **Voltar** recupera a posição anterior, salvo redefinição explícita na ligação. **Reiniciar** limpa as visitas.
 - Em **Dispositivo**, escolha **Celular** (390 × 844), **Tablet** (768 × 1024) ou **Desktop** (1440 × 900). A seleção simula a área de conteúdo. **Escala** controla seu tamanho na janela. **Sem dispositivo** recupera as dimensões originais.
 
 O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Gatilhos de teclado criados no Figma ficam preservados ao salvar e aparecem na aba, mas ainda não são reproduzidos. [Smart Animate](grid-e-prototipos.md#animar-camadas-entre-telas-ou-variantes) interpola camadas correspondentes na navegação e na troca de variantes. Transições incompatíveis usam dissolução. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, Pin, RotateCcw, X } from "lucide-react";
 import { DomSvgRenderer } from "../canvas/DomSvgRenderer";
-import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
+import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
 import { presentationScale, presentationScreens, type PresentationScale } from "../lib/presentation";
@@ -15,7 +15,6 @@ import { smartAnimate } from "./smartAnimate";
 
 interface PrototypePlayerProps {
   doc: ParsedFigDocument;
-  documents?: ParsedFigDocument[];
   startId: string;
   selectedId: string | null;
   pinned: boolean;
@@ -38,12 +37,7 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
 
 const selectClass = "h-8 min-w-0 max-w-44 rounded-md border border-line bg-workspace px-2 text-xs text-ink";
 
-export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedId, pinned, besideInspector, onPin, onClose }: PrototypePlayerProps) {
-  const doc = useMemo(() => {
-    const sources = [...(documents ?? []).filter((item) => item.role === "design_system" && item !== currentDoc), currentDoc];
-    return { ...currentDoc, variables: sources.flatMap((item) => item.variables ?? []),
-      variableCollections: sources.flatMap((item) => item.variableCollections ?? []) };
-  }, [currentDoc, documents]);
+export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspector, onPin, onClose }: PrototypePlayerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const focusPlayer = useRef(true);
@@ -107,6 +101,12 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   const changed = !!state.local || Object.keys(state.variants).length > 0;
   const { screen: layout, error: layoutError, pending } = usePresentationLayout(base, device, changed);
   const activeOverlay = useMemo(() => top ? shownScreen(doc, state) : null, [doc, top, state.variants, state.local]);
+  useLayoutEffect(() => {
+    if (top && !activeOverlay) {
+      apply(back);
+      setClosing(undefined);
+    }
+  }, [top, activeOverlay]);
   const overlayLayout = usePresentationLayout(activeOverlay, null, changed);
   const current = top ? overlayLayout.screen : layout;
   useLayoutEffect(() => { visible.current = { base: layout, active: current }; }, [layout, current]);
@@ -139,6 +139,11 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   ];
 
   const restart = (screenId: string) => {
+    if (!screens.some((screen) => screen.id === screenId)) {
+      const fallback = startingScreen(doc, selectedId);
+      if (!fallback) return;
+      screenId = fallback;
+    }
     setOrigin(screenId);
     setValues({});
     apply((old) => ({ ...start(screenId), step: old.step + 1, swaps: old.swaps + 1 }));
@@ -300,7 +305,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
           <button type="button" className={compactButton} aria-label="Voltar" title="Voltar"
             disabled={!top && !state.history.length && index <= 0}
             onClick={() => top || state.history.length ? apply(back) : step(-1)}><ArrowLeft size={15} /></button>
-          <button type="button" className={compactButton} aria-label="Reiniciar" title="Reiniciar"
+          <button type="button" className={compactButton} aria-label="Reiniciar" title="Reiniciar" disabled={!screens.length}
             onClick={() => restart(origin)}><RotateCcw size={14} /></button>
           <h2 aria-live="polite" className="min-w-0 flex-1 truncate px-1 text-center text-xs font-semibold">{current?.name ?? "Tela excluída"}</h2>
           <button type="button" className={compactButton} aria-label="Expandir prévia" title="Expandir prévia"
@@ -329,7 +334,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
                 <ArrowLeft size={15} aria-hidden="true" /> Voltar
               </button>
             )}
-            <button type="button" className={headerButton} onClick={() => restart(origin)}>
+            <button type="button" className={headerButton} disabled={!screens.length} onClick={() => restart(origin)}>
               <RotateCcw size={14} aria-hidden="true" /> Reiniciar
             </button>
           </div>
@@ -415,7 +420,8 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
             </div>
           ) : !base && (
             <p role="alert" className="m-auto text-sm text-muted">
-              Esta tela foi excluída. Reinicie o fluxo ou feche a reprodução.
+              {screens.length ? "Esta tela foi excluída. Reinicie o fluxo ou feche a reprodução."
+                : "Não há telas neste documento. Feche a reprodução para continuar."}
             </p>
           )}
           {state.overlays.map((entry, index) => overlay(entry, `${index}-${entry.screenId}`))}

@@ -17,7 +17,7 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 
 ## Invariantes críticos
 
-- **Somente leitura:** `PrototypePlayer` mescla em memória variáveis `design_system` sem mutar o workspace nem marcar `.fig` como `dirty`, respeitando `prefers-reduced-motion`.
+- **Somente leitura:** `App` mescla em memória as variáveis de `design_system` para `PrototypePanel` e `PrototypePlayer`, sem mutar o workspace nem marcar `.fig` como `dirty`. A reprodução respeita `prefers-reduced-motion`.
 - **Lista permitida (`LiveControls.tsx`):** só 7 controles `shadcn:*` (`switch`, `checkbox`, `slider`, `tabs`, `input`, `textarea`, `select`) em HTML nativo — **nunca** monte ou execute código do projeto da pessoa no Estúdio.
 - **Estado e orçamento.** `SET_VARIABLE`, `SET_VARIABLE_MODE`, `CONDITIONAL` e `MULTIPLE` interpretam localmente os dados de `link.source` e aplicam mudanças de estado de forma atômica. Preserve o conteúdo das ações não editáveis e mantenha URLs e código fora da execução. Só o topo da pilha recebe interações. A rolagem e os ajustes do dispositivo pertencem à reprodução. O avaliador TS limita a 512 passos, listas de 128 ações, 16 níveis de condicionais e 24 níveis de expressões. A visita a destinos de troca em Rust compartilha os limites de lista e condicionais. [Avaliador TS](../lib/prototypeState.ts) e [parser Rust](../../src-tauri/src/figma/prototype/mod.rs)
 - **Gestos e herança:** `usePrototypeInput` sintetiza `ON_CLICK` em `pointerdown` + `window` `pointerup`/`pointercancel` (`ON_PRESS` pode desmontar o alvo), ignora `pointermove` estacionário e delega `[data-live-control]`. Em `PrototypePanel`, editar ligação herdada limpa `inherited: false` (override no Rust); herdadas não são excluíveis.

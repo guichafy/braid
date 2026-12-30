@@ -32,6 +32,11 @@ export function scrollDelta(layer: Position, viewport: Position, link: Prototype
   };
 }
 
+// Only the innermost scroller aligns the layer. Ancestors just reveal it.
+function reveal(start: number, size: number, viewport: number) {
+  return start < 0 ? start : Math.max(0, start + Math.min(size, viewport) - viewport);
+}
+
 function scrollToLayer(stage: HTMLElement, request: NonNullable<Playback["scrollTo"]>, scale: number) {
   const active = stage.querySelector<HTMLElement>("[data-playing]");
   const target = active?.querySelector<HTMLElement>(`[data-fig-layer="${CSS.escape(request.layerId)}"]`);
@@ -40,21 +45,32 @@ function scrollToLayer(stage: HTMLElement, request: NonNullable<Playback["scroll
   const animate = link.durationMs > 0 && link.transition !== "INSTANT_TRANSITION" &&
     !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const layer = target.getBoundingClientRect();
-  let x = true, y = true;
-  for (let area = target.parentElement; area && (x || y); area = area.parentElement) {
+  let { left, top } = layer;
+  let alignX = true, alignY = true;
+  for (let area = target.parentElement; area; area = area.parentElement) {
     const inner = area.hasAttribute("data-prototype-scroll");
     if (area.hasAttribute("data-overlay-backdrop")) break;
     if (!inner && area !== stage && !area.hasAttribute("data-device-scroll")) continue;
-    const offset = scrollDelta(layer, area.getBoundingClientRect(), link, scale, inner);
+    const rect = area.getBoundingClientRect();
+    const offset = scrollDelta(layer, rect, link, scale, inner);
+    const unit = inner ? scale : 1;
     const style = getComputedStyle(area);
-    const moveX = x && style.overflowX !== "hidden" && area.scrollWidth > area.clientWidth;
-    const moveY = y && style.overflowY !== "hidden" && area.scrollHeight > area.clientHeight;
-    if (moveX || moveY) area.scrollBy({
-      left: moveX ? offset.left : 0, top: moveY ? offset.top : 0, behavior: animate ? "smooth" : "instant",
-    });
-    if (moveX) x = false;
-    if (moveY) y = false;
-    if (area === stage || !inner) break;
+    // Predict the clamped position because smooth scrolling finishes asynchronously.
+    let dx = 0, dy = 0;
+    if (style.overflowX !== "hidden" && area.scrollWidth > area.clientWidth) {
+      const delta = alignX ? offset.left : reveal(left - rect.left, layer.width, rect.width) / unit;
+      dx = Math.max(-area.scrollLeft, Math.min(delta, area.scrollWidth - area.clientWidth - area.scrollLeft));
+      left -= dx * unit;
+      alignX = false;
+    }
+    if (style.overflowY !== "hidden" && area.scrollHeight > area.clientHeight) {
+      const delta = alignY ? offset.top : reveal(top - rect.top, layer.height, rect.height) / unit;
+      dy = Math.max(-area.scrollTop, Math.min(delta, area.scrollHeight - area.clientHeight - area.scrollTop));
+      top -= dy * unit;
+      alignY = false;
+    }
+    if (dx || dy) area.scrollBy({ left: dx, top: dy, behavior: animate ? "smooth" : "instant" });
+    if (area === stage) break;
   }
 }
 

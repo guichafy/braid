@@ -575,6 +575,13 @@ export default function App() {
     [workspace, selectedDocId]
   );
   useEffect(() => setPlayback(null), [selectedDoc?.id, projectPath, showProjects]);
+  const needsPrototype = canvasPage === "prototype" || !!playback;
+  const prototypeDoc = useMemo(() => {
+    if (!needsPrototype || !selectedDoc) return null;
+    const sources = [...(workspace?.documents ?? []).filter((item) => item.role === "design_system" && item !== selectedDoc), selectedDoc];
+    return { ...selectedDoc, variables: sources.flatMap((item) => item.variables ?? []),
+      variableCollections: sources.flatMap((item) => item.variableCollections ?? []) };
+  }, [needsPrototype, selectedDoc, workspace?.documents]);
 
   const missingFonts = useMemo(() => fontsOfPages(selectedDoc?.pages ?? []).filter((font) => isFontMissing(font.family)),
     [selectedDoc?.pages, fontRevision]);
@@ -1771,10 +1778,10 @@ export default function App() {
               : "hidden"}
           >
             <InspectorPanel
-              prototype={canvasPage === "prototype" && selectedDoc && selectedNode && (
-                <PrototypePanel doc={selectedDoc} node={selectedNode} onDispatchOps={handleDispatchOps}
+              prototype={canvasPage === "prototype" && prototypeDoc && selectedNode && (
+                <PrototypePanel doc={prototypeDoc} node={selectedNode} onDispatchOps={handleDispatchOps}
                   onSelectNode={pickNode} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
-                  onPlay={() => playback ? setPlayback({ ...playback, pinned: false }) : play(startingScreen(selectedDoc, selectedNode.id))} />
+                  onPlay={() => playback ? setPlayback({ ...playback, pinned: false }) : play(startingScreen(prototypeDoc, selectedNode.id))} />
               )}
               onImportImages={handleImageFiles}
               notify={notify}
@@ -2143,8 +2150,8 @@ export default function App() {
         />
       )}
 
-      {inProject && playback && selectedDoc?.id === playback.docId && (
-        <PrototypePlayer key={playback.session} doc={selectedDoc} documents={workspace?.documents} startId={playback.startId}
+      {inProject && playback && prototypeDoc?.id === playback.docId && (
+        <PrototypePlayer key={playback.session} doc={prototypeDoc} startId={playback.startId}
           selectedId={playback.selectedId} pinned={playback.pinned} besideInspector={inCanvasEditor && showInspector}
           onPin={(pinned) => setPlayback({ ...playback, pinned })} onClose={() => setPlayback(null)} />
       )}
