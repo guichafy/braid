@@ -544,7 +544,7 @@ fn fill(
     }
 }
 
-static CITED: LazyLock<Regex> =
+pub(crate) static CITED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}").unwrap());
 
 /// Names of the variables that the server asks for, without the folders that Braid gives.

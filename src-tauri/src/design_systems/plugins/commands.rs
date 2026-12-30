@@ -2,7 +2,7 @@
 //! `project` and `session`.
 
 use super::active::ItemState;
-use super::address::address;
+use super::address::mcp_address;
 use super::download::{is_commit, is_plain, ROOT};
 use super::format::exact;
 use super::project::{
@@ -527,7 +527,7 @@ fn runs(item: &Item, public: bool) -> Option<String> {
         }
         Content::Mcp(McpSpec::Local { command, args, env }) => Some(program(command, args, env)),
         Content::Mcp(McpSpec::Remote { url, .. }) => Some(match public {
-            true => match address(url) {
+            true => match mcp_address(url) {
                 (shown, false) => shown,
                 (shown, true) => format!("{shown}\nParte do endereço não aparece aqui, porque pode ter uma chave."),
             },
@@ -2004,6 +2004,19 @@ pub(in crate::design_systems) mod tests {
         assert!(matches!(scope(r#"{"kind":"default","key":"shadcn"}"#), Ok(Scope::Default(key)) if key == "shadcn"));
         assert!(scope(r#"{"kind":"default","key":"unknown"}"#).is_err());
         assert!(resolve_scope(&WorkspaceState::empty(), SetupScope::Project).is_err());
+    }
+
+    #[tokio::test]
+    async fn review_names_the_address_input_without_its_default() {
+        let screen = Screen::new();
+        let files = plugin("team", &[], json!({
+            "docs": { "type": "http", "url": "https://${region:-example}.org/mcp" }
+        }));
+        screen.in_default(TEAM, &files, &["mcp:docs"]);
+        let setup = screen.connect().await;
+        let item = &package(&setup, TEAM)["items"][0];
+        assert!(!item.to_string().contains("example"));
+        assert_eq!(item["warnings"], json!(["O endereço depende da variável region. O servidor pode mudar."]));
     }
 
     /// Only what is public can be shown as it is.

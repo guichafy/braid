@@ -546,7 +546,7 @@ impl Catalog {
             let problem = match found {
                 Ok(found) => {
                     let problem = found.problem();
-                    let Entries { read, missing } = found.entries;
+                    let Entries { read, missing, .. } = found.entries;
                     let is_same = |old: &Entry, new: &Entry| old.id == new.id && old.is_server() == new.is_server();
                     let is_kept = |old: &Entry| missing.is_some() && !read.iter().any(|new| is_same(old, new));
                     self.cached.retain(|old| old.source != source || is_kept(old));
@@ -791,6 +791,7 @@ struct Entries {
     read: Vec<Entry>,
     /// Why there may be others.
     missing: Option<AppError>,
+    unread_skills: usize,
 }
 
 impl Found {
@@ -813,7 +814,12 @@ impl Found {
             false => format!("Parte das skills e dos MCPs não foi lida. {}", why(error)),
         });
         let plugins = self.plugins.as_ref().err().map(|error| format!("Os plugins não foram lidos. {}", why(error)));
-        let parts: Vec<_> = entries.into_iter().chain(plugins).collect();
+        let skills = match self.entries.unread_skills {
+            0 => None,
+            1 => Some("1 skill não pôde ser lida.".to_owned()),
+            n => Some(format!("{n} skills não puderam ser lidas.")),
+        };
+        let parts: Vec<_> = skills.into_iter().chain(entries).chain(plugins).collect();
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 }
@@ -850,9 +856,12 @@ fn for_new_source(error: AppError) -> AppError {
 }
 
 /// The entries of the files that could be resources.
-fn known_entries(found: Vec<AppResult<Option<Entry>>>) -> Entries {
-    let mut entries = Entries { read: Vec::new(), missing: None };
-    for entry in found {
+fn known_entries(found: Vec<(bool, AppResult<Option<Entry>>)>) -> Entries {
+    let mut entries = Entries { read: Vec::new(), missing: None, unread_skills: 0 };
+    for (skill, entry) in found {
+        if skill && !matches!(entry, Ok(Some(_))) {
+            entries.unread_skills += 1;
+        }
         match entry {
             Ok(entry) => entries.read.extend(entry),
             Err(error) => entries.missing = entries.missing.or(Some(error)),
@@ -908,7 +917,7 @@ async fn discover(client: &reqwest::Client, source: &str) -> AppResult<Found> {
         .take(80)
         .collect();
     let entries = stream::iter(paths)
-        .map(|path| async move { resource(client, source, revision, &path).await })
+        .map(|path| async move { (path.ends_with("SKILL.md"), resource(client, source, revision, &path).await) })
         .buffer_unordered(6)
         .collect::<Vec<_>>()
         .await;
@@ -1756,7 +1765,7 @@ mod tests {
 
     /// What `team/tools` has now.
     fn found(skills: &[&str], plugins: &[&str]) -> Found {
-        let entries = skills.iter().map(|id| Ok(Some(skill("team/tools", id)))).collect();
+        let entries = skills.iter().map(|id| (true, Ok(Some(skill("team/tools", id))))).collect();
         Found { entries: known_entries(entries), plugins: Ok(Some(plugins_of("team/tools", plugins))) }
     }
 
@@ -1794,6 +1803,23 @@ mod tests {
     }
 
     #[test]
+    fn unread_skills_are_counted_in_preview_and_refresh() {
+        let entries = known_entries(vec![
+            (true, Ok(Some(skill("team/tools", "lint")))),
+            (true, Err(download::failed())),
+            (true, Ok(None)),
+            (false, Err(download::failed())),
+            (false, Ok(None)),
+        ]);
+        let now = Found { entries, plugins: Ok(None) }.for_preview().unwrap();
+        let problem = now.problem().unwrap();
+        assert!(problem.contains("2 skills não puderam ser lidas."));
+        let (kept, failed) = after(now);
+        assert!(kept.contains(&"lint".to_owned()));
+        assert_eq!(failed[0].reason, problem);
+    }
+
+    #[test]
     fn skills_and_servers_that_cannot_be_read_keep_the_last_ones() {
         let unknown = || Err(download::failed());
         let new = || Ok(Some(skill("team/tools", "new")));
@@ -1804,7 +1830,7 @@ mod tests {
             (vec![new(), unknown()], vec!["tools-mcp", "new"], "Parte das skills e dos MCPs não foi lida. "),
             (vec![new(), Ok(None)], vec!["new"], ""),
         ] {
-            let now = Found { entries: known_entries(entries), ..found(&[], &["other"]) };
+            let now = Found { entries: known_entries(entries.into_iter().map(|it| (false, it)).collect()), ..found(&[], &["other"]) };
             assert_eq!(now.problem().is_some(), !problem.is_empty());
             let (now, failed) = after(now);
             assert_eq!(now, [kept, vec!["other"]].concat());
@@ -1813,7 +1839,7 @@ mod tests {
         }
         // Nothing there anymore.
         for entries in [vec![], vec![Ok(None)]] {
-            let now = Found { entries: known_entries(entries), ..found(&[], &["other"]) };
+            let now = Found { entries: known_entries(entries.into_iter().map(|it| (false, it)).collect()), ..found(&[], &["other"]) };
             assert_eq!(after(now), (vec!["other".into()], vec![]));
         }
     }
@@ -1940,7 +1966,7 @@ mod tests {
         catalog.trust("team/tools").unwrap();
         catalog.trust("team/other").unwrap();
         catalog.cached.push(skill(VERCEL, "old"));
-        let new = |source| Ok(Found { entries: known_entries(vec![Ok(Some(skill(source, "new")))]), plugins: Ok(None) });
+        let new = |source| Ok(Found { entries: known_entries(vec![(true, Ok(Some(skill(source, "new"))))]), plugins: Ok(None) });
         let found = || {
             vec![
                 ("team/tools".to_owned(), new("team/tools")),

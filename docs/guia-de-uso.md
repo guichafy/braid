@@ -372,7 +372,7 @@ Salvar, trocar ou remover a chave de um MCP ligado também só vale na próxima 
 
 #### Explorar e instalar
 
-Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **Plugins**, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão, o Braid consulta o GitHub e o npm e reaproveita essa leitura por uma hora, também em **Configurações**. **Atualizar online** consulta tudo de novo na hora, e ativar uma fonte consulta só ela. Se uma fonte não puder ser lida por inteiro, a tela diz o motivo, mantém o que já era conhecido e oferece **Tentar de novo**. A lista começa com 40 recursos, e **Mostrar mais** traz os seguintes. Os plugins que não são compatíveis ficam no fim, com o motivo e sem botão.
+Busque plugins, skills e MCPs por nome, autor ou função e filtre por fonte, **Plugins**, **Skills**, **MCPs** ou **No projeto**. Ao abrir a visão, o Braid consulta o GitHub e o npm e reaproveita essa leitura por uma hora, também em **Configurações**. **Atualizar online** consulta tudo de novo na hora, e ativar uma fonte consulta só ela. Se uma fonte não puder ser lida por inteiro, a tela diz o motivo, mantém o que já era conhecido e oferece **Tentar de novo**. Em **Verificar fonte** e **Atualizar online**, o aviso informa quantas skills da fonte não puderam ser lidas. A lista começa com 40 recursos, e **Mostrar mais** traz os seguintes. Os plugins que não são compatíveis ficam no fim, com o motivo e sem botão.
 
 **Instalar** mostra a origem, a versão exata e os avisos. Em **Plugins**, exige um projeto já conectado ao padrão. Em **Configurações**, o item entra no padrão, sem precisar de projeto.
 
@@ -386,6 +386,10 @@ Ao clicar em **Instalar** em um plugin, o Braid baixa os arquivos e mostra o que
 2. O que roda no seu computador: os **hooks**, que rodam sem passar pela aprovação do agente, e os MCPs locais, com o comando de cada um.
 3. Os MCPs em outro servidor, as skills, os comandos e os subagentes. Listas longas mostram os primeiros e dizem quantos dos outros têm avisos.
 4. O que cada agente recebe com os itens ligados e o que fica de fora.
+
+Em **O que fica de fora**, confira os nomes dos campos que o Braid ignora nos grupos de hooks e nos comandos do manifesto. Os valores ficam ocultos.
+
+Se o endereço de um MCP depender de variáveis, a revisão identifica os nomes usados no endereço e avisa quando o servidor pode mudar. Os valores padrão ficam ocultos. Confira o destino antes de ligar o MCP.
 
 Desligue o que não quiser antes de confirmar. Um MCP que precisa de chave vem ligado, e o Braid leva você ao campo dela depois da instalação. Dois casos começam desligados: um MCP que o Braid não deixa ter chave, com o motivo ao lado, e um com o nome de outro já ligado, porque ligar um desliga o outro.
 

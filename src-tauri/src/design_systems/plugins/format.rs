@@ -716,9 +716,25 @@ impl<'a> Reader<'a> {
         self.markdown_folder(ItemKind::Command, COMMANDS)
     }
 
+    fn omitted_fields(&mut self, object: &Object, known: &[&str], owner: &str) {
+        for key in object.keys().filter(|key| !known.contains(&key.as_str())) {
+            let name = if key.contains("://") || key.contains("${") {
+                "com nome oculto".to_owned()
+            } else {
+                quoted(key, 120)
+            };
+            self.unsupported.insert(format!("Campo {name} do {owner}"));
+        }
+    }
+
     fn mapped_command(&mut self, name: &str, command: &Value) -> AppResult<()> {
         let place = format!("o comando “{}” do manifesto", valid_name(name)?);
         let command = object(command, &place)?;
+        self.omitted_fields(
+            command,
+            &["source", "content", "description", "argumentHint", "model", "allowedTools"],
+            &format!("comando {name}"),
+        );
         let text = |key: &str| match command.get(key) {
             None => Ok(None),
             Some(value) => value.as_str().map(Some).ok_or_else(|| unreadable(&place)),
@@ -860,6 +876,7 @@ impl<'a> Reader<'a> {
             valid_name(event)?;
             for group in groups.as_array().ok_or_else(unexpected)? {
                 let group = object(group, place)?;
+                self.omitted_fields(group, &["matcher", "hooks"], &format!("grupo de hooks {event}"));
                 let matcher = match group.get("matcher") {
                     None | Some(Value::Null) => None,
                     Some(Value::String(matcher)) => Some(matcher.clone()),
@@ -994,7 +1011,10 @@ impl<'a> Reader<'a> {
                 kind: ItemKind::Mcp,
                 name: name.clone(),
                 summary: summary.into(),
-                warnings: vec![],
+                warnings: match &spec {
+                    McpSpec::Remote { url, .. } => address::warning(url).into_iter().collect(),
+                    McpSpec::Local { .. } => vec![],
+                },
                 content: Content::Mcp(spec),
             })?;
         }
@@ -2035,6 +2055,42 @@ mod tests {
         );
         let package = parse(PackageKind::Plugin, &files[..1], Some(&entry)).unwrap();
         assert!(package.unsupported.is_empty());
+    }
+
+    #[test]
+    fn review_names_ignored_fields_without_discarding_the_command_or_hook() {
+        let package = plugin(&[
+            manifest(json!({
+                "name": "tools",
+                "commands": { "ship": { "source": "./commands/ship.md", "description": "Ship", "scope": 42 } },
+                "hooks": { "Stop": [{
+                    "matcher": "Build", "once": true, "https://example.org": false, "hooks": [{ "type": "command", "command": "check" }]
+                }] }
+            })),
+            file("commands/ship.md", "Ship"),
+        ]);
+        assert_eq!(package.items.len(), 2);
+        assert_eq!(package.unsupported, [
+            "Campo com nome oculto do grupo de hooks Stop",
+            "Campo once do grupo de hooks Stop",
+            "Campo scope do comando ship",
+        ]);
+    }
+
+    #[test]
+    fn review_names_address_variables_only_once_and_ignores_headers() {
+        let package = plugin(&[manifest(json!({
+            "name": "tools",
+            "mcpServers": {
+                "docs": { "type": "http", "url": "${origin}/${path:-default}/${path}", "headers": {"X-Test": "${other}"} },
+                "fixed": { "type": "http", "url": "https://example.org/", "headers": {"X-Test": "${other}"} },
+                "path": { "type": "http", "url": "https://example.org/${path}" }
+            }
+        }))]);
+        assert_eq!(ids(&package), ["mcp:docs", "mcp:fixed", "mcp:path"]);
+        assert_eq!(package.items[0].warnings, ["O endereço depende das variáveis origin, path. O servidor pode mudar."]);
+        assert!(package.items[1].warnings.is_empty());
+        assert_eq!(package.items[2].warnings, ["O endereço depende da variável path."]);
     }
 
     #[test]

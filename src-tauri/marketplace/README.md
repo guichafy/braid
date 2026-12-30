@@ -68,7 +68,9 @@ A revisão não diz quem publicou um commit. O GitHub também entrega commits de
 | Variável no nome do programa, `${env:X}`, `${user_config.x}` ou a pasta do projeto | Não compatível: a sessão não consegue preencher |
 | Outro programa | Aceita com o aviso de que o Braid não consegue conferir o que ele baixa ou executa |
 | Remoto | Aceita e mostra o endereço, com o nome do servidor como a conexão o lê: em minúsculas e, se tiver letras fora do ASCII, em punycode. O conteúdo não tem versão e pode mudar |
-| Endereço com mais de 2.000 caracteres, com `\`, espaço, caractere invisível ou login antes do servidor, ou com uma variável que possa trocar o servidor | Não compatível, porque a revisão poderia não mostrar o servidor contatado. Vale também para um hook |
+| Endereço com mais de 2.000 caracteres, com `\`, espaço, caractere invisível ou login antes do servidor, ou com uma referência que possa esconder os limites do nome do servidor | Não compatível, porque a revisão poderia não mostrar o servidor contatado. Vale também para um hook |
+
+Nos endereços de MCP aceitos, a revisão indica quais variáveis entram no endereço, sem mostrar seus valores padrão. Se uma delas definir o servidor ou parte do nome dele, o aviso explica que o destino pode mudar. Variáveis usadas só nos cabeçalhos ficam fora desse aviso.
 
 O que a revisão não garante:
 
