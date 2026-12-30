@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Eye, EyeOff, Maximize, Minimize, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, Pin, RotateCcw, X } from "lucide-react";
 import { DomSvgRenderer } from "../canvas/DomSvgRenderer";
 import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
@@ -18,6 +18,9 @@ interface PrototypePlayerProps {
   documents?: ParsedFigDocument[];
   startId: string;
   selectedId: string | null;
+  pinned: boolean;
+  besideInspector: boolean;
+  onPin: (pinned: boolean) => void;
   onClose: () => void;
 }
 
@@ -29,18 +32,21 @@ const devices = [
 
 const NO_HOTSPOTS: Map<string, Hotspot> = new Map();
 const headerButton = "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-body hover:bg-hover hover:text-ink disabled:hover:bg-transparent";
+const compactButton = "grid size-8 shrink-0 place-items-center rounded-md text-body hover:bg-hover hover:text-ink disabled:hover:bg-transparent";
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const selectClass = "h-8 min-w-0 max-w-44 rounded-md border border-line bg-workspace px-2 text-xs text-ink";
 
-export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedId, onClose }: PrototypePlayerProps) {
+export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedId, pinned, besideInspector, onPin, onClose }: PrototypePlayerProps) {
   const doc = useMemo(() => {
     const sources = [...(documents ?? []).filter((item) => item.role === "design_system" && item !== currentDoc), currentDoc];
     return { ...currentDoc, variables: sources.flatMap((item) => item.variables ?? []),
       variableCollections: sources.flatMap((item) => item.variableCollections ?? []) };
   }, [currentDoc, documents]);
   const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+  const focusPlayer = useRef(true);
   const stage = useRef<HTMLDivElement>(null);
   const entering = useRef<HTMLDivElement>(null);
   const leaving = useRef<HTMLDivElement>(null);
@@ -79,15 +85,19 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
         setClosing({ ...old.overlays.at(-1)!, link: top.link });
       } else setClosing(undefined);
     }
+    // A timer started in the modal can fire while someone is typing in the inspector.
+    const player = dialog.current;
+    focusPlayer.current = !!player && (player.open || player.contains(document.activeElement));
     setState(next);
     return latest.current !== old;
   };
   const [settledStep, setSettledStep] = useState(0);
   const [settledSwap, setSettledSwap] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const { fullscreen, fullscreenError, toggleFullscreen, onFullscreenCancel } = usePresentationFullscreen();
+  const { fullscreen, fullscreenError, toggleFullscreen, onFullscreenCancel } = usePresentationFullscreen(!pinned);
   const [hidden, setHidden] = useState(false);
-  const [mode, setMode] = useState<PresentationScale>("auto");
+  const [preferredScale, setPreferredScale] = useState<PresentationScale>("auto");
+  const mode = pinned ? "auto" : preferredScale;
   const [hints, setHints] = useState("click");
   const [reveal, setReveal] = useState(false);
 
@@ -134,8 +144,27 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     apply((old) => ({ ...start(screenId), step: old.step + 1, swaps: old.swaps + 1 }));
   };
 
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    if (pinned) {
+      // A manual popover keeps the same stage mounted without making the editor inert.
+      element.close();
+      element.showPopover();
+      stage.current?.focus({ preventScroll: true });
+    } else if (!element.open) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && !element.contains(active)) trigger.current = active;
+      else trigger.current?.focus({ preventScroll: true });
+      element.showModal();
+    }
+  }, [pinned]);
+
+  const closePreview = () => {
+    trigger.current?.focus({ preventScroll: true });
+    onClose();
+  };
+
   useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
     const observer = new ResizeObserver(([entry]) => setSize({
       width: entry.contentRect.width, height: entry.contentRect.height,
     }));
@@ -147,8 +176,8 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     if (!state.step || settledStep === state.step || pending) return;
     const area = stage.current!;
     // The layer that had the focus is gone with its screen.
-    if (!area.contains(document.activeElement) && !dialog.current!.contains(document.activeElement)
-      || leaving.current?.contains(document.activeElement)) area.focus({ preventScroll: true });
+    if (focusPlayer.current && (!dialog.current!.contains(document.activeElement)
+      || leaving.current?.contains(document.activeElement))) area.focus({ preventScroll: true });
     const frames = state.motion && !reducedMotion() ? transitionFrames(state.motion.link, state.motion.reverse) : null;
     if (!frames || !entering.current || !leaving.current) {
       setSettledStep(state.step);
@@ -169,7 +198,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     if (!state.swaps || settledSwap === state.swaps || pending || overlayLayout.pending) return;
     const area = stage.current!;
     const active = document.activeElement;
-    if ((active === document.body || active === dialog.current) && focused.current) {
+    if (focusPlayer.current && (active === document.body || active === dialog.current) && focused.current) {
       const id = afterSwap(state, doc, focused.current);
       const next = id && area.querySelector<HTMLElement>(`[data-playing] [data-fig-layer="${CSS.escape(id)}"][tabindex]`);
       (next || area).focus({ preventScroll: true });
@@ -206,6 +235,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     if (!active) return;
     const opener = restoreFocus.current;
     restoreFocus.current = undefined;
+    if (!focusPlayer.current) return;
     if (opener) {
       const target = active.querySelector<HTMLElement>(`[data-fig-layer="${CSS.escape(opener)}"]`);
       (target?.hasAttribute("tabindex") ? target : stage.current)?.focus({ preventScroll: true });
@@ -237,13 +267,22 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   };
 
   return (
-    <dialog ref={dialog} tabIndex={-1} aria-label="Reprodução do protótipo" onClose={onClose}
+    <dialog ref={dialog} tabIndex={-1} popover={pinned ? "manual" : undefined}
+      aria-label={pinned ? "Prévia do protótipo" : "Reprodução do protótipo"}
+      onClose={(event) => { if (!pinned && !event.currentTarget.open) onClose(); }}
+      onPaste={(event) => event.stopPropagation()}
       onCancel={(event) => {
         if (!hidden) return onFullscreenCancel(event);
         event.preventDefault();
         setHidden(false);
       }}
       onKeyDown={(event) => {
+        event.stopPropagation();
+        if (pinned && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          closePreview();
+          return;
+        }
         if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
           (event.target as Element).closest("input, textarea, select, [data-live-control]")) return;
         if (sequence.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
@@ -251,8 +290,23 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
           step(event.key === "ArrowLeft" ? -1 : 1);
         }
       }}
-      className="m-0 h-screen max-h-none w-screen max-w-none flex-col bg-canvas p-0 text-ink outline-none open:flex">
-      {hidden ? (
+      className={pinned
+        ? `fixed inset-auto bottom-18 m-0 flex h-[min(48vh,460px)] w-[clamp(232px,21vw,304px)] flex-col overflow-hidden rounded-xl border border-line bg-canvas p-0 text-ink shadow-popover outline-none ${besideInspector ? "right-[calc(clamp(280px,24vw,320px)+12px)]" : "right-3"}`
+        : "m-0 h-screen max-h-none w-screen max-w-none flex-col bg-canvas p-0 text-ink outline-none open:flex"}>
+      {pinned ? (
+        <header className="flex h-10 shrink-0 items-center border-b border-line bg-panel px-1">
+          <button type="button" className={compactButton} aria-label="Voltar" title="Voltar"
+            disabled={!top && !state.history.length && index <= 0}
+            onClick={() => top || state.history.length ? apply(back) : step(-1)}><ArrowLeft size={15} /></button>
+          <button type="button" className={compactButton} aria-label="Reiniciar" title="Reiniciar"
+            onClick={() => restart(origin)}><RotateCcw size={14} /></button>
+          <h2 aria-live="polite" className="min-w-0 flex-1 truncate px-1 text-center text-xs font-semibold">{current?.name ?? "Tela excluída"}</h2>
+          <button type="button" className={compactButton} aria-label="Expandir prévia" title="Expandir prévia"
+            onClick={() => onPin(false)}><Expand size={15} /></button>
+          <button type="button" className={compactButton} aria-label="Fechar" title="Fechar (Esc)"
+            onClick={closePreview}><X size={16} /></button>
+        </header>
+      ) : hidden ? (
         <button type="button" aria-label="Mostrar controles" title="Mostrar controles (Esc)"
           className="absolute top-2 right-2 z-10 rounded-lg bg-panel p-2 text-ink opacity-0 hover:opacity-100 focus-visible:opacity-100"
           onClick={() => setHidden(false)}>
@@ -291,7 +345,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
               {devices.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.width} × {item.height}</option>)}
             </select>
             <select aria-label="Escala" title="Escala" className={selectClass} value={mode}
-              onChange={(event) => setMode(event.target.value as PresentationScale)}>
+              onChange={(event) => setPreferredScale(event.target.value as PresentationScale)}>
               <option value="auto">Automática</option>
               <option value="actual">100%</option>
               <option value="width">Ajustar à largura</option>
@@ -303,6 +357,8 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
               <option value="always">Sempre mostrar dicas</option>
               <option value="never">Sem dicas</option>
             </select>
+            <button type="button" className={headerButton} aria-label="Fixar prévia" title="Fixar prévia"
+              onClick={() => onPin(true)}><Pin size={16} /></button>
             <button type="button" className={headerButton} aria-label="Ocultar controles" title="Ocultar controles (Esc para mostrar)"
               onClick={() => { stage.current?.focus(); setHidden(true); }}>
               <EyeOff size={16} />
@@ -331,7 +387,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
       </>}
       {fullscreenError && <p role="alert" className="p-2 text-center text-xs">{fullscreenError}</p>}
       {(layoutError || overlayLayout.error) && <p role="alert" className="p-2 text-center text-xs">{overlayLayout.error ?? layoutError}</p>}
-      <div className={hidden ? "relative min-h-0 flex-1" : "relative min-h-0 flex-1 m-6"}>
+      <div className={`relative min-h-0 flex-1 ${pinned ? "m-2" : hidden ? "" : "m-6"}`}>
         <div ref={stage} data-prototype-stage="" tabIndex={-1} data-reveal={hints === "always" || reveal || undefined}
           className={`braid-scroll flex h-full select-none outline-none ${top ? "overflow-hidden" : "overflow-auto"}`}
           onFocus={(event) => { focused.current = event.target.getAttribute("data-fig-layer"); }}
