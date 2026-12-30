@@ -155,6 +155,7 @@ fn detects_monorepo_workspaces_and_port_1420_block() {
     fs::create_dir_all(dir.path().join("node_modules")).unwrap();
     fs::create_dir_all(dir.path().join("apps/web")).unwrap();
     fs::create_dir_all(dir.path().join("apps/desktop")).unwrap();
+    fs::write(dir.path().join("apps/web/components.json"), r#"{"style":"base-nova","aliases":{}}"#).unwrap();
     fs::write(
         dir.path().join("apps/web/package.json"),
         json!({ "name": "web", "scripts": { "dev": "next dev" }, "dependencies": { "next": "15" } })
@@ -192,6 +193,8 @@ fn detects_monorepo_workspaces_and_port_1420_block() {
     assert_eq!(web.framework, FrameworkKind::Next);
     assert!(!web.port_blocked);
     assert_eq!(web.display_command, "pnpm run dev (em apps/web)");
+    assert_eq!(json!(web)["usesShadcn"], true);
+    assert_eq!(json!(desktop)["usesShadcn"], false);
 }
 
 #[test]

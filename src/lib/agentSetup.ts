@@ -102,7 +102,8 @@ export function toolkitOffer(
   usesShadcn: boolean,
   onlyServers = false,
 ): { text: string; names: [label: string, items: string[]][] } | null {
-  if (!usesShadcn || defaultKey !== "shadcn" || connected || dismissed || !(connects.length || customized)) return null;
+  if (defaultKey !== "shadcn" || connected || dismissed) return null;
+  if (!customized && (!usesShadcn || !connects.length)) return null;
   const plugin = packages.find((pkg) => pkg.key === officialPlugin && pkg.builtin);
   const isOfficial = ({ id }: SeenItem) => !!plugin && id.startsWith(`${plugin.key}/`);
   const taken = connects.filter(({ kind }) => !onlyServers || kind === "mcp");

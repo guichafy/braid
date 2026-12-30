@@ -51,6 +51,8 @@ export interface DevServerTarget {
   lifecycleCommands: string[];
   displayCommand: string;
   cwdRelative: string;
+  /** Nested apps only. Root changes come from the workspace catalog. */
+  usesShadcn?: boolean;
   defaultPort: number | null;
   revision: string;
   trusted: boolean;

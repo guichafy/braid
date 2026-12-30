@@ -80,7 +80,8 @@ export function ToolkitNotice({ agent, config, usesShadcn, visible, defaultsRevi
     });
   });
   const label = {
-    offer: "Este projeto usa shadcn/ui", connecting: queued ? "Conexão em espera" : "Conectando o agente",
+    offer: usesShadcn ? "Este projeto usa shadcn/ui" : "Plugins escolhidos pela equipe",
+    connecting: queued ? "Conexão em espera" : "Conectando o agente",
     error: "O agente não conectou", failure: node ? "Instalar Node.js" : "MCP do shadcn",
   };
 

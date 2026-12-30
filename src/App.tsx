@@ -1703,6 +1703,7 @@ export default function App() {
                   key={projectScope}
                   {...chat}
                   agent={code}
+                  usesShadcn={devServer.selectedTarget?.usesShadcn ?? !!workspace.detectedShadcn}
                   braidMcp={braidMcp}
                   defaultsRevision={defaultsRevision}
                   busyElsewhere={canvas.busy}
