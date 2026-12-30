@@ -3230,6 +3230,71 @@ test("the sections of Settings wait while the agent settings are saved", async (
   await expect(settingsSection(page, "Design Systems")).toBeEnabled();
 });
 
+for (const [engine, prepare] of [["", null], [" in an engine without closedby", withoutClosedBy]]) {
+  test(`nothing can be typed or abandoned while the agent settings are saved${engine}`, async ({ page }) => {
+    if (prepare) {
+      await prepare(page);
+      await page.reload();
+      await button(page, "Abrir projeto").click();
+    }
+    await settingsButton(page).click();
+    await agentArgs(page).fill("acp --salvo");
+    const saving = await holdAnswer(page, "update_acp_config");
+    await saveSettings(page).click();
+    await saving.held();
+    const fields = settings(page).locator("form").locator("input, select, button");
+    await expect(fields.and(page.getByLabel("Modelo solicitado"))).toHaveCount(1);
+    await expect(fields.and(page.locator(":enabled"))).toHaveCount(0);
+    await expect(button(settings(page), "Fechar configurações")).toBeDisabled();
+    await expect(button(settings(page), "Cancelar")).toBeDisabled();
+    // Chromium closes at the third Escape in a row, whatever `cancel` answers. Only `closedby` stops it, and the other engine has no such limit.
+    const escapes = Array(prepare ? 1 : 3).fill(leaving.Escape);
+    for (const leave of [leaving["a click outside"], ...escapes]) {
+      await leave(page);
+      await twoFrames(page);
+      await expect(settings(page)).toBeVisible();
+      await expect(discard(page)).toHaveCount(0);
+    }
+    await saving.release();
+    await expect(settings(page)).toBeHidden();
+    await settingsButton(page).click();
+    await expect(agentArgs(page)).toHaveValue("acp --salvo");
+    await expect(agentArgs(page)).toBeEnabled();
+    await leaving.Escape(page);
+    await expect(settings(page)).toBeHidden();
+  });
+}
+
+test("a failure to save the agent settings keeps the draft and the place, and can be tried again", async ({ page }) => {
+  await page.evaluate(() => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    window.saveFailure = "Falha simulada.";
+    tauri.invoke = async (name, ...args) => {
+      if (name === "update_acp_config" && window.saveFailure) throw window.saveFailure;
+      return invoke(name, ...args);
+    };
+  });
+  await settingsButton(page).click();
+  await agentArgs(page).fill("acp --rascunho");
+  const saving = await holdAnswer(page, "update_acp_config");
+  await agentArgs(page).press("Enter");
+  await saving.held();
+  await expect(agentArgs(page)).toBeDisabled();
+  await saving.release();
+  await expect(settings(page).getByRole("alert")).toHaveText("Falha simulada.");
+  await expect(agentArgs(page)).toHaveValue("acp --rascunho");
+  await expect(agentArgs(page)).toBeFocused();
+  // Still a draft, so leaving asks.
+  await leaving.Escape(page);
+  await button(discard(page), "Cancelar").click();
+  await page.evaluate(() => { window.saveFailure = null; });
+  await saveSettings(page).click();
+  await expect(settings(page)).toBeHidden();
+  await settingsButton(page).click();
+  await expect(agentArgs(page)).toHaveValue("acp --rascunho");
+});
+
 test("a draft of the agent settings survives a workspace that brings the same settings", async ({ page }) => {
   const update = (env, more = {}) => page.evaluate(([env, more]) => {
     const { acpConfig } = window.openedWorkspace();
