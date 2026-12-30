@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Eye, EyeOff, Maximize, Minimize, RotateCcw, X } from "lucide-react";
 import { DomSvgRenderer } from "../canvas/DomSvgRenderer";
-import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, screenOf, screensOf, shownScreen, start, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
+import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownScreen, start, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
+import { presentationScale, presentationScreens, type PresentationScale } from "../lib/presentation";
+import { usePresentationFullscreen } from "./usePresentationFullscreen";
 import { usePrototypeInput } from "./usePrototypeInput";
 
 interface PrototypePlayerProps {
@@ -19,12 +21,7 @@ const headerButton = "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs fo
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Fit phones and desktops entirely. Long pages fit the width and scroll. */
-function fit(screen: FigNode, stage: { width: number; height: number }): number {
-  const width = Math.min(1, stage.width / Math.max(screen.width, 1));
-  const isDevice = screen.height <= screen.width * 2.4;
-  return isDevice ? Math.min(width, stage.height / Math.max(screen.height, 1)) : width;
-}
+const selectClass = "h-8 min-w-0 max-w-44 rounded-md border border-line bg-workspace px-2 text-xs text-ink";
 
 export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedId, onClose }: PrototypePlayerProps) {
   const doc = useMemo(() => {
@@ -51,6 +48,10 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   const [settledStep, setSettledStep] = useState(0);
   const [settledSwap, setSettledSwap] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const { fullscreen, fullscreenError, toggleFullscreen, onFullscreenCancel } = usePresentationFullscreen();
+  const [hidden, setHidden] = useState(false);
+  const [mode, setMode] = useState<PresentationScale>("auto");
+  const [hints, setHints] = useState("click");
   const [reveal, setReveal] = useState(false);
 
   const screens = useMemo(() => screensOf(doc), [doc]);
@@ -67,6 +68,13 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     return layers;
   }, [current, screens, doc, values]);
 
+  const sequence = useMemo(() => presentationScreens(doc, state.current), [doc, state.current]);
+  const index = sequence.findIndex((screen) => screen.id === state.current);
+  const step = (delta: number) => {
+    const next = sequence[index + delta];
+    if (next) apply((old) => ({ ...old, current: next.id, motion: null, step: old.step + 1 }));
+  };
+  const warnings = useMemo(() => current ? prototypeWarnings(current, doc) : [], [current, doc]);
   const onlyFigmaActions = useMemo(
     () => !!current && !canPlay(current, doc) && linkedLayers(current).length > 0, [current, doc]);
 
@@ -96,7 +104,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   useLayoutEffect(() => {
     if (!state.step) return;
     const area = stage.current!;
-    area.scrollTop = 0;
+    area.scrollTo(0, 0);
     // The layer that had the focus is gone with its screen.
     if (!area.contains(document.activeElement) && !dialog.current!.contains(document.activeElement)
       || leaving.current?.contains(document.activeElement)) area.focus({ preventScroll: true });
@@ -139,45 +147,102 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     return () => clearTimeout(timer);
   }, [reveal]);
 
-  const input = usePrototypeInput(doc, state, apply, () => setReveal(true));
+  const input = usePrototypeInput(doc, state, apply, () => hints === "click" && setReveal(true));
 
-  const scale = current && size.width ? fit(current, size) : 0;
+  const scale = current && size.width ? presentationScale(current, size, mode) : 0;
 
   return (
     <dialog ref={dialog} tabIndex={-1} aria-label="Reprodução do protótipo" onClose={onClose}
+      onCancel={(event) => {
+        if (!hidden) return onFullscreenCancel(event);
+        event.preventDefault();
+        setHidden(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          (event.target as Element).closest("input, textarea, select, [data-live-control]")) return;
+        if (sequence.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+          event.preventDefault();
+          step(event.key === "ArrowLeft" ? -1 : 1);
+        }
+      }}
       className="m-0 h-screen max-h-none w-screen max-w-none flex-col bg-canvas p-0 text-ink outline-none open:flex">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <button type="button" className={headerButton} disabled={!state.history.length}
-            onClick={() => apply(back)}>
-            <ArrowLeft size={15} aria-hidden="true" /> Voltar
-          </button>
-          <button type="button" className={headerButton} onClick={() => restart(origin)}>
-            <RotateCcw size={14} aria-hidden="true" /> Reiniciar
-          </button>
-        </div>
-        <h2 aria-live="polite" className="min-w-0 truncate text-sm font-semibold">{current?.name ?? "Tela excluída"}</h2>
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-          {origins.length > 1 && (
-            <select aria-label="Fluxo" value={origin} onChange={(event) => restart(event.target.value)}
-              className="min-w-0 max-w-56 rounded-md border border-line bg-workspace px-2 py-1.5 text-xs text-ink">
-              {origins.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+      {hidden ? (
+        <button type="button" aria-label="Mostrar controles" title="Mostrar controles (Esc)"
+          className="absolute top-2 right-2 z-10 rounded-lg bg-panel p-2 text-ink opacity-0 hover:opacity-100 focus-visible:opacity-100"
+          onClick={() => setHidden(false)}>
+          <Eye size={16} aria-hidden="true" />
+        </button>
+      ) : <>
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3">
+          <div className="flex shrink-0 items-center gap-1">
+            {sequence.length > 1 ? <>
+              <button type="button" className={headerButton} aria-label="Tela anterior" title="Tela anterior (←)"
+                disabled={index === 0} onClick={() => step(-1)}><ChevronLeft size={16} /></button>
+              <span className="text-xs text-body tabular-nums">{index + 1} / {sequence.length}</span>
+              <button type="button" className={headerButton} aria-label="Próxima tela" title="Próxima tela (→)"
+                disabled={index === sequence.length - 1} onClick={() => step(1)}><ChevronRight size={16} /></button>
+            </> : (
+              <button type="button" className={headerButton} disabled={!state.history.length}
+                onClick={() => apply(back)}>
+                <ArrowLeft size={15} aria-hidden="true" /> Voltar
+              </button>
+            )}
+            <button type="button" className={headerButton} onClick={() => restart(origin)}>
+              <RotateCcw size={14} aria-hidden="true" /> Reiniciar
+            </button>
+          </div>
+          <h2 aria-live="polite" className="min-w-0 truncate text-sm font-semibold">{current?.name ?? "Tela excluída"}</h2>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {origins.length > 1 && (
+              <select aria-label="Fluxo" value={origin} onChange={(event) => restart(event.target.value)}
+                className={selectClass}>
+                {origins.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            )}
+            <select aria-label="Escala" title="Escala" className={selectClass} value={mode}
+              onChange={(event) => setMode(event.target.value as PresentationScale)}>
+              <option value="auto">Automática</option>
+              <option value="actual">100%</option>
+              <option value="width">Ajustar à largura</option>
+              <option value="fit">Caber na janela</option>
             </select>
-          )}
-          <button type="button" className={headerButton} aria-label="Fechar" title="Fechar (Esc)"
-            onClick={() => dialog.current?.close()}>
-            <X size={17} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-      {onlyFigmaActions && (
-        <p role="status" className="shrink-0 border-b border-line bg-panel px-3 py-2 text-center text-xs text-muted">
-          As ações desta tela foram criadas no Figma e ainda não são reproduzidas aqui.
-        </p>
-      )}
-      <div className="min-h-0 flex-1 p-6">
-        <div ref={stage} tabIndex={-1} data-reveal={reveal || undefined}
-          className="braid-scroll flex h-full select-none overflow-x-hidden overflow-y-auto outline-none"
+            <select aria-label="Dicas de clique" title="Dicas de clique" className={selectClass} value={hints}
+              onChange={(event) => { setHints(event.target.value); setReveal(false); }}>
+              <option value="click">Dicas ao clicar</option>
+              <option value="always">Sempre mostrar dicas</option>
+              <option value="never">Sem dicas</option>
+            </select>
+            <button type="button" className={headerButton} aria-label="Ocultar controles" title="Ocultar controles (Esc para mostrar)"
+              onClick={() => { stage.current?.focus(); setHidden(true); }}>
+              <EyeOff size={16} />
+            </button>
+            <button type="button" className={headerButton} aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"}
+              title={fullscreen ? "Sair da tela cheia" : "Tela cheia"} onClick={toggleFullscreen}>
+              {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+            </button>
+            <button type="button" className={headerButton} aria-label="Fechar" title="Fechar (Esc)"
+              onClick={() => dialog.current?.close()}>
+              <X size={17} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        {onlyFigmaActions && (
+          <p role="status" className="shrink-0 border-b border-line bg-panel px-3 py-2 text-center text-xs text-muted">
+            As ações desta tela foram criadas no Figma e ainda não são reproduzidas aqui.
+          </p>
+        )}
+        {warnings.length > 0 && (
+          <details key={state.current} className="braid-scroll max-h-32 shrink-0 overflow-auto border-b border-line bg-panel px-4 py-1.5 text-xs text-body">
+            <summary className="cursor-pointer">{warnings.length} {warnings.length === 1 ? "aviso" : "avisos"} de compatibilidade</summary>
+            <ul className="list-disc space-y-1 pt-2 pl-5">{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>
+          </details>
+        )}
+      </>}
+      {fullscreenError && <p role="alert" className="p-2 text-center text-xs">{fullscreenError}</p>}
+      <div className={hidden ? "min-h-0 flex-1" : "min-h-0 flex-1 p-6"}>
+        <div ref={stage} tabIndex={-1} data-reveal={hints === "always" || reveal || undefined}
+          className="braid-scroll flex h-full select-none overflow-auto outline-none"
           onFocus={(event) => { focused.current = event.target.getAttribute("data-fig-layer"); }}
           {...input}>
           {current && scale > 0 ? (
@@ -185,7 +250,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
               style={{ width: current.width * scale, height: current.height * scale }}>
               {previous && (
                 <div key={`${previous.id}-${state.step}-from`} ref={leaving} inert className="absolute inset-0">
-                  <Screen screen={previous} images={doc.images} scale={fit(previous, size)} hotspots={NO_HOTSPOTS} />
+                  <Screen screen={previous} images={doc.images} scale={presentationScale(previous, size, mode)} hotspots={NO_HOTSPOTS} />
                 </div>
               )}
               <div key={`${current.id}-${state.step}`} ref={entering} className="absolute inset-0">

@@ -5,6 +5,8 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 ## Mapa do módulo
 
 - [PrototypePlayer.tsx](PrototypePlayer.tsx) — modal sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx): foco, `afterSwap`, variáveis em memória e `prefers-reduced-motion`.
+- [usePresentationFullscreen.ts](usePresentationFullscreen.ts) — alterna a janela pelo Tauri ou pela API do navegador e restaura o estado ao sair.
+- [presentation.ts](../lib/presentation.ts) — escala e sequência de telas visíveis em páginas sem ligações ativas.
 - [PrototypePanel.tsx](PrototypePanel.tsx) — página **Protótipo** (inspetor **Interações**): ligações, gatilhos, transições, `flowStart` (`clearFlowStart: true`), `liveControl`, **Nova tela** / **Duplicar tela**.
 - [usePrototypeInput.ts](usePrototypeInput.ts) — ponteiro (arraste 8 px, hover, press), `AFTER_TIMEOUT` e ativação (`Enter`/`Space`).
 - [LiveControls.tsx](LiveControls.tsx) — controles HTML nativos (setas/`Home`/`End` em `tabs`) com estado temporário.

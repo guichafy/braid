@@ -165,6 +165,15 @@ A aba **Designer → Protótipo** liga as telas de uma mesma página do arquivo 
 3. Selecione a tela inicial e clique em **Iniciar fluxo aqui**. Um arquivo pode ter vários fluxos, cada um com seu nome.
 4. Clique em **Reproduzir**. A reprodução começa no fluxo da tela selecionada, no primeiro fluxo do arquivo ou, sem fluxos, na tela selecionada. Clicar fora de uma ligação destaca as áreas clicáveis. **Tab** e **Enter** também funcionam, e **Esc** fecha.
 
+### Apresentar telas
+
+Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da camada selecionada, inclusive quando outra tela inicia o fluxo. **Reiniciar** volta à origem escolhida. Em páginas sem ligações visíveis, use **Tela anterior**, **Próxima tela** ou as setas ← e → para percorrer as telas visíveis na ordem da página. O contador mostra a posição atual. Em páginas com interações, siga as ligações e use **Voltar** para rever a tela anterior.
+
+- Em **Escala**, escolha **Automática**, **100%**, **Ajustar à largura** ou **Caber na janela**. A opção automática mantém páginas longas roláveis.
+- Em **Dicas de clique**, escolha se as áreas clicáveis ficam destacadas sempre, ao clicar fora delas ou nunca. A navegação por teclado continua disponível.
+- Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
+- Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O diagnóstico examina também ramos de condições sem executar expressões. Uma sequência que aponta para uma tela ou variante inválida é cancelada sem aplicar mudanças parciais.
+
 A reprodução não altera o documento. A opção de movimento reduzido do sistema desativa as transições.
 
 As ligações são lidas e gravadas no `.fig` nos campos de protótipo do Figma. Instâncias herdam as ligações do componente até receberem uma própria. Ao remover todas as ligações próprias, voltam a seguir o componente. Se uma tela de destino for excluída, a aba mostra um aviso para escolher outra.
@@ -182,7 +191,7 @@ Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de flux
 
 Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no Figma, também são reproduzidos. A troca de variante não recalcula o Auto Layout ao redor: se a nova variante for maior, ela cresce a partir do canto superior esquerdo, do centro ou do lado oposto, conforme a restrição da instância.
 
-Overlays, rolagem, variáveis, condições e gatilhos de teclado criados no Figma ficam preservados ao salvar e aparecem na aba, mas ainda não são reproduzidos. Smart Animate e as demais transições sem suporte são reproduzidas como dissolver. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
+O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Overlays, ações de rolagem e gatilhos de teclado criados no Figma ficam preservados ao salvar e aparecem na aba, mas ainda não são reproduzidos. Smart Animate e as demais transições sem suporte são reproduzidas como dissolver. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
 
 ## Copiar e colar entre o Figma e o Braid no macOS
 
