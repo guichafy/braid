@@ -82,6 +82,7 @@ pub(crate) struct SetupPackage {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SetupRepositoryItem {
+    server: Option<SetupItem>,
     id: String,
     kind: &'static str,
     name: String,
@@ -262,9 +263,30 @@ impl Asked {
         };
         let found = with_default(found, next, &connects, has_connection);
         let repository = state.as_ref().map(|(repo, state)| {
-            let items = repository::scan(repo).into_iter();
-            let items = items.map(|item| repository_item(item, &state.repository));
-            items.collect()
+            let keys = state.repository_keys.get(&current.profile);
+            repository::scan_with(repo, |item, server| {
+                let saved = keys.and_then(|keys| keys.get(&item.id));
+                let server = server.filter(|_| item.is_current(&state.repository) == Some(true));
+                let server = server.and_then(|server| {
+                    let Content::Mcp(spec) = &server.content else { return None };
+                    let variables = asked_variables(spec);
+                    if variables.is_empty() { return None; }
+                    Some(SetupItem {
+                        id: server.id.clone(),
+                        kind: "mcp",
+                        name: server.name.clone(),
+                        summary: String::new(),
+                        detail: None,
+                        remote: item.remote,
+                        warnings: Vec::new(),
+                        state: if needs_key(&server, config, saved) { ItemState::NeedsKey } else { ItemState::On },
+                        variables: variables.into_iter().map(str::to_owned).collect(),
+                        saved_keys: saved.into_iter().flatten().cloned().collect(),
+                        key_refusal: pin::repository_key_refusal(spec),
+                    })
+                });
+                repository_item(item, &state.repository, server)
+            })
         });
         Ok(AgentSetup {
             profile: current.profile.clone(),
@@ -355,8 +377,10 @@ fn with_default(
 fn repository_item(
     item: RepositoryItem,
     accepted: &BTreeMap<String, String>,
+    server: Option<SetupItem>,
 ) -> SetupRepositoryItem {
     SetupRepositoryItem {
+        server,
         state: match item.is_current(accepted) {
             None => "excluded",
             Some(true) => "included",

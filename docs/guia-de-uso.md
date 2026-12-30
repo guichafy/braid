@@ -421,7 +421,7 @@ A chave é informada em um só lugar: a linha do MCP, em **Instalados**. Cada va
 - **Onde fica:** no cofre do sistema deste computador, como o Acesso às Chaves no macOS. Ela não vai para o repositório, e o Braid não a mostra de novo. O sistema pode pedir a sua permissão.
 - **Quem recebe:** só aquele MCP, a partir da próxima conexão. O agente a repassa ao iniciar o servidor.
 - **MCP que vem do padrão:** a chave é informada em **Configurações → Design Systems** e vale para os projetos que usam aquele padrão. A linha tem um atalho para lá.
-- **Quem não pode ter chave:** os MCPs do próprio repositório e os iniciados com `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` ou `uv run`, porque um arquivo do projeto poderia trocar o programa que a recebe.
+- **Quem não pode ter chave:** os MCPs que executam arquivos do projeto, os que não atendem às [regras para o repositório](code-e-agente.md#chaves-de-mcps-do-repositório) e os iniciados com `bunx`, `pnpx`, `bun`, `deno`, `npm`, `pnpm`, `yarn` ou `uv run`, porque um arquivo do projeto poderia trocar o programa que a recebe.
 - **Escolha do ambiente de execução.** Se um pacote npm ou Python com versão exata é iniciado diretamente e sua única opção indica o ambiente de execução por um nome simples, essa escolha por si só não bloqueia a aprovação nem o uso de uma chave. O Braid continua conferindo o programa que inicia o MCP e o próprio pacote. Se houver um intermediário, texto de shell ou outros argumentos, a revisão considera o comando inteiro.
 - **Quando ela sai do cofre:** ao clicar em **Remover**, ao remover o pacote e ao usar **Voltar ao padrão**, que apaga as chaves próprias do projeto. As do padrão continuam. Em uma atualização, a chave só continua se o MCP não tiver mudado.
 

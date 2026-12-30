@@ -23,7 +23,7 @@ export interface KeyPlace {
 }
 
 interface Props {
-  pkg: SetupPackage;
+  pkg: Pick<SetupPackage, "key" | "digest" | "inDefault" | "byHand">;
   item: SetupItem;
   locked: boolean;
   changes: SetupChanges;

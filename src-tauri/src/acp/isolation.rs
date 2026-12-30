@@ -515,8 +515,8 @@ fn fill(
             };
             let mut sent = Vec::new();
             // Only here npm takes it for the project: its settings and packages are then the ones of this folder, and
-            // the server still starts in the opened one. A server of the repository runs in the project on purpose.
-            if server.project.is_none() && is_npx(&command) {
+            // the server still starts in the opened one. Keyed repository servers need the same isolation.
+            if (server.project.is_none() || !server.keys.is_empty()) && is_npx(&command) {
                 let folder = server.npx_folder.as_ref().ok_or(MissingInput::Npx)?;
                 sent.extend(["--prefix".to_owned(), folder.to_string_lossy().into_owned()]);
             }

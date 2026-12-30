@@ -151,7 +151,7 @@ pub(crate) fn plan(
         notices.push(lists.unread(error));
         Vec::new()
     });
-    let accepted = state.map(|state| state.repository).unwrap_or_else(|error| {
+    let state = state.unwrap_or_else(|error| {
         notices.push(lists.unread(error));
         Default::default()
     });
@@ -193,8 +193,29 @@ pub(crate) fn plan(
     }
 
     let items = repository::scan(repo);
-    let own = included(repo, &accepted, &taken);
-    selected.extend(add_repository(&items, &own, &refused, &mut lists));
+    let own = included(repo, &state.repository, &taken);
+    if let Some(mut package) = add_repository(&items, &own, &refused, &mut lists) {
+        // Only the items read together with their approved hashes can receive vault ids.
+        if let Some(saved) = state.repository_keys.get(&current.profile) {
+            let scope = super::secrets::KeyScope::Project {
+                repo: current.opened()?.into(), profile: current.profile.clone(),
+            };
+            for item in &package.package.items {
+                let super::Content::Mcp(spec) = &item.content else { continue };
+                let Some(names) = saved.get(&item.id) else { continue };
+                if !package.on.contains(&item.id) || super::pin::repository_key_refusal(spec).is_some() {
+                    continue;
+                }
+                let Some(hash) = state.repository.get(&item.id) else { continue };
+                let keys = names.iter().map(|name| {
+                    let id = super::secrets::key_id(&scope, "repository", hash, &item.id, name);
+                    (name.clone(), id)
+                });
+                package.keys.insert(item.id.clone(), keys.collect());
+            }
+        }
+        selected.push(package);
+    }
     let Included {
         instructions,
         excluded_skills,
@@ -316,7 +337,6 @@ fn add_repository(
         package: package.clone(),
         files: files.clone(),
         on,
-        // The person gives a key to what they approved, and this comes from the repository.
         keys: BTreeMap::new(),
     })
 }

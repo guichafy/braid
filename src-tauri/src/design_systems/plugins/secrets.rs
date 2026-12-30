@@ -166,7 +166,21 @@ pub(super) fn keys_of_project(repo: &Path, state: &ProjectState) -> BTreeSet<Key
     let profiles = state.packages.iter().flat_map(|(profile, packages)| {
         keys_of(&KeyScope::Project { repo: repo.into(), profile: profile.clone() }, packages)
     });
-    profiles.collect()
+    let mut keys: BTreeSet<_> = profiles.collect();
+    for (profile, saved) in &state.repository_keys {
+        let scope = KeyScope::Project { repo: repo.into(), profile: profile.clone() };
+        for (server, names) in saved {
+            let Some(digest) = state.repository.get(server) else { continue };
+            keys.extend(names.iter().map(|variable| KeyRef {
+                scope: scope.clone(),
+                package: "repository".into(),
+                digest: digest.clone(),
+                server: server.clone(),
+                variable: variable.clone(),
+            }));
+        }
+    }
+    keys
 }
 
 /// Reads the keys of the servers that go to the agent, for `server_json`. It can wait for the person to answer the

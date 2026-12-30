@@ -151,6 +151,9 @@ pub(crate) struct ProjectState {
     pub braid: Option<bool>,
     /// Repository item id → hash that was included.
     pub repository: BTreeMap<String, String>,
+    /// Profile → included server → names. The digest is the one in `repository`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub repository_keys: BTreeMap<String, SavedKeys>,
     /// Profile id → what was approved only in this project. A profile can have approvals here without the person
     /// having customized its set, and then those of the default also count.
     pub packages: BTreeMap<String, BTreeMap<String, Approval>>,
@@ -434,6 +437,13 @@ impl PluginStore {
             let mut state = saved.clone().unwrap_or_default();
             let before = keys_of_project(repo, &state);
             let answer = change(&mut state)?;
+            // A repository approval is shared by profiles, but keys never follow a new hash.
+            for keys in state.repository_keys.values_mut() {
+                keys.retain(|id, _| state.repository.get(id).is_some_and(|hash| {
+                    saved.as_ref().and_then(|old| old.repository.get(id)) == Some(hash)
+                }));
+            }
+            state.repository_keys.retain(|_, keys| !keys.is_empty());
             let now = keys_of_project(repo, &state);
             // Only a new name can come from the default.
             let default = default.filter(|_| !now.is_subset(&before));
@@ -544,7 +554,14 @@ impl PluginStore {
             }
             KeyScope::Project { repo, profile } => {
                 let mut state = self.project(repo)?;
-                note(state.packages.entry(profile.clone()).or_default(), key, is_saved)?;
+                if key.package == "repository" {
+                    if state.repository.get(&key.server) != Some(&key.digest) {
+                        return Err(invalid(CHANGED));
+                    }
+                    note_names(state.repository_keys.entry(profile.clone()).or_default(), key, is_saved);
+                } else {
+                    note(state.packages.entry(profile.clone()).or_default(), key, is_saved)?;
+                }
                 self.save_project(repo, &state)
             }
         }
@@ -796,13 +813,17 @@ fn forget(packages: &mut BTreeMap<String, Approval>, key: &KeyRef) {
 fn note(packages: &mut BTreeMap<String, Approval>, key: &KeyRef, is_saved: bool) -> AppResult<()> {
     let approval = packages.get_mut(&key.package).filter(|it| it.digest == key.digest);
     let approval = approval.ok_or_else(|| invalid(CHANGED))?;
-    let names = approval.keys.entry(key.server.clone()).or_default();
+    note_names(&mut approval.keys, key, is_saved);
+    Ok(())
+}
+
+fn note_names(keys: &mut SavedKeys, key: &KeyRef, is_saved: bool) {
+    let names = keys.entry(key.server.clone()).or_default();
     match is_saved {
         true => drop(names.insert(key.variable.clone())),
         false => drop(names.remove(&key.variable)),
     }
-    approval.keys.retain(|_, names| !names.is_empty());
-    Ok(())
+    keys.retain(|_, names| !names.is_empty());
 }
 
 fn damaged(what: &str) -> AppError {

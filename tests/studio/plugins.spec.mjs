@@ -1509,6 +1509,35 @@ test("the review says where each server runs and which variables it asks for", a
   }
 });
 
+test("repository keys require inclusion and stay out of a changed server", async ({ page }) => {
+  const server = repositoryItem("mcp:docs", { path: ".mcp.json", remote: true, needs: "Exemplo" });
+  const local = repositoryItem("mcp:local", { path: server.path, needs: server.needs, keyRefusal: "Este MCP pode executar arquivos do projeto." });
+  await setRepository(page, [server, local]);
+  await openPlugins(page);
+  const docs = pack(page, "MCP docs");
+  const keys = keysOf(docs, "docs");
+  await expect(keys).toHaveCount(0);
+  for (const name of ["local", "docs"]) {
+    await toggle(catalog(page), `MCP ${name}`).click();
+    await button(dialogOf(page, `Incluir MCP ${name}`), "Incluir").click();
+  }
+  await expect(pack(page, "MCP local")).toContainText(local.keyRefusal);
+  await expect(pack(page, "MCP local").locator("input[type=password]")).toHaveCount(0);
+  const input = keys.locator("input[type=password]");
+  await input.focus();
+  await review(page, "repository-keys");
+  await input.evaluate((field) => {
+    field.value = crypto.randomUUID();
+    field.form.requestSubmit();
+  });
+  await expect(keys).toContainText("Informada");
+  await expect(input).toHaveCount(0);
+  await setRepository(page, [{ ...server, hash: "changed" }, local]);
+  await toggle(catalog(page), "MCP local").click();
+  await expect(docs).toContainText("Precisa de revisão");
+  await expect(keys).toHaveCount(0);
+});
+
 test("a server that asks for the key of the agent stays out", async ({ page }) => {
   await page.evaluate(() => window.pullProfiles(({ acpConfig }) => { acpConfig.env = { ANTHROPIC_API_KEY: "given", TEAM_TOKEN: "given" }; }));
   const server = (name, needs) => repositoryItem(`mcp:${name}`, { path: ".mcp.json", needs });

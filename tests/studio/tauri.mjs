@@ -620,7 +620,12 @@ export function installTauri() {
       repository: isDefault || !repoPath ? [] : window.repositoryItems.map(({ copy, ...found }) => {
         const item = { remote: false, within: [], ...found };
         const accepted = project.repository[item.id] ?? project.repository[copy];
-        return { ...item, state: accepted === undefined ? "excluded" : accepted === item.hash ? "included" : "review" };
+        const state = accepted === undefined ? "excluded" : accepted === item.hash ? "included" : "review";
+        const savedKeys = project.repositoryKeys?.[profile]?.[item.id] ?? [];
+        const server = state === "included" && item.kind === "mcp" && asked(item).length ? {
+          ...item, savedKeys, variables: asked(item), state: lacks(item, savedKeys) ? "needsKey" : "on",
+        } : null;
+        return { ...item, state, server };
       }),
       market: { damaged: market.damaged, sources: market.sources, items: items.map((item) => {
         const id = `${item.server ? "mcp" : "skill"}:${item.id}`;
@@ -852,9 +857,19 @@ export function installTauri() {
   }
   // The same as `Place::set_key`. A test sets `toolkitFailure` for a vault that is locked.
   function setServerKey(scope, { package: key, digest, server, variable, value }) {
-    if (key === "repository") refuse("Um MCP do repositório não pode ter uma chave guardada no Braid.");
     const isDefault = scope.kind === "default";
     const { profile, key: system, name } = systems();
+    if (key === "repository") {
+      const item = agentSetup(scope).repository.find((it) => it.id === server && it.hash === digest)?.server;
+      if (!item?.variables.includes(variable) || item.keyRefusal) refuse("Confira o MCP do repositório.");
+      const saved = projectToolkit().repositoryKeys ??= {};
+      const keys = saved[profile] ??= {};
+      const names = new Set(keys[server]);
+      if (value) names.add(variable);
+      else names.delete(variable);
+      keys[server] = [...names];
+      return;
+    }
     if (!isDefault && !isConnected(projectToolkit())) refuse(`Use o padrão do ${name(system)} para instalar.`);
     const found = setupPackages(scope).find((pkg) => pkg.key === key);
     if (!found?.digest) refuse("Este pacote não está mais na lista.");
@@ -1094,7 +1109,7 @@ export function installTauri() {
         id: `repository/${item.id}@${item.hash.slice(0, 12)}`, kind: item.kind, name: item.name, from: "Encontrados no repositório",
         reason: item.blocked ?? (item.state !== "included" && !refused && !notTaken(item.kind) ? inside(item) : null)
           ?? { excluded: "Desligado", review: "Precisa de revisão" }[item.state] ?? taken(item) ?? refused ?? notTaken(item.kind)
-          ?? (lacks(item) ? lackReason(item.needs) : null),
+          ?? (lacks(item, item.server?.savedKeys) ? lackReason(item.needs) : null),
       })),
       ...(config.useMockAgent || flag("--cloud") || provider === "custom" ? [] : [{
         id: "personal", kind: "personal", name: "Skills, MCPs e instruções deste computador",
@@ -2612,6 +2627,9 @@ export function installTauri() {
                 for (const it of window.repositoryItems) {
                   if (item.kind === "skill" && it.kind === "skill" && it.name.toLowerCase() === item.name.toLowerCase()) delete project.repository[it.id];
                 }
+              }
+              if (!args.included || project.repository[args.id] !== args.hash) {
+                for (const keys of Object.values(project.repositoryKeys ?? {})) delete keys[args.id];
               }
               forget(item ?? { id: args.id });
               if (args.included) project.repository[item.id] = item.hash;
