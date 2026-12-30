@@ -3,7 +3,7 @@ import { ArrowRight, Copy, Play, Plus, Trash2 } from "lucide-react";
 import { hasStateActions } from "../lib/prototypeState";
 import { controlKind } from "./LiveControls";
 import { layerTrail, variantsFor } from "../lib/interactive";
-import { BACK, DEFAULT_WAIT, NAVIGATE, SWAP, actionName, flowsOf, linkWarning, isEditable, linkedLayers, newLink, screenOf, screensOf, targetsOf, triggersFor } from "../lib/prototype";
+import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, linkWarning, isEditable, linkedLayers, newLink, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
 
 interface PrototypePanelProps {
@@ -15,12 +15,14 @@ interface PrototypePanelProps {
   onPlay: () => void;
 }
 
-const SIDES = [["RIGHT", "da direita"], ["LEFT", "da esquerda"], ["TOP", "de cima"], ["BOTTOM", "de baixo"]];
+const SIDES = [["RIGHT", "da direita", "à direita"], ["LEFT", "da esquerda", "à esquerda"], ["TOP", "de cima", "para cima"], ["BOTTOM", "de baixo", "para baixo"]];
 const TRANSITIONS: [string, string][] = [
   ["INSTANT_TRANSITION", "Instantânea"],
   ["DISSOLVE", "Dissolver"],
   ...[["MOVE", "Entrar"], ["PUSH", "Empurrar"], ["SLIDE", "Deslizar"]].flatMap(([kind, label]) =>
     SIDES.map(([side, from]): [string, string] => [`${kind}_FROM_${side}`, `${label} ${from}`])),
+  ...[["MOVE", "Sair"], ["SLIDE", "Deslizar"]].flatMap(([kind, label]) =>
+    SIDES.map(([side, , to]): [string, string] => [`${kind}_OUT_TO_${side}`, `${label} ${to}`])),
 ];
 const EASINGS: [string, string][] = [
   ["OUT_CUBIC", "Desacelerar"],
@@ -64,9 +66,9 @@ function DraftInput({ value, onCommit, ...props }: {
 }
 
 export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddScreen, onPlay }: PrototypePanelProps) {
-  const screens = screensOf(doc);
   const screen = screenOf(doc, node.id);
   const targets = screen ? targetsOf(doc, screen.id) : [];
+  const scroll = screen ? scrollTargets(screen) : [];
   const links = node.interactions ?? [];
   const inherited = links.some((link) => link.inherited);
   const layers = screen ? linkedLayers(screen) : [];
@@ -74,9 +76,12 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   // Swapping to the variant that is already there would do nothing.
   const inPlace = new Set((screen ? layerTrail(screen, node.id) : []).flatMap((item) => [item.id, item.instanceRef?.symbolId]));
   const otherVariants = variants.filter((item) => !inPlace.has(item.id));
-  const destinationOf = (layer: FigNode, link: PrototypeLink) => (link.action === BACK ? "Tela anterior"
-    : !isEditable(link) ? actionName(link.action)
-      : (link.action === SWAP ? variantsFor(doc, layer.id) : screens).find((item) => item.id === link.destinationId)?.name ?? "Sem destino");
+  const destinationOf = (layer: FigNode, link: PrototypeLink) => {
+    if (link.action === BACK) return "Tela anterior";
+    if (link.action === CLOSE || !isEditable(link)) return actionName(link.action);
+    const options = link.action === SWAP ? variantsFor(doc, layer.id) : link.action === SCROLL_TO ? scroll : targets;
+    return options.find((item) => item.id === link.destinationId)?.name ?? "Sem destino";
+  };
 
   const patch = (label: string, change: NodePatch, key?: string) =>
     void onDispatchOps(label, [{ op: "update_node", nodeId: node.id, patch: change }], key);
@@ -144,20 +149,20 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
           </p>
         )}
         {links.map((link, index) => (
-          <LinkEditor key={link.id || index} index={index} link={link} targets={targets}
+          <LinkEditor key={link.id || index} index={index} link={link} targets={targets} scroll={scroll}
             variants={variants.filter((item) => !inPlace.has(item.id) || item.id === link.destinationId)}
             triggers={triggersFor(link.action, node, screen?.id === node.id)}
             warning={screen ? linkWarning(screen, node, link, doc) : ""}
-            missing={!!link.destinationId && !(link.action === SWAP ? variants : screens).some((item) => item.id === link.destinationId)}
             onEdit={(change) => edit(index, change)}
             onRemove={inherited ? undefined : () => save("Remover ligação", links.filter((_, i) => i !== index))} />
         ))}
-        <button type="button" disabled={!screen || !(targets.length || otherVariants.length)} className={`${smallButton} w-full`}
+        <button type="button" disabled={!screen || !(targets.length || otherVariants.length || scroll.length)} className={`${smallButton} w-full`}
           onClick={() => save("Adicionar ligação", [...links, targets.length
-            ? newLink(targets[0].id) : { ...newLink(otherVariants[0].id), action: SWAP }])}>
+            ? newLink(targets[0].id) : otherVariants.length ? { ...newLink(otherVariants[0].id), action: SWAP }
+              : { ...newLink(scroll[0].id), action: SCROLL_TO }])}>
           <Plus size={13} aria-hidden="true" /> Adicionar ligação
         </button>
-        {!targets.length && !otherVariants.length && (
+        {!targets.length && !otherVariants.length && !scroll.length && (
           <p className="leading-relaxed text-muted">Crie outra tela nesta página para ter um destino.</p>
         )}
       </section>
@@ -188,24 +193,31 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   );
 }
 
-function LinkEditor({ index, link, targets, variants, triggers, missing, warning, onEdit, onRemove }: {
+function LinkEditor({ index, link, targets, scroll, variants, triggers, warning, onEdit, onRemove }: {
   index: number;
   link: PrototypeLink;
   targets: FigNode[];
+  scroll: FigNode[];
   variants: FigNode[];
   triggers: string[];
-  missing: boolean;
   warning: string;
   onEdit: (change: Partial<PrototypeLink>) => void;
   onRemove?: () => void;
 }) {
   const editable = isEditable(link);
   const swaps = link.action === SWAP;
-  const destinations = swaps ? variants : targets;
+  const scrolls = link.action === SCROLL_TO;
+  const destinationsFor = (action: string) => {
+    if (action === BACK || action === CLOSE) return [];
+    return action === SWAP ? variants : action === SCROLL_TO ? scroll : targets;
+  };
+  const destinations = destinationsFor(link.action);
+  const missing = !!link.destinationId && !destinations.some((item) => item.id === link.destinationId);
   // Figma only fades between variants. The directions belong to screens.
   const transitions = swaps ? TRANSITIONS.slice(0, 2) : TRANSITIONS;
   const changeAction = (action: string) => {
-    const [first] = action === SWAP ? variants : action === NAVIGATE ? targets : [];
+    const options = destinationsFor(action);
+    const first = options.find((item) => item.id === link.destinationId) ?? options[0];
     const directional = action === SWAP && !TRANSITIONS.slice(0, 2).some(([id]) => id === link.transition);
     onEdit({
       action, destinationId: first?.id ?? null,
@@ -253,26 +265,31 @@ function LinkEditor({ index, link, targets, variants, triggers, missing, warning
       {editable && (
         <Labeled label="Ação">
           <select className={field} value={link.action} onChange={(event) => changeAction(event.target.value)}>
-            <option value={NAVIGATE} disabled={!targets.length}>Ir para uma tela</option>
-            <option value={BACK}>Voltar</option>
-            {(swaps || variants.length > 0) && <option value={SWAP}>Trocar variante</option>}
+            {[NAVIGATE, BACK, OVERLAY, SWAP_OVERLAY, CLOSE, SCROLL_TO, SWAP].map((action) =>
+              (action === link.action || action === BACK || action === CLOSE || destinationsFor(action).length > 0)
+                && <option key={action} value={action}>{actionName(action)}</option>)}
           </select>
         </Labeled>
       )}
-      {editable && link.action !== BACK && (
+      {editable && link.action !== BACK && link.action !== CLOSE && (
         <>
           <Labeled label={swaps ? "Variante" : "Destino"}>
             <select className={field} value={missing ? "" : link.destinationId ?? ""}
               onChange={(event) => onEdit({ destinationId: event.target.value })}>
-              {(missing || !link.destinationId) && <option value="" disabled>{swaps ? "Escolha uma variante" : "Escolha uma tela"}</option>}
+              {(missing || !link.destinationId) && <option value="" disabled>{swaps ? "Escolha uma variante" : scrolls ? "Escolha uma camada" : "Escolha uma tela"}</option>}
               {destinations.map((target) => <option key={target.id} value={target.id}>{target.name}</option>)}
             </select>
           </Labeled>
           {missing && (
             <p role="alert" className="text-danger">
-              {swaps ? "A variante de destino não está neste componente. Escolha outra." : "A tela de destino foi excluída. Escolha outra."}
+              {swaps ? "A variante de destino não está neste componente. Escolha outra."
+                : scrolls ? "A camada de destino não está nesta tela. Escolha outra." : "A tela de destino foi excluída. Escolha outra."}
             </p>
           )}
+        </>
+      )}
+      {editable && link.action !== BACK && !scrolls && (
+        <>
           <Labeled label="Transição">
             <select className={field} value={link.transition} onChange={(event) => onEdit({ transition: event.target.value })}>
               {!known && (

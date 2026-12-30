@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { afterSwap, back, dragFrom, fire, fireAt, flowsOf, follow, hotspotsOf, newLink, nextScreenX, screenOf, releaseHeld, screensOf, shownScreen, start, startingScreen, targetsOf, timersOf, transitionFrames } from "../src/lib/prototype.ts";
+import { afterSwap, back, canPlay, dragFrom, fire, fireAt, flowsOf, follow, hotspotsOf, isEditable, newLink, nextScreenX, prototypeWarnings, screenOf, releaseHeld, screensOf, shownScreen, start, startingScreen, targetsOf, timersOf, transitionFrames } from "../src/lib/prototype.ts";
 
 const node = (id, fields = {}) => ({ id, name: id, nodeType: "FRAME", visible: true, x: 0, y: 0, width: 100, height: 200, children: [], ...fields });
 const link = (destinationId, fields = {}) => ({ ...newLink(destinationId), id: `link-${destinationId}`, ...fields });
@@ -46,9 +46,82 @@ test("only playable click links with an existing screen become hotspots", () => 
     node("second", { interactions: [link("b", { action: "OVERLAY" }), link("b")] }),
   ] });
   const spots = hotspotsOf(screen, [screen, node("b", { name: "Extrato" })]);
-  assert.deepEqual([...spots.keys()], ["go", "back", "second"]);
+  assert.deepEqual([...spots.keys()], ["go", "back", "overlay", "second"]);
   assert.equal(spots.get("go").label, "go. Ir para Extrato");
   assert.equal(spots.get("back").label, "back. Voltar");
+  assert.equal(spots.get("second").label, "second. Abrir overlay Extrato");
+});
+
+test("overlays stack and swap above the base, and Back dismisses one before navigating", () => {
+  const open = link("menu", { action: "OVERLAY" });
+  const more = link("details", { action: "OVERLAY" });
+  const replace = link("help", { action: "SWAP" });
+  const close = link(null, { action: "CLOSE" });
+  const file = doc(node("home"), node("base", { children: [node("button", { interactions: [open] })] }),
+    node("menu", { interactions: [more], children: [node("dismiss", { interactions: [close] })] }),
+    node("details", { interactions: [replace] }), node("help", { interactions: [link("home")] }));
+  const before = structuredClone(file);
+  const click = (state, id) => fireAt(state, file, id, "ON_CLICK");
+  const base = follow(start("home"), link("base"));
+  const menu = click(base, "button");
+  assert.deepEqual(menu.overlays, [{ screenId: "menu", link: open, layerId: "button" }]);
+  assert.equal(click(menu, "button"), menu);
+  const help = click(click(menu, "menu"), "details");
+  assert.deepEqual(help.overlays, [...menu.overlays, { screenId: "help", link: replace, layerId: "details" }]);
+  assert.equal(shownScreen(file, help).id, "help");
+  assert.equal(help.current, "base");
+  assert.equal(help.step, base.step);
+  assert.equal(help.history, base.history);
+  assert.equal(shownScreen(file, back(help)).id, "menu");
+  const dismissed = click(back(help), "dismiss");
+  assert.equal(dismissed.step, base.step);
+  assert.equal(shownScreen(file, dismissed).id, "base");
+  assert.equal(follow(dismissed, close), dismissed);
+  assert.equal(back(dismissed).current, "home");
+  const home = click(help, "help");
+  assert.deepEqual(home.overlays, []);
+  assert.equal(back(home).current, "base");
+  assert.equal(follow(base, replace).current, "help");
+  assert.deepEqual(file, before);
+});
+
+test("a reopened overlay gets its own timeout even when the base step stays the same", () => {
+  const base = node("base", { interactions: [link("menu", { action: "OVERLAY" })] });
+  const file = doc(base, node("menu", { interactions: [link(null, { trigger: "AFTER_TIMEOUT", action: "CLOSE" })] }));
+  const open = (state) => fireAt(state, file, "base", "ON_CLICK");
+  const first = open(start("base"));
+  const closed = fireAt(first, file, "menu", "AFTER_TIMEOUT");
+  assert.deepEqual(timersOf(closed, file), []);
+  assert.notEqual(timersOf(first, file)[0].key, timersOf(open(closed), file)[0].key);
+});
+
+test("scroll requests point at a layer on the active screen and can be repeated", () => {
+  const scroll = link("item", { action: "SCROLL_TO", source: { actions: [{ extraScrollOffset: { x: 0, y: 12 } }] } });
+  const screen = node("list", { interactions: [scroll], children: [node("frame", { children: [node("item")] })] });
+  const file = doc(screen, node("other"));
+  const click = (state) => fireAt(state, file, "list", "ON_CLICK");
+  const once = click(start("list"));
+  assert.deepEqual(once.scrollTo, { layerId: "item", link: scroll });
+  assert.equal(once.step, 0);
+  assert.notEqual(click(once).scrollTo, once.scrollTo);
+  assert.equal(follow(once, link("other")).scrollTo, undefined);
+  assert.equal(hotspotsOf(screen, screensOf(file)).get("list").label, "list. Rolar até item");
+  assert.deepEqual(prototypeWarnings(screen, file), []);
+});
+
+test("new actions are editable but invalid screen and scroll targets are diagnosed and inert", () => {
+  for (const [action, target] of [["OVERLAY", "item"], ["OVERLAY", "base"], ["SWAP", "far"], ["SCROLL_TO", "outside"], ["SCROLL_TO", "base"]]) {
+    const broken = link(target, { action });
+    const screen = node("base", { interactions: [broken], children: [node("item")] });
+    const file = doc(screen, node("other", { children: [node("outside")] }));
+    file.pages.push(node("page2", { children: [node("far")] }));
+    assert.equal(isEditable(broken), true);
+    assert.equal(isEditable({ ...broken, trigger: "ON_PRESS" }), false);
+    assert.equal(canPlay(screen, file), false);
+    assert.equal(hotspotsOf(screen, screensOf(file), file).size, 0);
+    assert.match(prototypeWarnings(screen, file)[0], /destino/);
+  }
+  assert.equal(isEditable(link(null, { action: "CLOSE" })), true);
 });
 
 test("walks the six-screen transfer flow and returns with the reversed transition", () => {
@@ -79,7 +152,13 @@ test("transitions describe both screens, reverse on return and fall back to diss
   const move = transitionFrames(link("b", { transition: "MOVE_FROM_BOTTOM" }), true);
   assert.deepEqual(move.leave, [{ transform: "none" }, { transform: "translateY(100%)" }]);
   assert.equal(move.enterOnTop, false);
+  const exit = transitionFrames(link("b", { transition: "SLIDE_OUT_TO_LEFT" }), false);
+  assert.deepEqual(exit.leave, [{ transform: "none" }, { transform: "translateX(-100%)" }]);
+  assert.equal(exit.enterOnTop, false);
+  assert.deepEqual(transitionFrames(link("b", { transition: "MOVE_OUT_TO_BOTTOM" }), true).enter,
+    [{ transform: "translateY(100%)" }, { transform: "none" }]);
   assert.deepEqual(transitionFrames(link("b", { transition: "SMART_ANIMATE" }), false).enter, [{ opacity: 0 }, { opacity: 1 }]);
+  assert.deepEqual(transitionFrames(link("b", { transition: "PUSH_OUT_TO_LEFT" }), false).enter, [{ opacity: 0 }, { opacity: 1 }]);
   assert.equal(transitionFrames(link("b", { transition: "INSTANT_TRANSITION" }), false), null);
   assert.equal(transitionFrames(link("b", { transition: "DISSOLVE", durationMs: 0 }), false), null);
 });
@@ -102,6 +181,15 @@ const play = (...variants) => {
   return { file, state: start("tela"), active: (state) => shownScreen(file, state).children[0].instanceRef.symbolId };
 };
 const PATH = ["tela", "i", "i-knob"];
+
+test("variant swaps inside overlays materialize the overlay and preserve the base", () => {
+  const { file } = play(["off", 0, [swap("ON_CLICK", "on")]], ["on", 50, []]);
+  const menu = follow(start("b"), link("tela", { action: "OVERLAY" }));
+  assert.equal(menu.current, "b");
+  const on = fire(menu, file, PATH, "ON_CLICK");
+  assert.equal(shownScreen(file, on).children[0].instanceRef.symbolId, "on");
+  assert.equal(shownScreen(file, back(on)).id, "b");
+});
 
 test("a click swaps the closest variant and a layer without a click lets its parent answer", () => {
   const { file, state, active } = play(["off", 0, [swap("ON_CLICK", "on")], [swap("ON_HOVER", "on")]], ["on", 50, [swap("ON_CLICK", "off")]]);

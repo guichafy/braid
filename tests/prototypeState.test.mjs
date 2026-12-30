@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canPlay, fireAt, hotspotsOf, newLink, prototypeWarnings, shownScreen, start } from "../src/lib/prototype.ts";
+import { canPlay, fireAt, hotspotsOf, newLink, prototypeWarnings, shownFrame, shownScreen, start } from "../src/lib/prototype.ts";
 import { executeActions } from "../src/lib/prototypeState.ts";
 
 const guid = (localID) => ({ sessionID: 1, localID });
@@ -106,24 +106,88 @@ test("diagnostics identify each affected link and branch without blocking valid 
     newLink("1:7"),
   ];
   const warnings = prototypeWarnings(screen, file);
-  assert.equal(warnings.length, 4);
+  assert.equal(warnings.length, 3);
   assert.match(warnings[0], /N3.*1.*[Rr]amo 1.*destino/);
   assert.match(warnings[1], /N3.*2.*[Ll]ink/);
   assert.doesNotMatch(warnings.join(" "), /do-not-show/);
   assert.match(warnings[2], /Smart Animate.*Dissolver/);
-  assert.match(warnings[3], /overlay/);
   const played = fireAt(start("1:2"), file, button.id, "ON_CLICK");
   assert.equal(played.current, "1:6");
   assert.equal(played.local.values["1:10"], 1);
 });
 
-test("missing screens and invalid swaps cancel all changes in the selected branch", () => {
-  for (const bad of [navigate(999), { ...navigate(6), navigationType: "SWAP_STATE" }]) {
+test("conditional overlays and scrolling use the selected action's own Kiwi data", () => {
+  const file = structuredClone(doc);
+  const [screen, menu, help] = file.pages[0].children;
+  const [button] = screen.children;
+  const open = { ...navigate(6), navigationType: "OVERLAY", overlayRelativePosition: { x: 12, y: 34 } };
+  const swap = { ...navigate(7), navigationType: "SWAP", easingType: "LINEAR", transitionDuration: 0.25 };
+  const close = { connectionType: "CLOSE" };
+  const scroll = { ...navigate(4), navigationType: "SCROLL_TO", extraScrollOffset: { x: 5, y: 6 } };
+  button.interactions = [link(increment, conditional(
+    { condition: expr("EQUALS", alias(10), number(1)), actions: [open] },
+    { actions: [scroll] },
+  ))];
+  menu.interactions = [link(conditional({ actions: [swap] }))];
+  help.interactions = [link(conditional({ actions: [close] }))];
+  const before = structuredClone(file);
+  const click = (state, layer) => fireAt(state, file, layer.id, "ON_CLICK");
+  const opened = click(start(screen.id), button);
+  assert.equal(shownScreen(file, opened).id, menu.id);
+  assert.equal(shownFrame(file, opened, screen.id).children[1].text.characters, "1");
+  assert.deepEqual(opened.overlays[0].link.source.actions, [open]);
+  assert.equal(opened.overlays[0].layerId, button.id);
+  const swapped = click(opened, menu);
+  assert.equal(shownScreen(file, swapped).id, help.id);
+  assert.equal(swapped.overlays[0].link.durationMs, 250);
+  assert.equal(swapped.overlays[0].link.easing, "LINEAR");
+  const closed = click(swapped, help);
+  assert.deepEqual(closed.overlays, []);
+  const scrolled = click(closed, button);
+  assert.equal(scrolled.scrollTo.layerId, "1:4");
+  assert.deepEqual(scrolled.scrollTo.link.source.actions, [scroll]);
+  assert.deepEqual(file, before);
+  for (const frame of [screen, menu, help]) assert.deepEqual(prototypeWarnings(frame, file), []);
+  button.interactions = [link(open, swap)];
+  const base = start(screen.id);
+  const replaced = click(base, button);
+  assert.equal(replaced.overlays[0].screenId, help.id);
+  assert.equal(replaced.local, undefined);
+  button.interactions = [link(conditional({ actions: [close] }))];
+  assert.equal(click(base, button), base);
+});
+
+test("each branch resolves scroll destinations in the frame that it opens", () => {
+  const file = structuredClone(doc);
+  const [screen, menu] = file.pages[0].children;
+  const [button] = screen.children;
+  menu.children = [node(9)];
+  const open = { ...navigate(6), navigationType: "OVERLAY" };
+  const scroll = (id) => ({ ...navigate(id), navigationType: "SCROLL_TO" });
+  button.interactions = [link(conditional(
+    { condition: expr("NOT", alias(13)), actions: [open, scroll(9)] },
+    { actions: [scroll(4)] },
+  ))];
+  const state = fireAt(start(screen.id), file, button.id, "ON_CLICK");
+  assert.equal(state.scrollTo.layerId, "1:9");
+  assert.equal(shownScreen(file, state).id, menu.id);
+  assert.deepEqual(prototypeWarnings(screen, file), []);
+  button.interactions = [link(increment, open, scroll(4))];
+  const before = start(screen.id);
+  assert.equal(fireAt(before, file, button.id, "ON_CLICK"), before);
+  assert.match(prototypeWarnings(screen, file)[0], /camada de destino/);
+});
+
+test("invalid destinations cancel all changes in the selected branch", () => {
+  for (const bad of [navigate(999), { ...navigate(6), navigationType: "SWAP_STATE" },
+    { ...navigate(4), navigationType: "OVERLAY" }, { ...navigate(999), navigationType: "SWAP" },
+    { ...navigate(6), navigationType: "SCROLL_TO" }]) {
     const file = structuredClone(doc);
     const button = file.pages[0].children[0].children[0];
     const before = fireAt(start("1:2"), file, button.id, "ON_CLICK");
     for (const actions of [[bad], [bad, navigate(7)]]) {
       button.interactions = [link(increment, conditional({ actions }))];
+      assert.match(prototypeWarnings(file.pages[0].children[0], file)[0], /Ramo 1.*destino/);
       assert.equal(fireAt(before, file, button.id, "ON_CLICK"), before);
       assert.equal(shownScreen(file, before).children[1].text.characters, "1");
     }
