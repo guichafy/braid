@@ -2,7 +2,7 @@
 //! sends, so what is shown comes from the parser that connects, and an address that can hide its server is refused.
 
 use super::format::{exact, is_invisible};
-use crate::acp::isolation::FOLDERS;
+use crate::acp::isolation::{CITED as VARIABLE_REF, FOLDERS};
 use regex::Regex;
 use reqwest::Url;
 use std::sync::LazyLock;
@@ -91,6 +91,27 @@ pub(super) fn refusal(url: &str) -> Option<&'static str> {
         Url::parse(&filled).is_ok_and(|url| url.has_host())
     };
     (!["value", "1"].into_iter().any(is_valid)).then_some(INVALID)
+}
+
+/// Use the same references as the connection, without headers or fallback values.
+pub(super) fn warning(url: &str) -> Option<String> {
+    let names: std::collections::BTreeSet<_> = VARIABLE_REF.captures_iter(url)
+        .map(|reference| reference.get(1).unwrap().as_str())
+        .collect();
+    let subject = match names.len() {
+        0 => return None,
+        1 => "da variável",
+        _ => "das variáveis",
+    };
+    let names = super::repository::named(&names.into_iter().collect::<Vec<_>>(), 10);
+    let risk = if fixed_server(url) { "" } else { " O servidor pode mudar." };
+    Some(format!("O endereço depende {subject} {names}.{risk}"))
+}
+
+/// The default of a reference can itself be a private address.
+pub(super) fn mcp_address(url: &str) -> (String, bool) {
+    let shown = VARIABLE_REF.replace_all(url, |reference: &regex::Captures| format!("${{{}}}", &reference[1]));
+    address(&shown)
 }
 
 /// What can be shown of an address, and whether there is more, which can have a key: a login, or what follows `?`
