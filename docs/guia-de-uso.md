@@ -185,7 +185,7 @@ Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de flux
 | Gatilho | Comportamento na reprodução |
 | --- | --- |
 | Ao clicar | Também responde a **Tab** e **Enter** |
-| Ao arrastar | Começa após 8 px. Com mais de um destino, escolhe a variante em que a camada arrastada mais se move na direção do gesto |
+| Ao arrastar | Após 8 px, a transição acompanha o ponteiro. Solte para concluir. Cancelar o gesto recupera o estado anterior. Com mais de um destino, escolhe a variante em que a camada arrastada mais se move na direção do gesto |
 | Ao passar o mouse e Ao pressionar | Só trocam variantes, e a variante anterior volta quando o gesto termina |
 | Após um intervalo | Disponível em telas e variantes. O intervalo é cancelado ao trocar de variante, sair da tela, reiniciar ou fechar |
 
