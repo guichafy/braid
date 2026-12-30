@@ -904,7 +904,9 @@ fn sandbox_limits(file: &Path) -> AppResult<Option<Value>> {
         Ok(found) if found.is_file() => {}
         _ => return Err(refused()),
     }
-    let bytes = read_up_to(file, MAX_BYTES).map_err(|_| refused())?;
+    // Personal configuration may be a link to a file kept with other dotfiles.
+    let target = file.canonicalize().map_err(|_| refused())?;
+    let bytes = read_up_to(&target, MAX_BYTES).map_err(|_| refused())?;
     let mut config = devin_repository::configuration(&bytes).ok_or_else(refused)?;
     match config.remove("sandbox") {
         None | Some(Value::Null) => Ok(None),
@@ -1951,6 +1953,19 @@ mod tests {
             let isolation = place.prepare(&sandbox, Mode::Code, &Setup::default()).await;
             assert_eq!(devin_config(&isolation).1.get("sandbox"), None);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_personal_configuration_keeps_the_sandbox_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("limits.json");
+        let link = root.path().join("config.json");
+        fs::write(&real, r#"{"sandbox":{"network_mode":"limited"}}"#).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let expected = Some(json!({"network_mode": "limited"}));
+        assert_eq!(sandbox_limits(&real).unwrap(), expected);
+        assert_eq!(sandbox_limits(&link).unwrap(), expected);
     }
 
     #[tokio::test]
