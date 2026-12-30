@@ -1067,7 +1067,6 @@ test("the agent view explains what is left out for each agent", async ({ page })
   await review(page, "plugins-delivery");
   await configureAgent(page, async (dialog) => {
     await dialog.getByRole("radio", { name: "Codex" }).check();
-    await dialog.getByRole("checkbox", { name: /^Confirmo executar/ }).check();
   });
   await expect(entry("Hook Stop")).toContainText("O Codex não recebe hooks");
   await expect(catalog(page)).not.toContainText("~/.agents");
@@ -1344,8 +1343,6 @@ test("the bar says nothing while it does not know, and only about Desenvolvedor"
     await configureAgent(page, async (dialog) => {
       await dialog.getByRole("radio", { name: provider }).check();
       if (provider === "Personalizado") await dialog.getByLabel("Executável ACP").fill("/opt/bin/wrapper");
-      const npx = dialog.getByRole("checkbox", { name: /^Confirmo executar/ });
-      if (await npx.count()) await npx.check();
     });
     await button(bar(page), "Conectar agente").click();
     await expect(online(page)).toBeAttached();
@@ -2407,8 +2404,7 @@ for (const [name, card, prepare, answer] of [
     await page.evaluate(() => { window.codexAccount = false; });
     await configureAgent(page, async (dialog) => {
       await dialog.getByRole("radio", { name: /Codex/ }).check();
-      await dialog.getByRole("checkbox", { name: /^Confirmo executar/ }).check();
-    });
+      });
   }, async (page, question) => {
     // Between the login and the connection there is nothing to ask, and nothing failed.
     const connecting = await holdAnswer(page, "acp_connect");

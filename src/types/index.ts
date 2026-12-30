@@ -978,12 +978,10 @@ export type AgentPermissionMode = "manual" | "edit" | "smart" | "bypass";
 
 export interface DetectedAgent {
   provider: Exclude<AgentProvider, "custom">;
-  ready: boolean;
   adapterPath: string | null;
   cliPath: string | null;
-  usesNpxFallback: boolean;
-  npxPackage: string | null;
-  npxTrusted: boolean;
+  /** Without `adapterPath`, for the agents whose adapter Braid installs when the person saves. */
+  install: "done" | "pending" | "needs_node" | null;
 }
 
 export interface AgentDiagnosticReport {
@@ -993,7 +991,7 @@ export interface AgentDiagnosticReport {
   acp: boolean;
   version: string | null;
   mcpTools: number | null;
-  needsApproval: boolean;
+  needsInstall: boolean;
 }
 
 export interface AcpHarnessConfig {
@@ -1005,7 +1003,6 @@ export interface AcpHarnessConfig {
   agentType: string | null;
   useMockAgent: boolean;
   env: Record<string, string>;
-  approveNpxFallback?: boolean;
 }
 
 export interface AcpConfigUpdate {
@@ -1097,6 +1094,9 @@ export interface PermissionOption {
 export type AcpUiEvent =
   | { eventType: "connected"; info: AcpSessionInfo }
   | { eventType: "session_changed"; info: AcpSessionInfo }
+  /** The connection waits for the adapter of the agent, which can take minutes. */
+  | { eventType: "installing_adapter" }
+  | { eventType: "adapter_installed" }
   | {
       eventType: "session_update";
       session_id: string;

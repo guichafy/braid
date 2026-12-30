@@ -25,14 +25,14 @@ export const PROVIDERS = {
   claude_code: {
     id: "claude_code",
     label: "Claude Code",
-    description: "Usa claude-agent-acp ou fallback npx confirmado.",
+    description: "Agente da Anthropic. O Braid instala o que faltar.",
     apiKeyEnv: "ANTHROPIC_API_KEY",
     loginHint: "claude login",
   },
   codex: {
     id: "codex",
     label: "Codex",
-    description: "Usa codex-acp ou fallback npx confirmado.",
+    description: "Agente da OpenAI. O Braid instala o que faltar.",
     apiKeyEnv: "CODEX_API_KEY",
     loginHint: "Entrar no Codex, no chat do Braid",
   },
@@ -155,7 +155,6 @@ export function presetConfig(
     agentType: null as string | null,
     useMockAgent: previous.useMockAgent,
     env: previousProvider === provider ? { ...previous.env } : {},
-    approveNpxFallback: false,
   };
 
   if (provider === "devin") {

@@ -558,6 +558,8 @@ export const api = {
   /** Resolves when the person ends the login in the browser. */
   acpSignIn: () => invoke<void>("acp_sign_in"),
   acpCancelSignIn: () => invoke<void>("acp_cancel_sign_in"),
+  /** The one that `updateAcpConfig` or `acpConnect` waits for, which then refuses. */
+  cancelAdapterInstall: () => invoke<void>("cancel_adapter_install"),
   getDevinRepository: () => invoke<DevinRepository | null>("get_devin_repository"),
   approveDevinRepository: (hash: string) => invoke<void>("approve_devin_repository", { hash }),
   acpSendPrompt: (

@@ -43,7 +43,8 @@ import { ToolkitNotice } from "./ToolkitNotice";
 import { agentDisplayName, asksForCodexAccount, refusesItems, runsDevinRepository } from "./providers";
 import { contextWindow, launchOptions, modelWithLevel, permissionModesFor, permissionSettings } from "./session";
 import { SessionPanel } from "./SessionPanel";
-import { artifacts, CONTINUE_REQUEST, formatElapsed, NO_ANSWER, type Turn } from "./turn";
+import { Elapsed } from "./Elapsed";
+import { artifacts, CONTINUE_REQUEST, NO_ANSWER, type Turn } from "./turn";
 import type { AgentController } from "./useAgent";
 import { api } from "../lib/tauri";
 import { extractTokenProposal } from "../lib/tokenConfig";
@@ -132,16 +133,6 @@ const appSuggestions = [
   [CodeXml, "Criar uma tela", "Crie uma tela nova no app, com página e endereço próprios, usando os componentes do projeto. A tela é "],
   [Paintbrush, "Mudar esta tela", "Na tela aberta no app, mude "],
 ] as const;
-
-/** Outside the status text, so that screen readers do not announce every second. */
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return <span className="tabular-nums text-muted" title="Tempo desde o envio">{formatElapsed(now - since)}</span>;
-}
 
 function TurnMessage({
   turn,
@@ -1103,12 +1094,14 @@ export function AgentPanel({
                   ? "Aguardando permissão"
                   : phase === "connecting"
                     ? "Conectando…"
+                    : phase === "installing"
+                      ? `Instalando o ${agentName}. Pode levar alguns minutos…`
                     : phase === "cancelling"
                       ? "Cancelando…"
                       : thinking
                         ? "Pensando…"
                         : "Em execução…"}</span>
-                {startedAt != null && <Elapsed since={startedAt} />}
+                {startedAt != null && <Elapsed since={startedAt} title={phase === "installing" ? "Tempo de instalação" : "Tempo desde o envio"} />}
               </div>
             )}
           </div>
@@ -1345,7 +1338,7 @@ export function AgentPanel({
                   <button
                     className="primary ml-auto"
                     aria-label="Cancelar"
-                    disabled={phase !== "working"}
+                    disabled={phase !== "working" && phase !== "installing"}
                     onClick={agent.cancel}
                   >
                     <Square />

@@ -127,7 +127,7 @@ async fn sign_in(
         isolation::prepare(&config, Mode::Design, &home, trust.folder(), &cwd, &setup).await?;
     let lock = isolation.take_lock();
 
-    let mut command = agent_command(&config, &launch, &isolation, &cwd, trust.folder())?;
+    let mut command = agent_command(&config, &launch, &isolation, &cwd);
     command.stderr(Stdio::null());
     #[cfg(unix)]
     command.process_group(0);

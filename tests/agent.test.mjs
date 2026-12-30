@@ -491,7 +491,6 @@ test("providers resolve explicitly or by binary, match known executables, and ex
     agentType: "review",
     useMockAgent: false,
     env: { WINDSURF_API_KEY: "SECRET" },
-    approveNpxFallback: true,
   };
   const claudePreset = presetConfig("claude_code", devinCfg);
   assert.equal(claudePreset.provider, "claude_code");
@@ -500,7 +499,6 @@ test("providers resolve explicitly or by binary, match known executables, and ex
   assert.equal(claudePreset.permissionMode, "manual");
   assert.equal(claudePreset.model, null);
   assert.equal(claudePreset.agentType, null);
-  assert.equal(claudePreset.approveNpxFallback, false);
   assert.deepEqual(claudePreset.env, {});
 
   const smartDevin = { ...devinCfg, permissionMode: "smart" };
@@ -511,17 +509,13 @@ test("providers resolve explicitly or by binary, match known executables, and ex
   assert.equal(codexPreset.permissionMode, "smart");
   assert.equal(codexPreset.model, null);
   assert.equal(codexPreset.agentType, null);
-  assert.equal(codexPreset.approveNpxFallback, false);
   assert.deepEqual(codexPreset.env, {});
 
   const devinPreset = presetConfig("devin", claudePreset, {
     provider: "devin",
-    ready: true,
     adapterPath: "/opt/homebrew/bin/devin",
     cliPath: null,
-    usesNpxFallback: false,
-    npxPackage: null,
-    npxTrusted: false,
+    install: null,
   });
   assert.equal(devinPreset.provider, "devin");
   assert.equal(devinPreset.binary, "/opt/homebrew/bin/devin");

@@ -1,28 +1,26 @@
 //! Declarative registry for supported ACP providers (Devin CLI, Claude Code, Codex, Custom).
 //! Centralizes binary discovery, permission mode mapping, launch resolution, and neutral labels.
 
+use super::adapter::{self, Adapter, AdapterInstall};
 use super::config_store::AdapterTrustStore;
 use super::protocol::{sent_server, AcpHarnessConfig, AgentProvider, PermissionMode};
 use super::turn::Mode;
 use crate::design_systems::plugins::Setup;
-use crate::dev_server::runner::dirs_outside_repo;
+use crate::dev_server::runner::{candidate_bin_dirs, dirs_outside_repo};
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-
-pub const CLAUDE_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.119.2";
-pub const CODEX_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.16.1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectedAgent {
     pub provider: AgentProvider,
-    pub ready: bool,
+    /// One that is already in this computer, and not the one of Braid.
     pub adapter_path: Option<String>,
     pub cli_path: Option<String>,
-    pub uses_npx_fallback: bool,
-    pub npx_package: Option<String>,
-    pub npx_trusted: bool,
+    /// Without `adapter_path`, for the agents whose adapter Braid installs.
+    pub install: Option<AdapterInstall>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,18 +29,19 @@ pub struct ResolvedLaunch {
     pub args: Vec<String>,
     pub extra_env: Vec<(String, String)>,
     pub is_mock: bool,
-    pub uses_npx: bool,
-    pub npx_package: Option<&'static str>,
+    /// Where it starts, when it is not in the project: `node` obeys files of the current folder, and the adapter
+    /// that Braid installed receives the keys of the MCPs.
+    pub folder: Option<PathBuf>,
 }
 
-struct EnvProbe {
+pub(super) struct EnvProbe {
     search_dirs: Vec<PathBuf>,
     /// The open project, which must not supply a program that the app looks for.
     project: Option<PathBuf>,
 }
 
 impl EnvProbe {
-    fn from_system() -> Self {
+    pub fn from_system() -> Self {
         let mut search_dirs = Vec::new();
         let mut push_unique = |dir: PathBuf| {
             // A relative one would be of the folder where the program starts.
@@ -73,16 +72,20 @@ impl EnvProbe {
             push_unique(PathBuf::from("/opt/homebrew/bin"));
             push_unique(PathBuf::from("/usr/local/bin"));
         }
+        // An app that did not start in a terminal has a short `PATH`, without the Node.js of a version manager.
+        for dir in candidate_bin_dirs().into_iter().filter(|dir| dir.is_dir()) {
+            push_unique(dir);
+        }
         Self { search_dirs, project: None }
     }
 
     #[cfg(test)]
-    fn with_dirs(search_dirs: Vec<PathBuf>) -> Self {
+    pub fn with_dirs(search_dirs: Vec<PathBuf>) -> Self {
         Self { search_dirs, project: None }
     }
 
     /// Without the relative folders too, which would be of the project when the agent starts in it.
-    fn outside(self, project: &Path) -> Self {
+    pub fn outside(self, project: &Path) -> Self {
         let project = project.canonicalize().unwrap_or_else(|_| project.to_owned());
         Self {
             search_dirs: dirs_outside_repo(&self.search_dirs, &project),
@@ -100,11 +103,17 @@ impl EnvProbe {
     fn path(&self, config: &AcpHarnessConfig) -> Option<(String, String)> {
         self.project.as_ref()?;
         let chosen = !config.binary.trim().is_empty() || sets_path(config);
-        let path = std::env::join_paths(&self.search_dirs).ok()?.into_string().ok()?;
+        let path = self.path_variable()?.into_string().ok()?;
         (!chosen).then(|| ("PATH".into(), path))
     }
 
-    fn find_binary(&self, names: &[&str]) -> Option<PathBuf> {
+    pub fn path_variable(&self) -> Option<OsString> {
+        // A folder that cannot be written in `PATH` would discard the whole list.
+        let dirs = self.search_dirs.iter().filter(|dir| std::env::join_paths([dir]).is_ok());
+        std::env::join_paths(dirs).ok()
+    }
+
+    pub fn find_binary(&self, names: &[&str]) -> Option<PathBuf> {
         // Outer loop over names keeps preferred adapter binaries ahead of aliases in later dirs.
         for name in names {
             let candidates = candidate_names(name);
@@ -125,7 +134,7 @@ fn sets_path(config: &AcpHarnessConfig) -> bool {
     config.env.keys().any(|name| name.eq_ignore_ascii_case("PATH"))
 }
 
-fn candidate_names(name: &str) -> Vec<String> {
+pub(super) fn candidate_names(name: &str) -> Vec<String> {
     #[cfg(windows)]
     {
         let lower = name.to_ascii_lowercase();
@@ -145,7 +154,7 @@ fn candidate_names(name: &str) -> Vec<String> {
     }
 }
 
-fn is_executable_file(path: &Path) -> bool {
+pub(super) fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -424,53 +433,29 @@ pub fn enforces_manual_write_guard(config: &AcpHarnessConfig, area: Mode) -> boo
     ) && config.permission_mode.unwrap_or_default() == PermissionMode::Manual
 }
 
-fn detect_agents_with_probe(probe: &EnvProbe, trust: &AdapterTrustStore) -> Vec<DetectedAgent> {
-    let npx_available = probe.find_binary(&["npx"]).is_some();
+/// The one that is already in this computer.
+pub(super) fn find_adapter(provider: AgentProvider, probe: &EnvProbe) -> Option<PathBuf> {
+    probe.find_binary(adapter_names(provider))
+}
 
-    let devin_adapter = probe.find_binary(&["devin"]).map(path_to_string);
-    let devin = DetectedAgent {
-        provider: AgentProvider::Devin,
-        ready: devin_adapter.is_some(),
-        adapter_path: devin_adapter,
-        cli_path: None,
-        uses_npx_fallback: false,
-        npx_package: None,
-        npx_trusted: false,
-    };
-
-    let claude_adapter = probe
-        .find_binary(adapter_names(AgentProvider::ClaudeCode))
-        .map(path_to_string);
-    let claude_cli = probe.find_binary(&["claude"]).map(path_to_string);
-    let claude_uses_npx = claude_adapter.is_none() && npx_available;
-    let claude = DetectedAgent {
-        provider: AgentProvider::ClaudeCode,
-        ready: claude_adapter.is_some() || npx_available,
-        adapter_path: claude_adapter,
-        cli_path: claude_cli,
-        uses_npx_fallback: claude_uses_npx,
-        npx_package: Some(CLAUDE_ACP_NPX_PACKAGE.to_owned()),
-        npx_trusted: trust.is_trusted(CLAUDE_ACP_NPX_PACKAGE),
-    };
-
-    let codex_adapter = probe.find_binary(adapter_names(AgentProvider::Codex)).map(path_to_string);
-    let codex_cli = probe.find_binary(&["codex"]).map(path_to_string);
-    let codex_uses_npx = codex_adapter.is_none() && npx_available;
-    let codex = DetectedAgent {
-        provider: AgentProvider::Codex,
-        ready: codex_adapter.is_some() || npx_available,
-        adapter_path: codex_adapter,
-        cli_path: codex_cli,
-        uses_npx_fallback: codex_uses_npx,
-        npx_package: Some(CODEX_ACP_NPX_PACKAGE.to_owned()),
-        npx_trusted: trust.is_trusted(CODEX_ACP_NPX_PACKAGE),
-    };
-
-    vec![devin, claude, codex]
+fn detect_agents_with_probe(probe: &EnvProbe, data: &Path) -> Vec<DetectedAgent> {
+    [(AgentProvider::Devin, None), (AgentProvider::ClaudeCode, Some("claude")), (AgentProvider::Codex, Some("codex"))]
+        .into_iter()
+        .map(|(provider, cli)| {
+            let found = find_adapter(provider, probe);
+            let install = Adapter::of(provider).filter(|_| found.is_none()).map(|it| it.state(data, probe));
+            DetectedAgent {
+                provider,
+                adapter_path: found.map(path_to_string),
+                cli_path: cli.and_then(|name| probe.find_binary(&[name])).map(path_to_string),
+                install,
+            }
+        })
+        .collect()
 }
 
 pub fn detect_agents(trust: &AdapterTrustStore) -> Vec<DetectedAgent> {
-    detect_agents_with_probe(&EnvProbe::from_system(), trust)
+    detect_agents_with_probe(&EnvProbe::from_system(), trust.folder())
 }
 
 /// The one that starts the servers, which receives their keys.
@@ -511,41 +496,27 @@ fn adapter_names(provider: AgentProvider) -> &'static [&'static str] {
     }
 }
 
-fn resolve_adapter_or_npx(
+/// The program of Claude Code or Codex and the folder where it starts.
+fn resolve_adapter(
     config: &AcpHarnessConfig,
     probe: &EnvProbe,
-    trust: &AdapterTrustStore,
-    provider_label: &str,
-    adapter_names: &[&str],
-    npx_package: &'static str,
-) -> AppResult<(String, Vec<String>, bool, Option<&'static str>)> {
+    data: &Path,
+    provider: AgentProvider,
+) -> AppResult<(String, Option<PathBuf>)> {
     if !config.binary.trim().is_empty() {
-        return Ok((
-            config.binary.trim().to_owned(),
-            config.args.clone(),
-            false,
-            None,
-        ));
+        return Ok((config.binary.trim().to_owned(), None));
     }
-    if let Some(adapter) = probe.find_binary(adapter_names) {
-        return Ok((path_to_string(adapter), config.args.clone(), false, None));
+    if let Some(found) = find_adapter(provider, probe) {
+        return Ok((path_to_string(found), None));
     }
-    let npx = probe.find_binary(&["npx"]).ok_or_else(|| {
-        AppError::Acp(format!(
-            "Adaptador do {provider_label} ({}) e npx não encontrados neste computador, fora da pasta do projeto.",
-            adapter_names[0]
+    let own = Adapter::of(provider).and_then(|it| it.installed(data));
+    let (program, folder) = own.ok_or_else(|| {
+        let label = display_name(provider);
+        AppError::AdapterInstall(format!(
+            "O {label} ainda não está instalado. Em Configurações, escolha o {label} e salve para o Braid instalar."
         ))
     })?;
-    if !trust.is_trusted(npx_package) {
-        return Err(AppError::Acp(format!(
-            "Confirme o uso do pacote {npx_package} nas configurações antes de iniciar o {provider_label} via npx."
-        )));
-    }
-    let mut args = Vec::with_capacity(2 + config.args.len());
-    args.push("-y".into());
-    args.push(npx_package.into());
-    args.extend(config.args.iter().cloned());
-    Ok((path_to_string(npx), args, true, Some(npx_package)))
+    Ok((path_to_string(program), Some(folder)))
 }
 
 fn resolve_launch_with_probe(
@@ -553,7 +524,7 @@ fn resolve_launch_with_probe(
     area: Mode,
     current_exe: &Path,
     probe: &EnvProbe,
-    trust: &AdapterTrustStore,
+    data: &Path,
 ) -> AppResult<ResolvedLaunch> {
     if config.use_mock_agent {
         return Ok(ResolvedLaunch {
@@ -561,8 +532,7 @@ fn resolve_launch_with_probe(
             args: vec!["--acp-mock-agent".into()],
             extra_env: Vec::new(),
             is_mock: true,
-            uses_npx: false,
-            npx_package: None,
+            folder: None,
         });
     }
 
@@ -604,19 +574,11 @@ fn resolve_launch_with_probe(
                 args,
                 extra_env: Vec::new(),
                 is_mock: false,
-                uses_npx: false,
-                npx_package: None,
+                folder: None,
             })
         }
         AgentProvider::ClaudeCode => {
-            let (program, args, uses_npx, npx_package) = resolve_adapter_or_npx(
-                config,
-                probe,
-                trust,
-                "Claude Code",
-                adapter_names(AgentProvider::ClaudeCode),
-                CLAUDE_ACP_NPX_PACKAGE,
-            )?;
+            let (program, folder) = resolve_adapter(config, probe, data, AgentProvider::ClaudeCode)?;
             let mut extra_env = Vec::from_iter(probe.path(config));
             if !config.env.contains_key("CLAUDE_CODE_EXECUTABLE") {
                 if let Some(cli) = probe.find_binary(&["claude"]) {
@@ -625,22 +587,14 @@ fn resolve_launch_with_probe(
             }
             Ok(ResolvedLaunch {
                 program,
-                args,
+                args: config.args.clone(),
                 extra_env,
                 is_mock: false,
-                uses_npx,
-                npx_package,
+                folder,
             })
         }
         AgentProvider::Codex => {
-            let (program, args, uses_npx, npx_package) = resolve_adapter_or_npx(
-                config,
-                probe,
-                trust,
-                "Codex",
-                adapter_names(AgentProvider::Codex),
-                CODEX_ACP_NPX_PACKAGE,
-            )?;
+            let (program, folder) = resolve_adapter(config, probe, data, AgentProvider::Codex)?;
             let mut extra_env = Vec::from_iter(probe.path(config));
             if !config.env.contains_key("CODEX_PATH") {
                 if let Some(cli) = probe.find_binary(&["codex"]) {
@@ -653,11 +607,10 @@ fn resolve_launch_with_probe(
             }
             Ok(ResolvedLaunch {
                 program,
-                args,
+                args: config.args.clone(),
                 extra_env,
                 is_mock: false,
-                uses_npx,
-                npx_package,
+                folder,
             })
         }
         AgentProvider::Custom => {
@@ -671,8 +624,7 @@ fn resolve_launch_with_probe(
                 args: config.args.clone(),
                 extra_env: Vec::new(),
                 is_mock: false,
-                uses_npx: false,
-                npx_package: None,
+                folder: None,
             })
         }
     }
@@ -688,7 +640,7 @@ pub fn resolve_launch(
     let probe = EnvProbe::from_system();
     let config = &without_found_path(config, &probe);
     let probe = probe.outside(project);
-    resolve_launch_with_probe(config, area, current_exe, &probe, trust)
+    resolve_launch_with_probe(config, area, current_exe, &probe, trust.folder())
 }
 
 pub(super) fn diagnostic_paths(
@@ -730,17 +682,15 @@ pub(super) fn diagnostic_paths(
         }
         AgentProvider::Custom => None,
     };
-    if let Ok(launch) = resolve_launch_with_probe(config, Mode::Design, exe, &probe, trust) {
+    if let Ok(launch) = resolve_launch_with_probe(config, Mode::Design, exe, &probe, trust.folder()) {
         let path = Path::new(&launch.program);
         report.executable = if path.is_absolute() {
             is_executable_file(path)
         } else {
             path.components().count() == 1 && probe.find_binary(&[&launch.program]).is_some()
         };
-    } else if config.binary.trim().is_empty() {
-        report.needs_approval = detect_agents_with_probe(&probe,trust).iter()
-            .any(|item| item.provider == provider && item.uses_npx_fallback && !item.npx_trusted);
     }
+    report.needs_install = adapter::missing(config, trust.folder(), &probe).is_some();
     (report, cli)
 }
 
@@ -783,6 +733,18 @@ mod tests {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         }
         path
+    }
+
+    /// As Braid leaves it after an install.
+    fn make_installed(data: &Path, provider: AgentProvider) -> (String, PathBuf) {
+        let (name, version) = match provider {
+            AgentProvider::Codex => ("codex-acp", "2.16.1"),
+            _ => ("claude-agent-acp", "0.119.2"),
+        };
+        let folder = data.join(format!("adapters/{name}-{version}"));
+        let bin = folder.join("node_modules/.bin");
+        fs::create_dir_all(&bin).unwrap();
+        (path_to_string(make_fake_bin(&bin, name)), folder)
     }
 
     fn base_config(provider: Option<AgentProvider>, binary: &str, args: &[&str]) -> AcpHarnessConfig {
@@ -927,7 +889,7 @@ mod tests {
     fn resolve_launch_handles_devin_claude_codex_and_custom() {
         let bin_dir = tempfile::tempdir().unwrap();
         let trust_dir = tempfile::tempdir().unwrap();
-        let trust = AdapterTrustStore::with_path(trust_dir.path().join("trust.json"));
+        let trust = trust_dir.path().to_owned();
         let current_exe = Path::new("/app/braid");
 
         // Devin local appends --model and --agent-type; --cloud omits them.
@@ -941,7 +903,7 @@ mod tests {
             launch.args,
             vec!["acp", "--model", "swe-1.5", "--agent-type", "planner"]
         );
-        assert!(!launch.uses_npx);
+        assert_eq!(launch.folder, None);
         assert!(launch.extra_env.is_empty());
 
         devin.args.push("--cloud".into());
@@ -949,25 +911,23 @@ mod tests {
             resolve_launch_with_probe(&devin, Mode::Code, current_exe, &probe_empty, &trust).unwrap();
         assert_eq!(cloud_launch.args, vec!["acp", "--cloud"]);
 
-        // ClaudeCode npx fallback requires trust, never appends --model/--agent-type, and injects CLI path.
-        let npx_path = make_fake_bin(bin_dir.path(), "npx");
+        // The adapter that Braid installed never receives --model/--agent-type, and receives the path of the CLI.
         let claude_cli = make_fake_bin(bin_dir.path(), "claude");
-        let probe_npx = EnvProbe::with_dirs(vec![bin_dir.path().to_path_buf()]);
+        let probe = EnvProbe::with_dirs(vec![bin_dir.path().to_path_buf()]);
         let mut claude = base_config(Some(AgentProvider::ClaudeCode), "", &[]);
         claude.model = Some("claude-sonnet".into());
         claude.agent_type = Some("ignored".into());
 
-        let err = resolve_launch_with_probe(&claude, Mode::Code, current_exe, &probe_npx, &trust)
+        let err = resolve_launch_with_probe(&claude, Mode::Code, current_exe, &probe, &trust)
             .unwrap_err();
-        assert!(err.to_string().contains(CLAUDE_ACP_NPX_PACKAGE));
+        assert!(err.to_string().contains("salve para o Braid instalar"), "{err}");
 
-        trust.approve(CLAUDE_ACP_NPX_PACKAGE).unwrap();
+        let (claude_acp, claude_folder) = make_installed(&trust, AgentProvider::ClaudeCode);
         let launch =
-            resolve_launch_with_probe(&claude, Mode::Code, current_exe, &probe_npx, &trust).unwrap();
-        assert_eq!(launch.program, npx_path.to_string_lossy());
-        assert_eq!(launch.args, vec!["-y", CLAUDE_ACP_NPX_PACKAGE]);
-        assert!(launch.uses_npx);
-        assert_eq!(launch.npx_package, Some(CLAUDE_ACP_NPX_PACKAGE));
+            resolve_launch_with_probe(&claude, Mode::Code, current_exe, &probe, &trust).unwrap();
+        assert_eq!(launch.program, claude_acp);
+        assert!(launch.args.is_empty());
+        assert_eq!(launch.folder, Some(claude_folder));
         assert_eq!(
             launch.extra_env,
             vec![(
@@ -981,7 +941,7 @@ mod tests {
             .env
             .insert("CLAUDE_CODE_EXECUTABLE".into(), "/custom/claude".into());
         let launch_no_override =
-            resolve_launch_with_probe(&claude, Mode::Code, current_exe, &probe_npx, &trust).unwrap();
+            resolve_launch_with_probe(&claude, Mode::Code, current_exe, &probe, &trust).unwrap();
         assert!(launch_no_override.extra_env.is_empty());
 
         // Codex injects CODEX_PATH when present and INITIAL_AGENT_MODE=read-only in Design mode.
@@ -991,14 +951,13 @@ mod tests {
         codex.agent_type = Some("ignored".into());
 
         assert!(
-            resolve_launch_with_probe(&codex, Mode::Design, current_exe, &probe_npx, &trust).is_err()
+            resolve_launch_with_probe(&codex, Mode::Design, current_exe, &probe, &trust).is_err()
         );
-        trust.approve(CODEX_ACP_NPX_PACKAGE).unwrap();
+        let (codex_acp, codex_folder) = make_installed(&trust, AgentProvider::Codex);
         let design_launch =
-            resolve_launch_with_probe(&codex, Mode::Design, current_exe, &probe_npx, &trust).unwrap();
-        assert_eq!(design_launch.program, npx_path.to_string_lossy());
-        assert_eq!(design_launch.args, vec!["-y", CODEX_ACP_NPX_PACKAGE]);
-        assert_eq!(design_launch.npx_package, Some(CODEX_ACP_NPX_PACKAGE));
+            resolve_launch_with_probe(&codex, Mode::Design, current_exe, &probe, &trust).unwrap();
+        assert_eq!(design_launch.program, codex_acp);
+        assert_eq!(design_launch.folder, Some(codex_folder));
         assert_eq!(
             design_launch.extra_env,
             vec![
@@ -1007,30 +966,28 @@ mod tests {
             ]
         );
         let code_launch =
-            resolve_launch_with_probe(&codex, Mode::Code, current_exe, &probe_npx, &trust).unwrap();
+            resolve_launch_with_probe(&codex, Mode::Code, current_exe, &probe, &trust).unwrap();
         assert_eq!(
             code_launch.extra_env,
             vec![("CODEX_PATH".into(), codex_cli.to_string_lossy().into_owned())]
         );
 
-        // Local adapter takes precedence over npx and needs no npx approval.
+        // The adapter of the person comes before the one of Braid.
         let local_bin_dir = tempfile::tempdir().unwrap();
         let local_claude = make_fake_bin(local_bin_dir.path(), "claude-agent-acp");
         let local_probe = EnvProbe::with_dirs(vec![local_bin_dir.path().to_path_buf()]);
-        let fresh_trust = AdapterTrustStore::with_path(trust_dir.path().join("fresh.json"));
         let local_launch = resolve_launch_with_probe(
             &base_config(Some(AgentProvider::ClaudeCode), "", &[]),
             Mode::Code,
             current_exe,
             &local_probe,
-            &fresh_trust,
+            &trust,
         )
         .unwrap();
         assert_eq!(local_launch.program, local_claude.to_string_lossy());
-        assert!(!local_launch.uses_npx);
-        assert_eq!(local_launch.npx_package, None);
+        assert_eq!(local_launch.folder, None);
 
-        // Custom preserves binary/args verbatim and never uses npx.
+        // Custom preserves binary/args verbatim.
         let mut custom = base_config(
             Some(AgentProvider::Custom),
             "my-acp-bin",
@@ -1039,17 +996,17 @@ mod tests {
         custom.model = Some("ignored".into());
         custom.agent_type = Some("ignored".into());
         let custom_launch =
-            resolve_launch_with_probe(&custom, Mode::Code, current_exe, &probe_npx, &fresh_trust)
+            resolve_launch_with_probe(&custom, Mode::Code, current_exe, &probe, &trust)
                 .unwrap();
         assert_eq!(custom_launch.program, "my-acp-bin");
         assert_eq!(custom_launch.args, vec!["--custom", "flag"]);
-        assert!(!custom_launch.uses_npx);
+        assert_eq!(custom_launch.folder, None);
         assert!(custom_launch.extra_env.is_empty());
 
         // Mock agent always resolves to current_exe with --acp-mock-agent.
         custom.use_mock_agent = true;
         let mock_launch =
-            resolve_launch_with_probe(&custom, Mode::Code, current_exe, &probe_npx, &fresh_trust)
+            resolve_launch_with_probe(&custom, Mode::Code, current_exe, &probe, &trust)
                 .unwrap();
         assert!(mock_launch.is_mock);
         assert_eq!(mock_launch.program, "/app/braid");
@@ -1057,42 +1014,27 @@ mod tests {
     }
 
     #[test]
-    fn detect_agents_prefers_primary_adapter_and_reports_npx_trust() {
+    fn detect_agents_prefers_the_adapter_of_the_person_and_tells_what_braid_installs() {
         let dir1 = tempfile::tempdir().unwrap();
         let dir2 = tempfile::tempdir().unwrap();
-        let trust_dir = tempfile::tempdir().unwrap();
-        let trust = AdapterTrustStore::with_path(trust_dir.path().join("trust.json"));
+        let data = tempfile::tempdir().unwrap();
+        let detect = || {
+            let probe = EnvProbe::with_dirs(vec![dir1.path().to_path_buf(), dir2.path().to_path_buf()]);
+            detect_agents_with_probe(&probe, data.path())
+        };
+        let install = || detect().iter().map(|it| it.install).collect::<Vec<_>>();
+        assert_eq!(install(), [None, Some(AdapterInstall::NeedsNode), Some(AdapterInstall::NeedsNode)]);
+        make_fake_bin(dir1.path(), "npm");
+        assert_eq!(install(), [None, Some(AdapterInstall::Pending), Some(AdapterInstall::Pending)]);
 
         make_fake_bin(dir1.path(), "claude-code-acp");
         let preferred = make_fake_bin(dir2.path(), "claude-agent-acp");
-        make_fake_bin(dir1.path(), "npx");
-        trust.approve(CODEX_ACP_NPX_PACKAGE).unwrap();
-
-        let probe = EnvProbe::with_dirs(vec![dir1.path().to_path_buf(), dir2.path().to_path_buf()]);
-        let detected = detect_agents_with_probe(&probe, &trust);
-        assert_eq!(detected.len(), 3);
-
-        assert_eq!(detected[0].provider, AgentProvider::Devin);
-        assert!(!detected[0].ready);
-        assert!(!detected[0].uses_npx_fallback);
-
-        assert_eq!(detected[1].provider, AgentProvider::ClaudeCode);
-        assert!(detected[1].ready);
-        assert_eq!(
-            detected[1].adapter_path.as_deref(),
-            Some(preferred.to_string_lossy().as_ref())
-        );
-        assert!(!detected[1].uses_npx_fallback);
-
-        assert_eq!(detected[2].provider, AgentProvider::Codex);
-        assert!(detected[2].ready);
-        assert!(detected[2].adapter_path.is_none());
-        assert!(detected[2].uses_npx_fallback);
-        assert_eq!(
-            detected[2].npx_package.as_deref(),
-            Some(CODEX_ACP_NPX_PACKAGE)
-        );
-        assert!(detected[2].npx_trusted);
+        make_installed(data.path(), AgentProvider::Codex);
+        assert_eq!(install(), [None, None, Some(AdapterInstall::Done)]);
+        let detected = detect();
+        assert_eq!(detected[1].adapter_path, Some(path_to_string(preferred)));
+        // The first start saves this path, and the one of Braid changes with the version.
+        assert_eq!(detected[2].adapter_path, None);
     }
 
     #[test]
@@ -1104,33 +1046,33 @@ mod tests {
         for dir in [&bin, &outside, &linked] {
             fs::create_dir_all(dir).unwrap();
         }
-        for name in ["claude-agent-acp", "codex-acp", "npx", "claude", "codex", "devin", "node"] {
+        for name in ["claude-agent-acp", "codex-acp", "npm", "claude", "codex", "devin", "node"] {
             make_fake_bin(&bin, name);
         }
         #[cfg(unix)]
         std::os::unix::fs::symlink(bin.join("codex-acp"), linked.join("codex-acp")).unwrap();
-        let npx = path_to_string(make_fake_bin(&outside, "npx"));
-        let trust = AdapterTrustStore::with_path(folder.join("trust.json"));
-        trust.approve(CLAUDE_ACP_NPX_PACKAGE).unwrap();
-        trust.approve(CODEX_ACP_NPX_PACKAGE).unwrap();
+        make_fake_bin(&outside, "node");
+        let data = folder.join("data");
         let dirs = || EnvProbe::with_dirs(vec!["node_modules/.bin".into(), bin.clone(), linked.clone(), outside.clone()]);
         let resolve = |config: &AcpHarnessConfig, probe: &EnvProbe| {
-            resolve_launch_with_probe(config, Mode::Code, Path::new("/app/braid"), probe, &trust)
+            resolve_launch_with_probe(config, Mode::Code, Path::new("/app/braid"), probe, &data)
         };
         for provider in [AgentProvider::ClaudeCode, AgentProvider::Codex] {
             let config = base_config(Some(provider), "", &[]);
             // So that the other answer means something.
             assert!(resolve(&config, &dirs()).unwrap().program.starts_with(bin.to_str().unwrap()));
+            assert!(resolve(&config, &dirs().outside(&project)).is_err());
+            let (own, own_folder) = make_installed(&data, provider);
             let launch = resolve(&config, &dirs().outside(&project)).unwrap();
-            assert_eq!((launch.program.as_str(), launch.uses_npx), (npx.as_str(), true));
-            // The `node` that runs npx and the adapter comes from here.
+            assert_eq!((launch.program.clone(), launch.folder.clone()), (own, Some(own_folder)));
+            // The `node` that runs the adapter comes from here.
             let path = std::env::join_paths([&linked, &outside]).unwrap().into_string().unwrap();
             assert_eq!(launch.extra_env, [("PATH".to_owned(), path)]);
 
             // An adapter that is installed runs the same `node`.
             let installed = path_to_string(make_fake_bin(&outside, if provider == AgentProvider::Codex { "codex-acp" } else { "claude-agent-acp" }));
             let found = resolve(&config, &dirs().outside(&project)).unwrap();
-            assert_eq!((found.program, found.uses_npx), (installed, false));
+            assert_eq!((found.program, found.folder), (installed, None));
             assert_eq!(found.extra_env, launch.extra_env);
 
             let mut own = config.clone();
@@ -1139,7 +1081,7 @@ mod tests {
             // Who writes the program down chooses it, wherever it is.
             let chosen = path_to_string(bin.join("codex-acp"));
             let launch = resolve(&base_config(Some(provider), &chosen, &[]), &dirs().outside(&project)).unwrap();
-            assert_eq!((launch.program, launch.uses_npx), (chosen, false));
+            assert_eq!((launch.program, launch.folder), (chosen, None));
             assert_eq!(launch.extra_env, []);
         }
         let mut devin = base_config(Some(AgentProvider::Devin), "devin", &["acp"]);
@@ -1158,7 +1100,7 @@ mod tests {
         for dir in [&project, &outside, &other] {
             fs::create_dir_all(dir).unwrap();
         }
-        let trust = AdapterTrustStore::with_path(folder.join("trust.json"));
+        let trust = folder.join("data");
         for (provider, name) in [
             (AgentProvider::ClaudeCode, "claude-agent-acp"),
             (AgentProvider::ClaudeCode, "claude-code-acp"),
@@ -1227,7 +1169,7 @@ mod tests {
     #[test]
     fn has_model_arg_prevents_duplicate_devin_model_flag() {
         let trust_dir = tempfile::tempdir().unwrap();
-        let trust = AdapterTrustStore::with_path(trust_dir.path().join("trust.json"));
+        let trust = trust_dir.path().to_owned();
         let probe = EnvProbe::with_dirs(vec![]);
         let current_exe = Path::new("/app/braid");
 

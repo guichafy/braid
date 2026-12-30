@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, FileUp, LoaderCircle, RefreshCw, ShieldAlert, WandSparkles } from "lucide-react";
 import { CodexSignIn, useCodexSignInWait } from "../agent/CodexSignIn";
 import { PermissionActions } from "../agent/PermissionActions";
-import { asksForCodexAccount, isCodexSignIn } from "../agent/providers";
+import { agentDisplayName, asksForCodexAccount, isCodexSignIn } from "../agent/providers";
 import { pathName, suggestedName, type PersonalTemplate, type ProfileOption, type TemplateDraft, type TemplateInput } from "../lib/projects";
 import { api, pickFigFileDialog } from "../lib/tauri";
 import type { AcpUiEvent, WorkspaceSnapshot } from "../types";
@@ -55,7 +55,11 @@ export function TemplateBuilder({ workspace, profiles, initialProfileId, busy, r
 
   function receive(event: AcpUiEvent) {
     if (cancelled.current) return;
-    if (event.eventType === "connected") {
+    if (event.eventType === "installing_adapter") {
+      setProgress("Instalando o " + agentDisplayName(config) + ". Pode levar alguns minutos…");
+    } else if (event.eventType === "adapter_installed") {
+      setProgress("Conectando ao agente…");
+    } else if (event.eventType === "connected") {
       setProgress("Gerando a tela com " + profile.name + "…");
     } else if (event.eventType === "permission_request") {
       setPermissions(list => [...list, event]);

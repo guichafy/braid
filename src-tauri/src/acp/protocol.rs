@@ -44,9 +44,6 @@ pub struct AcpHarnessConfig {
     pub use_mock_agent: bool,
     /// Optional extra environment variables (e.g. WINDSURF_API_KEY)
     pub env: HashMap<String, String>,
-    /// One-shot consent flag carried only in save payloads to trust the pinned npx fallback.
-    #[serde(default, skip_serializing)]
-    pub approve_npx_fallback: bool,
 }
 
 impl AcpHarnessConfig {
@@ -74,7 +71,6 @@ impl Default for AcpHarnessConfig {
             agent_type: None,
             use_mock_agent: false,
             env: HashMap::new(),
-            approve_npx_fallback: false,
         }
     }
 }
@@ -143,6 +139,10 @@ pub enum AcpUiEvent {
     SessionChanged {
         info: AcpSessionInfo,
     },
+    /// The connection waits for the adapter of the agent, which can take minutes.
+    InstallingAdapter,
+    /// What was missing is there, and the connection goes on.
+    AdapterInstalled,
     SessionUpdate {
         session_id: String,
         update_type: String,

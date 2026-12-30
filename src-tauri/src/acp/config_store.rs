@@ -1,13 +1,10 @@
-//! Local persistence for non-sensitive ACP settings and pinned `npx` adapter approvals.
-//! Never persists API keys, environment maps, `Bypass` permission mode, or raw package paths.
+//! Local persistence for non-sensitive ACP settings.
+//! Never persists API keys, environment maps or the `Bypass` permission mode.
 
 use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
 use crate::error::{AppError, AppResult};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -18,10 +15,7 @@ use tempfile::NamedTempFile;
 pub(crate) const APP_DATA_DIR: &str = "dev.braid.app";
 const TRUST_FILE_NAME: &str = "acp-adapter-trust-v1.json";
 const CONFIG_FILE_NAME: &str = "acp-config-v1.json";
-const TRUST_LEDGER_VERSION: u32 = 1;
-const MAX_TRUST_ENTRIES: usize = 64;
 
-static TRUST_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) fn data_file_path(file_name: &str) -> AppResult<PathBuf> {
@@ -54,24 +48,7 @@ pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {
     Ok(())
 }
 
-fn package_hash(package: &str) -> String {
-    let digest = Sha256::digest(package.as_bytes());
-    URL_SAFE_NO_PAD.encode(digest)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TrustedAdapterEntry {
-    package_spec_hash: String,
-    approved_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct AdapterTrustLedger {
-    version: u32,
-    entries: Vec<TrustedAdapterEntry>,
-}
-
+/// The folders of the app and of the person.
 pub struct AdapterTrustStore {
     path: PathBuf,
     home: PathBuf,
@@ -101,63 +78,9 @@ impl AdapterTrustStore {
     pub(crate) fn home(&self) -> &Path {
         &self.home
     }
-
-    fn load(&self) -> AdapterTrustLedger {
-        let Ok(bytes) = fs::read(&self.path) else {
-            return AdapterTrustLedger::default();
-        };
-        let Ok(ledger) = serde_json::from_slice::<AdapterTrustLedger>(&bytes) else {
-            return AdapterTrustLedger::default();
-        };
-        if ledger.version != TRUST_LEDGER_VERSION {
-            return AdapterTrustLedger::default();
-        }
-        ledger
-    }
-
-    pub fn is_trusted(&self, package: &str) -> bool {
-        let expected = package_hash(package);
-        self.load()
-            .entries
-            .iter()
-            .any(|entry| entry.package_spec_hash == expected)
-    }
-
-    pub fn approve(&self, package: &str) -> AppResult<()> {
-        let _guard = TRUST_WRITE_LOCK.lock();
-        let mut ledger = self.load();
-        ledger.version = TRUST_LEDGER_VERSION;
-        let hash = package_hash(package);
-        let now = Utc::now();
-        if let Some(existing) = ledger
-            .entries
-            .iter_mut()
-            .find(|entry| entry.package_spec_hash == hash)
-        {
-            existing.approved_at = now;
-        } else {
-            ledger.entries.push(TrustedAdapterEntry {
-                package_spec_hash: hash,
-                approved_at: now,
-            });
-        }
-        while ledger.entries.len() > MAX_TRUST_ENTRIES {
-            let Some((oldest_idx, _)) = ledger
-                .entries
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, entry)| entry.approved_at)
-            else {
-                break;
-            };
-            ledger.entries.remove(oldest_idx);
-        }
-        let bytes = serde_json::to_vec_pretty(&ledger)?;
-        write_private_atomic(&self.path, &bytes)
-    }
 }
 
-/// Separate persistence schema guarantees `env` and `approve_npx_fallback` can never be serialized.
+/// Separate persistence schema guarantees `env` can never be serialized.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedAcpConfig {
@@ -203,7 +126,6 @@ impl ConfigStore {
             agent_type: persisted.agent_type,
             use_mock_agent: persisted.use_mock_agent,
             env: HashMap::new(),
-            approve_npx_fallback: false,
         };
         config.reset_bypass();
         Some(config)
@@ -250,7 +172,6 @@ mod tests {
             agent_type: None,
             use_mock_agent: false,
             env: [("ANTHROPIC_API_KEY".into(), "PRIVATE".into())].into(),
-            approve_npx_fallback: true,
         };
 
         store.save(&config).unwrap();
@@ -259,7 +180,6 @@ mod tests {
         assert!(!raw.contains("ANTHROPIC_API_KEY"));
         assert!(!raw.contains("PRIVATE"));
         assert!(!raw.contains("\"env\""));
-        assert!(!raw.contains("approveNpxFallback"));
         assert!(!raw.contains("bypass"));
         assert!(raw.contains("\"manual\""));
 
@@ -268,7 +188,6 @@ mod tests {
         assert_eq!(loaded.permission_mode, Some(PermissionMode::Manual));
         assert_eq!(loaded.model.as_deref(), Some("sonnet"));
         assert!(loaded.env.is_empty());
-        assert!(!loaded.approve_npx_fallback);
 
         #[cfg(unix)]
         {
@@ -327,49 +246,5 @@ mod tests {
         assert_eq!((loaded.provider, loaded.model.as_deref()), (Some(AgentProvider::Devin), Some("swe")));
         store.save(&loaded).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("attachMcpServer"));
-    }
-
-    #[test]
-    fn adapter_trust_store_persists_only_sha256_hash_and_timestamp() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(TRUST_FILE_NAME);
-        let store = AdapterTrustStore::with_path(path.clone());
-        let old_pkg = "@agentclientprotocol/claude-agent-acp@0.119.2";
-        let new_pkg = "@agentclientprotocol/claude-agent-acp@0.120.0";
-
-        assert!(!store.is_trusted(old_pkg));
-        store.approve(old_pkg).unwrap();
-
-        assert!(store.is_trusted(old_pkg));
-        assert!(!store.is_trusted(new_pkg));
-
-        let raw = fs::read_to_string(&path).unwrap();
-        assert!(!raw.contains("agentclientprotocol"));
-        assert!(!raw.contains("claude-agent-acp"));
-        assert!(!raw.contains("0.119.2"));
-        assert!(!raw.contains(&dir.path().to_string_lossy().to_string()));
-
-        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed["version"], 1);
-        let entry = &parsed["entries"][0];
-        let obj = entry.as_object().unwrap();
-        assert_eq!(obj.len(), 2);
-        assert!(obj["packageSpecHash"].is_string());
-        assert!(obj["approvedAt"].is_string());
-
-        // Re-approving the same package updates the timestamp instead of duplicating the entry.
-        store.approve(old_pkg).unwrap();
-        let parsed_after: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(parsed_after["entries"].as_array().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn adapter_trust_store_ignores_corrupt_ledger() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(TRUST_FILE_NAME);
-        fs::write(&path, "corrupt!").unwrap();
-        let store = AdapterTrustStore::with_path(path);
-        assert!(!store.is_trusted("@agentclientprotocol/codex-acp@2.16.1"));
     }
 }

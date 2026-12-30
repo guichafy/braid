@@ -48,7 +48,7 @@ export function useAgent(
   const [turns, setTurns] = useState<Turn[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [logs, setLogs] = useState<Wire[]>([]);
-  const [phase, setPhase] = useState<"idle" | "connecting" | "working" | "cancelling">("idle");
+  const [phase, setPhase] = useState<"idle" | "connecting" | "installing" | "working" | "cancelling">("idle");
   const [thinking, setThinking] = useState(false);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [history, setHistory] = useState<ChatSummary[]>([]);
@@ -200,6 +200,14 @@ export function useAgent(
           setSession((current) => sessionEvent(current, evt));
           if (evt.eventType === "disconnected") setPermissions([]);
           break;
+        case "installing_adapter":
+          setPhase((current) => current === "connecting" ? "installing" : current);
+          setStartedAt((current) => current ?? Date.now());
+          break;
+        case "adapter_installed":
+          setPhase((current) => current === "installing" ? "connecting" : current);
+          setStartedAt(null);
+          break;
         case "permission_request":
           setPermissions((p) => [...p, evt]);
           break;
@@ -296,6 +304,7 @@ export function useAgent(
       if (acceptedDevin && !isDevinRepository(err)) setDevinRefusals((count) => count + 1);
     } finally {
       setPhase("idle");
+      setStartedAt(null);
     }
   }
 
@@ -480,6 +489,7 @@ export function useAgent(
   }
 
   async function cancel() {
+    if (phase === "installing") void api.cancelAdapterInstall().catch((err) => notify(String(err)));
     const turn = active.current;
     if (!turn) return;
     setPhase("cancelling");

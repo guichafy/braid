@@ -1067,11 +1067,13 @@ async fn template_agent_creates_an_editable_archive_only_after_consent() {
         let emit: EventEmitter = Arc::new(move |event| {
             let _ = tx.send(event);
         });
+        let installer = Default::default();
         for answer in ["reject-once", "cancel", "allow-once"] {
             let generate = studio.generate(
                 config(),
                 &ds,
                 "Crie uma tela de login com senha",
+                &installer,
                 emit.clone(),
             );
             let review = async {

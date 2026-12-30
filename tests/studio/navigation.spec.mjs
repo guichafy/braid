@@ -1187,82 +1187,148 @@ test("blocks manual Figma comparison on an isolated browser while Canvas agent i
   await expect(button(browser, "Compartilhar com o agente")).toBeEnabled();
 });
 
-test("selects Claude Code and Codex with one-time npx confirmation and Bypass gating", async ({ page }) => {
-  const settings = page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" });
-  await settings.click();
-  const dialog = page.getByRole("dialog", { name: "Configurações" });
+const agentSettings = async (page) => {
+  await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
+  return page.getByRole("dialog", { name: "Configurações" });
+};
+
+test("saving Claude Code or Codex installs what is missing, without the details of npm", async ({ page }) => {
+  let dialog = await agentSettings(page);
   const save = button(dialog, "Salvar configuração");
-
   await dialog.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(dialog).toContainText("npx -y @agentclientprotocol/claude-agent-acp@0.119.2");
+  await expect(dialog).toContainText("Ao salvar, o Braid instala o que falta para usar o Claude Code");
   await expect(dialog).toContainText("CLI local detectada");
-  const binaryInput = dialog.getByLabel("Executável ACP");
-  await binaryInput.fill("/opt/bin/claude-agent-acp");
+  await expect(dialog).not.toContainText(/npx|@agentclientprotocol/);
+
+  // With a program of the person there is nothing to install, and the simulator needs none.
+  const program = dialog.getByLabel("Executável ACP");
+  await program.fill("/opt/bin/claude-agent-acp");
   await expect(dialog).toContainText("Executável manual");
-  await expect(dialog).not.toContainText("Via npx");
-  await expect(save).toBeEnabled();
-  await binaryInput.fill("");
-  await expect(dialog).toContainText("Via npx (@agentclientprotocol/claude-agent-acp@0.119.2)");
-  const claudeNpx = dialog.getByRole("checkbox", {
-    name: "Confirmo executar @agentclientprotocol/claude-agent-acp@0.119.2 via npx",
-  });
-  await expect(save).toBeDisabled();
-  await claudeNpx.check();
-  await expect(save).toBeEnabled();
+  await expect(dialog).not.toContainText("Será instalado ao salvar");
+  await program.fill("");
+  await expect(dialog).toContainText("Será instalado ao salvar");
+  await dialog.getByRole("checkbox", { name: /Usar simulador local/ }).check();
+  await expect(dialog).toContainText("Ainda não instalado");
+  await dialog.getByRole("checkbox", { name: /Usar simulador local/ }).uncheck();
+  // Looking and testing do not download.
+  await button(dialog, "Diagnóstico").click();
+  await expect(dialog).toContainText("Salve a configuração para o Braid instalar o que falta");
+  expect(await page.evaluate(() => window.installs)).toEqual([]);
   await save.click();
   await expect(dialog).toBeHidden();
-  expect(await page.evaluate(() => window.savedConfigs.at(-1))).toMatchObject({
-    provider: "claude_code",
-    binary: "",
-    args: [],
-    permissionMode: "manual",
-    approveNpxFallback: true,
-  });
+  expect(await page.evaluate(() => window.savedConfigs.at(-1)))
+    .toMatchObject({ provider: "claude_code", binary: "", args: [], permissionMode: "manual" });
 
-  await settings.click();
-  await expect(dialog).toContainText("já aprovado para execução via npx");
-  await expect(claudeNpx).toHaveCount(0);
-  await expect(save).toBeEnabled();
-
+  dialog = await agentSettings(page);
+  await expect(dialog).toContainText("Instalado pelo Braid");
   await dialog.getByRole("radio", { name: /Codex/ }).check();
-  await expect(dialog).toContainText("npx -y @agentclientprotocol/codex-acp@2.16.1");
-  const codexNpx = dialog.getByRole("checkbox", {
-    name: "Confirmo executar @agentclientprotocol/codex-acp@2.16.1 via npx",
-  });
   await dialog.getByRole("combobox", { name: "Modo de permissão" }).selectOption("bypass");
-  const bypassConfirm = dialog.getByRole("checkbox", { name: /Confirmo o uso de Bypass/ });
   await expect(save).toBeDisabled();
-  await codexNpx.check();
-  await expect(save).toBeDisabled();
-  await bypassConfirm.check();
-  await expect(save).toBeEnabled();
+  await dialog.getByRole("checkbox", { name: /Confirmo o uso de Bypass/ }).check();
   await save.click();
   await expect(dialog).toBeHidden();
-  expect(await page.evaluate(() => window.savedConfigs.at(-1))).toMatchObject({
-    provider: "codex",
-    binary: "",
-    args: [],
-    permissionMode: "bypass",
-    approveNpxFallback: true,
+  expect(await page.evaluate(() => window.savedConfigs.at(-1))).toMatchObject({ provider: "codex", binary: "", permissionMode: "bypass" });
+  expect(await page.evaluate(() => window.installs)).toEqual(["claude_code", "codex"]);
+});
+
+test("an install shows that it goes on, can be cancelled and can be tried again", async ({ page }) => {
+  await page.evaluate(() => { window.slowInstall = true; });
+  const dialog = await agentSettings(page);
+  const codex = dialog.getByRole("radio", { name: /Codex/ });
+  await codex.check();
+  const save = button(dialog, "Salvar configuração");
+  const progress = dialog.getByRole("status").filter({ hasText: "Instalando o Codex. Pode levar alguns minutos…" });
+  const failure = dialog.getByRole("alert");
+
+  await save.click();
+  await expect(progress).toBeVisible();
+  await expect(dialog.getByTitle("Tempo de instalação")).toHaveText(/^\d+ s$/);
+  await expect(button(dialog, "Instalando…")).toBeDisabled();
+  await expect(codex).toBeDisabled();
+  await page.evaluate(() => window.finishInstall("Não foi possível instalar o Codex. Sem conexão com o registro do npm. Confira a rede e tente de novo."));
+  await expect(failure).toContainText("Confira a rede e tente de novo.");
+  await expect(progress).toHaveCount(0);
+
+  await save.click();
+  await expect(failure).toHaveCount(0);
+  await button(dialog, "Cancelar instalação").click();
+  await expect(failure).toHaveText("A instalação do Codex foi cancelada.");
+  // Nothing was saved, and the choice is still there.
+  await expect(codex).toBeChecked();
+  expect(await page.evaluate(() => window.savedConfigs)).toEqual([]);
+
+  await save.click();
+  await expect(progress).toBeVisible();
+  await page.evaluate(() => window.finishInstall());
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => window.savedConfigs.length)).toBe(1);
+});
+
+test("without Node.js the settings say what to install, and saving tries again", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.detectedAgents = [
+      { provider: "devin", adapterPath: null, cliPath: null, install: null },
+      { provider: "claude_code", adapterPath: null, cliPath: null, install: "needs_node" },
+      { provider: "codex", adapterPath: null, cliPath: null, install: "needs_node" },
+    ];
   });
+  await page.reload();
+  await button(page, "Abrir projeto").click();
+  await page.evaluate(() => { window.slowInstall = true; });
+  const dialog = await agentSettings(page);
+  await dialog.getByRole("radio", { name: /Claude Code/ }).check();
+  await expect(dialog).toContainText("Falta o Node.js");
+  await expect(dialog).toContainText("Instale a versão 22 ou mais nova em nodejs.org e salve.");
+  const save = button(dialog, "Salvar configuração");
+  await save.click();
+  const refusal = "O Claude Code precisa do Node.js 22 ou mais novo. Instale em nodejs.org e tente de novo.";
+  await page.evaluate((text) => window.finishInstall(text), refusal);
+  await expect(dialog.getByRole("alert")).toHaveText(refusal);
+  // The person installed Node.js with the window open.
+  await save.click();
+  await page.evaluate(() => window.finishInstall());
+  await expect(dialog).toBeHidden();
+});
+
+test("an update of the adapter happens in the connection, without a question", async ({ page }) => {
+  await configureAgent(page, /Codex/);
+  await page.evaluate(() => { 
+    window.openedWorkspace().detectedAgents.find((it) => it.provider === "codex").install = "pending";
+    window.slowInstall = true;
+  });
+  await openDeveloper(page);
+  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const progress = chat.getByRole("status").filter({ hasText: "Instalando o Codex. Pode levar alguns minutos…" });
+  await chat.getByTitle("Conectar agente", { exact: true }).click();
+  await expect(progress).toBeVisible();
+  await expect(chat.getByTitle("Tempo de instalação")).toBeVisible();
+  await button(chat, "Cancelar").click();
+  await expect(page.getByText("A instalação do Codex foi cancelada.")).toBeVisible();
+  await expect(progress).toHaveCount(0);
+
+  await prompt(page).fill("Crie um botão");
+  await prompt(page).press("Enter");
+  await expect(progress).toBeVisible();
+  await page.evaluate(() => window.finishInstall());
+  await expect(chat.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.prompts.length)).toBe(1);
 });
 
 const signInCopy = "O Braid usa uma configuração do Codex separada da sua. Entre na conta uma vez. O Codex do terminal não muda.";
 const signInCard = (container) => container.getByRole("region", { name: "Entrar no Codex" });
 const signIns = (page) => page.evaluate(() => window.signInRequests);
 
-async function configureAgent(page, provider, npx) {
+async function configureAgent(page, provider) {
   await page.getByRole("button", { name: "Configurações do Harness ACP e Workspace" }).click();
   const dialog = page.getByRole("dialog", { name: "Configurações" });
   await dialog.getByRole("radio", { name: provider }).check();
-  if (npx) await dialog.getByRole("checkbox", { name: `Confirmo executar ${npx} via npx` }).check();
   await button(dialog, "Salvar configuração").click();
   await expect(dialog).toBeHidden();
 }
 
 async function useCodexWithoutAccount(page) {
   await page.evaluate(() => { window.codexAccount = false; });
-  await configureAgent(page, /Codex/, "@agentclientprotocol/codex-acp@2.16.1");
+  await configureAgent(page, /Codex/);
 }
 
 test("Codex asks to sign in once and can be cancelled", async ({ page }) => {
@@ -1455,7 +1521,7 @@ test("choosing another agent gives up the sign-in to Codex", async ({ page }) =>
   const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await button(signInCard(chat), "Entrar").click();
-  await configureAgent(page, /Claude Code/, "@agentclientprotocol/claude-agent-acp@0.119.2");
+  await configureAgent(page, /Claude Code/);
   await expect(signInCard(chat)).toHaveCount(0);
   expect(await signIns(page)).toEqual(["start", "cancel"]);
   await chat.getByTitle("Conectar agente", { exact: true }).click();
@@ -1534,13 +1600,11 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
       label: /Claude Code/,
       name: "Claude Code",
       adapter: "@agentclientprotocol/claude-agent-acp 1.0.0 · ACP v1",
-      npxConfirm: "Confirmo executar @agentclientprotocol/claude-agent-acp@0.119.2 via npx",
     },
     {
       label: /Codex/,
       name: "Codex",
       adapter: "@agentclientprotocol/codex-acp 1.0.0 · ACP v1",
-      npxConfirm: "Confirmo executar @agentclientprotocol/codex-acp@2.16.1 via npx",
     },
   ];
 
@@ -1549,7 +1613,6 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     await settings.click();
     const dialog = page.getByRole("dialog", { name: "Configurações" });
     await dialog.getByRole("radio", { name: agent.label }).check();
-    await dialog.getByRole("checkbox", { name: agent.npxConfirm }).check();
     await button(dialog, "Salvar configuração").click();
     await expect(dialog).toBeHidden();
 

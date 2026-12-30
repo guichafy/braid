@@ -42,7 +42,7 @@ test("command palette switches workspaces, filters accents and respects modal fo
   await dialog.getByRole("radio", { name: /Claude Code/ }).check();
   await expect(dialog.getByText(/Ponte MCP ·/)).toBeHidden();
   await button(dialog, "Diagnóstico").click();
-  await expect(dialog.getByText(/Aprove o pacote npx/)).toBeVisible();
+  await expect(dialog.getByText("Salve a configuração para o Braid instalar o que falta")).toBeVisible();
   expect(await page.evaluate(() => window.savedConfigs)).toHaveLength(0);
 });
 

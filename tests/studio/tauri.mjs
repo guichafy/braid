@@ -18,30 +18,21 @@ export function installTauri() {
   const defaultDetectedAgents = [
     {
       provider: "devin",
-      ready: true,
       adapterPath: "/usr/local/bin/devin",
       cliPath: null,
-      usesNpxFallback: false,
-      npxPackage: null,
-      npxTrusted: false,
+      install: null,
     },
     {
       provider: "claude_code",
-      ready: true,
       adapterPath: null,
       cliPath: "/usr/local/bin/claude",
-      usesNpxFallback: true,
-      npxPackage: "@agentclientprotocol/claude-agent-acp@0.119.2",
-      npxTrusted: false,
+      install: "pending",
     },
     {
       provider: "codex",
-      ready: true,
       adapterPath: null,
       cliPath: "/usr/local/bin/codex",
-      usesNpxFallback: true,
-      npxPackage: "@agentclientprotocol/codex-acp@2.16.1",
-      npxTrusted: false,
+      install: "pending",
     },
   ];
   const inferProvider = (cfg) => {
@@ -332,6 +323,25 @@ export function installTauri() {
       image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
     };
   }
+  // `window.slowInstall = true` keeps an install waiting for `window.finishInstall(error?)` or the cancellation.
+  window.installs = [];
+  let installing = null;
+  const installAdapter = async (config, emit) => {
+    const provider = inferProvider(config);
+    currentDetectedAgents();
+    const agent = workspace.detectedAgents.find((it) => it.provider === provider);
+    if (config.useMockAgent || config.binary || !agent || agent.adapterPath || !["pending", "needs_node"].includes(agent.install)) return;
+    emit("installing_adapter");
+    window.installs.push(provider);
+    if (window.slowInstall) {
+      await new Promise((resolve, reject) => {
+        installing = { reject };
+        window.finishInstall = (error) => error ? reject(error) : resolve();
+      }).finally(() => { installing = null; });
+    }
+    agent.install = "done";
+    emit("adapter_installed");
+  };
   // `window.codexAccount = false` leaves Codex without an account until `acp_sign_in` ends well.
   let signingIn = null;
   const requireCodexAccount = () => {
@@ -2168,7 +2178,10 @@ export function installTauri() {
         case "list_templates": return structuredClone(window.personalTemplates ?? []);
         case "prepare_template": {
           const { choice, input, onEvent } = args;
-          if (input.origin === "agent") requireCodexAccount();
+          if (input.origin === "agent") {
+            await installAdapter(workspace.acpConfig, (eventType) => onEvent.onmessage({ eventType }));
+            requireCodexAccount();
+          }
           if (studio.generation || !["agent", "figma"].includes(input.origin)) break;
           const id = `draft-${++templateSequence}`;
           studio.prepared.push({ id, choice, input });
@@ -2189,6 +2202,10 @@ export function installTauri() {
           studio.responses.push(structuredClone(args));
           return;
         case "cancel_template_generation":
+          if (installing) {
+            installing.reject("A instalação do Codex foi cancelada.");
+            return;
+          }
           if (!studio.generation) break;
           studio.cancelled++;
           return;
@@ -2329,14 +2346,13 @@ export function installTauri() {
         case "diagnose_agent": {
           const provider = inferProvider(args.config);
           (window.diagnosedProviders ??= []).push(provider);
-          const needsApproval = !args.config.useMockAgent && !args.config.binary && workspace.detectedAgents.some((a) => a.provider === provider && a.usesNpxFallback && !a.npxTrusted);
-          return { directories: ["/usr/local/bin"], executable: !needsApproval, needsApproval,
-            login: args.config.useMockAgent ? null : window.diagnosedLogin !== undefined ? window.diagnosedLogin : true, acp: !needsApproval, version: needsApproval ? null : "1.2.3", mcpTools: 8 };
+          const needsInstall = !args.config.useMockAgent && !args.config.binary && workspace.detectedAgents.some((a) => a.provider === provider && ["pending", "needs_node"].includes(a.install));
+          return { directories: ["/usr/local/bin"], executable: !needsInstall, needsInstall,
+            login: args.config.useMockAgent ? null : window.diagnosedLogin !== undefined ? window.diagnosedLogin : true, acp: !needsInstall, version: needsInstall ? null : "1.2.3", mcpTools: 8 };
         }
         case "update_acp_config": {
-          const incoming = args.config;
-          const approved = !!incoming.approveNpxFallback;
-          const { approveNpxFallback: _ignored, ...stored } = incoming;
+          const stored = args.config;
+          await installAdapter(stored, () => {});
           const nextProvider = inferProvider(stored);
           const prevProvider = inferProvider(workspace.acpConfig);
           const resetPreview =
@@ -2345,21 +2361,12 @@ export function installTauri() {
             JSON.stringify(workspace.acpConfig.args ?? []) !== JSON.stringify(stored.args ?? []) ||
             (workspace.acpConfig.model ?? null) !== (stored.model ?? null) ||
             !!workspace.acpConfig.useMockAgent !== !!stored.useMockAgent;
-          currentDetectedAgents();
-          if (approved && (nextProvider === "claude_code" || nextProvider === "codex")) {
-            workspace.detectedAgents = workspace.detectedAgents.map((agent) =>
-              agent.provider === nextProvider ? { ...agent, npxTrusted: true } : agent
-            );
-            if (window.detectedAgents) {
-              window.detectedAgents = structuredClone(workspace.detectedAgents);
-            }
-          }
           for (const active of sessions.keys()) {
             listeners.get("acp:" + active)({ payload: { eventType: "disconnected", reason: "config" } });
           }
           sessions.clear();
           if (resetPreview || JSON.stringify(workspace.acpConfig.env ?? {}) !== JSON.stringify(stored.env ?? {})) reviews = [];
-          window.savedConfigs.push(incoming);
+          window.savedConfigs.push(stored);
           workspace.acpConfig = stored;
           return {
             config: structuredClone(stored),
@@ -2635,6 +2642,9 @@ export function installTauri() {
           if (signingIn) window.signInRequests.push("cancel");
           signingIn?.reject("ACP protocol error: O login do Codex foi cancelado.");
           return;
+        case "cancel_adapter_install":
+          installing?.reject("A instalação do Codex foi cancelada.");
+          return;
         case "get_devin_repository":
           if (window.devinRepositoryFailure) throw window.devinRepositoryFailure;
           return structuredClone(window.devinRepository ?? null);
@@ -2648,6 +2658,7 @@ export function installTauri() {
         }
         case "acp_connect":
           window.connections++;
+          await installAdapter(workspace.acpConfig, (eventType) => listeners.get("acp:" + mode)({ payload: { eventType } }));
           requireCodexAccount();
           requireAcceptedDevin(args.acceptedDevin);
           if (window.connectFailure) throw window.connectFailure;
