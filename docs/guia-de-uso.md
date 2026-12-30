@@ -176,6 +176,12 @@ Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da c
 
 A reprodução não altera o documento. A opção de movimento reduzido do sistema desativa as transições.
 
+### Editar com a prévia aberta
+
+Clique em **Fixar prévia** para manter a tela atual ao lado do inspetor. Você pode mudar uma ligação e testá-la sem reiniciar o fluxo. A prévia ajusta a escala ao espaço disponível. Enquanto o foco estiver nela, os atalhos de edição não alteram o Canvas. Com o foco no editor, uma transição automática deixa a pessoa continuar digitando.
+
+Use **Expandir prévia** ou **Reproduzir** para retomar a apresentação na mesma tela, com a escala e o histórico da sessão. Para começar de novo em outra camada, escolha **Reproduzir a partir da seleção** na paleta. **Esc** com foco na prévia, **Fechar** e a troca de arquivo ou projeto encerram a sessão.
+
 As ligações são lidas e gravadas no `.fig` nos campos de protótipo do Figma. Instâncias herdam as ligações do componente até receberem uma própria. Ao remover todas as ligações próprias, voltam a seguir o componente. Se uma tela de destino for excluída, a aba mostra um aviso para escolher outra.
 
 Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de fluxo. **Copiar p/ Figma** mantém as ligações entre as telas copiadas juntas e remove as que apontam para telas fora da seleção. Use **Copiar** ao lado do nome da página para levar o fluxo inteiro.

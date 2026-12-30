@@ -4,7 +4,7 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 
 ## Mapa do módulo
 
-- [PrototypePlayer.tsx](PrototypePlayer.tsx) — modal sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx): foco, `afterSwap`, variáveis em memória e `prefers-reduced-motion`.
+- [PrototypePlayer.tsx](PrototypePlayer.tsx) — apresentação modal ou prévia fixa sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx): foco, `afterSwap`, variáveis em memória e `prefers-reduced-motion`.
 - [usePresentationFullscreen.ts](usePresentationFullscreen.ts) — alterna a janela pelo Tauri ou pela API do navegador e restaura o estado ao sair.
 - [presentation.ts](../lib/presentation.ts) — escala e sequência de telas visíveis em páginas sem ligações ativas.
 - [PlaybackOverlay.tsx](PlaybackOverlay.tsx) e [overlay.ts](overlay.ts) — pilha, fundo, posição e transições de overlays.

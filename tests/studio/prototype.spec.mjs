@@ -152,6 +152,20 @@ test("pinned preview follows inspector edits and keeps playback when expanded", 
   await expect(dialog).toBeHidden();
 });
 
+test("the explicit selection command starts a new flow even while a preview is pinned", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Entrar. Ir para Dashboard").click();
+  await button(player(page), "Fixar prévia").click();
+  await layer(page, "Tela de Login").click();
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", { name: "Buscar comando" });
+  await search.fill("Reproduzir a partir da seleção");
+  await search.press("Enter");
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await expect(button(player(page), "Voltar")).toBeDisabled();
+  expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
+});
+
 test("timed navigation in a pinned preview leaves focus in the editor", async ({ page }) => {
   await page.clock.install();
   await page.evaluate(() => {
