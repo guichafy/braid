@@ -387,6 +387,7 @@ pub(crate) fn generate_shadcn_template_screen(
         component_prop_refs: HashMap::new(),
         interactions: vec![],
         flow_start: None,
+        playback: Default::default(),
         fill_style: None,
         stroke_style: None,
         mirror: None,

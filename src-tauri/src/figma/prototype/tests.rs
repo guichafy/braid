@@ -136,6 +136,90 @@ fn reads_figma_links_in_milliseconds_and_the_flow_name() {
 }
 
 #[test]
+fn scroll_and_overlay_properties_reach_playback_and_survive_copying() {
+    let fields = json!({
+        "scrollDirection": "BOTH", "scrollBehavior": "STICKY_SCROLLS",
+        "scrollOffset": { "x": 8.0, "y": 36.0 },
+        "overlayPositionType": "MANUAL", "overlayBackgroundInteraction": "CLOSE_ON_CLICK_OUTSIDE",
+        "overlayBackgroundAppearance": {
+            "backgroundType": "SOLID_COLOR", "backgroundColor": { "r": 0.25, "g": 0.0, "b": 1.0, "a": 0.5 }
+        }
+    });
+    let (mut doc, raw) = with_raw(HOME, fields.clone());
+    let check = |node: &FigNode| {
+        let sent = json!(node.shell());
+        for (key, value) in fields.as_object().unwrap() {
+            assert_eq!(&sent[key], value, "{key}");
+        }
+    };
+    check(find_node(&doc, HOME).unwrap());
+    assert!(json!(find_node(&doc, PIX).unwrap()).get("overlayPositionType").is_none());
+    let html = export_nodes_to_figma_clipboard(&doc, &[HOME.into()], None).unwrap().html;
+    let pasted = parse_figma_clipboard(&html, None).unwrap();
+    check(find_node(&pasted, HOME).unwrap());
+
+    let mut edited = apply(&mut doc, vec![EditorOp::DuplicateNodes {
+        node_ids: vec![HOME.into()], offset_x: None, offset_y: None,
+    }]).unwrap();
+    edited.extend(apply(&mut doc, vec![fade(HOME)]).unwrap());
+    let (saved, _) = open(&save(&doc, Some(&raw), &edited));
+    check(find_node(&saved, HOME).unwrap());
+    check(find_node(&saved, &edited[0]).unwrap());
+}
+
+#[test]
+fn overlay_and_scroll_actions_use_their_kiwi_connection_types_after_saving() {
+    let (mut doc, raw) = sample();
+    let target = child(&doc, HOME);
+    let edited = apply(&mut doc, vec![links(HOME, vec![
+        PrototypeLink { action: "OVERLAY".into(), ..navigate(PIX) },
+        PrototypeLink { action: "SWAP".into(), ..navigate(PIX) },
+        PrototypeLink { action: "CLOSE".into(), ..back() },
+        PrototypeLink { action: "SCROLL_TO".into(), ..navigate(&target) },
+    ])]).unwrap();
+    let (saved, _) = open(&save(&doc, Some(&raw), &edited));
+    let links = &find_node(&saved, HOME).unwrap().interactions;
+    assert_eq!(links.len(), 4);
+    for (index, action, to) in [(0, "OVERLAY", PIX), (1, "SWAP", PIX), (3, "SCROLL_TO", target.as_str())] {
+        assert_eq!(links[index].action, action);
+        assert_eq!(links[index].destination_id.as_deref(), Some(to));
+        assert_eq!(links[index].source["actions"][0]["connectionType"], "INTERNAL_NODE");
+    }
+    let close = &links[2].source["actions"][0];
+    assert_eq!(close["connectionType"], "CLOSE");
+    assert!(close.get("navigationType").is_none() && close.get("transitionNodeID").is_none());
+}
+
+#[test]
+fn editing_overlay_and_scroll_links_keeps_offsets_and_scroll_flags() {
+    let (doc, _) = sample();
+    let home = find_node(&doc, HOME).unwrap();
+    let (from, to) = (&home.children[0].id, &home.children[1].id);
+    let mut fields = raw_link(json!({
+        "connectionType": "INTERNAL_NODE", "navigationType": "OVERLAY", "transitionNodeID": guid(PIX),
+        "overlayRelativePosition": { "x": -8.0, "y": 5.0 }, "transitionPreserveScroll": true,
+    }));
+    fields["prototypeInteractions"].as_array_mut().unwrap().push(json!({
+        "id": guid("7:71"), "event": { "interactionType": "ON_CLICK" },
+        "actions": [{ "connectionType": "INTERNAL_NODE", "navigationType": "SCROLL_TO",
+            "extraScrollOffset": { "x": 0.0, "y": -32.0 }, "transitionResetScrollPosition": false }],
+    }));
+    let (mut doc, raw) = with_raw(from, fields);
+    let mut next = find_node(&doc, from).unwrap().interactions.clone();
+    next[0].action = "SWAP".into();
+    next[1].destination_id = Some(to.clone());
+    let edited = apply(&mut doc, vec![links(from, next)]).unwrap();
+    let (saved, _) = open(&save(&doc, Some(&raw), &edited));
+    let links = &find_node(&saved, from).unwrap().interactions;
+    assert_eq!(links[0].action, "SWAP");
+    assert_eq!(links[0].source["actions"][0]["overlayRelativePosition"], json!({ "x": -8.0, "y": 5.0 }));
+    assert_eq!(links[0].source["actions"][0]["transitionPreserveScroll"], true);
+    assert_eq!(links[1].destination_id.as_ref(), Some(to));
+    assert_eq!(links[1].source["actions"][0]["extraScrollOffset"], json!({ "x": 0.0, "y": -32.0 }));
+    assert_eq!(links[1].source["actions"][0]["transitionResetScrollPosition"], false);
+}
+
+#[test]
 fn deleted_figma_links_are_hidden_and_empty_destinations_are_not_ids() {
     let mut fields = raw_link(json!({ "connectionType": "BACK" }));
     fields["prototypeInteractions"][0]["isDeleted"] = json!(true);
@@ -274,15 +358,31 @@ fn undo_restores_the_previous_links() {
 fn rejects_missing_destinations_nested_layers_and_unknown_actions_without_changing_the_document() {
     let (mut doc, _) = sample();
     let nested = child(&doc, PIX);
-    let unknown = PrototypeLink { action: "OVERLAY".into(), ..navigate(PIX) };
+    let unknown = PrototypeLink { action: "UNKNOWN".into(), ..navigate(PIX) };
     let empty = PrototypeLink { destination_id: None, ..navigate(PIX) };
     for bad in [navigate("9:999"), navigate(&nested), unknown, empty] {
         assert!(apply(&mut doc, vec![links(HOME, vec![bad])]).is_err());
         assert!(find_node(&doc, HOME).unwrap().interactions.is_empty());
     }
+    for (action, target) in [
+        ("OVERLAY", nested.as_str()), ("SWAP", RECEIPT), ("CLOSE", PIX),
+        ("SCROLL_TO", HOME), ("SCROLL_TO", nested.as_str()), ("SCROLL_TO", "9:999"),
+    ] {
+        let bad = PrototypeLink { action: action.into(), ..navigate(target) };
+        assert!(apply(&mut doc, vec![links(HOME, vec![bad])]).is_err(), "{action} to {target}");
+        assert!(find_node(&doc, HOME).unwrap().interactions.is_empty());
+    }
     let flow = FlowStart { name: "Pix".into(), description: String::new(), position: String::new() };
     let nested_flow = EditorOp::UpdateNode { node_id: nested, patch: NodePatch { flow_start: Some(flow), ..Default::default() } };
     assert!(apply(&mut doc, vec![nested_flow]).is_err());
+}
+
+#[test]
+fn scrolling_cannot_target_a_virtual_instance_layer_that_has_no_saved_guid() {
+    let (mut doc, _) = native();
+    let target = instance(&doc).children[0].id.clone();
+    let scroll = PrototypeLink { action: "SCROLL_TO".into(), ..navigate(&target) };
+    assert!(apply(&mut doc, vec![links(PIX, vec![scroll])]).is_err());
 }
 
 #[test]
