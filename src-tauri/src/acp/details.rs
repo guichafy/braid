@@ -1,7 +1,9 @@
 //! A display-only projection of the session. Never forward arbitrary _meta,
 //! launch arguments, MCP server definitions or environment variables.
+use super::skill_names::SkillNames;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -12,6 +14,9 @@ pub struct SessionDetails {
     pub plugins: Option<Vec<Plugin>>,
     pub capabilities: Vec<String>,
     pub mcp_tools: Vec<String>,
+    /// What `commands` cannot say by itself. Set it before the first change.
+    #[serde(skip)]
+    pub(super) skills: Arc<SkillNames>,
 }
 
 fn default_option_type() -> String {
@@ -54,6 +59,35 @@ pub struct Command {
     category: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// A skill that Braid sent.
+    #[serde(default)]
+    sent: bool,
+}
+
+impl Command {
+    /// Only for a skill. Codex marks it in the name, and Devin in the category.
+    fn skill(&self) -> Option<&str> {
+        let by_category = self.category.as_ref().is_some_and(|it| it.eq_ignore_ascii_case("skills"));
+        self.name.strip_prefix('$').or(by_category.then_some(&*self.name))
+    }
+
+    /// `false` for a skill that the session does not have.
+    fn check(&mut self, skills: &SkillNames) -> bool {
+        let Some(name) = self.skill() else {
+            return true;
+        };
+        let (sent, off) = (skills.is_sent(name), skills.is_off(name));
+        let description = skills.description(name).map(str::to_owned);
+        self.sent = sent;
+        if off {
+            let Some(own) = description else {
+                return false;
+            };
+            // The one that is off has the same name, and can have been announced in the place of this one.
+            self.description = label(&own.into());
+        }
+        true
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -313,7 +347,10 @@ impl SessionDetails {
                 }
             }
             Change::Usage(usage) => self.usage = Some(usage),
-            Change::Commands(commands) => self.commands = Some(commands),
+            Change::Commands(mut commands) => {
+                commands.retain_mut(|command| command.check(&self.skills));
+                self.commands = Some(commands);
+            }
             Change::Plugins(plugins) => self.plugins = Some(plugins),
         }
     }
@@ -346,6 +383,7 @@ impl Change {
                                 name: label(&cmd["name"])?,
                                 category: label(&cmd["_meta"]["cognition.ai/category"]),
                                 description: label(&cmd["description"]),
+                                sent: false,
                             })
                         })
                         .collect(),

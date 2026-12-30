@@ -8,6 +8,7 @@ Integra agentes externos via ACP v1 (stdio), isola arquivos do repositório e ge
 - [protocol.rs](protocol.rs) — tipos JSON-RPC 2.0 ACP v1 (`AgentProvider`, `AcpHarnessConfig`, `PermissionMode`) e eventos.
 - [providers.rs](providers.rs) — **Devin CLI**, **Claude Code**, **Codex** e **Personalizado**, fallback `npx`, `refuses_items`, `takes_only_servers` e `has_model_arg`.
 - [isolation.rs](isolation.rs) — ambiente, argumentos e parâmetros de `session/new` que deixam a configuração pessoal fora da sessão, inclusive as regras de permissão. No Claude Code e no Codex, a do projeto também fica fora.
+- [skill_names.rs](skill_names.rs) — nomes das skills enviadas, nativas e desligadas. O `codex-acp` anuncia também as desligadas, e `details.rs` as retira de `commands` e marca as enviadas (`sent`).
 - [devin_repository.rs](devin_repository.rs) — o que o repositório faria o Devin local executar, com o hash e o aceite.
 - [sign_in.rs](sign_in.rs) — `acp_sign_in` e `acp_cancel_sign_in`: login do Codex na pasta do app, um por vez.
 - [config_store.rs](config_store.rs) — `acp-config-v1.json` e confiança `npx` (`acp-adapter-trust-v1.json`).

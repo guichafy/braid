@@ -1203,6 +1203,14 @@ pub(crate) fn skill_permissions(text: &str) -> (bool, bool) {
     (allows, header.clear)
 }
 
+/// The name in the header of a `SKILL.md`, as the agent understands it, and its description.
+pub(crate) fn skill_identity(text: &str) -> (Option<String>, String) {
+    let name = Header::read(text).text("name").unwrap_or_default();
+    let name = name.split(" #").next().unwrap_or_default().trim();
+    let name = name.trim_matches(['"', '\'']).split_whitespace().collect::<Vec<_>>().join(" ");
+    ((!name.is_empty()).then_some(name), summary(text))
+}
+
 fn summary(text: &str) -> String {
     clean(
         &Header::read(text).text("description").unwrap_or_default(),

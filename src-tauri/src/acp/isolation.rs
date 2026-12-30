@@ -13,6 +13,7 @@ use super::protocol::{AcpHarnessConfig, AgentProvider, PermissionMode};
 use super::providers::{
     is_credential, is_devin_sandbox, is_local_devin, uses_codex_key, CODEX_KEYS,
 };
+use super::skill_names::SkillNames;
 use super::turn::Mode;
 use crate::design_systems::plugins::{
     self, digest, hex, is_npx, not_saved, read_tree, read_up_to, Key, McpSpec, NamedServer,
@@ -78,6 +79,9 @@ pub(crate) struct Isolation {
     pub args: Vec<String>,
     lock: Option<OwnedMutexGuard<CodexSessions>>,
     devin: Option<DevinHome>,
+    skills: SkillNames,
+    /// `CODEX_HOME` of a session.
+    codex: Option<PathBuf>,
 }
 
 /// The configuration folder of a local Devin, which `remove_stale` can take from a session that is open for long.
@@ -125,6 +129,15 @@ impl Isolation {
             }
         }
         all
+    }
+
+    /// Call it after the agent answers `session/new`: only then Codex has installed its own skills.
+    pub fn skill_names(&self) -> SkillNames {
+        let mut skills = self.skills.clone();
+        if let Some(home) = &self.codex {
+            skills.add_native(&home.join("skills/.system"));
+        }
+        skills
     }
 
     /// Keep it until the agent answers `session/new`: only then it has read its files.
@@ -208,10 +221,16 @@ async fn prepare_files(
             let (cwd, shared) = (cwd.to_owned(), setup.shared_dir.clone());
             let excluded = setup.excluded_skills.clone();
             // Before the lock: a link can lead to a network folder that does not answer.
-            let (cwd, shared, found) = blocking(CODEX_CONFIG, move || {
+            let (cwd, shared, found, skills) = blocking(CODEX_CONFIG, move || {
                 let found = codex_skills(&home, &cwd, excluded)?;
                 let shared = shared.map(|it| it.canonicalize().unwrap_or(it));
-                Ok((cwd, shared, found))
+                let mut skills = sent_skills(shared.as_deref());
+                for (path, real) in &found {
+                    if !is_shared(real, shared.as_deref()) {
+                        skills.turn_off(Path::new(path));
+                    }
+                }
+                Ok((cwd, shared, found, skills))
             })
             .await?;
             let mut lock = CODEX_START.clone().lock_owned().await;
@@ -237,6 +256,8 @@ async fn prepare_files(
                     .map_err(|_| not_saved(CODEX_CONFIG))?;
                 Ok(Isolation {
                     lock: Some(lock),
+                    skills,
+                    codex: Some(folder.clone()),
                     ..codex_environment(&folder)?
                 })
             })
@@ -260,6 +281,7 @@ async fn prepare_files(
                 Ok(Isolation {
                     env: vec![("XDG_CONFIG_HOME".into(), text(&home.own.folder)?.into())],
                     devin: Some(home),
+                    skills: sent_skills(shared),
                     // By default Devin reuses a process in the background, which has another environment.
                     args: vec![PROCESS_MODEL.into(), "in-process".into()],
                     ..Isolation::default()
@@ -755,6 +777,18 @@ fn refuse_login_file(home: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn is_shared(real: &Path, shared: Option<&Path>) -> bool {
+    shared.is_some_and(|shared| real.starts_with(shared))
+}
+
+fn sent_skills(shared: Option<&Path>) -> SkillNames {
+    let mut skills = SkillNames::default();
+    if let Some(shared) = shared {
+        skills.send(&shared.join(".agents/skills"));
+    }
+    skills
+}
+
 /// `shared` is what the session being opened receives. A skill there stays on, although another session
 /// left it out, and it is off again in the next file.
 fn codex_config(off: &CodexOff, shared: Option<&Path>, key: bool) -> String {
@@ -784,7 +818,7 @@ fn codex_config(off: &CodexOff, shared: Option<&Path>, key: bool) -> String {
         config += &format!("[projects.{}]\ntrust_level = \"untrusted\"\n\n", toml(path));
     }
     for (path, real) in &off.skills {
-        if shared.is_some_and(|shared| real.starts_with(shared)) {
+        if is_shared(real, shared) {
             continue;
         }
         config += &format!(

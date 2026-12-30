@@ -557,6 +557,11 @@ fn run_provider_fixture(variant: &str) -> bool {
             let silent = std::env::var("BRAID_TEST_SILENT").ok();
             let http = std::env::var_os("BRAID_TEST_HTTP").is_some();
             let unauthenticated = std::env::var("BRAID_TEST_UNAUTHENTICATED").ok();
+            let announced = || {
+                let commands = std::env::var("BRAID_TEST_COMMANDS").ok()?;
+                let commands: serde_json::Value = serde_json::from_str(&commands).unwrap();
+                Some(json!({"sessionUpdate": "available_commands_update", "availableCommands": commands}))
+            };
             while let Some(msg) = next_msg() {
                 let mut failure = None;
                 let options = |mode: &str| {
@@ -597,6 +602,10 @@ fn run_provider_fixture(variant: &str) -> bool {
                         let before = read_config();
                         std::thread::sleep(Duration::from_millis(200));
                         entry["codexConfig"] = json!([before, read_config()]);
+                        if let Some(update) = announced() {
+                            let params = json!({"sessionId": "recorded", "update": update});
+                            send(json!({"method": "session/update", "params": params}));
+                        }
                         if let Ok(title) = std::env::var("BRAID_TEST_NOT_STARTED") {
                             let update = json!({"sessionUpdate": "tool_call", "toolCallId": "startup", "title": title, "status": "failed"});
                             let params = json!({"sessionId": "recorded", "update": update});
@@ -624,6 +633,7 @@ fn run_provider_fixture(variant: &str) -> bool {
                         }
                         let update = match request {
                             "fail" => None,
+                            "announce" => announced(),
                             "fail after commands" => Some(
                                 json!({"sessionUpdate": "available_commands_update", "availableCommands": []}),
                             ),
@@ -1565,6 +1575,8 @@ async fn custom_agent_receives_no_provider_meta_or_mode_negotiation() {
             .await
             .unwrap();
         assert_eq!(info.session_id.as_deref(), Some("custom"));
+        // This agent does not say its name, and the program can be a path of this computer.
+        assert_eq!(info.agent_name, None);
         let res = client
             .send_prompt("hello".into(), Arc::new(|_| {}))
             .await
@@ -1846,6 +1858,65 @@ async fn a_connection_without_items_is_still_isolated() {
     assert_eq!(claude.requests("initialize")[0]["env"][3], "1");
     let options = &claude.requests("session/new")[0]["params"]["_meta"]["claudeCode"]["options"];
     assert_eq!(options["settingSources"], json!([]));
+}
+
+/// `codex-acp` announces every skill that Codex found, also the ones that `config.toml` turns off. Of two with the
+/// same name, it announces only the first.
+#[tokio::test]
+async fn the_skills_that_the_app_turned_off_are_not_commands_of_codex() {
+    let (dir, trust) = temp_trust();
+    let put = |path: std::path::PathBuf, name: &str, description: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("---\n{name}description: {description}\n---\n")).unwrap();
+    };
+    let mut agent = Recorded::new(AgentProvider::Codex, "read-only");
+    let personal = trust.home().join(".agents/skills");
+    put(personal.join("folder/SKILL.md"), "name: \"Two  words\" # note\n", "x");
+    put(personal.join("folded/SKILL.md"), "name: >\n  one\n  line\n", "x");
+    put(personal.join("no-name/SKILL.md"), "", "x");
+    put(personal.join("creator/SKILL.md"), "name: creator\n", "personal copy");
+    let (repo, shared) = (agent.repo(), dir.path().join("shared"));
+    put(repo.join(".agents/skills/own/SKILL.md"), "name: own\n", "x");
+    put(repo.join(".agents/skills/review/SKILL.md"), "name: review\n", "turned off");
+    put(shared.join(".agents/skills/tools--review/SKILL.md"), "name: review\n", "turned on");
+    put(shared.join(".agents/skills/tools--plain/SKILL.md"), "", "x");
+    put(dir.path().join("codex-home/skills/.system/creator/SKILL.md"), "name: creator\n", "of Codex");
+
+    let command = |name: &str, description: &str| json!({"name": name, "description": description});
+    let commands = json!([
+        command("review", "a command, and not a skill"),
+        command("$Two words", "x"),
+        command("$one line", "x"),
+        command("$no-name", "x"),
+        // The repository is also a plugin of Codex.
+        command("$tools:own", "x"),
+        command("$review", "turned off"),
+        command("$tools--plain", "x"),
+        command("$creator", "personal copy"),
+        command("$unknown", "x"),
+    ]);
+    agent.config.env.insert("BRAID_TEST_COMMANDS".into(), commands.to_string());
+    let setup = Setup {
+        shared_dir: Some(shared),
+        ..Setup::default()
+    };
+    let session = agent.connect(Mode::Code, setup, &trust).await;
+    let shown = |name: &str, description: &str, sent: bool| {
+        json!({"name": name, "category": null, "description": description, "sent": sent})
+    };
+    let expected = json!([
+        shown("review", "a command, and not a skill", false),
+        shown("$review", "turned on", true),
+        shown("$tools--plain", "x", true),
+        shown("$creator", "of Codex", false),
+        shown("$unknown", "x", false),
+    ]);
+    assert_eq!(json!(session.details)["commands"], expected);
+
+    // The agent announces them again during the session.
+    agent.client.send_prompt("announce".into(), Arc::new(|_| {})).await.unwrap();
+    let info = agent.client.status().await;
+    assert_eq!(json!(info.details)["commands"], expected);
 }
 
 #[tokio::test]

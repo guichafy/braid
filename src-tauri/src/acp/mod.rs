@@ -10,6 +10,7 @@ pub mod mock_agent;
 pub mod protocol;
 pub mod providers;
 pub(crate) mod sign_in;
+mod skill_names;
 pub mod skills;
 
 pub(crate) mod files;
