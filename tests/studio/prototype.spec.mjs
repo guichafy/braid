@@ -450,3 +450,33 @@ test("an already fullscreen window returns to fullscreen after playback", async 
   await expect(player(page)).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.windowFullscreen)).toBe(true);
 });
+
+test("Smart Animate moves matching layers through a midpoint and skips motion when requested", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    Object.assign(login.children[0].interactions[0], { transition: "SMART_ANIMATE", durationMs: 2000, easing: "LINEAR" });
+    Object.assign(dashboard.children[0], { name: login.children[0].name, y: 300 });
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Escala").selectOption("actual");
+  const enter = button(dialog, "Entrar. Ir para Dashboard");
+  await enter.click();
+  const target = dialog.locator('[data-playing] [data-fig-layer="dashboard-0"]');
+  const midpoint = await target.evaluate((layer) => {
+    for (const animation of layer.getAnimations()) {
+      animation.pause();
+      animation.currentTime = 1000;
+    }
+    return layer.getBoundingClientRect().top - layer.closest("[data-playing]").getBoundingClientRect().top;
+  });
+  expect(midpoint).toBeCloseTo(200, 0);
+  await button(dialog, "Reiniciar").click();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await enter.click();
+  await expect(target).toBeVisible();
+  expect(await target.evaluate((layer) => layer.getAnimations().length)).toBe(0);
+  await expect(dialog.locator('[data-fig-layer="login"]')).toHaveCount(0);
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});

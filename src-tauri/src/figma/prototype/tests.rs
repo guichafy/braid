@@ -533,6 +533,45 @@ fn to_variant(id: &str, trigger: &str) -> PrototypeLink {
 }
 
 #[test]
+fn editing_navigation_and_variant_swaps_round_trips_smart_animate_and_springs() {
+    let (doc, mut raw) = native_with_set();
+    let (_, master, other, _) = family(&doc, &raw);
+    let cases = [
+        (HOME, "NAVIGATE", PIX, "GENTLE_SPRING"),
+        (master.as_str(), "SWAP_STATE", other.as_str(), "SPRING_PRESET_TWO"),
+    ];
+    for (id, (host, action, to, _)) in ["60:1", "60:2"].into_iter().zip(cases) {
+        let mut source = swap(id, to);
+        let fields = &mut source["actions"][0];
+        fields["navigationType"] = json!(action);
+        fields["transitionType"] = json!("DISSOLVE");
+        fields["transitionShouldSmartAnimate"] = json!(false);
+        fields["easingType"] = json!("CUSTOM_CUBIC");
+        fields["easingFunction"] = json!([0.25, 0.0, 0.75, 1.0]);
+        raw_node(&mut raw, host)["prototypeInteractions"] = json!([source]);
+    }
+    let (mut opened, raw) = open(&save(&doc, Some(&raw), &[]));
+    let ops = cases.map(|(host, _, _, easing)| {
+        let mut link = find_node(&opened, host).unwrap().interactions[0].clone();
+        link.transition = "SMART_ANIMATE".into();
+        link.easing = easing.into();
+        links(host, vec![link])
+    });
+    let edited = apply(&mut opened, ops.into()).unwrap();
+    let (saved, _) = open(&save(&opened, Some(&raw), &edited));
+    for (host, action, to, easing) in cases {
+        let link = &find_node(&saved, host).unwrap().interactions[0];
+        assert_eq!(link.action, action);
+        assert_eq!(link.destination_id.as_deref(), Some(to));
+        assert_eq!(link.transition, "SMART_ANIMATE");
+        assert_eq!(link.easing, easing);
+        let fields = &link.source["actions"][0];
+        assert!(fields.get("transitionShouldSmartAnimate").is_none());
+        assert!(fields.get("easingFunction").is_none());
+    }
+}
+
+#[test]
 fn a_variant_swap_with_its_trigger_and_interval_survives_a_save() {
     let (mut doc, raw) = native_with_set();
     let (_, master, other, layer) = family(&doc, &raw);

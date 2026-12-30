@@ -10,6 +10,8 @@ import { PlaybackOverlay } from "./PlaybackOverlay";
 import { usePlaybackScroll } from "./usePlaybackScroll";
 import { usePresentationLayout } from "./usePresentationLayout";
 import { usePrototypeInput } from "./usePrototypeInput";
+import { usesSmartAnimate } from "./motion";
+import { smartAnimate } from "./smartAnimate";
 
 interface PrototypePlayerProps {
   doc: ParsedFigDocument;
@@ -52,11 +54,16 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   const restoreFocus = useRef<string | undefined>(undefined);
   // Several triggers can run before the next render, so each one starts from the latest playback.
   const latest = useRef(state);
+  const visible = useRef<{ base: FigNode | null; active: FigNode | null }>({ base: null, active: null });
+  const outgoing = useRef<FigNode | null>(null);
+  const swapped = useRef<FigNode | null>(null);
   const apply = (change: (old: Playback) => Playback): boolean => {
     const old = latest.current;
     latest.current = change(old);
     const next = latest.current;
+    if (next.swaps !== old.swaps) swapped.current = visible.current.active;
     if (next.step !== old.step) {
+      outgoing.current = visible.current.base;
       rememberScroll(old);
       openers.current = [];
       restoreFocus.current = undefined;
@@ -92,10 +99,9 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   const activeOverlay = useMemo(() => top ? shownScreen(doc, state) : null, [doc, top, state.variants, state.local]);
   const overlayLayout = usePresentationLayout(activeOverlay, null, changed);
   const current = top ? overlayLayout.screen : layout;
-  const from = settledStep === state.step ? undefined : state.motion?.from;
-  const previous = useMemo(() => (from ? shownFrame(doc, state, from) : null), [doc, from]);
-  const faded = settledSwap === state.swaps ? null : state.fade;
-  const replaced = useMemo(() => (faded ? shownScreen(doc, { ...state, variants: faded.variants }) : null), [doc, faded]);
+  useLayoutEffect(() => { visible.current = { base: layout, active: current }; }, [layout, current]);
+  const previous = settledStep === state.step || !state.motion ? null : outgoing.current;
+  const replaced = settledSwap === state.swaps || !state.fade ? null : swapped.current;
   const [values, setValues] = useState<Record<string, ControlValue>>({});
   const hotspotsFor = (screen: FigNode) => {
     const layers = new Map<string, PlayableLayer>(hotspotsOf(screen, screens, doc));
@@ -138,7 +144,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
   }, []);
 
   useLayoutEffect(() => {
-    if (!state.step) return;
+    if (!state.step || settledStep === state.step || pending) return;
     const area = stage.current!;
     // The layer that had the focus is gone with its screen.
     if (!area.contains(document.activeElement) && !dialog.current!.contains(document.activeElement)
@@ -151,13 +157,15 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     const timing = { duration: frames.duration, easing: frames.easing, fill: "both" as const };
     entering.current.style.zIndex = frames.enterOnTop ? "1" : "0";
     leaving.current.style.zIndex = frames.enterOnTop ? "0" : "1";
-    const animations = [entering.current.animate(frames.enter, timing), leaving.current.animate(frames.leave, timing)];
+    const animations = previous && layout && state.motion && usesSmartAnimate(state.motion.link)
+      ? smartAnimate(previous, layout, leaving.current, entering.current.querySelector<HTMLElement>("[data-playing-base]")!, timing)
+      : [entering.current.animate(frames.enter, timing), leaving.current.animate(frames.leave, timing)];
     animations[0].onfinish = () => setSettledStep(state.step);
     return () => animations.forEach((animation) => animation.cancel());
-  }, [state.step]);
+  }, [state.step, settledStep, pending]);
 
   useLayoutEffect(() => {
-    if (!state.swaps) return;
+    if (!state.swaps || settledSwap === state.swaps || pending || overlayLayout.pending) return;
     const area = stage.current!;
     const active = document.activeElement;
     if ((active === document.body || active === dialog.current) && focused.current) {
@@ -166,15 +174,18 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
       (next || area).focus({ preventScroll: true });
     }
     const frames = state.fade && !reducedMotion() ? transitionFrames(state.fade.link, false) : null;
-    if (!frames || !fading.current) {
+    const destination = area.querySelector<HTMLElement>("[data-playing]");
+    if (!frames || !fading.current || !destination || !current || !replaced || !state.fade) {
       setSettledSwap(state.swaps);
       return;
     }
-    // The new variant is already in place. The old one disappears over it, so nothing below moves.
-    const animation = fading.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration: frames.duration, easing: frames.easing, fill: "both" });
-    animation.onfinish = () => setSettledSwap(state.swaps);
-    return () => animation.cancel();
-  }, [state.swaps]);
+    const timing = { duration: frames.duration, easing: frames.easing, fill: "both" as const };
+    const animations = usesSmartAnimate(state.fade.link)
+      ? smartAnimate(replaced, current, fading.current, destination, timing)
+      : [fading.current.animate([{ opacity: 1 }, { opacity: 0 }], timing)];
+    animations[0].onfinish = () => setSettledSwap(state.swaps);
+    return () => animations.forEach((animation) => animation.cancel());
+  }, [state.swaps, settledSwap, pending, overlayLayout.pending]);
 
   useEffect(() => {
     if (!reveal) return;
@@ -201,6 +212,11 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     }
   }, [top]);
 
+  const oldVariant = replaced && (
+    <div key={state.swaps} ref={fading} inert className="absolute inset-0">
+      <Screen screen={replaced} images={doc.images} scale={scale} hotspots={NO_HOTSPOTS} />
+    </div>
+  );
   const overlay = (entry: Playback["overlays"][number], key: string, leaving = false) => {
     if (!frame || !scale) return null;
     const active = !leaving && entry === top;
@@ -210,7 +226,10 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
     return (
       <PlaybackOverlay key={key} entry={entry} screen={screen} viewport={viewport} scale={scale} active={active}
         dismiss={() => apply(back)} closing={leaving ? () => setClosing(undefined) : undefined}>
-        <Screen screen={screen} images={doc.images} scale={scale} hotspots={leaving ? NO_HOTSPOTS : hotspotsFor(screen)} />
+        <div tabIndex={-1} className="absolute inset-0 outline-none" data-playing={active ? "" : undefined}>
+          <Screen screen={screen} images={doc.images} scale={scale} hotspots={leaving ? NO_HOTSPOTS : hotspotsFor(screen)} />
+        </div>
+        {active && oldVariant}
       </PlaybackOverlay>
     );
   };
@@ -331,11 +350,7 @@ export function PrototypePlayer({ doc: currentDoc, documents, startId, selectedI
                   style={{ width: layout.width * scale, height: layout.height * scale }}>
                   <Screen screen={layout} images={doc.images} scale={scale} hotspots={baseHotspots} />
                 </div>
-                {replaced && !top && (
-                  <div key={state.swaps} ref={fading} inert className="absolute inset-0">
-                    <Screen screen={replaced} images={doc.images} scale={scale} hotspots={NO_HOTSPOTS} />
-                  </div>
-                )}
+                {!top && oldVariant}
               </div>
             </div>
           ) : !base && (
