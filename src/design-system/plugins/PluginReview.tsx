@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { LoaderCircle } from "lucide-react";
 import { itemName, versionLabel } from "../../lib/agentSetup";
 import { eventNote, kindWords, receivedBy, refusalOf, reviewedItems, updateSummary, type ReviewedItem, type UpdateSummary } from "../../lib/pluginReview";
-import type { AgentSetup, CustomInput, PackageReview, SetupPackage } from "../../types";
+import type { AgentSetup, CustomInput, CustomRefusal, PackageReview, SetupPackage } from "../../types";
 import { ActionDialog } from "./ActionDialog";
 import { ActionButton, Described, Foreign, PageLink, Switch } from "./controls";
 import { ReviewCard } from "./ReviewCard";
@@ -40,7 +40,7 @@ export type Download = (wanted: Wanted) => Promise<PackageReview>;
 
 /** Downloads a package and shows all that it brings. It is only installed, or updated, from here. */
 export function PluginReview({ setup, download, wanted, first, kind, name, dismiss = "Cancelar", pending, locked, error, reach, onApprove, clearError, onClose }: Props) {
-  const [answer, setAnswer] = useState<{ review?: PackageReview; error?: string }>({ review: first });
+  const [answer, setAnswer] = useState<{ review?: PackageReview; error?: CustomRefusal }>({ review: first });
   const [on, setOn] = useState<ReadonlySet<string>>(new Set(first?.on));
   const [attempt, setAttempt] = useState(0);
   const status = useRef<HTMLParagraphElement>(null);
@@ -55,7 +55,7 @@ export function PluginReview({ setup, download, wanted, first, kind, name, dismi
         setOn(new Set(review.on));
         setAnswer({ review });
       },
-      (failure) => { if (active) setAnswer({ error: refusalOf(failure).message }); },
+      (failure) => { if (active) setAnswer({ error: refusalOf(failure) }); },
     );
     return () => { active = false; };
   }, [download, of, attempt]);
@@ -74,7 +74,7 @@ export function PluginReview({ setup, download, wanted, first, kind, name, dismi
   return (
     <ActionDialog title={`Revisar ${itemName({ kind, name: review?.package.name ?? name })}`}
       confirm={!usable ? undefined : review.update ? "Atualizar" : "Instalar"} dismiss={waiting || usable || first ? dismiss : "Fechar"}
-      pending={pending} locked={locked} error={answer.error ?? error}
+      pending={pending} locked={locked} error={answer.error?.message ?? error}
       onConfirm={() => review && onApprove(review, review.package.items.map(({ id }) => id).filter((id) => on.has(id)))} onClose={onClose}>
       <p ref={status} role="status" tabIndex={-1} className={waiting ? "flex items-center gap-2" : "sr-only"}>
         {waiting ? (
@@ -87,7 +87,7 @@ export function PluginReview({ setup, download, wanted, first, kind, name, dismi
       {answer.error && (
         <>
           <p>Não foi possível revisar {that}. Nada foi alterado.</p>
-          <ActionButton onClick={again}>Tentar de novo</ActionButton>
+          {answer.error.retry && <ActionButton onClick={again}>Tentar de novo</ActionButton>}
         </>
       )}
       {review && (

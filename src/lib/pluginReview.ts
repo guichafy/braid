@@ -14,8 +14,9 @@ export const typedLines = (text: string) => text.split("\n").map((line) => line.
 
 /** Why a review was refused, also when it is about no field. */
 export function refusalOf(error: unknown): CustomRefusal {
-  const { field, message } = (typeof error === "object" && error || {}) as Partial<CustomRefusal>;
-  return error instanceof Error || typeof message !== "string" ? { field: null, message: plainError(error) } : { field: field ?? null, message };
+  const { field, message, retry } = (typeof error === "object" && error || {}) as Partial<CustomRefusal>;
+  if (error instanceof Error || typeof message !== "string") return { field: null, message: plainError(error) };
+  return { field: field ?? null, message, ...(retry === true && { retry }) };
 }
 
 export interface ReviewedItem extends SetupItem {

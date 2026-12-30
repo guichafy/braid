@@ -613,7 +613,7 @@ export function installTauri() {
         !isDefault && repoPath && window.projectToolkit.damaged
           && "O arquivo com as escolhas deste projeto está danificado, e nada aparece como aprovado. Ao mudar algo, o Braid guarda esse arquivo com outro nome e recomeça.",
         (isDefault ? window.toolkitDefaults[of]?.damaged : lostDefault())
-          && `O arquivo com o padrão do ${name(of)} está danificado, e nada aparece como aprovado. Ao mudar algo ou conectar um projeto, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.`,
+          && `O arquivo com o padrão do ${name(of)} está danificado, e nada aparece como aprovado. Ao ${repoPath ? "mudar algo ou conectar um projeto" : "mudar o padrão"}, o Braid guarda esse arquivo com outro nome e recomeça com tudo desligado.`,
       ].filter(Boolean).join(" ") || null,
       connects: turnedOn,
       packages: shown.map(shownPackage),
@@ -910,7 +910,9 @@ export function installTauri() {
     checkConnected(scope);
     const listed = listing(source, name);
     if (listed?.blocked) refuse(`Este plugin não é compatível: ${listed.blocked}.`);
-    if (window.unansweredSources[source]) refuse(window.unansweredSources[source]);
+    const failure = window.unansweredSources[source];
+    if (typeof failure === "string") refuse(failure);
+    if (failure) throw failure;
     const offered = listed && window.marketplacePlugins[`${source}/${name}`];
     if (!offered) refuse("Não foi possível validar o recurso. Em Explorar, use Atualizar online e tente novamente.");
     const { repository = source, commit } = offered;
@@ -2555,7 +2557,13 @@ export function installTauri() {
             return agentSetup(args.scope);
           }, args.scope.kind === "default" || lostDefault());
         }
-        case "review_package": return reviewPackage(args.scope, args.source, args.name);
+        case "review_package":
+          try {
+            return reviewPackage(args.scope, args.source, args.name);
+          } catch (error) {
+            if (typeof error !== "string") throw error;
+            throw { field: null, message: error.replace(/^Invalid input: /, ""), retry: false };
+          }
         case "review_custom_package":
           window.toolkitRequests.push({ command, ...args });
           return reviewCustom(args.scope, args.input);

@@ -299,7 +299,7 @@ test("the resources of the session say when Devin was not asked", async ({ page 
 // The tests of the screen, below, trust that the mock follows the rules of the app.
 const scope = { kind: "project" };
 const caller = (page) => (command, args) => page.evaluate(([name, given]) =>
-  window.__TAURI_INTERNALS__.invoke(name, given).catch((error) => String(error)), [command, args ?? {}]);
+  window.__TAURI_INTERNALS__.invoke(name, given).catch((error) => error?.message ?? String(error)), [command, args ?? {}]);
 const defaultScope = { kind: "default", key: "shadcn" };
 const SHADCN = "plugin:shadcn";
 const [SKILL, MCP] = ["skill:shadcn", "mcp:shadcn"];
@@ -3170,6 +3170,19 @@ test("a change of a default that ends later is seen wherever the person went", a
   await expect(toggle(catalog(page), "shadcn")).not.toBeChecked();
 });
 
+test("a damaged default without a project only describes editing the default", async ({ page }) => {
+  await page.reload();
+  await page.evaluate(() => {
+    window.leaveRepository();
+    window.toolkitDefaults.shadcn.damaged = true;
+  });
+  await openDefaults(page, button(page, "Configurações"));
+  const note = settings(page).getByRole("note");
+  await expect(note).toContainText("recomeça com tudo desligado");
+  await expect(note).not.toContainText("projeto");
+  await review(page, "plugins-damaged-default");
+});
+
 test("a damaged default is said in Settings and starts again with a change", async ({ page }) => {
   await page.evaluate(() => { window.toolkitDefaults.shadcn.damaged = true; });
   await openDefaults(page);
@@ -3623,12 +3636,21 @@ test("an incompatible plugin says why", async ({ page }) => {
   await expect(dialog).toContainText("MCP serena: o pacote não diz a versão exata");
   await expect(button(dialog, "Instalar")).toHaveCount(0);
   await button(dialog, "Fechar").click();
-  // A download that is refused says why, and can be asked for again.
+  // The same package will still be too large on the next attempt.
   await page.evaluate(() => { window.unansweredSources["team/market"] = "O pacote passa do limite de 300 arquivos ou 4 MiB."; });
   await installFlow(page).click();
   const refused = reviewOf(page, "flow-tools");
   await expect(refused.getByRole("alert")).toHaveText("O pacote passa do limite de 300 arquivos ou 4 MiB.");
   await expect(button(refused, "Instalar")).toHaveCount(0);
+  await expect(button(refused, "Tentar de novo")).toHaveCount(0);
+  await review(page, "plugins-too-large");
+  await button(refused, "Fechar").click();
+  await page.evaluate(() => {
+    window.unansweredSources["team/market"] = { message: "Não foi possível acessar o GitHub. Confira a conexão e tente de novo.", retry: true };
+  });
+  await installFlow(page).click();
+  await expect(refused.getByRole("alert")).toContainText("Confira a conexão");
+  await review(page, "plugins-retry");
   await page.evaluate(() => { window.unansweredSources = {}; });
   await button(refused, "Tentar de novo").click();
   await expect(dialog).toContainText("Este plugin não tem nada que o Braid possa usar.");

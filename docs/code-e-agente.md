@@ -114,7 +114,7 @@ O agente de **Designer** e a prévia de templates também não recebem esses ite
 
 O Braid envia os servidores via ACP e não grava nada na configuração pessoal do agente. O pedido cita só as skills que a sessão recebeu e só fala das ferramentas do MCP do Braid quando ele foi enviado. Em um pedido geral sem tela anexada, só informa para que esse MCP serve. Se a sessão recebeu instruções do repositório, como `CLAUDE.md` ou `AGENTS.md`, o pedido avisa que, para as ferramentas do Braid, vale a lista atual.
 
-Um agente **Personalizado** não é isolado: além dos MCPs enviados, ele usa a própria configuração, que o Braid não controla. Para os demais, consulte [o que a sessão não lê](#o-que-a-sessão-não-lê).
+Um agente **Personalizado** não é isolado: além dos MCPs enviados, ele usa a própria configuração, que o Braid não controla. O Braid não envia arquivos de instruções a esse agente e não sabe quais ele lê por conta própria. Por isso, o pedido não inclui o aviso sobre instruções antigas. Para os demais, consulte [o que a sessão não lê](#o-que-a-sessão-não-lê).
 
 #### Quando um item fica fora
 

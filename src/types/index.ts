@@ -1360,8 +1360,9 @@ export type CustomInput =
   /** An empty `path` is the root. */
   | { kind: "skill" | "plugin"; repository: string; path: string };
 
-/** The error of `reviewCustom`. `field` is the one of `CustomInput` that has to change, when it is one of them. */
+/** The error of `reviewPackage` or `reviewCustom`. `field` is the one of `CustomInput` that has to change, when it is one of them. */
 export interface CustomRefusal {
+  retry?: boolean;
   field: string | null;
   message: string;
 }

@@ -45,18 +45,20 @@ pub(crate) enum CustomInput {
 pub(crate) struct Refused {
     field: Option<&'static str>,
     message: String,
+    retry: bool,
 }
 
 impl From<AppError> for Refused {
     fn from(error: AppError) -> Self {
-        Self { field: None, message: super::repository::reason::<()>(Err(error)) }
+        let retry = matches!(error, AppError::PluginDownload(_));
+        Self { field: None, message: super::repository::reason::<()>(Err(error)), retry }
     }
 }
 
 type Checked<T> = Result<T, Refused>;
 
 fn refused<T>(field: &'static str, message: impl Into<String>) -> Checked<T> {
-    Err(Refused { field: Some(field), message: message.into() })
+    Err(Refused { retry: false, field: Some(field), message: message.into() })
 }
 
 /// What was asked for, after the checks that need nobody else.
@@ -264,7 +266,7 @@ pub(super) async fn find(client: &reqwest::Client, hosts: &Hosts<'_>, wanted: Wa
                 match error.to_string() == download::unreachable("npm").to_string() {
                     true => error.into(),
                     // The one of a plugin has the name, which here is what the person typed.
-                    false => Refused { field: Some("package"), message: "Não foi possível conferir este pacote no npm. Tente de novo.".into() },
+                    false => Refused { retry: false, field: Some("package"), message: "Não foi possível conferir este pacote no npm. Tente de novo.".into() },
                 }
             })?;
             let Some(version) = version else {
@@ -281,7 +283,7 @@ pub(super) async fn find(client: &reqwest::Client, hosts: &Hosts<'_>, wanted: Wa
             let env: BTreeMap<_, _> = variables.into_iter().map(|name| (name.clone(), format!("${{{name}}}"))).collect();
             let spec = McpSpec::Local { command: "npx".into(), args: args.clone(), env: env.clone() };
             if let Some(reason) = pin::refusal(&spec) {
-                return Err(Refused { field: None, message: format!("Este MCP não é compatível: {reason}.") });
+                return Err(Refused { retry: false, field: None, message: format!("Este MCP não é compatível: {reason}.") });
             }
             let mut definition = json!({ "command": "npx", "args": args });
             if !env.is_empty() {
@@ -303,7 +305,7 @@ pub(super) async fn find(client: &reqwest::Client, hosts: &Hosts<'_>, wanted: Wa
         Wanted::Repository { kind, source, folder } => {
             // A general failure talks about **Explorar**, and here it is about what the person typed.
             let told = |error: AppError, field, message: &str| match error.to_string() == failed().to_string() {
-                true => Refused { field: Some(field), message: message.into() },
+                true => Refused { retry: false, field: Some(field), message: message.into() },
                 false => error.into(),
             };
             let commit = download::commit_from(client, hosts, &source, None).await;
@@ -334,7 +336,7 @@ pub(super) fn unread(kind: PackageKind, error: AppError) -> Refused {
         PackageKind::Plugin => " Se o repositório tem uma lista de plugins, adicione-o como Fonte.",
         _ => " Confira a pasta.",
     };
-    Refused { field: Some("path"), message: format!("{reason}{hint}") }
+    Refused { retry: false, field: Some("path"), message: format!("{reason}{hint}") }
 }
 
 /// Whether what was saved still has the form that the review gave to it: the saved data does not prove it. What only

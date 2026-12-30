@@ -50,6 +50,10 @@ pub enum AppError {
     #[error("Not found: {0}")]
     NotFound(String),
 
+    /// A temporary failure while fetching a plugin or resolving a version.
+    #[error("{0}")]
+    PluginDownload(String),
+
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
