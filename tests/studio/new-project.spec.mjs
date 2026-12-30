@@ -1484,7 +1484,6 @@ test("the template builder signs in to Codex and goes on with the preview", asyn
   await button(page, "Configurar agente").click();
   const dialog = page.getByRole("dialog", { name: "Configurações" });
   await dialog.getByRole("radio", { name: /Codex/ }).check();
-  await dialog.getByRole("checkbox", { name: "Confirmo executar @agentclientprotocol/codex-acp@2.16.1 via npx" }).check();
   await button(dialog, "Salvar configuração").click();
   await expect(dialog).toBeHidden();
   await page.getByLabel("Nome do template").fill("Acesso");
@@ -1504,6 +1503,35 @@ test("the template builder signs in to Codex and goes on with the preview", asyn
   await expect.poll(() => page.evaluate(() => !!window.templateStudio.generation)).toBe(true);
   expect(await page.evaluate(() => window.templateStudio.prepared)).toMatchObject([{ input: { prompt: "Crie um cadastro" } }]);
   await page.evaluate(() => window.templateStudio.generation.finish("Cadastro"));
+  await expect(button(page, "Salvar template")).toBeEnabled();
+});
+
+test("the template builder updates the adapter, and the person can stop it and try again", async ({ page }) => {
+  await button(page, "Criar template").click();
+  await button(page, "Configurar agente").click();
+  const dialog = page.getByRole("dialog", { name: "Configurações" });
+  await dialog.getByRole("radio", { name: /Codex/ }).check();
+  await button(dialog, "Salvar configuração").click();
+  await expect(dialog).toBeHidden();
+  await page.evaluate(() => {
+    window.openedWorkspace().detectedAgents.find((it) => it.provider === "codex").install = "pending";
+    window.slowInstall = true;
+  });
+  await page.getByLabel("Nome do template").fill("Acesso");
+  await page.getByLabel("O que o agente deve criar?").fill("Crie um login");
+  const progress = page.getByRole("status").filter({ hasText: "Instalando o Codex. Pode levar alguns minutos…" });
+  await button(page, "Gerar prévia").click();
+  await expect(progress).toBeVisible();
+  await button(page, "Interromper geração").click();
+  await expect(progress).toHaveCount(0);
+  // The person stopped it, so there is nothing to tell.
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await button(page, "Gerar prévia").click();
+  await expect(progress).toBeVisible();
+  await page.evaluate(() => window.finishInstall());
+  await expect(page.getByRole("status").filter({ hasText: "Conectando ao agente…" })).toBeVisible();
+  await page.evaluate(() => window.templateStudio.generation.finish("Login"));
   await expect(button(page, "Salvar template")).toBeEnabled();
 });
 

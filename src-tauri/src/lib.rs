@@ -15,9 +15,10 @@ mod prompt_tests;
 pub mod storybook;
 pub mod workspace;
 
+use crate::acp::adapter::AdapterInstaller;
 use crate::acp::client::{AcpClientManager, EventEmitter, SessionServers};
 use crate::acp::config_store::{AdapterTrustStore, ConfigStore};
-use crate::acp::protocol::{AcpHarnessConfig, AcpSessionInfo, AcpUiEvent, AgentProvider};
+use crate::acp::protocol::{AcpHarnessConfig, AcpSessionInfo, AcpUiEvent};
 use crate::acp::providers::{self, DetectedAgent};
 use crate::acp::skills;
 use crate::acp::turn::{self as agent_turn, Mode};
@@ -107,6 +108,7 @@ pub struct ManagedAppState {
     pub(crate) reviews: plugins::review::Reviews,
     /// Finds the program that starts the servers that come from npm.
     pub(crate) npx: fn(Option<&std::path::Path>) -> Option<std::path::PathBuf>,
+    pub(crate) adapters: AdapterInstaller,
 }
 
 impl ManagedAppState {
@@ -139,6 +141,7 @@ impl ManagedAppState {
             plugins,
             reviews: Default::default(),
             npx: |_| Some("/bin/npx".into()),
+            adapters: Default::default(),
         }
     }
 
@@ -1311,25 +1314,12 @@ struct AcpConfigUpdate {
     reset_preview: bool,
 }
 
-fn npx_package_for_config(config: &AcpHarnessConfig) -> Option<&'static str> {
-    if config.use_mock_agent || !config.binary.trim().is_empty() {
-        return None;
-    }
-    match config.effective_provider() {
-        AgentProvider::ClaudeCode => Some(providers::CLAUDE_ACP_NPX_PACKAGE),
-        AgentProvider::Codex => Some(providers::CODEX_ACP_NPX_PACKAGE),
-        AgentProvider::Devin | AgentProvider::Custom => None,
-    }
-}
-
 fn compare_acp_config_update(
     previous: &AcpHarnessConfig,
     next: &AcpHarnessConfig,
 ) -> (bool, bool) {
     let mut prev_norm = previous.clone();
     let mut next_norm = next.clone();
-    prev_norm.approve_npx_fallback = false;
-    next_norm.approve_npx_fallback = false;
     prev_norm.provider = Some(prev_norm.effective_provider());
     next_norm.provider = Some(next_norm.effective_provider());
     let reconnect = prev_norm != next_norm;
@@ -1340,25 +1330,21 @@ fn compare_acp_config_update(
 
 #[tauri::command]
 async fn update_acp_config(
-    mut config: AcpHarnessConfig,
+    config: AcpHarnessConfig,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AcpConfigUpdate> {
     let _turn = state.reserve_turn()?;
-    let approve_pkg = config
-        .approve_npx_fallback
-        .then(|| npx_package_for_config(&config))
-        .flatten();
-    config.approve_npx_fallback = false;
-
-    let previous = state.workspace.lock().acp_config.clone();
+    let (previous, project) = {
+        let workspace = state.workspace.lock();
+        (workspace.acp_config.clone(), workspace.target_repo_path.clone())
+    };
+    // Before anything is saved, so that after a failure the agent of before still works.
+    let trust = AdapterTrustStore::default_store()?;
+    state.adapters.ensure(&config, &trust, project.as_deref(), || {}).await?;
     let (reconnect, reset_preview) = compare_acp_config_update(&previous, &config);
 
     let config_to_save = config.clone();
     let detected_agents = tokio::task::spawn_blocking(move || -> AppResult<Vec<DetectedAgent>> {
-        let trust = AdapterTrustStore::default_store()?;
-        if let Some(pkg) = approve_pkg {
-            trust.approve(pkg)?;
-        }
         let store = ConfigStore::default_store()?;
         store.save(&config_to_save)?;
         Ok(providers::detect_agents(&trust))
@@ -1537,6 +1523,11 @@ async fn connect(
         }
         (ws.acp_config.clone(), cwd, plugins::Current::of(&ws))
     };
+    // An update of Braid can bring another version for the agent that the person already chose.
+    let installing = || emitter(AcpUiEvent::InstallingAdapter);
+    if state.adapters.ensure(&config, trust, Some(&cwd), installing).await? {
+        emitter(AcpUiEvent::AdapterInstalled);
+    }
     let mut servers = SessionServers {
         read_only: mode == Mode::Code,
         npx: (state.npx)(Some(&cwd)),
@@ -2057,6 +2048,7 @@ pub fn run() {
         plugins: PluginStore::default_store().ok(),
         reviews: Default::default(),
         npx: providers::find_npx,
+        adapters: Default::default(),
     };
 
     let images = workspace.clone();
@@ -2272,6 +2264,7 @@ pub fn run() {
             acp_disconnect,
             acp::sign_in::acp_sign_in,
             acp::sign_in::acp_cancel_sign_in,
+            acp::adapter::cancel_adapter_install,
             acp::devin_repository::get_devin_repository,
             acp::devin_repository::approve_devin_repository,
             acp_send_prompt,
@@ -2293,6 +2286,7 @@ pub fn run() {
                 let state = app.state::<ManagedAppState>();
                 tauri::async_runtime::block_on(async {
                     app.state::<acp::sign_in::CodexSignIn>().cancel().await;
+                    state.adapters.stop().await;
                     state.reset_sessions().await;
                     state.dev_server.stop_if_running(None).await;
                     state.workbench_preview.stop_if_running(None).await;

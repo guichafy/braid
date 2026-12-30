@@ -1,4 +1,6 @@
 import { AgentDiagnostic } from "./AgentDiagnostic";
+import { api } from "../lib/tauri";
+import { Elapsed } from "../agent/Elapsed";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { McpActivity } from "./McpActivity";
 import { QuestionDialog } from "./QuestionDialog";
@@ -49,19 +51,6 @@ interface SettingsDialogProps {
 
 const PROVIDER_ORDER: AgentProvider[] = ["devin", "claude_code", "codex", "custom"];
 
-function installHint(provider: AgentProvider): string {
-  switch (provider) {
-    case "devin":
-      return "Instale o Devin CLI ou informe o caminho do executável abaixo.";
-    case "claude_code":
-      return "Instale claude-agent-acp (ou Node.js/npx) ou informe o caminho do executável abaixo.";
-    case "codex":
-      return "Instale codex-acp (ou Node.js/npx) ou informe o caminho do executável abaixo.";
-    case "custom":
-      return "Informe o caminho de qualquer binário compatível com ACP v1.";
-  }
-}
-
 export function SettingsDialog({
   open,
   section,
@@ -90,13 +79,14 @@ export function SettingsDialog({
   const [argsText, setArgsText] = useState(initial.args.join(" "));
   const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>(initial.permissionMode ?? "manual");
   const [bypassConfirmed, setBypassConfirmed] = useState(false);
-  const [npxConfirmed, setNpxConfirmed] = useState(false);
   const [model, setModel] = useState(config.model ?? "");
   const [agentType, setAgentType] = useState(config.agentType ?? "");
   const [useMock, setUseMock] = useState(config.useMockAgent);
   const [apiKey, setApiKey] = useState(savedApiKeyEnv ? config.env[savedApiKeyEnv] ?? "" : "");
 
   const [saving, setSaving] = useState(false);
+  /** Since when this save installs the agent, which can take minutes and be cancelled. */
+  const [installing, setInstalling] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const initialArgsText = initial.args.join(" ");
@@ -146,9 +136,10 @@ export function SettingsDialog({
     ? undefined
     : detectedAgents.find((agent) => agent.provider === provider);
   const binaryOverride = binary.trim().length > 0;
-  const requiresNpxApproval =
-    !useMock && Boolean(detected?.usesNpxFallback) && !detected?.npxTrusted && !binaryOverride;
-  const mustConfirmNpx = requiresNpxApproval && !npxConfirmed;
+  // A connection installs too, when an update of Braid brings another version, and the list is of before it.
+  const running = session.connected && !session.isMock && provider === savedProvider && !config.binary;
+  const install = detected?.install && running ? "done" : detected?.install;
+  const installs = !useMock && !binaryOverride && (install === "pending" || install === "needs_node");
   const mustConfirm = permissions.permissionMode === "bypass" && !bypassConfirmed;
   const missingCustomBinary = !useMock && provider === "custom" && !binary.trim();
   const currentMode = announcedMode(session);
@@ -175,7 +166,6 @@ export function SettingsDialog({
     setArgsText(initial.args.join(" "));
     setPermissionMode(initial.permissionMode ?? "manual");
     setBypassConfirmed(false);
-    setNpxConfirmed(false);
     setModel(config.model ?? "");
     setAgentType(config.agentType ?? "");
     setUseMock(config.useMockAgent);
@@ -185,10 +175,6 @@ export function SettingsDialog({
   useEffect(() => {
     setBypassConfirmed(false);
   }, [provider, argsText, binary, permissionMode, useMock]);
-
-  useEffect(() => {
-    setNpxConfirmed(false);
-  }, [provider, binary, useMock]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -285,7 +271,6 @@ export function SettingsDialog({
     // Never carry credentials across providers; only restore the saved key when returning to the saved provider.
     setApiKey(nextProvider === savedProvider && savedApiKeyEnv ? config.env[savedApiKeyEnv] ?? "" : "");
     setBypassConfirmed(false);
-    setNpxConfirmed(false);
   };
 
   const handleBinaryChange = (nextBinary: string) => {
@@ -295,7 +280,6 @@ export function SettingsDialog({
       setApiKey("");
       setAgentType("");
       setBypassConfirmed(false);
-      setNpxConfirmed(false);
     }
   };
 
@@ -319,7 +303,6 @@ export function SettingsDialog({
         agentType: provider !== "devin" || typeArg || launch.cloud ? null : agentType.trim() || null,
         useMockAgent: useMock,
         env,
-        ...(requiresNpxApproval && npxConfirmed && { approveNpxFallback: true }),
     };
   }
 
@@ -333,11 +316,12 @@ export function SettingsDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving || mustConfirm || mustConfirmNpx || permissions.invalid || missingCustomBinary) {
+    if (saving || mustConfirm || permissions.invalid || missingCustomBinary) {
       return;
     }
     focused.current = document.activeElement;
     setSaving(true);
+    setInstalling(installs ? Date.now() : null);
     setError(null);
     try {
       await onSave(buildConfig());
@@ -346,6 +330,7 @@ export function SettingsDialog({
       setError(String(err));
     } finally {
       setSaving(false);
+      setInstalling(null);
     }
   };
 
@@ -451,9 +436,11 @@ export function SettingsDialog({
                           className={`size-1.5 shrink-0 rounded-full ${
                             info.adapterPath
                               ? "bg-success"
-                              : info.usesNpxFallback
-                                ? "bg-accent"
-                                : "bg-warning"
+                              : info.install === "done"
+                                ? "bg-success"
+                                : info.install === "pending"
+                                  ? "bg-accent"
+                                  : "bg-warning"
                           }`}
                         />
                       )}
@@ -493,13 +480,12 @@ export function SettingsDialog({
               >
                 Executável manual
               </span>
-            ) : detected?.usesNpxFallback ? (
-              <span
-                title={detected.npxPackage ?? undefined}
-                className="max-w-[65%] truncate rounded-full bg-selected px-2 py-0.5 font-mono text-[10px] text-accent"
-              >
-                Via npx ({detected.npxPackage})
-              </span>
+            ) : install === "done" ? (
+              <span className="rounded-full bg-success/8 px-2 py-0.5 text-[10px] text-success">Instalado pelo Braid</span>
+            ) : install === "pending" ? (
+              <span className="rounded-full bg-selected px-2 py-0.5 text-[10px] text-accent">{installs ? "Será instalado ao salvar" : "Ainda não instalado"}</span>
+            ) : install === "needs_node" ? (
+              <span className="rounded-full bg-warning/8 px-2 py-0.5 text-[10px] text-warning">Falta o Node.js</span>
             ) : (
               <span className="max-w-[65%] truncate rounded-full bg-warning/8 px-2 py-0.5 font-mono text-[10px] text-warning">
                 Não encontrado no PATH
@@ -507,7 +493,7 @@ export function SettingsDialog({
             )}
           </div>
 
-          {detected?.usesNpxFallback && !detected.adapterPath && (
+          {install && detected && (
             <p className="text-[11px] text-body">
               {detected.cliPath ? "CLI local detectada" : "Sem CLI local — use chave de API ou faça login"}
             </p>
@@ -520,35 +506,14 @@ export function SettingsDialog({
                 ? "Os argumentos são enviados literalmente ao binário informado. Trocar de agente ou alterar os argumentos fecha o navegador local."
                 : detected?.adapterPath
                   ? "Adaptador ACP local pronto. Trocar de agente ou alterar os argumentos fecha o navegador local."
-                  : detected?.usesNpxFallback
-                    ? binaryOverride
-                      ? "Executável ACP manual informado — substitui o fallback via npx. Trocar de agente ou alterar os argumentos fecha o navegador local."
-                      : detected.npxTrusted
-                        ? <>Pacote <code>{detected.npxPackage}</code> já aprovado para execução via npx. Trocar de agente ou alterar os argumentos fecha o navegador local.</>
-                        : "O adaptador local não foi encontrado. Confirme o fallback via npx abaixo ou informe o caminho de um executável."
-                    : `${installHint(provider)} Login: ${providerMeta.loginHint}.`}
+                  : binaryOverride
+                    ? "O Braid usa o executável informado abaixo. Trocar de agente ou alterar os argumentos fecha o navegador local."
+                    : installs && install === "pending"
+                      ? `Ao salvar, o Braid instala o que falta para usar o ${providerMeta.label}, cerca de 400 MB em disco. Pode levar alguns minutos. Trocar de agente fecha o navegador local.`
+                      : installs
+                        ? "O Braid instala este agente ao salvar, mas não encontrou o Node.js neste computador. Instale a versão 22 ou mais nova em nodejs.org e salve."
+                        : "Trocar de agente ou alterar os argumentos fecha o navegador local."}
           </p>
-
-          {requiresNpxApproval && detected?.npxPackage && (
-            <div className="space-y-2 rounded-lg border border-warning/35 bg-warning/10 p-2.5 text-warning">
-              <p className="text-[11px]">
-                O Braid executará o comando:
-              </p>
-              <pre className="overflow-x-auto rounded bg-panel px-2 py-1.5 font-mono text-[11px] text-ink">
-                <code>npx -y {detected.npxPackage}</code>
-              </pre>
-              <label className="flex cursor-pointer items-start gap-2 font-medium">
-                <input
-                  type="checkbox"
-                  required
-                  checked={npxConfirmed}
-                  onChange={(e) => setNpxConfirmed(e.target.checked)}
-                  className="mt-0.5 size-4 shrink-0"
-                />
-                <span>Confirmo executar {detected.npxPackage} via npx</span>
-              </label>
-            </div>
-          )}
         </div>
 
         {open && <AgentDiagnostic config={buildConfig()} disabled={saving || missingCustomBinary || permissions.invalid || mustConfirm} />}
@@ -584,11 +549,9 @@ export function SettingsDialog({
               placeholder={
                 provider === "devin"
                   ? "devin"
-                  : provider === "claude_code"
-                    ? "Auto (claude-agent-acp / npx)"
-                    : provider === "codex"
-                      ? "Auto (codex-acp / npx)"
-                      : "/caminho/para/agente-acp"
+                  : provider === "custom"
+                    ? "/caminho/para/agente-acp"
+                    : "Automático"
               }
               className="mt-1 w-full rounded-lg border border-line bg-workspace px-2.5 py-2 font-mono text-xs text-ink disabled:opacity-45"
             />
@@ -754,22 +717,28 @@ export function SettingsDialog({
       )}
       </div>
       <footer hidden={inDefaults} className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
+        {installing != null && (
+          <p className="mr-auto min-w-0 text-xs text-body">
+            <span role="status">Instalando o {providerMeta.label}. Pode levar alguns minutos…</span>{" "}
+            <Elapsed since={installing} title="Tempo de instalação" />
+          </p>
+        )}
         {error && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-danger">{error}</p>}
         <button
           type="button"
-          disabled={saving}
-          onClick={close}
+          disabled={saving && installing == null}
+          onClick={installing == null ? close : () => void api.cancelAdapterInstall()}
           className="min-h-8 shrink-0 rounded-lg border border-line px-3.5 py-1.5 text-xs text-body hover:bg-surface disabled:opacity-45"
         >
-          Cancelar
+          {installing == null ? "Cancelar" : "Cancelar instalação"}
         </button>
         <button
           type="submit"
           form={formId}
-          disabled={saving || mustConfirm || mustConfirmNpx || permissions.invalid || missingCustomBinary}
+          disabled={saving || mustConfirm || permissions.invalid || missingCustomBinary}
           className="min-h-8 shrink-0 rounded-lg bg-action px-4 py-1.5 text-xs font-semibold text-white hover:bg-action-hover disabled:opacity-45"
         >
-          {saving ? "Salvando…" : "Salvar configuração"}
+          {installing != null ? "Instalando…" : saving ? "Salvando…" : "Salvar configuração"}
         </button>
       </footer>
       {leaving && (

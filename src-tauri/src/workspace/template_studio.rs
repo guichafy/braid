@@ -1,6 +1,7 @@
 //! The builder uses a separate ACP session, workspace and event stream. Only
 //! an explicitly saved preview becomes available in the personal library.
 use crate::acp::client::{AcpClientManager, EventEmitter, SessionServers};
+use crate::acp::adapter::AdapterInstaller;
 use crate::acp::config_store::AdapterTrustStore;
 use crate::acp::protocol::{AcpHarnessConfig, AcpUiEvent};
 use crate::design_systems::DesignSystemProfile;
@@ -68,11 +69,18 @@ impl Studio {
         config: AcpHarnessConfig,
         ds: &DesignSystemProfile,
         prompt: &str,
+        installer: &AdapterInstaller,
         emit: EventEmitter,
     ) -> AppResult<Vec<u8>> {
         let trust = AdapterTrustStore::default_store()?;
+        // Before the install, which has its own cancellation, so that none is missed between the two.
+        let cancelled = self.cancel.notified();
+        let installing = || emit(AcpUiEvent::InstallingAdapter);
+        if installer.ensure(&config, &trust, None, installing).await? {
+            emit(AcpUiEvent::AdapterInstalled);
+        }
         let result = tokio::select! {
-            _ = self.cancel.notified() => Err(invalid("Geração interrompida.")),
+            _ = cancelled => Err(invalid("Geração interrompida.")),
             output = generate(&self.client, config, ds, prompt, &trust, emit) => output,
         };
         self.client.disconnect().await;
@@ -197,6 +205,8 @@ pub(crate) async fn prepare_template(
                     &event,
                     AcpUiEvent::PermissionRequest { .. }
                         | AcpUiEvent::Connected { .. }
+                        | AcpUiEvent::InstallingAdapter
+                        | AcpUiEvent::AdapterInstalled
                         | AcpUiEvent::SessionUpdate {
                             tool_title: Some(_),
                             ..
@@ -207,7 +217,7 @@ pub(crate) async fn prepare_template(
             });
             (
                 Origin::Agent,
-                studio.generate(config, &profile, &prompt, emit).await?,
+                studio.generate(config, &profile, &prompt, &state.adapters, emit).await?,
             )
         }
     };
@@ -239,8 +249,12 @@ pub(crate) async fn respond_template_permission(
 }
 
 #[tauri::command]
-pub(crate) fn cancel_template_generation(studio: State<'_, Studio>) {
+pub(crate) fn cancel_template_generation(
+    studio: State<'_, Studio>,
+    state: State<'_, crate::ManagedAppState>,
+) {
     studio.cancel();
+    state.adapters.cancel();
 }
 
 #[tauri::command]

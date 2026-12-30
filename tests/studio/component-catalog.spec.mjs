@@ -2436,7 +2436,7 @@ test("sources discover new resources, keep their choice and never take what is i
     { source: "unknown/source", id: "unknown", summary: "Não permitido" },
   ]);
   const market = page.getByRole("region", { name: "Explorar" });
-  const source = page.getByLabel("Anthropic");
+  const source = page.getByLabel("Anthropic", { exact: true });
   await expect(market.getByRole("article")).toHaveCount(5);
   // The sources stay closed until the person wants them.
   await expect(source).toBeHidden();

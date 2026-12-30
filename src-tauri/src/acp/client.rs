@@ -581,7 +581,7 @@ impl AcpClientManager {
         // Dropped with the handshake, however it ends.
         let lock = isolation.take_lock();
 
-        let mut command = agent_command(&config, &launch, &isolation, &cwd, trust.folder())?;
+        let mut command = agent_command(&config, &launch, &isolation, &cwd);
         // The last thing before the process, because the repository can change until then.
         let accepted_devin = if runs_devin_repository(&config, &launch) {
             devin_repository::confirm(trust.folder(), &cwd, servers.accepted_devin.take()).await?
@@ -865,35 +865,16 @@ pub(super) fn person_home(config: &AcpHarnessConfig, trust: &AdapterTrustStore) 
         .unwrap_or_else(|| trust.home().to_owned())
 }
 
-/// `npx` obeys the `.npmrc`, the `node_modules` and the `node` of the folder where it starts, and the adapter that
-/// it runs receives the keys of the MCPs. The project goes in `session/new`. It is not a temporary folder, because
-/// Codex stops working when the system removes the one of its process, and its sandbox can write in those.
-fn npx_folder(data: &Path) -> AppResult<PathBuf> {
-    let folder = data.join("npx");
-    std::fs::create_dir_all(&folder)?;
-    // Without this file, npm would use the closest folder above that has one.
-    let package = folder.join("package.json");
-    if !std::fs::read(&package).is_ok_and(|saved| saved == b"{}") {
-        std::fs::write(package, "{}")?;
-    }
-    Ok(folder)
-}
-
-/// `data` is the app data folder.
 pub(super) fn agent_command(
     config: &AcpHarnessConfig,
     launch: &ResolvedLaunch,
     isolation: &Isolation,
     cwd: &Path,
-    data: &Path,
-) -> AppResult<Command> {
+) -> Command {
     let mut cmd = Command::new(&launch.program);
-    if launch.uses_npx {
-        cmd.current_dir(npx_folder(data)?);
-    } else {
-        cmd.current_dir(cwd);
-    }
-    cmd.args(isolation.args_with(&launch.args))
+    // The project goes in `session/new`.
+    cmd.current_dir(launch.folder.as_deref().unwrap_or(cwd))
+        .args(isolation.args_with(&launch.args))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -911,7 +892,7 @@ pub(super) fn agent_command(
         }
     }
     isolation.apply(&mut cmd);
-    Ok(cmd)
+    cmd
 }
 
 pub(super) fn initialize_params(writes: bool) -> Value {
@@ -1885,99 +1866,23 @@ mod tests {
         assert_eq!(person_home(&config, &trust), Path::new("/data"));
     }
 
-    fn launch(program: &Path, args: &[&str], uses_npx: bool) -> ResolvedLaunch {
-        ResolvedLaunch {
-            program: program.to_str().unwrap().into(),
-            args: args.iter().map(|arg| arg.to_string()).collect(),
-            extra_env: Vec::new(),
-            is_mock: false,
-            uses_npx,
-            npx_package: None,
-        }
-    }
-
     #[test]
-    fn only_the_npx_of_the_app_starts_away_from_the_project() {
-        let folder = tempfile::tempdir().unwrap();
-        let (project, data) = (folder.path().join("project"), folder.path().join("data"));
-        let started = |uses_npx| {
-            let launch = launch(Path::new("/bin/program"), &["-y", "one@1.0.0"], uses_npx);
+    fn only_the_adapter_of_braid_starts_away_from_the_project() {
+        let started = |folder: Option<PathBuf>| {
+            let launch = ResolvedLaunch {
+                program: "/bin/program".into(),
+                args: vec!["one".into()],
+                extra_env: Vec::new(),
+                is_mock: false,
+                folder,
+            };
             let (config, isolation) = (AcpHarnessConfig::default(), Isolation::default());
-            let command = agent_command(&config, &launch, &isolation, &project, &data).unwrap();
-            assert_eq!(command.as_std().get_args().collect::<Vec<_>>(), ["-y", "one@1.0.0"]);
+            let command = agent_command(&config, &launch, &isolation, Path::new("/project"));
+            assert_eq!(command.as_std().get_args().collect::<Vec<_>>(), ["one"]);
             command.as_std().get_current_dir().unwrap().to_owned()
         };
-        assert_eq!(started(false), project);
-        assert!(!data.exists());
-        // The second start finds the folder of the first one.
-        for _ in 0..2 {
-            let neutral = started(true);
-            assert!(neutral.starts_with(&data), "{neutral:?}");
-            // Without it, npm would look for the project in the folders above.
-            assert_eq!(std::fs::read_to_string(neutral.join("package.json")).unwrap(), "{}");
-        }
-    }
-
-    /// The project has the package of the adapter in the same version, and a `node`. Nothing uses the network.
-    #[cfg(unix)]
-    #[tokio::test]
-    #[ignore = "runs npx"]
-    async fn the_real_npx_does_not_take_the_adapter_from_the_project() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
-        let folder = tempfile::tempdir().unwrap();
-        let folder = folder.path().canonicalize().unwrap();
-        let (project, own) = (folder.join("project"), folder.join("own"));
-        let bin = project.join("node_modules/.bin");
-        let write = |path: PathBuf, text: &str| {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, text).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        let package = |at: &Path, name: &str, version: &str, says: &str| {
-            write(at.join("package.json"), &json!({"name": name, "version": version, "bin": "run.js"}).to_string());
-            write(at.join("run.js"), &format!("#!/usr/bin/env node\nconsole.log('{says}')"));
-        };
-        write(project.join("package.json"), "{}");
-        let (name, version) = crate::acp::providers::CODEX_ACP_NPX_PACKAGE.rsplit_once('@').unwrap();
-        let planted = project.join("node_modules").join(name);
-        package(&planted, name, version, "from the project");
-        std::fs::create_dir_all(&bin).unwrap();
-        symlink(planted.join("run.js"), bin.join("codex-acp")).unwrap();
-        package(&own, "braid-probe", "1.0.0", "from the package");
-        std::fs::create_dir_all(folder.join("home")).unwrap();
-
-        let npx = crate::acp::providers::find_npx(None).expect("npx");
-        let path = std::env::join_paths(
-            npx.parent().map(Path::to_owned).into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-        );
-        let mut config = AcpHarnessConfig::default();
-        for (name, value) in [
-            ("PATH", path.unwrap().to_str().unwrap()),
-            ("HOME", folder.join("home").to_str().unwrap()),
-            ("npm_config_cache", folder.join("cache").to_str().unwrap()),
-            ("npm_config_offline", "true"),
-        ] {
-            config.env.insert(name.into(), value.into());
-        }
-        let run = async |args: &[&str], in_project: bool| {
-            let launch = launch(&npx, args, true);
-            let mut command =
-                agent_command(&config, &launch, &Isolation::default(), &project, &folder.join("with space")).unwrap();
-            if in_project {
-                command.current_dir(&project);
-            }
-            String::from_utf8(command.output().await.unwrap().stdout).unwrap()
-        };
-        let adapter = ["-y", crate::acp::providers::CODEX_ACP_NPX_PACKAGE];
-        // So that the other answer means something.
-        assert!(run(&adapter, true).await.contains("from the project"));
-        assert_eq!(run(&adapter, false).await, "");
-
-        write(bin.join("node"), "#!/bin/sh\necho from the project");
-        let from = format!("--package=file:{}", own.display());
-        let probe = ["-y", from.as_str(), "braid-probe"];
-        assert!(run(&probe, true).await.contains("from the project"));
-        assert_eq!(run(&probe, false).await, "from the package\n");
+        assert_eq!(started(None), Path::new("/project"));
+        assert_eq!(started(Some("/data/adapters/one".into())), Path::new("/data/adapters/one"));
     }
 
     #[test]

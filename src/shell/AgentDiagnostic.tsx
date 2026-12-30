@@ -41,7 +41,7 @@ export function AgentDiagnostic({ config, disabled }: { config: AcpHarnessConfig
     <p className="text-muted">Executa o adaptador em uma pasta temporária e testa a ponte local, sem enviar pedido ao modelo ou salvar alterações.</p>
     {status === "failed" && <p role="alert">Diagnóstico indisponível. Aguarde a execução atual e tente novamente.</p>}
     {report && <div role="status" className="space-y-1">
-      <p>Executável · {report.executable ? "Encontrado" : report.needsApproval ? "Aprove o pacote npx e salve antes de testar." : "Verifique a instalação e o caminho informado."}</p>
+      <p>Executável · {report.executable ? "Encontrado" : report.needsInstall ? "Salve a configuração para o Braid instalar o que falta. Depois, teste de novo." : "Verifique a instalação e o caminho informado."}</p>
       {report.directories.length > 0 && <p className="break-words text-muted">Pastas de busca · {report.directories.join(", ")}</p>}
       <p>{codex ? "Login no Braid" : "Login da CLI"} · {config.useMockAgent ? "Dispensado"
         : usesCodexKey(config) ? "Dispensado pela chave de API"

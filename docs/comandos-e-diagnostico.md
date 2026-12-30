@@ -6,7 +6,7 @@ Com ⌘ ou Ctrl, as teclas de 1 a 7 abrem Canvas, Protótipo, Tokens, Arquivos, 
 
 ## Diagnóstico
 
-Abra **Configurar agente**, escolha o provedor e clique em **Diagnóstico**. O teste abre a sessão em uma pasta temporária, sem carregar o projeto nem enviar um pedido ao modelo. Revise o executável e os argumentos antes de testar, especialmente no provedor personalizado. Adaptadores via npx só executam após a autorização da versão e o salvamento da configuração. O simulador dispensa login.
+Abra **Configurar agente**, escolha o provedor e clique em **Diagnóstico**. O teste abre a sessão em uma pasta temporária, sem carregar o projeto nem enviar um pedido ao modelo. Revise o executável e os argumentos antes de testar, especialmente no provedor personalizado. O teste não baixa nada: se faltar o que o Claude Code ou o Codex precisa, salve a configuração para o Braid instalar e teste de novo. O simulador dispensa login.
 
 O resultado distingue o login local da CLI, a sessão ACP v1 e a ponte MCP. O login usa o código de saída do comando de status da CLI instalada. Um adaptador com credencial própria pode aceitar a sessão mesmo sem login local. No Codex, **Login no Braid** mostra a [conta usada pelo app](code-e-agente.md#entrar-no-codex), e não a do terminal. Com uma chave de API, esse login é dispensado. As pastas convencionais de instalação aparecem por nome e as demais entram apenas na contagem. Só a parte numérica da versão anunciada pelo agente é exibida. O Braid inicia a ponte temporária sem escrita, negocia o protocolo, lista as ferramentas e consulta os frames de um workspace vazio. Não reutiliza as sessões de Designer ou Desenvolvedor.
 

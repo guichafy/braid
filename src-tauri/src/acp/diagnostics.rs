@@ -37,7 +37,8 @@ pub struct Diagnostic {
     pub acp: bool,
     pub version: Option<String>,
     pub mcp_tools: Option<usize>,
-    pub needs_approval: bool,
+    /// The test does not download: only saving the agent does.
+    pub needs_install: bool,
 }
 
 fn unavailable() -> AppError {
@@ -177,7 +178,6 @@ fn login_after(
 }
 
 pub async fn diagnose(mut config: AcpHarnessConfig, exe: PathBuf) -> AppResult<Diagnostic> {
-    config.approve_npx_fallback = false;
     config.permission_mode = Some(PermissionMode::Manual);
     let (dir, trust, mut report, cli) = tokio::task::spawn_blocking({
         let config = config.clone();
@@ -205,7 +205,7 @@ pub async fn diagnose(mut config: AcpHarnessConfig, exe: PathBuf) -> AppResult<D
     if let Some(cli) = cli {
         report.login = check_login(&config, &cli, dir.path(), &trust).await;
     }
-    if !report.executable || report.needs_approval {
+    if !report.executable {
         return Ok(report);
     }
     let client = AcpClientManager::default();

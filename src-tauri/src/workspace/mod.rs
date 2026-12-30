@@ -547,11 +547,8 @@ fn select_initial_acp_config(
     if let Some(saved) = config_store.and_then(ConfigStore::load) {
         return saved;
     }
-    // Never auto-select an npx fallback on startup; require an installed native adapter or fall back to the simulator.
+    // Never one that needs a download, or that only Braid has: its path changes with the version.
     if let Some((provider, path)) = detected_agents.iter().find_map(|agent| {
-        if agent.uses_npx_fallback {
-            return None;
-        }
         agent
             .adapter_path
             .as_deref()
@@ -833,7 +830,7 @@ mod tests {
         let config_path = dir.path().join("acp-config-v1.json");
         std::fs::write(
             &config_path,
-            r#"{"provider":"claude_code","binary":"","args":[],"permissionMode":"bypass","model":"sonnet","env":{"ANTHROPIC_API_KEY":"SECRET"},"approveNpxFallback":true}"#,
+            r#"{"provider":"claude_code","binary":"","args":[],"permissionMode":"bypass","model":"sonnet","env":{"ANTHROPIC_API_KEY":"SECRET"}}"#,
         )
         .unwrap();
         let config_store = ConfigStore::with_path(config_path);
@@ -844,11 +841,11 @@ mod tests {
         assert_eq!(ws.acp_config.permission_mode, Some(PermissionMode::Manual));
         assert_eq!(ws.acp_config.model.as_deref(), Some("sonnet"));
         assert!(ws.acp_config.env.is_empty());
-        assert!(!ws.acp_config.approve_npx_fallback);
     }
 
     #[test]
-    fn empty_with_without_saved_config_prefers_native_or_simulator_without_npx() {
+    fn empty_with_without_saved_config_prefers_native_or_simulator_without_a_download() {
+        use crate::acp::adapter::AdapterInstall;
         use crate::acp::protocol::AgentProvider;
 
         let dir = tempfile::tempdir().unwrap();
@@ -857,7 +854,7 @@ mod tests {
         let expected_native = ws
             .detected_agents
             .iter()
-            .find(|agent| agent.adapter_path.is_some() && !agent.uses_npx_fallback);
+            .find(|agent| agent.adapter_path.is_some());
         if let Some(native) = expected_native {
             assert!(!ws.acp_config.use_mock_agent);
             assert_eq!(ws.acp_config.effective_provider(), native.provider);
@@ -869,22 +866,17 @@ mod tests {
             assert!(ws.acp_config.use_mock_agent);
         }
 
-        let detected = |provider, adapter_path: Option<&str>, uses_npx_fallback, npx_trusted| {
-            DetectedAgent {
-                provider,
-                ready: adapter_path.is_some() || uses_npx_fallback,
-                adapter_path: adapter_path.map(str::to_owned),
-                cli_path: None,
-                uses_npx_fallback,
-                npx_package: uses_npx_fallback.then(|| "pkg".into()),
-                npx_trusted,
-            }
+        let detected = |provider, adapter_path: Option<&str>| DetectedAgent {
+            provider,
+            adapter_path: adapter_path.map(str::to_owned),
+            cli_path: None,
+            install: adapter_path.is_none().then_some(AdapterInstall::Done),
         };
 
         let all_native = vec![
-            detected(AgentProvider::Devin, Some("/bin/devin"), false, false),
-            detected(AgentProvider::ClaudeCode, Some("/bin/claude-agent-acp"), false, false),
-            detected(AgentProvider::Codex, Some("/bin/codex-acp"), false, false),
+            detected(AgentProvider::Devin, Some("/bin/devin")),
+            detected(AgentProvider::ClaudeCode, Some("/bin/claude-agent-acp")),
+            detected(AgentProvider::Codex, Some("/bin/codex-acp")),
         ];
         let cfg = select_initial_acp_config(None, &all_native);
         assert!(!cfg.use_mock_agent);
@@ -893,9 +885,9 @@ mod tests {
         assert_eq!(cfg.args, vec!["acp"]);
 
         let claude_native = vec![
-            detected(AgentProvider::Devin, None, false, false),
-            detected(AgentProvider::ClaudeCode, Some("/bin/claude-agent-acp"), false, false),
-            detected(AgentProvider::Codex, None, true, true),
+            detected(AgentProvider::Devin, None),
+            detected(AgentProvider::ClaudeCode, Some("/bin/claude-agent-acp")),
+            detected(AgentProvider::Codex, None),
         ];
         let cfg = select_initial_acp_config(None, &claude_native);
         assert!(!cfg.use_mock_agent);
@@ -904,9 +896,9 @@ mod tests {
         assert!(cfg.args.is_empty());
 
         let codex_native = vec![
-            detected(AgentProvider::Devin, None, false, false),
-            detected(AgentProvider::ClaudeCode, None, true, true),
-            detected(AgentProvider::Codex, Some("/bin/codex-acp"), false, false),
+            detected(AgentProvider::Devin, None),
+            detected(AgentProvider::ClaudeCode, None),
+            detected(AgentProvider::Codex, Some("/bin/codex-acp")),
         ];
         let cfg = select_initial_acp_config(None, &codex_native);
         assert!(!cfg.use_mock_agent);
@@ -914,12 +906,12 @@ mod tests {
         assert_eq!(cfg.binary, "/bin/codex-acp");
         assert!(cfg.args.is_empty());
 
-        let npx_only = vec![
-            detected(AgentProvider::Devin, None, false, false),
-            detected(AgentProvider::ClaudeCode, None, true, true),
-            detected(AgentProvider::Codex, None, true, true),
+        let none_native = vec![
+            detected(AgentProvider::Devin, None),
+            detected(AgentProvider::ClaudeCode, None),
+            detected(AgentProvider::Codex, None),
         ];
-        let cfg = select_initial_acp_config(None, &npx_only);
+        let cfg = select_initial_acp_config(None, &none_native);
         assert!(cfg.use_mock_agent);
 
         assert!(select_initial_acp_config(None, &[]).use_mock_agent);

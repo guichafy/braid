@@ -1,3 +1,4 @@
+pub(crate) mod adapter;
 pub mod chat_history;
 pub mod client;
 pub mod config_store;

@@ -404,7 +404,7 @@ export function SessionPanel({
         <small>
           {mock
             ? "Simulador local"
-            : config.binary || (launch.provider === "devin" ? "devin" : "Detecção automática / npx")}
+            : config.binary || (launch.provider === "devin" ? "devin" : "Detecção automática")}
         </small>
         {connected && !mock && (
           <small>
