@@ -206,6 +206,45 @@ test("dragging scrubs a dissolve across the visible instance and releasing finis
   expect(await middle(page)).toBe(GREEN);
 });
 
+test("opening and closing an overlay follow the drag and cancellation restores it immediately", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home, overlay] = window.prototypeDocument.pages[0].children;
+    const opener = home.children.find((node) => node.id === "exit");
+    opener.interactions.push({ ...opener.interactions[0] });
+    Object.assign(opener.interactions[0], {
+      trigger: "DRAG", action: "OVERLAY", transition: "MOVE_FROM_BOTTOM", durationMs: 400, easing: "LINEAR",
+    });
+    overlay.children = [{ ...opener, id: "dismiss", interactions: [{
+      ...opener.interactions[0], action: "CLOSE", destinationId: null, transition: "MOVE_OUT_TO_BOTTOM",
+    }] }];
+  });
+  await button(page, "Reproduzir").click();
+  const stage = player(page).locator("[data-prototype-stage]");
+  const drag = async (id) => {
+    const box = await played(page, id).boundingBox();
+    await stage.evaluate((el) => el.addEventListener("pointerdown", (event) => {
+      window.dragPointer = event.pointerId;
+    }, { once: true }));
+    await page.mouse.move(box.x + 15, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 15, box.y + (id === "exit" ? 10 : 30));
+    await expect.poll(() => dragProgress(page)).toEqual([25]);
+  };
+  await drag("exit");
+  await page.mouse.up();
+  await expect.poll(() => stage.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await drag("dismiss");
+  await stage.evaluate((el) => el.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: window.dragPointer })));
+  await page.mouse.up();
+  await twoFrames(page);
+  await expect(played(page, "dismiss")).toBeVisible();
+  expect(await stage.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await drag("dismiss");
+  await page.mouse.up();
+  await expect(stage.locator("[data-overlay-backdrop]")).toHaveCount(0);
+  await expect(played(page, "exit")).toBeFocused();
+});
+
 test("reduced motion swaps immediately but defers the carousel timer until release", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.install();
@@ -404,4 +443,41 @@ test("Smart Animate matches a slide across variant IDs and keeps the active inst
   await button(played(page, "carousel"), "Avançar. Trocar para Slide=3").click();
   await expect.poll(() => middle(page)).toBe(BLUE);
   expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
+});
+
+test("cancelling a Back drag restores the scrolled visit and keeps the previous one", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home, end] = window.prototypeDocument.pages[0].children;
+    home.height = end.height = 2200;
+    const exit = home.children.find((node) => node.id === "exit");
+    end.children = [{ ...exit, id: "back", name: "Voltar", y: 800, interactions: [
+      { ...exit.interactions[0], trigger: "DRAG", action: "BACK", destinationId: null },
+    ] }];
+  });
+  await button(page, "Reproduzir").click();
+  const stage = player(page).locator("[data-prototype-stage]");
+  const position = () => stage.evaluate((el) => el.scrollTop);
+  await expect(played(page, "exit")).toBeVisible();
+  await stage.evaluate((el) => { el.scrollTop = 100; });
+  await played(page, "exit").click();
+  await expect(played(page, "back")).toBeVisible();
+  await stage.evaluate((el) => {
+    el.scrollTop = 730;
+    el.addEventListener("pointerdown", (event) => { window.dragPointer = event.pointerId; }, { once: true });
+  });
+  const box = await played(page, "back").boundingBox();
+  await page.mouse.move(box.x + 10, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 20);
+  await expect(played(page, "exit")).toBeVisible();
+  expect(await position()).toBe(100);
+  await stage.evaluate((el) => el.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: window.dragPointer })));
+  await page.mouse.up();
+  await expect(played(page, "back")).toBeVisible();
+  expect(await position()).toBe(730);
+  await button(player(page), "Voltar").click();
+  await expect(played(page, "exit")).toBeVisible();
+  expect(await position()).toBe(100);
+  await button(player(page), "Reiniciar").click();
+  await expect.poll(position).toBe(0);
 });

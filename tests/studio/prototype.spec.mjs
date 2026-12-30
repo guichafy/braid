@@ -579,3 +579,49 @@ test("Smart Animate moves matching layers through a midpoint and skips motion wh
   await expect(dialog.locator('[data-fig-layer="login"]')).toHaveCount(0);
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
 });
+
+test("pinned timers restart when the destination or interval changes in the inspector", async ({ page }) => {
+  await page.clock.install();
+  await button(page, "Adicionar ligação").click();
+  const link = page.getByRole("group", { name: "Ligação 1" });
+  await link.getByLabel("Gatilho").selectOption("AFTER_TIMEOUT");
+  const delay = link.getByLabel("Intervalo (ms)");
+  await delay.fill("60000");
+  await delay.press("Enter");
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Fixar prévia").click();
+  const title = preview(page).getByRole("heading");
+  await page.clock.fastForward(30000);
+  await link.getByLabel("Destino").selectOption("statement");
+  await page.clock.fastForward(35000);
+  await expect(title).toHaveText("Tela de Login");
+  await delay.fill("45000");
+  await delay.press("Enter");
+  await page.clock.fastForward(30000);
+  await expect(title).toHaveText("Tela de Login");
+  await page.clock.fastForward(20000);
+  await expect(title).toHaveText("Extrato");
+});
+
+test("pinned timers keep their deadline and read the current document after unrelated edits", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const login = doc.pages[0].children[0];
+    const guid = { sessionID: 1, localID: 70 };
+    doc.variables.push({ id: "1:70", name: "count", valueType: "FLOAT", value: 1, modeValues: {} });
+    login.children[0].children[0].boundVariables = { TEXT_DATA: "count" };
+    Object.assign(login.children[0].interactions[0], {
+      trigger: "AFTER_TIMEOUT", timeoutMs: 60000, action: "SET_VARIABLE", destinationId: null,
+      source: { actions: [{ connectionType: "SET_VARIABLE", targetVariableID: guid, targetVariableValue: { alias: { guid } } }] },
+    });
+  });
+  await button(page, "Adicionar ligação").click();
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Fixar prévia").click();
+  await page.clock.fastForward(30000);
+  await page.evaluate(() => { window.prototypeDocument.variables[0].value = 2; });
+  await button(page, "Remover fluxo").click();
+  await page.clock.fastForward(35000);
+  await expect(preview(page).locator('[data-fig-layer="login-0-text"]')).toHaveText("2");
+});

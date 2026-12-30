@@ -425,7 +425,7 @@ export function releaseHeld(state: Playback, doc: Components, trigger: string, p
 }
 
 export interface Timer {
-  /** The same while the variant and the visit to the screen are the same. */
+  /** Unrelated edits in a pinned preview keep the same link, variant and visit. */
   key: string;
   layerId: string;
   delay: number;
@@ -439,7 +439,8 @@ export function timersOf(state: Playback, doc: Components): Timer[] {
     if (!action) return [];
     const variant = action.hostId && layerTrail(screen, action.hostId).at(-1)!.instanceRef!.symbolId;
     return [{
-      key: [state.step, state.overlays.length ? state.overlayStep : 0, node.id, action.link.id, variant].join("|"), layerId: node.id,
+      key: JSON.stringify([state.step, state.overlays.length ? state.overlayStep : 0, node.id, action.link, variant]),
+      layerId: node.id,
       delay: Math.max(action.link.timeoutMs ?? DEFAULT_WAIT, MINIMUM_WAIT),
     }];
   });
