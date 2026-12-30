@@ -393,12 +393,18 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool,
             Content::Mcp(spec) => asked_variables(spec).into_iter().map(str::to_owned).collect(),
             _ => Vec::new(),
         };
+        let detail = match &item.content {
+            Content::Mcp(McpSpec::Local { args, .. }) if from_npm && args.iter().any(|arg| arg.contains("${")) => {
+                Some("Este MCP recebe valores por argumento. Outros programas do computador podem ver esses valores.".into())
+            }
+            _ => detail(item, public || in_review),
+        };
         SetupItem {
             id: item.id.clone(),
             kind: item.kind.id(),
             name: item.name.clone(),
             summary: item.summary.clone(),
-            detail: detail(item, public || in_review),
+            detail,
             remote: matches!(item.content, Content::Mcp(McpSpec::Remote { .. })),
             warnings: item.warnings.iter().cloned().chain(pin::warnings(item)).collect(),
             state,

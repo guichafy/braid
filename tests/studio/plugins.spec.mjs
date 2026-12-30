@@ -3920,6 +3920,21 @@ async function fillNpm(page, name, { args = "", variables = "" } = {}) {
   await typeIn(dialog, "Variáveis (opcional)").fill(variables);
 }
 
+test("the npm form warns about argument visibility before review", async ({ page }) => {
+  await follow(page);
+  await offerByHand(page);
+  await openPlugins(page);
+  await addButton(page).click();
+  await option(adding(page), "MCP").check();
+  const args = typeIn(adding(page), "Argumentos (opcional)");
+  await expect(args).toHaveAccessibleDescription(/outros programas do computador podem ver/i);
+  await args.focus();
+  await expect(args).toBeFocused();
+  await review(page, "argument-visibility");
+  await page.keyboard.press("Escape");
+  await expect(addButton(page)).toBeFocused();
+});
+
 test("adds an npm server with a key without showing it again", async ({ page }) => {
   await follow(page);
   await offerByHand(page);
