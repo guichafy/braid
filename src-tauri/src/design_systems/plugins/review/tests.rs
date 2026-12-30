@@ -582,6 +582,28 @@ async fn an_entry_that_changes_at_the_same_commit_goes_back_to_the_review() {
     assert_eq!((changes(&review).len(), other_files(&review)), (1, vec!["edited Entrada do plugin no marketplace".into()]));
 }
 
+#[tokio::test]
+async fn edited_commands_compare_the_approved_and_proposed_versions() {
+    let version = |program: &str, command: &str| {
+        let mut files = plugin("tools", &[], json!({ "docs": { "command": program } }));
+        files.push(hooks(hook(command)));
+        files
+    };
+    let review = updated(&version("first", "lint --format=short"), &version("second", "lint --format=full")).await;
+    let edits = review["changes"]["items"].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    for edit in edits {
+        let current = item(&review, edit["id"].as_str().unwrap());
+        let (before, after) = match current["kind"].as_str().unwrap() {
+            "hook" => ("Comando: lint --format=short", "Comando: lint --format=full"),
+            "mcp" => ("Programa: first.", "Programa: second."),
+            _ => unreachable!(),
+        };
+        assert!(edit["previous"].as_str() == Some(before), "missing approved command");
+        assert!(current["detail"].as_str() == Some(after), "missing proposed command");
+    }
+}
+
 /// An empty answer is a promise: nothing in the package changed.
 #[tokio::test]
 async fn no_change_of_a_plugin_is_left_out() {

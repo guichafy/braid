@@ -399,7 +399,6 @@ fn draft(
             (None, Some((old, approval))) => gone(&reviewed, &old.package, &approval.on),
             (None, None) => Vec::new(),
         },
-        changes,
         agents: agents(&package),
         package: commands::package(
             Found {
@@ -416,7 +415,9 @@ fn draft(
             &asked.config,
             matches!(asked.scope, Scope::Default(_)),
             true,
+            changes.as_ref(),
         ),
+        changes,
         on,
         depends,
         taken,

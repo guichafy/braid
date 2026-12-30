@@ -820,6 +820,11 @@ export function installTauri() {
     const { sources, plugins } = readMarket();
     return sources.some((it) => it.id === source && it.enabled) && plugins.find((it) => it.source === source && it.name === name);
   };
+  const comparedDetail = (item) => {
+    if (item.kind !== "mcp" || item.remote || !item.detail || item.detail.startsWith("Programa:")) return item.detail;
+    const [name, ...args] = item.detail.split(" ");
+    return `Programa: ${name}.${args.length ? " Argumentos ocultos." : ""}`;
+  };
   // The same as `changed` of `plugins/changes.rs`. `gone` are the items that only the approved version has.
   function changesOf(plugin, approved, gone) {
     const wasOn = ({ id }) => approved.on.includes(id);
@@ -833,7 +838,9 @@ export function installTauri() {
       const at = old || item.kind !== "hook" ? -1 : left.findIndex((it) => it.kind === "hook" && it.name === item.name);
       if (at >= 0) [old] = left.splice(at, 1);
       if (old && content(old, approved) === content(item, plugin)) continue;
-      items.push({ id: item.id, change: old ? "edited" : "new" });
+      const edit = { id: item.id, change: old ? "edited" : "new" };
+      if (old && (item.kind === "hook" || item.kind === "mcp")) edit.previous = comparedDetail(old);
+      items.push(edit);
       explained.push(...item.uses ?? [], ...old?.uses ?? []);
     }
     const [now, then] = [plugin.files ?? {}, approved.files ?? {}];
@@ -1009,8 +1016,11 @@ export function installTauri() {
     const previous = approved && (approved.repository ?? approved.source);
     const review = {
       token: `review-${window.reviewsDone = (window.reviewsDone ?? 0) + 1}`,
-      package: shownPackage({ ...plugin, keys, inDefault: scope.kind === "default", items: items.map((item) =>
-        ({ ...item, detail: item.typed ?? item.detail, state: needsKey(item) ? "needsKey" : on.includes(item.id) ? "on" : "off" })) }),
+      package: shownPackage({ ...plugin, keys, inDefault: scope.kind === "default", items: items.map((item) => {
+        const compared = changes?.items.some((it) => it.id === item.id && it.previous);
+        const detail = compared ? comparedDetail(item) : item.typed ?? item.detail;
+        return { ...item, detail, state: needsKey(item) ? "needsKey" : on.includes(item.id) ? "on" : "off" };
+      }) }),
       listedAs, repository, commit, update: !!approved, on,
       changes, previousRepository: previous && previous !== repository ? previous : null,
       removed: removed.map((item) => ({ kind: item.kind, name: item.name })),

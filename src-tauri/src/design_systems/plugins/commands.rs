@@ -301,7 +301,7 @@ impl Asked {
             packages: found.into_iter().map(|it| {
                 let state = state.as_ref().map(|(_, state)| state);
                 let in_default = state.is_none_or(|state| current.uses_default(state, &it.key));
-                package(it, config, in_default, false)
+                package(it, config, in_default, false, None)
             }).collect(),
             repository: repository.unwrap_or_default(),
             market,
@@ -399,7 +399,13 @@ fn repository_item(
 }
 
 /// `in_review`: the person is about to use what they have just typed, so an address that can be private is shown too.
-pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool, in_review: bool) -> SetupPackage {
+pub(super) fn package(
+    found: Found,
+    config: &AcpHarnessConfig,
+    in_default: bool,
+    in_review: bool,
+    changes: Option<&super::changes::Changes>,
+) -> SetupPackage {
     let in_default = in_default && found.approval.is_some();
     let approval = found.approval.clone().unwrap_or_default();
     let builtin = is_builtin(&approval);
@@ -417,7 +423,9 @@ pub(super) fn package(found: Found, config: &AcpHarnessConfig, in_default: bool,
             Content::Mcp(spec) => asked_variables(spec).into_iter().map(str::to_owned).collect(),
             _ => Vec::new(),
         };
+        let compared = changes.is_some_and(|changes| changes.items.iter().any(|it| it.id == item.id && it.previous.is_some()));
         let detail = match &item.content {
+            _ if compared => comparison(item, found.package.kind),
             Content::Mcp(McpSpec::Local { args, .. }) if from_npm && args.iter().any(|arg| arg.contains("${")) => {
                 Some("Este MCP recebe valores por argumento. Outros programas do computador podem ver esses valores.".into())
             }
@@ -496,6 +504,38 @@ pub(super) fn needs_key(item: &Item, config: &AcpHarnessConfig, saved: Option<&B
         keys: saved.into_iter().flatten().map(|name| (name.clone(), Key::Saved(String::new()))).collect(),
     };
     matches!(missing(&server, config, None, Some(Path::new("npx"))), Some(MissingInput::Key(_)))
+}
+
+/// Both sides use the same rules. A standalone server can have a private address even during review.
+pub(super) fn comparison(item: &Item, kind: PackageKind) -> Option<String> {
+    match &item.content {
+        Content::Mcp(McpSpec::Local { command, args, .. }) => {
+            let mut shown = if by_hand::has_credential(std::slice::from_ref(command)) {
+                "Nome do programa oculto.".into()
+            } else {
+                repository::program_name(&command.replace('\\', "/"))
+            };
+            if !args.is_empty() {
+                shown.push_str(" Argumentos ocultos.");
+            }
+            if args.iter().any(|arg| arg.contains("${")) {
+                shown.push_str(" Outros programas do computador podem ver os valores passados por argumento.");
+            }
+            Some(shown)
+        }
+        Content::Mcp(McpSpec::Remote { .. }) => runs(item, kind == PackageKind::Plugin),
+        Content::Hook { hook, .. } => {
+            let command = hook["command"].as_str().unwrap_or_default();
+            let args = hook["args"].as_array().into_iter().flatten().filter_map(|arg| arg.as_str());
+            let words: Vec<_> = command.split_whitespace().chain(args).map(str::to_owned).collect();
+            // A shell assignment can contain a value. An option with an equals sign can be ordinary.
+            let hidden = words.iter().any(|word| {
+                word.contains("://") || word.contains(":-") || (word.contains('=') && !word.starts_with('-'))
+            }) || by_hand::has_credential(&words);
+            runs(item, !hidden).or_else(|| Some("Sem comando.".into()))
+        }
+        _ => None,
+    }
 }
 
 /// Never the values of variables and headers.

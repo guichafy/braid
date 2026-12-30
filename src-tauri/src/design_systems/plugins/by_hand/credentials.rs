@@ -14,7 +14,7 @@ const MIN_RANDOM: usize = 32;
 const MIN_HEX: usize = 40;
 
 /// Whether one of them has a credential, by its form or by the option that it is for.
-pub(super) fn has_credential(args: &[String]) -> bool {
+pub(in crate::design_systems::plugins) fn has_credential(args: &[String]) -> bool {
     let mut option: Option<&str> = None;
     args.iter().any(|arg| {
         let is_option = arg.starts_with('-') && !arg.starts_with("-----");
