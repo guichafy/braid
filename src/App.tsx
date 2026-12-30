@@ -194,7 +194,9 @@ export default function App() {
   const [defaultKeys, setDefaultKeys] = useState<(DefaultKey & { session: string })[]>([]);
   const defaultKeysSeen = useCallback(() => setDefaultKeys([]), []);
   const [clipboardOpen, setClipboardOpen] = useState(false);
-  const [playFrom, setPlayFrom] = useState<string | null>(null);
+  const [playback, setPlayback] = useState<{
+    docId: string; startId: string; selectedId: string | null; pinned: boolean;
+  } | null>(null);
   const [clipboardSourcePath, setClipboardSourcePath] = useState<string | null>(null);
   const [readingSource, setReadingSource] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -572,6 +574,7 @@ export default function App() {
     () => workspace?.documents.find((d) => d.id === selectedDocId) ?? null,
     [workspace, selectedDocId]
   );
+  useEffect(() => setPlayback(null), [selectedDoc?.id, projectPath, showProjects]);
 
   const missingFonts = useMemo(() => fontsOfPages(selectedDoc?.pages ?? []).filter((font) => isFontMissing(font.family)),
     [selectedDoc?.pages, fontRevision]);
@@ -1483,6 +1486,14 @@ export default function App() {
 
   const inProject = Boolean(projectPath) && !showProjects;
   const canEdit = inProject && inCanvasEditor && Boolean(selectedDocId) && !agentBusy;
+  // The command palette handles shortcuts in capture, before the player gets the key.
+  const editCommand = (action: () => Promise<void>) => canEdit && (() => {
+    if (!document.activeElement?.closest("dialog[popover]")) void action();
+  });
+  const play = (startId: string | null) => {
+    if (playback) setPlayback({ ...playback, pinned: false });
+    else if (startId && selectedDoc) setPlayback({ docId: selectedDoc.id, startId, selectedId: selectedNodeId, pinned: false });
+  };
   const hasTheme = inProject && activeDesignSystem?.spec === "shadcn-registry";
   const canvasView = (page: CanvasPage) => {
     if (page === "tokens") setTokenFilter("");
@@ -1506,13 +1517,13 @@ export default function App() {
     settings: !agentBusy && openSettings,
     systems: !agentBusy && (() => setDesignSystemsOpen(true)),
     theme: hasTheme && !agentBusy && (() => setThemeScope(projectScope)),
-    play: inProject && !!selectedDoc && !!selectedNode && (() => setPlayFrom(screenOf(selectedDoc, selectedNode.id)?.id ?? startingScreen(selectedDoc, null))),
+    play: inProject && !!selectedDoc && !!selectedNode && (() => play(screenOf(selectedDoc, selectedNode.id)?.id ?? startingScreen(selectedDoc, null))),
     open: inProject && !agentBusy && (() => void handleOpenFig("screen")),
     library: inProject && !agentBusy && (() => void handleOpenFig("design_system")),
     paste: inProject && !agentBusy && (() => setClipboardOpen(true)),
-    save: canEdit && (() => void handleSaveFig()),
-    undo: canEdit && (() => void handleUndo()),
-    redo: canEdit && (() => void handleRedo()),
+    save: editCommand(handleSaveFig),
+    undo: editCommand(handleUndo),
+    redo: editCommand(handleRedo),
   };
 
   // Both places that ask for it are in Designer, and the request goes to Desenvolvedor.
@@ -1761,7 +1772,7 @@ export default function App() {
               prototype={canvasPage === "prototype" && selectedDoc && selectedNode && (
                 <PrototypePanel doc={selectedDoc} node={selectedNode} onDispatchOps={handleDispatchOps}
                   onSelectNode={pickNode} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
-                  onPlay={() => setPlayFrom(startingScreen(selectedDoc, selectedNode.id))} />
+                  onPlay={() => play(startingScreen(selectedDoc, selectedNode.id))} />
               )}
               onImportImages={handleImageFiles}
               notify={notify}
@@ -2130,8 +2141,10 @@ export default function App() {
         />
       )}
 
-      {playFrom && selectedDoc && (
-        <PrototypePlayer doc={selectedDoc} documents={workspace?.documents} startId={playFrom} selectedId={selectedNodeId} onClose={() => setPlayFrom(null)} />
+      {inProject && playback && selectedDoc?.id === playback.docId && (
+        <PrototypePlayer doc={selectedDoc} documents={workspace?.documents} startId={playback.startId}
+          selectedId={playback.selectedId} pinned={playback.pinned} besideInspector={inCanvasEditor && showInspector}
+          onPin={(pinned) => setPlayback({ ...playback, pinned })} onClose={() => setPlayback(null)} />
       )}
 
       <ClipboardDialog
