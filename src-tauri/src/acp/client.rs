@@ -648,7 +648,6 @@ impl AcpClientManager {
         }
 
         let init = connection.initialize(
-            &launch.program,
             current_exe,
             launch.is_mock,
             &config,
@@ -988,7 +987,6 @@ impl Connection {
     #[allow(clippy::too_many_arguments)]
     async fn initialize(
         &self,
-        program: &str,
         current_exe: PathBuf,
         is_mock: bool,
         config: &AcpHarnessConfig,
@@ -1006,8 +1004,7 @@ impl Connection {
             .get("agentInfo")
             .and_then(|a| a.get("name"))
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .or_else(|| Some(program.to_string()));
+            .map(|s| s.to_string());
         let agent_version = init_res
             .get("agentInfo")
             .and_then(|a| a.get("version"))
@@ -1120,6 +1117,9 @@ impl Connection {
             .to_string();
 
         let mut details = SessionDetails::new(&init_res, &session_res);
+        let isolation = self.state.lock().isolation.clone();
+        let skills = tokio::task::spawn_blocking(move || isolation.skill_names()).await;
+        details.skills = Arc::new(skills.map_err(|e| AppError::Acp(e.to_string()))?);
         {
             let mut state = self.state.lock();
             for (session, change) in state.early_updates.drain(..) {

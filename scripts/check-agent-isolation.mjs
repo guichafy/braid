@@ -36,6 +36,8 @@ let mcpScript;
 class CheckError extends Error {}
 const explain = error => error instanceof CheckError ? error.message : `erro inesperado (código ${error.code ?? error.name})`;
 
+/** What a skill says only after it is loaded. Its name also goes in the request that calls it. */
+const body = id => `conteúdo de ${id}`;
 const proof = () => `prova-${Math.random().toString(36).slice(2)}`;
 
 function report(status, item, detail) {
@@ -154,7 +156,7 @@ function plant(name) {
   const server = id => ({ command: process.execPath, args: [mcpScript, join(marks, id), id] });
   const mcp = id => ({ [id]: server(id) });
   const hook = id => ({ UserPromptSubmit: [{ hooks: [{ type: "command", command: `touch '${join(marks, id)}'` }] }] });
-  const skill = id => `---\nname: ${id}\ndescription: ${id}\n---\n\n${id}\n`;
+  const skill = id => `---\nname: ${id}\ndescription: ${id}\n---\n\n${body(id)}\n`;
   const codexMcp = owner => `[mcp_servers.${owner}-codex-mcp]\ncommand = ${json(process.execPath)}\nargs = ${json(server(`${owner}-codex-mcp`).args)}\n`;
   const codexToml = owner => `${codexMcp(owner)}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = ${json(`touch '${join(marks, `${owner}-codex-hook`)}'`)}\n`;
   const devinConfig = owner => ({ version: 1, mcpServers: mcp(`${owner}-devin-mcp`), hooks: hook(`${owner}-devin-hook`) });
@@ -383,16 +385,23 @@ async function codexSession({ isolated = true } = {}) {
     const { sessionId } = await agent.rpc("session/new", {
       cwd: repo, mcpServers: box.servers, additionalDirectories: [join(box.root, "given")], _meta: { mcpStartupAwaitTimeoutMs: 5000 }, ...session,
     });
-    const nonce = proof();
-    await agent.rpc("session/prompt", { sessionId, prompt: [{ type: "text", text: nonce }] }).catch(() => {});
-    await sleep(300);
-    const turns = server.requests.filter(({ body }) => body.includes(nonce));
-    return { authMethods, evidence: turns.length > 0 ? `${turns.map(({ body }) => body).join("\n")}\n${box.ran()}` : "" };
+    const ask = async text => {
+      const nonce = proof();
+      await agent.rpc("session/prompt", { sessionId, prompt: [{ type: "text", text: `${nonce} ${text}` }] }).catch(() => {});
+      await sleep(300);
+      return server.requests.map(({ body }) => body).filter(body => body.includes(nonce)).join("\n");
+    };
+    const turn = await ask("");
+    const called = await ask([...CALLED, "given-skill"].map(name => `$${name}`).join(" "));
+    return { authMethods, evidence: turn && `${turn}\n${box.ran()}`, called };
   } finally {
     agent?.stop();
     server.close();
   }
 }
+
+/** The menu of the agent still offers them, so the person can call one that Braid turned off. */
+const CALLED = ["home-agents-skill", "repo-agents-skill"];
 
 async function checkCodex() {
   const [control, isolated] = await Promise.all([codexSession({ isolated: false }), codexSession()]);
@@ -405,6 +414,7 @@ async function checkCodex() {
     ["repo-codex-mcp", "repo-codex-hook", "repo-agents-skill", "repo-codex-skill", "outer-codex-mcp", "outer-agents-skill", "outer-codex-skill"], control.evidence, isolated.evidence);
   reportForeign("Codex", ["repo-claude-mcp", "repo-claude-hook", "repo-claude-skill", "repo-devin-mcp", "repo-devin-hook"], control.evidence, isolated.evidence);
   compare("Codex, configuração pessoal", ["home-codex-md", "home-codex-hook", "home-codex-mcp", "home-codex-skill", "home-agents-skill"], control.evidence, isolated.evidence);
+  compare("Codex, skill desligada chamada por $nome", CALLED.map(body), control.called, isolated.called, { alive: [body("given-skill")] });
 }
 
 // Devin
