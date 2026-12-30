@@ -22,21 +22,25 @@ export function hasStateActions(link: PrototypeLink): boolean {
   if (!["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL", "MULTIPLE"].includes(link.action)) return false;
   const actions = list(object(link.source).actions);
   return actions.length <= 128 && actions.some((action) =>
-    ["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL"].includes(String(object(action).connectionType)));
+    ["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL", "INTERNAL_NODE", "BACK", "CLOSE"].includes(String(object(action).connectionType)));
 }
 
 function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
-  const kind = action.navigationType ?? "NAVIGATE";
-  return { ...link, action: typeof kind === "string" ? kind : "", destinationId: id(action.transitionNodeID) ?? null,
-    transition: typeof action.transitionType === "string" ? action.transitionType : link.transition,
-    durationMs: finite(action.transitionDuration) ? action.transitionDuration * 1000 : link.durationMs };
+  const internal = action.connectionType === "INTERNAL_NODE";
+  const kind = internal ? action.navigationType ?? "NAVIGATE" : action.connectionType;
+  return { ...link, action: typeof kind === "string" ? kind : "",
+    destinationId: internal ? id(action.transitionNodeID) ?? null : null,
+    transition: typeof action.transitionType === "string" ? action.transitionType : "INSTANT_TRANSITION",
+    easing: typeof action.easingType === "string" ? action.easingType : "OUT_CUBIC",
+    durationMs: finite(action.transitionDuration) ? Math.round(action.transitionDuration * 1000) : 300,
+    source: { ...object(link.source), actions: [action] } };
 }
 
 /** Inspect every branch without evaluating it or changing which branch playback takes. */
-export function stateWarnings(link: PrototypeLink, inspect: (action: PrototypeLink) => string): string {
+export function stateWarnings(link: PrototypeLink, inspect: (action: PrototypeLink, screenId?: string) => string): string {
   const warnings = new Set<string>();
   let budget = 512;
-  function visit(items: unknown[], depth: number, path: string): boolean {
+  function visit(items: unknown[], depth: number, path: string, screens: string[]): boolean {
     if (items.length > 128 || depth > 16) return false;
     for (const raw of items) {
       if (--budget < 0) return false;
@@ -46,17 +50,22 @@ export function stateWarnings(link: PrototypeLink, inspect: (action: PrototypeLi
         const branches = list(action.conditionalActions);
         if (branches.length > 128 || !branches.length) return false;
         for (const [i, branch] of branches.entries()) {
-          if (!visit(list(object(branch).actions), depth + 1, `${path}Ramo ${i + 1}. `)) return false;
+          if (!visit(list(object(branch).actions), depth + 1, `${path}Ramo ${i + 1}. `, [...screens])) return false;
         }
-      } else if (kind !== "SET_VARIABLE" && kind !== "SET_VARIABLE_MODE" && kind !== "BACK") {
-        const issue = inspect(kind === "INTERNAL_NODE" ? navigationOf(link, action)
-          : { ...link, action: typeof kind === "string" ? kind : "" });
+      } else if (kind !== "SET_VARIABLE" && kind !== "SET_VARIABLE_MODE") {
+        const nav = navigationOf(link, action);
+        const issue = inspect(nav, screens.at(-1));
         if (issue) warnings.add(path + issue);
+        if (nav.action === "CLOSE" || nav.action === "BACK" || nav.action === "SWAP") screens.pop();
+        if (nav.destinationId && ["OVERLAY", "SWAP", "NAVIGATE"].includes(nav.action)) {
+          if (nav.action === "NAVIGATE") screens.length = 0;
+          screens.push(nav.destinationId);
+        }
       }
     }
     return true;
   }
-  if (!visit(list(object(link.source).actions), 0, "")) warnings.add("Não foi possível verificar toda a sequência.");
+  if (!visit(list(object(link.source).actions), 0, "", [])) warnings.add("Não foi possível verificar toda a sequência.");
   return [...warnings].join(" ");
 }
 
@@ -129,11 +138,12 @@ function calculate(op: unknown, a: Scalar, b?: Scalar): Scalar | undefined {
 
 /** One interaction is atomic. An invalid test must never accidentally select Else. */
 export function executeActions(doc: Components, link: PrototypeLink, previous?: LocalState,
-  inherited: Record<string, string> = {}, validTarget?: (link: PrototypeLink) => boolean) {
+  inherited: Record<string, string> = {}) {
   const state = { values: { ...previous?.values }, modes: { ...previous?.modes } };
   const { variables, collections, read } = environment(doc, state);
   let budget = 512;
-  let navigation: PrototypeLink | undefined;
+  let changed = false;
+  const navigations: PrototypeLink[] = [];
   function evaluate(raw: unknown, depth: number): Scalar | undefined {
     if (--budget < 0 || depth > 24) return;
     const data = object(object(raw).value ?? raw);
@@ -168,6 +178,7 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
           const value = evaluate(action.targetVariableData ?? action.targetVariableValue, 0);
           if (!variable || value === undefined || !matches(variable, value)) return false;
           state.values[variable.id] = value;
+          changed = true;
           break;
         }
         case "SET_VARIABLE_MODE": {
@@ -175,6 +186,7 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
           const mode = id(action.targetVariableModeID);
           if (!group || !mode || !collections.get(group)?.modes.some((item) => item.modeId === mode)) return false;
           state.modes[group] = mode;
+          changed = true;
           break;
         }
         case "CONDITIONAL": {
@@ -192,12 +204,13 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
           break;
         }
         case "BACK":
-          navigation = { ...link, action: "BACK", destinationId: null };
+        case "CLOSE":
+          navigations.push(navigationOf(link, action));
           break;
         case "INTERNAL_NODE": {
-          navigation = navigationOf(link, action);
-          if (!navigation.destinationId || (navigation.action !== "NAVIGATE" && navigation.action !== "SWAP_STATE")) return false;
-          if (validTarget && !validTarget(navigation)) return false;
+          const navigation = navigationOf(link, action);
+          if (!navigation.destinationId || !["NAVIGATE", "SWAP_STATE", "OVERLAY", "SWAP", "SCROLL_TO"].includes(navigation.action)) return false;
+          navigations.push(navigation);
           break;
         }
         default: return false;
@@ -206,7 +219,7 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
     return true;
   }
   if (!run(list(object(link.source).actions), 0)) return;
-  return { state, navigation };
+  return { state: changed ? state : previous, navigations };
 }
 
 export function applyLocalState(root: FigNode, doc: Components, state?: LocalState): FigNode {

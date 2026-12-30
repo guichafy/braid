@@ -7,6 +7,11 @@ type Pages = Pick<ParsedFigDocument, "pages">;
 export const NAVIGATE = "NAVIGATE";
 export const BACK = "BACK";
 export const SWAP = "SWAP_STATE";
+export const OVERLAY = "OVERLAY";
+export const SWAP_OVERLAY = "SWAP";
+export const CLOSE = "CLOSE";
+export const SCROLL_TO = "SCROLL_TO";
+const SCREEN_ACTIONS = [NAVIGATE, OVERLAY, SWAP_OVERLAY];
 /** Triggers that end with the gesture. Figma goes back when the pointer leaves or is released. */
 const TEMPORARY = ["ON_HOVER", "ON_PRESS"];
 const TRIGGERS = [...TEMPORARY, "ON_CLICK", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP", "DRAG", "AFTER_TIMEOUT"];
@@ -44,8 +49,15 @@ export function screenOf(doc: Pages, nodeId: string): FigNode | null {
 
 /** Figma only connects screens of the same page. */
 export function targetsOf(doc: Pages, screenId: string): FigNode[] {
-  const page = doc.pages.find((item) => contains(item, screenId));
-  return page ? framesIn(page).filter((screen) => screen.id !== screenId) : [];
+  for (const page of doc.pages) {
+    const screens = framesIn(page);
+    if (screens.some((item) => item.id === screenId)) return screens.filter((item) => item.id !== screenId);
+  }
+  return [];
+}
+
+export function scrollTargets(screen: FigNode): FigNode[] {
+  return screen.children.flatMap((layer) => [layer, ...scrollTargets(layer)]);
 }
 
 export interface Flow {
@@ -75,7 +87,7 @@ export function startingScreen(doc: Pages, selectedId: string | null): string | 
 /** Links the editor can change and the player can run. The other Figma actions are only preserved. */
 export function isEditable(link: PrototypeLink): boolean {
   if (link.action === SWAP) return TRIGGERS.includes(link.trigger);
-  return (link.action === NAVIGATE || link.action === BACK) && TRIGGERS.includes(link.trigger) && !TEMPORARY.includes(link.trigger);
+  return [...SCREEN_ACTIONS, BACK, CLOSE, SCROLL_TO].includes(link.action) && TRIGGERS.includes(link.trigger) && !TEMPORARY.includes(link.trigger);
 }
 
 /** Triggers offered for a link. Figma only starts an interval in a screen or in a variant. */
@@ -96,7 +108,7 @@ const FIGMA_ACTIONS: Record<string, string> = {
   OVERLAY: "Abrir overlay",
   SWAP: "Trocar overlay",
   SWAP_STATE: "Trocar variante",
-  SCROLL_TO: "Rolar até uma seção",
+  SCROLL_TO: "Rolar até",
   CLOSE: "Fechar overlay",
   URL: "Abrir link",
   SET_VARIABLE: "Definir variável",
@@ -109,18 +121,36 @@ export function actionName(action: string): string {
   return Object.hasOwn(FIGMA_ACTIONS, action) ? FIGMA_ACTIONS[action] : "Outra ação";
 }
 
-const DIRECTIONAL = /^(MOVE|SLIDE|PUSH)_FROM_(LEFT|RIGHT|TOP|BOTTOM)$/;
+const DIRECTIONAL = /^(?!PUSH_OUT_TO_)(MOVE|SLIDE|PUSH)_(FROM|OUT_TO)_(LEFT|RIGHT|TOP|BOTTOM)$/;
+
+function resolveAction(screen: FigNode, layerId: string, link: PrototypeLink, doc: Components): Action | string {
+  const { action, destinationId } = link;
+  let hostId = null;
+  if (SCREEN_ACTIONS.includes(action)) {
+    const self = action === NAVIGATE && destinationId === screen.id;
+    if (!self && !targetsOf(doc, screen.id).some((item) => item.id === destinationId))
+      return "A tela de destino não foi encontrada nesta página.";
+  } else if (action === SCROLL_TO) {
+    if (!destinationId || destinationId === screen.id || !contains(screen, destinationId))
+      return "A camada de destino não foi encontrada nesta tela.";
+  } else if (action === SWAP) {
+    hostId = swapHost(screen, layerId, destinationId ?? "", doc);
+    if (!hostId) return "A variante de destino não está neste componente.";
+  } else if (action !== BACK && action !== CLOSE && !hasStateActions(link)) {
+    return `A ação “${actionName(action)}” ainda não é reproduzida aqui.`;
+  }
+  return { layerId, link, hostId };
+}
 
 export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink, doc: Components): string {
   if (!TRIGGERS.includes(link.trigger) || (TEMPORARY.includes(link.trigger) && link.action !== SWAP))
     return "Este gatilho não funciona com a ação durante a reprodução.";
-  const inspect = ({ action, destinationId, transition, durationMs, easing }: PrototypeLink) => {
-    if (action === BACK) return "";
-    if (action === NAVIGATE) {
-      if (!screensOf(doc).some((s) => s.id === destinationId)) return "A tela de destino não foi encontrada.";
-    } else if (action === SWAP) {
-      if (!destinationId || !swapHost(screen, layer.id, destinationId, doc)) return "A variante de destino não está neste componente.";
-    } else return `A ação “${actionName(action)}” ainda não é reproduzida aqui.`;
+  const inspect = (item: PrototypeLink, screenId?: string) => {
+    const active = screenId ? screensOf(doc).find((s) => s.id === screenId) : screen;
+    const resolved = resolveAction(active ?? screen, layer.id, item, doc);
+    if (typeof resolved === "string") return resolved;
+    const { action, transition, durationMs, easing } = item;
+    if (action === BACK || action === CLOSE || action === SCROLL_TO) return "";
     if (transition === "INSTANT_TRANSITION" || durationMs <= 0) return "";
     if (transition !== "DISSOLVE" && (action === SWAP || !DIRECTIONAL.test(transition)))
       return `${transition === "SMART_ANIMATE" ? "Smart Animate" : "Esta transição"} usa Dissolver.`;
@@ -150,14 +180,9 @@ interface Action {
 
 function actionsAt(screen: FigNode, node: FigNode, trigger: string, doc: Components): Action[] {
   return (node.interactions ?? []).filter((link) => link.trigger === trigger).flatMap((link): Action[] => {
-    const action = { layerId: node.id, link, hostId: null };
-    if (link.action === SWAP) {
-      const hostId = swapHost(screen, node.id, link.destinationId ?? "", doc);
-      return hostId ? [{ ...action, hostId }] : [];
-    }
-    if (TEMPORARY.includes(trigger)) return [];
-    const known = hasStateActions(link) || link.action === BACK || (link.action === NAVIGATE && screensOf(doc).some((item) => item.id === link.destinationId));
-    return known ? [action] : [];
+    if (TEMPORARY.includes(trigger) && link.action !== SWAP) return [];
+    const action = resolveAction(screen, node.id, link, doc);
+    return typeof action === "string" ? [] : [action];
   });
 }
 
@@ -171,9 +196,14 @@ export function hotspotsOf(screen: FigNode, screens: FigNode[], doc: Components 
     const action = node.interactions?.length && actionsAt(screen, node, "ON_CLICK", doc)[0];
     if (!action) continue;
     const { link } = action;
-    const target = hasStateActions(link) ? "Executar ação do protótipo" : link.action === BACK ? "Voltar"
-      : link.action === SWAP ? `Trocar para ${nameOf(doc, link.destinationId!)}`
-        : `Ir para ${screens.find((item) => item.id === link.destinationId)!.name}`;
+    let target = actionName(link.action);
+    if (hasStateActions(link)) target = "Executar ação do protótipo";
+    else if (link.action === SWAP) target = `Trocar para ${nameOf(doc, link.destinationId!)}`;
+    else if (link.action === SCROLL_TO) target += ` ${layerTrail(screen, link.destinationId!).at(-1)!.name}`;
+    else if (SCREEN_ACTIONS.includes(link.action)) {
+      const name = screens.find((item) => item.id === link.destinationId)?.name ?? nameOf(doc, link.destinationId!);
+      target = link.action === NAVIGATE ? `Ir para ${name}` : `${target} ${name}`;
+    }
     spots.set(node.id, { link, label: `${node.name}. ${target}` });
   }
   return spots;
@@ -210,6 +240,9 @@ export interface Playback {
   local?: LocalState;
   current: string;
   history: { screenId: string; link: PrototypeLink }[];
+  overlays: { screenId: string; link: PrototypeLink; layerId: string }[];
+  overlayStep: number;
+  scrollTo?: { layerId: string; link: PrototypeLink };
   motion: Motion | null;
   /** Changes on every navigation, even when a screen links to itself. */
   step: number;
@@ -222,14 +255,14 @@ export interface Playback {
 }
 
 export function start(screenId: string): Playback {
-  return { current: screenId, history: [], motion: null, step: 0, variants: {}, held: [], fade: null, swaps: 0 };
+  return { current: screenId, history: [], overlays: [], overlayStep: 0, motion: null, step: 0, variants: {}, held: [], fade: null, swaps: 0 };
 }
 
 /** Another screen comes in. The variants held by the pointer go back before the screen leaves. */
 function leave(state: Playback): Playback {
   const variants = { ...state.variants };
   for (const held of [...state.held].reverse()) if (variants[held.hostId] === held.to) restore(variants, held);
-  return { ...state, variants, held: [], fade: null };
+  return { ...state, variants, held: [], fade: null, scrollTo: undefined };
 }
 
 function restore(variants: Record<string, string>, held: Held) {
@@ -238,6 +271,7 @@ function restore(variants: Record<string, string>, held: Held) {
 }
 
 export function back(state: Playback): Playback {
+  if (state.overlays.length) return { ...leave(state), overlays: state.overlays.slice(0, -1) };
   const previous = state.history.at(-1);
   if (!previous) return state;
   return {
@@ -249,26 +283,40 @@ export function back(state: Playback): Playback {
   };
 }
 
-export function follow(state: Playback, link: PrototypeLink): Playback {
+export function follow(state: Playback, link: PrototypeLink, layerId = state.overlays.at(-1)?.screenId ?? state.current): Playback {
   if (link.action === BACK) return back(state);
+  if (link.action === CLOSE) return state.overlays.length ? back(state) : state;
   if (!link.destinationId) return state;
+  if (link.action === SCROLL_TO) return { ...state, scrollTo: { layerId: link.destinationId, link } };
+  if (!SCREEN_ACTIONS.includes(link.action)) return state;
+  if (link.action === OVERLAY || (link.action === SWAP_OVERLAY && state.overlays.length)) {
+    const stack = link.action === OVERLAY ? state.overlays : state.overlays.slice(0, -1);
+    // A timeout cycle must not grow an unlimited stack of the same screens.
+    if (link.destinationId === state.current || stack.some((item) => item.screenId === link.destinationId)) return state;
+    return { ...leave(state), overlayStep: state.overlayStep + 1, overlays: [...stack, { screenId: link.destinationId, link, layerId }] };
+  }
   return {
     ...leave(state),
     current: link.destinationId,
+    overlays: [],
     history: [...state.history, { screenId: state.current, link }],
     motion: { from: state.current, link, reverse: false },
     step: state.step + 1,
   };
 }
 
-/** The current screen with the variants chosen so far. */
-export function shownScreen(doc: Components, state: Playback): FigNode | null {
-  const screen = screensOf(doc).find((item) => item.id === state.current);
+/** A frame in the stack with the variants and local bindings chosen so far. */
+export function shownFrame(doc: Components, state: Playback, screenId: string): FigNode | null {
+  const screen = screensOf(doc).find((item) => item.id === screenId);
   return screen ? applyLocalState(materialize(screen, doc, state.variants), doc, state.local) : null;
 }
 
+export function shownScreen(doc: Components, state: Playback): FigNode | null {
+  return shownFrame(doc, state, state.overlays.at(-1)?.screenId ?? state.current);
+}
+
 function show(state: Playback, doc: Components, before: FigNode, variants: Record<string, string>, held: Held[], hostId: string, link: PrototypeLink): Playback {
-  const after = materialize(screensOf(doc).find((item) => item.id === state.current)!, doc, variants);
+  const after = materialize(screensOf(doc).find((item) => item.id === before.id)!, doc, variants);
   // The layers inside the replaced variant are gone, and with them the variants of its instances.
   const left = new Set(layerIds(after));
   const gone = new Set(layerIds(before).filter((id) => !left.has(id)));
@@ -291,18 +339,19 @@ function layerIds(node: FigNode): string[] {
 function run(state: Playback, doc: Components, screen: FigNode, { layerId, link, hostId }: Action): Playback {
   if (hasStateActions(link)) {
     const modes = Object.assign({}, ...layerTrail(screen, layerId).map((node) => node.activeModes));
-    const result = executeActions(doc, link, state.local, modes, (nav) => {
-      if (nav.action === NAVIGATE) return screensOf(doc).some((s) => s.id === nav.destinationId);
-      hostId = swapHost(screen, layerId, nav.destinationId!, doc);
-      return !!hostId;
-    });
+    const result = executeActions(doc, link, state.local, modes);
     if (!result) return state;
-    const next = { ...state, local: result.state };
-    const nav = result.navigation;
-    if (!nav) return next;
-    return nav.action === SWAP ? run(next, doc, screen, { layerId, link: nav, hostId }) : follow(next, nav);
+    let next = result.state === state.local ? state : { ...state, local: result.state };
+    for (const nav of result.navigations) {
+      const active = shownScreen(doc, next);
+      if (!active) return state;
+      const action = resolveAction(active, layerId, nav, doc);
+      if (typeof action === "string") return state;
+      next = run(next, doc, active, action);
+    }
+    return next;
   }
-  if (!hostId) return follow(state, link);
+  if (!hostId) return follow(state, link, layerId);
   const to = link.destinationId!;
   if (layerTrail(screen, hostId).at(-1)!.instanceRef?.symbolId === to) return state;
   const held = TEMPORARY.includes(link.trigger)
@@ -391,7 +440,7 @@ export function timersOf(state: Playback, doc: Components): Timer[] {
     if (!action) return [];
     const variant = action.hostId && layerTrail(screen, action.hostId).at(-1)!.instanceRef!.symbolId;
     return [{
-      key: [state.step, node.id, action.link.id, variant].join("|"), layerId: node.id,
+      key: [state.step, state.overlays.length ? state.overlayStep : 0, node.id, action.link.id, variant].join("|"), layerId: node.id,
       delay: Math.max(action.link.timeoutMs ?? DEFAULT_WAIT, MINIMUM_WAIT),
     }];
   });
@@ -415,8 +464,9 @@ export interface TransitionFrames {
 
 export function transitionFrames(link: PrototypeLink, reverse: boolean): TransitionFrames | null {
   if (link.transition === "INSTANT_TRANSITION" || link.durationMs <= 0) return null;
+  const [, kind, direction, side] = DIRECTIONAL.exec(link.transition) ?? [];
+  if (direction === "OUT_TO") reverse = !reverse;
   const base = { duration: link.durationMs, easing: EASINGS[link.easing] ?? "ease-out", enterOnTop: !reverse };
-  const [, kind, side] = DIRECTIONAL.exec(link.transition) ?? [];
   // Transitions of the next phases, such as Smart Animate, still show the change of screen.
   if (!kind) {
     return { ...base, enterOnTop: true, enter: [{ opacity: 0 }, { opacity: 1 }], leave: [{ opacity: 1 }, { opacity: 1 }] };
