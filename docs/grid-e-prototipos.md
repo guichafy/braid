@@ -19,6 +19,12 @@ Ao salvar e reabrir um arquivo, cada instância aninhada mantém suas próprias 
 
 O reprodutor reconhece as chaves da biblioteca e usa elementos HTML locais com semântica de teclado. Respeita o estado inicial e as variantes desabilitadas. Os componentes de código do repositório não são carregados. Em Select, personalize o texto da instância usando `Cidade | Recife | Curitiba`. Sem opções explícitas, o protótipo oferece três opções de exemplo.
 
+## Animar camadas entre telas ou variantes
+
+Em **Transição**, selecione **Smart Animate**. Dê às camadas o mesmo nome, tipo e caminho de grupos nas duas telas ou variantes. Nomes repetidos entre irmãos seguem a ordem das camadas. Experimente manter o nome de um botão e mudar sua posição, largura, cor ou raio na tela seguinte.
+
+O reprodutor interpola as camadas correspondentes. As demais aparecem ou desaparecem gradualmente. Conteúdos incompatíveis, como textos diferentes, usam dissolução. O ritmo pode usar curvas de antecipação, ultrapassagem, espera ou mola. A reprodução aproxima as molas por amostragem e aceita curvas cúbicas personalizadas válidas que já estejam no arquivo. A preferência de movimento reduzido desativa a animação.
+
 ## Executar ações importadas
 
 Abra um arquivo com ligações de variáveis e reproduza a tela. **Definir variável** aceita números, texto, booleanos e cores. **Trocar modo de variável** escolhe um modo da coleção. **Ação condicional** avalia os ramos em ordem e executa o primeiro verdadeiro ou o último sem condição. A sequência pode, por exemplo, somar um a um contador e navegar quando ele alcançar três. A troca de variante pode aparecer sozinha, em uma sequência ou no ramo de uma condição. Valores, modos e variantes são locais a cada reprodução.

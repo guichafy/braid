@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newLink } from "../src/lib/prototype.ts";
-import { supportsEasing, supportsTransition, transitionFrames } from "../src/prototype/motion.ts";
+import { supportsEasing, supportsTransition, transitionFrames, usesSmartAnimate } from "../src/prototype/motion.ts";
 
 const link = { ...newLink("b"), transition: "DISSOLVE" };
 const custom = (easing, easingFunction) => ({ ...link, easing, source: { actions: [{ easingFunction }] } });
@@ -106,4 +106,14 @@ test("diagnostics distinguish directional screen transitions from unsupported va
   const unknown = { ...link, transition: "PUSH_OUT_TO_RIGHT" };
   assert.equal(supportsTransition(unknown), false);
   assert.deepEqual(transitionFrames(unknown, false), transitionFrames(link, false));
+});
+
+test("Smart Animate is available on screens and variants and recognizes imported flags", () => {
+  for (const action of ["NAVIGATE", "SWAP_STATE"]) {
+    for (const transition of ["SMART_ANIMATE", "MAGIC_MOVE"]) {
+      assert.equal(supportsTransition({ ...link, action, transition }), true);
+    }
+    assert.equal(usesSmartAnimate({ ...link, action, source: { actions: [{ transitionShouldSmartAnimate: true }] } }), true);
+  }
+  assert.equal(supportsTransition({ ...link, action: "OVERLAY", transition: "SMART_ANIMATE" }), false);
 });

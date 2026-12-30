@@ -11,7 +11,7 @@
 - [Contexto compacto](contexto-compacto.md), [correspondências no projeto](correspondencias-do-projeto.md) e [comparação de alterações](comparar-alteracoes.md) — implementação de telas e atualizações por baseline da camada original.
 - [Temas e fórmulas](temas-e-formulas.md) — importação de CSS, contraste e variáveis calculadas.
 - [Comandos e diagnóstico](comandos-e-diagnostico.md) — atalhos, provedores e pedidos em etapas.
-- [Grid e protótipos](grid-e-prototipos.md) — trilhas, controles interativos e ações condicionais.
+- [Grid e protótipos](grid-e-prototipos.md) — trilhas, controles interativos, ações condicionais e Smart Animate.
 - [cli-e-mcp.md](cli-e-mcp.md) — inspeção, auditoria e exportação de arquivos locais sem janela, acesso externo e histórico MCP.
 - [Da prévia local ao Canvas](codigo-para-canvas.md) — captura editável e sincronização por MCP no chat de Design.
 - [Inspeção e diagnósticos do Chrome](inspecao-e-diagnosticos.md) — seletor de elementos, congelamento e resumo de erros.

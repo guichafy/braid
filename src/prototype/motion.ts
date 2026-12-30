@@ -8,8 +8,15 @@ function direction({ transition, action }: PrototypeLink) {
   return match;
 }
 
+export function usesSmartAnimate({ action, transition, source }: PrototypeLink): boolean {
+  if (action !== "NAVIGATE" && action !== "SWAP_STATE") return false;
+  const imported = source as { actions?: { transitionShouldSmartAnimate?: boolean }[] } | null;
+  return transition === "SMART_ANIMATE" || transition === "MAGIC_MOVE" ||
+    imported?.actions?.[0]?.transitionShouldSmartAnimate === true;
+}
+
 export function supportsTransition(link: PrototypeLink): boolean {
-  return link.transition === "INSTANT_TRANSITION" || link.transition === "DISSOLVE" || !!direction(link);
+  return link.transition === "INSTANT_TRANSITION" || link.transition === "DISSOLVE" || !!direction(link) || usesSmartAnimate(link);
 }
 
 /** Sample the damped step response over its settling time, then fit it to the link duration. */
