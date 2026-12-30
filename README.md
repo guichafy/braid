@@ -85,6 +85,8 @@ pnpm tauri:build
 | `pnpm check:harness` | Integrity check for `AGENTS.md`, skills, IPC parity, and MCP tool counts |
 | `pnpm icons` | Regenerates desktop app icons after editing `src/assets/braid.svg` |
 
+CI builds the native vault adapter on macOS, Windows and Linux. The [vault test](docs/testes-e-qualidade.md#cofre-nos-três-sistemas) runs in memory on all three systems.
+
 Optional suites (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-refresh`, `pnpm test:compat`), fixture/snapshot maintenance, and Semgrep checks (`pnpm lint:semgrep`, `pnpm test:semgrep`) are documented in [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md).
 
 ## Documentation
