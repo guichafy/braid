@@ -39,6 +39,8 @@ test("ACP changes also check turn isolation and configuration outside the acp mo
 for (const [file, included, excluded] of [
   ["src/agent/ScreenPicker.tsx", ["code-ux"], "run-project"],
   ["src/agent/AgentMarkdown.tsx", ["code-ux", "chat-history"], "dev-server"],
+  ["src/agent/AgentPanel.tsx", ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server", "navigation", "template", "shadcn-canvas"], "tokens"],
+  ["src/agent/useAgent.ts", ["chat-history", "code-ux"], "navigation"],
   ["src/agent/CodeBrowser.tsx", ["code-ux", "navigation", "run-project", "dev-server", "design-start"], "commands"],
   ["src/shell/RunProject.tsx", ["run-project", "new-project", "dev-server", "navigation"], "plugins"],
   ["src/shell/useLanding.ts", ["new-project", "navigation"], "plugins"],

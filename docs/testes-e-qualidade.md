@@ -17,7 +17,7 @@ O [seletor](../scripts/test-affected.mjs) compara a árvore de trabalho com a ba
 | --- | --- |
 | Em qualquer execução, inclusive sem alterações | Harness e todos os testes Node. Em geral, isso basta para documentação, testes Node e mudanças só em `scripts` do `package.json`. |
 | Interface ou spec do Studio | Um build e a união dos specs alterados e dos fluxos afetados em `desktop`. O Editor e os protótipos compartilham `grid-prototype`, que cobre também edições pendentes de Grid e Auto Layout. |
-| Agente, Rodar projeto e Design System | O seletor distingue, por exemplo, o seletor de telas do navegador, a barra de execução da abertura de projeto e a galeria de componentes do editor de temas. Arquivos compartilhados como `App.tsx` e `tests/studio/tauri.mjs` continuam selecionando todo o Studio em `desktop`. |
+| Agente, Rodar projeto e Design System | Cada componente seleciona os fluxos relacionados. Além dos testes comuns do agente, `AgentPanel.tsx` inclui baseline (`navigation`), implementação por seção (`template`) e anexos do Canvas (`shadcn-canvas`). Arquivos compartilhados como `App.tsx` e `tests/studio/tauri.mjs` selecionam todo o Studio em `desktop`. |
 | Módulos Rust | Testes da biblioteca filtrados pelos módulos, incluindo integrações locais. ACP inclui `prompt_tests` e `acp_config_tests`. Editor e Figma também executam `test:figma`. Templates web selecionam `workspace::web_app`. |
 | Contratos IPC, dependências da raiz ou caminho desconhecido na raiz | Studio em `desktop`, Rust e integrações locais. |
 | Regras ou casos do Semgrep | Testes das regras e análise do projeto com `uv`. |
