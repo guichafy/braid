@@ -86,7 +86,7 @@ Se o projeto tem um `components.json` válido na pasta aberta e o perfil shadcn 
 - **Ver detalhes** abre **Plugins**.
 - **Agora não** guarda a resposta nos dados do app, para este projeto e o padrão do shadcn/ui. A ação continua em **Plugins**.
 
-Se o projeto foi conectado e o agente não, o aviso mostra o motivo e oferece **Tentar de novo**. Ele dá lugar às perguntas sobre a [conta do Codex](#entrar-no-codex) e o [repositório que configura o Devin](#repositório-que-configura-o-devin). O aviso não aparece em **Designer**, na prévia de templates, no simulador nem no Devin em `--cloud` ou `--sandbox`.
+Se o projeto foi conectado e o agente não, o aviso mostra o motivo e oferece **Tentar de novo**. Ele dá lugar às perguntas sobre a [conta do Codex](#entrar-no-codex) e o [repositório que configura o Devin](#repositório-que-configura-o-devin). O aviso não aparece em **Designer**, na prévia de templates, no simulador nem no Devin na nuvem ou em sandbox.
 
 O que foi incluído de **Encontrados no repositório** e a chave do **Braid** não dependem dessa conexão. Enquanto houver algo do repositório que não foi incluído ou que mudou desde a inclusão, uma linha no chat informa, por exemplo, “AGENTS.md não incluído” e leva a essa lista. Ela aparece também em projetos criados pelo Braid. Um arquivo de instruções não conta quando outro que foi incluído já traz todo o conteúdo dele, como o `CLAUDE.md` que importa o `AGENTS.md`. A lista e **O que o agente recebe** dizem em qual arquivo o conteúdo está. Se esse outro arquivo mudar e esperar uma revisão, os dois voltam a contar. Com um agente **Personalizado**, só os MCPs contam nessa linha, e **Este projeto usa shadcn/ui** separa os itens que ficam ligados só para os outros agentes.
 
@@ -106,7 +106,7 @@ O padrão de um Design System é editado em [**Configurações → Design System
 | **Codex** | Sim | Sim | Sim | Não |
 | **Devin CLI** local | Sim | Sim | Sim, no primeiro pedido | Não |
 | **Personalizado** | Não | Sim, e os remotos só se o agente aceitar | Não | Não |
-| Simulador e Devin em `--cloud` ou `--sandbox` | Não | Não | Não | Não |
+| Simulador e Devin na nuvem ou em sandbox | Não | Não | Não | Não |
 
 O agente de **Designer** e a prévia de templates também não recebem esses itens. O MCP do Braid é separado: vai sempre para os dois e, em **Desenvolvedor**, segue a chave do item **Braid**.
 
@@ -126,7 +126,7 @@ Um item com problema não impede a conexão. **O que o agente recebe** lista o q
 
 **Sessão** mostra os servidores enviados. Isso não garante que o provedor tenha iniciado os processos.
 
-O Devin ainda lê as skills de `.agents/skills` do repositório e, fora do `--sandbox`, recebe a lista das que não se aplicam à sessão. É um pedido em texto, não um bloqueio. Se não for possível montar a lista, o agente conecta e o Braid avisa.
+O Devin ainda lê as skills de `.agents/skills` do repositório e, fora do sandbox, recebe a lista das que não se aplicam à sessão. É um pedido em texto, não um bloqueio. Se não for possível montar a lista, o agente conecta e o Braid avisa.
 
 #### Mudanças e reconexão
 
@@ -394,7 +394,7 @@ No chat de **Designer** ou de **Desenvolvedor**, selecione o repositório e cliq
 
 ## Permissões e isolamento dos agentes locais
 
-Em **Configurar agente → Modo de permissão**, escolha como o agente pode agir em Designer e Desenvolvedor. O seletor vale para **Devin CLI** local (fora de `--cloud` e `--sandbox`), **Claude Code** e **Codex**, enquanto o Braid estiver aberto. Alterar apenas o modo preserva a página do Chrome e as mensagens visíveis. Os dois agentes recebem sessões novas no próximo pedido, sem o contexto anterior. As configurações globais das CLIs permanecem intactas.
+Em **Configurar agente → Modo de permissão**, escolha como o agente pode agir em Designer e Desenvolvedor. O seletor vale para **Devin CLI** local (fora da nuvem e do sandbox), **Claude Code** e **Codex**, enquanto o Braid estiver aberto. Alterar apenas o modo preserva a página do Chrome e as mensagens visíveis. Os dois agentes recebem sessões novas no próximo pedido, sem o contexto anterior. As configurações globais das CLIs permanecem intactas.
 
 | Modo | Devin CLI (local) | Claude Code — Desenvolvedor | Codex — Desenvolvedor |
 | --- | --- | --- | --- |
@@ -416,7 +416,7 @@ Toda conexão local com **Claude Code**, **Codex** ou **Devin CLI**, em **Design
 | Agente | Configuração pessoal | Configuração do repositório |
 | --- | --- | --- |
 | **Claude Code** e **Codex** | Fora | Fora, inclusive `CLAUDE.md`, `AGENTS.md`, regras de permissão e pastas de skills. Só entra o que foi [incluído em **Plugins**](#plugins-do-agente) |
-| **Devin CLI** local, com ou sem `--sandbox` | Fora, com as [exceções abaixo](#o-que-ainda-chega-ao-devin) | Parte entra, depois de [uma pergunta](#repositório-que-configura-o-devin) |
+| **Devin CLI** local, com ou sem sandbox | Fora, com as [exceções abaixo](#o-que-ainda-chega-ao-devin) | Parte entra, depois de [uma pergunta](#repositório-que-configura-o-devin) |
 | **Personalizado** e Devin em `--cloud` | Não são isolados | Não são isolados |
 
 **Regras de permissão.** Uma regra pessoal de permitir ou negar, como `Read(...)` em `permissions.deny`, não vale na sessão. No Claude Code e no Codex, as do projeto também não. Vale o [modo escolhido no Braid](#permissões-e-isolamento-dos-agentes-locais). Se você depende de uma regra que nega acesso a um arquivo, não conte com ela aqui.
@@ -449,11 +449,11 @@ O isolamento do Devin é parcial. Estas leituras continuam:
 - Pastas sem uso há 7 dias são removidas quando o app abre.
 - `--config` e `--process-model` são retirados dos argumentos.
 
-**Sandbox do Devin.** Com `--sandbox`, o Devin também roda neste computador e tem o mesmo isolamento: a opção só restringe os comandos do agente.
+**Sandbox do Devin.** O Devin continua local e o sandbox só restringe os comandos do agente. O Braid deixa o modo de permissão indisponível e não envia itens de plugins quando o sandbox é ativado por `--sandbox` ou por uma variável de sandbox não vazia. A configuração do agente tem precedência sobre o ambiente do app, mesmo quando está vazia. A interface recebe apenas a indicação de que o sandbox está ativo. A variável por si só não desativa a confirmação de gravações delegadas em modo Manual.
 
 - Para todo Devin local, o Braid copia da configuração da pessoa só a seção `sandbox`: os domínios permitidos e bloqueados, o modo de rede e os comandos liberados para rodar fora do sandbox. Uma organização pode exigir o sandbox mesmo sem a opção.
 - A seção vem do arquivo de `--config` ou, sem essa opção, do `config.json` pessoal, que o app nunca altera.
-- Se o arquivo existir e não puder ser lido ou entendido, o Devin com `--sandbox` ou `DEVIN_SANDBOX` não conecta, e o app explica o motivo. Sem eles, o Devin conecta sem a seção.
+- Se o arquivo existir e não puder ser lido ou entendido, o Devin com sandbox solicitado não conecta, e o app explica o motivo. Sem essa solicitação, o Devin conecta sem a seção.
 
 ### Repositório que configura o Devin
 
@@ -470,7 +470,7 @@ O aceite tem limites:
 - Os scripts que um hook ou MCP chama fora dessas pastas não são conferidos.
 - O conteúdo dos plugins que o Devin baixa não é conferido e pode mudar sem nova pergunta.
 
-A pergunta também vale para o Devin com `--sandbox`, porque os MCPs e os hooks do repositório rodam fora do sandbox, e para um agente **Personalizado** cujo programa seja `devin` com o argumento `acp`. Um script ou atalho com outro nome que inicie o Devin não é reconhecido, e nesse caso o app não pergunta. Os outros agentes, o simulador e o Devin em `--cloud` conectam sem ela. A prévia de templates usa uma pasta temporária vazia. Se ela estiver dentro de um repositório que configura o Devin, a geração é recusada com o motivo.
+A pergunta também vale para o Devin em sandbox, porque os MCPs e os hooks do repositório rodam fora do sandbox, e para um agente **Personalizado** cujo programa seja `devin` com o argumento `acp`. Um script ou atalho com outro nome que inicie o Devin não é reconhecido, e nesse caso o app não pergunta. Os outros agentes, o simulador e o Devin em `--cloud` conectam sem ela. A prévia de templates usa uma pasta temporária vazia. Se ela estiver dentro de um repositório que configura o Devin, a geração é recusada com o motivo.
 
 ### Entrar no Codex
 

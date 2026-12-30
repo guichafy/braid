@@ -1330,7 +1330,7 @@ fn compare_acp_config_update(
 
 #[tauri::command]
 async fn update_acp_config(
-    config: AcpHarnessConfig,
+    mut config: AcpHarnessConfig,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AcpConfigUpdate> {
     let _turn = state.reserve_turn()?;
@@ -1338,6 +1338,7 @@ async fn update_acp_config(
         let workspace = state.workspace.lock();
         (workspace.acp_config.clone(), workspace.target_repo_path.clone())
     };
+    config.keep_sandbox_setting(&previous);
     // Before anything is saved, so that after a failure the agent of before still works.
     let trust = AdapterTrustStore::default_store()?;
     state.adapters.ensure(&config, &trust, project.as_deref(), || {}).await?;

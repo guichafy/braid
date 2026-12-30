@@ -235,10 +235,11 @@ pub async fn diagnose(mut config: AcpHarnessConfig, exe: PathBuf) -> AppResult<D
 
 #[tauri::command]
 pub(crate) async fn diagnose_agent(
-    config: AcpHarnessConfig,
+    mut config: AcpHarnessConfig,
     state: tauri::State<'_, ManagedAppState>,
 ) -> AppResult<Diagnostic> {
     let _turn = state.reserve_turn()?;
+    config.keep_sandbox_setting(&state.workspace.lock().acp_config);
     diagnose(config, std::env::current_exe().map_err(|_| unavailable())?).await
 }
 

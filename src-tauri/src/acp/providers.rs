@@ -305,13 +305,14 @@ pub fn is_devin_cloud(config: &AcpHarnessConfig) -> bool {
         && has_cloud_arg(&config.args)
 }
 
+fn has_sandbox_arg(config: &AcpHarnessConfig) -> bool {
+    config.args.iter().any(|arg| arg == "--sandbox" || arg.starts_with("--sandbox="))
+}
+
 pub fn is_devin_sandbox(config: &AcpHarnessConfig) -> bool {
     !config.use_mock_agent
         && config.effective_provider() == AgentProvider::Devin
-        && config
-            .args
-            .iter()
-            .any(|arg| arg == "--sandbox" || arg.starts_with("--sandbox="))
+        && (has_sandbox_arg(config) || super::protocol::sandbox_env(&config.env))
 }
 
 /// Why nothing that the person turned on is sent. In the cloud, the files do not exist. With `--sandbox` they do,
@@ -424,7 +425,8 @@ pub fn enforces_manual_write_guard(config: &AcpHarnessConfig, area: Mode) -> boo
     if config.use_mock_agent || area != Mode::Code {
         return false;
     }
-    if is_devin_cloud(config) || is_devin_sandbox(config) {
+    // The environment alone must not turn off Manual confirmation for delegated writes.
+    if is_devin_cloud(config) || (is_local_devin(config) && has_sandbox_arg(config)) {
         return false;
     }
     matches!(
@@ -784,6 +786,43 @@ mod tests {
             AgentProvider::Custom
         );
         assert_eq!(infer_provider("", &[]), AgentProvider::Custom);
+    }
+
+    #[test]
+    fn devin_sandbox_from_settings_or_the_app_disables_items_and_mode() {
+        const NAME: &str = "DEVIN_SANDBOX";
+        // Exercise inheritance without changing the environment of parallel tests.
+        if std::env::var_os(NAME).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("devin_sandbox_from_settings_or_the_app")
+                .env(NAME, "1")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let inherited = !std::env::var_os(NAME).unwrap().is_empty();
+        for (setting, enabled) in [(None, inherited), (Some(""), false), (Some("1"), true)] {
+            let mut config = AcpHarnessConfig::default();
+            if let Some(value) = setting {
+                config.env.insert(NAME.into(), value.into());
+            }
+            assert_eq!(refuses_items(&config).is_some(), enabled);
+            assert_eq!(target_acp_mode(&config, Mode::Code).unwrap().is_none(), enabled);
+            assert!(enforces_manual_write_guard(&config, Mode::Code));
+            assert!(is_local_devin(&config));
+            let mut message = serde_json::to_value(&config).unwrap();
+            assert_eq!(message["devinSandboxEnv"], enabled);
+            assert!(message["env"].get(NAME).is_none());
+            message["devinSandboxEnv"] = serde_json::json!(!enabled);
+            let mut updated: AcpHarnessConfig = serde_json::from_value(message).unwrap();
+            updated.keep_sandbox_setting(&config);
+            assert!(updated.env == config.env);
+            assert_eq!(is_devin_sandbox(&updated), enabled);
+            config.provider = Some(AgentProvider::Custom);
+            assert_eq!(refuses_items(&config).is_some(), enabled);
+            config.binary = "wrapper".into();
+            assert!(refuses_items(&config).is_none());
+        }
     }
 
     #[test]

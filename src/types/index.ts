@@ -1005,6 +1005,7 @@ export interface AgentDiagnosticReport {
 }
 
 export interface AcpHarnessConfig {
+  readonly devinSandboxEnv?: boolean;
   provider?: AgentProvider;
   binary: string;
   args: string[];

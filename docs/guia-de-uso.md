@@ -308,7 +308,7 @@ Os projetos criados pelo Braid já seguem o padrão. Nos demais, a pessoa [conec
 - **Suas regras de permissão não valem no Claude Code, no Codex nem no Devin local.** Uma regra pessoal que nega acesso a um arquivo não o protege aqui. As do repositório só contam no Devin. Vale o [modo de permissão](code-e-agente.md#permissões-e-isolamento-dos-agentes-locais) escolhido no Braid.
 - **No Devin local, o isolamento é parcial.** Algumas skills, regras e plugins seus e do repositório [ainda chegam](code-e-agente.md#o-que-ainda-chega-ao-devin).
 - **Um agente Personalizado não é isolado.** Ele recebe daqui só os MCPs e continua usando a própria configuração.
-- **O simulador e o Devin com `--cloud` ou `--sandbox`** não recebem os itens desta aba, exceto o **Braid**, quando está ligado.
+- **O simulador e o Devin na nuvem ou em sandbox (ativado por argumento ou pelo ambiente)** não recebem os itens desta aba, exceto o **Braid**, quando está ligado.
 
 Duas perguntas podem aparecer no chat ao conectar. O Codex pede para [entrar na conta](code-e-agente.md#entrar-no-codex), porque o Braid não usa o login do terminal. E, quando o repositório configura o Devin, o Braid [pergunta antes de abri-lo](code-e-agente.md#repositório-que-configura-o-devin), porque ele executaria MCPs e hooks sem pedir. Essa pergunta tem limites: leia-os antes de aceitar.
 

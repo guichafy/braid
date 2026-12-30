@@ -2209,6 +2209,23 @@ test("another profile has its own offer, and only the ones of shadcn/ui have it"
   await expect(line).toBeVisible();
 });
 
+test("Devin sandbox from the app keeps the permission selector and offers unavailable after saving", async ({ page }) => {
+  await page.reload();
+  await page.evaluate(() => { window.openedWorkspace().acpConfig.devinSandboxEnv = true; });
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page, "app");
+  await expect(prompt(page)).toBeVisible();
+  await expect(offer(page)).toHaveCount(0);
+  await configureAgent(page, async (dialog) => {
+    const mode = dialog.getByRole("combobox", { name: "Modo de permissão" });
+    await expect(mode).toBeDisabled();
+    await mode.scrollIntoViewIfNeeded();
+    await review(page, "devin-sandbox");
+  });
+  await expect(developer(page).getByTitle("Configurar agente")).not.toContainText("Manual");
+  await expect(offer(page)).toHaveCount(0);
+});
+
 test("the notices are only for the agent of Desenvolvedor that receives the items", async ({ page }) => {
   await setRepository(page, [repositoryItem("instructions:AGENTS.md"), repositoryItem("mcp:docs")]);
   const design = chat(page, "Designer");

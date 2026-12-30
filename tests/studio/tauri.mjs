@@ -1058,7 +1058,7 @@ export function installTauri() {
     const flag = (name) => isDevin && config.args.some((arg) => arg === name || arg.startsWith(name + "="));
     const refused = config.useMockAgent ? "O simulador não recebe estes itens"
       : flag("--cloud") ? "O Devin na nuvem não recebe estes itens"
-      : flag("--sandbox") ? "O Devin em sandbox não recebe estes itens" : null;
+      : flag("--sandbox") || (isDevin && config.devinSandboxEnv) ? "O Devin em sandbox não recebe estes itens" : null;
     const agent = { devin: "Devin", codex: "Codex" }[provider];
     const formats = { command: "comandos de plugin", agent: "subagentes de plugin", hook: "hooks" };
     const notTaken = (kind) => provider === "custom" ? kind === "mcp" ? null : "O agente Personalizado só recebe MCPs"
@@ -2359,6 +2359,7 @@ export function installTauri() {
         }
         case "update_acp_config": {
           const stored = args.config;
+          if (workspace.acpConfig.devinSandboxEnv) stored.devinSandboxEnv = true;
           await installAdapter(stored, () => {});
           const nextProvider = inferProvider(stored);
           const prevProvider = inferProvider(workspace.acpConfig);

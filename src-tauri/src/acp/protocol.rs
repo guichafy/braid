@@ -43,10 +43,51 @@ pub struct AcpHarnessConfig {
     /// When true, spawns Braid's built-in ACP v1 stdio simulator (uses the real JSON-RPC stdio client)
     pub use_mock_agent: bool,
     /// Optional extra environment variables (e.g. WINDSURF_API_KEY)
+    #[serde(flatten, with = "agent_env")]
     pub env: HashMap<String, String>,
 }
 
+pub(super) const DEVIN_SANDBOX: &str = "DEVIN_SANDBOX";
+
+pub(super) fn sandbox_env(env: &HashMap<String, String>) -> bool {
+    env.get(DEVIN_SANDBOX).map_or_else(
+        || std::env::var_os(DEVIN_SANDBOX).is_some_and(|value| !value.is_empty()),
+        |value| !value.is_empty(),
+    )
+}
+
+// Only the decision goes to the window. Never trust it on the way back.
+mod agent_env {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Input {
+        env: HashMap<String, String>,
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<HashMap<String, String>, D::Error> {
+        Ok(Input::deserialize(d)?.env)
+    }
+
+    pub fn serialize<S: serde::Serializer>(env: &HashMap<String, String>, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut out = s.serialize_map(Some(2))?;
+        out.serialize_entry("devinSandboxEnv", &sandbox_env(env))?;
+        let visible: HashMap<_, _> = env.iter().filter(|(name, _)| *name != DEVIN_SANDBOX).collect();
+        out.serialize_entry("env", &visible)?;
+        out.end()
+    }
+}
+
 impl AcpHarnessConfig {
+    pub(crate) fn keep_sandbox_setting(&mut self, previous: &Self) {
+        if self.effective_provider() == previous.effective_provider() {
+            if let Some(value) = previous.env.get(DEVIN_SANDBOX) {
+                self.env.entry(DEVIN_SANDBOX.into()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+
     pub fn effective_provider(&self) -> AgentProvider {
         self.provider
             .unwrap_or_else(|| super::providers::infer_provider(&self.binary, &self.args))

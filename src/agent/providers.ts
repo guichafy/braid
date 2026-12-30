@@ -84,12 +84,13 @@ export function isDevinCloud(
 }
 
 export function isDevinSandbox(
-  config: Pick<AcpHarnessConfig, "provider" | "binary" | "args" | "useMockAgent">,
+  config: AcpHarnessConfig,
 ): boolean {
   return (
     !config.useMockAgent &&
     resolveProvider(config) === "devin" &&
-    config.args.some((arg) => arg === "--sandbox" || arg.startsWith("--sandbox="))
+    (config.args.some((arg) => arg === "--sandbox" || arg.startsWith("--sandbox="))
+      || Boolean(config.env?.DEVIN_SANDBOX ?? config.devinSandboxEnv))
   );
 }
 
@@ -106,7 +107,7 @@ export function runsDevinRepository(config: Parameters<typeof isDevinCloud>[0]):
 
 /** Nothing that the person turned on is sent to it. The same rule as `refuses_items` in
  *  `src-tauri/src/acp/providers.rs`: another provider can have the same program. */
-export function refusesItems(config: Parameters<typeof isDevinCloud>[0]): boolean {
+export function refusesItems(config: AcpHarnessConfig): boolean {
   return config.useMockAgent
     || [config, { ...config, provider: undefined }].some((agent) => isDevinCloud(agent) || isDevinSandbox(agent));
 }

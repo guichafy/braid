@@ -91,7 +91,7 @@ Suítes opcionais (`pnpm test:template`, `pnpm test:browser`, `pnpm test:fast-re
 | Documento | Conteúdo |
 | --- | --- |
 | [docs/guia-de-uso.md](docs/guia-de-uso.md) | Projetos, templates, aparência, Designer, protótipos, copiar/colar com o Figma, imagens/instâncias, Design Systems, Code Connect e Biblioteca de componentes |
-| [docs/code-e-agente.md](docs/code-e-agente.md) | Fluxo em Desenvolvedor, navegador Chrome compartilhado, recuperação de capturas, Fast Refresh, comparação visual 1×, skills, sessão ACP (**Devin CLI**, **Claude Code**, **Codex**), permissões e isolamento |
+| [docs/code-e-agente.md](docs/code-e-agente.md) | Fluxo em Desenvolvedor, navegador Chrome compartilhado, recuperação de capturas, Fast Refresh, comparação visual 1×, skills, sessão ACP (**Devin CLI**, **Claude Code**, **Codex**), permissões, isolamento e sandbox do Devin |
 | [docs/temas-e-formulas.md](docs/temas-e-formulas.md) | Tema shadcn/ui, importação de CSS/presets, contraste, sincronização com o código e fórmulas de variáveis |
 | [docs/cli-e-mcp.md](docs/cli-e-mcp.md) | Inspeção e exportação via `braid-cli` sem janela, acesso MCP externo somente leitura e atividade MCP |
 | [docs/testes-e-qualidade.md](docs/testes-e-qualidade.md) | Suítes automatizadas, manutenção de fixtures, Semgrep e compatibilidade com arquivos reais do Figma |
