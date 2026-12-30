@@ -208,13 +208,17 @@ fn runner(program: &str, args: &[String]) -> Option<(Registry, &'static Options,
     }
 }
 
+fn too_long(command: &str, args: &[String]) -> bool {
+    command.len() + args.iter().map(|arg| arg.len() + 1).sum::<usize>() > MAX_COMMAND
+}
+
 /// Whether the command of a server is tied to a version.
 fn release(command: &str, args: &[String], env: &BTreeMap<String, String>) -> Release {
     static IMAGE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][\w./:-]*@sha256:[0-9a-f]{64}$").unwrap());
     static FOLDER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\$\{CLAUDE_PLUGIN_(?:ROOT|DATA)(?::-[^}]*)?\}").unwrap());
-    if command.len() + args.iter().map(|arg| arg.len() + 1).sum::<usize>() > MAX_COMMAND {
+    if too_long(command, args) {
         return Release::Loose("o comando é longo demais para o Braid conferir".into());
     }
     if FOLDER.replace_all(command, "").contains("${") {
@@ -443,6 +447,40 @@ pub(super) fn downloads(text: &str) -> Option<String> {
     found_in(&RUNNER, text).or_else(|| found_in(&DOWNLOADS, text))
 }
 
+/// Only a literal runtime selector on a directly pinned server is data. Keep the original
+/// arguments for execution and scan everything for wrappers, extra commands and shell text.
+fn review_args<'a>(command: &str, args: &'a [String]) -> &'a [String] {
+    let (prefix, value) = match args {
+        [prefix @ .., flag, value] if flag == "--runtime" => (prefix, value.as_str()),
+        [prefix @ .., last] if last.starts_with("--runtime=") => (prefix, &last["--runtime=".len()..]),
+        _ => return args,
+    };
+    let literal = !value.is_empty() && value.bytes().all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c));
+    if !literal || too_long(command, args) {
+        return args;
+    }
+    let Some((registry, options, skip)) = runner(&program(command), prefix) else {
+        return args;
+    };
+    let Some((package, flags)) = prefix[skip..].split_last() else {
+        return args;
+    };
+    if !flags.iter().all(|flag| options.flags.contains(&flag.as_str())) {
+        return args;
+    }
+    let name = program(bare(package));
+    let pinned = match registry {
+        Registry::Npm => npm_package(package).is_some_and(|(_, version)| is_exact(version)),
+        Registry::Python => PYTHON.is_match(package),
+        Registry::Image => false,
+    };
+    if pinned && !runs_others(&name) && !matches!(name.as_str(), "cmd" | "env" | "powershell" | "pwsh" | "xargs") {
+        prefix
+    } else {
+        args
+    }
+}
+
 /// Why a server of a plugin cannot be approved. Without the values of its variables.
 pub(super) fn refusal(spec: &McpSpec) -> Option<String> {
     match never_sent(spec) {
@@ -457,7 +495,7 @@ pub(super) fn refusal(spec: &McpSpec) -> Option<String> {
     let McpSpec::Local { command, args, env } = spec else {
         return None;
     };
-    match release(command, args, env) {
+    match release(command, review_args(command, args), env) {
         Release::Fixed => None,
         Release::Floating(_) => Some("o npm não tem a versão pedida do pacote".into()),
         Release::Loose(reason) => Some(reason),
@@ -474,6 +512,7 @@ pub(super) fn key_refusal(spec: &McpSpec) -> Option<String> {
     let McpSpec::Local { command, args, .. } = spec else {
         return None;
     };
+    let args = review_args(command, args);
     let started = runner(&program(command), args).and_then(|(registry, options, skip)| {
         let args = &args[skip..];
         Some(as_programs(registry, &options.packages(args)?, args))
@@ -585,6 +624,7 @@ pub(super) fn warnings(item: &Item) -> Vec<String> {
     let vector = |parts: &[&str]| parts.iter().map(|part| placed(part)).collect::<Option<Vec<_>>>();
     let (parts, env, words): (Vec<&str>, Vec<(&str, &str)>, _) = match &item.content {
         Content::Mcp(McpSpec::Local { command, args, env }) => {
+            let args = review_args(command, args);
             let parts: Vec<_> = std::iter::once(command).chain(args).map(String::as_str).collect();
             let words = vector(&parts);
             (parts, env.iter().map(|(name, value)| (&**name, &**value)).collect(), words)
@@ -810,6 +850,44 @@ mod tests {
             }
             Release::Loose(_) => "loose".into(),
         }
+    }
+
+    #[test]
+    fn a_runtime_name_is_data_for_a_pinned_server() {
+        for name in [
+            "npx", "bunx", "pnpx", "uvx", "pipx", "docker", "podman", "nerdctl", "dnx", "npx-cli.js", "npm-cli.js",
+            "npm", "pnpm", "yarn", "yarnpkg", "bun", "uv", "gem", "nix", "curl", "wget", "deno", "pip", "pip3", "go",
+            "cargo", "git",
+        ] {
+            let joined = format!("--runtime={name}");
+            for spec in [
+                local(&["npx", "-y", "one@1.0.0", "--runtime", name], &[]),
+                local(&["uvx", "one==1.0.0", &joined], &[]),
+            ] {
+                assert!(refusal(&spec).is_none());
+                assert!(key_refusal(&spec).is_none());
+                assert!(told_of(Content::Mcp(spec)).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_runtime_option_does_not_hide_an_indirect_command() {
+        for spec in [
+            local(&["sh", "-c", "docker"], &[]),
+            local(&["env", "npx", "one@1.0.0", "--runtime", "docker"], &[]),
+            local(&["cmd", "/c", "docker"], &[]),
+            local(&["npx", "one@latest", "--runtime", "docker"], &[]),
+            local(&["npx", "-p", "one@1.0.0", "env", "--runtime", "docker"], &[]),
+            local(&["npx", "one@1.0.0", "--runtime", "docker run"], &[]),
+            local(&["npx", "one@1.0.0", "--runtime", "pnpm", "dlx", "two"], &[]),
+            local(&["npx", "sh@1.0.0", "--runtime", "docker"], &[]),
+            local(&["npx", "one@1.0.0", "--runtime", "sh", "-c", "docker"], &[]),
+        ] {
+            assert!(refusal(&spec).is_some_and(|reason| !reason.is_empty()));
+        }
+        let spec = local(&["npx", "pnpm@9.0.0", "--runtime", "docker"], &[]);
+        assert!(key_refusal(&spec).is_some());
     }
 
     #[test]
