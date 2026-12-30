@@ -49,6 +49,7 @@ pub(crate) struct Built {
     folder: Option<SessionFolder>,
     /// Where its plugins write.
     data: Vec<PathBuf>,
+    digests: Vec<String>,
 }
 
 impl Built {
@@ -61,7 +62,7 @@ impl Built {
 
     /// Writes nothing when no item is on.
     pub fn place(self, store: &PluginStore) -> AppResult<Setup> {
-        let Some(folder) = self.folder else {
+        let Some(mut folder) = self.folder else {
             return Ok(self.setup);
         };
         for data in &self.data {
@@ -69,6 +70,8 @@ impl Built {
                 .private_folder(data)
                 .map_err(|_| not_saved(SESSION_FILES))?;
         }
+        let ids = self.digests.iter().map(String::as_str);
+        folder.holds = store.hold(ids.chain(std::iter::once(folder.name.as_str())))?;
         folder.place()?;
         Ok(Setup {
             folder: Some(Arc::new(folder)),
@@ -89,6 +92,7 @@ pub(crate) struct SessionFolder {
     pub files: Vec<PackageFile>,
     /// For errors.
     pub what: &'static str,
+    pub holds: Vec<fs::File>,
 }
 
 impl SessionFolder {
@@ -221,7 +225,10 @@ pub(super) fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Bu
     Ok(Built {
         setup,
         data: plugins.iter().map(|it| store.data(&it.name)).collect(),
+        digests: chosen.iter().filter(|it| it.package.kind != PackageKind::Repository)
+            .map(|it| it.digest.clone()).collect(),
         folder: Some(SessionFolder {
+            holds: Vec::new(),
             store: store.clone(),
             folder: store.sessions().to_owned(),
             name: set,
@@ -235,6 +242,7 @@ pub(super) fn build(store: &PluginStore, selected: &[&Selected]) -> AppResult<Bu
 /// Removes session folders that no session used for `older_than`, and what an interrupted save left. It
 /// is only a cleanup, so whatever fails stays for the next time.
 pub(crate) fn remove_stale(store: &PluginStore, older_than: Duration) {
+    let _ = store.remove_unused();
     let (files, sessions) = (store.files(), store.sessions());
     for folder in [&files, sessions] {
         if !matches!(store.has_folder(folder), Ok(true)) {
@@ -252,7 +260,7 @@ pub(crate) fn remove_stale(store: &PluginStore, older_than: Duration) {
             if name.starts_with(TEMPORARY) {
                 let _ = fs::remove_dir_all(&path);
             } else if folder == sessions && is_digest(&name) {
-                remove_session(sessions, &name, older_than);
+                store.idle_session(&name, || remove_session(sessions, &name, older_than));
             }
         }
     }
@@ -1639,6 +1647,9 @@ mod tests {
 
         age(&session, 30 * DAY);
         remove_stale(&store, DAY);
+        assert!(session.exists());
+        drop(setup);
+        remove_stale(&store, DAY);
         assert!(!session.exists());
 
         #[cfg(unix)]
@@ -1763,6 +1774,10 @@ mod tests {
         let (folder, root) = root();
         let store = at(&root);
         let files = store.save_files(&small("tools").files).unwrap();
+        store.update_default("team", |set| {
+            set.packages.insert("plugin:tools".into(), super::super::Approval { digest: files.clone(), ..Default::default() });
+            Ok(())
+        }).unwrap();
         let of = |name: &str| session(&assemble(&at(&root), &[small(name)]).unwrap());
         let [old, used, recent] = ["old", "used", "recent"].map(of);
         fs::write(root.join("data/old/cache"), "kept").unwrap();

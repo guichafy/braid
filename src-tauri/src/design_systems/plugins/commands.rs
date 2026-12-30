@@ -707,6 +707,19 @@ async fn delivery(state: &ManagedAppState) -> AppResult<Delivery> {
 }
 
 #[tauri::command]
+pub(crate) async fn get_braid_switch(state: State<'_, ManagedAppState>) -> AppResult<bool> {
+    let current = Current::of(&state.workspace.lock());
+    let store = state.plugins()?;
+    blocking(move || {
+        let project = store.read_project(current.opened()?)?;
+        match project.and_then(|state| state.braid) {
+            Some(on) => Ok(on),
+            None => Ok(store.read_default(&current.default_key)?.0.braid),
+        }
+    }).await
+}
+
+#[tauri::command]
 pub(crate) async fn get_agent_setup(
     scope: SetupScope,
     state: State<'_, ManagedAppState>,
@@ -2187,7 +2200,9 @@ pub(in crate::design_systems) mod tests {
 
     /// What a pull, or the agent itself, can do to the file of the repository.
     pub fn edit(screen: &Screen, change: impl FnOnce(&mut Option<Choice>)) {
-        change(&mut screen.state.workspace.lock().design_systems.active_mut().agent_toolkit);
+        let mut ws = screen.state.workspace.lock();
+        change(&mut ws.design_systems.active_mut().agent_toolkit);
+        ws.design_systems.save_to_path(&screen.repo).unwrap();
     }
 
     pub fn list_nothing_off(screen: &Screen) {

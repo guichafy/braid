@@ -17,7 +17,6 @@ use crate::acp::config_store::{cache_file_path, data_file_path, write_private_at
 use crate::design_systems::marketplace::Catalog;
 use crate::design_systems::{offers, shadcn_cli, DesignSystemProfile};
 use crate::error::{AppError, AppResult};
-use parking_lot::{Mutex, MutexGuard};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,9 +27,6 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// Only for this process: with the app opened twice, one can still lose what the other saved.
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 const STORE: &str = "plugins-v1";
 const FILES: &str = "files";
@@ -189,6 +185,10 @@ struct MovedKeys {
     old: Vec<KeyRef>,
 }
 
+fn retired(before: &BTreeMap<String, Approval>, after: &BTreeMap<String, Approval>) -> bool {
+    before.iter().any(|(key, old)| after.get(key).is_none_or(|it| it.digest != old.digest))
+}
+
 impl DefaultSet {
     /// Tells whether the packages changed since a project last saw them. `braid` stays out because it
     /// is only an initial value. Fields are named one by one, so that a new one does not change the
@@ -240,6 +240,111 @@ impl PluginStore {
 
     pub(super) fn vault(&self) -> &dyn Vault {
         &*self.vault
+    }
+
+    /// Lock a separate file: replacing a JSON file also replaces its lock.
+    pub(crate) fn lock_file(&self, name: &str) -> io::Result<fs::File> {
+        self.private_folder(&self.root)?;
+        let path = self.root.join(name);
+        if metadata(&path)?.is_some_and(|entry| !entry.is_file()) {
+            return Err(refused());
+        }
+        fs::File::options().read(true).write(true).create(true).truncate(false).open(path)
+    }
+
+    fn locks(&self) -> Self {
+        Self::at(self.root.with_extension("locks"))
+    }
+
+    fn writer(&self) -> AppResult<fs::File> {
+        let file = self.locks().lock_file("write.lock").map_err(|_| not_saved("as escolhas de plugins"))?;
+        file.lock().map_err(|_| not_saved("as escolhas de plugins"))?;
+        Ok(file)
+    }
+
+    /// Shared by open sessions and approvals in progress. Opening and retiring a lock file both
+    /// happen under the writer lock, so a new holder cannot lock a file we just unlinked.
+    pub(crate) fn hold<'a>(&self, ids: impl Iterator<Item = &'a str>) -> AppResult<Vec<fs::File>> {
+        let _guard = self.writer()?;
+        ids.map(|id| self.hold_locked(id)).collect()
+    }
+
+    fn hold_locked(&self, id: &str) -> AppResult<fs::File> {
+        if !is_digest(id) {
+            return Err(invalid("Identificador de versão inválido."));
+        }
+        let failed = |_| not_saved("a versão do pacote");
+        let file = self.locks().lock_file(&format!("{id}.lock")).map_err(failed)?;
+        file.lock_shared().map_err(failed)?;
+        Ok(file)
+    }
+
+    pub(crate) fn stage(&self, files: &[PackageFile]) -> AppResult<(String, fs::File)> {
+        let _guard = self.writer()?;
+        let id = self.save_files(files)?;
+        let hold = self.hold_locked(&id)?;
+        Ok((id, hold))
+    }
+
+    /// If even one state is unreadable, we cannot tell which versions are safe to remove.
+    pub(super) fn remove_unused(&self) -> AppResult<()> {
+        if !self.has_folder(&self.files()).unwrap_or(false) {
+            return Ok(());
+        }
+        let guard = self.writer()?;
+        self.prune(&guard).map_err(|_| not_read("as versões dos plugins"))
+    }
+
+    fn prune(&self, _guard: &fs::File) -> io::Result<()> {
+        let mut used = BTreeSet::new();
+        for folder in [DEFAULTS, PROJECTS] {
+            let path = self.root.join(folder);
+            if !self.has_folder(&path)? {
+                continue;
+            }
+            for entry in fs::read_dir(path)? {
+                let path = entry?.path();
+                if path.extension().is_none_or(|ext| ext != "json") {
+                    continue;
+                }
+                if folder == DEFAULTS {
+                    let set: DefaultSet = self.read_json(&path, MAX_STATE_BYTES)?.ok_or_else(refused)?;
+                    used.extend(set.packages.into_values().map(|it| it.digest));
+                } else {
+                    let state: ProjectState = self.read_json(&path, MAX_STATE_BYTES)?.ok_or_else(refused)?;
+                    used.extend(state.packages.into_values().flat_map(|set| set.into_values().map(|it| it.digest)));
+                }
+            }
+        }
+        if !self.has_folder(&self.files())? {
+            return Ok(());
+        }
+        for entry in fs::read_dir(self.files())? {
+            let entry = entry?;
+            let Ok(id) = entry.file_name().into_string() else { continue };
+            if !is_digest(&id) || used.contains(&id) || !entry.file_type()?.is_dir() {
+                continue;
+            }
+            self.if_idle(&id, || { let _ = fs::remove_dir_all(entry.path()); });
+        }
+        Ok(())
+    }
+
+    fn if_idle(&self, id: &str, remove: impl FnOnce()) {
+        let name = format!("{id}.lock");
+        let locks = self.locks();
+        let Ok(lock) = locks.lock_file(&name) else { return };
+        if lock.try_lock().is_ok() {
+            remove();
+            drop(lock);
+            let _ = fs::remove_file(locks.root.join(name));
+        }
+    }
+
+    pub(super) fn idle_session(&self, id: &str, remove: impl FnOnce()) {
+        if let Ok(_guard) = self.writer() {
+            self.if_idle(id, remove);
+        }
     }
 
     pub(super) fn files(&self) -> PathBuf {
@@ -347,7 +452,7 @@ impl PluginStore {
     }
 
     /// Puts a damaged default aside and saves the one that takes its place. Without it, the next reading would
-    /// find no file and answer with every item of the app on. Only for who already has `WRITE_LOCK`.
+    /// find no file and answer with every item of the app on. Only while holding the store lock.
     pub fn restart_default(&self, key: &str, set: &DefaultSet) -> AppResult<()> {
         let path = self.default_path(key);
         let aside = path.with_extension("damaged.json");
@@ -382,6 +487,9 @@ impl PluginStore {
             match is_damaged {
                 true => self.restart_default(key, &set)?,
                 false => self.save_default(key, &set)?,
+            }
+            if retired(&saved.0.packages, &set.packages) {
+                let _ = self.prune(guard);
             }
             Ok(set)
         })
@@ -466,18 +574,23 @@ impl PluginStore {
                 self.set_aside(&path, &path.with_extension("damaged.json"), PROJECT_STATE)?;
             }
             self.save_project(repo, &state)?;
+            if saved.is_some_and(|old| old.packages.iter().any(|(profile, set)| {
+                state.packages.get(profile).is_none_or(|next| retired(set, next))
+            })) {
+                let _ = self.prune(guard);
+            }
             Ok(state)
         })
     }
 
-    /// Runs a change with `WRITE_LOCK`. After it, without the lock, takes from the vault what nobody names: the old
+    /// Runs a change with the store locked. After it, without the lock, takes from the vault what nobody names: the old
     /// keys, or the copies when it failed. What the vault does not remove does not undo what was saved.
     fn move_keys<T>(
         &self,
-        change: impl FnOnce(&mut MutexGuard<()>, &mut MovedKeys) -> AppResult<T>,
+        change: impl FnOnce(&fs::File, &mut MovedKeys) -> AppResult<T>,
     ) -> AppResult<T> {
         let mut moved = MovedKeys::default();
-        let done = change(&mut WRITE_LOCK.lock(), &mut moved);
+        let done = change(&self.writer()?, &mut moved);
         for key in if done.is_ok() { moved.old } else { moved.copied } {
             self.remove_unnamed(&key);
         }
@@ -488,7 +601,7 @@ impl PluginStore {
     /// saved its name meanwhile. When nobody can tell, it stays: a value left behind is better than a lost key.
     pub(super) fn remove_unnamed(&self, key: &KeyRef) {
         let is_named = {
-            let _guard = WRITE_LOCK.lock();
+            let Ok(_guard) = self.writer() else { return };
             self.is_named(key)
         };
         if matches!(is_named, Ok(false)) {
@@ -515,7 +628,7 @@ impl PluginStore {
     /// person, and so `is_same` tells whether what was read is still there.
     fn copy_keys(
         &self,
-        guard: &mut MutexGuard<()>,
+        guard: &fs::File,
         moved: &mut MovedKeys,
         copies: Vec<(KeyRef, Option<KeyRef>)>,
         is_same: impl FnOnce() -> AppResult<bool>,
@@ -524,18 +637,17 @@ impl PluginStore {
             return Ok(copies.into_iter().map(|(to, _)| to).collect());
         }
         let mut lost = Vec::new();
-        MutexGuard::unlocked(guard, || -> AppResult<()> {
-            for (to, from) in copies {
-                let value = from.map(|from| self.vault.get(&from.id())).transpose()?.flatten();
-                let Some(value) = value else {
-                    lost.push(to);
-                    continue;
-                };
-                self.vault.set(&to.id(), &value)?;
-                moved.copied.push(to);
-            }
-            Ok(())
-        })?;
+        guard.unlock().map_err(|_| invalid(CHANGED))?;
+        for (to, from) in copies {
+            let value = from.map(|from| self.vault.get(&from.id())).transpose()?.flatten();
+            let Some(value) = value else {
+                lost.push(to);
+                continue;
+            };
+            self.vault.set(&to.id(), &value)?;
+            moved.copied.push(to);
+        }
+        guard.lock().map_err(|_| invalid(CHANGED))?;
         match is_same()? {
             true => Ok(lost),
             false => Err(invalid(CHANGED)),
@@ -545,7 +657,7 @@ impl PluginStore {
     /// Writes the name of a key that the vault now has, or no longer has. Refuses if what was approved is another
     /// content by now.
     pub(super) fn note_key(&self, key: &KeyRef, is_saved: bool) -> AppResult<()> {
-        let _guard = WRITE_LOCK.lock();
+        let _guard = self.writer()?;
         match &key.scope {
             KeyScope::Default(default) => {
                 let mut set = self.default_set(default)?;
@@ -588,7 +700,7 @@ impl PluginStore {
         &self,
         change: impl FnOnce(&mut Catalog) -> AppResult<T>,
     ) -> AppResult<T> {
-        let _guard = WRITE_LOCK.lock();
+        let _guard = self.writer()?;
         let (mut catalog, is_damaged) = self.read_market()?;
         let answer = change(&mut catalog)?;
         if is_damaged {
@@ -1130,6 +1242,30 @@ mod tests {
     }
 
     /// Designer and Desenvolvedor can connect at the same time.
+    #[test]
+    fn cleanup_defers_to_a_pending_approval_or_unreadable_state() {
+        let (_folder, store) = store();
+        let (id, pending) = store.stage(&package()).unwrap();
+        store.remove_unused().unwrap();
+        assert!(store.load_files(&id).is_ok());
+        drop(pending);
+        let path = store.default_path("team");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{").unwrap();
+        assert!(store.remove_unused().is_err());
+        assert!(store.load_files(&id).is_ok());
+    }
+
+    #[test]
+    fn another_process_cannot_write_during_an_update() {
+        let (folder, store) = store();
+        store.update_project(folder.path(), |_| {
+            let file = store.locks().lock_file("write.lock").unwrap();
+            assert!(matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
+            Ok(())
+        }).unwrap();
+    }
+
     #[test]
     fn changes_to_a_project_at_the_same_time_are_all_kept() {
         let (folder, _) = store();

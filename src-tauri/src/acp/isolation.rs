@@ -53,14 +53,12 @@ const CODEX_LEFTOVERS: [&str; 6] = [
 ];
 
 /// Every session of Codex reads the same `config.toml`, which has the folder that this session opens.
-static CODEX_START: LazyLock<Arc<Mutex<CodexSessions>>> = LazyLock::new(Default::default);
+static CODEX_START: LazyLock<Arc<Mutex<BTreeMap<PathBuf, fs::File>>>> = LazyLock::new(Default::default);
 
-/// What this process already wrote in each `codex-home`. If the server of Codex restarts, it reads the
-/// file again for a session that is not the last one.
-#[derive(Default)]
-pub(crate) struct CodexSessions(BTreeMap<PathBuf, CodexOff>);
+/// Both guards stay with the handshake until Codex has read its configuration.
+pub(crate) type CodexStart = (OwnedMutexGuard<BTreeMap<PathBuf, fs::File>>, fs::File);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct CodexOff {
     projects: BTreeSet<String>,
     skills: Skills,
@@ -77,7 +75,7 @@ pub(crate) struct Isolation {
     pub unset: Vec<&'static str>,
     /// They go before the ones of the agent.
     pub args: Vec<String>,
-    lock: Option<OwnedMutexGuard<CodexSessions>>,
+    lock: Option<CodexStart>,
     devin: Option<DevinHome>,
     skills: SkillNames,
     /// `CODEX_HOME` of a session.
@@ -141,7 +139,7 @@ impl Isolation {
     }
 
     /// Keep it until the agent answers `session/new`: only then it has read its files.
-    pub fn take_lock(&mut self) -> Option<OwnedMutexGuard<CodexSessions>> {
+    pub fn take_lock(&mut self) -> Option<CodexStart> {
         self.lock.take()
     }
 }
@@ -236,11 +234,33 @@ async fn prepare_files(
             let mut lock = CODEX_START.clone().lock_owned().await;
             // The lock goes along, so that a cancelled connection does not release it in the middle of the write.
             blocking(CODEX_CONFIG, move || {
-                let off = lock.0.entry(folder.clone()).or_default();
+                let coordination = folder.with_extension("sessions");
+                let store = private_store(&coordination);
+                let failed = |_| not_saved(CODEX_CONFIG);
+                let start = store.lock_file("start.lock").map_err(failed)?;
+                start.lock().map_err(failed)?;
+                // Only the first process after everyone closed can forget the previous exclusions.
+                let live = store.lock_file("live.lock").map_err(failed)?;
+                let path = coordination.join("excluded.json");
+                let mut off = match live.try_lock() {
+                    Ok(()) => {
+                        live.unlock().map_err(failed)?;
+                        CodexOff::default()
+                    }
+                    Err(fs::TryLockError::WouldBlock) => {
+                        let bytes = fs::read(&path).map_err(failed)?;
+                        serde_json::from_slice(&bytes).map_err(|_| not_saved(CODEX_CONFIG))?
+                    }
+                    Err(_) => return Err(not_saved(CODEX_CONFIG)),
+                };
                 off.projects.insert(text(&cwd)?.to_owned());
                 // Also replaces where a link led for an earlier session.
                 off.skills.extend(found);
-                let config = codex_config(off, shared.as_deref(), key);
+                let config = codex_config(&off, shared.as_deref(), key);
+                let bytes = serde_json::to_vec(&off).map_err(|_| not_saved(CODEX_CONFIG))?;
+                write_private_atomic(&path, &bytes).map_err(|_| not_saved(CODEX_CONFIG))?;
+                live.lock_shared().map_err(failed)?;
+                lock.insert(folder.clone(), live);
                 let written = private_store(&folder)
                     .private_folder(&folder)
                     .and_then(|()| remove_codex_leftovers(&folder))
@@ -255,7 +275,7 @@ async fn prepare_files(
                 write_private_atomic(&folder.join("config.toml"), config.as_bytes())
                     .map_err(|_| not_saved(CODEX_CONFIG))?;
                 Ok(Isolation {
-                    lock: Some(lock),
+                    lock: Some((lock, start)),
                     skills,
                     codex: Some(folder.clone()),
                     ..codex_environment(&folder)?
@@ -963,9 +983,11 @@ fn devin_home(
         sent,
         personal.to_string_lossy()
     ]);
-    let folder = store.sessions().join(hex(&Sha256::digest(set.to_string())));
+    let id = hex(&Sha256::digest(set.to_string()));
+    let folder = store.sessions().join(&id);
     let home = DevinHome {
         own: SessionFolder {
+            holds: store.hold(std::iter::once(id.as_str()))?,
             store: store.clone(),
             folder: folder.clone(),
             name: "devin".into(),
@@ -1453,6 +1475,30 @@ mod tests {
     }
 
     /// Codex reads the file again when its server restarts, with the sessions of other folders open.
+    #[tokio::test]
+    async fn codex_keeps_the_restrictions_of_another_process() {
+        let root = std::env::current_dir().unwrap();
+        if root.ends_with("second-braid") {
+            let config = config(AgentProvider::Codex);
+            prepare(&config, Mode::Code, &root.join("home"), &root.join("data"), &root.join("other"), &Setup::default()).await.unwrap();
+            return;
+        }
+        let mut place = Place::new();
+        let root = place.root.join("second-braid");
+        place.data = root.join("data");
+        for dir in ["other", "home", "data"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let skill = place.put("outer/repo/.agents/skills/own/SKILL.md", "");
+        place.codex_config(&Setup::default()).await;
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(root).arg("codex_keeps_the_restrictions_of_another_process").output().unwrap();
+        assert!(child.status.success());
+        let config = fs::read_to_string(place.data.join("codex-home/config.toml")).unwrap();
+        assert_eq!(config.matches("[projects.").count(), 2);
+        assert!(is_off(&config, &skill));
+    }
+
     #[tokio::test]
     async fn codex_config_keeps_what_the_open_sessions_need() {
         let mut place = Place::new();

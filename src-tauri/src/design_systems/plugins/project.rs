@@ -466,6 +466,15 @@ impl Place<'_> {
         if now.repo != current.repo || now.profile != current.profile || now.choice != *before {
             return Err(invalid(MOVED));
         }
+        // A save replaces the file of all profiles, including ones open in another copy.
+        use crate::design_systems::DesignSystemStore;
+        fn choices(ds: &DesignSystemStore) -> BTreeMap<&str, &Choice> {
+            ds.profiles.iter().filter_map(|it| Some((it.id.as_str(), it.agent_toolkit.as_ref()?))).collect()
+        }
+        let disk = DesignSystemStore::load_from_path(current.opened()?).map_err(|_| invalid(MOVED))?;
+        if disk.as_ref().map(choices).unwrap_or_default() != choices(&ws.design_systems) {
+            return Err(invalid("As escolhas de plugins mudaram no disco. Reabra o projeto antes de continuar."));
+        }
         let mut next = ws.design_systems.clone();
         next.active_mut().agent_toolkit = choice;
         crate::commit_design_systems(&mut ws, next)
@@ -787,6 +796,8 @@ impl Place<'_> {
             true => Ok(()),
             false => Err(invalid("O que estava aprovado mudou depois desta revisão. Revise de novo.")),
         };
+        // Copying keys may release the writer lock before the approval is saved.
+        let _hold = self.store.hold(std::iter::once(plugin.digest.as_str()))?;
         let (on, digest) = (plugin.on.clone(), plugin.digest.clone());
         // Only now, so that a review that nobody approved leaves nothing behind.
         let save = || match self.store.save_files(files)? == digest {
@@ -1209,6 +1220,23 @@ mod tests {
     use serde_json::{json, Value};
 
     #[tokio::test]
+    async fn another_copy_cannot_overwrite_a_newer_project_choice() {
+        let screen = Screen::new();
+        screen.connect().await;
+        screen.in_project(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+        let mut newer = screen.state.workspace.lock().design_systems.clone();
+        for profile in ["shadcn-ui", "shadcn-base-ui"] {
+            newer.set_active(profile).unwrap();
+            newer.active_mut().agent_toolkit = Some(Choice::default());
+            newer.save_to_path(&screen.repo).unwrap();
+            assert!(screen.set(TEAM, &["skill:lint"]).await.is_err(), "{profile}");
+            let saved = DesignSystemStore::load_from_path(&screen.repo).unwrap().unwrap();
+            assert_eq!(saved.active().agent_toolkit, Some(Choice::default()));
+            newer.active_mut().agent_toolkit = None;
+        }
+    }
+
+    #[tokio::test]
     async fn an_approval_never_turns_on_items_of_another_version() {
         let screen = Screen::new();
         screen.connect().await;
@@ -1374,11 +1402,9 @@ mod tests {
         assert_eq!(state_of(&setup, "plugin:team/skill:lint"), "on");
         assert_eq!(state_of(&setup, "plugin:team/skill:test"), "off");
         // Another person takes it out of the choice: it is off, and still there.
-        {
-            let mut ws = screen.state.workspace.lock();
-            let choice = ws.design_systems.active_mut().agent_toolkit.as_mut().unwrap();
-            choice.packages.remove(TEAM).unwrap();
-        }
+        edit(&screen, |choice| {
+            choice.as_mut().unwrap().packages.remove(TEAM).unwrap();
+        });
         assert_eq!(state_of(&screen.get().await, "plugin:team/skill:lint"), "off");
         let setup = screen.set(TEAM, &["skill:lint"]).await.unwrap();
         assert_eq!(state_of(&setup, "plugin:team/skill:lint"), "on");

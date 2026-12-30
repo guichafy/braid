@@ -54,7 +54,8 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
   const [preview, setPreview] = useState<MarketplacePreview>();
   const [removing, setRemoving] = useState("");
   const [sourceError, setSourceError] = useState("");
-  const { sources, damaged } = setup.market;
+  const { sources, damaged, sourceLimit } = setup.market;
+  const full = sources.filter((source) => source.custom).length >= sourceLimit;
   const enabled = sources.filter((s) => s.enabled).map((s) => s.id);
   const enabledKey = enabled.join(",");
   const loading = !ready || waiting > 0;
@@ -124,9 +125,9 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
     if (manage.current) manage.current.open = true;
     resetForm();
     // The field takes the focus.
-    setAdding(true);
+    setAdding(!full);
     onSource();
-  }, [toSource]);
+  }, [toSource, full]);
 
   async function manageSource() {
     setSaving(true);
@@ -240,7 +241,9 @@ export function ToolkitMarketplace({ setup, scope, hasRepo, locked, initialQuery
               );
             })}
           </div>
-          {!editing ? (
+          {full && !removing ? (
+            <p className="mt-3 text-muted" role="status">Limite de {sourceLimit} fontes adicionadas. Remova uma fonte para adicionar outra.</p>
+          ) : !editing ? (
             <ActionButton className={button + " mt-3"} locked={locked || saving} onClick={() => setAdding(true)}
               icon={<Plus className="size-3.5" aria-hidden="true" />}>Adicionar fonte</ActionButton>
           ) : (

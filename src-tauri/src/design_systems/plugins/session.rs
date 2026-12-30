@@ -499,6 +499,32 @@ mod tests {
     use serde_json::json;
     use std::fs;
 
+    #[tokio::test]
+    async fn cleanup_keeps_each_approved_or_open_version() {
+        let screen = Screen::new();
+        let files = plugin("team", &["lint"], json!({}));
+        screen.in_default(TEAM, &files, &["skill:lint"]);
+        screen.connect().await;
+        let current = Current::of(&screen.state.workspace.lock());
+        let store = &screen.store;
+        let session = plan(Some(store), &current, &screen.agent.config).unwrap().place(Some(store)).unwrap();
+        let id = store.default_set("shadcn").unwrap().packages[TEAM].digest.clone();
+        assert!(session.sent.iter().any(|it| it.starts_with("plugin:team/")));
+        screen.in_project(TEAM, &files, &["skill:lint"]);
+        screen.in_default(TEAM, &plugin("team", &["next"], json!({})), &["skill:next"]);
+        let new = store.default_set("shadcn").unwrap().packages[TEAM].digest.clone();
+        let cleanup = || super::super::remove_stale(store, std::time::Duration::from_secs(604800));
+        cleanup();
+        assert!(store.load_files(&id).is_ok());
+        store.update_project(&screen.repo, |state| { state.packages.clear(); Ok(()) }).unwrap();
+        cleanup();
+        assert!(store.load_files(&id).is_ok());
+        drop(session);
+        cleanup();
+        assert!(store.load_files(&new).is_ok());
+        assert!(store.load_files(&id).is_err());
+    }
+
     /// The bar of the tab compares the two lists to tell whether the agent has to connect again.
     #[tokio::test]
     async fn the_session_receives_exactly_what_the_delivery_says() {

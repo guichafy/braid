@@ -4,7 +4,7 @@
 //!
 //! A key is of one server, of one content of a package, approved in one place. Another version, project or profile
 //! only gets it when it is copied, with the approval. The vault can open a dialog of the system, so nobody calls it
-//! with the workspace or `WRITE_LOCK` locked, nor when no name is saved.
+//! with the workspace or plugin store locked, nor when no name is saved.
 //!
 //! No error here has a value, nor the text of the vault, which can have it.
 

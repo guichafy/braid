@@ -2198,6 +2198,7 @@ pub fn run() {
             design_systems::marketplace::refresh_marketplace,
             design_systems::marketplace::set_marketplace_sources,
             design_systems::marketplace::approve_marketplace_item,
+            plugins::commands::get_braid_switch,
             plugins::commands::get_agent_setup,
             plugins::commands::set_package_items,
             plugins::commands::remove_package,

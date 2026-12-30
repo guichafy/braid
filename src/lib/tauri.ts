@@ -422,6 +422,7 @@ export const api = {
   approvePackage: (scope: SetupScope, token: string, on: string[]) =>
     invoke<AgentSetup>("approve_package", { scope, token, on }),
   checkPackageUpdates: (scope: SetupScope) => invoke<PackageUpdates>("check_package_updates", { scope }),
+  getBraidSwitch: () => invoke<boolean>("get_braid_switch"),
   getAgentSetup: (scope: SetupScope) => invoke<AgentSetup>("get_agent_setup", { scope }),
   // Only `ids` change. An item that waits for a review and is not in it still waits.
   setPackageItems: (scope: SetupScope, { key, digest }: SetupPackage, ids: string[], on: boolean) =>

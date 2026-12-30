@@ -2392,6 +2392,39 @@ async function install(page, name) {
 const sentPackages = (page) => page.evaluate(async () =>
   (await window.__TAURI_INTERNALS__.invoke("get_agent_delivery", {})).sent.map(({ kind, name }) => `${kind} ${name}`));
 
+test("opening a project reads the Braid switch without scanning the repository twice", async ({ page }) => {
+  await page.evaluate(() => {
+    window.projectToolkit.braid = false;
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    window.setupReads = [];
+    tauri.invoke = (command, ...rest) => {
+      if (["get_agent_setup", "get_braid_switch"].includes(command)) window.setupReads.push(command);
+      return invoke(command, ...rest);
+    };
+  });
+  await button(page, "Abrir projeto").click();
+  await expect(viewSelect(page)).toHaveValue("canvas");
+  await expect.poll(() => page.evaluate(() => window.setupReads)).toEqual(["get_braid_switch"]);
+});
+
+test("the limit of custom sources explains how to make room before preview", async ({ page }) => {
+  await page.evaluate(() => {
+    for (let i = 0; i < 8; i++) {
+      const id = "team/tools-" + i;
+      window.marketplace.sources.push({ id, name: id, custom: true, enabled: false });
+    }
+  });
+  await openExplorer(page);
+  await page.getByText(/^Gerenciar fontes/).click();
+  await expect(page.getByText("Limite de 8 fontes adicionadas. Remova uma fonte para adicionar outra.")).toBeVisible();
+  await expect(button(page, "Adicionar fonte")).toHaveCount(0);
+  await button(page, "Remover team/tools-0").click();
+  await button(page, "Remover fonte").click();
+  await button(page, "Adicionar fonte").click();
+  await expect(page.getByLabel("Repositório público do GitHub")).toBeFocused();
+});
+
 test("Explorar filters and installs skills and MCP servers after a review", async ({ page }) => {
   await openExplorer(page);
   const market = page.getByRole("region", { name: "Explorar" });

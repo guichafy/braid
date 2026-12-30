@@ -627,7 +627,7 @@ export function installTauri() {
         } : null;
         return { ...item, state, server };
       }),
-      market: { damaged: market.damaged, sources: market.sources, items: items.map((item) => {
+      market: { sourceLimit: 8, damaged: market.damaged, sources: market.sources, items: items.map((item) => {
         const id = `${item.server ? "mcp" : "skill"}:${item.id}`;
         return {
           package: null, docs: `https://github.com/${item.source}`, audit: null, warning: null, server: false, ...item,
@@ -2590,6 +2590,7 @@ export function installTauri() {
           });
           return (window.unavailableSources ?? []).filter(wasAsked);
         }
+        case "get_braid_switch": return projectToolkit().braid ?? defaultSet(systems().key).braid;
         case "get_agent_setup": return agentSetup(args.scope);
         case "list_toolkit_defaults": {
           const { name } = systems();

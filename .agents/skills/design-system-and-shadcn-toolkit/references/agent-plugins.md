@@ -40,7 +40,7 @@ Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project
 
 ### Quando o cofre é chamado
 
-- O cofre pode abrir um diálogo do sistema. Chame-o em `spawn_blocking`, sem o workspace e sem `WRITE_LOCK`. Onde nenhum nome está salvo, não o chame.
+- O cofre pode abrir um diálogo do sistema. Chame-o em `spawn_blocking`, sem as travas do workspace e do armazenamento de plugins. Onde nenhum nome está salvo, não o chame.
 - Só `read_keys` lê valores para uso, antes de `session/new` e só para os servidores que vão. As telas, a revisão e `get_agent_delivery` usam os nomes.
 - `server_json` continua o único lugar que preenche variáveis. A chave do cofre vence `config.env` e pode ter o nome da credencial de um provedor, porque a pessoa a digitou para aquele servidor.
 - Uma chave que sumiu do cofre deixa o MCP fora com `Falta a variável X.`, e nunca vira o valor padrão ou o de `config.env`. Um cofre bloqueado tem um motivo próprio (`MissingInput::Vault`). Nos dois casos, o servidor entra em `AcpSessionInfo::failed`.
@@ -48,7 +48,7 @@ Valem para [project.rs](../../../../src-tauri/src/design_systems/plugins/project
 ### Mudanças de aprovação
 
 - `PluginStore::move_keys` compara os nomes de antes e de depois em toda mudança de `update_default` e `update_project`. As cópias são feitas antes de salvar: se uma falhar, nada muda. As chaves antigas saem só depois de salvar, e uma falha ao apagar não desfaz a mudança.
-- Duas cópias do app não esperam uma pela outra e gravam os mesmos ids. Para apagar o que sobrou ou desfazer, use `remove_unnamed`: ele relê os nomes salvos e deixa a chave que ainda tem nome ou que ninguém consegue conferir. Resta o instante entre essa leitura e a remoção, porque a trava não pode ficar presa durante o cofre.
+- As cópias do app serializam a gravação dos arquivos, mas soltam a trava antes de acessar o cofre. Para apagar o que sobrou ou desfazer, use `remove_unnamed`: ele relê os nomes salvos e deixa a chave que ainda tem nome ou que ninguém consegue conferir. Resta o instante entre essa leitura e a remoção, porque a trava não pode ficar presa durante o cofre.
 - `set_key` sempre chama `note_key` depois de gravar, porque o pacote pode ter saído enquanto o cofre perguntava. Ao remover, ele lê de novo: o macOS não informa quando não apagou.
 - O que tem de acontecer junto com a gravação, como a escolha no repositório, vai no último passo de `update_project_from`, depois das cópias.
 - Quem troca uma aprovação usa `Place::carried` para dizer quais nomes seguem. Só segue o servidor que `changes.rs` não marca como novo ou editado, com os arquivos que ele usa. Um que cita a pasta do plugin ou a dos dados pode carregar qualquer arquivo do pacote, e perde a chave quando um deles muda, menos `.md` e os arquivos que definem os itens (`has_other_code`). Sem os arquivos aprovados, nenhuma chave segue. A revisão usa a mesma regra (`kept_keys`).
