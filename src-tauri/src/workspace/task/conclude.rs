@@ -6,7 +6,7 @@ use super::{
         above, beneath, commit_of, commit_of_reference, delete_file, draft_of, draft_on, found_at,
         is_ancestor, note_base, on_branch, unfinished, update,
     },
-    local_files::{self, Left, Lost},
+    local_files::{self, is_equal, Left, Lost},
     start::undo,
     switch,
     turn::current_branch,
@@ -252,7 +252,8 @@ fn review_in(places: &Places, task: &Task) -> AppResult<Review> {
 }
 
 /// What is pending in the copy, and what the task takes to its base. The files that it does not
-/// take are among the withheld ones also when they are in a commit, where Git shows nothing.
+/// take are among the withheld ones also when they are in a commit, where Git shows nothing. The
+/// others are not, where the folder has them equal: nothing is lost with those.
 fn changes_of(places: &Places, task: &Task) -> AppResult<(Changes, Option<Taken>)> {
     let mut changes = Changes {
         files: Vec::new(),
@@ -260,6 +261,8 @@ fn changes_of(places: &Places, task: &Task) -> AppResult<(Changes, Option<Taken>
     };
     let content = if let Some(copy) = &places.copy {
         changes = changes::pending(copy)?;
+        let equal = |path: &String| is_equal(copy.root(), places.folder.root(), path);
+        changes.withheld.retain(|path| !equal(path));
         Some(draft_of(copy, &changes)?)
     } else {
         commit_of_reference(&places.folder, &reference_of(task)?)?
@@ -2909,6 +2912,29 @@ mod tests {
             assert_eq!(before.insert(gone, b"gone\n".to_vec()).unwrap(), b"task\n");
             assert!(before == fix.state(&fix.copy).4);
         }
+    }
+
+    #[test]
+    fn a_local_file_that_is_equal_in_the_folder_is_named_only_when_the_task_committed_it() {
+        let fix = Fix::new();
+        // Git does not ignore it.
+        write(&fix.copy, ".gitignore", ".braid/baselines/\n");
+        let env = [".env.local"];
+        assert_eq!(read(&fix.copy, env[0]), "SECRET=1\n");
+        let nothing = fix.request(|_| ());
+        assert!(fix.review().withheld.is_empty() && nothing.withheld.is_empty());
+
+        write(&fix.copy, env[0], "SECRET=2\n");
+        assert_eq!(fix.review().withheld, env);
+        assert_eq!(left(&fix.review()), [(env[0], true)]);
+        assert_eq!(fix.request(|_| ()).withheld, env);
+        fs::remove_file(fix.root().join(env[0])).unwrap();
+        assert_eq!(fix.review().withheld, env);
+
+        write(fix.root(), env[0], "SECRET=2\n");
+        assert!(fix.review().withheld.is_empty() && left(&fix.review()).is_empty());
+        assert_eq!(fix.request(|_| fix.by_hand(&env)).withheld, env);
+        assert_eq!(fix.review().withheld, env);
     }
 
     #[test]

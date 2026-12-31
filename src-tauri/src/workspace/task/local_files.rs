@@ -17,7 +17,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// Folders of dependencies and builds, which the copy makes again.
@@ -167,6 +167,23 @@ pub(crate) struct Lost {
     pub generated: BTreeSet<String>,
 }
 
+/// Whether the folder has the same file or link at `path`. One that cannot be read is not known to
+/// be equal.
+pub(crate) fn is_equal(root: &Path, folder: &Path, path: &str) -> bool {
+    let (from, to) = (root.join(path), folder.join(path));
+    match (found_at(root, path), found_at(folder, path)) {
+        (Some(here), Some(there)) if here.is_file() && there.is_file() => {
+            let same = |from: String| digest(&to).is_ok_and(|to| to == from);
+            here.len() == there.len() && digest(&from).is_ok_and(same)
+        }
+        (Some(here), Some(there)) if here.is_symlink() && there.is_symlink() => {
+            let same = |from: PathBuf| fs::read_link(&to).is_ok_and(|to| to == from);
+            fs::read_link(&from).is_ok_and(same)
+        }
+        _ => false,
+    }
+}
+
 /// What would be lost with the copy where `git` runs. `changes` are its pending ones.
 pub(crate) fn left(
     git: &Git,
@@ -227,23 +244,12 @@ pub(crate) fn left(
         };
         let there = found_at(folder, name);
         let (from, to) = (root.join(name), folder.join(name));
-        // One that cannot be read is not known to be equal.
-        let equal = match &there {
-            Some(there) if here.is_file() && there.is_file() => {
-                let same = |digest: String| self::digest(&to).is_ok_and(|to| to == digest);
-                here.len() == there.len() && digest(&from).is_ok_and(same)
-            }
-            Some(there) if here.is_symlink() && there.is_symlink() => {
-                fs::read_link(&from)? == fs::read_link(&to)?
-            }
-            _ => false,
-        };
         let start = of_braid.get(&path);
         let as_at_start = |found: &fs::Metadata, file: &Path| {
             found.is_file() && start.is_some() && digest(file).ok().as_ref() == start
         };
         // The task did not change this file of Braid, and the folder has a newer one.
-        if equal || (there.is_some() && as_at_start(&here, &from)) {
+        if is_equal(root, folder, name) || (there.is_some() && as_at_start(&here, &from)) {
             continue;
         }
         let blocked = |at: &str| found_at(folder, at).is_some_and(|found| !found.is_dir());
