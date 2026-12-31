@@ -12,11 +12,14 @@ use crate::{
     },
 };
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::ErrorKind, path::Path};
 
 const SLUG_LIMIT: usize = 40;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Offer {
     /// Branch where the folder is.
     pub base: String,
@@ -28,18 +31,19 @@ pub(crate) struct Offer {
     pub revision: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Choice {
     pub carry: bool,
     pub local_files: Vec<String>,
     pub revision: String,
 }
 
-#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn offer(project: &Path) -> AppResult<Offer> {
     offer_in(&Git::open(project)?)
 }
 
-fn offer_in(git: &Git) -> AppResult<Offer> {
+pub(super) fn offer_in(git: &Git) -> AppResult<Offer> {
     Ok(read(git)?.0)
 }
 
@@ -62,7 +66,6 @@ fn read(git: &Git) -> AppResult<(Offer, String, String)> {
     Ok((offer, commit, tree))
 }
 
-#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn start(store: &Store, task: Task, choice: Choice) -> AppResult<Task> {
     let task = start_in(&Git::open(&task.project)?, store, task, choice)?;
     if let Some(copy) = &task.copy {
@@ -74,7 +77,7 @@ pub(crate) fn start(store: &Store, task: Task, choice: Choice) -> AppResult<Task
 
 /// Creates the branch and the copy, and only then saves the task as active. A failure removes
 /// what this call created.
-fn start_in(git: &Git, store: &Store, mut task: Task, choice: Choice) -> AppResult<Task> {
+pub(super) fn start_in(git: &Git, store: &Store, task: Task, choice: Choice) -> AppResult<Task> {
     if task.state != TaskState::Draft {
         return Err(invalid("Esta tarefa já começou."));
     }
@@ -114,44 +117,42 @@ fn start_in(git: &Git, store: &Store, mut task: Task, choice: Choice) -> AppResu
         ErrorKind::AlreadyExists => exists(),
         _ => error.into(),
     })?;
-    if git
-        .ask(&["rev-parse", "--verify", "--quiet", &reference])?
-        .is_some()
-    {
+    let found = git.ask(&["rev-parse", "--verify", "--quiet", &reference]);
+    if !matches!(found, Ok(None)) {
+        // A draft can never start over a folder that stays.
         let _ = fs::remove_dir(&copy);
-        return Err(exists());
+        return Err(found.err().unwrap_or_else(exists));
     }
-    let mut create = || {
+    let create = || {
         git.run(&["worktree", "add", "--quiet", "-b", &branch, path, tip])?;
         private(&copy)?;
         local_files::take_all(git.root(), &copy, &local_files::of_braid(git)?)?;
-        task.local_files = local_files::take(git.root(), &copy, &choice.local_files)?;
-        task.base = Some(Base {
-            branch: offer.base.clone(),
-            commit: commit.clone(),
-        });
-        task.branch = Some(branch.clone());
-        task.copy = Some(copy.clone());
-        task.carried.clone_from(&carried);
-        task.state = TaskState::Active;
-        task.updated_at = Utc::now();
-        store.save(&task)
+        let taken = local_files::take(git.root(), &copy, &choice.local_files)?;
+        store.change(&task.id, |task| {
+            task.local_files = taken;
+            task.base = Some(Base {
+                branch: offer.base.clone(),
+                commit: commit.clone(),
+            });
+            task.branch = Some(branch.clone());
+            task.copy = Some(copy.clone());
+            task.carried.clone_from(&carried);
+            task.state = TaskState::Active;
+            task.updated_at = Utc::now();
+        })
     };
-    if let Err(error) = create() {
-        undo(git, &copy, &reference, tip);
-        return Err(error);
-    }
-    Ok(task)
+    create().inspect_err(|_| undo(git, &copy, &reference, tip))
 }
 
 /// Removes the claimed folder, its worktree and the branch of this call. The first error matters
 /// more than a failure to clean up.
 fn undo(git: &Git, copy: &Path, reference: &str, tip: &str) {
+    // First: Git refuses to remove a worktree whose folder lost its `.git`.
+    let _ = fs::remove_dir_all(copy);
     if let Some(path) = copy.to_str() {
         // Twice: a killed `worktree add` leaves it locked.
         let _ = git.run(&["worktree", "remove", "--force", "--force", path]);
     }
-    let _ = fs::remove_dir_all(copy);
     // Never the branch of a worktree that is still listed.
     let used = format!("branch {reference}");
     let Ok(listed) = git.run(&["worktree", "list", "--porcelain"]) else {
@@ -570,6 +571,22 @@ mod tests {
     }
 
     #[test]
+    fn the_undo_removes_a_worktree_whose_folder_lost_its_git_file() {
+        let project = project();
+        let git = project.open().unwrap();
+        let tip = git.text(&["rev-parse", "HEAD"]).unwrap();
+        let copy = project.root.parent().unwrap().join("copy");
+        let path = copy.to_str().unwrap();
+        git.run(&["worktree", "add", "--quiet", "-b", "braid/x", path, &tip])
+            .unwrap();
+        fs::remove_file(copy.join(".git")).unwrap();
+        undo(&git, &copy, "refs/heads/braid/x", &tip);
+        assert!(!copy.exists());
+        let branch = ["rev-parse", "--verify", "--quiet", "refs/heads/braid/x"];
+        assert!(git.ask(&branch).unwrap().is_none());
+    }
+
+    #[test]
     fn a_branch_named_braid_is_explained() {
         let project = project();
         let store = store(&project);
@@ -606,6 +623,11 @@ mod tests {
         // Fails at the very end, when the copy and the branch already exist.
         let task = draft(&store, &project, &"a".repeat(121));
         let id = task.id.clone();
+        // A record that loads and that is refused when saved.
+        let file = store.folder(&id).unwrap().join("task.json");
+        let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        json["title"] = "a".repeat(121).into();
+        fs::write(file, json.to_string()).unwrap();
         let chosen = choice(&project, true, &[".env.local"]);
         assert!(begin(&project, &store, task, chosen).is_err());
         assert_eq!(snapshot(&project), before);

@@ -1,9 +1,10 @@
 //! A unit of work of the person and, later, its copy of the repository. Each one is in
 //! `tasks-v1/<id>/task.json` in the app data, next to the copy.
 
+pub(crate) mod commands;
 pub(crate) mod local_files;
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod start;
+pub(crate) mod switch;
 
 use super::{git::Git, iteration::private};
 use crate::{
@@ -62,6 +63,15 @@ pub(crate) struct Request {
     pub after: String,
 }
 
+/// The task whose copy is the open folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenTask {
+    pub id: String,
+    pub title: String,
+    pub project_path: PathBuf,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Task {
@@ -92,8 +102,35 @@ pub(crate) struct Task {
 }
 
 impl Task {
+    pub(crate) fn draft(
+        project: PathBuf,
+        title: String,
+        description: String,
+        context: Vec<ContextRef>,
+    ) -> Self {
+        let now = Utc::now();
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            project,
+            title,
+            description,
+            state: TaskState::Draft,
+            context,
+            base: None,
+            branch: None,
+            copy: None,
+            carried: None,
+            local_files: BTreeMap::new(),
+            requests: Vec::new(),
+            result: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
     /// Git in the copy. Every operation in a copy goes through here: the local files that came
     /// from the folder stay out of its commits, whatever the ignore rules of the copy say.
+    #[cfg_attr(not(test), expect(dead_code))]
     #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn open_copy(&self) -> AppResult<Git> {
         let copy = self.copy.as_deref();
@@ -112,6 +149,7 @@ pub(crate) struct Store {
 
 /// The project of a copy, or `path` itself. The stores keyed by the path of the open folder use
 /// it, so that a task has the choices and keys of its project.
+#[cfg_attr(not(test), expect(dead_code))]
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn project_of(path: &Path) -> Cow<'_, Path> {
     match crate::dev_server::data_dir() {
@@ -130,7 +168,6 @@ pub(crate) fn project_of_in<'a>(base: &Path, path: &'a Path) -> Cow<'a, Path> {
 }
 
 impl Store {
-    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn local() -> AppResult<Self> {
         let base = crate::dev_server::data_dir()?.join(FOLDER);
         private(&base)?;
@@ -144,7 +181,6 @@ impl Store {
     }
 
     /// Newest first. Adopts the tasks of a project that was moved.
-    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn list(&self, project: &Path) -> AppResult<Vec<Task>> {
         self.list_in(project, Git::open(project).ok())
     }
@@ -210,7 +246,8 @@ impl Store {
         adopted.sort_by_key(|task| has_copy(task));
         for task in adopted {
             task.project = project.into();
-            if self.save(task).is_err() {
+            let moved = |saved: &mut Task| saved.project.clone_from(&task.project);
+            if self.change(&task.id, moved).is_err() {
                 break;
             }
         }
@@ -227,6 +264,18 @@ impl Store {
         Ok(task)
     }
 
+    /// Loads, changes and saves under one lock, so that a change never loses what another wrote.
+    /// Every change of a saved record goes through here.
+    pub(crate) fn change(&self, id: &str, edit: impl FnOnce(&mut Task)) -> AppResult<Task> {
+        static RECORDS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        let _records = RECORDS.lock();
+        let mut task = self.load(id)?;
+        edit(&mut task);
+        self.save(&task)?;
+        Ok(task)
+    }
+
+    /// For a record that does not exist yet.
     pub(crate) fn save(&self, task: &Task) -> AppResult<()> {
         validate(task)?;
         let folder = self.folder(&task.id)?;

@@ -14,7 +14,6 @@ pub(crate) mod project;
 pub(crate) mod repository_files;
 pub(crate) mod routes;
 pub(crate) mod sync;
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod task;
 #[cfg(all(test, feature = "integration-inputs"))]
 mod template_audit;
@@ -69,6 +68,9 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub variable_collections: Vec<WorkspaceVariableCollection>,
     pub target_repo_path: Option<String>,
+    /// The task whose copy is the open folder.
+    #[serde(default)]
+    pub(crate) task: Option<task::OpenTask>,
     #[serde(default)]
     pub is_braid_app: bool,
     pub active_design_system_id: String,
@@ -97,6 +99,8 @@ pub struct WorkspaceState {
     /// Per-document Undo/Redo stack + dirty tracking + AI batch highlights.
     pub history: EditorHistoryStore,
     pub target_repo_path: Option<PathBuf>,
+    /// The task whose copy is the open folder.
+    pub(crate) task: Option<task::OpenTask>,
     pub design_systems: DesignSystemStore,
     /// Theme reference edits live in this workspace until their profile has been saved.
     pub(crate) pending_theme_references: crate::design_systems::shadcn_theme::PendingThemeReferences,
@@ -341,6 +345,7 @@ impl WorkspaceState {
             pending_baseline_roots: HashMap::new(),
             history: EditorHistoryStore::default(),
             target_repo_path: None,
+            task: None,
             design_systems: DesignSystemStore::with_builtin_presets(),
             pending_theme_references: Default::default(),
             session_themes: Default::default(),
@@ -381,6 +386,12 @@ impl WorkspaceState {
             }
         }
         warning
+    }
+
+    /// The folder of the project: with a task open, the open folder is a copy of it.
+    pub(crate) fn project(&self) -> Option<&Path> {
+        let task = self.task.as_ref().map(|task| task.project_path.as_path());
+        task.or(self.target_repo_path.as_deref())
     }
 
     pub fn active_ds(&self) -> &DesignSystemProfile {
@@ -508,6 +519,7 @@ impl WorkspaceState {
                 .target_repo_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
+            task: self.task.clone(),
             is_braid_app: self
                 .target_repo_path
                 .as_deref()

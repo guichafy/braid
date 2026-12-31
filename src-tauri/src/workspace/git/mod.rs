@@ -82,7 +82,6 @@ pub(crate) struct Git {
 impl Git {
     /// Refuses a repository whose own configuration would run a program, and a folder that is
     /// only part of a repository, so that nothing is committed from a subfolder.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn open(root: &Path) -> AppResult<Self> {
         Self::open_in(
             root,

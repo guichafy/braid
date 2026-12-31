@@ -73,7 +73,7 @@ export function installTauri() {
   };
   const modeOptionFor = (cfg) => structuredClone(modeOptions[inferProvider(cfg)] ?? defaultModeOption);
   const workspace = {
-    documents: [], history: {}, activeDesignSystemId: "shadcn", codeConnect,
+    documents: [], history: {}, activeDesignSystemId: "shadcn", codeConnect, task: null,
     designSystems: [{
       id: "shadcn", name: "shadcn/ui", brandColor: "#18181b", spec: "shadcn-registry",
       primitives: "radix-ui", framework: "react", styling: "tailwind", isBuiltin: true,
@@ -93,6 +93,13 @@ export function installTauri() {
       detectedSeeded = true;
     }
     return structuredClone(workspace.detectedAgents);
+  };
+  // Tasks in memory. A spec may list its own in `window.tasks` before the page loads.
+  const projectOfTasks = () => workspace.task?.projectPath ?? repoPath;
+  const taskOf = (id) => {
+    const task = (window.tasks ??= []).find((item) => item.id === id && item.project === projectOfTasks());
+    if (!task) throw "Não foi possível ler esta tarefa.";
+    return task;
   };
   const listeners = new Map();
   const sessions = new Map();
@@ -1523,6 +1530,7 @@ export function installTauri() {
           }
           repoPath = creating ? `${parent}/${name}` : folder;
           reviews = [];
+          workspace.task = null;
           Object.assign(workspace, { documents: [], history: {} }, creating
             ? { documents: args.request.source.mode === "code" ? codeDocuments(repoPath, profileId) : [blankDocument(repoPath)],
               activeDesignSystemId: profileId } : window.projectDocuments);
@@ -1545,11 +1553,13 @@ export function installTauri() {
         case "code_experiment_status": {
           const reviewFailure = args.review && window.experimentReviewError
             ? { reason: window.experimentReviewError, discardToken: "discard-only" } : null;
+          if (workspace.task) return { available: false, active: false, resume: false, files: [], revision: null, reviewFailure: null };
           return { available: !!window.gitEnabled, active: !!window.experiment, resume: !!window.resumeExperiment,
             files: args.review && !reviewFailure ? window.experimentFiles ?? [] : [],
             revision: args.review && !reviewFailure ? "reviewed" : null, reviewFailure };
         }
         case "switch_code_experiment": {
+          if (workspace.task) throw "Há uma tarefa aberta. Volte para a Conversa livre antes de fazer isso.";
           const recovery = args.action === "discardWithoutReview";
           if (!args.confirmed || (args.action !== "start" && (recovery !== !!window.experimentReviewError
             || args.revision !== (recovery ? "discard-only" : "reviewed")))) break;
@@ -1593,7 +1603,52 @@ export function installTauri() {
             screens: window.designPlan.screens.filter(({ nodeId }) => wanted.has(nodeId)),
           };
         }
+        case "list_tasks":
+          return structuredClone((window.tasks ??= []).filter((task) => task.project === projectOfTasks()));
+        case "save_task": {
+          const { id, title, description, context } = args;
+          const now = new Date().toISOString();
+          let task = id && taskOf(id);
+          if (!task) {
+            task = { id: crypto.randomUUID(), project: projectOfTasks(), state: "draft", base: null, branch: null,
+              copy: null, carried: null, localFiles: {}, requests: [], result: null, createdAt: now };
+            (window.tasks ??= []).unshift(task);
+          }
+          Object.assign(task, { title, description, context: structuredClone(context), updatedAt: now });
+          if (workspace.task?.id === task.id) workspace.task.title = title;
+          return structuredClone(task);
+        }
+        case "task_start_offer":
+          taskOf(args.id);
+          return structuredClone(window.startOffer
+            ?? { base: "main", changes: [], withheld: [], localFiles: [], revision: "offered" });
+        case "start_task":
+        case "open_task": {
+          const task = args.id === null ? null : taskOf(args.id);
+          if (command === "start_task") {
+            if (task.state !== "draft") throw "Esta tarefa já começou.";
+            const branch = `braid/tarefa-${task.id.slice(0, 8)}`;
+            Object.assign(task, { state: "active", branch, copy: `/tasks/${task.id}/${task.project.split("/").pop()}`,
+              base: { branch: window.startOffer?.base ?? "main", commit: "0".repeat(40) } });
+          } else if (task && task.state !== "active") {
+            throw "Só uma tarefa em andamento pode ser aberta.";
+          }
+          const next = task ? task.copy : projectOfTasks();
+          if (next !== repoPath) {
+            reviews = [];
+            sessions.clear();
+            browser = undefined;
+            openRepository(next);
+            repoPath = next;
+          }
+          workspace.task = task && { id: task.id, title: task.title, projectPath: task.project };
+          return {
+            workspace: structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath }),
+            warning: (command === "open_task" && window.openTaskWarning) || null,
+          };
+        }
         case "set_target_repository":
+          if (workspace.task) throw "Há uma tarefa aberta. Volte para a Conversa livre antes de fazer isso.";
           repoPath = args.repoPath;
           reviews = [];
           openRepository(repoPath);

@@ -2,7 +2,7 @@
 //! We own its bare repository and index. The source's .git file, config, hooks,
 //! attributes, remotes, refs and object store are never consulted by Git.
 use super::*;
-use crate::workspace::{sync::WorkspaceUpdate, Repository};
+use crate::workspace::{sync::WorkspaceUpdate, task::switch::no_open_task, Repository};
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -355,6 +355,10 @@ pub(crate) async fn code_experiment_status(
     review: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Status> {
+    // Not in the copy of a task.
+    if state.workspace.lock().task.is_some() {
+        return Ok(Status::default());
+    }
     let repo = root(&state)?;
     blocking(move || status(&base()?, &repo, review)).await
 }
@@ -391,6 +395,7 @@ pub(crate) async fn switch_code_experiment(
         .node_modules
         .try_lock()
         .map_err(|_| AppError::InstallRunning)?;
+    no_open_task(&state.workspace.lock())?;
     let repo = root(&state)?;
     if from_origin {
         blocking(move || {
