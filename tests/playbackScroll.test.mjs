@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hasPinnedLayers, pinnedStyle } from "../src/prototype/pinned.ts";
 import { scrollDelta, transitionScroll } from "../src/prototype/usePlaybackScroll.ts";
 
 test("back restores the visit, forward needs preserve and an explicit reset wins", () => {
@@ -22,4 +23,30 @@ test("a signed scroll offset is in design units inside a scaled frame and visual
   assert.deepEqual(scrollDelta(layer, viewport, link, 0.5, false), { left: 60, top: 475 });
   action.extraScrollOffset = { x: Infinity, y: "30" };
   assert.deepEqual(scrollDelta(layer, viewport, link, 2, true), { left: 25, top: 250 });
+});
+
+const node = (fields = {}) => ({ x: 0, y: 0, width: 40, height: 20, children: [], ...fields });
+const FIXED = "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME", STICKY = "STICKY_SCROLLS";
+
+test("pinned layers are found at any depth up to the next scrolling frame", () => {
+  const group = (child, fields) => node({ children: [node({ ...fields, children: [child] })] });
+  for (const scrollBehavior of [FIXED, STICKY]) assert.equal(hasPinnedLayers(group(node({ scrollBehavior }))), true);
+  assert.equal(hasPinnedLayers(group(node({ scrollBehavior: "SCROLLS" }))), false);
+  assert.equal(hasPinnedLayers(group(node({ scrollBehavior: FIXED }), { scrollDirection: "NONE" })), true);
+  assert.equal(hasPinnedLayers(group(node({ scrollBehavior: FIXED }), { scrollDirection: "VERTICAL" })), false);
+  assert.equal(hasPinnedLayers(group(node(), { scrollDirection: "VERTICAL", scrollBehavior: FIXED })), true);
+});
+
+test("a sticky layer follows the active axes from its place in the content to the end of its container", () => {
+  const sticky = node({ x: 5, y: 10, scrollBehavior: STICKY });
+  const area = { x: 0, y: 0, horizontal: false, vertical: true };
+  assert.equal(pinnedStyle(node(), area), undefined);
+  assert.equal(pinnedStyle(sticky, undefined), undefined);
+  assert.equal(pinnedStyle(sticky, area).translate, "0px max(0px, calc(var(--scroll-y) - 10px))");
+  assert.equal(pinnedStyle(sticky, { ...area, horizontal: true, vertical: false }).translate, "max(0px, calc(var(--scroll-x) - 5px)) 0px");
+  // 100 px down the content, inside a section of 300 × 200.
+  const section = { x: 20, y: 100, horizontal: true, vertical: true, width: 300, height: 200 };
+  assert.equal(pinnedStyle(sticky, section).translate,
+    "clamp(0px, calc(var(--scroll-x) - 25px), 255px) clamp(0px, calc(var(--scroll-y) - 110px), 170px)");
+  assert.equal(pinnedStyle({ ...sticky, scrollBehavior: FIXED }, section).translate, "var(--scroll-x) var(--scroll-y)");
 });

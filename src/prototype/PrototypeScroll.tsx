@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { FigNode } from "../types";
+import { hasPinnedLayers } from "./pinned";
 
 /** Figma's absolute layers share the scroll offset without re-rendering the scene on each wheel event. */
 export function PrototypeScroll({ node, rootScale, children }: { node: FigNode; rootScale?: number; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const horizontal = node.scrollDirection === "HORIZONTAL" || node.scrollDirection === "BOTH";
   const vertical = node.scrollDirection === "VERTICAL" || node.scrollDirection === "BOTH";
-  const pinned = node.children.some((child) => child.scrollBehavior && child.scrollBehavior !== "SCROLLS");
+  const pinned = hasPinnedLayers(node);
 
   useLayoutEffect(() => {
     const offset = node.scrollOffset;

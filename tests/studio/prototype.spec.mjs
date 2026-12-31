@@ -918,3 +918,46 @@ test("dragging an overlay open scrubs its dialog and its backdrop together", asy
   await page.mouse.up();
   await expect(player(page).locator("[data-overlay-backdrop]")).toHaveCount(0);
 });
+
+test("pinned layers inside nested frames follow the scroll, and a sticky one stops at the end of its section", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login] = window.prototypeDocument.pages[0].children;
+    const frame = (id, fields) => ({ ...login, id, name: id, flowStart: undefined, clipsContent: false, children: [], ...fields });
+    const fixed = "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME";
+    login.children = [frame("area", { x: 10, y: 10, width: 200, height: 200, clipsContent: true, scrollDirection: "BOTH", children: [
+      frame("content", { width: 800, height: 900 }),
+      frame("section", { x: 20, y: 100, width: 300, height: 250, children: [
+        frame("header", { x: 10, y: 20, width: 50, height: 30, scrollBehavior: "STICKY_SCROLLS" }),
+        frame("group", { x: 30, y: 60, width: 60, height: 40, children: [
+          // The pinned parent already carries its children.
+          frame("bar", { x: 5, y: 5, width: 20, height: 10, scrollBehavior: fixed, children: [
+            frame("inside", { x: 2, y: 2, width: 5, height: 5, scrollBehavior: fixed }),
+          ] }),
+        ] }),
+      ] }),
+    ] })];
+  });
+  await button(page, "Remover fluxo").click();
+  await expect(page.locator("[data-prototype-scroll]")).toHaveCount(0);
+  await button(page, "Reproduzir").click();
+  await player(page).getByLabel("Escala").selectOption("actual");
+  const box = (id) => player(page).locator(`[data-playing] [data-fig-layer="${id}"]`).boundingBox();
+  const at = async (id) => {
+    const [area, layer] = [await box("area"), await box(id)];
+    return [layer.x - area.x, layer.y - area.y];
+  };
+  const scroll = (x, y) => player(page).locator('[data-prototype-scroll="area"]').evaluate((el, [x, y]) => el.scrollTo(x, y), [x, y]);
+  await expect.poll(() => at("header")).toEqual([30, 120]);
+  expect(await at("bar")).toEqual([55, 165]);
+  await scroll(10, 60);
+  await expect.poll(() => at("bar")).toEqual([55, 165]);
+  expect(await at("inside")).toEqual([57, 167]);
+  expect(await at("header")).toEqual([20, 60]);
+  await scroll(100, 200);
+  await expect.poll(() => at("header")).toEqual([0, 0]);
+  expect(await at("bar")).toEqual([55, 165]);
+  // The section ends at (320, 350), so the header leaves with it.
+  await scroll(300, 340);
+  await expect.poll(() => at("header")).toEqual([320 - 50 - 300, 350 - 30 - 340]);
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
