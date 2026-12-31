@@ -4,8 +4,9 @@ import { api } from "../../lib/tauri";
 import type { ContextRef, StartChoice, Task, TaskConflict, TaskReview, WorkspaceSnapshot } from "../../types";
 import { plainError } from "../runProject";
 
-/** `added`: the form of a new task that was saved without leaving it, which stays the same form. */
-export type Panel = { view: "list" } | { view: "form"; id: string | null; added?: boolean } | { view: "conversation" } | { view: "conflicts" };
+/** `added`: the form of a new task that was saved without leaving it, which stays the same form. `carry`: the person
+ * opened it to take the changes of the folder along. */
+export type Panel = { view: "list" } | { view: "form"; id: string | null; added?: boolean; carry?: boolean } | { view: "conversation" } | { view: "conflicts" };
 
 /** What the person writes in a draft. */
 export interface TaskFields {
@@ -67,8 +68,8 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
   // Kept until they are saved, by project and task: a prepared request can take the place of the form.
   const [written, setWritten] = useState<Record<string, TaskFields>>({});
   const [opening, setOpening] = useState<{ id: string | null } | null>(null);
-  /** The draft whose start is being confirmed. */
-  const [starting, setStarting] = useState<Task | null>(null);
+  /** The draft whose start is being confirmed. `carry`: as in its form. */
+  const [starting, setStarting] = useState<{ task: Task; carry: boolean } | null>(null);
   /** The task of which the person is confirming the end, or the end of the cleanup. */
   const [ending, setEnding] = useState<{ task: Task; discard: boolean } | null>(null);
   /** The update of a task from its base that is open, with what is left to choose. */
@@ -150,6 +151,7 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
     working.current = "Aguarde o rascunho ser salvo.";
     const fields = fieldsOf(id);
     const sent = written[keyOf(id)];
+    const carry = panel.view === "form" && !!panel.carry;
     try {
       const task = await api.saveTask({ id, title: fields.title.trim(), description: fields.description, context: fields.context });
       // Without a list yet, the form that stays still needs what it saved.
@@ -161,8 +163,8 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
       setWritten(({ [keyOf(id)]: saved, ...others }) => others);
       setLeft(task.id);
       setPanel((current) => current.view !== "form" || current.id !== id ? current
-        : start ? { view: "form", id: task.id, added: current.added || !id } : { view: "list" });
-      if (start && shown.current === project) setStarting(task);
+        : start ? { ...current, id: task.id, added: current.added || !id } : { view: "list" });
+      if (start && shown.current === project) setStarting({ task, carry });
       return "";
     } catch (err) {
       return plainError(err);
@@ -345,6 +347,33 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
   const cancelUpdate = (discard: string[]) =>
     change(() => api.cancelTaskUpdate(discard), () => "Atualização cancelada. A tarefa voltou ao que era antes dela.");
 
+  /** The requests that leave with `id`, in order. Read again: the list may not have the last ones of both chats. */
+  async function requestsAfter(id: string): Promise<Task["requests"]> {
+    const requests = (await api.listTasks()).find((task) => task.id === openId)?.requests ?? [];
+    return requests.slice(requests.findIndex((request) => request.id === id) + 1);
+  }
+  /** The files of the open task go back to what they were before a request. Answers why they did not, as `enter`. */
+  const goBack = (id: string, title: string) => enter(openId, async () => {
+    const { workspace: next, warning } = await api.goBackInTask(id);
+    return { workspace: next, warning: [`A tarefa voltou ao que era antes de “${title}”.`, warning].filter(Boolean).join(" ") };
+  }, { wait: "Aguarde a tarefa voltar ao que era antes do pedido." });
+
+  /** Adds a layer to what the open task is about. Answers why it did not. */
+  async function addContext(item: ContextRef): Promise<string> {
+    if (working.current || !current) return working.current;
+    working.current = "Aguarde o contexto ser salvo.";
+    const { id, title, description, context } = current;
+    try {
+      const task = await api.saveTask({ id, title, description, context: [...context, item] });
+      setRead((read) => read && { ...read, tasks: read.tasks.map((other) => (other.id === id ? task : other)) });
+      return "";
+    } catch (err) {
+      return plainError(err);
+    } finally {
+      working.current = "";
+    }
+  }
+
   /** Without a review, since only the text is lost. Answers why it was not discarded. */
   async function discardDraft(id: string): Promise<string | null> {
     const task = tasks?.find((item) => item.id === id);
@@ -371,7 +400,7 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
     write: (id: string | null, fields: TaskFields) => setWritten((current) => ({ ...current, [keyOf(id)]: fields })),
     save,
     open,
-    starting: starting?.project === project ? starting : null,
+    starting: starting?.task.project === project ? starting : null,
     start,
     cancelStart: () => setStarting(null),
     ending,
@@ -385,6 +414,9 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
     recreate,
     end,
     discardDraft,
+    requestsAfter,
+    goBack,
+    addContext,
     /** What is left to choose. `null` without an update in progress. */
     conflicts,
     updating,

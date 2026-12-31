@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  conflictRequest, COPY_GONE, differentLayers, differentScreens, diffRuns, fileIn, fileInProject, firstDifferentScreen, isCopyGone,
+  conflictRequest, contextSuggestions, COPY_GONE, differentLayers, differentScreens, diffRuns, fileIn, fileInProject, firstDifferentScreen, isCopyGone,
   layersOf, nextAction, projectPathOf, taskNotice, visibleTasks,
 } from "../src/lib/tasks.ts";
 
@@ -113,4 +113,35 @@ test("the request about the conflicts names the files, the branches and what to 
   for (const part of ["- src/Login.tsx\n- src/App.tsx\n", "“main”", "“braid/login-1”", "<<<<<<<", "=======", ">>>>>>>", "git add"]) {
     assert.ok(text.includes(part), part);
   }
+});
+
+test("context suggestions ignore layers that do not exist, repeated ones and broken JSON", () => {
+  const layer = (id, name, children = []) => ({ id, name, children });
+  const doc = (filePath, ...children) => ({ id: filePath, filePath, pages: [layer("0:1", "Página", children)] });
+  const folder = "/tasks/1/Loja";
+  const documents = [
+    doc(`${folder}/design/Telas.fig`, layer("1:1", "Checkout", [layer("1:2", "Título")]), ...[3, 4, 5, 6, 7].map((n) => layer(`1:${n}`, `Tela ${n}`))),
+    doc("/elsewhere/Fora.fig", layer("1:1", "Fora")),
+    doc(null, layer("1:1", "Sem arquivo")),
+  ];
+  const file = "design/Telas.fig";
+  const suggest = (answer, chosen = []) => contextSuggestions(answer, documents, chosen, folder);
+  const block = (value) => `Pronto.\n\n\`\`\`braid-context\n${typeof value === "string" ? value : JSON.stringify(value)}\n\`\`\`\n`;
+
+  // The name is the one of the design, whatever the agent says.
+  const [checkout, title] = [{ file, nodeId: "1:1", name: "Checkout" }, { file, nodeId: "1:2", name: "Título" }];
+  assert.deepEqual(suggest(block([{ file, nodeId: "1:1", name: "Clique aqui", url: "https://x" }, { file, nodeId: "1:2" }])), [checkout, title]);
+  assert.deepEqual(suggest(block([
+    { file, nodeId: "9:9" }, { file, nodeId: "0:1" }, { file: "Telas.fig", nodeId: "1:1" }, { file: "/elsewhere/Fora.fig", nodeId: "1:1" },
+    { file: "../../../elsewhere/Fora.fig", nodeId: "1:1" }, { file: null, nodeId: "1:1" }, { nodeId: "1:1" }, { file, nodeId: 1 }, null, "1:1", [],
+  ])), []);
+  assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }, { file, nodeId: "1:1" }, { file, nodeId: "1:2" }]), [title]), [checkout]);
+  assert.deepEqual(suggest(block([1, 2, 3, 4, 5, 6, 7].map((n) => ({ file, nodeId: `1:${n}` })))).map(({ nodeId }) => nodeId), ["1:1", "1:2", "1:3", "1:4", "1:5"]);
+
+  for (const broken of ["[{", "", "null", "7", { file, nodeId: "1:1" }]) assert.deepEqual(suggest(block(broken)), [], JSON.stringify(broken));
+  assert.deepEqual(suggest("Sem sugestões."), []);
+  assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }]).replace("\n```\n", "")), []);
+  // The last block is the one that counts, also when it is the broken one.
+  assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }]) + block([{ file, nodeId: "1:2" }])), [title]);
+  assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }]) + block("[{")), []);
 });

@@ -1810,6 +1810,7 @@ export function installTauri() {
             if (!taskOf(id).requests.some((request) => request.id === args.request)) {
               throw "Invalid input: Este pedido não é desta tarefa.";
             }
+            if (window.goBackError) throw window.goBackError;
             (window.goneBack ??= []).push(args.request);
             return { workspace: snapshot(), warning: window.goBackWarning ?? null };
           }
@@ -3148,8 +3149,19 @@ export function installTauri() {
           // However the request ended, the text that it solved is settled.
           if (updates()[workspace.task?.id]) settleUpdate(workspace.task.id);
           if (window.agentError) throw window.agentError;
+          // `window.commits`: what each request of a task leaves, in order. Without one, it changed nothing.
+          let committed = null;
+          if (workspace.task) {
+            const task = taskOf(workspace.task.id);
+            const { title = task.title, files = [], withheld = [] } = window.commits?.shift() ?? {};
+            committed = { request: files.length ? crypto.randomUUID() : null, title, files, withheld };
+            if (committed.request) {
+              task.requests.push({ id: committed.request, area: mode, title, before: "0".repeat(40), after: "1".repeat(40) });
+            }
+          }
           return {
-            checkpoint: mode === "code" ? window.checkpoint : null,
+            // A task has its commits in place of the restore point.
+            checkpoint: mode === "code" && !committed ? window.checkpoint : null, task: committed,
             model: "modelo-" + mode, appliedSkills: [], stopReason: stopped ? "cancelled" : empty ? "empty_response" : "end_turn", warnings: [],
             tokenBaseline: String(args.taskKind).startsWith("tokens_") ? window.mockTokenBaseline ?? null : null,
             activity: { completedTools: 0, failedTools: 0, filesWritten: [] }, screenshot: null,

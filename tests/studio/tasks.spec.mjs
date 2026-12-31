@@ -2332,3 +2332,252 @@ test("the screen of the person stays when an update reads the .fig files again",
   await openDesigner(page);
   await expect(page.getByRole("button", { name: "Seleção enviada ao agente · Checkout" })).toBeVisible();
 });
+
+const goBack = (container) => button(container, "Voltar este pedido");
+const goingBack = (page) => page.getByRole("dialog", { name: "Voltar um pedido" });
+const leaving = (page) => goingBack(page).getByRole("list", { name: "Pedidos seguintes" });
+/** Sends a request in `container`, which is over when its answer is there. */
+async function ask(container, text) {
+  const field = container.getByRole("textbox", { name: "Pedido ao agente" });
+  await field.fill(text);
+  await field.press("Enter");
+  await expect(container.getByRole("article").filter({ hasText: text })).toContainText("Concluído");
+}
+const turn = (container, text) => container.getByRole("article").filter({ hasText: text });
+
+test("each request of a task shows its commit, its files and what stayed out", async ({ page }) => {
+  await page.evaluate(() => {
+    window.commits = [
+      { title: "Add login form", withheld: [".env", "server.key"],
+        files: [{ path: "src/Login.tsx", kind: "added" }, { path: "src/App.tsx", kind: "modified" }] },
+      // A question, with the same file still out.
+      { withheld: [".env"] },
+      { title: "Remove old form", files: [{ path: "src/Old.tsx", kind: "deleted" }] },
+    ];
+  });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  for (const text of ["Crie o login", "O que falta?", "Apague o antigo"]) await ask(chat(page), text);
+
+  const first = turn(chat(page), "Crie o login");
+  await expect(first).toContainText("Commit · Add login form");
+  await first.getByText("2 arquivos alterados neste pedido").click();
+  await expect(first.getByRole("list", { name: "Arquivos do pedido" }).getByRole("listitem")).toHaveText(["Criado · src/Login.tsx", "Alterado · src/App.tsx"]);
+  await expect(first).toContainText("Ficam fora do resultado da tarefa:");
+  await expect(first.getByRole("list", { name: "Fora do resultado da tarefa" }).getByRole("listitem")).toHaveText([".env", "server.key"]);
+  const second = turn(chat(page), "O que falta?");
+  await expect(second).not.toContainText("Commit");
+  await expect(goBack(second)).toHaveCount(0);
+  const third = turn(chat(page), "Apague o antigo");
+  await expect(third).toContainText("1 arquivo alterado neste pedido");
+  await expect(third).not.toContainText("Ficam fora");
+  expect(await fits(chat(page))).toBe(true);
+
+  // The conversation that opens again has the same cards.
+  await button(chat(page), "Novo chat").click();
+  await expect(first).toHaveCount(0);
+  await chat(page).getByRole("button", { name: /^Crie o login/ }).click();
+  await expect(first).toContainText("Commit · Add login form");
+  await goBack(first).click();
+  await expect(leaving(page).getByRole("listitem")).toHaveText(["Tarefas · Remove old form"]);
+});
+
+test("going back says that later requests leave too", async ({ page }) => {
+  await page.evaluate(() => {
+    const files = [{ path: "src/Login.tsx", kind: "modified" }];
+    window.commits = ["Add form", "Draw screen", "Add tests"].map((title) => ({ title, files }));
+  });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await ask(chat(page), "Crie o login");
+  await openDesigner(page);
+  await ask(designer(page), "Desenhe a tela");
+  await toTasks(page);
+  await ask(chat(page), "Crie os testes");
+
+  // The last one takes nothing else.
+  await goBack(turn(chat(page), "Crie os testes")).click();
+  await expect(goingBack(page)).toContainText("É o último pedido da tarefa.");
+  await expect(leaving(page)).toHaveCount(0);
+  await button(goingBack(page), "Cancelar").click();
+
+  const undo = goBack(turn(chat(page), "Crie o login"));
+  await undo.click();
+  await expect(goingBack(page)).toContainText(
+    "Voltar ao que havia antes deste pedido? Os pedidos seguintes também saem. Nada é apagado do histórico: o Braid cria um commit novo.");
+  await expect(leaving(page).getByRole("listitem")).toHaveText(["Designer · Draw screen", "Tarefas · Add tests"]);
+  await expect(goingBack(page).getByRole("heading")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(goingBack(page)).toHaveCount(0);
+  await expect(undo).toBeFocused();
+  expect(await read(page, "goneBack")).toBeUndefined();
+
+  // A refusal is said in the dialog, and nothing that was written goes away.
+  await prompt(page).fill("Ainda não enviei");
+  await page.evaluate(() => {
+    window.goBackError = "Invalid input: Nada foi alterado: isto apagaria arquivos que só existem no seu disco: notas.txt.";
+    window.goBackWarning = "Estes arquivos ficaram como estão no disco: .env.";
+  });
+  await undo.click();
+  const confirm = goBack(goingBack(page));
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(goingBack(page).getByRole("alert")).toHaveText("Nada foi alterado: isto apagaria arquivos que só existem no seu disco: notas.txt.");
+  await page.evaluate(() => { window.goBackError = null; });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(goingBack(page)).toHaveCount(0);
+  await expect(notice(page, "A tarefa voltou ao que era antes de “Add form”. Estes arquivos ficaram como estão no disco: .env.")).toBeVisible();
+  await expect(undo).toBeFocused();
+  await expect(prompt(page)).toHaveValue("Ainda não enviei");
+  const [{ requests }] = await read(page, "tasks");
+  expect(await read(page, "goneBack")).toEqual([requests[0].id]);
+});
+
+test("no request goes back while an agent works or an update is open", async ({ page }) => {
+  await page.evaluate(() => { window.commits = [{ files: [{ path: "src/Login.tsx", kind: "modified" }] }]; });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await ask(chat(page), "Crie o login");
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.reply = resolve; }); });
+  await prompt(page).fill("Mais um");
+  await prompt(page).press("Enter");
+  await expect(goBack(chat(page))).toBeDisabled();
+  await expect(goBack(chat(page))).toHaveAttribute("title", "Aguarde o agente para voltar um pedido.");
+  await page.evaluate(() => window.reply());
+  await expect(goBack(chat(page))).toBeEnabled();
+
+  await page.evaluate((found) => { window.updateConflicts = found; }, [text("src/Login.tsx")]);
+  await update(page).click();
+  await button(panel(page), "Ver conversa").click();
+  await expect(goBack(chat(page))).toBeDisabled();
+  await expect(goBack(chat(page))).toHaveAttribute("title", "Termine ou cancele a atualização para voltar um pedido.");
+});
+
+const checkpoint = { id: "turn-one", files: [{ path: "src/Buy.tsx", kind: "modified" }] };
+const takeChanges = (page) => button(chat(page), "Criar tarefa com estas alterações");
+
+test("the free conversation keeps its restore point", async ({ page }) => {
+  await page.evaluate((point) => {
+    window.confirmAnswer = true;
+    window.checkpoint = point;
+    window.commits = [{ title: "Add form", files: point.files }];
+  }, checkpoint);
+  await toTasks(page);
+  await row(page, "Conversa livre").click();
+  await ask(chat(page), "Ajuste a compra");
+  await expect(goBack(chat(page))).toHaveCount(0);
+  await button(chat(page), "Restaurar ponto anterior").click();
+  await expect(chat(page).getByText("Arquivos restaurados.")).toBeVisible();
+  expect(await read(page, "restoredCheckpoint")).toBe("turn-one");
+  expect((await read(page, "confirmRequests")).at(-1).message).toContain("Alterado · src/Buy.tsx");
+
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await ask(chat(page), "Crie o login");
+  await expect(goBack(chat(page))).toBeVisible();
+  await expect(button(chat(page), "Restaurar ponto anterior")).toHaveCount(0);
+  await expect(takeChanges(page)).toHaveCount(0);
+});
+
+test("Criar tarefa com estas alterações opens the draft and starts with the changes", async ({ page }) => {
+  await page.evaluate((point) => {
+    window.startOffer = { base: "main", withheld: [], localFiles: [], revision: "offered", changes: point.files };
+  }, checkpoint);
+  await toTasks(page);
+  await row(page, "Conversa livre").click();
+  await ask(chat(page), "Explique a compra");
+  await expect(takeChanges(page)).toHaveCount(0);
+  await page.evaluate((point) => { window.checkpoint = point; }, checkpoint);
+  await ask(chat(page), "Ajuste a compra");
+  await ask(chat(page), "Ajuste o preço");
+  await page.evaluate(() => { window.checkpoint = { id: "turn-four", files: [] }; });
+  await ask(chat(page), "Está bom?");
+  // It takes everything that is in the folder, so it is offered once.
+  await expect(takeChanges(page)).toHaveCount(1);
+  await expect(button(turn(chat(page), "Ajuste o preço"), "Criar tarefa com estas alterações")).toBeVisible();
+  await prompt(page).fill("Ainda não enviei");
+  await takeChanges(page).click();
+
+  await expect(heading(page, "Nova tarefa")).toBeVisible();
+  const title = panel(page).getByLabel("Título");
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("");
+  await expect(panel(page).getByLabel("Descrição")).toHaveValue("");
+  await title.fill("Compra nova");
+  await begin(page).click();
+  const carry = dialog(page).getByRole("radio", { name: "Levar para a tarefa. A pasta do projeto não muda." });
+  await expect(carry).toBeChecked();
+  await expect(dialog(page)).toContainText("Alterado · src/Buy.tsx");
+  // The choice of the click stays with the form.
+  await button(dialog(page), "Cancelar").click();
+  await begin(page).click();
+  await expect(carry).toBeChecked();
+  await confirmStart(page).click();
+  await expect(heading(page, "Compra nova")).toBeVisible();
+  expect(await read(page, "startChoices")).toEqual([{ carry: true, localFiles: [], revision: "offered" }]);
+
+  // The text that was not sent is of the free conversation.
+  await back(page).click();
+  await row(page, "Conversa livre").click();
+  await expect(prompt(page)).toHaveValue("Ainda não enviei");
+});
+
+test("a task made of changes that are not in the folder any more says so", async ({ page }) => {
+  await page.evaluate((point) => { window.checkpoint = point; }, checkpoint);
+  await toTasks(page);
+  await row(page, "Conversa livre").click();
+  await ask(chat(page), "Ajuste a compra");
+  await takeChanges(page).click();
+  await panel(page).getByLabel("Título").fill("Compra nova");
+  await begin(page).click();
+  await expect(dialog(page)).toContainText("A pasta não tem mais alterações sem commit para levar.");
+});
+
+test("a suggested layer enters the context only after a click", async ({ page }) => {
+  await page.evaluate(() => {
+    window.tasks[1].context = [];
+    window.mockAgentReply = `Pronto.\n\n\`\`\`braid-context\n${JSON.stringify([
+      { file: "design/Telas.fig", nodeId: "1:1" }, { file: "design/Telas.fig", nodeId: "1:3" }, { file: "design/Telas.fig", nodeId: "7:7" },
+    ])}\n\`\`\``;
+  });
+  await toTasks(page);
+  await row(page, "Conversa livre").click();
+  await ask(chat(page), "Pedido livre");
+  const suggested = chat(page).getByRole("group", { name: "O agente sugere para o contexto da tarefa" });
+  await expect(suggested).toHaveCount(0);
+  await back(page).click();
+  await row(page, "Filtro de datas").click();
+  await ask(chat(page), "Crie o filtro");
+  await expect(chat(page)).not.toContainText("braid-context");
+  await expect(chat(page)).not.toContainText("nodeId");
+  await expect(suggested.getByRole("button")).toHaveText(["Checkout", "Login"]);
+  const context = chat(page).getByRole("group", { name: "Contexto da tarefa", exact: true });
+  await expect(context).toHaveCount(0);
+  expect((await read(page, "tasks"))[1].context).toEqual([]);
+
+  // What was not saved stays, with the reason.
+  await page.evaluate(() => {
+    const { invoke } = window.__TAURI_INTERNALS__;
+    window.__TAURI_INTERNALS__.invoke = (command, ...args) => {
+      if (command !== "save_task") return invoke(command, ...args);
+      window.__TAURI_INTERNALS__.invoke = invoke;
+      return Promise.reject("Invalid input: A tarefa aceita até 20 itens de contexto.");
+    };
+  });
+  await button(suggested, "Adicionar Checkout ao contexto").click();
+  await expect(suggested.getByRole("alert")).toHaveText("A tarefa aceita até 20 itens de contexto.");
+  await button(suggested, "Adicionar Checkout ao contexto").click();
+  await expect(suggested.getByRole("button")).toHaveText(["Login"]);
+  await expect(suggested.getByText("O agente sugere para o contexto da tarefa")).toBeFocused();
+  await expect(context.getByRole("button")).toHaveText(["Checkout"]);
+  // In the context, and not yet in a request.
+  await expect(button(context, "Checkout")).toHaveAttribute("aria-pressed", "false");
+  await button(suggested, "Adicionar Login ao contexto").click();
+  await expect(suggested).toHaveCount(0);
+  await expect(prompt(page)).toBeFocused();
+  expect((await read(page, "tasks"))[1]).toMatchObject({ title: "Filtro de datas", context: [
+    { file: "design/Telas.fig", nodeId: "1:1", name: "Checkout" }, { file: "design/Telas.fig", nodeId: "1:3", name: "Login" },
+  ] });
+  expect((await read(page, "prompts")).map(({ prompt }) => prompt)).toEqual(["Pedido livre", "Crie o filtro"]);
+});

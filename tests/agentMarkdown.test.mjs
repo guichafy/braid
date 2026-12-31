@@ -64,8 +64,11 @@ test("never shows the start of a token proposal that was cut short", () => {
   }
 });
 
-test("hides the commit block, also while it is arriving", () => {
+test("hides the blocks of a task, also while they are arriving", () => {
   for (const content of [
+    'Pronto!\n\n```braid-context\n[{"file":"Telas.fig","nodeId":"1:1"}]\n```',
+    'Pronto!\n\n```braid-context\n[{"file":"Telas.fig"',
+    "Pronto!\n\n```braid-cont",
     "Pronto!\n\n```braid-commit\nAdd login form\n```",
     "Pronto!\n\n```braid-commit\nAdd login form",
     "Pronto!\n\n```braid-com",
