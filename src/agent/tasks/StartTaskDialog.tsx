@@ -21,7 +21,7 @@ export function StartTaskDialog({ task, workspace, onSave, onStart, onClose }: {
   /** Saves one document as the person does. Answers `true` when it is on disk, and why it is not. */
   onSave: (docId: string) => Promise<true | string>;
   /** Answers why the task did not start. */
-  onStart: (task: Task, choice: StartChoice) => Promise<string | null>;
+  onStart: (task: Task, choice: StartChoice, base: string) => Promise<string | null>;
   onClose: () => void;
 }) {
   const [git, setGit] = useState<ProjectGit | null>(null);
@@ -65,7 +65,7 @@ export function StartTaskDialog({ task, workspace, onSave, onStart, onClose }: {
   }
 
   async function start(offer: StartOffer) {
-    const why = await onStart(task, { carry: carry === true, localFiles: chosen, revision: offer.revision });
+    const why = await onStart(task, { carry: carry === true, localFiles: chosen, revision: offer.revision }, offer.base);
     if (!why) return;
     setProblem(why);
     // The folder may be another one than the person saw.

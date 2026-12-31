@@ -9,6 +9,11 @@ export const IN_TASK = "Para trocar de repositório, abra a Conversa livre em Ta
 /** Why nothing else starts while the folder changes. */
 export const OPENING_FOLDER = "Aguarde a abertura terminar.";
 
+/** How `check_copy` in `src-tauri/src/workspace/task/switch.rs` starts, for the open task. */
+export const COPY_GONE = "A cópia desta tarefa foi apagada.";
+
+export const isCopyGone = (error: unknown) => String(error).includes(COPY_GONE);
+
 type Folder = Pick<WorkspaceSnapshot, "targetRepoPath" | "task">;
 
 const finished = ({ state }: Task) => state === "done" || state === "discarded";

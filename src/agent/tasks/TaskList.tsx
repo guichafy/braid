@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ListFilter, LoaderCircle, Plus } from "lucide-react";
+import { ChevronDown, ListFilter, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { OPENING_FOLDER, visibleTasks, type TaskNotice } from "../../lib/tasks";
 import type { Task } from "../../types";
 import { describe } from "../CodeHistory";
@@ -11,7 +11,7 @@ export const stateLabels: Record<Task["state"], string> = {
 
 const noticeLabels = { working: "Agente trabalhando", waiting: "Aguardando você" };
 
-function Row({ title, state, notice = null, open = false, opening = false, reason, returned, expanded, onClick, children }: {
+function Row({ title, state, notice = null, open = false, opening = false, reason, returned, expanded, onClick, onDiscard, children }: {
   title: string;
   state: string;
   notice?: TaskNotice;
@@ -25,11 +25,13 @@ function Row({ title, state, notice = null, open = false, opening = false, reaso
   /** Only for a row that opens in its place. */
   expanded?: boolean;
   onClick: () => void;
+  /** `undefined` when it is not offered here. */
+  onDiscard?: () => void;
   children?: ReactNode;
 }) {
   const working = opening || notice === "working";
   return (
-    <div className={`chat-history-item${open ? " active" : ""}`}>
+    <div className={`chat-history-item${open ? " active" : ""}${onDiscard ? " flex items-start" : ""}`}>
       <button type="button" className="chat-history-open" ref={returned ? focusEntry : undefined}
         disabled={!!reason} title={reason} aria-expanded={expanded} onClick={onClick}>
         <span className="line-clamp-2 font-medium wrap-anywhere text-ink" title={title}>{title}</span>
@@ -42,6 +44,12 @@ function Row({ title, state, notice = null, open = false, opening = false, reaso
           {expanded !== undefined && <ChevronDown className={expanded ? "rotate-180" : ""} aria-hidden="true" />}
         </span>
       </button>
+      {onDiscard && (
+        <button type="button" className="chat-history-icon-btn mt-1.5 mr-1.5 shrink-0" aria-label={`Descartar ${title}`}
+          disabled={!!reason} title={reason ?? "Descartar tarefa"} onClick={onDiscard}>
+          <Trash2 aria-hidden="true" />
+        </button>
+      )}
       {expanded && children}
     </div>
   );
@@ -90,7 +98,7 @@ export function TaskList({ controller, openId, notice, wait, start }: {
   const [expanded, setExpanded] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // After the row that the person left, which is not always there. **Tentar de novo** goes away with the error.
-  useEffect(() => focusEntry(heading.current), [error]);
+  useEffect(() => focusEntry(heading.current), [error, left]);
   const over = visibleTasks(tasks ?? [], "finished");
   const active = visibleTasks(tasks ?? [], "active");
   const reason = opening ? OPENING_FOLDER : wait;
@@ -142,6 +150,7 @@ export function TaskList({ controller, openId, notice, wait, start }: {
           <li key={task.id}>
             <Row title={task.title} returned={left === task.id}
               state={stateLabels[task.state] + (task.copy && task.state !== "active" ? " · a cópia continua no disco" : "")}
+              onDiscard={task.state === "active" && task.id !== openId ? () => controller.askEnd(task, true) : undefined}
               {...(task.state === "active" ? folder(task.id)
                 : task.state === "draft" ? { onClick: () => controller.show({ view: "form", id: task.id }) }
                 : { expanded: expanded === task.id, onClick: () => setExpanded(expanded === task.id ? null : task.id) })}>

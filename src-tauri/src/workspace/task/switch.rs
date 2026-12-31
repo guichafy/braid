@@ -442,7 +442,8 @@ pub(crate) fn save_documents(ws: &mut WorkspaceState) -> AppResult<Vec<String>> 
 }
 
 /// A copy deleted while its task is open: saving would create a folder with only the `.fig`,
-/// which could never be made a copy again.
+/// which could never be made a copy again. `COPY_GONE` in `src/lib/tasks.ts` is how the refusal
+/// starts.
 fn check_copy(copy: &Path) -> AppResult<()> {
     if copy.join(".git").is_file() {
         return Ok(());

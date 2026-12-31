@@ -34,8 +34,7 @@ export function TaskHeader({ task, controller, wait }: {
       {task && (
         <div className="flex items-center gap-1.5 px-4 pb-2 text-[11px] text-muted">
           <span className="flex-1">{stateLabels[current?.state ?? "active"]}</span>
-          {/* Right after a start, its record is still being read. */}
-          {current?.copy && nextAction(current, 0) === "conclude" && <>
+          {current && nextAction(current, 0) === "conclude" && <>
             <button type="button" className="text-muted!" disabled={!!reason} title={reason} onClick={() => controller.askEnd(current, true)}>Descartar</button>
             <button type="button" className="primary" disabled={!!reason} title={reason} onClick={() => controller.askEnd(current, false)}>Concluir</button>
           </>}

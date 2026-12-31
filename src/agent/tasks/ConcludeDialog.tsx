@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from "react";
-import { diffRuns, type DiffRun } from "../../lib/tasks";
+import { diffRuns, isCopyGone, type DiffRun } from "../../lib/tasks";
 import type { Task, TaskBlocker, TaskReview } from "../../types";
 import { describe } from "../CodeHistory";
 import { plainError } from "../runProject";
@@ -62,9 +62,15 @@ function Blocked({ blocker, base }: { blocker: TaskBlocker; base: string }) {
         </div>}
       </>;
     case "baseGone":
-      return <p>A branch “{base}”, base desta tarefa, não existe mais no repositório. Crie essa branch de novo e confira, ou descarte a tarefa.</p>;
+      return <p>
+        A branch “{base}”, base desta tarefa, não existe mais no repositório ou não tem um commit em comum com a tarefa.
+        Traga de volta a branch de onde a tarefa partiu e confira de novo, ou descarte a tarefa.
+      </p>;
   }
 }
+
+/** What the review brought, for who does not see the dialog change. */
+const news = { "": "", read: "As alterações da tarefa foram lidas.", same: "Nada mudou desde a última conferência." };
 
 const nameOf = (path: string) => (path.endsWith("/") ? `${path} (pasta inteira)` : path);
 
@@ -77,29 +83,48 @@ const fate = (replaces: boolean, kept: boolean) =>
  * Ends a task after its review: one commit in the base, or with `discard` nothing at all. For a task
  * that is over, what is left of it: its copy.
  */
-export function ConcludeDialog({ task, discard, onReview, onEnd, onClose }: {
+export function ConcludeDialog({ task, discard, unsent, onReview, onRecreate, onEnd, onClose }: {
   task: Task;
   discard: boolean;
+  /** There is text in the chats of the task that was not sent. */
+  unsent: boolean;
   onReview: (task: Task) => Promise<TaskReview>;
+  /** Makes the deleted copy of the open task again. Answers why it did not, and else what was lost. */
+  onRecreate: (task: Task) => Promise<{ problem: string | null; lost: string }>;
   /** Answers why the task did not end. */
   onEnd: (task: Task, discard: boolean, revision: string, keep: string[]) => Promise<string | null>;
   onClose: () => void;
 }) {
   const [review, setReview] = useState<TaskReview | null>(null);
   const [keep, setKeep] = useState<string[]>([]);
+  const [brought, setBrought] = useState<keyof typeof news>("");
+  const [gone, setGone] = useState(false);
+  const [lostWithCopy, setLostWithCopy] = useState("");
   const { busy, problem, setProblem, run } = useAction();
   const over = task.state !== "active";
   const base = task.base?.branch ?? "";
   // The folder of the project does not matter to a task that is thrown away.
   const blocker = discard ? null : review?.blocker;
-  const title = over ? "Terminar a limpeza" : discard ? "Descartar a tarefa"
+  const title = gone ? "A cópia foi apagada" : over ? "Terminar a limpeza" : discard ? "Descartar a tarefa"
     : blocker ? "Não é possível concluir agora" : "Concluir a tarefa";
 
-  /** Keeps what the person chose, as far as it still exists. */
+  /** Keeps what the person chose, as far as it still exists and still does the same. */
   async function read() {
-    const next = await onReview(task);
-    setReview(next);
-    setKeep((current) => current.filter((path) => next.leftovers.some((left) => left.path === path)));
+    setBrought("");
+    try {
+      const next = await onReview(task);
+      const replaced = review?.leftovers.filter((left) => left.replaces).map((left) => left.path) ?? [];
+      setReview(next);
+      setKeep((current) => current.filter((path) =>
+        next.leftovers.some((left) => left.path === path && (!left.replaces || replaced.includes(path)))));
+      setBrought(again && next.revision === review?.revision ? "same" : "read");
+      setGone(false);
+    } catch (err) {
+      if (!isCopyGone(err)) throw err;
+      setGone(true);
+      setReview(null);
+      setProblem("");
+    }
   }
   useEffect(() => { read().catch((err) => setProblem(plainError(err))); }, []);
 
@@ -111,14 +136,28 @@ export function ConcludeDialog({ task, discard, onReview, onEnd, onClose }: {
     await read().catch(() => {});
   }
 
-  const again = !!problem && !review || !!blocker;
-  const action = again ? { label: "Conferir de novo", running: "Conferindo…" }
+  async function recreate() {
+    const { problem, lost } = await onRecreate(task);
+    if (problem) setProblem(problem);
+    if (problem !== "") return;
+    setLostWithCopy(lost);
+    await read();
+  }
+
+  const again = !gone && (!!problem && !review || !!blocker);
+  const action = gone ? { label: "Recriar a cópia", running: "Recriando…" }
+    : again ? { label: "Conferir de novo", running: "Conferindo…" }
     : !review ? null
     : over ? { label: "Terminar a limpeza", running: "Limpando…", danger: discard }
     : discard ? { label: "Descartar", running: "Descartando…", danger: true }
     : { label: "Concluir", running: "Concluindo…" };
 
+  const reading = !review && !problem && !gone;
   const leftovers = review?.leftovers ?? [];
+  // Named once, by what happens to it.
+  const withheld = review?.withheld.filter((path) => !leftovers.some((left) => left.path === path)) ?? [];
+  const onlyInCopy = [...leftovers.map((left) => nameOf(left.path)), ...(review?.ofBraid ?? [])];
+  const nothing = !!review && ![review.files, review.pending, review.withheld, onlyInCopy, review.generated].some((names) => names.length);
   const lost = leftovers.length - keep.length;
   const replaced = leftovers.filter((left) => left.replaces && keep.includes(left.path)).length;
   // Next to the button, since the list may be out of sight.
@@ -130,13 +169,21 @@ export function ConcludeDialog({ task, discard, onReview, onEnd, onClose }: {
 
   return (
     <TaskDialog title={title} about={task.title} busy={busy} problem={problem} action={action} onClose={onClose}
-      note={review && !blocker && !discard && note || undefined} close={again ? "Fechar" : "Cancelar"}
-      onSubmit={() => void run(() => again ? read() : end(review!))}>
-      {!review && !problem && <p role="status">Lendo as alterações da tarefa…</p>}
+      note={review && !blocker && !discard && note || undefined} close={again || gone ? "Fechar" : "Cancelar"}
+      onSubmit={() => void run(() => gone ? recreate() : again ? read() : end(review!))}>
+      {/* Always there: a region that comes with its text is not read. */}
+      <p role="status" className={reading || brought === "same" ? undefined : "sr-only"}>
+        {reading ? "Lendo as alterações da tarefa…" : news[brought]}
+      </p>
+      {gone && <>
+        <p>Sem ela, não dá para conferir a tarefa. O Braid pode recriar a cópia com o que está nos commits da tarefa e nos arquivos .fig abertos.</p>
+        <p>Se isso não der certo, abra outro projeto, volte a este e descarte a tarefa na lista.</p>
+      </>}
+      {lostWithCopy && <p>{lostWithCopy}</p>}
       {blocker && <Blocked blocker={blocker} base={base} />}
       {review && !blocker && <>
         {over ? <p>A tarefa já foi {discard ? "descartada" : `concluída em “${base}”`}. Falta apagar a cópia do projeto que ela usava.</p>
-          : discard ? <p>A cópia do projeto e a branch desta tarefa serão apagadas, com tudo o que está abaixo. A pasta do projeto não muda. A conversa da tarefa não abre mais, e não dá para desfazer.</p>
+          : discard ? <p>A cópia do projeto e a branch desta tarefa serão apagadas{nothing ? "" : ", com tudo o que está abaixo"}. A pasta do projeto não muda. A conversa da tarefa não abre mais, e não dá para desfazer.</p>
           : <>
             {review.files.length
               ? <p>O resultado vira um commit na branch <strong>{base}</strong>, na pasta do projeto.</p>
@@ -144,14 +191,18 @@ export function ConcludeDialog({ task, discard, onReview, onEnd, onClose }: {
             <p>Depois, a cópia e a branch da tarefa são apagadas, e a conversa dela não abre mais.</p>
             {review.baseAdvanced && <p>A branch {base} mudou depois que a tarefa começou. As mudanças dela entram primeiro na tarefa.</p>}
           </>}
+        {!over && unsent && <p>O texto ainda não enviado na conversa desta tarefa também se perde.</p>}
+        {nothing && discard && <p>Nada para listar: a tarefa não mudou nada, ou a cópia e a branch dela não existem mais.</p>}
         {/* First, so that a long list of files does not hide what is lost. */}
-        {leftovers.length > 0 && (discard ? <div>
+        {discard && onlyInCopy.length > 0 && <div>
           <h3 className="font-medium text-ink">Arquivos que só estão na cópia</h3>
-          <Names label="Arquivos que só estão na cópia" names={leftovers.map((left) => nameOf(left.path))} />
-        </div> : <fieldset aria-disabled={busy}>
+          <Names label="Arquivos que só estão na cópia" names={onlyInCopy} />
+        </div>}
+        {!discard && leftovers.length > 0 && <fieldset aria-disabled={busy}>
           <legend className="font-medium text-ink">Arquivos que só estão na cópia</legend>
           <p>Marque os que vão para a pasta do projeto. Os outros serão apagados.</p>
-          <div className={box}>
+          {/* The choice of one file does not end the task. */}
+          <div className={box} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }}>
             {leftovers.map(({ path, replaces }) => {
               const kept = keep.includes(path);
               return (
@@ -164,7 +215,7 @@ export function ConcludeDialog({ task, discard, onReview, onEnd, onClose }: {
               );
             })}
           </div>
-        </fieldset>)}
+        </fieldset>}
         {review.generated.length > 0 &&
           <p>As pastas geradas também são apagadas: <span className="font-mono text-xs">{review.generated.join(", ")}</span>.</p>}
         {review.files.length > 0 && <div>
@@ -176,13 +227,17 @@ export function ConcludeDialog({ task, discard, onReview, onEnd, onClose }: {
           <p>{discard ? "Só existem na cópia." : "Ainda não estão em um commit da tarefa. Também entram no resultado."}</p>
           <Names label="Edições sem commit" names={describe(review.pending)} />
         </div>}
-        {review.withheld.length > 0 && <div>
-          <p>{discard ? "Também se perdem estes arquivos, que o Braid nunca põe em commit:" : "Ficam fora do resultado, porque o Braid nunca põe em commit:"}</p>
-          <Names label="Fora do resultado" names={review.withheld} />
+        {withheld.length > 0 && <div>
+          <p>{discard ? "Também se perdem estas mudanças, que o Braid não põe em commit:"
+            : "Estas mudanças ficam fora do resultado, porque o Braid não as põe em commit:"}</p>
+          <Names label="Fora do resultado" names={withheld} />
         </div>}
         {!discard && review.diff && <div>
           <h3 className="font-medium text-ink">Diferença</h3>
-          <p>Até 512 KB. Arquivos binários e os que o Braid nunca põe em commit aparecem só pelo nome.</p>
+          <p>
+            {review.diffCut && "Cortada em 512 KB. "}
+            O conteúdo de arquivos binários, de ambiente, chaves e credenciais não aparece aqui.
+          </p>
           <Diff text={review.diff} />
         </div>}
       </>}

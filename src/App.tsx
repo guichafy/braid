@@ -1663,7 +1663,8 @@ export default function App() {
           onSave={handleSaveFig} onStart={tasks.start} onClose={tasks.cancelStart} />
       )}
       {tasks.ending && (
-        <ConcludeDialog {...tasks.ending} onReview={tasks.review} onEnd={tasks.end} onClose={tasks.cancelEnd} />
+        <ConcludeDialog {...tasks.ending} onReview={tasks.review} onRecreate={tasks.recreate} onEnd={tasks.end} onClose={tasks.cancelEnd}
+          unsent={[canvas, code].some(({ unsent }) => !!unsent.get(tasks.ending?.task.copy ?? "")?.text.trim())} />
       )}
       {showProjects ? (
         <ProjectHome
