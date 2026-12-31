@@ -53,7 +53,7 @@ Vale também para um commit da tarefa que o Braid não fez, seja do agente ou se
 - **Texto:** **Pedir ao agente** (o pedido vai para o campo de mensagem, e você envia), resolva no editor e use **Já resolvi**, ou fique com um lado.
 - **`.fig`, binário ou arquivo apagado em um dos lados:** só você escolhe a versão que fica. Um `.fig` mostra as duas lado a lado, e o arquivo inteiro fica como na escolhida.
 
-Quando um commit da tarefa muda um arquivo que [fica fora do commit](#o-que-fica-fora-do-commit), a atualização não acompanha arquivos renomeados, para o conteúdo dele não ir parar em outro nome. Se um lado renomeou um arquivo que o outro mudou, o nome antigo aparece como conflito.
+O que a tarefa mudou em um arquivo que [fica fora do commit](#o-que-fica-fora-do-commit) nunca entra na atualização. Se isso está em um commit da tarefa, **Atualizar tarefa** faz antes outro commit, que devolve o arquivo à versão que veio da branch de origem. O arquivo na cópia não muda, e o histórico não é reescrito. Se a branch de origem também mudou, renomeou ou apagou esse arquivo, ou pôs uma pasta no lugar dele, nada é feito, e o Braid cita o nome. Guarde o arquivo fora da cópia e tente de novo.
 
 Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a atualização. **Cancelar atualização** volta a tarefa ao que era antes. Se uma escolha ou o cancelamento for apagar algo que você escreveu, o Braid mostra os nomes e só segue depois que você confirmar.
 
