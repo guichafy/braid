@@ -87,7 +87,7 @@ impl Blocker {
         invalid(&match self {
             Self::OtherBranch { current } => {
                 let current = current.as_ref().map_or("com HEAD solto".into(), |name| {
-                    format!("no branch “{name}”")
+                    format!("na branch “{name}”")
                 });
                 format!("A pasta do projeto está {current}. Volte para “{base}”, a base desta tarefa, e tente de novo.")
             }
@@ -99,7 +99,7 @@ impl Blocker {
             }
             Self::FolderChanges { files, missing } => folder_changed(files, missing),
             Self::BaseGone => {
-                format!("O branch “{base}”, base desta tarefa, não existe mais no repositório ou não tem um commit em comum com a tarefa.")
+                format!("A branch “{base}”, base desta tarefa, não existe mais no repositório ou não tem um commit em comum com a tarefa.")
             }
         })
     }
@@ -795,13 +795,13 @@ impl At<'_> {
         let base = self.branch;
         let moved = self.is_there(git).is_ok_and(|there| !there);
         let mut text = if moved {
-            format!("Outro programa mudou o branch ou fez um commit na pasta do projeto durante a conclusão, e “{base}” não recebeu a tarefa.")
+            format!("Outro programa mudou a branch ou fez um commit na pasta do projeto durante a conclusão, e “{base}” não recebeu a tarefa.")
         } else {
-            format!("O Git não conseguiu avançar o branch “{base}”.")
+            format!("O Git não conseguiu avançar a branch “{base}”.")
         };
         if !left.is_empty() {
             text += &format!(
-                " Estes arquivos da pasta do projeto não ficaram como estavam: {}. A versão da tarefa está no branch “{branch}”. Confira os arquivos antes de concluir de novo.",
+                " Estes arquivos da pasta do projeto não ficaram como estavam: {}. A versão da tarefa está na branch “{branch}”. Confira os arquivos antes de concluir de novo.",
                 listed(left)
             );
         } else if moved {
@@ -1177,7 +1177,7 @@ fn clean_up_in(places: &Places, store: &Store, task: Task, keep: &[String]) -> A
     })?;
     if kept {
         return Err(invalid(&format!(
-            "A cópia foi removida, mas o branch “{branch}” ficou no repositório: ele mudou depois que a tarefa terminou, ou está em uso."
+            "A cópia foi removida, mas a branch “{branch}” ficou no repositório: ela mudou depois que a tarefa terminou, ou está em uso."
         )));
     }
     Ok(clean)
@@ -1218,7 +1218,7 @@ fn is_own(id: &str, reference: &str) -> bool {
 
 fn reference_of(task: &Task) -> AppResult<String> {
     let branch = task.branch.as_deref();
-    let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
+    let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem uma branch."))?;
     Ok(format!("refs/heads/{branch}"))
 }
 

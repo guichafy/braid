@@ -112,7 +112,7 @@ pub(super) fn start_in(git: &Git, store: &Store, task: Task, choice: Choice) -> 
     let tip = carried.as_deref().unwrap_or(&commit);
     // Creating the folder claims it: what was already there, such as the copy of another start of
     // this draft, is not ours to remove after a failure.
-    let exists = || invalid("Já existe uma cópia ou um branch desta tarefa. Crie outra tarefa.");
+    let exists = || invalid("Já existe uma cópia ou uma branch desta tarefa. Crie outra tarefa.");
     fs::create_dir(&copy).map_err(|error| match error.kind() {
         ErrorKind::AlreadyExists => exists(),
         _ => error.into(),
@@ -599,7 +599,7 @@ mod tests {
             begin(&project, &store, task, chosen).err(),
         ] {
             let error = error.unwrap().to_string();
-            assert!(error.contains("chamado “braid”"), "{error}");
+            assert!(error.contains("chamada “braid”"), "{error}");
         }
         assert_nothing(&store, &id);
         assert!(!store.folder(&id).unwrap().join("project").exists());

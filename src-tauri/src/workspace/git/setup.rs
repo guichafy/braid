@@ -164,7 +164,7 @@ fn state(git: &Git) -> AppResult<ProjectGit> {
     // An orphan branch: a "first" commit would start a second history.
     if repository && !git.run(&["rev-list", "-n", "1", "--all"])?.is_empty() {
         return Ok(ProjectGit::Blocked {
-            reason: "O branch atual não tem commits, mas o repositório já tem histórico. Volte para um branch com commits para usar o Git pelo Braid.".into(),
+            reason: "A branch atual não tem commits, mas o repositório já tem histórico. Volte para uma branch com commits para usar o Git pelo Braid.".into(),
         });
     }
     let lacks_ignore = git.root.join(".gitignore").symlink_metadata().is_err();
@@ -197,7 +197,9 @@ pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
         ));
     }
     let branch = branch.ok_or_else(|| {
-        invalid("A pasta não está em um branch (HEAD solto). Entre em um branch antes de começar.")
+        invalid(
+            "A pasta não está em uma branch (HEAD solto). Entre em uma branch antes de começar.",
+        )
     })?;
     if identity.is_none() {
         return Err(invalid(
@@ -208,7 +210,7 @@ pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
     let taken = ["rev-parse", "--verify", "--quiet", "refs/heads/braid"];
     if git.ask(&taken)?.is_some() {
         return Err(invalid(
-            "O repositório já tem um branch chamado “braid”, que impede os branches das tarefas. Renomeie-o e comece de novo.",
+            "O repositório já tem uma branch chamada “braid”, que impede as branches das tarefas. Renomeie-a e comece de novo.",
         ));
     }
     Ok((branch, git.text(&["rev-parse", "HEAD"])?))

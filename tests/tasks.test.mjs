@@ -70,7 +70,7 @@ test("the refusal of a deleted copy is recognized by the text of the backend", (
     .match(/fn check_copy[\s\S]*?invalid\(\s*"([^"]+)"/)?.[1];
   assert.ok(refusal.startsWith(COPY_GONE), refusal);
   assert.ok(isCopyGone(`Invalid input: ${refusal}`));
-  assert.ok(!isCopyGone("A cópia desta tarefa tinha sido apagada e foi recriada a partir do branch."));
+  assert.ok(!isCopyGone("A cópia desta tarefa tinha sido apagada e foi recriada a partir da branch."));
 });
 
 /** A `.fig` as each reading gives it: with ids of its own for the document. */
