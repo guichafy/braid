@@ -2,7 +2,8 @@
 //!
 //! - Every link keeps its original Kiwi interaction in `source`. Only the fields of a link the
 //!   editor understands (`EDITABLE`) are patched, so overlays, conditionals and custom
-//!   springs created in Figma survive edits, duplication and copies.
+//!   springs created in Figma survive edits, duplication and copies. The panel edits lists of
+//!   actions (`STATEFUL`) in `source` itself, and only the actions that changed are checked.
 //! - An `INSTANCE` always repeats its resolved links, `inherited` or not. Only an override of the
 //!   component root makes them its own, so inherited links must never become an override. Links of
 //!   the layers of an instance only exist as overrides. An override entry may hold just the fields
@@ -14,7 +15,7 @@ pub mod context;
 
 use crate::editor::ops::{find_node_mut, NodePatch};
 use crate::error::{AppError, AppResult};
-use crate::figma::kiwi::{DefKind, KiwiSchema};
+use crate::figma::kiwi::{encode_message, DefKind, KiwiSchema};
 use crate::figma::parser::{find_node, is_instance_layer, FigNode, ParsedFigDocument, RgbaColor};
 use crate::figma::roundtrip::{schema_enum_supports, schema_message_has_field};
 use serde::{Deserialize, Serialize};
@@ -181,6 +182,11 @@ pub(crate) fn check_settings(doc: &ParsedFigDocument, node_id: &str, patch: &Nod
 
 pub(crate) const SWAP_STATE: &str = "SWAP_STATE";
 const EDITABLE: [&str; 7] = ["NAVIGATE", "BACK", SWAP_STATE, "OVERLAY", "SWAP", "CLOSE", "SCROLL_TO"];
+/// Links that change variables, choose between branches or run more than one action.
+const STATEFUL: [&str; 4] = ["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL", "MULTIPLE"];
+/// Actions in each list and conditions inside each other, the same limits of `executeActions` in `prototypeState.ts`.
+const MAX_ACTIONS: usize = 128;
+const MAX_CONDITIONS: usize = 16;
 /// Triggers that end with the gesture, so they can only show another variant for a moment.
 const TEMPORARY: [&str; 2] = ["ON_HOVER", "ON_PRESS"];
 const TRIGGERS: [&str; 6] = ["ON_CLICK", "DRAG", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP"];
@@ -191,6 +197,11 @@ fn guid_to_string(value: &Value) -> Option<String> {
     let session = value["sessionID"].as_u64()?;
     // Figma stores "no destination" as an invalid GUID with every bit set.
     (session != u64::from(u32::MAX)).then(|| Some(format!("{session}:{}", value["localID"].as_u64()?)))?
+}
+
+/// Kiwi keeps an ID alone or inside `guid`.
+fn id_of(value: &Value) -> Option<String> {
+    guid_to_string(value.get("guid").unwrap_or(value))
 }
 
 fn guid_from_string(id: &str) -> Option<Value> {
@@ -258,7 +269,8 @@ fn read_legacy(change: &Value, base: &Value) -> Option<PrototypeLink> {
 /// The older fields of a layer whose only link was read from them and not edited.
 fn legacy_fields(links: &[PrototypeLink]) -> Option<Map<String, Value>> {
     let [link] = links else { return None };
-    let (event, action) = (link.source["event"].as_object()?, link.source["actions"][0].as_object()?);
+    let [action] = link.source["actions"].as_array()?.as_slice() else { return None };
+    let (event, action) = (link.source["event"].as_object()?, action.as_object()?);
     if !link.id.is_empty() || !event.keys().all(|key| LEGACY_EVENT.contains(&key.as_str()))
         || !action.keys().all(|key| LEGACY_ACTION.contains(&key.as_str())) {
         return None;
@@ -278,8 +290,8 @@ fn write_legacy(fields: &mut Map<String, Value>, links: &[PrototypeLink], compon
     for (key, value) in legacy_fields(component).into_iter().flatten() {
         if key == "transitionNodeID" {
             legacy.entry(key).or_insert_with(nowhere);
-        } else if value == true {
-            legacy.entry(key).or_insert(json!(false));
+        } else if let Some(missing) = when_missing(&key, &value) {
+            legacy.entry(key).or_insert(missing);
         }
     }
     fields.remove(KEY);
@@ -360,9 +372,23 @@ fn to_legacy(links: &[PrototypeLink], schema: &KiwiSchema) -> Option<Vec<Prototy
     (links.is_empty() || legacy_fields(&links).is_some_and(|legacy| legacy.iter().all(fits))).then_some(links)
 }
 
+/// `links` as this schema can hold them. `None` leaves the saved ones as they are.
+fn savable(links: &[PrototypeLink], schema: &KiwiSchema) -> Option<Vec<PrototypeLink>> {
+    if !supports(schema, KEY) {
+        return to_legacy(links, schema);
+    }
+    // A list of actions only makes sense whole. In the others, a value that the schema does not know would keep the file from being saved.
+    let known = |link: &PrototypeLink| if STATEFUL.contains(&link.action.as_str()) {
+        schema.find_definition_index("PrototypeInteraction").is_some_and(|definition| holds(schema, definition, &link.source))
+    } else {
+        encode_message(schema, "PrototypeInteraction", &link_value(link)).is_ok()
+    };
+    links.iter().all(known).then(|| own(links))
+}
+
 /// Whether the file can keep `links`. Without interactions in its schema, it has one link per layer.
 pub(super) fn fits(links: &[PrototypeLink], schema: &KiwiSchema) -> bool {
-    supports(schema, KEY) || to_legacy(links, schema).is_some()
+    savable(links, schema).is_some()
 }
 
 /// Whether saving with this schema leaves links of the document out.
@@ -390,8 +416,7 @@ pub(super) fn adopt(links: &[PrototypeLink], component: &[PrototypeLink]) -> Vec
 /// variables here. Direct links may have been edited since their original Kiwi action was read.
 pub(crate) fn visit_swap_targets(link: &PrototypeLink, visit: &mut impl FnMut(&str)) {
     fn actions(source: &Value, depth: usize, visit: &mut impl FnMut(&str)) {
-        // Match the action list and nesting limits in prototypeState.ts.
-        let Some(items) = source["actions"].as_array().filter(|items| items.len() <= 128) else { return };
+        let Some(items) = source["actions"].as_array().filter(|items| items.len() <= MAX_ACTIONS) else { return };
         for action in items {
             match action["connectionType"].as_str() {
                 Some("INTERNAL_NODE") if action["navigationType"] == SWAP_STATE => {
@@ -400,8 +425,8 @@ pub(crate) fn visit_swap_targets(link: &PrototypeLink, visit: &mut impl FnMut(&s
                         visit(&id);
                     }
                 }
-                Some("CONDITIONAL") if depth < 16 => {
-                    if let Some(branches) = action["conditionalActions"].as_array().filter(|b| b.len() <= 128) {
+                Some("CONDITIONAL") if depth < MAX_CONDITIONS => {
+                    if let Some(branches) = action["conditionalActions"].as_array().filter(|b| b.len() <= MAX_ACTIONS) {
                         for branch in branches {
                             actions(branch, depth + 1, visit);
                         }
@@ -528,6 +553,80 @@ fn merge(base: &Value, change: &Value) -> Value {
     }
 }
 
+/// What an action does and the ID it does it to, when it has one.
+fn aim(action: &Value) -> (&str, Option<String>) {
+    match action["connectionType"].as_str() {
+        None | Some("INTERNAL_NODE") => (action["navigationType"].as_str().unwrap_or("NAVIGATE"), id_of(&action["transitionNodeID"])),
+        Some("SET_VARIABLE") => ("SET_VARIABLE", id_of(&action["targetVariable"]["id"]).or_else(|| id_of(&action["targetVariableID"]))),
+        Some("SET_VARIABLE_MODE") => ("SET_VARIABLE_MODE", id_of(&action["targetVariableSetID"])),
+        Some(other) => (other, None),
+    }
+}
+
+/// Whether an action of an override is another one, and not a change in the action of the component in its place.
+fn is_another(old: &Value, new: &Value) -> bool {
+    let says = |key: &str| new.get(key).is_some();
+    if !says("connectionType") && !says("navigationType") && (!says("transitionNodeID") || !old["transitionNodeID"].is_null()) {
+        return false;
+    }
+    let ((was, from), (now, to)) = (aim(old), aim(new));
+    // An entry with only the type of a navigation leaves the destination to the component.
+    let whole = to.is_some() || new["connectionType"].as_str().is_some_and(|kind| kind != "INTERNAL_NODE");
+    whole && was != now || to.is_some() && from != to
+}
+
+/// The part of a link that an override entry leaves to the component. Each field comes whole from one of them,
+/// because playback would read what is left of an old value before the new one.
+fn left_to_component(link: &Value, edit: &Value) -> Value {
+    let mut link = link.clone();
+    let actions = link.get_mut("actions").and_then(Value::as_array_mut).into_iter().flatten();
+    for (old, new) in actions.zip(edit["actions"].as_array().into_iter().flatten()) {
+        if is_another(old, new) {
+            *old = Value::Null;
+        }
+        let Some(old) = old.as_object_mut() else { continue };
+        let says = |key: &str| new.get(key).is_some();
+        old.retain(|key, _| !says(key));
+        // The same data in the current field and in the older one.
+        for (field, older) in [("targetVariable", "targetVariableID"), ("targetVariableData", "targetVariableValue")] {
+            if says(field) || says(older) {
+                old.remove(field);
+                old.remove(older);
+            }
+        }
+        // An entry with only the branches still needs the conditions that older files keep beside them.
+        if says("conditionalActions") && says("connectionType") {
+            old.remove("conditions");
+        }
+    }
+    link
+}
+
+/// What `read_link` and playback understand when an action does not have a field that the component has.
+fn when_missing(key: &str, component: &Value) -> Option<Value> {
+    Some(match key {
+        "transitionType" => json!("INSTANT_TRANSITION"),
+        "transitionDuration" => json!(0.3),
+        "easingType" => json!("OUT_CUBIC"),
+        "overlayRelativePosition" | "extraScrollOffset" => json!({ "x": 0.0, "y": 0.0 }),
+        _ if component == true => json!(false),
+        _ => return None,
+    })
+}
+
+/// An entry is read over the component, so say what its actions do not have and the component does.
+fn turn_off_the_rest(item: &mut Value, component: &Value) {
+    let rest = left_to_component(component, item);
+    let actions = item["actions"].as_array_mut().into_iter().flatten();
+    for (action, old) in actions.zip(rest["actions"].as_array().into_iter().flatten()) {
+        for (key, value) in old.as_object().into_iter().flatten() {
+            if let Some(missing) = when_missing(key, value) {
+                action[key] = missing;
+            }
+        }
+    }
+}
+
 /// Whether an override changes the links. Its older fields only count over an older component.
 pub(super) fn changes_links(component: &[PrototypeLink], edit: &Value) -> bool {
     edit.get(KEY).is_some() || component.iter().all(|link| link.id.is_empty()) && has_legacy(edit)
@@ -541,7 +640,7 @@ pub(super) fn resolve(component: &[PrototypeLink], edit: &Value) -> Vec<Prototyp
     }
     edit[KEY].as_array().into_iter().flatten().filter(|item| item["isDeleted"] != true).map(|item| {
         let base = component.iter().find(|link| link.source["id"] == item["id"]);
-        read_link(&base.map_or_else(|| item.clone(), |link| merge(&link.source, item)))
+        read_link(&base.map_or_else(|| item.clone(), |link| merge(&left_to_component(&link.source, item), item)))
     }).collect()
 }
 
@@ -573,11 +672,10 @@ pub(super) fn read_instance_links(instance: &Value, component: &Value) -> Vec<Pr
 /// Bring the links of a layer into its override, leaving it alone when they already match.
 pub(super) fn write_override(edit: &mut Map<String, Value>, component: &[PrototypeLink], links: &[PrototypeLink], schema: &KiwiSchema) {
     let lists = supports(schema, KEY);
-    let saved = |links: &[PrototypeLink]| if lists { Some(own(links)) } else { to_legacy(links, schema) };
-    let base = saved(component).unwrap_or_default();
+    let base = savable(component, schema).unwrap_or_default();
     let follows = !links.is_empty() && links.iter().all(|link| link.inherited);
     // Links that do not fit leave the saved ones as they are.
-    let Some(next) = (if follows { Some(base.clone()) } else { saved(links) }) else { return };
+    let Some(next) = (if follows { Some(base.clone()) } else { savable(links, schema) }) else { return };
     let entry = link_fields(edit);
     let current = if changes_links(&base, &entry) { resolve(&base, &entry) } else { base.clone() };
     // Figma does not keep the same order in both places.
@@ -600,6 +698,11 @@ pub(super) fn write_override(edit: &mut Map<String, Value>, component: &[Prototy
         return;
     }
     let mut items: Vec<Value> = next.iter().map(link_value).collect();
+    for item in &mut items {
+        if let Some(link) = base.iter().find(|link| link.source["id"] == item["id"]) {
+            turn_off_the_rest(item, &link.source);
+        }
+    }
     let deleted = entry[KEY].as_array().into_iter().flatten().filter(|item| item["isDeleted"] == true).cloned();
     // An older link has no ID to turn off. The list alone already replaces it.
     let disabled = base.iter().filter(|link| !link.id.is_empty()).map(link_value).map(|mut item| {
@@ -665,9 +768,6 @@ fn link_value(link: &PrototypeLink) -> Value {
         out["id"] = id;
     }
     let before = read_link(&out);
-    if !EDITABLE.contains(&link.action.as_str()) {
-        return out;
-    }
     let is_new = link.source.is_null();
     if is_new || (&before.trigger, before.timeout_ms) != (&link.trigger, link.timeout_ms) {
         out["event"]["interactionType"] = json!(link.trigger);
@@ -675,6 +775,9 @@ fn link_value(link: &PrototypeLink) -> Value {
         if let Some(wait) = link.timeout_ms.filter(|_| link.trigger == TIMEOUT) {
             out["event"]["transitionTimeout"] = json!(wait / 1000.0);
         }
+    }
+    if !EDITABLE.contains(&link.action.as_str()) {
+        return out;
     }
     let action = &mut out["actions"][0];
     if is_new || (&before.action, &before.destination_id) != (&link.action, &link.destination_id) {
@@ -738,10 +841,10 @@ pub(super) fn write_settings(change: &mut Map<String, Value>, base: Option<&Play
     }
 }
 
-/// Files whose schema has no interactions keep the saved link when the edited ones do not fit.
+/// The saved links stay when the edited ones do not fit.
 pub(super) fn write_links(change: &mut Map<String, Value>, links: &[PrototypeLink], schema: &KiwiSchema) {
     let lists = supports(schema, KEY);
-    let Some(own) = (if lists { Some(own(links)) } else { to_legacy(links, schema) }) else { return };
+    let Some(own) = savable(links, schema) else { return };
     let saved = link_fields(change);
     if read_links(&saved) == own || write_legacy(change, &own, &[]) {
         return;
@@ -826,6 +929,61 @@ pub(super) fn keep_copied_destinations(changes: &mut [Value]) {
     }
 }
 
+/// The variables and collections that raw Kiwi data uses. Its other IDs are of layers, links and modes.
+fn references(value: &Value, out: &mut HashSet<String>) {
+    const KEYS: [&str; 6] = [
+        "alias", "targetVariable", "targetVariableID", "targetVariableSetID", "variableSetTargetExtensionId", "variableSetID",
+    ];
+    match value {
+        Value::Object(fields) => {
+            // The second argument is a mode, in the place of a variable.
+            let of_mode = fields.get("expressionFunction").is_some_and(|name| name == "VAR_MODE_LOOKUP");
+            for (key, field) in fields {
+                match key.as_str() {
+                    key if KEYS.contains(&key) => out.extend(id_of(field.get("id").unwrap_or(field))),
+                    "expressionArguments" if of_mode => references(&field[0], out),
+                    _ => references(field, out),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| references(item, out)),
+        _ => {}
+    }
+}
+
+/// Remove the variables that no copied link uses, directly or as the value of another one.
+/// An action that changes the mode of a collection reaches all its variables.
+pub(super) fn keep_used_variables(changes: &mut Vec<Value>) {
+    let mut used = HashSet::new();
+    for change in changes.iter() {
+        references(&change[KEY], &mut used);
+        change["symbolData"]["symbolOverrides"].as_array().into_iter().flatten().for_each(|edit| references(&edit[KEY], &mut used));
+    }
+    let set_of = |change: &Value| guid_to_string(&change["variableSetID"]["guid"]);
+    let own: Vec<String> = changes.iter().filter(|c| c["type"] == "VARIABLE" && set_of(c).is_some_and(|set| used.contains(&set)))
+        .filter_map(|c| guid_to_string(&c["guid"])).collect();
+    used.extend(own);
+    loop {
+        let before = used.len();
+        for change in changes.iter().filter(|c| c["type"] == "VARIABLE") {
+            if guid_to_string(&change["guid"]).is_some_and(|id| used.contains(&id)) {
+                references(change, &mut used);
+            }
+        }
+        if used.len() == before {
+            break;
+        }
+    }
+    changes.retain(|c| c["type"] != "VARIABLE" && c["type"] != "VARIABLE_SET" || guid_to_string(&c["guid"]).is_some_and(|id| used.contains(&id)));
+}
+
+/// Whether a link of the layer, or of one inside it, uses variables.
+pub(super) fn uses_variables(node: &FigNode) -> bool {
+    let mut used = HashSet::new();
+    node.interactions.iter().for_each(|link| references(&link.source, &mut used));
+    !used.is_empty() || node.children.iter().any(uses_variables)
+}
+
 /// Top-level frames, including the ones organized in sections, in canvas order.
 pub fn screens(doc: &ParsedFigDocument) -> Vec<&FigNode> {
     doc.pages.iter().flat_map(page_screens).collect()
@@ -865,6 +1023,75 @@ fn has_valid_options(action: &Value) -> bool {
             .all(|key| action.get(key).is_none_or(Value::is_boolean))
 }
 
+/// Every action of an interaction, in all its branches.
+fn all_actions<'a>(source: &'a Value, out: &mut Vec<&'a Value>) {
+    for action in source["actions"].as_array().into_iter().flatten() {
+        out.push(action);
+        action["conditionalActions"].as_array().into_iter().flatten().for_each(|branch| all_actions(branch, out));
+    }
+}
+
+const INVALID: &str = "As opções desta ligação não são válidas.";
+
+/// Check a list of actions from the interface. What is also in `saved` came from the file and stays as it is, an
+/// action or only a part of one, even when this version does not know it.
+fn check_actions(
+    list: &Value, depth: usize, saved: &[&Value], schema: &KiwiSchema, reaches: &impl Fn(&str, Option<&str>) -> bool,
+) -> Result<(), &'static str> {
+    let items = list.as_array().ok_or(INVALID)?;
+    if items.len() > MAX_ACTIONS || depth > MAX_CONDITIONS {
+        return Err("Uma ligação aceita até 128 ações em cada lista e 16 condições uma dentro da outra.");
+    }
+    let is_saved_condition = |condition: &Value| saved.iter().any(|old| {
+        let inside = old["conditionalActions"].as_array().into_iter().flatten().map(|branch| &branch["condition"]);
+        inside.chain(old["conditions"].as_array().into_iter().flatten()).any(|old| same(old, condition))
+    });
+    for action in items.iter().filter(|action| !saved.iter().any(|old| same(old, action))) {
+        let mut alone = action.clone();
+        match action["connectionType"].as_str().ok_or(INVALID)? {
+            "INTERNAL_NODE" => {
+                let kind = action["navigationType"].as_str().unwrap_or("NAVIGATE");
+                let to = &action["transitionNodeID"];
+                let kept = !to.is_null() && saved.iter().any(|old| old["navigationType"] == action["navigationType"] && same(&old["transitionNodeID"], to));
+                if !kept && !reaches(kind, guid_to_string(to).as_deref()) {
+                    return Err(no_destination(kind));
+                }
+            }
+            "CONDITIONAL" => {
+                let branches = alone["conditionalActions"].as_array_mut().filter(|b| (1..=MAX_ACTIONS).contains(&b.len())).ok_or(INVALID)?;
+                for branch in branches {
+                    let branch = branch.as_object_mut().ok_or(INVALID)?;
+                    check_actions(&branch.remove("actions").unwrap_or(json!([])), depth + 1, saved, schema, reaches)?;
+                    if branch.get("condition").is_some_and(is_saved_condition) {
+                        branch.remove("condition");
+                    }
+                }
+            }
+            "BACK" | "CLOSE" | "SET_VARIABLE" | "SET_VARIABLE_MODE" => {}
+            _ => return Err(INVALID),
+        }
+        let fields = alone.as_object_mut().ok_or(INVALID)?;
+        if let Some(beside) = fields.get_mut("conditions").and_then(Value::as_array_mut) {
+            beside.retain(|condition| !is_saved_condition(condition));
+        }
+        fields.retain(|key, value| !saved.iter().any(|old| old.get(key).is_some_and(|old| same(old, value))));
+        // What cannot be written now would keep the whole file from being saved later.
+        if !has_valid_options(action) || encode_message(schema, "PrototypeAction", &alone).is_err() {
+            return Err(INVALID);
+        }
+    }
+    Ok(())
+}
+
+fn no_destination(action: &str) -> &'static str {
+    match action {
+        SWAP_STATE => "Escolha uma variante do mesmo componente como destino da ligação.",
+        "SCROLL_TO" => "Escolha uma camada da mesma tela como destino da rolagem.",
+        "CLOSE" => "Fechar overlay não aceita destino.",
+        _ => "Escolha uma tela desta página como destino da ligação.",
+    }
+}
+
 /// Validate and store the links and the flow of one layer. Nothing changes on error.
 pub(crate) fn update(
     doc: &mut ParsedFigDocument,
@@ -886,6 +1113,14 @@ pub(crate) fn update(
     };
 
     let variants = variants_around(doc, node_id);
+    let reaches = |action: &str, to: Option<&str>| match action {
+        "NAVIGATE" | "OVERLAY" | "SWAP" => to.is_some_and(is_target),
+        "SCROLL_TO" => to.is_some_and(is_scroll_target),
+        SWAP_STATE => to.is_some_and(|id| variants.contains(id)),
+        "CLOSE" => to.is_none(),
+        "BACK" => true,
+        _ => false,
+    };
 
     let mut stored = None;
     if let Some(links) = links {
@@ -908,28 +1143,22 @@ pub(crate) fn update(
             let same_target = known.is_some_and(|old| {
                 (&old.action, &old.destination_id) == (&link.action, &link.destination_id) && (editable || old.source == link.source)
             });
-            let valid = same_target || match link.action.as_str() {
-                "NAVIGATE" | "OVERLAY" | "SWAP" => link.destination_id.as_deref().is_some_and(is_target),
-                "SCROLL_TO" => link.destination_id.as_deref().is_some_and(is_scroll_target),
-                SWAP_STATE => link.destination_id.as_deref().is_some_and(|id| variants.contains(id)),
-                "CLOSE" => link.destination_id.is_none(),
-                "BACK" => true,
-                _ => false,
-            };
-            if !valid {
-                return Err(AppError::InvalidInput(match link.action.as_str() {
-                    SWAP_STATE => "Escolha uma variante do mesmo componente como destino da ligação.",
-                    "SCROLL_TO" => "Escolha uma camada da mesma tela como destino da rolagem.",
-                    "CLOSE" => "Fechar overlay não aceita destino.",
-                    _ => "Escolha uma tela desta página como destino da ligação.",
-                }.into()));
-            }
             let actions = link.source["actions"].as_array().map(Vec::as_slice).unwrap_or_default();
-            if editable && (actions.len() > 1 || !actions.iter().all(has_valid_options)) {
-                return Err(AppError::InvalidInput("As opções desta ligação não são válidas.".into()));
+            if !(link.source.is_null() || link.source.is_object() && (link.source["event"].is_null() || link.source["event"].is_object())) {
+                return Err(AppError::InvalidInput(INVALID.into()));
+            } else if !same_target && !editable {
+                let mut saved = Vec::new();
+                node.interactions.iter().for_each(|old| all_actions(&old.source, &mut saved));
+                let schema = crate::figma::sample::build_figma_compatible_schema();
+                let checked = if actions.is_empty() { Err(INVALID) } else { check_actions(&link.source["actions"], 0, &saved, &schema, &reaches) };
+                checked.map_err(|message| AppError::InvalidInput(message.into()))?;
+            } else if !same_target && !reaches(&link.action, link.destination_id.as_deref()) {
+                return Err(AppError::InvalidInput(no_destination(&link.action).into()));
+            } else if editable && (actions.len() > 1 || !actions.iter().all(|action| action.is_object() && has_valid_options(action))) {
+                return Err(AppError::InvalidInput(INVALID.into()));
             }
             let trigger = link.trigger.as_str();
-            let valid = known.is_some_and(|old| old.trigger == link.trigger && old.action == link.action)
+            let valid = known.is_some_and(|old| old.trigger == link.trigger && (old.action == link.action || !TEMPORARY.contains(&trigger)))
                 || TRIGGERS.contains(&trigger)
                 || (TEMPORARY.contains(&trigger) && link.action == SWAP_STATE)
                 || (trigger == TIMEOUT && (is_screen(node_id) || node.node_type == "SYMBOL"));

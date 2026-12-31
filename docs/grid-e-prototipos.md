@@ -47,11 +47,27 @@ Ao arrastar uma camada que muda de posição entre telas, o controle acompanha o
 
 Em arquivos do Figma que combinam Smart Animate com uma transição direcional, as camadas sem par seguem a transição principal. As camadas fixas com par ficam no lugar e as fixas sem par usam dissolução. Em **Deslizar**, o fundo se desloca um quarto da tela e perde metade do brilho. Ao voltar, o movimento se inverte.
 
+## Montar sequências de ações
+
+Em **Designer → Protótipo**, uma ligação pode ter várias ações no mesmo gatilho. Use **Adicionar ação** e mude a ordem com as setas de cada ação. Elas executam de cima para baixo.
+
+- **Definir variável:** escolha a variável, a operação e o valor. A operação pode ser **Definir como**, **Somar** ou **Subtrair**. Em textos, **Juntar ao fim** substitui a soma. O valor é fixo ou vem de outra variável do mesmo tipo.
+- **Trocar modo:** escolha a coleção e o modo.
+- **Condição:** em **Se**, compare uma variável com um valor fixo ou com outra variável. **Adicionar comparação** junta mais de uma, todas com **E** ou todas com **Ou**. **Então** e **Senão** têm as próprias listas de ações, que aceitam outras condições. Cores não podem ser comparadas.
+
+O painel oferece as variáveis e coleções que estão neste arquivo, inclusive as cópias de uma biblioteca que o Figma guarda nele. As que só existem em outra biblioteca aberta não aparecem, porque o arquivo não teria como identificá-las.
+
+Uma expressão criada no Figma que não cabe nesses campos aparece como um resumo, por exemplo **count = se(aberto; count; 1,5)**. Ela continua igual no arquivo, mesmo que você edite, mova ou remova as outras ações da ligação. O mesmo vale para ações que o Braid não conhece. Uma ligação de teclado continua só para leitura.
+
+Cada lista aceita até 128 ações, uma condição pode ficar dentro de outra até 16 vezes e cada condição tem até 24 comparações. Ao chegar a um limite, o painel desativa a opção e diz o motivo. A reprodução também conta até 512 passos por ligação, somando ações e partes de cada valor. Se a sequência puder passar disso, um aviso na ligação diz que ela pode não funcionar.
+
+Ao duplicar telas juntas, os destinos dentro das condições passam para as cópias. **Copiar p/ Figma** leva só as variáveis usadas pelas ligações, inclusive as das outras variantes que vão junto com uma instância. Se um dos ramos aponta para uma tela fora da seleção, a cópia fica sem a ligação inteira, porque uma parte dela mudaria o comportamento. Em um arquivo de uma versão antiga do Figma, que não conhece uma dessas ações ou só guarda uma ação por camada, a camada mantém as ligações já salvas e o Braid avisa ao salvar.
+
 ## Executar ações importadas
 
-Abra um arquivo com ligações de variáveis e reproduza a tela. **Definir variável** aceita números, texto, booleanos e cores. **Trocar modo de variável** escolhe um modo da coleção. **Ação condicional** avalia os ramos em ordem e executa o primeiro verdadeiro ou o último sem condição. A sequência pode, por exemplo, somar um a um contador e navegar quando ele alcançar três. A troca de variante e a ação **Abrir link** podem aparecer sozinhas, em uma sequência ou no ramo de uma condição. O link só mostra o endereço, para a pessoa abrir ou copiar. Valores, modos e variantes são locais a cada reprodução.
+Abra um arquivo com ligações de variáveis e reproduza a tela. **Definir variável** aceita números, texto, booleanos e cores. **Trocar modo** escolhe um modo da coleção. **Condição** avalia os ramos em ordem e executa o primeiro verdadeiro ou o último sem condição. A sequência pode, por exemplo, somar um a um contador e navegar quando ele alcançar três. A troca de variante e a ação **Abrir link** podem aparecer sozinhas, em uma sequência ou no ramo de uma condição. O link só mostra o endereço, para a pessoa abrir ou copiar. Valores, modos e variantes são locais a cada reprodução.
 
-O reprodutor interpreta os dados Kiwi das ligações. Aceita referências e aliases, aritmética, comparação, lógica, conversão de texto, expressão ternária, valor em outro modo (`VAR_MODE_LOOKUP`) e escolha de variante (`RESOLVE_VARIANT`). O painel identifica as ações importadas e permite removê-las. A criação de expressões no inspetor está fora deste marco.
+O reprodutor interpreta os dados Kiwi das ligações. Aceita referências e aliases, aritmética, comparação, lógica, conversão de texto, expressão ternária, valor em outro modo (`VAR_MODE_LOOKUP`) e escolha de variante (`RESOLVE_VARIANT`). O painel [edita as formas mais comuns](#montar-sequências-de-ações) e mostra um resumo das outras. Não há campo para escrever uma expressão livre.
 
 Os valores aparecem em uma cópia da tela, nas propriedades vinculadas a variáveis:
 

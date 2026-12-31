@@ -1,12 +1,14 @@
+import { useState } from "react";
 import { ArrowRight, Copy, Play, Plus, Trash2 } from "lucide-react";
 import { hasStateActions } from "../lib/prototypeState";
-import { supportsEasing, usesSmartAnimate } from "./motion";
 import { controlKind } from "./LiveControls";
+import { ActionList, isMissing, type ActionContext } from "./ActionEditor";
 import { ExportPrototype } from "./ExportPrototype";
 import { DraftInput, Labeled, field, smallButton } from "./fields";
 import { OverlaySettings, ScrollSettings } from "./ScreenSettings";
 import { layerTrail, variantsFor } from "../lib/interactive";
-import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, linkedLayers, newLink, optionsOf, overlayOpeners, screenOf, scrollTargets, targetsOf, triggersFor, withOptions } from "../lib/prototype";
+import { BACK, CLOSE, DEFAULT_WAIT, SCROLL_TO, SWAP, TEMPORARY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, linkedLayers, newLink, overlayOpeners, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
+import { actionsOf, localCollections, localVariables, withActions } from "../lib/prototypeActions";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
 
 interface PrototypePanelProps {
@@ -18,31 +20,6 @@ interface PrototypePanelProps {
   onPlay: () => void;
 }
 
-const SIDES = [["RIGHT", "da direita", "à direita"], ["LEFT", "da esquerda", "à esquerda"], ["TOP", "de cima", "para cima"], ["BOTTOM", "de baixo", "para baixo"]];
-const TRANSITIONS: [string, string][] = [
-  ["INSTANT_TRANSITION", "Instantânea"],
-  ["DISSOLVE", "Dissolver"],
-  ["SMART_ANIMATE", "Smart Animate"],
-  ...[["MOVE", "Entrar"], ["PUSH", "Empurrar"], ["SLIDE", "Deslizar"]].flatMap(([kind, label]) =>
-    SIDES.map(([side, from]): [string, string] => [`${kind}_FROM_${side}`, `${label} ${from}`])),
-  ...[["MOVE", "Sair"], ["SLIDE", "Deslizar"]].flatMap(([kind, label]) =>
-    SIDES.map(([side, , to]): [string, string] => [`${kind}_OUT_TO_${side}`, `${label} ${to}`])),
-];
-const EASINGS: [string, string][] = [
-  ["OUT_CUBIC", "Desacelerar"],
-  ["IN_CUBIC", "Acelerar"],
-  ["INOUT_CUBIC", "Acelerar e desacelerar"],
-  ["LINEAR", "Linear"],
-  ["IN_BACK_CUBIC", "Antecipar"],
-  ["OUT_BACK_CUBIC", "Ultrapassar"],
-  ["INOUT_BACK_CUBIC", "Antecipar e ultrapassar"],
-  ["SPRING", "Mola"],
-  ["GENTLE_SPRING", "Mola suave"],
-  ["SPRING_PRESET_ONE", "Mola rápida"],
-  ["SPRING_PRESET_TWO", "Mola saltitante"],
-  ["SPRING_PRESET_THREE", "Mola lenta"],
-  ["HOLD", "Manter até o fim"],
-];
 const TRIGGERS: Record<string, string> = {
   ON_CLICK: "Ao clicar",
   ON_HOVER: "Ao passar o mouse",
@@ -62,7 +39,11 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   const screen = screenOf(doc, node.id);
   const targets = screen ? targetsOf(doc, screen.id) : [];
   const scroll = screen ? scrollTargets(screen) : [];
-  const links = node.interactions ?? [];
+  // Rust replaces the whole list, so an edit starts from the last list sent, even before its answer.
+  // An answered edit leaves, accepted or not, and the panel shows what the document has.
+  const [sent, setSent] = useState<{ key: string; links: PrototypeLink[] }[]>([]);
+  const layerKey = `${doc.id}/${node.id}`;
+  const links = sent.filter((edit) => edit.key === layerKey).at(-1)?.links ?? node.interactions ?? [];
   const inherited = links.some((link) => link.inherited);
   const layers = screen ? linkedLayers(screen) : [];
   const openers = screen?.id === node.id ? overlayOpeners(doc, node.id) : [];
@@ -70,21 +51,29 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   // Swapping to the variant that is already there would do nothing.
   const inPlace = new Set((screen ? layerTrail(screen, node.id) : []).flatMap((item) => [item.id, item.instanceRef?.symbolId]));
   const otherVariants = variants.filter((item) => !inPlace.has(item.id));
+  const context: ActionContext = { doc, targets, scroll, variants, inPlace, variables: localVariables(doc), collections: localCollections(doc) };
   const destinationOf = (layer: FigNode, link: PrototypeLink) => {
     if (link.action === BACK) return "Tela anterior";
-    if (link.action === CLOSE || !isEditable(link)) return actionName(link.action);
+    if (link.action === CLOSE || !isEditable(link) || hasStateActions(link)) return actionName(link.action);
     const options = link.action === SWAP ? variantsFor(doc, layer.id) : link.action === SCROLL_TO ? scroll : targets;
     return options.find((item) => item.id === link.destinationId)?.name ?? "Sem destino";
   };
 
   const patch = (label: string, change: NodePatch, key?: string) =>
-    void onDispatchOps(label, [{ op: "update_node", nodeId: node.id, patch: change }], key);
+    onDispatchOps(label, [{ op: "update_node", nodeId: node.id, patch: change }], key);
   // Rust turns inherited links into own links when the list changes.
-  const save = (label: string, next: PrototypeLink[]) => patch(label, {
-    interactions: next.map((link) => ({ ...link, inherited: false })),
-  });
-  const edit = (index: number, change: Partial<PrototypeLink>) =>
-    save("Editar ligação", links.map((link, i) => (i === index ? { ...link, ...change } : link)));
+  const save = async (label: string, next: PrototypeLink[], key?: string) => {
+    const edit = { key: layerKey, links: next.map((link) => ({ ...link, inherited: false })) };
+    setSent((list) => [...list, edit]);
+    try {
+      await patch(label, { interactions: edit.links }, key);
+    } finally {
+      setSent((list) => list.filter((other) => other !== edit));
+    }
+  };
+  // A color picker reports every color on the way, and they are a single step to undo.
+  const edit = (index: number, change: Partial<PrototypeLink>, live?: boolean) =>
+    save("Editar ligação", links.map((link, i) => (i === index ? { ...link, ...change } : link)), live ? `link:${node.id}` : undefined);
 
   return (
     <div className="divide-y divide-line text-xs">
@@ -151,12 +140,11 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
           </p>
         )}
         {links.map((link, index) => (
-          <LinkEditor key={link.id || index} index={index} link={link} targets={targets} scroll={scroll}
-            variants={variants.filter((item) => !inPlace.has(item.id) || item.id === link.destinationId)}
+          <LinkEditor key={`${layerKey}/${index}`} index={index} link={link} context={context}
             triggers={triggersFor(link.action, node, screen?.id === node.id)}
             warning={screen ? linkWarning(screen, node, link, doc) : ""}
             plays={!!screen && linkPlays(screen, node, link, doc)}
-            onEdit={(change) => edit(index, change)}
+            onEdit={(change, live) => edit(index, change, live)}
             onRemove={inherited ? undefined : () => save("Remover ligação", links.filter((_, i) => i !== index))} />
         ))}
         <button type="button" disabled={!screen || !(targets.length || otherVariants.length || scroll.length)} className={`${smallButton} w-full`}
@@ -196,44 +184,20 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   );
 }
 
-function LinkEditor({ index, link, targets, scroll, variants, triggers, warning, plays, onEdit, onRemove }: {
+function LinkEditor({ index, link, context, triggers, warning, plays, onEdit, onRemove }: {
   index: number;
   link: PrototypeLink;
-  targets: FigNode[];
-  scroll: FigNode[];
-  variants: FigNode[];
+  context: ActionContext;
   triggers: string[];
   warning: string;
   plays: boolean;
-  onEdit: (change: Partial<PrototypeLink>) => void;
+  onEdit: (change: Partial<PrototypeLink>, live?: boolean) => void;
   onRemove?: () => void;
 }) {
   const editable = isEditable(link);
-  const swaps = link.action === SWAP;
-  const scrolls = link.action === SCROLL_TO;
-  const destinationsFor = (action: string) => {
-    if (action === BACK || action === CLOSE) return [];
-    return action === SWAP ? variants : action === SCROLL_TO ? scroll : targets;
-  };
-  const destinations = destinationsFor(link.action);
-  const missing = !!link.destinationId && !destinations.some((item) => item.id === link.destinationId);
-  const transitionsFor = (action: string) => action === SWAP ? TRANSITIONS.slice(0, 3) :
-    action === NAVIGATE ? TRANSITIONS : TRANSITIONS.filter(([id]) => id !== "SMART_ANIMATE");
-  const transitions = transitionsFor(link.action);
-  const changeAction = (action: string) => {
-    const options = destinationsFor(action);
-    const first = options.find((item) => item.id === link.destinationId) ?? options[0];
-    const incompatible = !transitionsFor(action).some(([id]) => id === link.transition);
-    onEdit({
-      action, destinationId: first?.id ?? null,
-      ...(incompatible && { transition: "INSTANT_TRANSITION" }),
-      // Hover and press go back by themselves, so they only work with variants.
-      ...(action !== SWAP && !isEditable({ ...link, action }) && { trigger: "ON_CLICK" }),
-    });
-  };
-  const options = optionsOf(link);
-  const known = transitions.some(([id]) => id === link.transition);
-  const knownEasing = EASINGS.some(([id]) => id === link.easing);
+  // Hover and press go back by themselves, so they only work with variants.
+  const save = (change: Partial<PrototypeLink>, live?: boolean) =>
+    onEdit({ ...change, ...((change.action ?? SWAP) !== SWAP && TEMPORARY.includes(link.trigger) && { trigger: "ON_CLICK" }) }, live);
   return (
     <fieldset aria-label={`Ligação ${index + 1}`} className="space-y-2 rounded-lg border border-line p-2.5">
       <div className="flex items-start justify-between gap-2">
@@ -260,7 +224,7 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
           </button>
         )}
       </div>
-      {warning && !(editable && missing) && (
+      {warning && !(editable && isMissing(context, link)) && (
         <p role="status" className="leading-relaxed text-body">{warning}</p>
       )}
       {editable && link.trigger === "AFTER_TIMEOUT" && (
@@ -270,102 +234,10 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
         </Labeled>
       )}
       {editable && (
-        <Labeled label="Ação">
-          <select className={field} value={link.action} onChange={(event) => changeAction(event.target.value)}>
-            {[NAVIGATE, BACK, OVERLAY, SWAP_OVERLAY, CLOSE, SCROLL_TO, SWAP].map((action) =>
-              (action === link.action || action === BACK || action === CLOSE || destinationsFor(action).length > 0)
-                && <option key={action} value={action}>{actionName(action)}</option>)}
-          </select>
-        </Labeled>
-      )}
-      {editable && link.action !== BACK && link.action !== CLOSE && (
-        <>
-          <Labeled label={swaps ? "Variante" : "Destino"}>
-            <select className={field} value={missing ? "" : link.destinationId ?? ""}
-              onChange={(event) => onEdit({ destinationId: event.target.value })}>
-              {(missing || !link.destinationId) && <option value="" disabled>{swaps ? "Escolha uma variante" : scrolls ? "Escolha uma camada" : "Escolha uma tela"}</option>}
-              {destinations.map((target) => <option key={target.id} value={target.id}>{target.name}</option>)}
-            </select>
-          </Labeled>
-          {missing && (
-            <p role="alert" className="text-danger">
-              {swaps ? "A variante de destino não está neste componente. Escolha outra."
-                : scrolls ? "A camada de destino não está nesta tela. Escolha outra." : "A tela de destino foi excluída. Escolha outra."}
-            </p>
-          )}
-        </>
-      )}
-      {editable && link.action === NAVIGATE && (
-        <Labeled label="Rolagem da tela que abre">
-          <select className={field} onChange={(event) => onEdit(withOptions(link, {
-            transitionPreserveScroll: event.target.value === "keep", transitionResetScrollPosition: event.target.value === "reset",
-          }))} value={options.transitionResetScrollPosition ? "reset" : options.transitionPreserveScroll ? "keep" : "top"}>
-            <option value="top">Começar no topo</option>
-            <option value="reset">Começar no topo, também ao voltar</option>
-            <option value="keep">Manter a posição desta tela</option>
-          </select>
-        </Labeled>
-      )}
-      {editable && scrolls && (
-        <OffsetInput value={options.extraScrollOffset} onCommit={(extraScrollOffset) => onEdit(withOptions(link, { extraScrollOffset }))} />
-      )}
-      {editable && (link.action === OVERLAY || link.action === SWAP_OVERLAY)
-        && targets.find((item) => item.id === link.destinationId)?.overlayPositionType === "MANUAL" && (
-        <OffsetInput value={options.overlayRelativePosition} hint="A partir da camada que abre o overlay."
-          onCommit={(overlayRelativePosition) => onEdit(withOptions(link, { overlayRelativePosition }))} />
-      )}
-      {editable && link.action !== BACK && !scrolls && (
-        <>
-          <Labeled label="Transição">
-            <select className={field} value={link.transition} onChange={(event) => onEdit({ transition: event.target.value })}>
-              {!known && (
-                <option value={link.transition}>
-                  {usesSmartAnimate(link) ? "Smart Animate (Figma)" : "Transição do Figma (reproduz como Dissolver)"}
-                </option>
-              )}
-              {transitions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </Labeled>
-          {link.transition !== "INSTANT_TRANSITION" && (
-            <div className="grid grid-cols-2 gap-2">
-              <Labeled label="Duração (ms)">
-                <DraftInput type="number" min={0} max={10000} step={50} value={String(link.durationMs)}
-                  onCommit={(value) => onEdit({ durationMs: Math.min(10000, Math.max(0, Number(value) || 0)) })} />
-              </Labeled>
-              <Labeled label="Ritmo">
-                <select className={field} value={link.easing} onChange={(event) => onEdit({ easing: event.target.value })}>
-                  {!knownEasing && <option value={link.easing}>{supportsEasing(link) ? "Curva do Figma" : "Curva do Figma (reproduz como Desacelerar)"}</option>}
-                  {EASINGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                </select>
-              </Labeled>
-            </div>
-          )}
-        </>
+        <ActionList link={link} actions={actionsOf(link)} context={context}
+          onChange={(actions, live) => save(withActions(link, actions), live)} onNavigate={hasStateActions(link) ? undefined : save}
+          blocked={TEMPORARY.includes(link.trigger) ? "Este gatilho aceita só uma troca de variante." : ""} />
       )}
     </fieldset>
-  );
-}
-
-/** Far enough for any screen. */
-const MAX_OFFSET = 100_000;
-
-function OffsetInput({ value: { x, y } = { x: 0, y: 0 }, hint, onCommit }: {
-  value?: { x: number; y: number };
-  hint?: string;
-  onCommit: (value: { x: number; y: number }) => void;
-}) {
-  const input = (label: string, value: number, change: (value: number) => { x: number; y: number }) => (
-    <Labeled label={label}>
-      <DraftInput type="number" min={-MAX_OFFSET} max={MAX_OFFSET} value={String(value)} onCommit={(text) => onCommit(change(Number(text)))} />
-    </Labeled>
-  );
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-2">
-        {input("Deslocamento X", x, (x) => ({ x, y }))}
-        {input("Deslocamento Y", y, (y) => ({ x, y }))}
-      </div>
-      {hint && <p className="text-[11px] text-muted">{hint}</p>}
-    </>
   );
 }

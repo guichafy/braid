@@ -623,6 +623,26 @@ fn a_swap_only_accepts_variants_of_the_components_around_the_layer() {
     }
 }
 
+#[test]
+fn an_instance_keeps_the_timer_of_its_component_when_the_link_gets_another_action() {
+    for (trigger, accepted) in [("AFTER_TIMEOUT", true), ("ON_HOVER", false)] {
+        let (mut doc, raw) = native_with_set();
+        let (id, master, other, _) = family(&doc, &raw);
+        let wait = PrototypeLink { timeout_ms: Some(4000.0).filter(|_| accepted), ..to_variant(&other, trigger) };
+        let mut edited = apply(&mut doc, vec![links(&master, vec![wait])]).unwrap();
+        edited.push(master);
+        let (mut doc, _) = open(&save(&doc, Some(&raw), &edited));
+        let link = link_of(&doc, &id);
+        assert!(link.inherited);
+        let both = sequence(Some(&link), vec![link.source["actions"][0].clone(), json!({ "connectionType": "BACK" })]);
+        assert_eq!(apply(&mut doc, vec![links(&id, vec![both])]).is_ok(), accepted, "{trigger}");
+        if accepted {
+            let link = link_of(&doc, &id);
+            assert_eq!((link.trigger.as_str(), link.action.as_str(), link.timeout_ms), (trigger, "MULTIPLE", Some(4000.0)));
+        }
+    }
+}
+
 /// GUIDs of an instance, its component, another variant and the first layer of the component.
 fn family(doc: &ParsedFigDocument, raw: &RawFigArchive) -> (String, String, String, String) {
     let id = instance(doc).id.clone();
@@ -1289,6 +1309,16 @@ fn a_file_from_before_the_interactions_keeps_the_links_of_an_instance_in_its_ove
 
     let (saved, _) = relink(&doc, &raw, ids, |links| links[0].duration_ms = 900.0);
     assert_eq!(both(instance(&saved)), one("NAVIGATE", Some(HOME), 900.0, false));
+    // A new action has only its destination, and the component must not complete it.
+    let (saved, _) = relink(&doc, &raw, ids, |links| {
+        links[0].source["actions"] = json!([{ "connectionType": "INTERNAL_NODE", "navigationType": "NAVIGATE", "transitionNodeID": guid(PIX) }]);
+        links[0] = read_link(&links[0].source);
+    });
+    for node in [instance(&saved), &instance(&saved).children[0]] {
+        let link = &node.interactions[0];
+        assert_eq!((link.destination_id.as_deref(), link.transition.as_str(), link.duration_ms, link.easing.as_str()),
+            (Some(PIX), "INSTANT_TRANSITION", 300.0, "OUT_CUBIC"));
+    }
     let (saved, _) = relink(&doc, &raw, ids, |links| links[0].transition = "DISSOLVE".into());
     for node in [instance(&saved), &instance(&saved).children[0]] {
         assert_eq!(node.interactions[0].transition, "DISSOLVE");
@@ -1600,6 +1630,42 @@ fn a_file_from_an_older_schema_still_saves_and_warns_about_the_options_it_has_no
 }
 
 #[test]
+fn a_link_that_an_older_schema_does_not_know_never_stops_the_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Fluxo.fig");
+    let layer = "20:110";
+    for (definition, without, link) in [
+        ("NavigationType", "OVERLAY", PrototypeLink { action: "OVERLAY".into(), ..navigate(PIX) }),
+        ("ConnectionType", "CLOSE", PrototypeLink { action: "CLOSE".into(), destination_id: None, ..navigate(PIX) }),
+        ("InteractionType", "MOUSE_DOWN", PrototypeLink { trigger: "MOUSE_DOWN".into(), ..navigate(PIX) }),
+        ("TransitionType", "SMART_ANIMATE", PrototypeLink { transition: "SMART_ANIMATE".into(), ..navigate(PIX) }),
+    ] {
+        let (mut doc, raw) = sample();
+        let edited = apply(&mut doc, vec![links(layer, vec![navigate(HOME)])]).unwrap();
+        let (doc, mut raw) = open(&save(&doc, Some(&raw), &edited));
+        let values = &mut raw.schema.definitions.iter_mut().find(|d| d.name == definition).unwrap().fields;
+        let before = values.len();
+        values.retain(|f| f.name != without);
+        assert_eq!(values.len(), before - 1, "{without}");
+        raw.raw_schema_deflated.clear();
+        let mut ws = crate::workspace::WorkspaceState::empty();
+        ws.raw_archives.insert(doc.id.clone(), raw);
+        ws.documents = vec![doc];
+        for op in [links(layer, vec![link]), patch(PIX, json!({ "name": "Renomeada" }))] {
+            let request = TransactionRequest {
+                doc_id: ws.documents[0].id.clone(), label: "Protótipo".into(), source: "user".into(), coalesce_key: None, ops: vec![op],
+            };
+            execute_transaction(&mut ws.documents[0], &mut ws.history, &request).unwrap();
+        }
+        let warning = crate::workspace::save_document(&mut ws, 0, &path, None).unwrap().warning;
+        assert!(warning.is_some_and(|text| text.contains("versão antiga")), "{without}");
+        let (doc, _) = open(&std::fs::read(&path).unwrap());
+        assert_eq!(find_node(&doc, PIX).unwrap().name, "Renomeada");
+        assert_eq!(link_of(&doc, layer).destination_id.as_deref(), Some(HOME), "{without}");
+    }
+}
+
+#[test]
 fn replacing_a_screen_with_a_new_capture_keeps_how_it_opens_and_scrolls() {
     let (mut doc, _) = sample();
     let page_id = doc.pages.iter().find(|p| p.children.iter().any(|c| c.id == HOME)).unwrap().id.clone();
@@ -1631,4 +1697,428 @@ fn links_that_the_interface_sends_back_with_whole_numbers_are_still_the_same() {
     assert_eq!(find_node(&doc, HOME).unwrap().interactions[0], before);
     let (saved, _) = open(&save(&doc, Some(&raw), &edited));
     assert_eq!(find_node(&saved, HOME).unwrap().interactions[0], before);
+}
+
+fn integer(value: f64) -> Value {
+    json!({ "value": { "floatValue": value }, "dataType": "FLOAT", "resolvedDataType": "FLOAT" })
+}
+
+fn assign(id: &str, value: Value) -> Value {
+    json!({ "connectionType": "SET_VARIABLE", "targetVariable": { "id": { "guid": guid(id) } }, "targetVariableData": value })
+}
+
+/// `variable = 1`, as the form of the panel writes it.
+fn is_one(id: &str) -> Value {
+    let alias = json!({ "value": { "alias": { "guid": guid(id) } }, "dataType": "ALIAS", "resolvedDataType": "FLOAT" });
+    json!({ "dataType": "EXPRESSION", "resolvedDataType": "BOOLEAN", "value": { "expressionValue": {
+        "expressionFunction": "EQUALS", "expressionArguments": [alias, integer(1.0)] } } })
+}
+
+fn go(to: &str) -> Value {
+    json!({ "connectionType": "INTERNAL_NODE", "navigationType": "NAVIGATE", "transitionNodeID": guid(to) })
+}
+
+fn when(condition: Value, then: Vec<Value>, otherwise: Vec<Value>) -> Value {
+    json!({ "connectionType": "CONDITIONAL", "conditionalActions": [{ "condition": condition, "actions": then }, { "actions": otherwise }] })
+}
+
+fn to_mode(set: &str, mode: &str) -> Value {
+    json!({ "connectionType": "SET_VARIABLE_MODE", "targetVariableSetID": { "guid": guid(set) }, "targetVariableModeID": guid(mode) })
+}
+
+/// A list of actions as the interface sends it, with whole numbers as integers.
+fn sequence(link: Option<&PrototypeLink>, actions: Vec<Value>) -> PrototypeLink {
+    fn whole(value: &mut Value) {
+        match value {
+            Value::Number(number) => if let Some(whole) = number.as_f64().filter(|n| n.fract() == 0.0) { *value = json!(whole as i64) },
+            Value::Array(items) => items.iter_mut().for_each(whole),
+            Value::Object(fields) => fields.values_mut().for_each(whole),
+            _ => {}
+        }
+    }
+    let mut link = link.cloned().unwrap_or_else(|| PrototypeLink { source: json!({ "event": { "interactionType": "ON_CLICK" } }), ..navigate(PIX) });
+    link.action = if actions.len() > 1 { "MULTIPLE".into() } else { actions[0]["connectionType"].as_str().unwrap_or_default().into() };
+    link.source["actions"] = json!(actions);
+    whole(&mut link.source);
+    link
+}
+
+/// `total` has the value of `count`, and both are in a collection with two modes. `unused` is alone in its own.
+fn with_variables() -> (ParsedFigDocument, RawFigArchive) {
+    let (mut doc, raw) = on_one_page();
+    for (id, name, modes) in [("7:90", "Estado", vec![("7:91", "Claro"), ("7:92", "Escuro")]), ("7:80", "Outra", vec![("7:81", "Único")])] {
+        doc.variable_collections.push(serde_json::from_value(json!({ "id": id, "name": name, "defaultModeId": modes[0].0,
+            "modes": modes.iter().map(|(id, name)| json!({ "modeId": id, "name": name })).collect::<Vec<_>>() })).unwrap());
+    }
+    for (id, name, set, value) in [
+        ("7:100", "count", "7:90", json!(1.5)), ("7:101", "total", "7:90", json!({ "alias": "7:100" })), ("7:102", "unused", "7:80", json!(3)),
+    ] {
+        doc.variables.push(serde_json::from_value(json!({ "id": id, "docId": doc.id, "name": name, "collectionId": set,
+            "collectionName": "", "valueType": "FLOAT", "value": value, "modeValues": {} })).unwrap());
+    }
+    open(&save(&doc, Some(&raw), &[]))
+}
+
+fn link_of(doc: &ParsedFigDocument, id: &str) -> PrototypeLink {
+    find_node(doc, id).unwrap().interactions[0].clone()
+}
+
+#[test]
+fn a_list_of_actions_is_created_reordered_and_copied_and_an_unknown_expression_never_changes() {
+    let (mut doc, raw) = with_variables();
+    let from = child(&doc, HOME);
+    let mut advanced = assign("7:100", json!({ "dataType": "EXPRESSION", "value": { "expressionValue": {
+        "expressionFunction": "TERNARY", "expressionArguments": [is_one("7:101"), integer(2.5), integer(3.0)] } } }));
+    advanced["transitionDuration"] = json!(0.25);
+    let actions = [advanced, when(is_one("7:100"), vec![go(PIX)], vec![to_mode("7:90", "7:92")]), go(RECEIPT)];
+    let edited = apply(&mut doc, vec![links(&from, vec![sequence(None, actions.to_vec())])]).unwrap();
+    let (mut doc, raw) = open(&save(&doc, Some(&raw), &edited));
+    let created = link_of(&doc, &from);
+    assert_eq!((created.action.as_str(), &created.source["actions"]), ("MULTIPLE", &json!(actions)));
+
+    // Moving, removing and editing the others leaves the first one as it came.
+    let mut history = EditorHistoryStore::default();
+    let next = [when(is_one("7:101"), vec![go(RECEIPT), go(PIX)], vec![]), actions[0].clone()];
+    let request = TransactionRequest {
+        doc_id: doc.id.clone(), label: "Editar ligação".into(), source: "user".into(), coalesce_key: None,
+        ops: vec![links(&from, vec![PrototypeLink { trigger: "MOUSE_ENTER".into(), ..sequence(Some(&created), next.to_vec()) }])],
+    };
+    let edited = execute_transaction(&mut doc, &mut history, &request).unwrap().outcome.mutated_node_ids;
+    let (after, _) = open(&save(&doc, Some(&raw), &edited));
+    let link = link_of(&after, &from);
+    assert_eq!((&link.id, link.trigger.as_str(), &link.source["actions"]), (&created.id, "MOUSE_ENTER", &json!(next)));
+    undo_document(&mut doc, &mut history).unwrap();
+    assert_eq!(link_of(&doc, &from), created);
+
+    let copies = apply(&mut doc, vec![EditorOp::DuplicateNodes { node_ids: vec![HOME.into(), PIX.into()], offset_x: None, offset_y: None }]).unwrap();
+    let (copied, _) = open(&save(&doc, Some(&raw), &copies));
+    let source = &find_node(&copied, &copies[0]).unwrap().children[0].interactions[0].source;
+    assert_eq!(source["actions"], json!([actions[0], when(is_one("7:100"), vec![go(&copies[1])], vec![to_mode("7:90", "7:92")]), go(RECEIPT)]));
+
+    // A single action left is a common link again.
+    let edited = apply(&mut doc, vec![links(&from, vec![PrototypeLink {
+        action: "NAVIGATE".into(), destination_id: Some(RECEIPT.into()), ..sequence(Some(&created), vec![actions[2].clone()])
+    }])]).unwrap();
+    let link = link_of(&open(&save(&doc, Some(&raw), &edited)).0, &from);
+    assert_eq!((link.action.as_str(), link.destination_id.as_deref()), ("NAVIGATE", Some(RECEIPT)));
+}
+
+#[test]
+fn new_actions_are_checked_at_any_depth_and_the_ones_of_the_file_are_not() {
+    let nested = |levels: usize| (0..levels).fold(go(PIX), |inner, _| when(is_one("7:100"), vec![inner], vec![]));
+    let layer = child(&sample().0, PIX);
+    let (unknown, broken) = (json!({ "connectionType": "UPDATE_MEDIA_RUNTIME", "mediaAction": "PLAY" }), go("20:999"));
+    let (mut doc, _) = with_raw(HOME, json!({ "prototypeInteractions": [{ "id": guid("9:1"), "event": { "interactionType": "ON_CLICK" },
+        "actions": [unknown, when(is_one("7:100"), vec![broken.clone()], vec![])] }] }));
+    let saved = link_of(&doc, HOME);
+    for (index, actions) in [
+        vec![go(&layer), go(PIX)], vec![when(is_one("7:100"), vec![go(&layer)], vec![])], vec![nested(17)], vec![go(PIX); 129],
+        vec![when(is_one("7:100"), vec![go(PIX); 129], vec![])], vec![go(PIX), json!({ "connectionType": "URL", "connectionURL": "https://a.b" })],
+        vec![go(PIX), json!(1)], vec![json!({ "connectionType": "CONDITIONAL" }), go(PIX)], vec![go(PIX), json!({ "connectionType": "CONDITIONAL", "conditionalActions": [1] })],
+        vec![go(PIX), assign("7:100", json!({ "dataType": "UNHEARD_OF" }))],
+        vec![go(PIX), json!({ "connectionType": "INTERNAL_NODE", "navigationType": "NAVIGATE", "transitionNodeID": guid(PIX), "transitionPreserveScroll": 3 })],
+    ].into_iter().enumerate() {
+        assert!(apply(&mut doc, vec![links(HOME, vec![sequence(Some(&saved), actions.clone())])]).is_err(), "{index}");
+        assert_eq!(link_of(&doc, HOME), saved);
+    }
+    for source in [json!({}), json!({ "actions": [] }), json!({ "event": "click", "actions": [go(PIX), go(PIX)] }), json!([])] {
+        let link = PrototypeLink { action: "MULTIPLE".into(), source, ..navigate(PIX) };
+        assert!(apply(&mut doc, vec![links(HOME, vec![link])]).is_err());
+    }
+    let kept = saved.source["actions"].as_array().unwrap().clone();
+    let mut slower = kept[1].clone();
+    slower["conditionalActions"][0]["actions"][0]["transitionDuration"] = json!(0.5);
+    for actions in [vec![nested(16), kept[0].clone()], vec![go(PIX); 128], vec![kept[1].clone(), kept[0].clone()], vec![kept[0].clone(), slower], vec![kept[0].clone()]] {
+        apply(&mut doc, vec![links(HOME, vec![sequence(Some(&saved), actions)])]).unwrap();
+        find_node_mut(&mut doc, HOME).unwrap().interactions = vec![saved.clone()];
+    }
+}
+
+#[test]
+fn copying_to_figma_takes_the_variables_of_the_links_or_drops_a_link_with_a_branch_outside() {
+    let (mut doc, raw) = with_variables();
+    let (from, other) = (child(&doc, HOME), child(&doc, PIX));
+    let actions = vec![assign("7:101", integer(4.0)), when(is_one("7:101"), vec![go(PIX)], vec![go(RECEIPT)])];
+    apply(&mut doc, vec![links(&from, vec![sequence(None, actions.clone())]), links(&other, vec![sequence(None, vec![to_mode("7:80", "7:81")])])]).unwrap();
+    for archive in [Some(&raw), None] {
+        let copy = |ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            let copied = export_nodes_to_figma_clipboard(&doc, &ids, archive).unwrap();
+            let layers: usize = ids.iter().map(|id| { fn count(node: &FigNode) -> usize { 1 + node.children.iter().map(count).sum::<usize>() }
+                count(find_node(&doc, id).unwrap()) }).sum();
+            assert_eq!(copied.node_count, layers);
+            let doc = parse_figma_clipboard(&copied.html, None).unwrap();
+            let mut names: Vec<_> = doc.variables.iter().map(|v| v.name.clone()).collect();
+            names.sort();
+            let mut sets: Vec<_> = doc.variable_collections.iter().map(|c| (c.id.clone(), c.modes.len())).collect();
+            sets.sort();
+            (doc, names, sets)
+        };
+        let (pasted, names, sets) = copy(&[HOME, PIX, RECEIPT]);
+        assert_eq!(link_of(&pasted, &from).source["actions"], json!(actions));
+        // `count` gives `total` its value, and a change of mode reaches the whole collection.
+        assert_eq!(names, ["count", "total", "unused"]);
+        assert_eq!(sets, [("7:80".to_string(), 1), ("7:90".to_string(), 2)]);
+        let total = pasted.variables.iter().find(|v| v.name == "total").unwrap();
+        assert_eq!((total.id.as_str(), total.alias_ids["default"].as_str(), total.collection_id.as_str()), ("7:101", "7:100", "7:90"));
+
+        let (pasted, names, _) = copy(&[HOME, PIX]);
+        assert!(find_node(&pasted, &from).unwrap().interactions.is_empty());
+        assert_eq!(names, ["unused"]);
+    }
+}
+
+#[test]
+fn a_file_from_before_an_action_existed_still_saves_and_keeps_its_link() {
+    let (doc, mut raw) = with_raw(HOME, raw_link(assign("7:100", integer(1.0))));
+    raw.schema.definitions.iter_mut().find(|d| d.name == "ConnectionType").unwrap().fields.retain(|f| f.name != "SET_VARIABLE_MODE");
+    raw.raw_schema_deflated.clear();
+    let (mut doc, raw) = open(&save(&doc, Some(&raw), &[]));
+    let saved = link_of(&doc, HOME);
+    let next = vec![saved.source["actions"][0].clone(), to_mode("7:90", "7:91")];
+    let edited = apply(&mut doc, vec![links(HOME, vec![sequence(Some(&saved), next)])]).unwrap();
+    assert!(leaves_options_out(&doc, &raw.schema));
+    let (after, _) = open(&save(&doc, Some(&raw), &edited));
+    assert_eq!(link_of(&after, HOME), saved);
+}
+
+#[test]
+fn an_instance_gets_its_own_order_of_the_actions_of_its_component() {
+    let (doc, mut raw) = native();
+    let (id, master, ..) = family(&doc, &raw);
+    let actions = [assign("7:100", integer(1.0)), json!({ "connectionType": "BACK" }), when(is_one("7:100"), vec![], vec![json!({ "connectionType": "CLOSE" })])];
+    let mut link = raw_link(actions[0].clone())["prototypeInteractions"][0].clone();
+    link["actions"] = json!(actions);
+    raw_node(&mut raw, &master)["prototypeInteractions"] = json!([link]);
+    let (mut opened, raw) = open(&save(&doc, Some(&raw), &[]));
+    let inherited = link_of(&opened, &id);
+    assert!(inherited.inherited);
+    let next = PrototypeLink { inherited: false, ..sequence(Some(&inherited), vec![actions[2].clone(), actions[0].clone()]) };
+    let edited = apply(&mut opened, vec![links(&id, vec![next])]).unwrap();
+    let (saved, mut raw) = open(&save(&opened, Some(&raw), &edited));
+    assert_eq!(link_of(&saved, &id).source["actions"], json!([actions[2], actions[0]]));
+    assert_eq!(raw_node(&mut raw, &master)["prototypeInteractions"][0]["actions"], json!(actions));
+}
+
+fn negated(value: Value) -> Value {
+    json!({ "dataType": "EXPRESSION", "resolvedDataType": "FLOAT", "value": { "expressionValue": {
+        "expressionFunction": "NEGATE", "expressionArguments": [value] } } })
+}
+
+#[test]
+fn the_actions_of_a_layer_inside_an_instance_reopen_as_they_were_edited() {
+    let alias = |id: &str| json!({ "value": { "alias": { "guid": guid(id) } }, "dataType": "ALIAS", "resolvedDataType": "FLOAT" });
+    let (doc, raw) = native();
+    let (id, _, other, layer) = family(&doc, &raw);
+    let to_other = swap("60:1", &other)["actions"][0].clone();
+    let older = json!({ "connectionType": "SET_VARIABLE", "targetVariableID": guid("7:100"), "targetVariableValue": { "floatValue": 1.0 } });
+    let beside = json!({ "connectionType": "CONDITIONAL", "conditions": [is_one("7:100"), is_one("7:101")],
+        "conditionalActions": [{ "actions": [to_other] }, { "actions": [to_other] }] });
+    let mut library_mode = to_mode("7:90", "7:91");
+    library_mode["targetVariableSetKey"] = json!("estado");
+    for (component, own) in [
+        (vec![assign("7:100", integer(1.0))], vec![assign("7:100", negated(alias("7:100")))]),
+        (vec![assign("7:100", alias("7:101"))], vec![assign("7:100", integer(5.0))]),
+        (vec![assign("7:100", integer(1.0))], vec![assign("7:101", alias("7:100"))]),
+        (vec![to_other.clone(), assign("7:100", integer(1.0))], vec![assign("7:100", integer(1.0)), to_other.clone()]),
+        // The component opens a screen that a copy of the instance alone does not take along.
+        (vec![go("20:999"), json!({ "connectionType": "CLOSE" })], vec![assign("7:100", integer(1.0)), json!({ "connectionType": "BACK" })]),
+        (vec![older.clone()], vec![assign("7:100", integer(2.0))]),
+        (vec![assign("7:100", integer(1.0))], vec![older]),
+        (vec![beside], vec![when(is_one("7:101"), vec![], vec![json!({ "connectionType": "BACK" })])]),
+        (vec![library_mode], vec![to_mode("7:80", "7:81")]),
+    ] {
+        let mut raw = raw.clone();
+        let mut link = swap("60:1", &other);
+        link["actions"] = json!(component);
+        raw_node(&mut raw, &layer)["prototypeInteractions"] = json!([link]);
+        let (mut opened, raw) = open(&save(&doc, Some(&raw), &[]));
+        let inside = instance(&opened).children[0].id.clone();
+        let next = PrototypeLink { inherited: false, ..sequence(Some(&link_of(&opened, &inside)), own.clone()) };
+        let edited = apply(&mut opened, vec![links(&inside, vec![next])]).unwrap();
+        let (saved, archive) = open(&save(&opened, Some(&raw), &edited));
+        let link = |doc: &ParsedFigDocument| instance(doc).children[0].interactions[0].clone();
+        assert_eq!(link(&saved).source["actions"], json!(own), "over {component:?}");
+        // The agent reads the same, before and after.
+        let told = |doc: &ParsedFigDocument| json!(context::describe(doc, instance(doc), context::Reach::Selection, |_| true).screens[0].links);
+        assert_eq!(told(&saved)[0]["actions"], told(&opened)[0]["actions"]);
+        let copy = |doc: &ParsedFigDocument, raw: &RawFigArchive| {
+            let html = export_nodes_to_figma_clipboard(doc, &[id.clone()], Some(raw)).unwrap().html;
+            instance(&parse_figma_clipboard(&html, None).unwrap()).children[0].interactions.iter().map(|link| link.source["actions"].as_array().unwrap().len()).collect::<Vec<_>>()
+        };
+        assert_eq!((copy(&opened, &raw), copy(&saved, &archive)), (vec![own.len()], vec![own.len()]));
+    }
+
+    // What only the component says would count again: its flags over a new transition, and all of it over a new
+    // action, which the panel creates with nothing but the destination.
+    let mut raw = raw;
+    let mut link = swap("60:1", &other);
+    link["actions"][0]["transitionShouldSmartAnimate"] = json!(true);
+    link["actions"][0]["extraScrollOffset"] = json!({ "x": 4.0, "y": 8.0 });
+    raw_node(&mut raw, &layer)["prototypeInteractions"] = json!([link]);
+    let (opened, raw) = open(&save(&doc, Some(&raw), &[]));
+    let inside = instance(&opened).children[0].id.clone();
+    let inherited = PrototypeLink { inherited: false, ..link_of(&opened, &inside) };
+    let mut new = inherited.clone();
+    new.source["actions"] = json!([{ "connectionType": "INTERNAL_NODE", "navigationType": "SWAP_STATE", "transitionNodeID": guid(&other) }]);
+    (new.transition, new.duration_ms) = ("INSTANT_TRANSITION".into(), 300.0);
+    for (next, expected) in [
+        (PrototypeLink { transition: "DISSOLVE".into(), ..inherited }, ("DISSOLVE", 500.0, json!({ "x": 4.0, "y": 8.0 }))),
+        (new, ("INSTANT_TRANSITION", 300.0, json!({ "x": 0.0, "y": 0.0 }))),
+    ] {
+        let mut opened = opened.clone();
+        let edited = apply(&mut opened, vec![links(&inside, vec![next])]).unwrap();
+        let (saved, _) = open(&save(&opened, Some(&raw), &edited));
+        let link = &instance(&saved).children[0].interactions[0];
+        let action = &link.source["actions"][0];
+        assert_eq!((link.transition.as_str(), link.duration_ms, action["extraScrollOffset"].clone()), expected);
+        assert_eq!((link.easing.as_str(), action["transitionShouldSmartAnimate"] == true), ("OUT_CUBIC", false));
+    }
+}
+
+#[test]
+fn an_override_of_one_field_keeps_the_rest_of_the_action_of_the_component() {
+    let (doc, raw) = native();
+    let (id, _, other, layer) = family(&doc, &raw);
+    let check = |component: Value, change: Value, expected: Value| {
+        let mut raw = raw.clone();
+        let inner = override_key(&mut raw, &layer);
+        let mut link = swap("60:1", &other);
+        link["actions"] = json!([component]);
+        raw_node(&mut raw, &layer)["prototypeInteractions"] = json!([link]);
+        raw_node(&mut raw, &id)["symbolData"]["symbolOverrides"] = json!([{ "guidPath": { "guids": [inner] },
+            "prototypeInteractions": [{ "id": guid("60:1"), "isDeleted": false, "actions": [change] }] }]);
+        let (opened, _) = open(&save(&doc, Some(&raw), &[]));
+        assert_eq!(instance(&opened).children[0].interactions[0].source["actions"], json!([expected]), "{change}");
+    };
+    for (component, change, field) in [
+        (swap("60:1", &other)["actions"][0].clone(), json!({ "transitionNodeID": guid("20:999") }), "transitionNodeID"),
+        (swap("60:1", &other)["actions"][0].clone(), json!({ "navigationType": "NAVIGATE" }), "navigationType"),
+        (assign("7:100", integer(1.0)), json!({ "targetVariableData": integer(2.0) }), "targetVariableData"),
+        (assign("7:100", integer(1.0)), json!({ "targetVariable": { "id": { "guid": guid("7:101") } } }), "targetVariable"),
+        (to_mode("7:90", "7:91"), json!({ "targetVariableModeID": guid("7:92") }), "targetVariableModeID"),
+    ] {
+        check(component.clone(), change.clone(), {
+            let mut expected = component;
+            expected[field] = change[field].clone();
+            expected
+        });
+    }
+    // A variable of a library has a key and no ID, and it is another one all the same.
+    let library = json!({ "connectionType": "SET_VARIABLE", "targetVariable": { "id": { "assetRef": { "key": "chave", "version": "1:1" } } },
+        "targetVariableData": integer(2.0) });
+    for component in [swap("60:1", &other)["actions"][0].clone(), assign("7:100", integer(1.0))] {
+        check(component, library.clone(), library.clone());
+    }
+}
+
+#[test]
+fn a_list_of_actions_does_not_fit_in_the_older_fields_and_the_save_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Fluxo.fig");
+    let close = json!({ "connectionType": "BACK" });
+    for actions in [vec![go(PIX), go(PIX)], vec![go(PIX), close.clone()], vec![go(PIX), assign("7:100", integer(1.0))]] {
+        let (doc, raw) = with_raw("20:110", old_link(PIX));
+        let (doc, raw) = open(&save(&doc, Some(&older_schema(raw, &["prototypeInteractions"])), &[]));
+        let saved = link_of(&doc, "20:110");
+        let mut ws = crate::workspace::WorkspaceState::empty();
+        ws.raw_archives.insert(doc.id.clone(), raw);
+        ws.documents = vec![doc];
+        let request = TransactionRequest {
+            doc_id: ws.documents[0].id.clone(), label: "Editar ligação".into(), source: "user".into(), coalesce_key: None,
+            ops: vec![links("20:110", vec![sequence(Some(&saved), actions.clone())])],
+        };
+        execute_transaction(&mut ws.documents[0], &mut ws.history, &request).unwrap();
+        let warning = crate::workspace::save_document(&mut ws, 0, &path, None).unwrap().warning;
+        assert_eq!(warning.as_deref(), Some("Este arquivo guarda só uma ligação por camada. Algumas alterações não foram salvas."), "{actions:?}");
+        assert_eq!(link_of(&open(&std::fs::read(&path).unwrap()).0, "20:110"), saved);
+    }
+}
+
+#[test]
+fn copying_to_figma_leaves_the_private_variables_of_other_files_behind() {
+    let (mut doc, raw) = with_variables();
+    let from = child(&doc, HOME);
+    // The second argument of this function is a mode, which has its own IDs.
+    let mode = json!({ "value": { "alias": { "guid": guid("7:91") } }, "dataType": "ALIAS" });
+    let alias = json!({ "value": { "alias": { "guid": guid("7:101") } }, "dataType": "ALIAS" });
+    let lookup = json!({ "dataType": "EXPRESSION", "value": { "expressionValue": { "expressionFunction": "VAR_MODE_LOOKUP", "expressionArguments": [alias, mode] } } });
+    apply(&mut doc, vec![links(&from, vec![sequence(None, vec![assign("7:100", lookup), go(PIX)])])]).unwrap();
+    let used = link_of(&doc, &from).id;
+    let mut library = create_blank_document("Biblioteca".into(), DocumentRole::DesignSystem, None);
+    for (index, id) in [used.as_str(), PIX, "7:91"].into_iter().enumerate() {
+        let set = format!("8:{index}");
+        library.variable_collections.push(serde_json::from_value(json!({ "id": set, "name": "Privada", "defaultModeId": "8:9",
+            "modes": [{ "modeId": "8:9", "name": "Único" }] })).unwrap());
+        library.variables.push(serde_json::from_value(json!({ "id": id, "docId": library.id, "name": "segredo", "collectionId": set,
+            "collectionName": "", "valueType": "FLOAT", "value": 1, "modeValues": {} })).unwrap());
+    }
+    let html = export_workspace_clipboard(&doc, &[HOME.into(), PIX.into()], Some(&raw), &[library]).unwrap().html;
+    let pasted = parse_figma_clipboard(&html, None).unwrap();
+    let mut names: Vec<_> = pasted.variables.iter().map(|v| v.name.as_str()).chain(pasted.variable_collections.iter().map(|c| c.name.as_str())).collect();
+    names.sort();
+    assert_eq!(names, ["Estado", "count", "total"]);
+}
+
+#[test]
+fn copying_an_instance_takes_the_variables_that_the_links_of_its_other_variants_use() {
+    let (mut doc, raw) = native_with_set();
+    let (id, _, other, _) = family(&doc, &raw);
+    doc.variable_collections.push(serde_json::from_value(json!({ "id": "7:90", "name": "Estado", "defaultModeId": "7:91",
+        "modes": [{ "modeId": "7:91", "name": "Claro" }] })).unwrap());
+    doc.variables.push(serde_json::from_value(json!({ "id": "7:100", "docId": doc.id, "name": "count", "collectionId": "7:90",
+        "collectionName": "", "valueType": "FLOAT", "value": 1, "modeValues": {} })).unwrap());
+    let edited = apply(&mut doc, vec![links(&other, vec![sequence(None, vec![assign("7:100", integer(2.0))])])]).unwrap();
+    let (doc, raw) = open(&save(&doc, Some(&raw), &edited));
+    let copy = |ids: &[String]| {
+        let html = export_nodes_to_figma_clipboard(&doc, ids, Some(&raw)).unwrap().html;
+        parse_figma_clipboard(&html, None).unwrap().variables.iter().map(|v| (v.id.clone(), v.name.clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(copy(&[id]), [("7:100".to_string(), "count".to_string())]);
+    assert!(copy(&[child(&doc, PIX)]).is_empty());
+
+    // The same when the component and its variables are in another open file.
+    let (screens, raw) = sample();
+    let ds = crate::figma::showcase::generate_showcase_ds_fig().unwrap();
+    let (mut library, _) = parse_fig_bytes_with_archive(&ds, None, "DS".into(), DocumentRole::DesignSystem).unwrap();
+    library.variables.push(crate::figma::parser::RawFigmaVariable { doc_id: library.id.clone(), ..doc.variables[0].clone() });
+    fn link_symbols(node: &mut FigNode) {
+        if node.node_type == "SYMBOL" {
+            node.interactions = vec![sequence(None, vec![assign("7:100", integer(2.0))])];
+        }
+        node.children.iter_mut().for_each(link_symbols);
+    }
+    library.pages.iter_mut().for_each(link_symbols);
+    let html = export_workspace_clipboard(&screens, &[HOME.into()], Some(&raw), &[library]).unwrap().html;
+    assert!(parse_figma_clipboard(&html, None).unwrap().variables.iter().any(|v| v.id == "7:100"));
+}
+
+#[test]
+fn a_condition_that_only_the_file_knows_does_not_block_the_actions_beside_it() {
+    let (doc, mut raw) = sample();
+    let functions = &mut raw.schema.definitions.iter_mut().find(|d| d.name == "ExpressionFunction").unwrap().fields;
+    let mut newer = functions.last().unwrap().clone();
+    (newer.name, newer.value) = ("NEWER_THAN_BRAID".into(), 9_000);
+    functions.push(newer);
+    raw.raw_schema_deflated.clear();
+    let mut condition = is_one("7:100");
+    condition["value"]["expressionValue"]["expressionFunction"] = json!("NEWER_THAN_BRAID");
+    let beside = |then: Value| json!({ "connectionType": "CONDITIONAL", "conditions": [condition, is_one("7:100")],
+        "conditionalActions": [{ "actions": [then] }, { "actions": [] }] });
+    let slow = |duration: f64| json!({ "connectionType": "INTERNAL_NODE", "navigationType": "NAVIGATE", "transitionNodeID": guid(PIX), "transitionDuration": duration });
+    let saved = |wait: f64| vec![when(condition.clone(), vec![slow(wait)], vec![]), beside(slow(wait)), assign("7:100", condition.clone())];
+    raw_node(&mut raw, HOME)["prototypeInteractions"] = json!([{ "id": guid("9:1"), "event": { "interactionType": "ON_CLICK" }, "actions": saved(0.5) }]);
+    let (mut doc, raw) = open(&save(&doc, Some(&raw), &[]));
+    let before = link_of(&doc, HOME);
+    let mut next = saved(0.25);
+    next[1]["conditions"][1] = is_one("7:101");
+    next[2]["transitionDuration"] = json!(1.0);
+    // A new condition can only use what this version writes.
+    let mut unknown = condition.clone();
+    unknown["value"]["expressionValue"]["expressionArguments"][1] = integer(2.0);
+    let bad = sequence(Some(&before), vec![when(unknown, vec![], vec![]), next[1].clone()]);
+    assert!(apply(&mut doc, vec![links(HOME, vec![bad])]).is_err());
+    let edited = apply(&mut doc, vec![links(HOME, vec![sequence(Some(&before), next.clone())])]).unwrap();
+    let (after, _) = open(&save(&doc, Some(&raw), &edited));
+    assert_eq!(link_of(&after, HOME).source["actions"], json!(next));
 }

@@ -521,9 +521,28 @@ pub fn export_workspace_clipboard(
         node_changes.push(change);
     }
 
+    // The components that go along below can be of any open file, and their links also use variables.
+    let with_variables = std::iter::once(doc).chain(documents)
+        .any(|source| source.pages.iter().chain(&source.internal_sets).any(prototype::uses_variables))
+        && ["VARIABLE", "VARIABLE_SET"].iter().all(|kind| schema_enum_supports(&schema, "NodeType", kind));
+    if with_variables {
+        // All of them for now, so that no ID created below repeats one of theirs. The document wins over the libraries.
+        for source in std::iter::once(doc).chain(documents) {
+            let seen = node_changes.iter().filter_map(|change| guid_value_to_string(&change["guid"])).collect();
+            append_missing_variable_nodes(source, &seen, &mut node_changes);
+        }
+        for change in node_changes.iter_mut().filter(|c| c["type"] == "VARIABLE" || c["type"] == "VARIABLE_SET") {
+            // The keys and scopes, which the editor does not represent.
+            let original = guid_value_to_string(&change["guid"])
+                .and_then(|id| originals.get(&id).filter(|original| original["type"] == change["type"])?.as_object());
+            for (key, value) in original.into_iter().flatten().filter(|(key, _)| *key != "pluginData") {
+                change.as_object_mut().unwrap().entry(key).or_insert_with(|| value.clone());
+            }
+        }
+    }
     let mut normalized = normalize_node_changes_for_real_figma(&node_changes);
     let node_count = normalized.iter()
-        .filter(|n| n["type"] != "DOCUMENT" && n["type"] != "CANVAS")
+        .filter(|n| !["DOCUMENT", "CANVAS", "VARIABLE", "VARIABLE_SET"].iter().any(|kind| n["type"] == *kind))
         .count();
     let mut assets = ClipboardAssets::new(doc, documents, archive);
     normalized.iter_mut().for_each(|change| assets.take(change));
@@ -532,6 +551,9 @@ pub fn export_workspace_clipboard(
     }
     variants::attach_components(doc, documents, &flat, &originals, &schema, &mut normalized, &mut assets);
     prototype::keep_copied_destinations(&mut normalized);
+    if with_variables {
+        prototype::keep_used_variables(&mut normalized);
+    }
     let mut message = json!({ "nodeChanges": normalized, "blobs": assets.blobs });
     if let Some(obj) = message.as_object_mut() {
         if schema_message_has_field(&schema, &root_name, "type")

@@ -1,5 +1,5 @@
 import type { FigNode, NodePatch } from "../types";
-import { DraftInput, Labeled, field } from "./fields";
+import { ColorInput, DraftInput, Labeled, field } from "./fields";
 
 const POSITIONS: [NonNullable<FigNode["overlayPositionType"]>, string][] = [
   ["CENTER", "No centro"],
@@ -68,13 +68,8 @@ export function OverlaySettings({ node, openers, onEdit, onSelectNode }: {
       {appearance?.backgroundType === "SOLID_COLOR" && (
         <div className="grid grid-cols-2 gap-2">
           <Labeled label="Cor do fundo">
-            <input type="color" className="h-7 w-full cursor-pointer rounded border border-edge bg-transparent p-0"
-              value={"#" + [color.r, color.g, color.b].map((n) => Math.round(n * 255).toString(16).padStart(2, "0")).join("")}
-              onChange={(event) => {
-                const [r, g, b] = event.target.value.slice(1).match(/../g)!.map((pair) => parseInt(pair, 16) / 255);
-                // The picker reports every color on the way, and they are a single step to undo.
-                paint({ ...color, r, g, b }, `overlay:${node.id}`);
-              }} />
+            {/* The picker reports every color on the way, and they are a single step to undo. */}
+            <ColorInput color={color} onChange={(next) => paint(next, `overlay:${node.id}`)} />
           </Labeled>
           <Labeled label="Opacidade (%)">
             <DraftInput type="number" min={0} max={100} value={String(Math.round(color.a * 100))}

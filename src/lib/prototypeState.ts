@@ -3,20 +3,27 @@ import { materialize, own, variantLike, variantProperty, variantsDiffer, variant
 import type { Playback } from "./prototype.ts";
 
 type Scalar = string | number | boolean;
-type Kiwi = Record<string, unknown>;
+export type Kiwi = Record<string, unknown>;
 export interface LocalState {
   values: Record<string, Scalar>;
   modes: Record<string, string>;
 }
 
-const object = (value: unknown): Kiwi => value && typeof value === "object" && !Array.isArray(value) ? value as Kiwi : {};
-const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
-const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+export const object = (value: unknown): Kiwi => value && typeof value === "object" && !Array.isArray(value) ? value as Kiwi : {};
+export const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+export const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+/** The file has 32-bit numbers, so 0.1 comes back as 0.10000000149011612. This is the shortest one that is the same there. */
+export function shortest(number: number): number {
+  const stored = Math.fround(number);
+  return Number.isInteger(number) ? number : [6, 7, 8, 9].map((digits) => Number(stored.toPrecision(digits))).find((item) => Math.fround(item) === stored) ?? number;
+}
+const plain = (value: Scalar) => (typeof value === "number" ? shortest(value) : value);
 const scalar = (v: unknown): v is Scalar => finite(v) || typeof v === "boolean" || typeof v === "string" && v.length <= 16384;
 
-function id(value: unknown): string | undefined {
+/** Figma stores "no destination" as an ID with every bit set. */
+export function id(value: unknown): string | undefined {
   const { sessionID, localID } = object(object(value).guid ?? value);
-  if (finite(sessionID) && finite(localID)) return `${sessionID}:${localID}`;
+  if (finite(sessionID) && finite(localID) && sessionID !== 0xffffffff) return `${sessionID}:${localID}`;
 }
 
 export function hasStateActions(link: PrototypeLink): boolean {
@@ -26,7 +33,7 @@ export function hasStateActions(link: PrototypeLink): boolean {
     ["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL", "INTERNAL_NODE", "BACK", "CLOSE", "URL"].includes(String(object(action).connectionType)));
 }
 
-function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
+export function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
   const internal = action.connectionType === "INTERNAL_NODE";
   const kind = internal ? action.navigationType ?? "NAVIGATE" : action.connectionType;
   return { ...link, action: typeof kind === "string" ? kind : "",
@@ -47,8 +54,27 @@ export function reachableActions(link: PrototypeLink): PrototypeLink[] {
   return hasStateActions(link) ? visit(list(object(link.source).actions), 0) : [link];
 }
 
-function targetVariable(action: Kiwi) {
+export function targetVariable(action: Kiwi) {
   return id(object(action.targetVariable).id) ?? id(action.targetVariableID);
+}
+
+/** The steps of the longest path of a list, counted as `executeActions` does. */
+function stepsOf(items: unknown[]): number {
+  const valueSteps = (raw: unknown): number =>
+    list(object(object(object(raw).value ?? raw).expressionValue).expressionArguments).reduce((sum: number, arg) => sum + valueSteps(arg), 1);
+  return items.reduce((sum: number, raw) => {
+    const action = object(raw);
+    if (action.connectionType === "SET_VARIABLE") return sum + 1 + valueSteps(action.targetVariableData ?? action.targetVariableValue);
+    if (action.connectionType !== "CONDITIONAL") return sum + 1;
+    let tests = 0;
+    const paths = list(action.conditionalActions).map((raw, i) => {
+      const branch = object(raw);
+      const condition = branch.condition ?? list(action.conditions)[i];
+      if (condition != null) tests += valueSteps(condition);
+      return tests + stepsOf(list(branch.actions));
+    });
+    return sum + 1 + Math.max(0, ...paths);
+  }, 0);
 }
 
 /** Inspect every branch without evaluating it or changing which branch playback takes. `follow` moves as playback does. */
@@ -125,11 +151,15 @@ export function stateWarnings(doc: Components, link: PrototypeLink, from: Playba
     }
     return states;
   }
-  if (!visit(list(object(link.source).actions), 0, "", [from])) warnings.add("Não foi possível verificar toda a sequência.");
+  const actions = list(object(link.source).actions);
+  if (!visit(actions, 0, "", [from])) {
+    warnings.add(stepsOf(actions) > 512 ? "A sequência pode passar de 512 passos, o limite da reprodução. Quando passa, nenhuma ação dela funciona."
+      : "Não foi possível verificar toda a sequência.");
+  }
   return [...warnings].join(" ");
 }
 
-function colorOf(value: unknown): RgbaColor | undefined {
+export function colorOf(value: unknown): RgbaColor | undefined {
   if (typeof value !== "string" || !/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) return;
   const [r, g, b, a = 1] = value.slice(1).match(/../g)!.map((pair) => parseInt(pair, 16) / 255);
   return { r, g, b, a };
@@ -221,7 +251,7 @@ function environment(doc: Components, state: LocalState) {
     if (!variable || depth > 24) return;
     if (Object.hasOwn(state.values, variable.id)) {
       changes.add(variable.id);
-      return state.values[variable.id];
+      return plain(state.values[variable.id]);
     }
     const mode = fixed[variable.collectionId ?? ""] ?? modeOf(variable, modes);
     const name = collections.get(variable.collectionId ?? "")?.modes.find((m) => m.modeId === mode)?.name;
@@ -230,7 +260,7 @@ function environment(doc: Components, state: LocalState) {
     // The name of the target is all that older data has. With the IDs, a mode without one has its own value.
     const alias = id(object(raw).alias) ?? (variable.aliasIds ? own(variable.aliasIds, key ?? "default") : variable.aliasTarget);
     if (alias) return read(alias, modes, depth + 1, fixed);
-    return scalar(raw) ? raw : undefined;
+    return scalar(raw) ? plain(raw) : undefined;
   }
 
   /** `VAR_MODE_LOOKUP`: a variable and one mode of its collection. The schema does not name the arguments, so nothing else is accepted. */
@@ -261,7 +291,7 @@ function environment(doc: Components, state: LocalState) {
         return "#" + rgba.map((n) => Math.round(n * 255).toString(16).padStart(2, "0")).join("");
       return;
     }
-    for (const key of ["boolValue", "floatValue", "textValue"]) if (scalar(data[key])) return data[key];
+    for (const key of ["boolValue", "floatValue", "textValue"]) if (scalar(data[key])) return plain(data[key]);
     if (typeof data.textValue === "string") return fail(scope, TOO_LONG);
     const { expressionFunction: op, expressionArguments } = object(data.expressionValue);
     const args = list(expressionArguments);
@@ -283,7 +313,7 @@ function environment(doc: Components, state: LocalState) {
     if (op === "AND" && a === false || op === "OR" && a === true) return a;
     const b = args.length === 2 ? evaluate(args[1], scope, depth + 1) : undefined;
     const result = calculate(op, a, b);
-    if (scalar(result)) return result;
+    if (scalar(result)) return plain(result);
     return fail(scope, typeof result === "string" ? TOO_LONG : typeof result === "number" ? "O resultado de uma conta é grande demais."
       : op === "DIVIDE" && b === 0 ? "Divisão por zero." : UNSUPPORTED);
   }

@@ -1,7 +1,7 @@
 # Protótipos interativos, fase 3: Smart Animate, variáveis e condições
 
 - **Data:** 21/12/2026
-- **Situação:** a reprodução de [variáveis e condições importadas](../../grid-e-prototipos.md#executar-ações-importadas) foi implementada, assim como o [painel com os valores atuais](../../grid-e-prototipos.md#acompanhar-o-estado-da-reprodução). [Smart Animate](../../grid-e-prototipos.md#animar-camadas-entre-telas-ou-variantes) está disponível entre telas e variantes. A criação de expressões no painel segue como proposta.
+- **Situação:** a reprodução de [variáveis e condições importadas](../../grid-e-prototipos.md#executar-ações-importadas) foi implementada, assim como o [painel com os valores atuais](../../grid-e-prototipos.md#acompanhar-o-estado-da-reprodução). [Smart Animate](../../grid-e-prototipos.md#animar-camadas-entre-telas-ou-variantes) está disponível entre telas e variantes. O painel [monta sequências de ações](../../grid-e-prototipos.md#montar-sequências-de-ações) com variáveis, modos e condições em campos estruturados. Um campo para expressões livres segue fora do escopo.
 - **Depende de:** fase 1, já implementada, e [fase 2](2026-12-21-prototipo-fase-2-design.md), para overlays, gatilhos e componentes interativos.
 
 As decisões marcadas com **(proposta)** são minhas e ainda não foram confirmadas por você.

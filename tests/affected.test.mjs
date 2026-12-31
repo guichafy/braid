@@ -38,6 +38,7 @@ test("ACP changes also check turn isolation and configuration outside the acp mo
 
 for (const [file, included, excluded] of [
   ["src/lib/presentation.ts", ["prototype", "interactive", "grid-prototype", "html-export"], "tokens"],
+  ["src/lib/prototypeActions.ts", ["prototype", "interactive", "grid-prototype", "html-export"], "tokens"],
   ["src/canvas/exporter.ts", ["rendering", "masks", "tiles", "grid-renderers", "html-export"], "prototype"],
   ["src/agent/ScreenPicker.tsx", ["code-ux"], "run-project"],
   ["src/agent/AgentMarkdown.tsx", ["code-ux", "chat-history"], "dev-server"],
