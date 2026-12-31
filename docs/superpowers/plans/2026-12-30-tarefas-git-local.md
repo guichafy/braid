@@ -8,7 +8,7 @@
 
 **Tecnologias:** Tauri v2 e Rust, React 19, TypeScript, Tailwind CSS v4, Playwright, `node --test` e o programa `git` da pessoa. Nenhuma dependência nova.
 
-**Situação:** feito em 31/12/2026, menos o uso com um agente real (tarefa 18, passo 2). O merge dos PRs é da pessoa. Onde o código difere dos passos, veja [O que ficou diferente](#o-que-ficou-diferente).
+**Situação:** feito em 31/12/2026, menos o uso com um agente real (tarefa 18, passo 2). O uso real foi só no Linux; macOS e Windows não foram testados. O merge dos PRs é da pessoa. Onde o código difere dos passos, veja [O que ficou diferente](#o-que-ficou-diferente).
 
 **Desenho:** [Fio completo](../specs/2026-12-30-fio-completo-design.md), etapa 1. Leia os dois documentos antes de começar.
 
@@ -60,7 +60,7 @@ As diferenças que a pessoa percebe estão na [especificação](../specs/2026-12
 | 6 | Sair de uma tarefa salva os `.fig` e faz um commit | Só salva. O commit vem no pedido seguinte ou ao concluir |
 | 6 | `switch_code_experiment` vira `open_folder` | São caminhos separados. Com um experimento aberto, nenhuma tarefa começa nem abre |
 | 7 | `BLOCKED` com 11 comandos | 16: também `git add`, `rm`, `pull`, `cherry-pick` e `revert` |
-| 8 | `merge --abort` | `reset` e `restore` só do que o merge mudou, para citar antes o que se perderia |
+| 8 | `merge --abort` | `reset` do índice todo, mais `restore` e exclusão só dos arquivos que o merge mudou, para citar antes o que se perderia |
 | 8 | `go_back` restaura o conteúdo de antes do pedido | Junta esse conteúdo com o que a base trouxe depois. O pedido que saiu fica marcado |
 | 8 | `taskConflicts` devolve uma lista | `null` sem uma atualização aberta, e lista vazia quando só falta terminá-la |
 | 9 | Concluir e descartar em `finish.rs` | Em `conclude.rs`. O commit na base nunca muda um arquivo que fica de fora, seja de quem for o commit |
