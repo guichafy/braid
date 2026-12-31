@@ -9,7 +9,7 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 - [presentation.ts](../lib/presentation.ts) — escala, sequência de telas visíveis em páginas sem ligações ativas e área comum às duas telas de uma transição.
 - [PlaybackOverlay.tsx](PlaybackOverlay.tsx) e [overlay.ts](overlay.ts) — pilha, posição e transições de overlays: o painel se move e o fundo só dissolve.
 - [PrototypeScroll.tsx](PrototypeScroll.tsx), [pinned.ts](pinned.ts) e [usePlaybackScroll.ts](usePlaybackScroll.ts) — rolagem por eixo, fixos e adesivos em qualquer profundidade até o próximo frame rolável, e histórico por visita.
-- [motion.ts](motion.ts) e [smartAnimate.ts](smartAnimate.ts) — curvas, transições de tela e interpolação de camadas com a Web Animations API.
+- [motion.ts](motion.ts) e [smartAnimate.ts](smartAnimate.ts) — curvas, transições de tela e interpolação de camadas com a Web Animations API. Na reprodução, `DomSvgRenderer` desenha uma borda vazia (`data-fig-stroke`) quando não há traço, para a animação ter de onde partir. Em camadas fixas e adesivas, o movimento é somado (`composite: "add"`) ao `translate` de `pinned.ts`.
 - [usePresentationLayout.ts](usePresentationLayout.ts) e [presentationLayout.ts](presentationLayout.ts) — simulação de dispositivo e recálculo do Auto Layout em cópia local.
 - [PrototypePanel.tsx](PrototypePanel.tsx) — página **Protótipo** (inspetor **Interações**): ligações, gatilhos, transições, `flowStart` (`clearFlowStart: true`), `liveControl`, **Nova tela** / **Duplicar tela**.
 - [usePrototypeInput.ts](usePrototypeInput.ts) — ponteiro (arraste 8 px com retorno antes da metade, salvo gesto rápido, hover, press), `AFTER_TIMEOUT` e ativação (`Enter`/`Space`).

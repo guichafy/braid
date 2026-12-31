@@ -81,9 +81,10 @@ export function exportNodeToSvg(
     if (!split) return below;
     const id = `braid-mask-${defSeq++}`;
     const [x, y, w, h] = layerBounds(split.mask);
-    // Figma masks use the transparency of the layer. SVG would use its brightness.
+    // Most Figma masks use the transparency of the layer. SVG would use its brightness.
+    const type = split.mask.maskType === "LUMINANCE" ? "luminance" : "alpha";
     defs.push(
-      `<mask id="${id}" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}">${renderNode(split.mask, false)}</mask>`
+      `<mask id="${id}" style="mask-type:${type}" maskUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}">${renderNode(split.mask, false)}</mask>`
     );
     return `${below}<g mask="url(#${id})">${renderChildren(split.above)}</g>`;
   };

@@ -292,13 +292,14 @@ function NodeSurface({
             fill={isSolid(paint) ? rgbaToCss(paint.color!, paint.opacity) : `url(#${fillId(idx)})`}
           />
         )))}
-        {paths.map((vp, at) => (vp.isStroke || borderColor) && (
+        {/* Smart Animate needs a stroke to start from or to end at, even when this side has none. */}
+        {paths.map((vp, at) => (vp.isStroke || borderColor || hotspots) && (
           <path
             key={`stroke-${at}`}
             d={vp.data}
             fill="none"
-            stroke={borderColor ?? solidFill ?? "#94A3B8"}
-            strokeWidth={Math.max(node.strokeWeight, 1.5)}
+            stroke={borderColor ?? (vp.isStroke ? solidFill ?? "#94A3B8" : "transparent")}
+            strokeWidth={vp.isStroke || borderColor ? Math.max(node.strokeWeight, 1.5) : 0}
             strokeLinecap={strokeCap(vp)}
             strokeLinejoin={strokeJoin(vp)}
           />
@@ -386,12 +387,14 @@ function NodeSurface({
           }}
         />
       ))}
-      {stroke && (
+      {(stroke || hotspots) && (
         <div
           aria-hidden="true"
+          data-fig-stroke={hotspots && ""}
           style={{
             position: "absolute", inset: 0, pointerEvents: "none",
-            boxSizing: "border-box", borderRadius: "inherit", border: stroke,
+            // Smart Animate needs a border to start from or to end at, even when this side has none.
+            boxSizing: "border-box", borderRadius: "inherit", border: stroke ?? "0px solid transparent",
           }}
         />
       )}
@@ -512,6 +515,7 @@ function MaskedLayers({ mask, images, children }: { mask: FigNode; images?: Reco
       position: "absolute", left: x, top: y, width, height, pointerEvents: "none",
       maskImage: picture, WebkitMaskImage: picture, maskSize: "100% 100%", WebkitMaskSize: "100% 100%",
       maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat",
+      ...(mask.maskType === "LUMINANCE" && { maskMode: "luminance" }),
     }}>
       <div style={{ position: "absolute", left: -x, top: -y }}>{children}</div>
     </div>

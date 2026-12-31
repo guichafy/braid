@@ -83,7 +83,7 @@ impl FigNode {
     pub(crate) fn shell(&self) -> FigNode {
         let crate::figma::parser::Layer {
             id, doc_id, name, node_type, visible, locked, clips_content, layout_positioning, opacity,
-            rotation, blend_mode, is_mask, constraints, x, y, width, height, corner_radius, corner_radii,
+            rotation, blend_mode, is_mask, mask_type, constraints, x, y, width, height, corner_radius, corner_radii,
             fills, strokes, stroke_weight, effects, auto_layout, text, component_key, is_component_set,
             instance_ref, bound_variables, vector_paths, vector_network, active_mode_id, active_modes,
             variant_properties, component_prop_defs, component_prop_refs, interactions, flow_start, playback, arc, mirror, grid, fill_style, stroke_style, live_control, conversions,
@@ -93,7 +93,7 @@ impl FigNode {
             id: id.clone(), doc_id: doc_id.clone(), name: name.clone(), node_type: node_type.clone(),
             visible: *visible, locked: *locked, clips_content: *clips_content,
             layout_positioning: layout_positioning.clone(), opacity: *opacity, rotation: *rotation,
-            blend_mode: blend_mode.clone(), is_mask: *is_mask, constraints: constraints.clone(),
+            blend_mode: blend_mode.clone(), is_mask: *is_mask, mask_type: mask_type.clone(), constraints: constraints.clone(),
             x: *x, y: *y, width: *width, height: *height,
             corner_radius: *corner_radius, corner_radii: *corner_radii,
             fills: fills.clone(), strokes: strokes.clone(), stroke_weight: *stroke_weight,

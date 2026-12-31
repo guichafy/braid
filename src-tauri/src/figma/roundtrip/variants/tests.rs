@@ -634,6 +634,44 @@ fn a_copy_for_figma_takes_the_pictures_shapes_and_masks_of_the_components() {
 }
 
 #[test]
+fn the_type_of_a_mask_is_read_kept_on_save_and_copied_with_the_layer() {
+    let mask = |id: &str, name: &str, fields: Value| {
+        let mut out = change(id, "5:1", "RECTANGLE", name, json!({ "mask": true, "fillPaints": solid(0.5) }));
+        out.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        out
+    };
+    let (mut doc, raw) = file(vec![
+        change("5:1", "0:1", "FRAME", "Tela", json!({})),
+        mask("5:2", "Sem tipo", json!({})),
+        mask("5:3", "Alfa", json!({ "maskType": "ALPHA" })),
+        mask("5:4", "Contorno", json!({ "maskType": "OUTLINE" })),
+        mask("5:5", "Luminância", json!({ "maskType": "LUMINANCE" })),
+    ]);
+    let kinds = |doc: &ParsedFigDocument| ["5:2", "5:3", "5:4", "5:5"].map(|id| node(doc, id).mask_type.clone());
+    let expected = [None, None, Some("OUTLINE".to_string()), Some("LUMINANCE".to_string())];
+    assert_eq!(kinds(&doc), expected);
+    let shown = |id: &str| serde_json::to_value(node(&doc, id)).unwrap();
+    assert!(shown("5:3").get("maskType").is_none());
+    assert_eq!(shown("5:4")["maskType"], "OUTLINE");
+
+    let ids = ["5:2", "5:3", "5:4", "5:5"].map(String::from);
+    let mut edited = apply(&mut doc, ids.iter()
+        .map(|id| update(id, NodePatch { opacity: Some(0.4), ..Default::default() })).collect());
+    edited.extend(apply(&mut doc, vec![EditorOp::DuplicateNodes { node_ids: ids.to_vec(), offset_x: None, offset_y: None }]));
+    let (saved, archive) = open(&save(&doc, &raw, &edited));
+    assert_eq!(kinds(&saved), expected);
+    let field = |id: &str| raw_change(&archive, id).get("maskType").cloned();
+    assert_eq!(["5:2", "5:3", "5:4", "5:5"].map(field),
+        [None, Some(json!("ALPHA")), Some(json!("OUTLINE")), Some(json!("LUMINANCE"))]);
+    let copies: Vec<_> = node(&saved, "5:1").children.iter().filter(|child| !ids.contains(&child.id))
+        .map(|copy| (copy.is_mask, copy.mask_type.clone())).collect();
+    assert_eq!(copies.len(), 4);
+    for kind in &expected {
+        assert!(copies.contains(&(true, kind.clone())), "{copies:?}");
+    }
+}
+
+#[test]
 fn a_copy_for_figma_takes_nested_components_from_another_open_file() {
     use crate::editor::components::instantiate_symbol_in_doc;
     let (library, _) = file(nested());

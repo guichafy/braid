@@ -583,12 +583,15 @@ function paintNodeSkia(scene: SkiaScene, node: FigNode, isRoot: boolean) {
     if (!split) return;
     const keepInsideMask = new ck.Paint();
     keepInsideMask.setBlendMode(ck.BlendMode.DstIn);
+    const luma = split.mask.maskType === "LUMINANCE" ? ck.ColorFilter.MakeLuma() : null;
+    if (luma) keepInsideMask.setColorFilter(luma);
     canvas.saveLayer();
     paintChildren(split.above);
     canvas.saveLayer(keepInsideMask);
     paintNodeSkia(scene, split.mask, false);
     canvas.restore();
     canvas.restore();
+    luma?.delete();
     keepInsideMask.delete();
   };
   paintChildren(node.children);
@@ -783,6 +786,7 @@ export function paintChildren2D(
   paintChildren2D(content, split.above, paint, inMask);
   const mask = separate();
   paint(mask, split.mask, true);
+  if (split.mask.maskType === "LUMINANCE") brightnessToAlpha(mask);
   content.setTransform(1, 0, 0, 1, 0, 0);
   content.globalCompositeOperation = "destination-in";
   content.drawImage(mask.canvas, 0, 0);
@@ -790,6 +794,17 @@ export function paintChildren2D(
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(content.canvas, 0, 0);
   ctx.restore();
+}
+
+/** Canvas 2D only cuts by transparency. The weights are the ones of Skia and of CSS masks.
+ * shortcut: reads the whole canvas back, limit it to the box of the mask if luminance masks slow the Canvas down. */
+function brightnessToAlpha(ctx: CanvasRenderingContext2D) {
+  const image = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const { data } = image;
+  for (let i = 0; i < data.length; i += 4) {
+    data[i + 3] *= (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+  }
+  ctx.putImageData(image, 0, 0);
 }
 
 /** Style of a paint for a shape or a text, or `null` when the canvas has no style for it. */

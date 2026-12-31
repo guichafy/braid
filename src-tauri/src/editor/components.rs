@@ -153,6 +153,7 @@ pub fn create_component_set_from_node(
         rotation: 0.0,
         blend_mode: "NORMAL".into(),
         is_mask: false,
+        mask_type: None,
         constraints: None,
         x: set_x,
         y: set_y,
@@ -1202,7 +1203,7 @@ fn follow_appearance(old: &FigNode, new: &FigNode, node: &mut FigNode) {
 fn follow_layer(old: &FigNode, new: &FigNode, node: &mut FigNode) {
     follow_appearance(old, new, node);
     follow!(old, new, node: name, visible, clips_content, layout_positioning, opacity, rotation, blend_mode,
-        is_mask, constraints, x, y, width, height, vector_paths, arc, mirror, live_control);
+        is_mask, mask_type, constraints, x, y, width, height, vector_paths, arc, mirror, live_control);
     // A local row span must not pin the column span or the tracks of the component.
     if old.grid != new.grid {
         if node.grid == old.grid {
@@ -1514,6 +1515,22 @@ mod prop_tests {
     use serde_json::json;
 
     #[test]
+    fn a_layer_of_an_instance_follows_the_mask_type_of_the_component_unless_it_has_its_own() {
+        let mask = |kind: Option<&str>| {
+            let mut layer = crate::figma::shadcn_kit::make_frame("a".into(), "d", "Mask", 0., 0., 10., 10., None, None);
+            layer.is_mask = true;
+            layer.mask_type = kind.map(String::from);
+            layer
+        };
+        let (old, new) = (mask(None), mask(Some("OUTLINE")));
+        for (own, expected) in [(None, Some("OUTLINE")), (Some("LUMINANCE"), Some("LUMINANCE"))] {
+            let mut layer = mask(own);
+            follow_layer(&old, &new, &mut layer);
+            assert_eq!(layer.mask_type.as_deref(), expected);
+        }
+    }
+
+    #[test]
     fn variant_switch_preserves_boolean_text_and_icon_instance_swap_through_roundtrip() {
         let mut doc = create_blank_document("Props.fig".into(), DocumentRole::DesignSystem, Some("desktop"));
         let page_id = doc.pages[0].id.clone();
@@ -1534,6 +1551,7 @@ mod prop_tests {
             rotation: 0.0,
             blend_mode: "NORMAL".into(),
             is_mask: false,
+            mask_type: None,
             constraints: None,
             x: 0.0,
             y: 0.0,
@@ -1626,6 +1644,7 @@ mod prop_tests {
                 rotation: 0.0,
                 blend_mode: "NORMAL".into(),
                 is_mask: false,
+                mask_type: None,
                 constraints: None,
                 x: 0.0,
                 y: 0.0,
@@ -1699,6 +1718,7 @@ mod prop_tests {
                 rotation: 0.0,
                 blend_mode: "NORMAL".into(),
                 is_mask: false,
+                mask_type: None,
                 constraints: None,
                 x: 0.0,
                 y: 0.0,
@@ -1775,6 +1795,7 @@ mod prop_tests {
             rotation: 0.0,
             blend_mode: "NORMAL".into(),
             is_mask: false,
+            mask_type: None,
             constraints: None,
             x: 0.0,
             y: 0.0,
