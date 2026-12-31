@@ -482,20 +482,20 @@ export const api = {
   /** Empty `conflicts`: the base is in the branch of the task. */
   updateTask: () =>
     afterSharedPage(() =>
-      invokeWithWorkspace<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>("update_task")),
+      invokeWithWorkspace<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot; warning: string | null }>("update_task")),
   taskConflicts: () => invoke<TaskConflict[]>("task_conflicts"),
   /** `edited`: as the file is on disk now, also deleted. `lost` not empty: nothing was done yet,
    * and `discard` accepts the loss. */
   resolveTaskConflict: (path: string, side: "task" | "base" | "edited", discard: boolean) =>
     afterSharedPage(() =>
-      invokeWithWorkspace<{ conflicts: TaskConflict[]; lost: string[]; workspace: WorkspaceSnapshot }>(
+      invokeWithWorkspace<{ conflicts: TaskConflict[]; lost: string[]; workspace: WorkspaceSnapshot; warning: string | null }>(
         "resolve_task_conflict", { path, side, discard })),
   taskFigVersions: (path: string) =>
     invoke<{ task: ParsedFigDocument; base: ParsedFigDocument }>("task_fig_versions", { path }),
   /** `lost` not empty: nothing was done yet, and `discard` accepts the loss. */
   cancelTaskUpdate: (discard: boolean) =>
     afterSharedPage(() =>
-      invokeWithWorkspace<{ lost: string[]; workspace: WorkspaceSnapshot }>("cancel_task_update", { discard })),
+      invokeWithWorkspace<{ lost: string[]; workspace: WorkspaceSnapshot; warning: string | null }>("cancel_task_update", { discard })),
   goBackInTask: (request: string) =>
     afterSharedPage(() =>
       invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("go_back_in_task", { request })),

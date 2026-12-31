@@ -11,7 +11,7 @@ use crate::{
     error::{AppError, AppResult},
     figma::parser::ParsedFigDocument,
     workspace::{
-        git::Git,
+        git::{changes::listed, Git},
         iteration::{
             blocking,
             experiment::{base, no_experiment},
@@ -211,6 +211,7 @@ pub(crate) async fn open_task(
 pub(crate) struct Updated {
     conflicts: Vec<Conflict>,
     workspace: WorkspaceUpdate,
+    warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -219,12 +220,14 @@ pub(crate) struct Resolved {
     /// Work that the choice would discard. Not empty: nothing was done.
     lost: Vec<String>,
     workspace: WorkspaceUpdate,
+    warning: Option<String>,
 }
 
 #[derive(Serialize)]
 pub(crate) struct Cancelled {
     lost: Vec<String>,
     workspace: WorkspaceUpdate,
+    warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -277,7 +280,7 @@ async fn in_copy<T: Send + 'static>(
 
 #[tauri::command]
 pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<Updated> {
-    let conflicts = in_copy(&state, |store, task, git, ws| {
+    let (conflicts, warning) = in_copy(&state, |store, task, git, ws| {
         switch::reload(ws, "atualizar a tarefa", || {
             let since = git.text(&["rev-parse", "HEAD"])?;
             let conflicts = finish::update(git, task)?;
@@ -290,6 +293,7 @@ pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<
     Ok(Updated {
         conflicts,
         workspace: state.workspace.lock().to_update(),
+        warning,
     })
 }
 
@@ -305,7 +309,7 @@ pub(crate) async fn resolve_task_conflict(
     discard: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Resolved> {
-    let (lost, conflicts) = in_copy(&state, move |store, task, git, ws| {
+    let ((lost, conflicts), warning) = in_copy(&state, move |store, task, git, ws| {
         switch::reload(ws, "resolver o conflito", || {
             let lost = finish::choose(git, task, &path, side, discard)?;
             if !lost.is_empty() {
@@ -322,6 +326,7 @@ pub(crate) async fn resolve_task_conflict(
         conflicts,
         lost,
         workspace: state.workspace.lock().to_update(),
+        warning,
     })
 }
 
@@ -342,7 +347,7 @@ pub(crate) async fn cancel_task_update(
     discard: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Cancelled> {
-    let lost = in_copy(&state, move |_, task, git, ws| {
+    let (lost, warning) = in_copy(&state, move |_, task, git, ws| {
         switch::reload(ws, "cancelar a atualização", || {
             finish::cancel_update(git, task, discard)
         })
@@ -351,6 +356,7 @@ pub(crate) async fn cancel_task_update(
     Ok(Cancelled {
         lost,
         workspace: state.workspace.lock().to_update(),
+        warning,
     })
 }
 
@@ -359,19 +365,22 @@ pub(crate) async fn go_back_in_task(
     request: String,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Opened> {
-    let (_, left) = in_copy(&state, move |_, task, git, ws| {
+    let ((_, left), warning) = in_copy(&state, move |_, task, git, ws| {
         switch::reload(ws, "voltar o pedido", || {
             finish::go_back(git, task, &request)
         })
     })
     .await?;
-    let warning = (!left.is_empty()).then(|| {
-        let names = left.join(", ");
-        format!("Estes arquivos ficaram como estão no disco: {names}.")
-    });
+    let mut warnings = Vec::from_iter(warning);
+    if !left.is_empty() {
+        let names = listed(&left);
+        warnings.push(format!(
+            "Estes arquivos ficaram como estão no disco: {names}."
+        ));
+    }
     Ok(Opened {
         workspace: state.workspace.lock().to_update(),
-        warning,
+        warning: joined(warnings),
     })
 }
 
@@ -441,13 +450,13 @@ pub(crate) async fn discard_task(
 
 /// Ends a task with `finish`, which refuses with everything as it was, and removes its copy. Once
 /// the task has ended a failure is a warning, and the same command tries the rest again. The
-/// second answer of `finish` is why the open documents were not read again.
+/// second answer of `finish` is a warning too.
 async fn end(
     app: &AppHandle,
     state: &ManagedAppState,
     id: String,
     keep: Vec<String>,
-    finish: impl FnOnce(&Store, Task, &mut WorkspaceState) -> AppResult<(Task, Option<AppError>)>
+    finish: impl FnOnce(&Store, Task, &mut WorkspaceState) -> AppResult<(Task, Option<String>)>
         + Send
         + 'static,
 ) -> AppResult<Opened> {
@@ -459,28 +468,24 @@ async fn end(
     let project = project(state)?;
     let (folder, chosen) = (project.clone(), keep.clone());
     let workspace = state.workspace.clone();
-    let (task, asked, open, unread, mut failed) = blocking(move || {
+    let (task, asked, open, warning, mut failed) = blocking(move || {
         // Held to the end, as in `in_copy`.
         let mut ws = workspace.lock();
         let store = Store::local()?;
         let task = of_project(&store, &id, &folder)?;
         let asked = conclude::leftovers(&task, &chosen)?;
-        let (task, unread) = finish(&store, task, &mut ws)?;
+        let (task, warning) = finish(&store, task, &mut ws)?;
         // Before the library reads the folder of the project.
         let failed = conclude::take_origins(&store, &task).err();
-        Ok((task, asked, open_id(&ws) == Some(id), unread, failed))
+        Ok((task, asked, open_id(&ws) == Some(id), warning, failed))
     })
     .await?;
-    let mut warnings = Vec::new();
+    let mut warnings = Vec::from_iter(warning);
     if open {
         match open_folder(app, state, project, None).await {
-            Ok(more) => warnings = more,
+            Ok(more) => warnings.extend(more),
             Err(error) => failed = failed.or(Some(error)),
         }
-    } else if let Some(error) = unread {
-        warnings.push(format!(
-            "O resultado está na pasta do projeto, mas os documentos abertos não foram lidos de novo. {error}"
-        ));
     }
     if failed.is_none() {
         let removed = blocking(move || {
@@ -504,7 +509,10 @@ async fn end(
 fn check_asked(asked: &[String], now: &[String]) -> AppResult<()> {
     let new: Vec<&str> = now
         .iter()
-        .filter(|path| !asked.contains(path))
+        .filter(|path| {
+            let mut asked = asked.iter();
+            !asked.any(|asked| asked == *path || asked.ends_with('/') && path.starts_with(asked))
+        })
         .map(String::as_str)
         .collect();
     if new.is_empty() {
@@ -512,7 +520,7 @@ fn check_asked(asked: &[String], now: &[String]) -> AppResult<()> {
     }
     Err(invalid(&format!(
         "Estes arquivos da cópia surgiram ou mudaram depois que você conferiu, e se perderiam com ela: {}. Confira a tarefa de novo.",
-        new.join(", ")
+        listed(&new)
     )))
 }
 
@@ -574,6 +582,7 @@ mod tests {
     fn a_copy_with_something_new_is_not_removed() {
         let files = ["a.log", "b.log"].map(String::from);
         check_asked(&files, &files[1..]).unwrap();
+        check_asked(&["logs/".into()], &["logs/a.log".into()]).unwrap();
         let error = check_asked(&files[1..], &files).err().unwrap().to_string();
         assert!(
             error.contains("a.log") && !error.contains("b.log"),

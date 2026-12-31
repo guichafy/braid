@@ -1982,8 +1982,11 @@ export interface TaskReview {
   diff: string;
   baseAdvanced: boolean;
   blocker: TaskBlocker | null;
-  /** Not in Git, and lost with the copy. `replaces`: the folder has another one in its place. */
+  /** Not in Git, and lost with the copy. A `path` that ends in `/` is a folder, chosen as a whole.
+   * `replaces`: the folder of the project has another one in the place of it, or of a file in it. */
   leftovers: { path: string; replaces: boolean }[];
+  /** Folders of dependencies and builds that go away with the copy, without a question. */
+  generated: string[];
   revision: string;
 }
 

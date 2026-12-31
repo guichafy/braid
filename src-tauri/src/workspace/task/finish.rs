@@ -667,7 +667,7 @@ fn check_in_the_way(git: &Git, ours: &str, tip: &str) -> AppResult<()> {
 fn delete_refusal(names: &[String]) -> AppError {
     invalid(&format!(
         "Nada foi alterado: isto apagaria ou trocaria arquivos que só existem no seu disco: {}. Tire esses arquivos da cópia e tente de novo.",
-        names.join(", ")
+        changes::listed(names)
     ))
 }
 
@@ -1467,9 +1467,8 @@ mod tests {
             .unwrap();
         let original = name_in(&copy.join("A.fig"));
         edit(&mut ws, 0);
-        let back = reload(&mut ws, "voltar o pedido", || go_back(&git, &task, "r"))
-            .unwrap()
-            .0;
+        let read = reload(&mut ws, "voltar o pedido", || go_back(&git, &task, "r"));
+        let ((back, _), _) = read.unwrap();
         assert_eq!(name_in(&copy.join("A.fig")), original);
         // The open document is the one on disk again, and the edit stayed in the branch.
         assert_eq!(ws.documents[0].pages[0].children[0].name, original);

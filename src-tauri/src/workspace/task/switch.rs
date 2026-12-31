@@ -2,6 +2,7 @@
 
 use super::{local_files, OpenTask, Store, Task};
 use crate::{
+    design_systems::{DesignSystemStore, PROFILES_FILE},
     error::{AppError, AppResult},
     figma::parser::{resolve_cross_file_references, DocumentRole},
     storybook,
@@ -235,12 +236,12 @@ pub(super) fn save_all(
 
 /// Saves the open documents of the copy, lets `change` work on its files, and reads them again.
 /// In the project folder, refuses instead of saving. Who calls it holds the turn, and the project
-/// for the whole of it, so that no edit is lost.
+/// for the whole of it, so that no edit is lost. The second answer is a warning.
 pub(super) fn reload<T>(
     ws: &mut WorkspaceState,
     action: &str,
     change: impl FnOnce() -> AppResult<T>,
-) -> AppResult<T> {
+) -> AppResult<(T, Option<String>)> {
     let folder = ws.target_repo_path.clone();
     let folder = folder.ok_or_else(|| invalid("Selecione um projeto."))?;
     if ws.task.is_none() {
@@ -250,17 +251,52 @@ pub(super) fn reload<T>(
         save_all(ws, &folder, action)?;
     }
     let figs = root_figs(&folder)?;
+    let profiles = profiles_file(&folder);
+    let saved = DesignSystemStore::load_from_path(&folder);
     // Also after a failure, which may have changed part of the files.
     let changed = change();
-    let read = read_again(ws, &folder, &figs);
+    // With a conflict in their file, or without it, the ones in memory stay.
+    let arrived = profiles_file(&folder).is_some_and(|now| Some(now) != profiles)
+        && DesignSystemStore::load_from_path(&folder).is_ok();
+    let unsaved = arrived && has_unsaved_profiles(ws, saved);
+    let read = read_again(ws, &folder, &figs, arrived);
     let changed = changed?;
     read?;
-    Ok(changed)
+    let warning = unsaved.then(|| {
+        "Os perfis de Design System mudaram nos arquivos do projeto e foram lidos de novo. O que não estava salvo neles se perdeu.".into()
+    });
+    Ok((changed, warning))
+}
+
+/// The file where the folder keeps the design system profiles, or the older one, as it is.
+fn profiles_file(folder: &Path) -> Option<Vec<u8>> {
+    let read = |name: &str| fs::read(folder.join(name)).ok();
+    read(PROFILES_FILE).or_else(|| read("braid.connect.json"))
+}
+
+/// Whether the profiles in memory may have something that is not in `saved`, their file. One that
+/// had a conflict does not tell.
+fn has_unsaved_profiles(ws: &WorkspaceState, saved: AppResult<Option<DesignSystemStore>>) -> bool {
+    let Ok(saved) = saved else {
+        return true;
+    };
+    let saved = saved.unwrap_or_else(|| DesignSystemStore {
+        active_id: ws.design_systems.active_id.clone(),
+        ..Default::default()
+    });
+    let same = serde_json::to_value(saved).ok() == serde_json::to_value(&ws.design_systems).ok();
+    !same || !ws.pending_theme_references.is_empty()
 }
 
 /// Reads again the documents whose file changed, and opens the `.fig` that `earlier` did not
-/// have. The others keep their undo history.
-fn read_again(ws: &mut WorkspaceState, folder: &Path, earlier: &[PathBuf]) -> AppResult<()> {
+/// have. The others keep their undo history. The profiles only when their file changed: they may
+/// have changes that are only in memory, and those that arrived would be undone by the next save.
+fn read_again(
+    ws: &mut WorkspaceState,
+    folder: &Path,
+    earlier: &[PathBuf],
+    profiles: bool,
+) -> AppResult<()> {
     let changed: Vec<(String, PathBuf, DocumentRole)> = ws
         .documents
         .iter()
@@ -280,17 +316,18 @@ fn read_again(ws: &mut WorkspaceState, folder: &Path, earlier: &[PathBuf]) -> Ap
             !open.any(|doc| doc.file_path.as_deref().map(Path::new) == Some(path.as_path()))
         })
         .collect();
-    // All of it is read before one is replaced.
-    let repository = Repository::load(folder.to_path_buf());
-    if changed.is_empty() && new.is_empty() {
-        // Profiles are saved whole from memory: old ones would undo what the change brought. With
-        // a conflict in their file, they stay until it is resolved.
-        if let Ok(repository) = repository {
-            repository.apply(ws);
-        }
+    if changed.is_empty() && new.is_empty() && !profiles {
         return Ok(());
     }
-    let repository = repository?;
+    // All of it is read before one is replaced.
+    let mut repository = match Repository::load(folder.to_path_buf()) {
+        Ok(repository) => Some(repository),
+        Err(_) if DesignSystemStore::load_from_path(folder).is_err() => None,
+        Err(error) => return Err(error),
+    };
+    if let Some(repository) = repository.as_mut().filter(|_| !profiles) {
+        (repository.profiles, repository.mappings) = (None, None);
+    }
     let mut loaded = WorkspaceState::empty();
     let mut replaced = Vec::new();
     for (id, path, role) in changed {
@@ -329,7 +366,9 @@ fn read_again(ws: &mut WorkspaceState, folder: &Path, earlier: &[PathBuf]) -> Ap
         }
     }
     resolve_cross_file_references(&mut ws.documents);
-    repository.apply(ws);
+    if let Some(repository) = repository {
+        repository.apply(ws);
+    }
     Ok(())
 }
 
@@ -559,6 +598,7 @@ fn invalid(message: &str) -> AppError {
 pub(super) mod tests {
     use super::*;
     use crate::{
+        code_connect::CodeConnectRegistry,
         figma::{parser::DocumentRole, sample::generate_sample_screen_fig},
         workspace::{
             git::tests::{commit, Project},
@@ -725,13 +765,65 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn reading_again_takes_the_profiles_of_the_folder() {
+    fn reading_again_takes_the_profiles_only_when_their_file_changed() {
         let (_project, _store, mut ws, _task, copy) = in_task();
-        let mut newer = ws.design_systems.clone();
+        // The first file, with nothing that is only in memory.
+        let first = ws.design_systems.clone();
+        let read = reload(&mut ws, "atualizar", || first.save_to_path(&copy));
+        assert!(read.unwrap().1.is_none());
+        // Only in memory: a theme for the Canvas, with what waits for the profile, and a link.
+        ws.active_ds_mut().name = "Canvas".into();
+        let links = CodeConnectRegistry::sample_acme_registry();
+        ws.active_ds_mut().code_connect = links.clone();
+        let owner = (Some(copy.clone()), ws.design_systems.active_id.clone());
+        ws.pending_theme_references.entry(owner).or_default();
+        let kept = |ws: &WorkspaceState| {
+            let profile = ws.active_ds();
+            profile.name == "Canvas"
+                && profile.code_connect.entries.len() == links.entries.len()
+                && ws.pending_theme_references.len() == 1
+        };
+        reload(&mut ws, "atualizar", || Ok(())).unwrap();
+        assert!(kept(&ws));
+        // Also when a document changed.
+        reload(&mut ws, "atualizar", || {
+            fs::rename(copy.join("B.fig"), copy.join("C.fig"))?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(kept(&ws));
+
+        let mut newer = DesignSystemStore::load_from_path(&copy).unwrap().unwrap();
         newer.active_mut().name = "Newer".into();
-        reload(&mut ws, "atualizar", || newer.save_to_path(&copy)).unwrap();
-        // Saving the old ones would undo it.
-        assert_eq!(ws.design_systems.active().name, "Newer");
+        let read = reload(&mut ws, "atualizar", || newer.save_to_path(&copy));
+        let (_, warning) = read.unwrap();
+        assert_eq!(ws.active_ds().name, "Newer");
+        assert!(ws.pending_theme_references.is_empty());
+        assert!(warning.unwrap().contains("não estava salvo"));
+        // Nothing was only in memory.
+        newer.active_mut().name = "Newest".into();
+        let read = reload(&mut ws, "atualizar", || newer.save_to_path(&copy));
+        assert!(read.unwrap().1.is_none());
+        assert_eq!(ws.active_ds().name, "Newest");
+
+        // A conflict in the file does not hide the answer, and what is in memory waits for the choice.
+        let file = copy.join(PROFILES_FILE);
+        let conflict = || {
+            fs::write(&file, "<<<<<<< HEAD\n")?;
+            fs::rename(copy.join("C.fig"), copy.join("D.fig"))?;
+            Ok("conflict")
+        };
+        let read = reload(&mut ws, "atualizar", conflict).unwrap();
+        assert_eq!(read, ("conflict", None));
+        assert_eq!(ws.active_ds().name, "Newest");
+        assert_eq!(files(&ws)[1], in_folder(&copy, "D.fig"));
+        newer.active_mut().name = "Chosen".into();
+        let chosen = serde_json::to_vec(&newer).unwrap();
+        reload(&mut ws, "atualizar", || Ok(fs::write(&file, chosen)?)).unwrap();
+        assert_eq!(ws.active_ds().name, "Chosen");
+        let read = reload(&mut ws, "atualizar", || Ok(fs::remove_file(&file)?));
+        assert!(read.unwrap().1.is_none());
+        assert_eq!(ws.active_ds().name, "Chosen");
     }
 
     #[test]
