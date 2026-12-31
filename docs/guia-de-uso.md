@@ -224,6 +224,35 @@ Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no 
 
 O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Uma ação **Abrir link** mostra o endereço em um aviso abaixo da tela, com **Abrir** e **Copiar**. Nada abre sem o seu clique. O aviso só aceita endereços `http` e `https`, sem usuário e senha, e some ao trocar de tela. A aba mostra a tecla e diz se a ligação funciona na reprodução. O teclado e o endereço vêm do Figma, não são editados na aba e ficam preservados ao salvar. [Smart Animate](grid-e-prototipos.md#animar-camadas-entre-telas-ou-variantes) interpola camadas correspondentes na navegação e na troca de variantes. Transições incompatíveis usam dissolução. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
 
+### Exportar em HTML
+
+Na aba **Protótipo**, clique em **Exportar em HTML** para salvar o protótipo em um único arquivo `.html`. Quem o recebe abre o arquivo no navegador, sem o Braid, sem servidor e sem internet. O `.fig` não muda.
+
+1. Em **Conteúdo**, escolha um fluxo ou a página atual. O fluxo leva a tela inicial e as telas que os cliques alcançam a partir dela. A página leva todas as telas visíveis na ordem da apresentação, sem contar conjuntos de variantes, com os botões **Tela anterior** e **Próxima tela**.
+2. Confira a lista **O que não funciona no arquivo**. Ela aparece antes de salvar e indica a tela, a camada e a ligação.
+3. Clique em **Exportar** e escolha onde salvar.
+
+| No arquivo | Comportamento |
+| --- | --- |
+| Funciona | Cliques que vão para uma tela, voltam e abrem, trocam ou fecham um overlay, com a posição e o fundo dele. A rolagem ao mudar de tela segue o que a ligação pede. **Tab** e **Enter** acionam as áreas clicáveis, e **Esc** fecha o overlay |
+| Não funciona | Condições, variáveis, troca de variantes, arraste, intervalos, teclas, **Rolar até**, **Abrir link**, transições, controles interativos, rolagem dentro de um frame e camadas fixas ou adesivas. O que passa de um frame com rolagem fica cortado |
+| Não aparece ou muda | Sombras e desfoques não aparecem. Raios diferentes em cada canto viram um raio só, gradientes angulares viram lineares, e uma imagem que se repete no fundo aparece uma vez só |
+
+Uma ligação que não funciona no arquivo continua ocupando a sua área, sem ação. Uma tela que só abre por intervalo, condição ou outro recurso que não funciona no arquivo fica de fora do fluxo, e a lista mostra o nome dela.
+
+- **Overlay com posição manual:** ao trocar um overlay por outro com posição manual, o novo fica junto do botão que abriu o primeiro. Na reprodução do Braid, ele vai para o canto superior esquerdo.
+- **Fontes:** o arquivo não leva as fontes. Os textos usam as do computador que abrir o arquivo. Se faltar uma, o navegador usa outra, e a largura do texto pode mudar.
+- **Tamanho das telas:** uma tela mais larga que a janela diminui até caber, e uma mais alta rola. Se a página do `.fig` tem um dispositivo salvo, o arquivo mostra as telas na área dele, sem recalcular o Auto Layout nem aplicar a rotação. O diálogo informa qual é o dispositivo.
+- **Fundo:** a cor de fundo da apresentação salva na página aparece em volta das telas. Sem ela, o fundo é claro.
+- **Limites:** 16.384 px por lado e 16 megapixels por tela, 16 megapixels por imagem, 64 megapixels e 64 MiB na soma das imagens e 64 MiB no arquivo. Acima disso, o Braid avisa e não salva. Ele também não salva quando uma imagem não pode ser lida, e indica a camada.
+
+Antes de enviar o arquivo para alguém de fora do projeto, considere o que ele contém:
+
+- **Nomes:** o do fluxo ou da página, que é o título, os das telas exportadas, os das camadas com clique, mesmo quando a ligação não funciona no arquivo, e os das fontes. O nome do documento, os das outras camadas e os das telas que ficam de fora não entram.
+- **Textos:** todos os das camadas visíveis, inclusive os que estão cobertos por outra camada ou cortados pelo frame. As camadas ocultas e as que têm opacidade 0 não entram.
+- **Imagens:** os arquivos originais das que as telas desenham, sem alteração. As partes cortadas e os metadados, como o local de uma foto, vão junto. Também vão as imagens que a tela corta por inteiro, as que outra camada cobre e a de uma máscara sem nada acima dela. As que nenhuma camada mostra, como a de um preenchimento com opacidade 0, não entram.
+- **Endereços:** os das ações **Abrir link** não entram.
+
 ## Copiar e colar entre o Figma e o Braid no macOS
 
 No Figma, selecione um frame ou uma camada e pressione **⌘C**. No Braid, clique no Canvas e pressione **⌘V** (usando o formato `<!--(figma)...(/figma)-->`), ou use **Colar do Figma** para escolher o nome da seleção. O Braid cria um documento separado. Se estiver editando um texto, pressione **Esc** antes de copiar a camada.

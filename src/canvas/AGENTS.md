@@ -7,6 +7,7 @@ Renderizadores 2D de documentos `.fig` (DOM/SVG e Skia/CanvasKit), exportação 
 - [DomSvgRenderer.tsx](DomSvgRenderer.tsx) — DOM/SVG para **Canvas**, miniaturas, `PrototypePlayer`, `PreviewModal` e referência 1× de `visual_review`.
 - [SkiaCanvasRenderer.tsx](SkiaCanvasRenderer.tsx) — `canvaskit-wasm` (WebGL) com recuo para Canvas 2D.
 - [exporter.ts](exporter.ts) — SVG, PNG, JPEG, `thumbnail.png` do `.fig` e `layerBounds` (importa `drawShape2D`, `drawText2D`, `paintChildren2D` e `traceRoundedPath2D` de `SkiaCanvasRenderer.tsx`; SSR em `tests/figmaClipboard.test.mjs`).
+  `exportNodeToSvg` também desenha as telas de [../prototype/htmlExport.ts](../prototype/htmlExport.ts), com `inPage`, que separa os IDs de cada tela e tira os nomes das camadas e o que tem opacidade 0. `onPaint` informa cada gradiente e imagem que uma forma usa: não registre um que ninguém vê. Ele não desenha `effects` nem `cornerRadii`, desenha `GRADIENT_ANGULAR` como linear e `TILE` sem repetir. Ao mudar isso, ajuste `fileWarnings`. Escape todo dado do documento, porque o SVG vai para dentro de um HTML.
 - [renderer.ts](renderer.ts) — só tipos TS (`OptimisticRect`, `CanvasRendererBackend`, `CanvasRenderStats`, `CanvasRendererProps`), sem lógica de seleção ou recuo.
 - [spatialIndex.ts](spatialIndex.ts) — `SpatialRTree` para hit-test e consultas por caixa.
 - [smartGuides.ts](smartGuides.ts) — guias de alinhamento e espaçamento apenas ao mover (`computeMoveSmartGuides`).
@@ -21,6 +22,6 @@ Renderizadores 2D de documentos `.fig` (DOM/SVG e Skia/CanvasKit), exportação 
 
 ## Validação e skills
 
-Consulte [`browser-visual-review`](../../.agents/skills/browser-visual-review/SKILL.md) e [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md) (specs `rendering`, `masks`, `tiles`, `grid-renderers`).
+Consulte [`browser-visual-review`](../../.agents/skills/browser-visual-review/SKILL.md) e [`editor-op-change`](../../.agents/skills/editor-op-change/SKILL.md) (specs `rendering`, `masks`, `tiles`, `grid-renderers`, `html-export`).
 
 Siga a [validação local](../../AGENTS.md#validação) com `pnpm test:affected`.

@@ -3,6 +3,7 @@ import { ArrowRight, Copy, Play, Plus, Trash2 } from "lucide-react";
 import { hasStateActions } from "../lib/prototypeState";
 import { supportsEasing, usesSmartAnimate } from "./motion";
 import { controlKind } from "./LiveControls";
+import { ExportPrototype } from "./ExportPrototype";
 import { layerTrail, variantsFor } from "../lib/interactive";
 import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, linkedLayers, newLink, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
@@ -118,6 +119,7 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
             <Copy size={13} aria-hidden="true" /> Duplicar tela
           </button>
         </div>
+        <ExportPrototype doc={doc} node={node} />
       </section>
 
       {controlKind(node) && (

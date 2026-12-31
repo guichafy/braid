@@ -17,8 +17,11 @@ pub struct ExportAssetResult {
     pub bytes_written: usize,
 }
 
-/// Save an exported asset (`svg`, `png`, or `pdf`) to disk.
-/// - `svg`: `payload` is UTF-8 SVG text.
+/// The same limit of `src/prototype/ExportPrototype.tsx`.
+const MAX_HTML_BYTES: usize = 64 * 1024 * 1024;
+
+/// Save an exported asset (`svg`, `html`, `png`, or `pdf`) to disk.
+/// - `svg` and `html`: `payload` is UTF-8 text.
 /// - `png`: `payload` is base64 PNG bytes.
 /// - `pdf`: `payload` is base64 JPEG bytes embedded at exact `(width_pt, height_pt)` into a valid PDF 1.4!
 pub fn save_exported_asset(
@@ -30,6 +33,26 @@ pub fn save_exported_asset(
     pixel_width: u32,
     pixel_height: u32,
 ) -> AppResult<ExportAssetResult> {
+    if format.eq_ignore_ascii_case("html") && payload.len() > MAX_HTML_BYTES {
+        return Err(AppError::InvalidInput(
+            "O arquivo passa de 64 MiB. Escolha um fluxo com menos telas.".into(),
+        ));
+    }
+    // On Linux, the dialog accepts a name without the extension, and only asks to replace a file with that exact name.
+    let has_extension = path
+        .extension()
+        .is_some_and(|found| found.eq_ignore_ascii_case(format));
+    let mut full = path.as_os_str().to_owned();
+    if !has_extension {
+        full.push(format!(".{}", format.to_lowercase()));
+    }
+    let path = Path::new(&full);
+    if !has_extension && path.exists() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(AppError::InvalidInput(format!(
+            "“{name}” já existe. Digite o nome com a extensão para substituir o arquivo."
+        )));
+    }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -37,7 +60,7 @@ pub fn save_exported_asset(
     }
 
     let bytes: Vec<u8> = match format.to_lowercase().as_str() {
-        "svg" => payload.as_bytes().to_vec(),
+        "svg" | "html" => payload.as_bytes().to_vec(),
         "png" => base64::engine::general_purpose::STANDARD
             .decode(payload.trim())
             .map_err(|e| AppError::InvalidInput(format!("Invalid PNG base64: {}", e)))?,
@@ -402,6 +425,49 @@ mod tests {
         assert!(svg.contains("A &amp; B") && svg.contains("Next") && svg.contains('…'));
         assert!(svg.contains(r#"y="15.040""#) && svg.contains(r#"y="35.040""#));
         assert!(!svg.contains("Hidden") && !svg.contains(r#"x="0.000""#));
+    }
+
+    #[test]
+    fn a_prototype_replaces_the_old_file_with_the_same_bytes() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("prototipo.html");
+        std::fs::write(&path, "antigo").unwrap();
+        let html = "<!doctype html>\n<p>Transferência</p>\n";
+        let saved = save_exported_asset(&path, "html", html, 1., 1., 1, 1).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), html.as_bytes());
+        assert_eq!(
+            (saved.format.as_str(), saved.bytes_written),
+            ("html", html.len())
+        );
+        // The temporary file is gone.
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    /// On Linux, the save dialog accepts a name without the extension and only asks about that name.
+    #[test]
+    fn an_export_always_has_its_extension_and_never_takes_the_place_of_another_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let save = |name: &str| {
+            save_exported_asset(&dir.path().join(name), "html", "<p>", 1., 1., 1, 1)
+                .map(|saved| std::path::PathBuf::from(saved.path))
+        };
+        assert_eq!(save("Fluxo 1.2").unwrap(), dir.path().join("Fluxo 1.2.html"));
+        assert!(dir.path().join("Fluxo 1.2.html").is_file());
+        assert_eq!(save("Outro.HTML").unwrap(), dir.path().join("Outro.HTML"));
+        let error = save("Fluxo 1.2").unwrap_err().to_string();
+        assert!(error.contains("“Fluxo 1.2.html” já existe"), "{error}");
+        assert!(save("Fluxo 1.2.html").is_ok());
+    }
+
+    #[test]
+    fn a_prototype_above_the_limit_writes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("nova/prototipo.html");
+        // Two bytes above 64 MiB, in half as many characters.
+        let html = "é".repeat(32 * 1024 * 1024 + 1);
+        let error = save_exported_asset(&path, "html", &html, 1., 1., 1, 1).unwrap_err();
+        assert!(error.to_string().contains("64 MiB"));
+        assert!(!folder.path().join("nova").exists());
     }
 
     #[test]

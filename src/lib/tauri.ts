@@ -183,7 +183,7 @@ export async function pickSaveFigDialog(defaultName = "Untitled.fig"): Promise<s
 
 export async function pickExportAssetDialog(
   defaultName: string,
-  format: "png" | "svg" | "pdf"
+  format: "png" | "svg" | "pdf" | "html"
 ): Promise<string | null> {
   if (!isTauriRuntime()) {
     return null;
@@ -346,7 +346,7 @@ export const api = {
     invokeWorkspace("apply_collection_mode", { docId, nodeId, collectionId, modeId }),
   exportAssetFile: (params: {
     path: string;
-    format: "png" | "svg" | "pdf";
+    format: "png" | "svg" | "pdf" | "html";
     payload: string;
     widthPt: number;
     heightPt: number;

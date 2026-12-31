@@ -18,7 +18,7 @@ Domínio 100% offline para decodificar, inspecionar, renderizar, exportar e grav
 - [ir.rs](ir.rs) e [ir_outline.rs](ir_outline.rs) — IR semântica, cobertura DS/`component_props` e resumo abaixo de `PROMPT_LIMIT`.
 - [css.rs](css.rs) e [tokens.rs](tokens.rs) — validação CSS (`is_name`, `css_value`, `is_length`, `is_value`), tokens em 3 níveis e exportação DTCG/CSS/Tailwind v4/`shadcn_css`.
 - [screens.rs](screens.rs) — filtro de telas do produto (sem capas/docs) para `tokens_in_use`, distinto de `prototype/mod.rs::screens`.
-- [exporter.rs](exporter.rs) e [exporter/paints.rs](exporter/paints.rs) — SVG puro em Rust (`render_node_to_svg_rust`/`render_with_images`, MCP `render_frame_svg` e `cli.rs`), preenchimentos e PNG/SVG/PDF.
+- [exporter.rs](exporter.rs) e [exporter/paints.rs](exporter/paints.rs) — SVG puro em Rust (`render_node_to_svg_rust`/`render_with_images`, MCP `render_frame_svg` e `cli.rs`), preenchimentos e gravação de PNG/SVG/PDF/HTML.
 - [query.rs](query.rs), [compact.rs](compact.rs), [lint.rs](lint.rs) e [cli.rs](cli.rs) — consultas paginadas, dicionários/`design_jsx`, lint e CLI sem janela (`resvg`).
 - [sample.rs](sample.rs) e [showcase.rs](showcase.rs) — geradores sintéticos (`figma_schema_v101.bin`).
 - [shadcn_kit/mod.rs](shadcn_kit/mod.rs) — `Biblioteca.ds.fig` offline ([shadcn_kit/variables.rs](shadcn_kit/variables.rs), [shadcn_kit/icons.rs](shadcn_kit/icons.rs), [shadcn_kit/components.rs](shadcn_kit/components.rs), [shadcn_kit/templates.rs](shadcn_kit/templates.rs)).

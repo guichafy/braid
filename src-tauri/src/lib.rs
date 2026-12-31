@@ -809,7 +809,7 @@ fn apply_variable_mode(
 }
 
 #[tauri::command]
-fn export_asset_file(
+async fn export_asset_file(
     path: String,
     format: String,
     payload: String,
@@ -818,15 +818,19 @@ fn export_asset_file(
     pixel_width: u32,
     pixel_height: u32,
 ) -> AppResult<ExportAssetResult> {
-    save_exported_asset(
-        &PathBuf::from(&path),
-        &format,
-        &payload,
-        width_pt,
-        height_pt,
-        pixel_width,
-        pixel_height,
-    )
+    tokio::task::spawn_blocking(move || {
+        save_exported_asset(
+            &PathBuf::from(&path),
+            &format,
+            &payload,
+            width_pt,
+            height_pt,
+            pixel_width,
+            pixel_height,
+        )
+    })
+    .await
+    .map_err(|error| AppError::InvalidInput(error.to_string()))?
 }
 
 #[tauri::command]
