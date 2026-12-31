@@ -1846,7 +1846,7 @@ export default function App() {
                     docId={selectedDocId} frame={rootFrame} selection={selectedNode} wait={taskWait} start={collapseButton} />
                 ) : (
                   <TaskList controller={tasks} openId={workspace.task?.id ?? null} wait={taskWait} start={collapseButton}
-                    notice={taskNotice(true, agentBusy, code.permissions.length + Number(screenQueue.queue?.status === "stopped"))} />
+                    notice={taskNotice(agentBusy, code.permissions.length + Number(screenQueue.queue?.status === "stopped"))} />
                 )}
                 {/* Only hidden: the draft, the scroll and a running answer stay. */}
                 <div className={inChat || inConflicts ? column : "hidden"}>

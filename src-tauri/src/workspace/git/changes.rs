@@ -282,7 +282,7 @@ pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>> {
         return Ok(None);
     }
     commit_index(git, message)?;
-    git.text(&["rev-parse", "HEAD"]).map(Some)
+    git.head().map(Some)
 }
 
 /// Commits what is staged, whatever it is.
@@ -381,7 +381,7 @@ fn scan(git: &Git) -> AppResult<Scan> {
 }
 
 /// Where the index differs from `MERGE_HEAD`, and from what Git merges by itself without a
-/// conflict. The latter needs Git 2.38; without it, only the two sides are accepted.
+/// conflict.
 fn merged(git: &Git) -> AppResult<Vec<HashSet<Vec<u8>>>> {
     let differs = |rev: &str| -> AppResult<HashSet<Vec<u8>>> {
         let output = git.run(&[
@@ -399,24 +399,10 @@ fn merged(git: &Git) -> AppResult<Vec<HashSet<Vec<u8>>>> {
             .collect())
     };
     let mut merged = vec![differs("MERGE_HEAD")?];
-    let (status, output) = git.execute(
-        &[
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "--no-messages",
-            "-z",
-            "HEAD",
-            "MERGE_HEAD",
-        ],
-        b"",
-        None,
-    )?;
-    // Status 1 is a merge with conflicts: the tree, and then the files that have them.
-    if matches!(status.code(), Some(0 | 1)) {
-        let mut fields = output.split(|byte| *byte == 0);
-        let mut automatic = differs(utf8(fields.next().unwrap_or_default())?)?;
-        automatic.extend(fields.map(<[u8]>::to_vec));
+    // Git refuses two histories without a common commit: only the two sides are accepted.
+    if let Ok((_, tree, conflicts)) = git.merge_tree("HEAD", "MERGE_HEAD") {
+        let mut automatic = differs(&tree)?;
+        automatic.extend(conflicts);
         merged.push(automatic);
     }
     Ok(merged)

@@ -80,6 +80,26 @@ pub(crate) struct Git {
     keep_out: BTreeSet<String>,
 }
 
+#[derive(Default)]
+pub(crate) struct Worktree {
+    /// As `canonicalize` gives it, which on Windows is not how Git writes it.
+    pub path: PathBuf,
+    pub head: String,
+    /// The whole reference.
+    pub branch: String,
+    /// What a killed `worktree add` leaves: part of the files of the branch.
+    pub half_made: bool,
+    /// Its folder was deleted.
+    pub gone: bool,
+}
+
+/// Of a file or folder that was deleted, the folder where it was still tells.
+fn canonical(path: &Path) -> PathBuf {
+    let above = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    let found = path.canonicalize().ok().or_else(above);
+    found.unwrap_or_else(|| path.into())
+}
+
 impl Git {
     /// Refuses a repository whose own configuration would run a program, and a folder that is
     /// only part of a repository, so that nothing is committed from a subfolder.
@@ -264,16 +284,53 @@ impl Git {
         }
     }
 
-    /// The tree that merging `theirs` into `ours` gives, markers included, and whether it is free
-    /// of conflicts. Changes neither the index nor the work tree.
-    pub(crate) fn merge_tree(&self, ours: &str, theirs: &str) -> AppResult<(bool, String)> {
-        let args = ["merge-tree", "--write-tree", "--no-messages", ours, theirs];
+    /// The tree that merging `theirs` into `ours` gives, markers included, whether it is free of
+    /// conflicts, and the files that have them. Changes neither the index nor the work tree.
+    pub(crate) fn merge_tree(
+        &self,
+        ours: &str,
+        theirs: &str,
+    ) -> AppResult<(bool, String, Vec<Vec<u8>>)> {
+        let args = [
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-z",
+            ours,
+            theirs,
+        ];
         let (status, output) = self.execute(&args, b"", None)?;
         let Some(code @ (0 | 1)) = status.code() else {
             return Err(failed());
         };
-        let tree = output.split(|byte| *byte == b'\n').next().unwrap_or_default();
-        Ok((code == 0, String::from_utf8_lossy(tree).into_owned()))
+        let mut fields = output.split(|byte| *byte == 0);
+        let tree = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+        Ok((code == 0, tree, fields.map(<[u8]>::to_vec).collect()))
+    }
+
+    pub(crate) fn head(&self) -> AppResult<String> {
+        self.text(&["rev-parse", "HEAD"])
+    }
+
+    pub(crate) fn worktrees(&self) -> AppResult<Vec<Worktree>> {
+        let listed = self.run(&["worktree", "list", "--porcelain", "-z"])?;
+        let mut found: Vec<Worktree> = Vec::new();
+        for line in String::from_utf8_lossy(&listed).split('\0') {
+            let (name, value) = line.split_once(' ').unwrap_or((line, ""));
+            match (name, found.last_mut()) {
+                ("worktree", _) => found.push(Worktree {
+                    path: canonical(Path::new(value)),
+                    ..Default::default()
+                }),
+                ("HEAD", Some(at)) => at.head = value.into(),
+                ("branch", Some(at)) => at.branch = value.into(),
+                ("locked", Some(at)) => at.half_made = value == "initializing",
+                ("prunable", Some(at)) => at.gone = true,
+                _ => {}
+            }
+        }
+        Ok(found)
     }
 
     pub(crate) fn text(&self, args: &[&str]) -> AppResult<String> {
@@ -301,10 +358,8 @@ impl Git {
         stdin: &[u8],
         index: Option<&Path>,
     ) -> AppResult<(ExitStatus, Vec<u8>)> {
-        // Unlike `status` and `diff`, these two cannot be told to stay out of a submodule.
-        if subcommand(args).is_some_and(|at| matches!(args[at], "add" | "commit"))
-            && self.has_gitlink(index)?
-        {
+        // Unlike `status` and `diff`, it cannot be told to stay out of a submodule.
+        if subcommand(args).is_some_and(|at| args[at] == "commit") && self.has_gitlink(index)? {
             return Err(invalid(
                 "Projetos com submódulos ainda não são aceitos pelo Braid.",
             ));
@@ -351,7 +406,7 @@ impl Git {
         }
         let split = subcommand(args).map_or(args.len(), |at| at + 1);
         let (head, rest) = args.split_at(split);
-        command.args(head).args(inserted_flags(head.last(), rest));
+        command.args(head).args(inserted_flags(head.last()));
         command.args(rest);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -378,7 +433,7 @@ fn subcommand(args: &[&str]) -> Option<usize> {
 
 /// What goes right after the subcommand, so that the configuration of the repository cannot
 /// choose otherwise.
-fn inserted_flags(subcommand: Option<&&str>, rest: &[&str]) -> &'static [&'static str] {
+fn inserted_flags(subcommand: Option<&&str>) -> &'static [&'static str] {
     match subcommand.copied() {
         // `dirty`: Git does not look inside a submodule, where another configuration rules.
         Some("diff") => &[
@@ -386,19 +441,8 @@ fn inserted_flags(subcommand: Option<&&str>, rest: &[&str]) -> &'static [&'stati
             "--no-textconv",
             "--ignore-submodules=dirty",
         ],
-        Some("log" | "show") => &["--no-ext-diff", "--no-textconv"],
-        Some("status" | "diff-index" | "diff-files") => &["--ignore-submodules=dirty"],
+        Some("status") => &["--ignore-submodules=dirty"],
         Some("commit") => &["--no-gpg-sign"],
-        // Their list of local changes looks inside submodules.
-        Some("checkout" | "switch") => &["--quiet"],
-        // These take no other option.
-        Some("merge")
-            if rest
-                .iter()
-                .any(|arg| matches!(*arg, "--abort" | "--continue" | "--quit")) =>
-        {
-            &[]
-        }
         Some("merge") => &[
             "--no-gpg-sign",
             "--no-verify-signatures",
@@ -417,8 +461,8 @@ fn limit(args: &[&str]) -> Duration {
     };
     let rest = &args[at + 1..];
     let reads = match args[at] {
-        "cat-file" | "config" | "diff" | "diff-tree" | "for-each-ref" | "log" | "ls-files"
-        | "ls-tree" | "merge-base" | "rev-list" | "rev-parse" | "show" | "status" => true,
+        "cat-file" | "config" | "diff" | "diff-tree" | "ls-files" | "ls-tree" | "merge-base"
+        | "rev-list" | "rev-parse" | "status" => true,
         "worktree" => rest.first() == Some(&"list"),
         // With a second name it points the first one somewhere else.
         "symbolic-ref" => rest.iter().filter(|arg| !arg.starts_with('-')).count() <= 1,
@@ -784,29 +828,41 @@ pub(super) mod tests {
             &["diff"],
             &["diff", "--name-only", "HEAD"],
             &["--literal-pathspecs", "diff"],
-            &["diff-index", "HEAD"],
-            &["diff-files"],
         ] {
             git.run(args).unwrap();
             assert!(!marker.exists(), "{args:?}");
         }
-        for args in [
-            &["checkout", "-b", "x"][..],
-            &["checkout", "-"],
-            &["switch", "x"],
-        ] {
-            git.run(args).unwrap();
-            assert!(!marker.exists(), "{args:?}");
-        }
-        for args in [
-            &["add", "-A"][..],
-            &["--literal-pathspecs", "add", "a"],
-            &["commit", "-m", "nothing"],
-        ] {
-            let error = git.run(args).unwrap_err().to_string();
-            assert!(error.contains("submódulos"), "{error}");
-        }
+        let error = git.run(&["commit", "-m", "nothing"]);
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("submódulos"), "{error}");
         assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worktree_has_its_real_path_also_when_it_was_deleted() {
+        let project = Project::new();
+        fs::write(project.root.join("a"), "a").unwrap();
+        let git = project.open().unwrap();
+        commit(&git, "first");
+        let copy = project.home.join("copy");
+        let path = copy.to_str().unwrap();
+        git.run(&["worktree", "add", "--quiet", "-b", "side", path])
+            .unwrap();
+        // Written as another program may write it, as Git does on Windows.
+        let link = project.root.with_file_name("link");
+        std::os::unix::fs::symlink(&project.home, &link).unwrap();
+        let written = link.join("copy/.git").display().to_string();
+        fs::write(project.root.join(".git/worktrees/copy/gitdir"), written).unwrap();
+        for gone in [false, true] {
+            let found = git.worktrees().unwrap();
+            assert_eq!(found[1].path, copy, "{gone}");
+            assert_eq!(
+                (found[1].branch.as_str(), found[1].gone),
+                ("refs/heads/side", gone)
+            );
+            let _ = fs::remove_dir_all(&copy);
+        }
     }
 
     #[test]
@@ -884,25 +940,6 @@ pub(super) mod tests {
         git.run(&["merge", "--no-ff", "--no-edit", "side"]).unwrap();
         assert!(git.text(&["rev-parse", "HEAD^2"]).is_ok());
         assert!(!marker.exists());
-    }
-
-    #[test]
-    fn a_merge_can_be_aborted() {
-        let project = Project::new();
-        let git = project.open().unwrap();
-        let write = |text: &str| fs::write(project.root.join("a"), text).unwrap();
-        write("a");
-        commit(&git, "first");
-        let branch = git.text(&["symbolic-ref", "--short", "HEAD"]).unwrap();
-        git.run(&["checkout", "--quiet", "-b", "side"]).unwrap();
-        write("b");
-        commit(&git, "side");
-        git.run(&["checkout", "--quiet", &branch]).unwrap();
-        write("c");
-        commit(&git, "main");
-        assert!(git.run(&["merge", "side"]).is_err());
-        git.run(&["merge", "--abort"]).unwrap();
-        assert!(git.text(&["status", "--porcelain"]).unwrap().is_empty());
     }
 
     #[test]
@@ -996,7 +1033,6 @@ pub(super) mod tests {
     fn reads_have_the_shorter_limit() {
         for args in [
             &["worktree", "list", "--porcelain"][..],
-            &["for-each-ref"],
             &["merge-base", "a", "b"],
             &["rev-list", "a"],
             &["diff-tree", "a"],

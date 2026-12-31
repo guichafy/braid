@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  conflictRequest, contextSuggestions, COPY_GONE, differentLayers, differentScreens, diffRuns, fileIn, fileInProject, firstDifferentScreen, isCopyGone,
+  conflictRequest, contextSuggestions, COPY_GONE, differentLayers, differentScreens, diffRuns, fileIn, fileInProject, isCopyGone,
   layersOf, nextAction, projectPathOf, taskNotice, visibleTasks,
 } from "../src/lib/tasks.ts";
 
@@ -16,15 +16,14 @@ test("the list shows what is not over, and the filter shows the rest, in the ord
   assert.deepEqual(visibleTasks(tasks, "finished").map(({ id }) => id), ["b", "d"]);
 });
 
-test("only the open task has a notice, and a question comes before the work", () => {
-  assert.equal(taskNotice(true, true, 0), "working");
-  assert.equal(taskNotice(true, true, 1), "waiting");
-  assert.equal(taskNotice(true, false, 0), null);
-  assert.equal(taskNotice(false, true, 1), null);
+test("a question comes before the work", () => {
+  assert.equal(taskNotice(true, 0), "working");
+  assert.equal(taskNotice(true, 1), "waiting");
+  assert.equal(taskNotice(false, 0), null);
 });
 
-test("each state has one next step", () => {
-  assert.equal(nextAction(task("a", "draft"), false), "start");
+test("only an active task has a next step", () => {
+  assert.equal(nextAction(task("a", "draft"), false), null);
   assert.equal(nextAction(task("a", "active"), false), "conclude");
   assert.equal(nextAction(task("a", "active"), true), "resolve");
   assert.equal(nextAction(task("a", "done"), false), null);
@@ -81,21 +80,20 @@ const version = (docId, pages) => {
 const checkout = { id: "1:1", name: "Checkout", x: 0, y: 0, children: [{ id: "1:2", name: "Total", boundVariables: { a: "1", b: "2" } }, { id: "1:3", name: "Pagar" }] };
 const login = { id: "2:1", name: "Login", x: 500, y: 0 };
 
-test("the first different screen comes in the order of the pages, whatever each reading changes", () => {
+test("the different screens come in the order of the pages, whatever each reading changes", () => {
   const task = version("t", [[checkout], [login]]);
   // The keys of a map come in another order each time, and a frame moved in the page looks the same.
   const same = { ...checkout, x: 90, children: [{ ...checkout.children[0], boundVariables: { b: "2", a: "1" } }, checkout.children[1]] };
-  assert.equal(firstDifferentScreen(task, version("b", [[same], [login]])), null);
+  assert.deepEqual(differentScreens(task, version("b", [[same], [login]])), []);
   const inside = { ...checkout, children: [checkout.children[0], { ...checkout.children[1], name: "Comprar" }] };
   const base = version("b", [[inside], [{ ...login, name: "Entrar" }]]);
-  assert.equal(firstDifferentScreen(task, base), "1:1");
   assert.deepEqual(differentScreens(task, base), ["1:1", "2:1"]);
   // A screen that only one of them has. The ones of the task come first.
-  assert.equal(firstDifferentScreen(task, version("b", [[checkout]])), "2:1");
+  assert.deepEqual(differentScreens(task, version("b", [[checkout]])), ["2:1"]);
   assert.deepEqual(differentScreens(version("t", [[checkout]]), version("b", [[login]])), ["1:1", "2:1"]);
   // A layer that moved inside the screen is a difference.
   const moved = { ...checkout, children: [checkout.children[0], { ...checkout.children[1], x: 9 }] };
-  assert.equal(firstDifferentScreen(task, version("b", [[moved], [login]])), "1:1");
+  assert.deepEqual(differentScreens(task, version("b", [[moved], [login]])), ["1:1"]);
 });
 
 test("the layers that differ are counted once each", () => {

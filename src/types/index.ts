@@ -2023,7 +2023,7 @@ export interface AgentResult {
   task?: {
     request: string | null;
     title: string;
-    files: { path: string; kind: "added" | "modified" | "deleted" }[];
+    files: CodeChange[];
     /** Changed files that stay out of the result, such as `.env`, also when the agent committed them. */
     withheld: string[];
   } | null;

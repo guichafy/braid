@@ -205,7 +205,7 @@ pub(crate) fn finish(
                 names.join(", ")
             ));
         }
-        let after = head(&git)?;
+        let after = git.head()?;
         if after != before.commit {
             finished.files = between(&git, &before.commit, &after)?;
             let request = Request {
@@ -339,10 +339,6 @@ fn open(state: &ManagedAppState, id: &str) -> AppResult<(Store, Task, Git)> {
     let task = store.load(id)?;
     let git = task.open_copy()?;
     Ok((store, task, git))
-}
-
-fn head(git: &Git) -> AppResult<String> {
-    git.text(&["rev-parse", "HEAD"])
 }
 
 /// `None` with a detached `HEAD`.
@@ -482,7 +478,7 @@ mod tests {
         }
 
         fn head(&self) -> String {
-            head(&self.git()).unwrap()
+            self.git().head().unwrap()
         }
 
         fn subjects(&self) -> Vec<String> {
@@ -933,7 +929,7 @@ mod tests {
         let project = Project::new();
         fs::write(project.root.join("a"), "x").unwrap();
         commit(&project.open().unwrap(), "first");
-        let head = head(&project.open().unwrap()).unwrap();
+        let head = project.open().unwrap().head().unwrap();
         let mut ws = WorkspaceState::empty();
         ws.target_repo_path = Some(project.root.clone());
         let open = Open {
