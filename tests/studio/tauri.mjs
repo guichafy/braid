@@ -101,6 +101,18 @@ export function installTauri() {
     if (!task) throw "Não foi possível ler esta tarefa.";
     return task;
   };
+  // `null` opens the folder of the project.
+  const enterTask = (task) => {
+    const next = task ? task.copy : projectOfTasks();
+    if (next !== repoPath) {
+      reviews = [];
+      sessions.clear();
+      browser = undefined;
+      openRepository(next);
+      repoPath = next;
+    }
+    workspace.task = task && { id: task.id, title: task.title, projectPath: task.project };
+  };
   const listeners = new Map();
   const sessions = new Map();
   const permissions = new Map();
@@ -1611,7 +1623,7 @@ export function installTauri() {
           let task = id && taskOf(id);
           if (!task) {
             task = { id: crypto.randomUUID(), project: projectOfTasks(), state: "draft", base: null, branch: null,
-              copy: null, carried: null, localFiles: {}, requests: [], result: null, createdAt: now };
+              copy: null, carried: null, localFiles: {}, requests: [], result: null, tip: null, createdAt: now };
             (window.tasks ??= []).unshift(task);
           }
           Object.assign(task, { title, description, context: structuredClone(context), updatedAt: now });
@@ -1633,15 +1645,7 @@ export function installTauri() {
           } else if (task && task.state !== "active") {
             throw "Só uma tarefa em andamento pode ser aberta.";
           }
-          const next = task ? task.copy : projectOfTasks();
-          if (next !== repoPath) {
-            reviews = [];
-            sessions.clear();
-            browser = undefined;
-            openRepository(next);
-            repoPath = next;
-          }
-          workspace.task = task && { id: task.id, title: task.title, projectPath: task.project };
+          enterTask(task);
           return {
             workspace: structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath }),
             warning: (command === "open_task" && window.openTaskWarning) || null,
@@ -1685,6 +1689,40 @@ export function installTauri() {
           if (!conflict) throw "Este arquivo não está em conflito.";
           if (!lost.length) window.pendingConflicts = pending.filter((item) => item !== conflict);
           return { conflicts: structuredClone(window.pendingConflicts), lost, workspace: snapshot() };
+        }
+        // A spec gives parts of the review in `window.taskReview`, and makes the removal of the copy
+        // stop with `window.endTaskWarning`.
+        case "review_task":
+        case "conclude_task":
+        case "discard_task": {
+          const task = taskOf(args.id);
+          const review = { files: [], pending: [], withheld: [], diff: "", baseAdvanced: false,
+            blocker: null, leftovers: [], revision: "reviewed", ...window.taskReview };
+          const state = command === "conclude_task" ? "done" : "discarded";
+          if (command === "review_task") {
+            if (!task.copy) throw "Esta tarefa não tem uma cópia.";
+            return structuredClone(review);
+          }
+          if (task.state !== "draft" && args.revision === null) {
+            throw "Confira o que será perdido antes de descartar a tarefa.";
+          }
+          if (task.state !== "active" && task.state !== state && !(state === "discarded" && task.state === "draft")) {
+            throw `Só uma tarefa em andamento pode ser ${state === "done" ? "concluída" : "descartada"}.`;
+          }
+          if (task.copy) {
+            if (args.revision !== review.revision || args.keep?.some((path) => !review.leftovers.some((left) => left.path === path))) {
+              throw "Nada foi feito: a tarefa ou a pasta do projeto mudou depois que você conferiu. Confira de novo.";
+            }
+            if (state === "done" && review.blocker) throw "A pasta do projeto não pode receber a tarefa agora.";
+          }
+          (window.endedTasks ??= []).push({ command, ...structuredClone(args) });
+          Object.assign(task, { state, result: state === "done" ? "1".repeat(40) : null });
+          if (workspace.task?.id === task.id) enterTask(null);
+          if (!window.endTaskWarning) task.copy = null;
+          return {
+            workspace: structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath }),
+            warning: window.endTaskWarning ?? null,
+          };
         }
         case "set_target_repository":
           if (workspace.task) throw "Há uma tarefa aberta. Volte para a Conversa livre antes de fazer isso.";

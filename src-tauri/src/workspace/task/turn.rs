@@ -309,7 +309,7 @@ fn head(git: &Git) -> AppResult<String> {
 }
 
 /// `None` with a detached `HEAD`.
-fn current_branch(git: &Git) -> AppResult<Option<String>> {
+pub(super) fn current_branch(git: &Git) -> AppResult<Option<String>> {
     let name = git.ask(&["symbolic-ref", "--quiet", "HEAD"])?;
     Ok(name.map(|name| {
         let name = String::from_utf8_lossy(&name);

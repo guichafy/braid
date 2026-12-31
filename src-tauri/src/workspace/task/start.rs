@@ -126,7 +126,7 @@ pub(super) fn start_in(git: &Git, store: &Store, task: Task, choice: Choice) -> 
     let create = || {
         git.run(&["worktree", "add", "--quiet", "-b", &branch, path, tip])?;
         private(&copy)?;
-        local_files::take_all(git.root(), &copy, &local_files::of_braid(git)?)?;
+        local_files::take_of_braid(git, &copy)?;
         let taken = local_files::take(git.root(), &copy, &choice.local_files)?;
         store.change(&task.id, |task| {
             task.local_files = taken;
@@ -146,7 +146,7 @@ pub(super) fn start_in(git: &Git, store: &Store, task: Task, choice: Choice) -> 
 
 /// Removes the claimed folder, its worktree and the branch of this call. The first error matters
 /// more than a failure to clean up.
-fn undo(git: &Git, copy: &Path, reference: &str, tip: &str) {
+pub(super) fn undo(git: &Git, copy: &Path, reference: &str, tip: &str) {
     // First: Git refuses to remove a worktree whose folder lost its `.git`.
     let _ = fs::remove_dir_all(copy);
     if let Some(path) = copy.to_str() {

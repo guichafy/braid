@@ -1,6 +1,7 @@
 //! The commands of tasks. The project is the open one, also while a copy of it is open.
 
 use super::{
+    conclude::{self, Review},
     finish::{self, Conflict, Side},
     start::{self, Choice, Offer},
     switch::{self, open_folder},
@@ -374,6 +375,147 @@ pub(crate) async fn go_back_in_task(
     })
 }
 
+/// Saves the documents of the copy when the task is the open one.
+fn save_open(ws: &mut WorkspaceState, task: &Task, action: &str) -> AppResult<()> {
+    match &task.copy {
+        Some(copy) if open_id(ws).as_ref() == Some(&task.id) => {
+            switch::save_all(ws, copy, action).map(drop)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Also of a finished task that still has a copy: what goes away with it.
+#[tauri::command]
+pub(crate) async fn review_task(
+    id: String,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<Review> {
+    let _turn = state.reserve_turn()?;
+    let project = project(&state)?;
+    let workspace = state.workspace.clone();
+    blocking(move || {
+        let task = of_project(&Store::local()?, &id, &project)?;
+        save_open(&mut workspace.lock(), &task, "conferir a tarefa")?;
+        conclude::review(&project, &task)
+    })
+    .await
+}
+
+/// `keep` are the leftovers of the review that go to the folder of the project.
+#[tauri::command]
+pub(crate) async fn conclude_task(
+    id: String,
+    revision: String,
+    keep: Vec<String>,
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<Opened> {
+    end(&app, &state, id, keep, move |store, task, ws| {
+        let of = task.clone();
+        conclude::with_documents(ws, &of, || conclude::conclude(store, task, &revision))
+    })
+    .await
+}
+
+/// Only a draft goes without the `revision` of a review.
+#[tauri::command]
+pub(crate) async fn discard_task(
+    id: String,
+    revision: Option<String>,
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<Opened> {
+    end(&app, &state, id, Vec::new(), move |store, task, ws| {
+        if revision.is_none() && task.state != TaskState::Draft {
+            return Err(invalid(
+                "Confira o que será perdido antes de descartar a tarefa.",
+            ));
+        }
+        save_open(ws, &task, "descartar a tarefa")?;
+        let task = conclude::discard(store, task, revision.as_deref().unwrap_or_default())?;
+        Ok((task, None))
+    })
+    .await
+}
+
+/// Ends a task with `finish`, which refuses with everything as it was, and removes its copy. Once
+/// the task has ended a failure is a warning, and the same command tries the rest again. The
+/// second answer of `finish` is why the open documents were not read again.
+async fn end(
+    app: &AppHandle,
+    state: &ManagedAppState,
+    id: String,
+    keep: Vec<String>,
+    finish: impl FnOnce(&Store, Task, &mut WorkspaceState) -> AppResult<(Task, Option<AppError>)>
+        + Send
+        + 'static,
+) -> AppResult<Opened> {
+    let _turn = state.reserve_turn()?;
+    let _install = state
+        .node_modules
+        .try_lock()
+        .map_err(|_| AppError::InstallRunning)?;
+    let project = project(state)?;
+    let (folder, chosen) = (project.clone(), keep.clone());
+    let workspace = state.workspace.clone();
+    let (task, asked, open, unread, mut failed) = blocking(move || {
+        // Held to the end, as in `in_copy`.
+        let mut ws = workspace.lock();
+        let store = Store::local()?;
+        let task = of_project(&store, &id, &folder)?;
+        let asked = conclude::leftovers(&task, &chosen)?;
+        let (task, unread) = finish(&store, task, &mut ws)?;
+        // Before the library reads the folder of the project.
+        let failed = conclude::take_origins(&store, &task).err();
+        Ok((task, asked, open_id(&ws) == Some(id), unread, failed))
+    })
+    .await?;
+    let mut warnings = Vec::new();
+    if open {
+        match open_folder(app, state, project, None).await {
+            Ok(more) => warnings = more,
+            Err(error) => failed = failed.or(Some(error)),
+        }
+    } else if let Some(error) = unread {
+        warnings.push(format!(
+            "O resultado está na pasta do projeto, mas os documentos abertos não foram lidos de novo. {error}"
+        ));
+    }
+    if failed.is_none() {
+        let removed = blocking(move || {
+            check_asked(&asked, &conclude::leftovers(&task, &keep)?)?;
+            conclude::clean_up(&Store::local()?, task, &keep)
+        });
+        failed = removed.await.err();
+    }
+    if let Some(error) = failed {
+        warnings.push(format!(
+            "A tarefa terminou, mas a limpeza dela parou. {error}"
+        ));
+    }
+    Ok(Opened {
+        workspace: state.workspace.lock().to_update(),
+        warning: joined(warnings),
+    })
+}
+
+/// Refuses while the copy has something that the person was not asked about.
+fn check_asked(asked: &[String], now: &[String]) -> AppResult<()> {
+    let new: Vec<&str> = now
+        .iter()
+        .filter(|path| !asked.contains(path))
+        .map(String::as_str)
+        .collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    Err(invalid(&format!(
+        "Estes arquivos da cópia surgiram ou mudaram depois que você conferiu, e se perderiam com ela: {}. Confira a tarefa de novo.",
+        new.join(", ")
+    )))
+}
+
 fn joined(warnings: Vec<String>) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join(" "))
 }
@@ -396,6 +538,7 @@ fn invalid(message: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::task::switch::tests::{edit, in_task, name_in};
 
     #[test]
     fn only_an_active_task_of_the_project_opens() {
@@ -414,6 +557,28 @@ mod tests {
             .unwrap();
         openable(&store, &task.id, project).unwrap();
         assert!(refused("/projects/b").contains("outro projeto"));
+    }
+
+    #[test]
+    fn only_the_open_task_has_its_documents_saved() {
+        let (_project, _store, mut ws, task, copy) = in_task();
+        edit(&mut ws, 0);
+        let other = Task::draft(task.project.clone(), "t".into(), String::new(), vec![]);
+        save_open(&mut ws, &other, "conferir").unwrap();
+        assert_ne!(name_in(&copy.join("A.fig")), "Edited");
+        save_open(&mut ws, &task, "conferir").unwrap();
+        assert_eq!(name_in(&copy.join("A.fig")), "Edited");
+    }
+
+    #[test]
+    fn a_copy_with_something_new_is_not_removed() {
+        let files = ["a.log", "b.log"].map(String::from);
+        check_asked(&files, &files[1..]).unwrap();
+        let error = check_asked(&files[1..], &files).err().unwrap().to_string();
+        assert!(
+            error.contains("a.log") && !error.contains("b.log"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -29,6 +29,7 @@ import type {
   StartOffer,
   Task,
   TaskConflict,
+  TaskReview,
   ParsedFigDocument,
   AgentTaskKind,
   ChatSummary,
@@ -498,6 +499,16 @@ export const api = {
   goBackInTask: (request: string) =>
     afterSharedPage(() =>
       invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("go_back_in_task", { request })),
+  /** Also of a finished task that still has a `copy`: what goes away with it. */
+  reviewTask: (id: string) => invoke<TaskReview>("review_task", { id }),
+  /** `keep`: the leftovers that go to the folder. On a task that is done, removes the copy that stayed. */
+  concludeTask: (id: string, revision: string, keep: string[]) =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("conclude_task", { id, revision, keep })),
+  /** `revision` is `null` only for a draft. On a discarded task, removes the copy that stayed. */
+  discardTask: (id: string, revision: string | null) =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("discard_task", { id, revision })),
   setTargetRepository: (repoPath: string) =>
     afterSharedPage(() => invokeWorkspace("set_target_repository", { repoPath })),
   inspectFastRefresh: () => invoke<FastRefreshPlan | null>("inspect_fast_refresh"),

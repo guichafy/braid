@@ -219,7 +219,11 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
 }
 
 /// `save_documents`, refusing when something of `folder` stays unsaved before `action`.
-fn save_all(ws: &mut WorkspaceState, folder: &Path, action: &str) -> AppResult<Vec<String>> {
+pub(super) fn save_all(
+    ws: &mut WorkspaceState,
+    folder: &Path,
+    action: &str,
+) -> AppResult<Vec<String>> {
     let mut warnings = save_documents(ws)?;
     if let Some(&index) = unsaved(ws, folder).first() {
         let name = &ws.documents[index].name;
@@ -230,16 +234,21 @@ fn save_all(ws: &mut WorkspaceState, folder: &Path, action: &str) -> AppResult<V
 }
 
 /// Saves the open documents of the copy, lets `change` work on its files, and reads them again.
-/// Who calls it holds the turn, and the project for the whole of it, so that no edit is lost.
+/// In the project folder, refuses instead of saving. Who calls it holds the turn, and the project
+/// for the whole of it, so that no edit is lost.
 pub(super) fn reload<T>(
     ws: &mut WorkspaceState,
     action: &str,
     change: impl FnOnce() -> AppResult<T>,
 ) -> AppResult<T> {
-    let folder = ws.target_repo_path.clone().filter(|_| ws.task.is_some());
-    let folder = folder.ok_or_else(|| invalid("Abra uma tarefa antes."))?;
-    check_copy(&folder)?;
-    save_all(ws, &folder, action)?;
+    let folder = ws.target_repo_path.clone();
+    let folder = folder.ok_or_else(|| invalid("Selecione um projeto."))?;
+    if ws.task.is_none() {
+        check_saved(ws, &folder)?;
+    } else {
+        check_copy(&folder)?;
+        save_all(ws, &folder, action)?;
+    }
     let figs = root_figs(&folder)?;
     // Also after a failure, which may have changed part of the files.
     let changed = change();
@@ -271,11 +280,17 @@ fn read_again(ws: &mut WorkspaceState, folder: &Path, earlier: &[PathBuf]) -> Ap
             !open.any(|doc| doc.file_path.as_deref().map(Path::new) == Some(path.as_path()))
         })
         .collect();
+    // All of it is read before one is replaced.
+    let repository = Repository::load(folder.to_path_buf());
     if changed.is_empty() && new.is_empty() {
+        // Profiles are saved whole from memory: old ones would undo what the change brought. With
+        // a conflict in their file, they stay until it is resolved.
+        if let Ok(repository) = repository {
+            repository.apply(ws);
+        }
         return Ok(());
     }
-    // All of it is read before one is replaced.
-    let repository = Repository::load(folder.to_path_buf())?;
+    let repository = repository?;
     let mut loaded = WorkspaceState::empty();
     let mut replaced = Vec::new();
     for (id, path, role) in changed {
@@ -475,8 +490,7 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
     // Twice for the locked one.
     let force: &[&str] = if half_made { &["-f", "-f"] } else { &["-f"] };
     git.run(&[&["worktree", "add", "--quiet"], force, &[path, branch]].concat())?;
-    let filled = private(copy)
-        .and_then(|()| local_files::take_all(git.root(), copy, &local_files::of_braid(git)?));
+    let filled = private(copy).and_then(|()| local_files::take_of_braid(git, copy));
     if let Err(error) = filled {
         // So that the next try makes it whole.
         let _ = fs::remove_dir_all(copy);
@@ -708,6 +722,16 @@ pub(super) mod tests {
         .unwrap();
         let expected = [in_folder(&copy, "A.fig"), in_folder(&copy, "C.fig")];
         assert_eq!(files(&ws), expected);
+    }
+
+    #[test]
+    fn reading_again_takes_the_profiles_of_the_folder() {
+        let (_project, _store, mut ws, _task, copy) = in_task();
+        let mut newer = ws.design_systems.clone();
+        newer.active_mut().name = "Newer".into();
+        reload(&mut ws, "atualizar", || newer.save_to_path(&copy)).unwrap();
+        // Saving the old ones would undo it.
+        assert_eq!(ws.design_systems.active().name, "Newer");
     }
 
     #[test]
