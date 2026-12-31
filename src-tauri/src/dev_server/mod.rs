@@ -87,6 +87,7 @@ fn carry_approvals_in(from: &Path, to: &Path, data_dir: &Path) -> AppResult<()> 
         let same = copies.iter().find(|copy| {
             copy.id == target.id
                 && copy.rootless == target.rootless
+                && copy.install.rootless.is_some()
                 && copy.install.rootless == target.install.rootless
         });
         if let Some(copy) = same {

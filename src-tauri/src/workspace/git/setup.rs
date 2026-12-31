@@ -193,6 +193,13 @@ pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
             "Faltam o nome e o e-mail do Git. Configure os dois antes de começar a tarefa.",
         ));
     }
+    // A ref is a file: with `braid`, no `braid/…` can exist.
+    let taken = ["rev-parse", "--verify", "--quiet", "refs/heads/braid"];
+    if git.ask(&taken)?.is_some() {
+        return Err(invalid(
+            "O repositório já tem um branch chamado “braid”, que impede os branches das tarefas. Renomeie-o e comece de novo.",
+        ));
+    }
     Ok((branch, git.text(&["rev-parse", "HEAD"])?))
 }
 

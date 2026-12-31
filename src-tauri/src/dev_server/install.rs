@@ -39,7 +39,7 @@ pub(crate) struct InstallPlan {
     pub revision: String,
     /// `revision` without the root, to compare two folders.
     #[serde(skip)]
-    pub rootless: String,
+    pub rootless: Option<String>,
     /// Hash of every manifest and package manager configuration, without the locks.
     #[serde(skip)]
     pub manifests: String,
@@ -729,6 +729,28 @@ mod tests {
         let (original, copy) = carry_to_copy(&project);
         assert!(copy.trusted && !copy.created);
         assert_eq!(copy.args, original.args);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_that_cannot_be_fully_checked_do_not_share_the_script_approval() {
+        let project = Created::new();
+        let link = |root: &Path, registry: &str| {
+            put(root, "npmrc.real", format!("registry={registry}"));
+            let _ = fs::remove_file(root.join(".npmrc"));
+            std::os::unix::fs::symlink("npmrc.real", root.join(".npmrc")).unwrap();
+        };
+        link(&project.root, "https://one.example");
+        let root = project.root.canonicalize().unwrap();
+        let target = project.target();
+        let trust = TrustStore::at(project.data.path().join(super::super::trust::LEDGER_FILE));
+        trust.record_trust(&root, &target.id, &target.trust_fingerprint).unwrap();
+        let copy = project.parent.path().join("Cópia");
+        copy_dir(&project.root, &copy);
+        link(&copy, "https://other.example");
+        assert!(project.target().trusted);
+        carry_approvals_in(&project.root, &copy, project.data.path()).unwrap();
+        assert!(!project.target_at(&copy).trusted);
     }
 
     #[test]
