@@ -645,6 +645,11 @@ impl Plan {
         if self.set_index_aside(git, &at, &saved).is_err() {
             return Err(at.stopped(git, branch, &[], true));
         }
+        let folders: Vec<&String> = self
+            .aside()
+            .map(|(path, _)| path)
+            .filter(|path| is_folder(git, path))
+            .collect();
         // Git moves the branch last.
         let advanced = self
             .take_out(git, &kept)
@@ -653,6 +658,11 @@ impl Plan {
             return Ok(());
         }
         let (left, index_back) = self.put_back(git, &at, &saved, &kept);
+        for path in folders {
+            if found_at(git.root(), path).is_none() {
+                let _ = fs::create_dir_all(git.root().join(path));
+            }
+        }
         Err(at.stopped(git, branch, &left, index_back))
     }
 
@@ -691,7 +701,7 @@ impl Plan {
         })
     }
 
-    /// Deletes the files that are not as in the base.
+    /// Deletes the files that are not as in the base, and an empty folder in the place of one.
     fn take_out(&self, git: &Git, kept: &BTreeMap<&String, Kept>) -> AppResult<()> {
         for (path, _) in self.aside() {
             // Right before it goes away, since an editor may save at any time.
@@ -699,6 +709,10 @@ impl Plan {
                 return Err(old());
             }
             delete_file(git.root(), path)?;
+        }
+        for (path, _) in self.aside().filter(|(path, _)| is_folder(git, path)) {
+            // One with something in it stays, and Git refuses it.
+            let _ = fs::remove_dir(git.root().join(path));
         }
         Ok(())
     }
@@ -829,6 +843,10 @@ fn change_index(
         let _ = fs::remove_file(&lock);
     }
     changed
+}
+
+fn is_folder(git: &Git, path: &str) -> bool {
+    found_at(git.root(), path).is_some_and(|found| found.is_dir())
 }
 
 /// What is a file now, among `paths`.
@@ -2133,6 +2151,32 @@ mod tests {
         let after = fix.state(fix.root());
         assert_eq!((&after.0, &after.1), (&before.0, &before.1));
         assert_eq!((&after.3, &after.4), (&before.3, &before.4));
+    }
+
+    #[test]
+    fn an_empty_folder_in_the_place_of_a_file_does_not_stop() {
+        for name in ["gone.txt", "lib/a.txt"] {
+            for again in [false, true] {
+                // The person deleted the file, and that went to the task.
+                let fix = Fix::with(true, |root| fs::remove_file(root.join(name)).unwrap());
+                if again {
+                    write(&fix.copy, name, "task\n");
+                    changes::commit(&fix.in_copy(), "request").unwrap();
+                }
+                let folder = fix.root().join(name);
+                fs::create_dir_all(&folder).unwrap();
+                let git = fix.folder();
+                let lock = format!("refs/heads/{}.lock", fix.task().base.unwrap().branch);
+                let lock = git.git_path(&lock).unwrap();
+                fs::write(&lock, "").unwrap();
+                fix.refused(&["Nada mudou"]);
+                fs::remove_file(&lock).unwrap();
+                assert!(folder.is_dir(), "{name}");
+
+                assert_eq!(fix.conclusion(), [name]);
+                assert_eq!(folder.is_file(), again, "{name}");
+            }
+        }
     }
 
     #[test]
