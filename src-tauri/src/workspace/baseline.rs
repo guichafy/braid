@@ -85,6 +85,14 @@ fn flatten(snap: Snapshot) -> AppResult<Rows> {
         obj.remove("docId");
         // The IDs behind `boundVariables`, which already tells the change by name.
         obj.remove("variableBindings");
+        // One field for each setting of a page, as when both sides have them. `agent_diff` hides one.
+        if let Some(Value::Object(settings)) = obj.remove("presentation") {
+            obj.extend(
+                settings
+                    .into_iter()
+                    .map(|(key, value)| (format!("presentation.{key}"), value)),
+            );
+        }
         obj.insert("parent".into(), parent);
         obj.insert("order".into(), json!(index));
         if let Some(inst) = obj.get_mut("instanceRef").and_then(Value::as_object_mut) {
@@ -298,6 +306,46 @@ pub(crate) fn diff(ws: &WorkspaceState, doc_id: &str, node_id: &str) -> AppResul
     compare(read_snapshot(&file)?, capture(&ws.documents, doc, node)?).map(Some)
 }
 
+/// The comparison for an agent. It only learns that a link, a flow or an overlay of a layer changed: the
+/// links are raw Kiwi with addresses, and the person decides which ones a request may have. Scrolling, the
+/// device and the background are layout, but the starting screen of an older file is its flow.
+pub(crate) fn agent_diff(
+    ws: &WorkspaceState,
+    doc_id: &str,
+    node_id: &str,
+) -> AppResult<Option<Value>> {
+    let hidden = |field: &str| {
+        [
+            "interactions",
+            "flowStart",
+            "overlay",
+            "presentation.startScreenId",
+        ]
+        .iter()
+        .any(|name| field.starts_with(name))
+    };
+    let mut report = diff(ws, doc_id, node_id)?;
+    let Some(report) = report.as_mut().and_then(Value::as_object_mut) else {
+        return Ok(None);
+    };
+    for item in report["added"].as_array_mut().into_iter().flatten() {
+        if let Some(node) = item["node"].as_object_mut() {
+            node.retain(|field, _| !hidden(field));
+        }
+    }
+    for item in report["changed"].as_array_mut().into_iter().flatten() {
+        let Some(fields) = item["fields"].as_array_mut() else {
+            continue;
+        };
+        let total = fields.len();
+        fields.retain(|change| !change["field"].as_str().is_some_and(hidden));
+        if fields.len() < total {
+            fields.push(json!({"field":"prototype"}));
+        }
+    }
+    Ok(Some(Value::Object(std::mem::take(report))))
+}
+
 fn read_snapshot(file: &Path) -> AppResult<Snapshot> {
     if file.metadata()?.len() > MAX_BYTES as u64 {
         return Err(AppError::InvalidInput("Baseline excede 64 MiB.".into()));
@@ -395,6 +443,114 @@ mod tests {
                 .unwrap()
                 .contains(&json!({"field":field,"before":old,"after":new})));
         }
+    }
+
+    #[test]
+    fn an_agent_learns_that_links_changed_but_never_which() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState::initialize_with_sample();
+        ws.target_repo_path = Some(repo.path().to_owned());
+        let (doc, page) = (
+            ws.documents[1].id.clone(),
+            ws.documents[1].pages[0].id.clone(),
+        );
+        assert!(agent_diff(&ws, &doc, &page).unwrap().is_none());
+        save(&mut ws, &doc, &page).unwrap();
+        crate::figma::prototype::context::link_sample(&mut ws.documents[1]);
+        let button = crate::editor::ops::find_node_mut(&mut ws.documents[1], "2:18").unwrap();
+        button.playback.overlay_position_type = Some("CENTER".into());
+        button.name = "Pagar".into();
+        // The person still sees every change.
+        assert!(diff(&ws, &doc, &page)
+            .unwrap()
+            .unwrap()
+            .to_string()
+            .contains("PRIVATE"));
+        let report = agent_diff(&ws, &doc, &page).unwrap().unwrap();
+        for hidden in [
+            "PRIVATE",
+            "interactions",
+            "Pagamento",
+            "flowStart",
+            "overlayPositionType",
+        ] {
+            assert!(!report.to_string().contains(hidden), "{hidden} {report}");
+        }
+        let changes = |id: &str| {
+            report["changed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == id)
+                .unwrap()["fields"]
+                .clone()
+        };
+        assert_eq!(
+            changes("2:18"),
+            json!([{"field":"name","before":"Button/Primary","after":"Pagar"}, {"field":"prototype"}])
+        );
+        assert_eq!(report["added"][0]["node"]["name"], "Pix");
+    }
+
+    #[test]
+    fn an_agent_sees_how_the_scrolling_changed_in_a_file_without_links() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState::initialize_with_sample();
+        ws.target_repo_path = Some(repo.path().to_owned());
+        let (doc, page) = (
+            ws.documents[1].id.clone(),
+            ws.documents[1].pages[0].id.clone(),
+        );
+        save(&mut ws, &doc, &page).unwrap();
+        let button = crate::editor::ops::find_node_mut(&mut ws.documents[1], "2:18").unwrap();
+        button.playback.scroll_direction = Some("VERTICAL".into());
+        button.playback.scroll_behavior = Some("STICKY_SCROLLS".into());
+        button.playback.scroll_offset =
+            Some(crate::figma::prototype::ScrollOffset { x: 0.0, y: 40.0 });
+        let report = agent_diff(&ws, &doc, &page).unwrap().unwrap();
+        assert_eq!(
+            report["changed"][0]["fields"],
+            json!([
+                { "field": "scrollBehavior", "before": null, "after": "STICKY_SCROLLS" },
+                { "field": "scrollDirection", "before": null, "after": "VERTICAL" },
+                { "field": "scrollOffset", "before": null, "after": { "x": 0.0, "y": 40.0 } },
+            ])
+        );
+        assert_eq!(report["changed"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_agent_sees_the_device_of_a_page_but_not_where_an_older_file_starts() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState::initialize_with_sample();
+        ws.target_repo_path = Some(repo.path().to_owned());
+        let (doc, page) = (
+            ws.documents[1].id.clone(),
+            ws.documents[1].pages[0].id.clone(),
+        );
+        let present = |ws: &mut WorkspaceState, width: f64, start: &str| {
+            ws.documents[1].pages[0].playback.presentation = serde_json::from_value(json!({
+                "device": { "type": "CUSTOM", "width": width, "height": 800.0 }, "startScreenId": start,
+            }))
+            .unwrap();
+        };
+        let changes = |ws: &WorkspaceState| {
+            agent_diff(ws, &doc, &page).unwrap().unwrap()["changed"][0]["fields"].take()
+        };
+        // A baseline from before the app read these settings.
+        save(&mut ws, &doc, &page).unwrap();
+        present(&mut ws, 320.0, "2:1");
+        let device = json!({ "type": "CUSTOM", "width": 320.0, "height": 800.0 });
+        assert_eq!(
+            changes(&ws),
+            json!([{ "field": "presentation.device", "before": null, "after": device }, { "field": "prototype" }])
+        );
+        save(&mut ws, &doc, &page).unwrap();
+        present(&mut ws, 360.0, "2:2");
+        assert_eq!(
+            changes(&ws),
+            json!([{ "field": "presentation.device.width", "before": 320.0, "after": 360.0 }, { "field": "prototype" }])
+        );
     }
 
     #[test]

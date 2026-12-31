@@ -48,6 +48,16 @@ test("an older file without flows starts where its page says, if that screen sti
   assert.deepEqual(startsOf(file), flowsOf(file));
 });
 
+test("a file has a prototype when it has a flow or a link in any layer", () => {
+  const deep = node("s", { nodeType: "SECTION", children: [node("b", { children: [node("inner", { interactions: [link("a")] })] })] });
+  assert.equal(prototype.hasPrototype(doc(node("a"), deep)), true);
+  assert.equal(prototype.hasPrototype(doc(node("a", { flowStart: { name: "", position: "" } }))), true);
+  assert.equal(prototype.hasPrototype(doc(node("a", { interactions: [] }), node("b"))), false);
+  const older = (startScreenId) => ({ pages: [{ ...doc(node("a")).pages[0], presentation: { startScreenId } }] });
+  assert.equal(prototype.hasPrototype(older("a")), true, "older files keep one starting screen in the page");
+  assert.equal(prototype.hasPrototype(older("deleted")), false);
+});
+
 test("only playable click links with an existing screen become hotspots", () => {
   const screen = node("a", { children: [
     node("go", { interactions: [link("b")] }),

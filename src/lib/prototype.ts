@@ -119,6 +119,10 @@ export function linkedLayers(node: FigNode): FigNode[] {
   return [...(node.interactions?.length ? [node] : []), ...node.children.flatMap(linkedLayers)];
 }
 
+export function hasPrototype(doc: Pages): boolean {
+  return startsOf(doc).length > 0 || doc.pages.some((page) => linkedLayers(page).length > 0);
+}
+
 const FIGMA_ACTIONS: Record<string, string> = {
   NAVIGATE: "Ir para uma tela",
   BACK: "Voltar",

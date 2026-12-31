@@ -10,6 +10,8 @@ As duas ferramentas aceitam `format: "jsx"` para receber um fragmento declarativ
 
 O pedido do agente reserva até 16 KiB para a descrição da seleção com MCP e 64.000 bytes sem MCP. Se o Markdown ultrapassar esse limite, o Braid tenta enviar a IR compacta inteira, com medidas, formas, fontes e vínculos. Se ela também exceder o limite, envia um resumo por seções, agrupando repetições. O resumo calcula a assinatura de cada camada uma vez, dos filhos para os pais, e reutiliza os grupos ao tentar níveis menores de detalhe. O pedido indica quando precisou omitir camadas. Com MCP, o agente pode consultar a árvore inteira por páginas.
 
+Em Tarefas, os [fluxos e as ligações do protótipo](code-e-agente.md#escolher-quanto-do-protótipo-o-agente-recebe) entram antes da descrição, em uma linha de JSON, e contam no mesmo limite. Eles podem ocupar um quarto do limite, ou o que a descrição em Markdown deixar livre, se for mais. Quando não cabem, o pedido informa quantas ligações ficaram fora. Sem protótipo no arquivo, o pedido e a IR não mudam. Em `get_implementation_context`, o campo `prototype` acompanha as camadas de cada página, também com `compact` e `format: "jsx"`.
+
 ## Medição reproduzível
 
 Rode `BRAID_MEASURE_CONTEXT=1 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib compact_context -- --nocapture --test-threads=1`. Os pares FULL/COMPACT e SHOWCASE/DENSE no stderr contêm apenas dados das amostras geradas. Conte cada JSON sem o prefixo nem a quebra final com `tiktoken.get_encoding("o200k_base").encode` e some por grupo. Os números de tokens variam com o identificador gerado do documento.

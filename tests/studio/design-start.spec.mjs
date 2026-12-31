@@ -156,6 +156,46 @@ test("stopping during connection sends nothing until the first screen is resumed
   expect(await requests(page)).toEqual([["9:1", "src/pages/Dashboard.tsx"], ["9:2", "src/pages/Tables.tsx"], ["9:3", "src/pages/SignIn.tsx"]]);
 });
 
+test("the queue sends the prototype in the reach that the bar shows", async ({ page }) => {
+  const reaches = async () => (await read(page, "prompts")).map(({ prototypeReach }) => prototypeReach);
+  await importDesign(page);
+  await implement(page).check();
+  await page.evaluate(() => { window.replyHold = new Promise(() => {}); });
+  await button(dialog(page), "Aplicar ao app").click();
+  await expect.poll(reaches).toEqual(["selection"]);
+  await button(queue(page), "Parar").click();
+  await expect(queue(page).getByRole("status")).toHaveText("Parou em 1 de 3 · Dashboard");
+
+  await page.evaluate(() => {
+    const layer = (id, type, name, children = [], extra = {}) => ({
+      id, type, name, visible: true, x: 0, y: 0, width: 320, height: 240, opacity: 1,
+      relativeTransform: [[1, 0, 0], [0, 1, 0]], fills: [], strokes: [], children, ...extra,
+    });
+    const link = {
+      id: "l", trigger: "ON_CLICK", action: "NAVIGATE", destinationId: "9:2",
+      transition: "INSTANT_TRANSITION", durationMs: 300, easing: "OUT_CUBIC",
+    };
+    window.replyHold = null;
+    window.emitWorkspaceUpdate({
+      documents: [{
+        id: "doc", name: "Painel.fig", filePath: "/projects/Painel/Painel.fig", role: "screen",
+        images: {}, components: [], variableCollections: [], variables: [], nodeCount: 3,
+        pages: [layer("9:0", "CANVAS", "Telas", [
+          layer("9:1", "FRAME", "Dashboard", [], { interactions: [link] }), layer("9:2", "FRAME", "Tables"),
+        ])],
+      }],
+    });
+  });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
+  await chat.getByRole("button", { name: /^Seleção enviada ao agente/ }).click();
+  await page.getByRole("combobox", { name: "Buscar em todos os arquivos" }).fill("Dashboard");
+  await page.getByRole("treeitem", { name: "Dashboard" }).first().click();
+  await chat.getByRole("combobox", { name: "Protótipo" }).selectOption("Arquivo inteiro");
+  await button(queue(page), "Continuar").click();
+  await expect(queue(page).getByRole("status")).toHaveText("3 telas enviadas ao agente");
+  expect(await reaches()).toEqual(["selection", "file", "file", "file"]);
+});
+
 test("a resumed screen queue waits for a pending reconnection", async ({ page }) => {
   await importDesign(page);
   await implement(page).check();

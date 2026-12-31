@@ -519,7 +519,10 @@ mod tests {
         let ws = crate::workspace::WorkspaceState::legacy_fixture();
         let compare: crate::mcp_server::CompareCallback = std::sync::Arc::new(|| panic!("must not capture"));
         let workspace = std::sync::Arc::new(parking_lot::Mutex::new(ws));
-        let bridge = crate::mcp_server::start_code_mcp_bridge(workspace, compare).await.unwrap();
+        let bridge =
+            crate::mcp_server::start_code_mcp_bridge(workspace, compare, Default::default())
+                .await
+                .unwrap();
         let server = json!({
             "name":"braid","args":["--bridge-addr", bridge.addr],"env":[{"name":crate::acp::BRIDGE_TOKEN_ENV,"value":bridge.token}],
         });

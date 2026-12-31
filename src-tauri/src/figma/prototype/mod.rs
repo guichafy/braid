@@ -10,6 +10,8 @@
 //! - Older files keep a single link in fields of the layer itself (`LEGACY_*`). It is read only when
 //!   the layer has no `prototypeInteractions`, has no ID, and stays in those fields until it is edited.
 
+pub mod context;
+
 use crate::editor::ops::find_node_mut;
 use crate::error::{AppError, AppResult};
 use crate::figma::kiwi::{DefKind, KiwiSchema};

@@ -1158,7 +1158,18 @@ pub(in crate::design_systems) mod tests {
             let text = "Crie um botão".to_owned();
             let (doc, node) = target.unzip();
             let kind = kind.map(str::to_owned);
-            let sent = crate::send_prompt(&self.state, mode, text, doc, node, None, kind, None, emit);
+            let sent = crate::send_prompt(
+                &self.state,
+                mode,
+                text,
+                doc,
+                node,
+                None,
+                kind,
+                None,
+                Default::default(),
+                emit,
+            );
             sent.await.map_err(|error| error.to_string())?;
             let prompts = self.agent.requests("session/prompt");
             let blocks = prompts.last().unwrap()["params"]["prompt"].as_array().unwrap();
@@ -1666,7 +1677,20 @@ pub(in crate::design_systems) mod tests {
             let kind = kind.map(str::to_owned);
             let emit = Arc::new(|_| {});
             let text = "Crie um botão".to_owned();
-            crate::send_prompt(&screen.state, Mode::Code, text, None, None, None, kind.clone(), None, emit).await.unwrap();
+            crate::send_prompt(
+                &screen.state,
+                Mode::Code,
+                text,
+                None,
+                None,
+                None,
+                kind.clone(),
+                None,
+                Default::default(),
+                emit,
+            )
+            .await
+            .unwrap();
             let prompts = screen.agent.requests("session/prompt");
             let text = prompts.last().unwrap()["params"]["prompt"].to_string();
             assert!(!text.contains("MCP do Braid"), "{kind:?} {text}");
@@ -1762,6 +1786,59 @@ pub(in crate::design_systems) mod tests {
         screen.connect().await;
         screen.start(Mode::Code).await;
         names_only(&screen.ask(Mode::Code).await.unwrap(), [false, true, true], "Personalizado");
+        screen.state.code.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn the_request_has_the_prototype_that_the_person_allowed_and_no_raw_link() {
+        use crate::figma::prototype::context::{link_sample, Reach};
+        let screen = Screen::new();
+        screen.connect().await;
+        let doc = {
+            let mut ws = screen.state.workspace.lock();
+            ws.documents = WorkspaceState::initialize_with_sample().documents;
+            let doc = ws.documents[1].id.clone();
+            // The links are newer than the baseline, so the changes of the frame have them.
+            crate::workspace::baseline::save(&mut ws, &doc, "2:18").unwrap();
+            link_sample(&mut ws.documents[1]).0
+        };
+        screen.start(Mode::Code).await;
+        for kind in [None, Some("design_diff")] {
+            for (reach, whole) in [(Reach::Selection, false), (Reach::File, true)] {
+                let (doc, node, kind) = (
+                    Some(doc.clone()),
+                    Some("2:18".into()),
+                    kind.map(str::to_owned),
+                );
+                crate::send_prompt(
+                    &screen.state,
+                    Mode::Code,
+                    "Implemente".into(),
+                    doc,
+                    node,
+                    None,
+                    kind.clone(),
+                    None,
+                    reach,
+                    Arc::new(|_| {}),
+                )
+                .await
+                .unwrap();
+                let prompts = screen.agent.requests("session/prompt");
+                let text = names(&prompts.last().unwrap()["params"]["prompt"], "text").join("\n");
+                assert!(text.contains(r#""toName":"Pix""#), "{kind:?} {text}");
+                assert_eq!(
+                    text.contains(r#""action":"BACK""#),
+                    whole,
+                    "{kind:?} {text}"
+                );
+                assert_eq!(text.contains("Pagamento"), whole, "{kind:?} {text}");
+                assert!(
+                    !text.contains("PRIVATE") && !text.contains("interactions"),
+                    "{kind:?} {text}"
+                );
+            }
+        }
         screen.state.code.disconnect().await;
     }
 

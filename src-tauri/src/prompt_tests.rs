@@ -1,6 +1,7 @@
 //! How a request to the agent ends: whatever happens, the Canvas stops accepting edits and the
 //! next request is accepted.
 use super::*;
+use crate::figma::prototype::context::Reach;
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -52,7 +53,7 @@ async fn ask_as(
     state: Arc<ManagedAppState>,
     emitter: EventEmitter,
 ) -> AppResult<Value> {
-    let prompt = send_prompt(&state, mode, "Crie um botão".into(), None, None, None, None, None, emitter);
+    let prompt = send_prompt(&state, mode, "Crie um botão".into(), None, None, None, None, None, Reach::Selection, emitter);
     timeout(Duration::from_secs(20), prompt).await.expect("the request never ended")
 }
 
@@ -98,7 +99,19 @@ async fn the_canvas_chat_analyzes_tokens_without_editing_and_refuses_to_configur
         let state = state.clone();
         let kind = Some(kind.to_string());
         async move {
-            send_prompt(&state, Mode::Design, "Analise os tokens".into(), None, None, None, kind, None, silent()).await
+            send_prompt(
+                &state,
+                Mode::Design,
+                "Analise os tokens".into(),
+                None,
+                None,
+                None,
+                kind,
+                None,
+                Reach::Selection,
+                silent(),
+            )
+            .await
         }
     };
 
@@ -295,7 +308,93 @@ async fn a_token_request_returns_what_the_agent_was_shown() {
     std::fs::write(repo.path().join("theme.css"), ":root { --brand: #FFFFFF; }").unwrap();
     let state = connected_as(Mode::Code, "answer-prompt", repo.path()).await;
     let kind = Some("tokens_suggest".into());
-    let answer = send_prompt(&state, Mode::Code, "Analise".into(), None, None, None, kind, None, silent()).await.unwrap();
+    let answer = send_prompt(&state, Mode::Code, "Analise".into(), None, None, None, kind, None, Reach::Selection, silent()).await.unwrap();
     assert_eq!(answer["tokenBaseline"]["targetFiles"], serde_json::json!(["theme.css"]));
     state.code.disconnect().await;
+}
+
+/// The person chooses the reach for one request. Nothing outlives it, however it ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reach_of_the_prototype_lasts_as_long_as_the_request_of_code() {
+    let repo = tempfile::tempdir().unwrap();
+    let sample = |state: &ManagedAppState| {
+        let mut ws = state.workspace.lock();
+        ws.documents = WorkspaceState::initialize_with_sample().documents;
+        prototype_context::link_sample(&mut ws.documents[1]).0
+    };
+    let ask = |state: &Arc<ManagedAppState>, mode: Mode, doc: Option<&str>, reach: Reach| {
+        let (state, doc) = (state.clone(), doc.map(str::to_owned));
+        let node = doc.is_some().then(|| "2:18".to_owned());
+        tokio::spawn(async move {
+            send_prompt(
+                &state,
+                mode,
+                "Implemente".into(),
+                doc,
+                node,
+                None,
+                None,
+                None,
+                reach,
+                silent(),
+            )
+            .await
+        })
+    };
+
+    let state = connected_as(Mode::Code, "wait-for-cancel", repo.path()).await;
+    let doc = sample(&state);
+    for reach in [Reach::Selection, Reach::File] {
+        let running = ask(&state, Mode::Code, Some(&doc), reach);
+        timeout(Duration::from_secs(10), async {
+            while state.prototype.lock().is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the turn never opened the prototype");
+        let grant = state.prototype.lock().clone().unwrap();
+        assert_eq!(
+            (grant.doc_id.as_str(), grant.node_id.as_str(), grant.reach),
+            (doc.as_str(), "2:18", reach)
+        );
+        cancel_turn(&state, Mode::Code).await.unwrap();
+        assert!(
+            state.prototype.lock().is_none(),
+            "cancelling closes it at once"
+        );
+        assert_eq!(running.await.unwrap().unwrap()["stopReason"], "cancelled");
+    }
+    // Without an attached layer there is no document to read.
+    let running = ask(&state, Mode::Code, None, Reach::File);
+    for _ in 0..60 {
+        assert!(state.prototype.lock().is_none());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    cancel_turn(&state, Mode::Code).await.unwrap();
+    running.await.unwrap().unwrap();
+    state.code.disconnect().await;
+
+    for script in ["answer-prompt", "refuse-prompt"] {
+        let state = connected_as(Mode::Code, script, repo.path()).await;
+        let doc = sample(&state);
+        let answer = ask(&state, Mode::Code, Some(&doc), Reach::File)
+            .await
+            .unwrap();
+        assert_eq!(answer.is_ok(), script == "answer-prompt");
+        assert!(state.prototype.lock().is_none(), "{script}");
+        state.code.disconnect().await;
+    }
+
+    let state = connected("wait-for-cancel", repo.path()).await;
+    let doc = sample(&state);
+    let running = ask(&state, Mode::Design, Some(&doc), Reach::File);
+    until_editable(&state).await;
+    assert!(
+        state.prototype.lock().is_none(),
+        "Designer has no reach to choose"
+    );
+    cancel_turn(&state, Mode::Design).await.unwrap();
+    running.await.unwrap().unwrap();
+    state.design.disconnect().await;
 }

@@ -64,6 +64,8 @@ export function useAgent(
    *  another refusal asks again and an approval reaches only one connection. */
   const [retry, setRetry] = useState<{ acceptedDevin?: string } | null>(null);
 
+  /** The file whose whole prototype the person let the agent read. The others stay with the selection. */
+  const [wholePrototype, setWholePrototype] = useState<string | null>(null);
   const [reconnection, setReconnection] = useState<Reconnection | null>(null);
   const scope = JSON.stringify([projectScope, sessionScope]);
   // One of another project or agent can still arrive here, after its choice is saved.
@@ -152,6 +154,7 @@ export function useAgent(
   useEffect(() => {
     clearActiveChat();
     setLogs([]);
+    setWholePrototype(null);
     if (!isTauriRuntime() || !repoPath) {
       setHistory([]);
       return;
@@ -460,6 +463,8 @@ export function useAgent(
         reference,
         taskKind,
         historyContext,
+        // Read here, so that the queue and a request that continues send what the bar shows.
+        mode !== "code" || !target ? undefined : wholePrototype === target.docId ? "file" : "selection",
       );
       setNeedsContext(false);
       const completedTurns = commitTurns((t) =>
@@ -557,6 +562,8 @@ export function useAgent(
     /** `hash` is what the person accepted only for this connection, if that is the case. */
     connectAfterDevin: (hash?: string) => setRetry({ acceptedDevin: hash }),
     setConfigOption,
+    wholePrototype,
+    setWholePrototype,
     send,
     cancel,
     refreshHistory,

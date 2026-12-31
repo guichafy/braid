@@ -98,7 +98,7 @@ fn height(node: &DesignIRNode) -> usize {
     node.children.iter().map(|child| 1 + height(child)).max().unwrap_or(0)
 }
 
-fn one_line(text: &str, limit: usize) -> String {
+pub(super) fn one_line(text: &str, limit: usize) -> String {
     let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if let Some((end, _)) = line.char_indices().nth(limit) {
         line.truncate(end);
