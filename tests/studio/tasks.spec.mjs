@@ -1219,6 +1219,7 @@ for (const [name, blocker, texts] of [
   ["changes of the folder", { kind: "folderChanges", files: ["src/App.tsx"], missing: ["src/old.ts"] },
     ["src/App.tsx", "Guarde ou desfaça", "src/old.ts", "git restore"]],
   ["only missing files", { kind: "folderChanges", files: [], missing: ["src/old.ts"] }, ["src/old.ts", "git restore"]],
+  ["markers of a conflict", { kind: "markers", files: ["src/App.tsx"] }, ["src/App.tsx", "marcas de conflito", "Peça ao agente"]],
   // Also when it has no commit in common with the task.
   ["a base that is gone", { kind: "baseGone" }, ["“main”", "não existe mais no repositório ou não tem um commit em comum", "Traga de volta a branch"]],
 ]) {

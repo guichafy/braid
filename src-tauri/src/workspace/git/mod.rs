@@ -461,8 +461,8 @@ fn limit(args: &[&str]) -> Duration {
     };
     let rest = &args[at + 1..];
     let reads = match args[at] {
-        "cat-file" | "config" | "diff" | "diff-tree" | "ls-files" | "ls-tree" | "merge-base"
-        | "rev-list" | "rev-parse" | "status" => true,
+        "cat-file" | "config" | "diff" | "diff-tree" | "grep" | "ls-files" | "ls-tree"
+        | "merge-base" | "rev-list" | "rev-parse" | "status" => true,
         "worktree" => rest.first() == Some(&"list"),
         // With a second name it points the first one somewhere else.
         "symbolic-ref" => rest.iter().filter(|arg| !arg.starts_with('-')).count() <= 1,

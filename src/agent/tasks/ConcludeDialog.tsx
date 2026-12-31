@@ -61,6 +61,14 @@ function Blocked({ blocker, base }: { blocker: TaskBlocker; base: string }) {
           <Names label="Fora da pasta do projeto" names={blocker.missing} />
         </div>}
       </>;
+    case "markers":
+      return <div>
+        <p>
+          Estes arquivos da tarefa ainda têm marcas de conflito, e elas iriam para a branch “{base}”.
+          Peça ao agente para resolver o conflito, ou resolva no editor, e confira de novo:
+        </p>
+        <Names label="Com marcas de conflito" names={blocker.files} />
+      </div>;
     case "baseGone":
       return <p>
         A branch “{base}”, base desta tarefa, não existe mais no repositório ou não tem um commit em comum com a tarefa.

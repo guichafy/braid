@@ -79,6 +79,10 @@ pub(crate) enum Blocker {
         /// Those that are not there, such as after a crash. In none of the `files`.
         missing: Vec<String>,
     },
+    /// The files that the task would take to its base with a conflict still in them.
+    Markers {
+        files: Vec<String>,
+    },
     BaseGone,
 }
 
@@ -98,6 +102,9 @@ impl Blocker {
                 "Há uma operação do Git pela metade na pasta do projeto. Termine ou cancele antes de concluir.".into()
             }
             Self::FolderChanges { files, missing } => folder_changed(files, missing),
+            Self::Markers { files } => {
+                format!("A tarefa ainda tem arquivos com marcas de conflito: {}. Resolva o conflito em cada um e tente de novo.", listed(files))
+            }
             Self::BaseGone => {
                 format!("A branch “{base}”, base desta tarefa, não existe mais no repositório ou não tem um commit em comum com a tarefa.")
             }
@@ -403,6 +410,13 @@ pub(super) fn left_out(git: &Git, task: &Task, before: &str) -> AppResult<Vec<St
     Ok(names)
 }
 
+/// The files that the branch of the task has with conflict markers since `before`, and that stop
+/// its conclusion.
+pub(super) fn marked_since(git: &Git, task: &Task, before: &str) -> AppResult<Vec<String>> {
+    let Taken { from, to, .. } = taken(git, task, reference_of(task)?)?;
+    changes::marked_between(git, &between(git, &from, &to)?, &to, &[&from, before])
+}
+
 /// What the task changes in its base, and what stops it from going there.
 fn compare(
     places: &Places,
@@ -429,6 +443,10 @@ fn compare(
     }
     review.files = between(git, &taken.from, &taken.to)?;
     let files = &review.files;
+    if review.blocker.is_none() {
+        let marked = changes::marked_between(git, files, &taken.to, &[&taken.from])?;
+        review.blocker = (!marked.is_empty()).then_some(Blocker::Markers { files: marked });
+    }
     let in_files = |path: &String| files.iter().any(|change| change.path == *path);
     review.withheld.retain(|path| !in_files(path));
     (review.diff, review.diff_cut) = diff(places, task, &taken.from, &taken.to, files)?;
@@ -1802,6 +1820,50 @@ mod tests {
             assert_eq!(fix.review().blocker, Some(Blocker::Unfinished));
             fix.refused(&["pela metade"]);
         }
+    }
+
+    #[test]
+    fn markers_that_the_agent_committed_stop_the_conclusion_and_are_told_once() {
+        let fix = Fix::new();
+        // The base has a line of these of its own, which stops nothing.
+        let own = format!(">>>>>>> {}\n", "a".repeat(40));
+        fix.in_base("notes.txt", &own);
+        fix.in_base("page.txt", "base\n");
+        write(&fix.copy, "page.txt", "task\n");
+        assert_eq!(fix.update().len(), 1);
+        let end = |git: &Git| {
+            git.run(&["add", "-A"]).unwrap();
+            git.run(&["commit", "--quiet", "--no-edit"]).unwrap();
+        };
+        let warning = fix.request(end).warning.unwrap();
+        assert!(
+            warning.contains("marcas de conflito: page.txt."),
+            "{warning}"
+        );
+        let files = vec!["page.txt".to_owned()];
+        assert_eq!(fix.review().blocker, Some(Blocker::Markers { files }));
+        fix.refused(&["page.txt", "marcas de conflito"]);
+
+        let other = fix.request(|_| write(&fix.copy, "notes.txt", &format!("more\n{own}")));
+        assert_eq!(other.warning, None);
+        let solved = fix.request(|_| write(&fix.copy, "page.txt", "both\n"));
+        assert_eq!(solved.warning, None);
+        assert_eq!(fix.conclusion(), ["notes.txt", "page.txt"]);
+    }
+
+    #[test]
+    fn markers_stop_the_conclusion_wherever_they_are() {
+        let fix = Fix::new();
+        let end = format!("x\r\n>>>>>>> {}:old\r\n", "a".repeat(64));
+        write(&fix.copy, "lib/é a.txt", &end);
+        fix.by_hand(&["lib"]);
+        // Not saved in a commit.
+        write(&fix.copy, "other.txt", &end);
+        // Not the end of a conflict of Git.
+        write(&fix.copy, "page.txt", ">>>>>>> theirs\n");
+        let files = ["lib/é a.txt", "other.txt"].map(str::to_owned).to_vec();
+        assert_eq!(fix.review().blocker, Some(Blocker::Markers { files }));
+        fix.refused(&["lib/é a.txt, other.txt"]);
     }
 
     #[test]

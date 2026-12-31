@@ -14,6 +14,8 @@ use std::{
 };
 
 const NPMRC_LIMIT: u64 = 1024 * 1024;
+/// For `git grep`, what every line of `closing_lines` starts with.
+const CLOSING: &str = "^>{7,} [0-9a-fA-F]{40}";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -206,6 +208,33 @@ fn marked_in(git: &Git, scan: &Scan) -> AppResult<Vec<String>> {
             continue;
         }
         if brings_markers(git, &std::fs::read(file)?, had, path)? {
+            found.push(path.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// Those of `files` that the commit or tree `to` has with the conflict markers of a merge, unless
+/// they are in one of `revs` too.
+pub(crate) fn marked_between(
+    git: &Git,
+    files: &[Change],
+    to: &str,
+    revs: &[&str],
+) -> AppResult<Vec<String>> {
+    // One look at everything, so that only the few that have such a line are read.
+    let args = ["grep", "-z", "-l", "-I", "-E", CLOSING, to, "--"];
+    let listed = git.ask(&args)?.unwrap_or_default();
+    let start = format!("{to}:");
+    let marked: HashSet<&[u8]> = listed
+        .split(|byte| *byte == 0)
+        .filter_map(|name| name.strip_prefix(start.as_bytes()))
+        .collect();
+    let mut found = Vec::new();
+    let marked = |change: &&Change| marked.contains(change.path.as_bytes());
+    for Change { path, .. } in files.iter().filter(marked) {
+        let content = git.run(&["cat-file", "blob", &format!("{start}{path}")])?;
+        if brings_markers(git, &content, revs, path)? {
             found.push(path.clone());
         }
     }

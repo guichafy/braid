@@ -1,7 +1,7 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
 use super::{
-    conclude::left_out,
+    conclude::{left_out, marked_since},
     finish::{merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting},
     switch::{inside, save_documents},
     Request, Store, Task,
@@ -208,6 +208,14 @@ pub(crate) fn finish(
         let after = git.head()?;
         if after != before.commit {
             finished.files = between(&git, &before.commit, &after)?;
+            // Only to tell the person, too: the conclusion looks again.
+            let marked = marked_since(&git, &task, &before.commit).unwrap_or_default();
+            if !marked.is_empty() {
+                warnings.push(format!(
+                    "O agente pôs em um commit da tarefa arquivos que ainda têm marcas de conflito: {}. Peça para ele resolver o conflito em cada um. Até lá, a tarefa não pode ser concluída.",
+                    listed(&marked)
+                ));
+            }
             let request = Request {
                 id: uuid::Uuid::new_v4().to_string(),
                 area,
