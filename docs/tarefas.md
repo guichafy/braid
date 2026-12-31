@@ -6,7 +6,7 @@ As tarefas ficam no painel esquerdo de **Tarefas**. **Conversa livre**, no fim d
 
 ## Criar e começar
 
-1. **Nova tarefa** abre um rascunho com título, descrição e contexto (telas, camadas e componentes). **Salvar rascunho** não muda o projeto.
+1. **Nova tarefa** abre um rascunho com título, descrição e contexto (telas, camadas e componentes). **Salvar rascunho** não muda o projeto. Antes de fechar, o Braid cita os rascunhos com algo por salvar.
 2. **Começar** pede o que faltar:
    - **Iniciar Git**, se o projeto ainda não tem um commit. A tela lista os arquivos do primeiro commit e o que fica de fora. Sem um `.gitignore`, o Braid cria um. Se faltar o nome ou o e-mail dos commits, a tela pede os dois, também em um repositório que já tem commits, e o Braid grava só o que falta, e só neste repositório.
    - **Salvar e continuar**, se há um `.fig` da pasta por salvar.

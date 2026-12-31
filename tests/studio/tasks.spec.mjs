@@ -670,6 +670,50 @@ test("the keyboard keeps its place in the form and in the list", async ({ page }
   await expect(heading(page, "Tarefas")).toBeFocused();
 });
 
+test("closing the window names the drafts with text that is not saved", async ({ page }) => {
+  const close = () => page.evaluate(() => window.requestClose());
+  const asked = async () => (await read(page, "confirmRequests")).map(({ message }) => message);
+  await toTasks(page);
+  await button(panel(page), "Nova tarefa").click();
+  const title = panel(page).getByLabel("Título");
+  await title.fill("Revisar o checkout");
+  await panel(page).getByLabel("Descrição").fill("Trocar a ordem.");
+  await back(page).click();
+  await row(page, "Nova página").click();
+  await panel(page).getByLabel("Descrição").fill("Outra descrição.");
+  await back(page).click();
+  await close();
+  expect(await read(page, "windowDestroyed")).toBe(false);
+  expect(await asked()).toEqual([
+    "Há rascunhos de tarefas sem salvar. Se continuar, o que você mudou neles será perdido.\n\nRevisar o checkout\nNova página",
+  ]);
+
+  // Text that went back to what is saved, and a form without text, have nothing to lose.
+  await row(page, "Nova página").click();
+  await panel(page).getByLabel("Descrição").fill("Uma página de ajuda.");
+  await back(page).click();
+  await button(panel(page), "Nova tarefa").click();
+  await title.fill("");
+  await close();
+  expect((await asked()).at(-1)).toMatch(/perdido\.\n\nNova tarefa$/);
+  await panel(page).getByLabel("Descrição").fill("");
+  await close();
+  expect(await asked()).toHaveLength(2);
+  expect(await read(page, "windowDestroyed")).toBe(true);
+});
+
+test("the text of a draft that was discarded is not asked about", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Nova página").click();
+  await panel(page).getByLabel("Descrição").fill("Outra descrição.");
+  await page.evaluate(() => { window.confirmAnswer = true; });
+  await button(panel(page), "Descartar").click();
+  await expect(row(page, "Nova página")).toHaveCount(0);
+  await page.evaluate(() => window.requestClose());
+  expect(await read(page, "confirmRequests")).toHaveLength(1);
+  expect(await read(page, "windowDestroyed")).toBe(true);
+});
+
 test("a task that does not open keeps the folder and reads what is not saved", async ({ page }) => {
   await toTasks(page);
   await page.evaluate(() => { window.openTaskError = "Invalid input: Salve “Telas.fig” antes de sair."; });

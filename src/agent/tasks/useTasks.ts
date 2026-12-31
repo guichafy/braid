@@ -16,6 +16,7 @@ export interface TaskFields {
 }
 
 const EMPTY: TaskFields = { title: "", description: "", context: [] };
+const contentOf = ({ title, description, context }: TaskFields) => JSON.stringify([title, description, context]);
 
 /** The rows of the list that are not a saved task. */
 export const FREE = "free";
@@ -145,6 +146,13 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
   const keyOf = (id: string | null) => JSON.stringify([project, id]);
   const fieldsOf = (id: string | null): TaskFields =>
     written[keyOf(id)] ?? tasks?.find((task) => task.id === id) ?? EMPTY;
+  const forget = (id: string | null) => setWritten(({ [keyOf(id)]: gone, ...others }) => others);
+  /** The titles of the forms, of any project, with something that is not saved. */
+  const unsaved = Object.entries(written).flatMap(([key, fields]) => {
+    const [from, id] = JSON.parse(key) as [string | null, string | null];
+    const saved = (from === project && tasks?.find((task) => task.id === id)) || EMPTY;
+    return contentOf(fields) === contentOf(saved) ? [] : [fields.title.trim() || saved.title || "Nova tarefa"];
+  });
 
   /** Answers why it was not saved. With `start`, the form stays and the dialog that starts the task opens. */
   async function save(id: string | null, start = false): Promise<string> {
@@ -161,7 +169,7 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
       });
       // Written after it: this text is not saved yet.
       if (latest.current[keyOf(id)] !== sent) return "";
-      setWritten(({ [keyOf(id)]: saved, ...others }) => others);
+      forget(id);
       setLeft(task.id);
       setPanel((current) => current.view !== "form" || current.id !== id ? current
         : start ? { ...current, id: task.id, added: current.added || !id } : { view: "list" });
@@ -296,6 +304,7 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
       return { workspace: next, warning: over ? warning ?? "A limpeza terminou." : [said, warning].filter(Boolean).join(" ") };
     });
     if (problem === "") {
+      forget(task.id);
       await refresh();
       // The row of a cleanup stays, without the button that had the focus.
       setLeft(over ? task.id : GONE);
@@ -404,6 +413,7 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
     current,
     opening,
     fieldsOf,
+    unsaved,
     write: (id: string | null, fields: TaskFields) => setWritten((current) => ({ ...current, [keyOf(id)]: fields })),
     save,
     open,

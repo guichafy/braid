@@ -524,6 +524,8 @@ export default function App() {
   // Read when the window closes, so changes made meanwhile (by the agent, too) count.
   const latestWorkspace = useRef(workspace);
   latestWorkspace.current = workspace;
+  const unsavedTasks = useRef(tasks.unsaved);
+  unsavedTasks.current = tasks.unsaved;
   // The repository whose library is being created, `null` for the project without one.
   const creatingLibrary = useRef<string | null>(undefined);
   const [creatingLibraryIn, setCreatingLibraryIn] = useState<string | null>();
@@ -534,10 +536,11 @@ export default function App() {
       const theme = themeCloseState.current;
       if (asking || theme === "applying") return false;
       const unsaved = latestWorkspace.current ? unsavedDocuments(latestWorkspace.current) : [];
-      if (!unsaved.length && !theme) return true;
+      const drafts = unsavedTasks.current;
+      if (!unsaved.length && !drafts.length && !theme) return true;
       asking = true;
       try {
-        const confirmed = await api.confirmDiscard(unsaved.map((d) => d.name), "Fechar o Braid?", "Descartar e fechar", theme === "editing");
+        const confirmed = await api.confirmDiscard(unsaved.map((d) => d.name), "Fechar o Braid?", "Descartar e fechar", theme === "editing", drafts);
         return confirmed && themeCloseState.current === theme;
       } finally {
         asking = false;
