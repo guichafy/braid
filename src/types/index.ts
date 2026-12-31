@@ -2010,7 +2010,6 @@ export interface TaskReview {
 }
 
 export interface ExperimentStatus {
-  available: boolean;
   active: boolean;
   resume: boolean;
   files: CodeChange[];

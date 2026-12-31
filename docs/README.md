@@ -17,7 +17,7 @@
 - [cli-e-mcp.md](cli-e-mcp.md) — inspeção, auditoria e exportação de arquivos locais sem janela, acesso externo e histórico MCP.
 - [Da prévia local ao Canvas](codigo-para-canvas.md) — captura editável e sincronização por MCP no chat de Design.
 - [Inspeção e diagnósticos do Chrome](inspecao-e-diagnosticos.md) — seletor de elementos, congelamento e resumo de erros.
-- [Pontos de restauração, worktrees e prévias](iteracao-em-code.md) — reversão por pedido, experimentos isolados e grade responsiva.
+- [Pontos de restauração, experimentos antigos e prévias](iteracao-em-code.md) — reversão por pedido, como aplicar ou descartar um experimento de uma versão anterior e grade responsiva.
 - [testes-e-qualidade.md](testes-e-qualidade.md) — [seleção de testes por impacto](testes-e-qualidade.md#validação-local-por-impacto), suítes automatizadas, [cofre nos três sistemas](testes-e-qualidade.md#cofre-nos-três-sistemas), manutenção de fixtures/snapshots, Semgrep e testes de compatibilidade local.
 - [Fontes locais e quebras de linha](fontes-locais.md) — substituições, métricas e formatação do texto editado ao salvar em `.fig`.
 - [Desempenho do Canvas](desempenho-canvas.md) — histórico compartilhado, atualizações incrementais e medições com 10 mil camadas.

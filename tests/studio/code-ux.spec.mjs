@@ -4,6 +4,7 @@ import { installTauri } from "./tauri.mjs";
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const tools = (page) => page.getByRole("navigation", { name: "Páginas do app" });
 const prompt = (page) => page.getByRole("textbox", { name: "Pedido ao agente" });
+const experiment = (page) => page.getByLabel("Experimento de Tarefas");
 
 test.beforeEach(async ({ page }) => {
   await serveApp(page);
@@ -341,9 +342,27 @@ test("Code checkpoint confirmation lists the diff and respects cancellation", as
   expect(await page.evaluate(() => window.restoredCheckpoint)).toBe("turn-one");
 });
 
+test("the experiment bar only appears for one that already exists", async ({page}) => {
+  const bar = experiment(page);
+  const status = await holdAnswer(page, "code_experiment_status");
+  await openDeveloper(page);
+  await status.held();
+  await status.release();
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByText(/worktree isolado/i)).toHaveCount(0);
+
+  await page.addInitScript(() => { window.resumeExperiment = true; });
+  await page.reload();
+  await button(page, "Abrir projeto").click();
+  await openDeveloper(page);
+  await expect(bar).toContainText("As tarefas substituíram os experimentos.");
+  await expect(button(bar, "Retomar experimento")).toBeVisible();
+  await expect(button(bar, "Descartar worktree")).toBeVisible();
+});
+
 test("the isolated Code environment requires review to apply or discard", async ({page}) => {
   await page.evaluate(() => {
-    window.gitEnabled = true;
+    window.resumeExperiment = true;
     window.experimentFiles = [
       { path: ".braid/design-systems.json", kind: "modified" },
       { path: "new.tsx", kind: "added" },
@@ -351,27 +370,28 @@ test("the isolated Code environment requires review to apply or discard", async 
     window.confirmAnswer = true;
   });
   await openDeveloper(page);
-  await button(page, "Experimentar em worktree isolado").click();
-  await expect(button(page, "Descartar worktree")).toBeVisible();
+  await button(page, "Retomar experimento").click();
+  await expect(button(page, "Aplicar no projeto original")).toBeVisible();
+  await expect(experiment(page)).toContainText("As tarefas substituíram os experimentos.");
   await page.evaluate(() => { window.confirmAnswer = false; });
   await button(page, "Descartar worktree").click();
   await expect.poll(() => page.evaluate(() => window.confirmRequests.at(-1)?.message)).toContain("Criado · new.tsx");
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["start"]);
   await page.evaluate(() => { window.confirmAnswer = true; });
   await button(page, "Aplicar no projeto original").click();
-  await expect(button(page, "Experimentar em worktree isolado")).toBeVisible();
+  await expect(experiment(page)).toHaveCount(0);
   expect(await page.evaluate(() => window.confirmRequests.at(-1)?.message)).toContain("Alterado · .braid/design-systems.json");
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["start", "apply"]);
 });
 
 test("an unreadable worktree blocks apply and needs explicit confirmation to discard without review", async ({page}) => {
   await page.evaluate(() => {
-    window.gitEnabled = true;
+    window.resumeExperiment = true;
     window.confirmAnswer = true;
   });
   await openDeveloper(page);
-  await button(page, "Experimentar em worktree isolado").click();
-  await expect(button(page, "Descartar worktree")).toBeVisible();
+  await button(page, "Retomar experimento").click();
+  await expect(button(page, "Aplicar no projeto original")).toBeVisible();
   await page.evaluate(() => { window.experimentReviewError = "O arquivo excede o limite de 256 MiB."; });
   await button(page, "Aplicar no projeto original").click();
   await expect(page.getByRole("alert").filter({ hasText: "256 MiB" })).toContainText("A aplicação foi bloqueada.");
@@ -381,13 +401,12 @@ test("an unreadable worktree blocks apply and needs explicit confirmation to dis
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["start"]);
   await page.evaluate(() => { window.confirmAnswer = true; });
   await button(page, "Descartar worktree").click();
-  await expect(button(page, "Experimentar em worktree isolado")).toBeVisible();
+  await expect(experiment(page)).toHaveCount(0);
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["start", "discardWithoutReview"]);
 });
 
 test("a worktree that fails to resume can be discarded without leaving the original project", async ({page}) => {
   await page.evaluate(() => {
-    window.gitEnabled = true;
     window.resumeExperiment = true;
     window.experimentReviewError = "A configuração dos perfis de Design System é inválida.";
     window.confirmAnswer = true;
@@ -405,7 +424,7 @@ test("a worktree that fails to resume can be discarded without leaving the origi
   await expect(button(page, "Retomar experimento")).toBeVisible();
   await page.evaluate(() => { window.confirmAnswer = true; });
   await button(page, "Descartar worktree").click();
-  await expect(button(page, "Experimentar em worktree isolado")).toBeVisible();
+  await expect(experiment(page)).toHaveCount(0);
   await expect(prompt(page)).toHaveValue("Rascunho da origem");
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["discardWithoutReview"]);
 });

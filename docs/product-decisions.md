@@ -41,6 +41,7 @@ Registro das decisões de comportamento que devem ser preservadas nas alteraçõ
 ## Contratos substituídos
 
 - **Nenhum comando Git no repositório da pessoa** (substituído em 2026-12-31 por **Tarefas e Git no repositório**). Continua valendo para os [pontos de restauração e experimentos](iteracao-em-code.md).
+- **Experimentar em worktree isolado** (substituído em 2026-12-31 por **Tarefas e Git no repositório**). O Braid não cria experimentos. O que a pessoa já tem ainda pode ser [retomado, aplicado e descartado](iteracao-em-code.md#experimentos-que-você-já-tem), e a barra só aparece no projeto que tem um.
 
 ## Ponto em aberto herdado de investigações anteriores
 
