@@ -143,7 +143,7 @@ pub(crate) fn plan(
         (Some(store), Ok(state)) => approvals(current, state, || store.default_set(&current.default_key)).and_then(|approved| {
             let connected = is_connected(current, state);
             let found = read(store, connected, choice(current, state).as_ref(), &approved);
-            found.into_iter().map(|it| Ok((current.vault_ids(state, &it)?, it))).collect()
+            found.into_iter().map(|it| Ok((current.vault_ids(&store.tasks(), state, &it)?, it))).collect()
         }),
         _ => Ok(Vec::new()),
     };
@@ -196,7 +196,8 @@ pub(crate) fn plan(
     let own = included(repo, &state.repository, &taken);
     if let Some(mut package) = add_repository(&items, &own, &refused, &mut lists) {
         // Only the items read together with their approved hashes can receive vault ids.
-        if let Some(saved) = state.repository_keys.get(&current.profile) {
+        let saved = state.repository_keys.get(&current.profile);
+        if let (Some(store), Some(saved)) = (store, saved) {
             let scope = super::secrets::KeyScope::Project {
                 repo: current.opened()?.into(), profile: current.profile.clone(),
             };
@@ -208,7 +209,7 @@ pub(crate) fn plan(
                 }
                 let Some(hash) = state.repository.get(&item.id) else { continue };
                 let keys = names.iter().map(|name| {
-                    let id = super::secrets::key_id(&scope, "repository", hash, &item.id, name);
+                    let id = super::secrets::key_id(&store.tasks(), &scope, "repository", hash, &item.id, name);
                     (name.clone(), id)
                 });
                 package.keys.insert(item.id.clone(), keys.collect());

@@ -35,7 +35,7 @@ fn location(base: &Path, root: &Path) -> AppResult<PathBuf> {
     Ok(base.join(hash(root.as_os_str().as_encoded_bytes())))
 }
 
-fn private(path: &Path) -> AppResult<()> {
+pub(super) fn private(path: &Path) -> AppResult<()> {
     if fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir()) {
         return Err(invalid("Pasta local inválida."));
     }

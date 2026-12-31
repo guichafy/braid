@@ -17,6 +17,7 @@ use crate::acp::config_store::{cache_file_path, data_file_path, write_private_at
 use crate::design_systems::marketplace::Catalog;
 use crate::design_systems::{offers, shadcn_cli, DesignSystemProfile};
 use crate::error::{AppError, AppResult};
+use crate::workspace::task;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -495,6 +496,16 @@ impl PluginStore {
         })
     }
 
+    /// Where the copies of the tasks are. A copy has the choices and keys of its project.
+    pub(super) fn tasks(&self) -> PathBuf {
+        self.root.parent().unwrap_or(&self.root).join(task::FOLDER)
+    }
+
+    fn project_path(&self, repo: &Path) -> PathBuf {
+        let repo = task::project_of_in(&self.tasks(), repo);
+        self.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes())
+    }
+
     /// `repo` must be the open project's path, which is already canonical: another spelling is another
     /// project.
     pub fn project(&self, repo: &Path) -> AppResult<ProjectState> {
@@ -503,7 +514,7 @@ impl PluginStore {
 
     /// `None` when the file is damaged. Without a file, the state is empty.
     pub fn read_project(&self, repo: &Path) -> AppResult<Option<ProjectState>> {
-        let path = self.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
+        let path = self.project_path(repo);
         match self.read_json(&path, MAX_STATE_BYTES) {
             Ok(saved) => Ok(Some(saved.unwrap_or_default())),
             Err(e) if e.kind() == ErrorKind::InvalidData => Ok(None),
@@ -513,6 +524,7 @@ impl PluginStore {
 
     pub fn save_project(&self, repo: &Path, state: &ProjectState) -> AppResult<()> {
         self.keep_builtin(state.packages.values().flat_map(BTreeMap::values))?;
+        let repo = task::project_of_in(&self.tasks(), repo);
         let key = repo.as_os_str().as_encoded_bytes();
         self.save_state(PROJECTS, key, state, PROJECT_STATE)
     }
@@ -570,7 +582,7 @@ impl PluginStore {
             moved.old = before.difference(&now).cloned().collect();
             last(answer)?;
             if is_damaged {
-                let path = self.state_path(PROJECTS, repo.as_os_str().as_encoded_bytes());
+                let path = self.project_path(repo);
                 self.set_aside(&path, &path.with_extension("damaged.json"), PROJECT_STATE)?;
             }
             self.save_project(repo, &state)?;
@@ -605,7 +617,7 @@ impl PluginStore {
             self.is_named(key)
         };
         if matches!(is_named, Ok(false)) {
-            let _ = self.vault.remove(&key.id());
+            let _ = self.vault.remove(&key.id(&self.tasks()));
         }
     }
 
@@ -639,12 +651,12 @@ impl PluginStore {
         let mut lost = Vec::new();
         guard.unlock().map_err(|_| invalid(CHANGED))?;
         for (to, from) in copies {
-            let value = from.map(|from| self.vault.get(&from.id())).transpose()?.flatten();
+            let value = from.map(|from| self.vault.get(&from.id(&self.tasks()))).transpose()?.flatten();
             let Some(value) = value else {
                 lost.push(to);
                 continue;
             };
-            self.vault.set(&to.id(), &value)?;
+            self.vault.set(&to.id(&self.tasks()), &value)?;
             moved.copied.push(to);
         }
         guard.lock().map_err(|_| invalid(CHANGED))?;

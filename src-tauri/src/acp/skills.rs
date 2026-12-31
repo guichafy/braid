@@ -4,6 +4,7 @@
 //! come from this catalog, never from model output, a design, or a repository.
 
 use crate::error::{AppError, AppResult};
+use crate::workspace::task;
 use crate::figma::ir::DesignSystemAudit;
 use crate::workspace::WorkspaceState;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -206,8 +207,10 @@ impl Store {
     fn scoped(root: &Path, repo: &Path, ds_id: &str) -> AppResult<Self> {
         // Neither the repository path nor a user-defined DS identifier should
         // be used as a path segment or stored verbatim in the skill database.
+        let repo = repo.canonicalize()?;
+        let tasks = root.join("dev.braid.app").join(task::FOLDER);
         let digest = Sha256::new()
-            .chain_update(repo.canonicalize()?.as_os_str().as_encoded_bytes())
+            .chain_update(task::project_of_in(&tasks, &repo).as_os_str().as_encoded_bytes())
             .chain_update([0])
             .chain_update(ds_id.as_bytes())
             .finalize();
@@ -535,6 +538,17 @@ mod tests {
             .unwrap()
             .context
             .contains("fonte carregada"));
+    }
+
+    #[test]
+    fn a_copy_uses_the_skills_of_its_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = root.join("project");
+        fs::create_dir(&project).unwrap();
+        let copy = crate::workspace::task::copy_of(&root.join("dev.braid.app"), &project);
+        let scoped = |repo: &Path| Store::scoped(&root, repo, "sample").unwrap().0;
+        assert_eq!(scoped(&copy), scoped(&project));
     }
 
     #[test]
