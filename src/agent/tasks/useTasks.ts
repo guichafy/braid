@@ -32,7 +32,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   /** The open folder is another one now. */
   onSwitch: (next: WorkspaceSnapshot, warning: string | null) => void;
   /** After `onSwitch`, for the copy of a task that has no request and no conversation yet. */
-  onDescribe: (folder: string, description: string) => void;
+  onDescribe: (folder: string, description: string, started: boolean) => void;
   /** The same folder, read again after an opening that failed. */
   onRefresh: (next: WorkspaceSnapshot) => void;
   notify: (text: string) => void;
@@ -126,7 +126,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
         && await api.listChatHistory("code").then((chats) => !chats.length, () => false);
       if (shown.current !== project) return null;
       live.current.onSwitch(next, warning);
-      if (first && next.targetRepoPath) live.current.onDescribe(next.targetRepoPath, task.description);
+      if (first && next.targetRepoPath) live.current.onDescribe(next.targetRepoPath, task.description, !!started);
       // Who started to write a draft meanwhile stays in it.
       setPanel((current) => current.view === "form" ? current : { view: "conversation" });
       return "";

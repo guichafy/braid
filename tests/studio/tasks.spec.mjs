@@ -1099,3 +1099,27 @@ test("a dialog left behind by another project does not open again", async ({ pag
   await projects(shop);
   await expect(page.locator("dialog[open]")).toHaveCount(0);
 });
+
+for (const held of ["open_task", "list_chat_history"]) {
+  test(`a description never takes the person out of a form written while the task opens (${held})`, async ({ page }) => {
+    await toTasks(page);
+    await page.evaluate(() => { window.tasks.find(({ id }) => id === "login").description = "Trocar o botão."; });
+    // The list is read again when the person comes back to it.
+    await button(panel(page), "Nova tarefa").click();
+    await back(page).click();
+    const opening = await holdAnswer(page, held);
+    await row(page, "Corrigir login").click();
+    await opening.held();
+    await button(panel(page), "Nova tarefa").click();
+    const title = panel(page).getByLabel("Título");
+    await title.fill("Meio");
+    await opening.release();
+    await expect(page.getByRole("navigation", { name: "Visões do projeto" })).toContainText("Corrigir login");
+    await page.keyboard.type(" escrito");
+    await expect(title).toHaveValue("Meio escrito");
+    await expect(title).toBeFocused();
+    await back(page).click();
+    await row(page, "Corrigir login").click();
+    await expect(prompt(page)).toHaveValue("Trocar o botão.");
+  });
+}

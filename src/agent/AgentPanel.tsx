@@ -426,7 +426,8 @@ export function AgentPanel({
   const [appAttach, setAppAttach] = useState<{ attach: boolean; layer: string | null } | null>(null);
   const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>(kept?.taskKind ?? "general");
   useEffect(() => {
-    if (!targetRepoPath) return;
+    // Nothing was written here yet, so there is nothing to keep. An erased text is kept.
+    if (!targetRepoPath || (!draft && !agent.unsent.has(targetRepoPath))) return;
     // A comparison cannot go without its layer, which does not come back.
     agent.unsent.set(targetRepoPath, { text: draft, taskKind: pendingTaskKind === "design_diff" ? "general" : pendingTaskKind });
   }, [draft, pendingTaskKind]);
