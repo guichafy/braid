@@ -227,7 +227,18 @@ As ligações são lidas e gravadas no `.fig` nos campos de protótipo do Figma.
 
 Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de fluxo. **Copiar p/ Figma** mantém as ligações entre as telas copiadas juntas e remove as que apontam para telas fora da seleção, mesmo que seja só em um ramo de uma condição. As variáveis usadas por essas ligações vão junto. Use **Copiar** ao lado do nome da página para levar o fluxo inteiro.
 
-**Trocar variante** muda, durante a reprodução, a instância que contém a camada, sem alterar o documento. Textos, imagens, cores e tamanho próprios da instância continuam na nova variante, associados pelo nome das camadas do componente. A ação só aceita variantes do mesmo conjunto. As variantes continuam como estavam ao voltar a uma tela, e **Reiniciar** desfaz todas. Se a ligação do Figma pede para redefinir os componentes, as instâncias da tela que ela abre retornam à variante do arquivo. O botão **Voltar** não repete essa redefinição.
+**Trocar variante** muda, durante a reprodução, a instância que contém a camada, sem alterar o documento. A ação só aceita variantes do mesmo conjunto. As variantes continuam como estavam ao voltar a uma tela, e **Reiniciar** desfaz todas. Se a ligação do Figma pede para redefinir os componentes, as instâncias da tela que ela abre retornam à variante do arquivo. O botão **Voltar** não repete essa redefinição.
+
+Ao trocar a variante, na reprodução ou no painel **Design**, o que você mudou na instância segue a [regra do Figma](https://help.figma.com/hc/en-us/articles/360039150733-Apply-changes-to-instances). O Braid associa as camadas pelo nome e pelo lugar no componente:
+
+- **Cores, imagens, tamanhos, fontes, espaçamentos e outras propriedades:** a sua mudança continua só se as duas variantes têm o mesmo valor original. Se os originais são diferentes, vale o da nova variante. Por exemplo, um botão pintado por você mantém a cor ao ir para uma variante com o mesmo fundo e a perde ao ir para uma variante com outro fundo.
+- **Componente de uma instância interna:** segue a mesma regra. O que você escolheu continua se as duas variantes têm o mesmo componente ali.
+- **Textos digitados:** continuam quando a camada de texto tem o mesmo nome nas duas variantes, mesmo que esteja em outro grupo. Em outro grupo, o nome não pode se repetir.
+- **Ligações, modos de variáveis, constraints, lugar no grid, máscaras e opções de rolagem e overlay:** continuam sempre. O Figma não documenta esses casos, e esta é uma escolha do Braid.
+
+Antes, a reprodução mantinha a sua mudança mesmo com originais diferentes, e o painel **Design** mantinha só os textos, o arredondamento e, em alguns casos, o tamanho. Por isso, uma foto ou cor própria que continuava na reprodução pode agora dar lugar à da nova variante.
+
+Há um limite quando a biblioteca muda com o arquivo da tela fechado. Se a propriedade tem o mesmo valor nas duas variantes, o Braid não sabe que o valor antigo vinha do componente e o mantém como se fosse seu. Para usar o da biblioteca, mude a propriedade na instância depois da troca.
 
 | Gatilho | Comportamento na reprodução |
 | --- | --- |

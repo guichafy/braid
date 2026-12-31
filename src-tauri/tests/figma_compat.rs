@@ -1,6 +1,8 @@
 //! Explicit checks against the user's local Figma exports. Never fall back to samples.
 #[path = "support/figma.rs"]
 mod figma;
+#[path = "support/figma_prototype.rs"]
+mod figma_prototype;
 use std::{env, path::PathBuf};
 
 fn file(variable: &str, expected: &str) -> figma::Check<PathBuf> {
@@ -47,5 +49,15 @@ fn local_fig_image_recovery() -> figma::Check {
 fn external_clipboard() -> figma::Check {
     let path = file("BRAID_CLIPBOARD", "um arquivo HTML copiado do Figma")?;
     figma::clipboard(&path)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "BRAID_PROTOTYPE_DIR"]
+fn write_prototype_files() -> figma::Check {
+    let folder = env::var_os("BRAID_PROTOTYPE_DIR").map(PathBuf::from).filter(|path| path.is_absolute())
+        .ok_or("Defina BRAID_PROTOTYPE_DIR com o caminho absoluto de uma pasta fora do repositório.")?;
+    figma_prototype::write_all(&folder)?;
+    println!("Arquivos gravados em {}. Siga a tabela de docs/testes-e-qualidade.md.", folder.display());
     Ok(())
 }

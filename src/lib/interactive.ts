@@ -43,7 +43,8 @@ const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a ?? null) ==
 
 /** Links without the fields that change when a component link is shown in an instance. */
 const linkKeys = (links: PrototypeLink[] = []) =>
-  links.map((link) => [link.trigger, link.action, link.destinationId, link.transition, link.durationMs, link.easing, link.timeoutMs]);
+  links.map((link) => [link.trigger, link.action, link.destinationId, link.transition, link.durationMs, link.easing, link.timeoutMs, link.keyCodes,
+    (link.source as { actions?: unknown } | null | undefined)?.actions]);
 
 /** Figma finds the changes of an instance in another variant by the layer names of the component. */
 function matching(from: FigNode, index: number, to: FigNode): number {
@@ -53,74 +54,188 @@ function matching(from: FigNode, index: number, to: FigNode): number {
     child.name === name && to.children.slice(0, at).filter((other) => other.name === name).length === occurrence);
 }
 
-const LOOK = ["visible", "opacity", "rotation", "blendMode", "cornerRadius", "cornerRadii", "fills", "strokes", "strokeWeight", "effects", "clipsContent", "arc", "mirror"] as const;
+/** A change in these stays only where the two variants had the same value, as Figma documents. Each group is one property. */
+const LOOK = [["visible"], ["opacity"], ["rotation"], ["blendMode"], ["cornerRadius", "cornerRadii"], ["fills", "fillStyle"], ["strokes", "strokeStyle"],
+  ["strokeWeight"], ["effects"], ["clipsContent"], ["arc"], ["mirror"], ["vectorPaths"]];
+/** Figma does not say what it does with these, so that a change in them always stays is a choice of Braid. */
+const PLACE = ["layoutPositioning", "constraints", "isMask", "maskType", "liveControl", "activeModes"] as const;
+const CELL = ["columnAnchor", "rowAnchor", "columnSpan", "rowSpan"] as const;
+/** An instance does not say that it leaves these to its component, so only another value is a change. */
+const SETTINGS = ["scrollDirection", "scrollBehavior", "scrollOffset", "overlayPositionType", "overlayBackgroundInteraction", "overlayBackgroundAppearance"] as const;
+/** The multiple of the font size decides the pixels when there is one. */
+const MEASURES = [["lineHeight", "lineHeightRatio"], ["letterSpacing", "letterSpacingRatio"]] as const;
 
 /** A value by a name that comes from the file, which can be the name of a member that every object has. */
 export const own = <T>(values: Record<string, T> | undefined, name: string): T | undefined =>
   (values && Object.hasOwn(values, name) ? values[name] : undefined);
 
-/** The IDs bound to a field: its own or, in `fills` and `strokes`, one for each paint. */
-const idsOf = ({ variableBindings = {} }: FigNode, field: string) =>
-  Object.fromEntries(Object.entries(variableBindings).filter(([key]) => key.split("/")[0] === field));
+const PROPERTIES: Record<string, string> = { fill: "fills", stroke: "strokes", characters: "textdata", text: "textdata", itemspacing: "spacing" };
 
-/** Names repeat, so the name and the ID of a binding always come from the same layer. */
-function carryBindings(layer: FigNode, base: FigNode, next: FigNode, out: FigNode) {
-  out.boundVariables = { ...next.boundVariables };
-  out.variableBindings = { ...next.variableBindings };
-  const bound = [...Object.keys(layer.boundVariables ?? {}), ...Object.keys(layer.variableBindings ?? {}).map((key) => key.split("/")[0])];
-  for (const field of new Set(["fills", "strokes", ...bound])) {
-    const paints = field === "fills" || field === "strokes";
-    const [name, before] = [layer, base].map((node) => (paints ? node[field] : own(node.boundVariables, field)));
-    const ids = idsOf(layer, field);
-    // A layer without an ID may just not repeat the one of its component.
-    if (same(name, before) && (!Object.keys(ids).length || same(ids, idsOf(base, field)))) continue;
-    for (const key of Object.keys(idsOf(next, field))) delete out.variableBindings[key];
-    Object.assign(out.variableBindings, ids);
-    if (paints) out[field] = layer[field];
-    else if (typeof name === "string") out.boundVariables[field] = name;
-  }
+/** The property a variable sets. Figma and the editor write the same one in different ways, and the four corners are one property. */
+function propertyOf(field: string): string {
+  const name = field.split("/")[0].replace(/_/g, "").toLowerCase();
+  return name.endsWith("cornerradius") ? "cornerradius" : own(PROPERTIES, name) ?? name;
 }
 
-/** `next` with what `layer` changed in relation to `base`, its layer in the component. */
-function withChanges(layer: FigNode, base: FigNode, next: FigNode): FigNode {
-  const out: FigNode = { ...next };
-  for (const field of LOOK) if (!same(layer[field], base[field])) Object.assign(out, { [field]: layer[field] });
-  if (layer.text && base.text && next.text) {
-    const text = { ...next.text };
-    for (const key of Object.keys(layer.text) as (keyof typeof text)[]) {
-      if (!same(layer.text[key], base.text[key])) Object.assign(text, { [key]: layer.text[key] });
+/** The name and the IDs of the variables of each property, by the field they are saved in. */
+function variablesOf({ boundVariables, variableBindings }: FigNode) {
+  const out = new Map<string, { names: Record<string, unknown>; ids: Record<string, unknown> }>();
+  for (const [kind, values] of [["names", boundVariables], ["ids", variableBindings]] as const) {
+    for (const field of Object.keys(values ?? {}).sort()) {
+      const property = propertyOf(field);
+      if (!out.has(property)) out.set(property, { names: {}, ids: {} });
+      out.get(property)![kind][field] = values![field];
     }
-    out.text = text;
   }
-  // The difference also covers what the layout moved, such as a label centered in a wider button.
-  out.width = Math.max(0, next.width + layer.width - base.width);
-  out.height = Math.max(0, next.height + layer.height - base.height);
-  if (same(base.vectorPaths, next.vectorPaths)) out.vectorPaths = layer.vectorPaths;
-  if (!same(linkKeys(layer.interactions), linkKeys(base.interactions))) out.interactions = layer.interactions;
-  carryBindings(layer, base, next, out);
   return out;
 }
 
-function carry(layer: FigNode | null, base: FigNode | null, next: FigNode, hostId: string): FigNode {
-  const id = `${hostId}/${next.id}`;
-  if (!layer || !base || layer.nodeType !== base.nodeType || layer.nodeType !== next.nodeType) {
-    return { ...next, id, children: next.children.map((child) => carry(null, null, child, hostId)) };
+function takeVariables(node: FigNode, from: FigNode, property: string) {
+  for (const field of ["boundVariables", "variableBindings"] as const) {
+    const [others, taken] = [node, from].map((item) => Object.entries(item[field] ?? {}).filter(([key]) => (propertyOf(key) === property) === (item === from)));
+    Object.assign(node, { [field]: Object.fromEntries([...others, ...taken]) });
   }
-  const position = { x: next.x + layer.x - base.x, y: next.y + layer.y - base.y };
-  // The person chose another component for this inner instance.
-  if (layer.instanceRef?.symbolId !== base.instanceRef?.symbolId) return { ...layer, ...position };
-  return { ...withChanges(layer, base, next), ...position, id, name: layer.name, children: carryChildren(layer, base, next, hostId) };
 }
 
-function carryChildren(layer: FigNode, base: FigNode, next: FigNode, hostId: string): FigNode[] {
-  const sources = new Map<number, number>();
-  if (layer.children.length === base.children.length) {
-    base.children.forEach((_, index) => sources.set(matching(base, index, next), index));
+/** Whether a layer has another width or height than in the component and, if so, whether it keeps it in the variant. */
+type Resized = Partial<Record<"width" | "height", boolean>>;
+
+/** One measure of a layer in the variant. What the layout or the words added to a `derived` one goes along. */
+const along = (before: number, after: number, mine: number, around?: boolean, derived = false) =>
+  around === false ? after : before === after ? mine : around || derived ? after + (mine - before) : after;
+
+const hugs = ({ autoLayout: flow }: FigNode) => {
+  const [primary, counter] = [flow?.primarySizing === "AUTO", flow?.counterSizing === "AUTO"];
+  return flow?.mode === "VERTICAL" ? { width: counter, height: primary } : { width: primary, height: counter };
+};
+
+/**
+ * `next` with what `layer` changed in relation to `base`, its layer in the component. `carry_changes` in
+ * `src-tauri/src/editor/components.rs` has the same rule for the file. Both read `tests/variant-cases.json`.
+ */
+function withChanges(layer: FigNode, base: FigNode, next: FigNode, around: Resized = {}): FigNode {
+  const [mine, was, is] = [layer, base, next].map(variablesOf);
+  const sameVariables = (property: string) => same(was.get(property), is.get(property));
+  const ownVariables = (property: string) => {
+    const [now, before] = [mine, was].map((variables) => variables.get(property) ?? { names: {}, ids: {} });
+    // Without an ID, a layer may just not repeat the one of its component.
+    return !same(now.names, before.names) || !!Object.keys(now.ids).length && !same(now.ids, before.ids);
+  };
+  const stays = new Map<string, boolean>();
+  /** `after` with the fields of `from` where the two variants agree, also in the variable: a value never ends with the one of another layer. */
+  const settle = <T extends object>(from: T, before: T, after: T, groups: string[][]): T => {
+    const out = { ...after };
+    for (const fields of groups as (keyof T & string)[][]) {
+      const property = propertyOf(fields[0]);
+      const kept = sameVariables(property) && fields.every((field) => same(before[field], after[field]));
+      stays.set(property, kept);
+      if (kept) for (const field of fields) out[field] = from[field];
+    }
+    return out;
+  };
+  const each = (...parts: object[]) => [...new Set(parts.flatMap(Object.keys))].map((field) => [field]);
+
+  const out = settle(layer, base, next, LOOK);
+  for (const field of PLACE) if (!same(layer[field], base[field])) Object.assign(out, { [field]: layer[field] });
+  for (const field of SETTINGS) if (layer[field] != null && !same(layer[field], base[field])) Object.assign(out, { [field]: layer[field] });
+  if (layer.grid) {
+    const cell = CELL.filter((field) => !same(layer.grid![field], base.grid?.[field])).map((field) => [field, layer.grid![field]]);
+    const tracks = base.grid && next.grid ? settle(layer.grid, base.grid, next.grid, [["columns"], ["rows"], ["columnGap"], ["rowGap"]]) : next.grid;
+    if (tracks || cell.length) out.grid = { columns: [], rows: [], columnGap: 0, rowGap: 0, columnSpan: 1, rowSpan: 1, ...tracks, ...Object.fromEntries(cell) };
   }
-  return next.children.map((child, at) => {
-    const index = sources.get(at);
-    return index === undefined ? carry(null, null, child, hostId) : carry(layer.children[index], base.children[index], child, hostId);
+  if (layer.autoLayout && base.autoLayout && next.autoLayout) {
+    out.autoLayout = settle(layer.autoLayout, base.autoLayout, next.autoLayout, each(layer.autoLayout, base.autoLayout, next.autoLayout));
+  } else if (same(base.autoLayout, next.autoLayout)) out.autoLayout = layer.autoLayout;
+  let typed = false;
+  if (layer.text && base.text && next.text) {
+    const [own, before, after] = [layer.text, base.text, next.text];
+    const text = out.text = settle(own, before, after, each(own, before, after));
+    for (const [pixels, ratio] of MEASURES) {
+      const kept = sameVariables(propertyOf(pixels)) && same(before[ratio], after[ratio]) && (before[ratio] != null || same(before[pixels], after[pixels]));
+      const from = kept ? own : after;
+      stays.set(propertyOf(pixels), kept);
+      text[ratio] = from[ratio];
+      text[pixels] = from[ratio] == null ? from[pixels] : Math.round(from[ratio] * text.fontSize * 100) / 100;
+    }
+    typed = own.characters !== before.characters || ownVariables("textdata");
+    // The styles of a part describe the words they came with.
+    const kept = typed || before.characters === after.characters && same(before.styledSegments ?? [], after.styledSegments ?? []) && sameVariables("textdata");
+    const { characters, styledSegments = [] } = kept ? own : after;
+    Object.assign(text, { characters, styledSegments });
+    stays.set("textdata", kept);
+  }
+  const [inLayer, inVariant] = [hugs(layer), hugs(out)];
+  for (const side of ["width", "height"] as const) {
+    const derived = typed || inLayer[side] && inVariant[side];
+    out[side] = sameVariables(side) ? Math.max(0, along(base[side], next[side], layer[side], around[side], derived)) : next[side];
+    stays.set(side, sameVariables(side) && (base[side] === next[side] || out[side] !== next[side]));
+  }
+  if (!same(linkKeys(layer.interactions), linkKeys(base.interactions))) out.interactions = layer.interactions;
+  for (const property of new Set([...mine.keys(), ...is.keys()])) {
+    if ((stays.get(property) ?? sameVariables(property)) && (!sameVariables(property) || ownVariables(property))) takeVariables(out, layer, property);
+  }
+  return out;
+}
+
+const symbolOf = (node: FigNode) => node.instanceRef?.symbolId;
+
+function carry(layer: FigNode | null, base: FigNode | null, next: FigNode, hostId: string, around: Resized = {}): FigNode {
+  const id = `${hostId}/${next.id}`;
+  const fresh = () => next.children.map((child) => carry(null, null, child, hostId));
+  if (!layer || !base || layer.nodeType !== base.nodeType || layer.nodeType !== next.nodeType) return { ...next, id, children: fresh() };
+  const changed = {
+    ...withChanges(layer, base, next, around), name: layer.name,
+    x: along(base.x, next.x, layer.x, around.width), y: along(base.y, next.y, layer.y, around.height),
+  };
+  if (symbolOf(layer) === symbolOf(base)) return { ...changed, id, children: carryChildren(layer, base, next, changed, hostId) };
+  if (symbolOf(base) !== symbolOf(next)) return { ...changed, id, children: fresh() };
+  // The person chose another component for this inner instance.
+  const { instanceRef, componentKey, variantProperties, children } = layer;
+  return { ...changed, id: layer.id, instanceRef, componentKey, variantProperties, children };
+}
+
+function carryChildren(layer: FigNode, base: FigNode, next: FigNode, shown: FigNode, hostId: string): FigNode[] {
+  const places = new Map<string, number[]>();
+  if (layer.children.length === base.children.length) {
+    base.children.forEach(({ name }, index) => places.set(name, places.get(name) ?? []).get(name)!.push(index));
+  }
+  places.forEach((indexes) => indexes.reverse());
+  const resized = (side: "width" | "height") => (layer[side] === base[side] ? undefined : shown[side] !== next[side]);
+  const around = { width: resized("width"), height: resized("height") };
+  return next.children.map((child) => {
+    const index = places.get(child.name)?.pop();
+    return index === undefined ? carry(null, null, child, hostId) : carry(layer.children[index], base.children[index], child, hostId, around);
   });
+}
+
+/** Words whose layer has no counterpart in the same place go to the text layer with the same name, when each variant has only one. */
+function placeWords(host: FigNode, current: FigNode, variant: FigNode, children: FigNode[]) {
+  const count = (root: FigNode, texts = new Map<string, number>()) => {
+    if (root.text) texts.set(root.name, (texts.get(root.name) ?? 0) + 1);
+    root.children.forEach((child) => count(child, texts));
+    return texts;
+  };
+  const [before, after] = [count(current), count(variant)];
+  const words = new Map<string, { layer: FigNode; base: FigNode }>();
+  const collect = (layers: FigNode[], bases: FigNode[]) => layers.length === bases.length && bases.forEach((base, index) => {
+    const layer = layers[index];
+    const typed = layer.text && base.text && layer.text.characters !== base.text.characters;
+    if (typed && before.get(base.name) === 1 && after.get(base.name) === 1) words.set(base.name, { layer, base });
+    if (symbolOf(layer) === symbolOf(base)) collect(layer.children, base.children);
+  });
+  collect(host.children, current.children);
+  const place = (next: FigNode, node: FigNode) => {
+    const { layer, base } = words.get(next.name) ?? {};
+    if (layer?.text && base && node.text && node.text.characters !== layer.text.characters) {
+      const { characters, styledSegments = [] } = layer.text;
+      node.text = { ...node.text, characters, styledSegments };
+      node.width = Math.max(0, node.width + layer.width - base.width);
+      node.height = Math.max(0, node.height + layer.height - base.height);
+      takeVariables(node, layer, "textdata");
+    }
+    if (symbolOf(next) === symbolOf(node)) next.children.forEach((child, index) => place(child, node.children[index]));
+  };
+  if (words.size) variant.children.forEach((child, index) => place(child, children[index]));
 }
 
 /** Without Auto Layout in the player, the constraint says which side of the instance stays in place. */
@@ -129,6 +244,9 @@ const shift = (constraint: string | undefined, growth: number) =>
 
 function swapped(host: FigNode, variant: FigNode, current: FigNode | null): FigNode {
   const look = current ? withChanges(host, current, variant) : variant;
+  const children = current ? carryChildren(host, current, variant, look, host.id) : variant.children.map((child) => carry(null, null, child, host.id));
+  if (current) placeWords(host, current, variant, children);
+  const { columnAnchor, rowAnchor, columnSpan = 1, rowSpan = 1 } = host.grid ?? {};
   return {
     ...look,
     id: host.id, docId: host.docId, name: host.name, nodeType: "INSTANCE", flowStart: host.flowStart,
@@ -137,8 +255,9 @@ function swapped(host: FigNode, variant: FigNode, current: FigNode | null): FigN
     constraints: host.constraints, layoutPositioning: host.layoutPositioning, isMask: host.isMask, maskType: host.maskType,
     scrollBehavior: host.scrollBehavior,
     liveControl: host.liveControl,
+    grid: !host.grid ? look.grid : { columns: [], rows: [], columnGap: 0, rowGap: 0, ...look.grid, columnAnchor, rowAnchor, columnSpan, rowSpan },
     instanceRef: { ...host.instanceRef!, symbolId: variant.id, componentName: variant.name, componentKey: variant.componentKey ?? host.instanceRef!.componentKey },
-    children: current ? carryChildren(host, current, variant, host.id) : variant.children.map((child) => carry(null, null, child, host.id)),
+    children,
   };
 }
 

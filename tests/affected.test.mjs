@@ -88,6 +88,8 @@ test("Rust combines module filters, local integrations and a single round-trip r
   assert.deepEqual(affectedCommands(["src-tauri/src/editor/mod.rs", "src-tauri/src/figma/grid.rs", "src-tauri/src/editor/images.rs"]), [
     ...quick, `${cargo} editor:: figma::`, "pnpm test:figma",
   ]);
+  // Node reads the same cases, in `pnpm test`.
+  assert.deepEqual(affectedCommands(["tests/variant-cases.json"]), [...quick, `${cargo} figma::`, "pnpm test:figma"]);
   assert.deepEqual(affectedCommands(["src-tauri/src/dev_server/mod.rs"]), [...quick, `${cargo} dev_server::`]);
   assert.deepEqual(affectedCommands(["src-tauri/src/prompt_tests.rs"]), [...quick, `${cargo} prompt_tests::`]);
   assert.deepEqual(affectedCommands(["src-tauri/templates/web/common/a.ts"]), [...quick, `${cargo} workspace::web_app::`]);

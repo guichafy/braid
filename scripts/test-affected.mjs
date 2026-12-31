@@ -36,6 +36,7 @@ const areas = [
   [/^(src-tauri\/(templates\/web|src\/workspace\/web_app)\/|scripts\/test-web-app\.mjs$)/, [], "workspace::web_app"],
   [/^scripts\/test-fast-refresh\.mjs$/, [], "fast_refresh"],
   [/^src-tauri\/src\/prompt_tests\.rs$/, [], "prompt_tests"],
+  [/^tests\/variant-cases\.json$/, [], "figma"],
   [/\.md$|^(docs\/assets\/|\.agents\/|tests\/[^/]+\.test\.mjs$|scripts\/[^/]+\.mjs$)/, []],
   [/^src\/(prototype\/|lib\/(interactive|presentation|prototype|prototypeActions|prototypeEdges|prototypeState)\.ts$)/, ["prototype", "interactive", "grid-prototype", "html-export"]],
   [/^src\/canvas\/exporter\.ts$/, ["rendering", "masks", "tiles", "grid-renderers", "html-export"]],

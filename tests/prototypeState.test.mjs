@@ -739,6 +739,33 @@ test("a gesture that ends under another one leaves nothing behind", () => {
   assert.equal(shown(release(over, "ON_PRESS")), "true/Hover");
 });
 
+test("a replaced gesture stays replaced when another one follows its variable to the same variant", () => {
+  const text = (textValue) => ({ value: { textValue } });
+  const all = ["AH", "AP", "BR", "BP"];
+  const host = node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:83" }, children: [node(150, { name: "Box" })],
+    variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Kind", value: alias(17) }] } } } });
+  const file = { ...doc, variables: [...doc.variables, variable(17, "kind", "STRING", "B")],
+    internalSets: [node(80, { isComponentSet: true, children: all.map(([Kind, Look], i) =>
+      node(81 + i, { nodeType: "SYMBOL", variantProperties: { Kind, Look }, children: [node(91 + i, { name: "Box" })] })) })],
+    pages: [node(1, { children: [node(2, { children: [host,
+      ...["A", "C"].map((kind, i) => node(60 + i, { interactions: [link(set(17, text(kind)))] }))] })] })] };
+  const swap = (state, trigger, to) => {
+    host.interactions = [{ ...newLink("1:" + (81 + all.indexOf(to))), trigger, action: "SWAP_STATE" }];
+    return fireAt(state, file, "1:50", trigger);
+  };
+  const shown = (state) => all[Number(shownScreen(file, state).children[0].instanceRef.symbolId.slice(2)) - 81];
+  let state = fireAt(start("1:2"), file, "1:61", "ON_CLICK");
+  for (const [trigger, to] of [["ON_CLICK", "BP"], ["ON_PRESS", "AP"], ["AFTER_TIMEOUT", "BR"], ["ON_HOVER", "BP"]]) {
+    state = swap(state, trigger, to);
+    assert.equal(shown(state), to);
+  }
+  state = fireAt(state, file, "1:60", "ON_CLICK");
+  assert.equal(shown(state), "AP", "the hover follows the variable");
+  state = releaseHeld(state, file, "ON_PRESS");
+  assert.equal(shown(state), "AP");
+  assert.equal(shown(releaseHeld(state, file, "ON_HOVER")), "BR");
+});
+
 test("in any order of gestures, lasting swaps and variable actions, the last one to write wins", () => {
   let seed = 158;
   const random = (count) => (seed = (seed * 48271) % 2147483647) % count;
@@ -781,7 +808,7 @@ test("in any order of gestures, lasting swaps and variable actions, the last one
       } else if ([...held, ...replaced].some((item) => item.trigger === trigger)) {
         state = release(state, trigger);
         [held, replaced] = [held, replaced].map((items) => items.filter((item) => item.trigger !== trigger));
-      } else if (to === now || [...held, ...replaced].some((item) => item.to === to)) continue;
+      } else if (to === now || [...(trigger === "ON_CLICK" ? [] : held), ...replaced].some((item) => item.to === to)) continue;
       else {
         state = swap(state, trigger, to);
         const chose = checked(to, now.split("/")[0]) !== to;
@@ -984,7 +1011,7 @@ test("restoring finds the saved variant inside the variant that is around it", (
   const all = (state) => restoreValues(state, file);
   const one = (state) => set(state, "checked", undefined);
   // The variable opens the card of the second screen, which no gesture and no change has touched.
-  const opened = stepTo(set(start("1:2"), "look", "Open"), "1:6");
+  const opened = stepTo(set(start("1:2"), "look", "Open"), "1:6", file);
   assert.deepEqual([shown(opened), opened.variants["1:52"]], [[72, 31], undefined]);
   const ticked = set(opened, "checked", true);
   assert.deepEqual(shown(ticked), [72, 32]);
@@ -1001,11 +1028,20 @@ test("restoring finds the saved variant inside the variant that is around it", (
   assert.deepEqual([shown(over), shown(release(set(over, "look", "Nope")))], [[73, 31], [72, 31]]);
 
   // Leaving the screen ends the hover, and what was inside it does not wait for the next one.
-  const away = stepTo(hovered, "1:6");
+  const away = stepTo(hovered, "1:6", file);
   for (const next of [one(away), all(away), set(away, "checked", false)]) {
-    assert.deepEqual(shown(fire(stepTo(next, "1:2"), 0, "ON_HOVER")), [73, 31]);
+    assert.deepEqual(shown(fire(stepTo(next, "1:2", file), 0, "ON_HOVER")), [73, 31]);
   }
-  assert.deepEqual(shown(fire(stepTo(away, "1:2"), 0, "ON_HOVER")), [73, 32]);
+  assert.deepEqual(shown(fire(stepTo(away, "1:2", file), 0, "ON_HOVER")), [73, 32]);
+
+  // The layers also leave when the hover shows the variant of the document, where they have the IDs of the document.
+  const other = nested();
+  const [card] = other.file.pages[0].children[0].children;
+  card.interactions = [{ ...newLink("1:71"), trigger: "ON_HOVER", action: "SWAP_STATE" }];
+  const over71 = other.set(other.fire(other.set(start("1:2"), "look", "Open"), 0, "ON_HOVER"), "checked", true);
+  assert.deepEqual(other.shown(over71), [71, 32]);
+  const returned = stepTo(other.set(stepTo(over71, "1:6", other.file), "checked", undefined), "1:2", other.file);
+  assert.deepEqual(other.shown(other.fire(returned, 0, "ON_HOVER")), [71, 31]);
 
   // A swap that lasts still stays in both.
   for (const state of [opened, fire(start("1:2"), 0, "ON_HOVER")]) {
@@ -1047,7 +1083,7 @@ test("after a restore, the screen is the same as if the variable had never chang
         open: (state) => set(state, "look", "Open"), close: (state) => set(state, "look", "Default"),
       }),
       ...(!swaps && !odd && { "restore look": (state) => set(state, "look", undefined) }),
-      ...(!odd && { go: (state) => stepTo(state, state.current === "1:2" ? "1:6" : "1:2") }),
+      ...(!odd && { go: (state) => stepTo(state, state.current === "1:2" ? "1:6" : "1:2", file) }),
       restore: (state) => restoreValues(state, file),
     };
     const names = Object.keys(events);
@@ -1083,17 +1119,22 @@ test("a swapped layer takes the name and the ID of each binding from the same pl
     variableBindings: { opacity: field.id, "fills/0": field.id } });
   const own = { name: "count", id: "1:19" };
   const file = { ...doc, id: "file", internalSets: [node(30, { isComponentSet: true, children: [
-    symbol(31, { name: "count", id: "1:18" }), symbol(32, { name: "size", id: "1:16" }),
+    symbol(31, { name: "count", id: "1:18" }), symbol(32, { name: "size", id: "1:16" }), symbol(33, { name: "count", id: "1:18" }),
   ] })], variables: [variable(16, "size", "FLOAT", 0.9), variable(18, "count", "FLOAT", 0.1), variable(19, "count", "FLOAT", 0.5)],
   pages: [node(1, { children: [node(2, { children: [{ ...symbol(50, own), nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" } }] })] })] };
-  const [shown] = shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} }, variants: { "1:50": "1:32" } }).children;
+  const swapped = (variant) => shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} }, variants: { "1:50": variant } }).children[0];
+  const shown = swapped("1:33");
   assert.equal(shown.opacity, 0.5);
   assert.deepEqual([shown.boundVariables, shown.variableBindings], [{ opacity: "count" }, { opacity: "1:19", "fills/0": "1:19" }]);
   assert.equal(shown.fills[0].boundVariable, "count");
-  // Without a change of its own, the instance follows the new variant.
+  // Where the variants have different variables, the instance follows the new one, with or without a variable of its own.
+  const follows = () => {
+    const { opacity, variableBindings, fills } = swapped("1:32");
+    assert.deepEqual([opacity, variableBindings, fills[0].boundVariable], [0.9, { opacity: "1:16", "fills/0": "1:16" }, "size"]);
+  };
+  follows();
   Object.assign(file.pages[0].children[0].children[0], symbol(50, { name: "count", id: "1:18" }), { nodeType: "INSTANCE" });
-  const [follows] = shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} }, variants: { "1:50": "1:32" } }).children;
-  assert.deepEqual([follows.opacity, follows.variableBindings, follows.fills[0].boundVariable], [0.9, { opacity: "1:16", "fills/0": "1:16" }, "size"]);
+  follows();
 });
 
 test("a name from the file that every object has does not break a screen", () => {

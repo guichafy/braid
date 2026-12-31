@@ -23,6 +23,7 @@
     "test:compat": "node scripts/compat.mjs all",
     "test:compat:watch": "node --watch-path=src-tauri/src --watch-path=src-tauri/tests --watch-path=scripts/compat.mjs --watch-preserve-output scripts/compat.mjs all",
     "test:compat:figma": "node scripts/compat.mjs figma",
+    "test:compat:prototype": "node scripts/compat.mjs prototype",
     "audit:template": "node scripts/audit-template.mjs",
     "fixtures:figma": "cargo run --manifest-path src-tauri/Cargo.toml --locked --example generate_figma_fixtures",
     "test:studio": "pnpm run build && playwright test --config tests/studio/playwright.config.mjs",

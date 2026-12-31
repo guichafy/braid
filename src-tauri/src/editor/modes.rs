@@ -654,6 +654,23 @@ pub fn apply_variable_mode_to_node(
     Ok(mutated)
 }
 
+/// Give `node`, a component, the values that its variables have where `node_id` stands.
+pub(super) fn resolve_in_place_of(documents: &[ParsedFigDocument], doc: &ParsedFigDocument, node_id: &str, node: &mut FigNode) {
+    fn find(node: &FigNode, id: &str, outer: &ModeScope) -> Option<ModeScope> {
+        let scope = outer.at(node);
+        if node.id == id {
+            return Some(scope);
+        }
+        node.children.iter().find_map(|child| find(child, id, &scope))
+    }
+    let default = ModeScope::default();
+    let scope = doc.pages.iter().find_map(|page| find(page, node_id, &default)).unwrap_or_default();
+    if scope.fallback.is_some() || !scope.modes.is_empty() {
+        let env = VariableEnv::from_documents(documents);
+        apply_resolved_modes_walk(node, (&env, &default), (&env, &scope), None, &mut Vec::new());
+    }
+}
+
 fn refresh_pages(
     pages: &mut crate::figma::parser::Pages,
     before: &VariableEnv<'_>,
@@ -920,6 +937,38 @@ mod tests {
         assert_eq!(frame.children[0].text.as_ref().unwrap().font_family, "JetBrains Mono");
         // taffy must reposition the child using updated padding_left
         assert_eq!(frame.children[0].x, 14.0);
+    }
+
+    #[test]
+    fn a_variant_chosen_in_another_mode_brings_its_own_variables_in_the_values_of_that_mode() {
+        use crate::editor::components::{instantiate_symbol_in_doc, switch_instance_variant};
+        let mut doc = multi_collection_doc();
+        let (doc_id, screen) = (doc.id.clone(), doc.pages[0].children[0].id.clone());
+        let mut set = doc.pages[0].children[0].clone();
+        set.id = "1:50".into();
+        set.is_component_set = true;
+        set.children = [("1:51", "Normal", "color/foreground", "#FAFAFA"), ("1:52", "Ativo", "color/background", "#09090B")].map(|(id, state, token, hex)| {
+            let mut variant = doc.pages[0].children[0].clone();
+            (variant.id, variant.node_type) = (id.into(), "SYMBOL".into());
+            variant.variant_properties = HashMap::from([("Estado".into(), state.into())]);
+            variant.fills[0].bound_variable = Some(token.into());
+            variant.fills[0].color = parse_hex_color(hex);
+            variant.children.clear();
+            variant
+        }).into();
+        doc.pages[0].children.push(set.clone());
+        let id = instantiate_symbol_in_doc(&mut doc, &screen, &set, &doc_id, 0.0, 0.0).unwrap();
+        for (collection, mode) in [("10:1", "light"), ("10:2", "lyra")] {
+            apply_collection_mode_to_node(&[doc.clone()], &mut doc, &screen, collection, mode, None).unwrap();
+        }
+        let look = |doc: &ParsedFigDocument| {
+            let node = crate::figma::parser::find_node(doc, &id).unwrap();
+            (node.fills[0].color.as_ref().unwrap().to_hex(), node.fills[0].bound_variable.clone().unwrap(), node.corner_radius)
+        };
+        assert_eq!(look(&doc), ("#09090B".into(), "color/foreground".into(), 0.0));
+        let mut docs = [doc];
+        switch_instance_variant(&mut docs, 0, &id, &HashMap::from([("Estado".into(), "Ativo".into())])).unwrap();
+        assert_eq!(look(&docs[0]), ("#FFFFFF".into(), "color/background".into(), 0.0));
     }
 
     #[test]

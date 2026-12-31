@@ -1,0 +1,458 @@
+{
+  "about": "Swapping the variant of an instance. Read by tests/interactive.test.mjs (playback) and src-tauri/src/figma/roundtrip/variants/tests.rs (editing, saving and opening again). `expected` lists only the fields that matter. `playback` replaces some of them on purpose, and `why` says the reason. As Figma documents in \"Apply changes to instances\", a change stays only where the two variants had the same value, and words stay wherever a text layer with the same name does. Figma does not say what happens to links, modes, constraints, masks, the cell in a grid and playback settings: that they always stay is a choice of Braid.",
+  "layer": {
+    "docId": "d", "name": "Botão", "nodeType": "FRAME", "visible": true, "opacity": 1, "x": 0, "y": 0, "width": 100, "height": 40,
+    "cornerRadius": 0, "fills": [], "strokes": [], "strokeWeight": 0, "effects": [], "isComponentSet": false, "boundVariables": {}, "children": []
+  },
+  "text": { "characters": "Pagar", "fontFamily": "Inter", "fontStyle": "Regular", "fontWeight": 400, "fontSize": 12, "textAlign": "LEFT", "styledSegments": [] },
+  "autoLayout": {
+    "mode": "HORIZONTAL", "spacing": 0, "paddingTop": 0, "paddingRight": 0, "paddingBottom": 0, "paddingLeft": 0,
+    "primaryAlign": "MIN", "counterAlign": "MIN", "primarySizing": "FIXED", "counterSizing": "FIXED", "wrap": false
+  },
+  "instanceRef": { "resolution": "local", "sourceDocId": "d", "overrides": {} },
+  "link": { "trigger": "ON_CLICK", "action": "SWAP_STATE", "transition": "INSTANT_TRANSITION", "durationMs": 300, "easing": "OUT_CUBIC" },
+  "cases": [
+    {
+      "name": "words changed in the instance stay, and the others follow the variant",
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Título", "nodeType": "TEXT", "text": { "characters": "Título" } },
+        { "id": "1:13", "name": "Estado", "nodeType": "TEXT", "text": { "characters": "Parado" } }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Título", "nodeType": "TEXT", "text": { "characters": "Título ativo", "fontSize": 16 } },
+        { "id": "1:23", "name": "Estado", "nodeType": "TEXT", "text": { "characters": "Ativo" } }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Título", "nodeType": "TEXT", "text": { "characters": "Pagar Pix" } },
+        { "id": "1:33", "name": "Estado", "nodeType": "TEXT", "text": { "characters": "Parado" } }
+      ] },
+      "expected": { "children": [
+        { "name": "Título", "text": { "characters": "Pagar Pix", "fontSize": 16 } },
+        { "name": "Estado", "text": { "characters": "Ativo" } }
+      ] }
+    },
+    {
+      "name": "a font size stays where the two variants had the same one",
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Rótulo", "nodeType": "TEXT" }] },
+      "to": { "id": "1:21", "children": [{ "id": "1:22", "name": "Rótulo", "nodeType": "TEXT", "text": { "textAlign": "CENTER" } }] },
+      "instance": { "children": [{ "id": "1:32", "name": "Rótulo", "nodeType": "TEXT", "text": { "characters": "Sair", "fontSize": 20 } }] },
+      "expected": { "children": [{ "text": { "characters": "Sair", "fontSize": 20, "textAlign": "CENTER" } }] }
+    },
+    {
+      "name": "a font size leaves where the variants had different ones, and the words stay",
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Rótulo", "nodeType": "TEXT" }] },
+      "to": { "id": "1:21", "children": [{ "id": "1:22", "name": "Rótulo", "nodeType": "TEXT", "text": { "textAlign": "CENTER", "fontSize": 14 } }] },
+      "instance": { "children": [{ "id": "1:32", "name": "Rótulo", "nodeType": "TEXT", "text": { "characters": "Sair", "fontSize": 20 } }] },
+      "expected": { "children": [{ "text": { "characters": "Sair", "fontSize": 14, "textAlign": "CENTER" } }] }
+    },
+    {
+      "name": "line height and letter spacing that are a proportion follow the font size of the variant",
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Rótulo", "nodeType": "TEXT", "text": { "lineHeight": 18, "lineHeightRatio": 1.5, "letterSpacing": 1.2, "letterSpacingRatio": 0.1 } }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Rótulo", "nodeType": "TEXT", "text": { "fontSize": 20, "lineHeight": 30, "lineHeightRatio": 1.5, "letterSpacing": 4, "letterSpacingRatio": 0.2 } }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Rótulo", "nodeType": "TEXT", "text": { "lineHeight": 24, "lineHeightRatio": 2, "letterSpacing": 6, "letterSpacingRatio": 0.5 } }
+      ] },
+      "expected": { "children": [{ "text": { "fontSize": 20, "lineHeight": 40, "lineHeightRatio": 2, "letterSpacing": 4, "letterSpacingRatio": 0.2 } }] }
+    },
+    {
+      "name": "words go to the only text layer with the same name when the variant has it in another group",
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Conteúdo", "children": [
+          { "id": "1:13", "name": "Título", "nodeType": "TEXT", "text": { "characters": "Título" } },
+          { "id": "1:14", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Um" } },
+          { "id": "1:15", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Dois" } }
+        ] }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Cabeçalho", "children": [
+          { "id": "1:23", "name": "Título", "nodeType": "TEXT", "text": { "characters": "Título ativo", "fontSize": 16 } },
+          { "id": "1:24", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Um" } }
+        ] }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Conteúdo", "children": [
+          { "id": "1:33", "name": "Título", "nodeType": "TEXT", "text": { "characters": "Pagar Pix" } },
+          { "id": "1:34", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Primeiro" } },
+          { "id": "1:35", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Dois" } }
+        ] }
+      ] },
+      "expected": { "children": [{ "name": "Cabeçalho", "children": [
+        { "name": "Título", "text": { "characters": "Pagar Pix", "fontSize": 16 } }, { "name": "Item", "text": { "characters": "Um" } }
+      ] }] }
+    },
+    {
+      "name": "words of the instance do not take the style of a part of other words",
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Rótulo", "nodeType": "TEXT", "text": { "characters": "Pagar" } }] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Rótulo", "nodeType": "TEXT", "text": { "characters": "Pagar agora", "styledSegments": [{ "start": 6, "end": 11, "fontWeight": 700 }] } }
+      ] },
+      "instance": { "children": [{ "id": "1:32", "name": "Rótulo", "nodeType": "TEXT", "text": { "characters": "Transferir tudo" } }] },
+      "expected": { "children": [{ "text": { "characters": "Transferir tudo", "styledSegments": [] } }] }
+    },
+    {
+      "name": "layers pair by the names of the component, in order, even when the instance renamed one",
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Um" } },
+        { "id": "1:13", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Dois" } }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Marca", "nodeType": "RECTANGLE" },
+        { "id": "1:23", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Um" } },
+        { "id": "1:24", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Dois" } }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Item", "nodeType": "TEXT", "text": { "characters": "Um" } },
+        { "id": "1:33", "name": "Preço", "nodeType": "TEXT", "text": { "characters": "R$ 10" } }
+      ] },
+      "expected": { "children": [
+        { "name": "Marca" }, { "name": "Item", "text": { "characters": "Um" } }, { "name": "Preço", "text": { "characters": "R$ 10" } }
+      ] }
+    },
+    {
+      "name": "the look changed in the instance and in its layers stays, and the rest follows the variant",
+      "from": { "id": "1:11", "cornerRadius": 4, "strokeWeight": 1, "children": [{ "id": "1:12", "name": "Fundo", "nodeType": "RECTANGLE", "cornerRadius": 2 }] },
+      "to": { "id": "1:21", "cornerRadius": 8, "strokeWeight": 3, "children": [{ "id": "1:22", "name": "Fundo", "nodeType": "RECTANGLE", "cornerRadius": 6 }] },
+      "instance": {
+        "cornerRadius": 4, "strokeWeight": 1, "opacity": 0.5, "rotation": 90,
+        "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 1, "g": 0, "b": 0, "a": 1 } }],
+        "children": [{ "id": "1:32", "name": "Fundo", "nodeType": "RECTANGLE", "cornerRadius": 2, "opacity": 0.25, "visible": false }]
+      },
+      "expected": {
+        "cornerRadius": 8, "strokeWeight": 3, "opacity": 0.5, "rotation": 90,
+        "fills": [{ "paintType": "SOLID", "opacity": 1, "color": { "r": 1, "g": 0, "b": 0, "a": 1 } }],
+        "children": [{ "cornerRadius": 6, "opacity": 0.25, "visible": false }]
+      }
+    },
+    {
+      "name": "a fill stays where the two variants had the same one and leaves where they had different ones",
+      "from": { "id": "1:11", "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 1, "g": 1, "b": 0, "a": 1 } }], "children": [
+        { "id": "1:12", "name": "Fundo", "nodeType": "RECTANGLE", "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 1, "g": 1, "b": 0, "a": 1 } }] }
+      ] },
+      "to": { "id": "1:21", "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 0, "g": 0, "b": 0, "a": 1 } }], "children": [
+        { "id": "1:22", "name": "Fundo", "nodeType": "RECTANGLE", "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 1, "g": 1, "b": 0, "a": 1 } }] }
+      ] },
+      "instance": { "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 1, "g": 0, "b": 0, "a": 1 } }], "children": [
+        { "id": "1:32", "name": "Fundo", "nodeType": "RECTANGLE", "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 0, "g": 1, "b": 0, "a": 1 } }] }
+      ] },
+      "expected": { "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 0, "g": 0, "b": 0, "a": 1 } }], "children": [{ "fills": [{ "paintType": "SOLID", "visible": true, "opacity": 1, "color": { "r": 0, "g": 1, "b": 0, "a": 1 } }] }] }
+    },
+    {
+      "name": "a value and its variable stay together where the two variants had the same ones",
+      "from": { "id": "1:11", "cornerRadius": 4, "boundVariables": { "cornerRadius": "radius/sm" } },
+      "to": { "id": "1:21", "cornerRadius": 4, "opacity": 0.5, "boundVariables": { "cornerRadius": "radius/sm" } },
+      "instance": { "cornerRadius": 8, "boundVariables": { "cornerRadius": "radius/lg" } },
+      "expected": { "cornerRadius": 8, "opacity": 0.5, "boundVariables": { "cornerRadius": "radius/lg" } }
+    },
+    {
+      "name": "a value and its variable leave together where the variants had another value or another variable",
+      "from": { "id": "1:11", "cornerRadius": 4, "boundVariables": { "cornerRadius": "radius/sm" }, "children": [
+        { "id": "1:12", "name": "Fundo", "cornerRadius": 4, "boundVariables": { "cornerRadius": "radius/sm" } }
+      ] },
+      "to": { "id": "1:21", "cornerRadius": 6, "boundVariables": { "cornerRadius": "radius/md" }, "children": [
+        { "id": "1:22", "name": "Fundo", "cornerRadius": 4, "boundVariables": { "cornerRadius": "radius/md" } }
+      ] },
+      "instance": { "cornerRadius": 8, "boundVariables": { "cornerRadius": "radius/lg" }, "children": [
+        { "id": "1:32", "name": "Fundo", "cornerRadius": 8, "boundVariables": { "cornerRadius": "radius/sm" } }
+      ] },
+      "expected": { "cornerRadius": 6, "boundVariables": { "cornerRadius": "radius/md" }, "children": [
+        { "cornerRadius": 4, "boundVariables": { "cornerRadius": "radius/md" } }
+      ] }
+    },
+    {
+      "name": "an instance nobody resized takes the size of the variant, and its place on the page stays",
+      "from": { "id": "1:11" },
+      "to": { "id": "1:21", "width": 120 },
+      "instance": { "x": 30, "y": 50 },
+      "expected": { "x": 30, "y": 50, "width": 120, "height": 40 }
+    },
+    {
+      "name": "a resized instance keeps its width where the two variants had the same one, with what the layout moved inside it",
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Seta", "nodeType": "RECTANGLE", "x": 80, "width": 12 }, { "id": "1:13", "name": "Fundo", "nodeType": "RECTANGLE" }
+      ] },
+      "to": { "id": "1:21", "height": 48, "children": [
+        { "id": "1:22", "name": "Seta", "nodeType": "RECTANGLE", "x": 76, "width": 16 }, { "id": "1:23", "name": "Fundo", "nodeType": "RECTANGLE", "width": 90 }
+      ] },
+      "instance": { "width": 160, "children": [
+        { "id": "1:32", "name": "Seta", "nodeType": "RECTANGLE", "x": 140, "width": 12 }, { "id": "1:33", "name": "Fundo", "nodeType": "RECTANGLE", "width": 160 }
+      ] },
+      "expected": { "width": 160, "height": 48, "children": [{ "x": 136, "width": 16 }, { "x": 0, "width": 150 }] }
+    },
+    {
+      "name": "a resized instance takes the size of the variant where the two had different ones, and its layers too",
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Rótulo", "nodeType": "TEXT", "x": 10, "width": 80 }] },
+      "to": { "id": "1:21", "width": 120, "children": [{ "id": "1:22", "name": "Rótulo", "nodeType": "TEXT", "x": 10, "width": 100 }] },
+      "instance": { "width": 160, "children": [{ "id": "1:32", "name": "Rótulo", "nodeType": "TEXT", "x": 10, "width": 140, "text": { "characters": "Sair" } }] },
+      "expected": { "width": 120, "height": 40, "children": [{ "x": 10, "width": 100, "text": { "characters": "Sair" } }] }
+    },
+    {
+      "name": "the `size` of a variant is a property like any other: what decides is the measure",
+      "from": { "id": "1:11", "variantProperties": { "Estado": "Normal", "size": "md" } },
+      "to": { "id": "1:21", "height": 50, "variantProperties": { "Estado": "Ativo", "size": "lg" } },
+      "instance": { "width": 160, "height": 46 },
+      "expected": { "width": 160, "height": 50 }
+    },
+    {
+      "name": "a layer moved or resized inside the instance stays where the two variants had the same measure",
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Selo", "nodeType": "RECTANGLE" }, { "id": "1:13", "name": "Barra", "nodeType": "RECTANGLE" }, { "id": "1:14", "name": "Igual", "nodeType": "RECTANGLE" }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Selo", "nodeType": "RECTANGLE", "x": 50 }, { "id": "1:23", "name": "Barra", "nodeType": "RECTANGLE", "width": 120 }, { "id": "1:24", "name": "Igual", "nodeType": "RECTANGLE" }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Selo", "nodeType": "RECTANGLE", "x": 10 }, { "id": "1:33", "name": "Barra", "nodeType": "RECTANGLE", "width": 160 },
+        { "id": "1:34", "name": "Igual", "nodeType": "RECTANGLE", "x": 10, "width": 160 }
+      ] },
+      "expected": { "children": [{ "x": 50 }, { "width": 120 }, { "x": 10, "width": 160 }] }
+    },
+    {
+      "name": "boxes that follow the words keep what the words of the instance added to them",
+      "from": { "id": "1:11", "width": 70, "autoLayout": { "paddingLeft": 10, "paddingRight": 10, "primarySizing": "AUTO" }, "children": [
+        { "id": "1:12", "name": "Rótulo", "nodeType": "TEXT", "x": 10, "width": 50 }
+      ] },
+      "to": { "id": "1:21", "width": 90, "autoLayout": { "paddingLeft": 15, "paddingRight": 15, "primarySizing": "AUTO" }, "children": [
+        { "id": "1:22", "name": "Rótulo", "nodeType": "TEXT", "x": 15, "width": 60, "text": { "fontSize": 14 } }
+      ] },
+      "instance": { "width": 140, "autoLayout": { "paddingLeft": 10, "paddingRight": 10, "primarySizing": "AUTO" }, "children": [
+        { "id": "1:32", "name": "Rótulo", "nodeType": "TEXT", "x": 10, "width": 120, "text": { "characters": "Confirmar Pix" } }
+      ] },
+      "expected": { "width": 160, "children": [{ "x": 15, "width": 130, "text": { "characters": "Confirmar Pix", "fontSize": 14 } }] }
+    },
+    {
+      "name": "constraints belong to the instance and decide the side that grows only during playback",
+      "from": { "id": "1:11", "constraints": { "horizontal": "MIN", "vertical": "MIN" } },
+      "to": { "id": "1:21", "width": 120, "constraints": { "horizontal": "MIN", "vertical": "MIN" } },
+      "instance": { "x": 50, "constraints": { "horizontal": "MAX", "vertical": "CENTER" } },
+      "expected": { "x": 50, "constraints": { "horizontal": "MAX", "vertical": "CENTER" } },
+      "playback": {
+        "why": "On the Canvas, swapping a variant never moves the layer. The player has no layout step for constraints, so the swap itself keeps the margin.",
+        "expected": { "x": 30 }
+      }
+    },
+    {
+      "name": "the mask that the instance is and its place in the flow stay",
+      "from": { "id": "1:11" },
+      "to": { "id": "1:21" },
+      "instance": { "isMask": true, "maskType": "LUMINANCE", "layoutPositioning": "ABSOLUTE" },
+      "expected": { "isMask": true, "maskType": "LUMINANCE", "layoutPositioning": "ABSOLUTE" }
+    },
+    {
+      "name": "a layer of the instance keeps its own place in the flow",
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Selo", "nodeType": "RECTANGLE" }] },
+      "to": { "id": "1:21", "children": [{ "id": "1:22", "name": "Selo", "nodeType": "RECTANGLE", "cornerRadius": 4 }] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Selo", "nodeType": "RECTANGLE", "layoutPositioning": "ABSOLUTE" }
+      ] },
+      "expected": { "children": [{ "cornerRadius": 4, "layoutPositioning": "ABSOLUTE" }] }
+    },
+    {
+      "name": "the spacing of an Auto Layout stays where the two variants had the same one, and each property decides on its own",
+      "from": { "id": "1:11", "autoLayout": { "spacing": 8, "paddingLeft": 12 } },
+      "to": { "id": "1:21", "autoLayout": { "spacing": 8, "paddingLeft": 20 } },
+      "instance": { "autoLayout": { "spacing": 16, "paddingLeft": 14 } },
+      "expected": { "autoLayout": { "spacing": 16, "paddingLeft": 20 } }
+    },
+    {
+      "name": "the spacing of an Auto Layout leaves where the variants had different ones",
+      "from": { "id": "1:11", "autoLayout": { "spacing": 8, "paddingLeft": 12 } },
+      "to": { "id": "1:21", "autoLayout": { "spacing": 10, "paddingLeft": 12 } },
+      "instance": { "autoLayout": { "spacing": 16, "paddingLeft": 14 } },
+      "expected": { "autoLayout": { "spacing": 10, "paddingLeft": 14 } }
+    },
+    {
+      "name": "the cell of the instance and of its layers in a grid stays",
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Foto", "nodeType": "RECTANGLE" }] },
+      "to": { "id": "1:21", "children": [{ "id": "1:22", "name": "Foto", "nodeType": "RECTANGLE" }] },
+      "instance": { "grid": { "columns": [], "rows": [], "columnGap": 0, "rowGap": 0, "columnSpan": 2, "rowSpan": 1 }, "children": [
+        { "id": "1:32", "name": "Foto", "nodeType": "RECTANGLE", "grid": { "columns": [], "rows": [], "columnGap": 0, "rowGap": 0, "columnSpan": 1, "rowSpan": 2 } }
+      ] },
+      "expected": { "grid": { "columnSpan": 2, "rowSpan": 1 }, "children": [{ "grid": { "columnSpan": 1, "rowSpan": 2 } }] }
+    },
+    {
+      "name": "the columns and the gaps of a variant that is a grid come with it",
+      "from": { "id": "1:11", "autoLayout": {} },
+      "to": { "id": "1:21", "autoLayout": { "mode": "GRID" }, "grid": {
+        "columns": [{ "id": "1:71", "kind": "FLEX", "value": 1 }, { "id": "1:72", "kind": "FIXED", "value": 40 }], "rows": [{ "id": "1:73", "kind": "FLEX", "value": 1 }],
+        "columnGap": 8, "rowGap": 4, "columnSpan": 1, "rowSpan": 1
+      } },
+      "instance": { "autoLayout": {} },
+      "expected": { "autoLayout": { "mode": "GRID" }, "grid": { "columns": [{ "kind": "FLEX" }, { "kind": "FIXED", "value": 40 }], "columnGap": 8, "rowGap": 4 } }
+    },
+    {
+      "name": "the variable modes chosen for the instance stay",
+      "from": { "id": "1:11" },
+      "to": { "id": "1:21" },
+      "instance": { "activeModes": { "1:70": "1:71" } },
+      "expected": { "activeModes": { "1:70": "1:71" } }
+    },
+    {
+      "name": "the way the instance follows the scroll stays",
+      "from": { "id": "1:11" },
+      "to": { "id": "1:21", "scrollBehavior": "STICKY_SCROLLS" },
+      "instance": { "scrollBehavior": "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" },
+      "expected": { "scrollBehavior": "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" }
+    },
+    {
+      "name": "scrolling and overlay settings that the instance does not change follow the variant",
+      "from": { "id": "1:11", "scrollDirection": "VERTICAL", "overlayPositionType": "TOP_LEFT" },
+      "to": { "id": "1:21", "scrollDirection": "HORIZONTAL", "scrollOffset": { "x": 8, "y": 0 }, "overlayPositionType": "BOTTOM_CENTER", "overlayBackgroundInteraction": "CLOSE_ON_CLICK_OUTSIDE" },
+      "instance": { "scrollDirection": "VERTICAL", "overlayPositionType": "TOP_LEFT" },
+      "expected": { "scrollDirection": "HORIZONTAL", "scrollOffset": { "x": 8, "y": 0 }, "overlayPositionType": "BOTTOM_CENTER", "overlayBackgroundInteraction": "CLOSE_ON_CLICK_OUTSIDE" }
+    },
+    {
+      "name": "scrolling and overlay settings of the instance itself stay",
+      "from": { "id": "1:11" },
+      "to": { "id": "1:21", "scrollDirection": "HORIZONTAL" },
+      "instance": {
+        "scrollDirection": "BOTH", "scrollOffset": { "x": 0, "y": 24 }, "overlayPositionType": "MANUAL", "overlayBackgroundInteraction": "CLOSE_ON_CLICK_OUTSIDE",
+        "overlayBackgroundAppearance": { "backgroundType": "SOLID_COLOR", "backgroundColor": { "r": 0, "g": 0, "b": 0, "a": 0.5 } }
+      },
+      "expected": {
+        "scrollDirection": "BOTH", "scrollOffset": { "x": 0, "y": 24 }, "overlayPositionType": "MANUAL", "overlayBackgroundInteraction": "CLOSE_ON_CLICK_OUTSIDE",
+        "overlayBackgroundAppearance": { "backgroundType": "SOLID_COLOR", "backgroundColor": { "r": 0, "g": 0, "b": 0, "a": 0.5 } }
+      }
+    },
+    {
+      "name": "links that nobody changed follow the variant, in the instance and in its layers",
+      "from": { "id": "1:11", "interactions": [{ "id": "1:91", "destinationId": "1:21" }], "children": [
+        { "id": "1:12", "name": "Seta", "interactions": [{ "id": "1:92", "trigger": "DRAG", "destinationId": "1:21" }] }
+      ] },
+      "to": { "id": "1:21", "interactions": [{ "id": "1:93", "destinationId": "1:11" }], "children": [
+        { "id": "1:22", "name": "Seta", "interactions": [{ "id": "1:94", "trigger": "DRAG", "destinationId": "1:11" }] }
+      ] },
+      "instance": { "interactions": [{ "id": "1:91", "destinationId": "1:21", "inherited": true }], "children": [
+        { "id": "1:32", "name": "Seta", "interactions": [{ "id": "1:92", "trigger": "DRAG", "destinationId": "1:21", "inherited": true }] }
+      ] },
+      "expected": { "interactions": [{ "destinationId": "1:11" }], "children": [{ "interactions": [{ "trigger": "DRAG", "destinationId": "1:11" }] }] }
+    },
+    {
+      "name": "own links stay, in the instance and in its layers",
+      "from": { "id": "1:11", "interactions": [{ "id": "1:91", "destinationId": "1:21" }], "children": [{ "id": "1:12", "name": "Seta" }] },
+      "to": { "id": "1:21", "interactions": [{ "id": "1:93", "destinationId": "1:11" }], "children": [{ "id": "1:22", "name": "Seta" }] },
+      "instance": { "interactions": [{ "id": "1:95", "trigger": "ON_PRESS", "destinationId": "1:21" }], "children": [
+        { "id": "1:32", "name": "Seta", "interactions": [{ "id": "1:96", "trigger": "MOUSE_ENTER", "destinationId": "1:21" }] }
+      ] },
+      "expected": { "interactions": [{ "trigger": "ON_PRESS", "destinationId": "1:21" }], "children": [{ "interactions": [{ "trigger": "MOUSE_ENTER", "destinationId": "1:21" }] }] }
+    },
+    {
+      "name": "an own link stays when only its key differs from the component",
+      "from": { "id": "1:11", "interactions": [{ "id": "1:91", "trigger": "ON_KEY_DOWN", "action": "BACK", "keyCodes": [65],
+        "source": { "event": { "interactionType": "ON_KEY_DOWN", "keyTrigger": { "keyCodes": [65], "triggerDevice": "KEYBOARD" } }, "actions": [{ "connectionType": "BACK" }] } }] },
+      "to": { "id": "1:21", "interactions": [{ "id": "1:93", "trigger": "ON_KEY_DOWN", "action": "BACK", "keyCodes": [65],
+        "source": { "event": { "interactionType": "ON_KEY_DOWN", "keyTrigger": { "keyCodes": [65], "triggerDevice": "KEYBOARD" } }, "actions": [{ "connectionType": "BACK" }] } }] },
+      "instance": { "interactions": [{ "id": "1:91", "trigger": "ON_KEY_DOWN", "action": "BACK", "keyCodes": [66],
+        "source": { "event": { "interactionType": "ON_KEY_DOWN", "keyTrigger": { "keyCodes": [66], "triggerDevice": "KEYBOARD" } }, "actions": [{ "connectionType": "BACK" }] } }] },
+      "expected": { "interactions": [{ "trigger": "ON_KEY_DOWN", "keyCodes": [66] }] }
+    },
+    {
+      "name": "links removed in the instance and in its layers do not come back",
+      "from": { "id": "1:11", "interactions": [{ "id": "1:91", "destinationId": "1:21" }], "children": [
+        { "id": "1:12", "name": "Seta", "interactions": [{ "id": "1:92", "destinationId": "1:21" }] }
+      ] },
+      "to": { "id": "1:21", "interactions": [{ "id": "1:93", "destinationId": "1:11" }], "children": [
+        { "id": "1:22", "name": "Seta", "interactions": [{ "id": "1:94", "destinationId": "1:11" }] }
+      ] },
+      "instance": { "children": [{ "id": "1:32", "name": "Seta" }] },
+      "expected": { "interactions": [], "children": [{ "interactions": [] }] }
+    },
+    {
+      "name": "a nested instance takes the component of the variant and keeps the picture chosen in it",
+      "components": [
+        { "id": "1:41", "name": "Grande", "width": 60, "children": [{ "id": "1:42", "name": "Foto", "nodeType": "RECTANGLE", "width": 60 }] },
+        { "id": "1:43", "name": "Pequeno", "width": 20, "children": [{ "id": "1:44", "name": "Foto", "nodeType": "RECTANGLE", "width": 20 }] }
+      ],
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "A", "nodeType": "INSTANCE", "width": 60, "instanceRef": { "symbolId": "1:41" }, "children": [{ "id": "1:13", "name": "Foto", "nodeType": "RECTANGLE", "width": 60 }] },
+        { "id": "1:14", "name": "B", "nodeType": "INSTANCE", "x": 60, "width": 20, "instanceRef": { "symbolId": "1:43" }, "children": [{ "id": "1:15", "name": "Foto", "nodeType": "RECTANGLE", "width": 20 }] }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "B", "nodeType": "INSTANCE", "width": 60, "instanceRef": { "symbolId": "1:41" }, "children": [{ "id": "1:23", "name": "Foto", "nodeType": "RECTANGLE", "width": 60 }] },
+        { "id": "1:24", "name": "A", "nodeType": "INSTANCE", "x": 60, "width": 20, "instanceRef": { "symbolId": "1:43" }, "children": [{ "id": "1:25", "name": "Foto", "nodeType": "RECTANGLE", "width": 20 }] }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "A", "nodeType": "INSTANCE", "width": 60, "instanceRef": { "symbolId": "1:41" }, "children": [{ "id": "1:33", "name": "Foto", "nodeType": "RECTANGLE", "width": 60, "opacity": 0.25 }] },
+        { "id": "1:34", "name": "B", "nodeType": "INSTANCE", "x": 60, "width": 20, "instanceRef": { "symbolId": "1:43" }, "children": [{ "id": "1:35", "name": "Foto", "nodeType": "RECTANGLE", "width": 20, "opacity": 0.75 }] }
+      ] },
+      "expected": { "children": [
+        { "name": "B", "x": 0, "width": 60, "instanceRef": { "symbolId": "1:41" }, "children": [{ "width": 60, "opacity": 0.75 }] },
+        { "name": "A", "x": 60, "width": 20, "instanceRef": { "symbolId": "1:43" }, "children": [{ "width": 20, "opacity": 0.25 }] }
+      ] }
+    },
+    {
+      "name": "another component chosen for a nested instance stays, in the place of the variant",
+      "components": [
+        { "id": "1:41", "name": "Lupa", "width": 16, "height": 16, "children": [{ "id": "1:42", "name": "Traço", "nodeType": "RECTANGLE", "width": 16, "height": 16 }] },
+        { "id": "1:43", "name": "Mais", "width": 16, "height": 16, "children": [{ "id": "1:44", "name": "Cruz", "nodeType": "RECTANGLE", "width": 8, "height": 16 }] }
+      ],
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "instanceRef": { "symbolId": "1:41" }, "children": [{ "id": "1:13", "name": "Traço", "nodeType": "RECTANGLE", "width": 16, "height": 16 }] }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Ícone", "nodeType": "INSTANCE", "x": 12, "width": 16, "height": 16, "instanceRef": { "symbolId": "1:41" }, "children": [{ "id": "1:23", "name": "Traço", "nodeType": "RECTANGLE", "width": 16, "height": 16 }] }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "instanceRef": { "symbolId": "1:43" }, "children": [{ "id": "1:33", "name": "Cruz", "nodeType": "RECTANGLE", "width": 8, "height": 16 }] }
+      ] },
+      "expected": { "children": [{ "name": "Ícone", "x": 12, "instanceRef": { "symbolId": "1:43" }, "children": [{ "name": "Cruz", "width": 8 }] }] }
+    },
+    {
+      "name": "another component chosen for a nested instance leaves where the variants had different ones",
+      "components": [
+        { "id": "1:41", "name": "Lupa", "width": 16, "height": 16, "children": [{ "id": "1:42", "name": "Traço", "nodeType": "RECTANGLE", "width": 16, "height": 16 }] },
+        { "id": "1:43", "name": "Mais", "width": 16, "height": 16, "children": [{ "id": "1:44", "name": "Cruz", "nodeType": "RECTANGLE", "width": 8, "height": 16 }] },
+        { "id": "1:45", "name": "Certo", "width": 16, "height": 16, "children": [{ "id": "1:46", "name": "Visto", "nodeType": "RECTANGLE", "width": 12, "height": 16 }] }
+      ],
+      "from": { "id": "1:11", "children": [
+        { "id": "1:12", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "instanceRef": { "symbolId": "1:41" }, "children": [{ "id": "1:13", "name": "Traço", "nodeType": "RECTANGLE", "width": 16, "height": 16 }] }
+      ] },
+      "to": { "id": "1:21", "children": [
+        { "id": "1:22", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "instanceRef": { "symbolId": "1:45" }, "children": [{ "id": "1:23", "name": "Visto", "nodeType": "RECTANGLE", "width": 12, "height": 16 }] }
+      ] },
+      "instance": { "children": [
+        { "id": "1:32", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "opacity": 0.5, "instanceRef": { "symbolId": "1:43" }, "children": [{ "id": "1:33", "name": "Cruz", "nodeType": "RECTANGLE", "width": 8, "height": 16 }] }
+      ] },
+      "expected": { "children": [{ "name": "Ícone", "opacity": 0.5, "instanceRef": { "symbolId": "1:45" }, "children": [{ "name": "Visto", "width": 12 }] }] }
+    },
+    {
+      "name": "a nested instance with another component leaves with the variant that hides it",
+      "components": [
+        { "id": "1:41", "name": "Lupa", "width": 16, "height": 16 },
+        { "id": "1:43", "name": "Mais", "width": 16, "height": 16 }
+      ],
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "instanceRef": { "symbolId": "1:41" } }] },
+      "to": { "id": "1:21", "children": [{ "id": "1:22", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "visible": false, "instanceRef": { "symbolId": "1:41" } }] },
+      "instance": { "children": [{ "id": "1:32", "name": "Ícone", "nodeType": "INSTANCE", "width": 16, "height": 16, "instanceRef": { "symbolId": "1:43" } }] },
+      "expected": { "children": [{ "visible": false, "instanceRef": { "symbolId": "1:43" } }] }
+    },
+    {
+      "name": "a layer of another type with the same name starts over",
+      "from": { "id": "1:11", "children": [{ "id": "1:12", "name": "Conteúdo", "nodeType": "RECTANGLE" }] },
+      "to": { "id": "1:21", "children": [{ "id": "1:22", "name": "Conteúdo", "nodeType": "TEXT", "text": { "characters": "Pronto" } }] },
+      "instance": { "children": [{ "id": "1:32", "name": "Conteúdo", "nodeType": "RECTANGLE", "opacity": 0.25 }] },
+      "expected": { "children": [{ "nodeType": "TEXT", "opacity": 1, "text": { "characters": "Pronto" } }] }
+    },
+    {
+      "name": "the name given to the instance stays",
+      "from": { "id": "1:11" },
+      "to": { "id": "1:21" },
+      "instance": { "name": "Confirmar" },
+      "expected": { "name": "Confirmar" }
+    },
+    {
+      "name": "a name that only repeats the variant follows the new one in the layer list",
+      "from": { "id": "1:11" },
+      "to": { "id": "1:21" },
+      "instance": { "name": "Estado=Normal", "instanceRef": { "componentName": "Estado=Normal" } },
+      "expected": { "name": "Estado=Ativo" },
+      "playback": {
+        "why": "Smart Animate pairs the layers by name, so the instance keeps its own while it changes.",
+        "expected": { "name": "Estado=Normal" }
+      }
+    }
+  ]
+}

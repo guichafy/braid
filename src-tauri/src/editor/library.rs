@@ -279,6 +279,38 @@ mod tests {
     }
 
     #[test]
+    fn a_library_painted_while_the_screen_was_closed_does_not_leave_the_old_paint_in_another_variant() {
+        use crate::editor::components::{instantiate_symbol_in_doc, switch_instance_variant};
+        let open = |bytes: &[u8], name: &str, role| parse_fig_bytes_with_archive(bytes, None, name.into(), role).unwrap();
+        let button = |library: &ParsedFigDocument, variant: &str| {
+            let key = format!("shadcn:button/{variant}/default");
+            components_of(&library.pages).into_values().find(|node| node.component_key.as_deref() == Some(&key)).unwrap()
+        };
+        let library = crate::figma::shadcn_kit::generate_shadcn_design_system_fig().unwrap();
+        let (library, _) = open(&library, "Biblioteca.ds.fig", DocumentRole::DesignSystem);
+        let blank = crate::editor::create_blank_document("App.fig".into(), DocumentRole::Screen, None);
+        let blank = serialize_document_to_fig_bytes(&blank, None, &Default::default(), &Default::default()).unwrap();
+        let (mut screen, archive) = open(&blank, "App.fig", DocumentRole::Screen);
+        let (page, symbol) = (screen.pages[0].id.clone(), button(&library, "default"));
+        let placed = instantiate_symbol_in_doc(&mut screen, &page, &symbol, &library.id, 0., 0.).unwrap();
+        let bytes = serialize_document_to_fig_bytes(&screen, Some(&archive), &[placed.clone()].into(), &Default::default()).unwrap();
+
+        // Only the library is open when its component gets another color.
+        let mut ws = Workspace::open();
+        ws.documents = vec![library];
+        ws.patch(LIBRARY, &symbol.id, json!({ "fills": [crate::figma::shadcn_kit::solid_paint("#2563EB", None)] }));
+        ws.documents.push(open(&bytes, "App.fig", DocumentRole::Screen).0);
+        resolve_cross_file_references(&mut ws.documents);
+        let wanted = button(&ws.documents[LIBRARY], "secondary");
+        switch_instance_variant(&mut ws.documents, SCREEN, &placed, &wanted.variant_properties).unwrap();
+
+        let shown = ws.node(SCREEN, &placed);
+        assert_eq!(shown.fills[0].color, wanted.fills[0].color);
+        assert_eq!(shown.bound_variables.get("fill"), wanted.bound_variables.get("fill"));
+        assert_eq!(shown.children[1].fills[0].color, wanted.children[1].fills[0].color);
+    }
+
+    #[test]
     fn a_library_copy_inside_the_screen_file_still_follows_the_library() {
         let mut ws = Workspace::open();
         // Real Figma files carry a copy of the component outside their pages, which makes the link local.

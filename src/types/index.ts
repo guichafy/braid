@@ -163,6 +163,8 @@ export interface InstanceRef {
   sourceDocId: string | null;
   overrides: Record<string, unknown>;
   componentPropValues?: Record<string, unknown>;
+  /** How much the scale tool of Figma enlarged the instance, when it did. */
+  scaleFactor?: number;
 }
 
 export interface FigNode {

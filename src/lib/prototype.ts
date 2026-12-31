@@ -256,7 +256,7 @@ export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink
     if (!supportsTransition(item)) return "Esta transição usa Dissolver.";
     return supportsEasing(item) ? "" : "Esta curva usa Desacelerar.";
   };
-  return hasStateActions(link) ? stateWarnings(doc, link, playback, follow, inspect) : inspect(link);
+  return hasStateActions(link) ? stateWarnings(doc, link, playback, (state, next) => follow(state, next, doc), inspect) : inspect(link);
 }
 
 export function prototypeWarnings(screen: FigNode, doc: Components, playback?: Playback): string[] {
@@ -341,10 +341,12 @@ interface Held {
   from: string | undefined;
   /** The variant on screen before the gesture, also when it is not in `variants`. */
   below: string;
-  /** Empty when a variable wrote over what had replaced the gesture, which then has nothing to undo. */
+  /** Empty when the gesture has nothing to undo anymore: a variable wrote over what had replaced it or under it, or a swap that stays chose its variant. */
   to: string;
   /** The gesture changed what a variable chooses, so its variant stays until it ends. The others follow the variable. */
   chose: boolean;
+  /** Only while `releaseHeld` runs, because each release replaces the other entries of the list. */
+  ends?: boolean;
 }
 
 /** An action that ran, or the reason why it was cancelled. */
@@ -384,29 +386,34 @@ export function start(screenId: string): Playback {
   return { current: screenId, history: [], overlays: [], overlayStep: 0, motion: null, step: 0, variants: {}, chosen: [], held: [], fade: null, swaps: 0 };
 }
 
-/** Another screen comes in. The variants held by the pointer go back before the screen leaves. */
-function leave(state: Playback): Playback {
-  const variants = { ...state.variants };
-  for (const held of [...state.held].reverse()) {
-    if (variants[held.hostId] !== held.to) continue;
-    restore(variants, held);
-    // The layers of the variant that leaves are `<instance>/<layer>`.
-    for (const id of Object.keys(variants)) if (id.startsWith(held.hostId + "/")) delete variants[id];
-  }
-  return { ...state, variants, held: [], fade: null, scrollTo: undefined, overlayExit: undefined };
+/** Another screen comes in. The variants held by the pointer go back before the screen leaves, and take the ones inside them. */
+function leave(state: Playback, doc: Components): Playback {
+  const { variants } = beneath(state);
+  const before = state.held.length ? shownScreen(doc, state) : null;
+  const gone = before && goneFrom(before, shownFrame(doc, { ...state, variants }, before.id)!);
+  return { ...state, variants: gone ? without(variants, gone) : variants, held: [], fade: null, scrollTo: undefined, overlayExit: undefined };
 }
+
+/** The layers of a screen that are not in it anymore. */
+function goneFrom(before: FigNode, after: FigNode): Set<string> {
+  const left = new Set(layerIds(after));
+  return new Set(layerIds(before).filter((id) => !left.has(id)));
+}
+
+const without = (variants: Variants, gone: Set<string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(variants).filter(([id]) => !gone.has(id)));
 
 function restore(variants: Record<string, string>, held: Held) {
   if (held.from === undefined) delete variants[held.hostId];
   else variants[held.hostId] = held.from;
 }
 
-export function back(state: Playback): Playback {
-  if (state.overlays.length) return { ...leave(state), overlays: state.overlays.slice(0, -1) };
+export function back(state: Playback, doc: Components): Playback {
+  if (state.overlays.length) return { ...leave(state, doc), overlays: state.overlays.slice(0, -1) };
   const previous = state.history.at(-1);
   if (!previous) return state;
   return {
-    ...leave(state),
+    ...leave(state, doc),
     current: previous.screenId,
     history: state.history.slice(0, -1),
     motion: { from: state.current, link: previous.link, reverse: true },
@@ -415,13 +422,13 @@ export function back(state: Playback): Playback {
 }
 
 /** Free navigation. No link leads to the screen, so there is no transition and nothing to go back to. */
-export function stepTo(state: Playback, screenId: string): Playback {
-  return { ...leave(state), current: screenId, motion: null, step: state.step + 1 };
+export function stepTo(state: Playback, screenId: string, doc: Components): Playback {
+  return { ...leave(state, doc), current: screenId, overlays: [], motion: null, step: state.step + 1 };
 }
 
-export function follow(state: Playback, link: PrototypeLink, layerId = state.overlays.at(-1)?.screenId ?? state.current): Playback {
-  if (link.action === BACK) return back(state);
-  if (link.action === CLOSE) return state.overlays.length ? { ...back(state), overlayExit: link } : state;
+export function follow(state: Playback, link: PrototypeLink, doc: Components, layerId = state.overlays.at(-1)?.screenId ?? state.current): Playback {
+  if (link.action === BACK) return back(state, doc);
+  if (link.action === CLOSE) return state.overlays.length ? { ...back(state, doc), overlayExit: link } : state;
   if (link.action === OPEN_URL) return { ...state, url: link };
   if (!link.destinationId) return state;
   if (link.action === SCROLL_TO) return { ...state, scrollTo: { layerId: link.destinationId, link } };
@@ -430,10 +437,10 @@ export function follow(state: Playback, link: PrototypeLink, layerId = state.ove
     const stack = link.action === OVERLAY ? state.overlays : state.overlays.slice(0, -1);
     // A timeout cycle must not grow an unlimited stack of the same screens.
     if (link.destinationId === state.current || stack.some((item) => item.screenId === link.destinationId)) return state;
-    return { ...leave(state), overlayStep: state.overlayStep + 1, overlays: [...stack, { screenId: link.destinationId, link, layerId }] };
+    return { ...leave(state, doc), overlayStep: state.overlayStep + 1, overlays: [...stack, { screenId: link.destinationId, link, layerId }] };
   }
   return {
-    ...leave(state),
+    ...leave(state, doc),
     current: link.destinationId,
     overlays: [],
     history: [...state.history, { screenId: state.current, link }],
@@ -467,15 +474,15 @@ export function shownScreen(doc: Components, state: Playback): FigNode | null {
 function show(state: Playback, doc: Components, before: FigNode, variants: Record<string, string>, held: Held[], hostId: string, link: PrototypeLink): Playback {
   const after = shownFrame(doc, { ...state, variants }, before.id)!;
   // The layers inside the replaced variant are gone, and with them the variants of its instances.
-  const left = new Set(layerIds(after));
-  const gone = new Set(layerIds(before).filter((id) => !left.has(id)));
-  const variant = layerTrail(after, hostId).at(-1)!.instanceRef!.symbolId!;
+  const gone = goneFrom(before, after);
+  // The editor may have deleted or detached the instance while its variant was on screen.
+  const variant = layerTrail(after, hostId).at(-1)?.instanceRef?.symbolId;
   // The swap may replace the very layer under the pointer. The gesture then belongs to the one in its place.
   const inPlace = (item: Held): Held => (gone.has(item.layerId)
-    ? { ...item, layerId: successor(before, after, hostId, item.layerId, variant, doc) ?? item.hostId } : item);
+    ? { ...item, layerId: (variant && successor(before, after, hostId, item.layerId, variant, doc)) || item.hostId } : item);
   return {
     ...state,
-    variants: Object.fromEntries(Object.entries(variants).filter(([id]) => !gone.has(id))),
+    variants: without(variants, gone),
     held: held.filter((item) => !gone.has(item.hostId)).map(inPlace),
     fade: { variants: state.variants, link, hostId }, swaps: state.swaps + 1,
   };
@@ -525,21 +532,26 @@ function withLocal(state: Playback, doc: Components, local: LocalState, restorin
   const chosen = new Set<string>();
   const values = Object.keys({ ...local.values, ...local.modes }).length ? local : undefined;
   const kept = [...swapped].filter((id) => !bound.get(id)?.next || !bound.get(id)!.found);
-  const next: Playback = { ...state, local: values, variants, chosen: kept, held: state.held.map((item) => {
+  const followed = new Set<string>();
+  const held = state.held.map((item) => {
     const change = bound.get(item.hostId);
     if (!active.has(item)) return change?.next ? { ...item, to: "" } : item;
     const from = variants[item.hostId];
     // A gesture also keeps what the ones below it chose.
     if (item.chose) chosen.add(item.hostId);
     const to = variants[item.hostId] = (!chosen.has(item.hostId) && change?.follow(item.to)) || item.to;
+    if (to !== item.to) followed.add(`${item.hostId} ${to}`);
     return { ...item, from, below: from ?? change?.next ?? item.below, to };
-  }) };
+  });
+  // A replaced gesture would look active again when one that is active follows its variable to the same variant.
+  const next: Playback = { ...state, local: values, variants, chosen: kept, held: held.map((item, i) =>
+    (!active.has(state.held[i]) && followed.has(`${item.hostId} ${item.to}`) ? { ...item, to: "" } : item)) };
   const left = new Set(frames(next).flatMap(layerIds));
   const gone = new Set(before.flatMap(layerIds).filter((id) => !left.has(id)));
   if (!gone.size) return next;
   return {
     ...next,
-    variants: Object.fromEntries(Object.entries(variants).filter(([id]) => !gone.has(id))),
+    variants: without(variants, gone),
     held: next.held.filter((item) => !gone.has(item.hostId))
       .map((item) => (gone.has(item.layerId) ? { ...item, layerId: item.hostId } : item)),
     // There is no transition, but the player still has to move the focus out of a layer that is gone.
@@ -625,7 +637,7 @@ function perform(state: Playback, doc: Components, screen: FigNode, { layerId, l
     }
     return next;
   }
-  if (!hostId) return resetVariants(doc, state, follow(state, link, layerId), link);
+  if (!hostId) return resetVariants(doc, state, follow(state, link, doc, layerId), link);
   const to = link.destinationId!;
   const host = layerTrail(screen, hostId).at(-1)!;
   const below = host.instanceRef!.symbolId!;
@@ -636,9 +648,10 @@ function perform(state: Playback, doc: Components, screen: FigNode, { layerId, l
     return show(state, doc, screen, variants, [...state.held, { layerId, link, hostId, from: state.variants[hostId], below, to, chose }], hostId, link);
   }
   // What a gesture under it chose stays with the swap.
-  const { gestures, swapped } = beneath(state);
+  const { gestures, active, swapped } = beneath(state);
+  const held = state.held.map((item) => (active.has(item) && item.hostId === hostId && item.to === to ? { ...item, to: "" } : item));
   const others = state.chosen.filter((id) => id !== hostId);
-  return { ...show(state, doc, screen, variants, state.held, hostId, link),
+  return { ...show(state, doc, screen, variants, held, hostId, link),
     chosen: chose || gestures.get(hostId)?.chose || swapped.has(hostId) ? [...others, hostId] : others };
 }
 
@@ -704,21 +717,27 @@ export function dragFrom(state: Playback, doc: Components, path: string[], gestu
 
 /** Ends the hover or the press of the layers that are not in `path` anymore. */
 export function releaseHeld(state: Playback, doc: Components, trigger: string, path: string[] = []): Playback {
-  return state.held.filter((item) => item.link.trigger === trigger && !path.includes(item.layerId)).reduce((current, ended) => {
-    const rest = current.held.filter((item) => item !== ended);
-    const screen = shownScreen(doc, current);
-    const shown = current.variants[ended.hostId];
-    const over = rest.filter((item) => item.hostId === ended.hostId && item.from === ended.to);
-    // A gesture can follow its variable to the same variant that a later one chose.
-    const covered = current.held.slice(current.held.indexOf(ended) + 1).some((item) => over.includes(item) && item.to === shown);
-    if (shown !== ended.to || covered || !screen) {
-      // Another gesture started over this one. It goes back to what was there before both.
-      return { ...current, held: rest.map((item) => (over.includes(item) ? { ...item, from: ended.from, below: ended.below } : item)) };
-    }
-    const variants = { ...current.variants };
-    restore(variants, ended);
-    return show(current, doc, screen, variants, rest, ended.hostId, ended.link);
-  }, state);
+  const ends = (item: Held) => item.link.trigger === trigger && !path.includes(item.layerId);
+  if (!state.held.some(ends)) return state;
+  let next: Playback = { ...state, held: state.held.map((item) => (ends(item) ? { ...item, ends: true } : item)) };
+  for (let ended; (ended = next.held.find((item) => item.ends)); ) next = release(next, doc, ended);
+  return next;
+}
+
+function release(current: Playback, doc: Components, ended: Held): Playback {
+  const rest = current.held.filter((item) => item !== ended);
+  const screen = shownScreen(doc, current);
+  const shown = current.variants[ended.hostId];
+  const over = rest.filter((item) => item.hostId === ended.hostId && item.from === ended.to);
+  // A gesture can follow its variable to the same variant that a later one chose.
+  const covered = current.held.slice(current.held.indexOf(ended) + 1).some((item) => over.includes(item) && item.to === shown);
+  if (shown !== ended.to || covered || !screen) {
+    // Another gesture started over this one. It goes back to what was there before both.
+    return { ...current, held: rest.map((item) => (over.includes(item) ? { ...item, from: ended.from, below: ended.below } : item)) };
+  }
+  const variants = { ...current.variants };
+  restore(variants, ended);
+  return show(current, doc, screen, variants, rest, ended.hostId, ended.link);
 }
 
 export interface Timer {

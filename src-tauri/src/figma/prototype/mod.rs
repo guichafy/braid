@@ -241,6 +241,20 @@ pub(super) fn has_legacy(fields: &Value) -> bool {
     legacy_keys().any(|key| fields.get(key).is_some())
 }
 
+pub(super) fn has_links(edit: &Value) -> bool {
+    edit.get(KEY).is_some() || has_legacy(edit)
+}
+
+/// Whether an override can no longer be read over its component: it completes a link that left, or it is in the
+/// older fields, which stop counting when the component moves to the current format.
+pub(super) fn loses_component(edit: &Value, component: &[PrototypeLink]) -> bool {
+    match edit.get(KEY).and_then(Value::as_array) {
+        Some(items) => items.iter().filter(|item| item["isDeleted"] != true && item["id"].is_object())
+            .any(|item| component.iter().all(|link| link.source["id"] != item["id"])),
+        None => has_legacy(edit),
+    }
+}
+
 /// The older link in the shape of an interaction. `base` completes an override with the component.
 fn read_legacy(change: &Value, base: &Value) -> Option<PrototypeLink> {
     let pick = |keys: &[&str]| -> Map<String, Value> {
@@ -308,6 +322,26 @@ fn write_no_legacy(fields: &mut Map<String, Value>, schema: &KiwiSchema) {
     fields.insert("transitionNodeID".into(), nowhere());
     if schema_enum_supports(schema, "ConnectionType", "NONE") {
         fields.insert("connectionType".into(), json!("NONE"));
+    }
+}
+
+/// Say on an instance that it has none of the links of its component.
+pub(super) fn write_no_links(instance: &mut Map<String, Value>, schema: &KiwiSchema) {
+    if !supports(schema, KEY) {
+        write_no_legacy(instance, schema);
+    } else if !instance.contains_key(KEY) {
+        instance.insert(KEY.into(), json!([]));
+    }
+}
+
+/// The settings that an instance saved with its previous component are not the ones it has now.
+pub(super) fn replace_component_settings(change: &mut Map<String, Value>, node: &FigNode, schema: &KiwiSchema) {
+    let settings = json!(node.playback);
+    for key in ["scrollDirection", "scrollOffset", "overlayPositionType", "overlayBackgroundInteraction", "overlayBackgroundAppearance"] {
+        match settings.get(key).filter(|_| supports(schema, key)) {
+            Some(value) => change.insert(key.into(), value.clone()),
+            None => change.remove(key),
+        };
     }
 }
 

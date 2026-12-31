@@ -14,12 +14,12 @@ use crate::editor::ops::{
 use crate::error::{AppError, AppResult};
 use crate::figma::prototype;
 use crate::figma::parser::{
-    AutoLayout, ComponentCatalogEntry, ComponentPropDef, FigNode, InstanceRef, Paint,
-    ParsedFigDocument, RgbaColor,
+    scaled_line_height, AutoLayout, ComponentCatalogEntry, ComponentPropDef, FigNode, InstanceRef, Paint,
+    ParsedFigDocument, RgbaColor, TextStyle,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -330,6 +330,7 @@ pub fn instantiate_symbol_in_doc(
         source_doc_id: Some(source_doc_id.to_string()),
         overrides: extract_text_overrides(&inst),
         component_prop_values: HashMap::new(),
+        scale_factor: None,
     });
 
     let inst_id = inst.id.clone();
@@ -339,135 +340,86 @@ pub fn instantiate_symbol_in_doc(
     Ok(inst_id)
 }
 
-/// Switch an `INSTANCE` to another variant `SYMBOL` from the same Component Set,
-/// preserving user overrides (such as custom button label text) and native component
-/// properties (`BOOLEAN`, `TEXT`, `INSTANCE_SWAP`) and canvas coordinates!
+/// Switch an `INSTANCE` to another variant `SYMBOL` from the same Component Set, preserving
+/// what it changed in the current one, native component properties (`BOOLEAN`, `TEXT`,
+/// `INSTANCE_SWAP`) and canvas coordinates!
 pub fn switch_instance_variant(
     documents: &mut [ParsedFigDocument],
     doc_idx: usize,
     node_id: &str,
     target_props: &HashMap<String, String>,
 ) -> AppResult<()> {
-    // 1. Inspect current instance's overrides, component properties, geometry, and linked symbol
-    let (saved_x, saved_y, saved_lp, saved_overrides, saved_comp_props, saved_set, current_sym_id, current_key) = {
-        let doc = &documents[doc_idx];
-        let inst = crate::figma::parser::find_node(doc, node_id)
-            .ok_or_else(|| AppError::NotFound(format!("Instance '{}' not found", node_id)))?;
-        let mut overrides = inst
-            .instance_ref
-            .as_ref()
-            .map(|r| r.overrides.clone())
-            .unwrap_or_default();
-        // Capture any live inline text edits from the instance's children too
-        for (k, v) in extract_text_overrides(inst) {
-            overrides.insert(k, v);
-        }
-        let comp_props = inst
-            .instance_ref
-            .as_ref()
-            .map(|r| r.component_prop_values.clone())
-            .unwrap_or_default();
-        (
-            inst.x,
-            inst.y,
-            inst.layout_positioning.clone(),
-            overrides,
-            comp_props,
-            inst.instance_ref.as_ref().and_then(|r| r.set_name.clone()),
-            inst.instance_ref.as_ref().and_then(|r| r.symbol_id.clone()),
-            inst.component_key
-                .clone()
-                .or_else(|| inst.instance_ref.as_ref().and_then(|r| r.component_key.clone())),
-        )
-    };
+    let inst = crate::figma::parser::find_node(&documents[doc_idx], node_id)
+        .ok_or_else(|| AppError::NotFound(format!("Instance '{}' not found", node_id)))?
+        .clone();
+    let link = inst.instance_ref.as_ref();
+    let saved_comp_props = link.map(|r| r.component_prop_values.clone()).unwrap_or_default();
 
-    // 2. Locate the Component Set containing this symbol across all loaded documents
-    let matched_variant = find_matching_variant_across_docs(
+    let (source_doc_id, mut old, mut variant) = find_matching_variant_across_docs(
         documents,
         doc_idx,
-        current_sym_id.as_deref(),
-        current_key.as_deref(),
+        link.and_then(|r| r.symbol_id.as_deref()),
+        inst.component_key.as_deref().or_else(|| link?.component_key.as_deref()),
         target_props,
     )
     .ok_or_else(|| {
         AppError::NotFound("No matching variant found in Component Set for this instance".into())
     })?;
+    let (symbol_id, component_key, component_name) = (variant.id.clone(), variant.component_key.clone(), variant.name.clone());
 
-    let (source_doc_id, variant_sym) = matched_variant;
-    let previous_radius = documents.iter()
-        .find(|doc| doc.id == source_doc_id)
-        .and_then(|doc| crate::figma::parser::find_node(doc, current_sym_id.as_deref()?)
-            .or_else(|| doc.internal_sets.iter().flat_map(|set| &set.children)
-                .find(|n| Some(n.id.as_str()) == current_sym_id.as_deref())))
-        .filter(|master| master.component_key == current_key)
-        .map(|master| master.corner_radius);
+    for component in [&mut old, &mut variant] {
+        crate::editor::modes::resolve_in_place_of(documents, &documents[doc_idx], node_id, component);
+    }
     let doc = &mut documents[doc_idx];
     let mut next_local = next_local_counter_pub(doc);
+    prototype::set_inherited(&mut variant, true);
+    reassign_guids_recursive_pub(&mut variant, &mut next_local);
+    assign_document(&mut variant, &doc.id);
+    retarget_nested_instances(&mut variant, &doc.id, &source_doc_id);
 
-    let mut swapped = variant_sym.clone();
-    prototype::set_inherited(&mut swapped, true);
-    reassign_guids_recursive_pub(&mut swapped, &mut next_local);
-    swapped.id = node_id.to_string();
-    assign_document(&mut swapped, &doc.id);
-    retarget_nested_instances(&mut swapped, &doc.id, &source_doc_id);
-    swapped.node_type = "INSTANCE".into();
-    swapped.x = saved_x;
-    swapped.y = saved_y;
-    swapped.layout_positioning = saved_lp;
-    swapped.is_component_set = false;
-
-    // Re-apply preserved text overrides!
-    apply_text_overrides(&mut swapped, &saved_overrides);
-
+    let mut swapped = carry_changes(&old, &variant, &inst, [None; 2], &mut next_local);
+    if old.children.len() == inst.children.len() {
+        carry_words_by_name(&old, &variant, &inst, &mut swapped);
+    }
+    swapped.id.clone_from(&inst.id);
+    if swapped.name.is_empty() {
+        swapped.name.clone_from(&component_name);
+    }
+    swapped.variant_properties.clone_from(&variant.variant_properties);
+    // These describe the place of the instance on the screen, whatever its component says.
+    swapped.x = inst.x;
+    swapped.y = inst.y;
+    swapped.layout_positioning.clone_from(&inst.layout_positioning);
+    swapped.constraints.clone_from(&inst.constraints);
+    swapped.is_mask = inst.is_mask;
+    swapped.mask_type.clone_from(&inst.mask_type);
+    swapped.live_control = inst.live_control;
+    swapped.playback.scroll_behavior.clone_from(&inst.playback.scroll_behavior);
+    if let Some(cell) = inst.grid.as_deref() {
+        let grid = swapped.grid.get_or_insert_with(Default::default);
+        grid.column_anchor.clone_from(&cell.column_anchor);
+        grid.row_anchor.clone_from(&cell.row_anchor);
+        grid.column_span = cell.column_span;
+        grid.row_span = cell.row_span;
+    }
+    let mut overrides = link.map(|r| r.overrides.clone()).unwrap_or_default();
+    overrides.extend(extract_text_overrides(&swapped));
     swapped.instance_ref = Some(InstanceRef {
-        symbol_id: Some(variant_sym.id.clone()),
-        component_key: variant_sym.component_key.clone(),
-        component_name: Some(variant_sym.name.clone()),
-        set_name: saved_set,
+        symbol_id: Some(symbol_id),
+        component_key,
+        component_name: Some(component_name),
+        set_name: link.and_then(|r| r.set_name.clone()),
         resolution: if source_doc_id == doc.id {
             "local".into()
         } else {
             "cross_file_ds".into()
         },
         source_doc_id: Some(source_doc_id),
-        overrides: saved_overrides,
+        overrides,
         component_prop_values: HashMap::new(),
+        scale_factor: link.and_then(|r| r.scale_factor),
     });
-
     if let Some(target) = find_node_mut(doc, node_id) {
-        // The layer name belongs to the instance. Only a name inherited
-        // from the old master should follow the new variant.
-        let inherited_name = target.instance_ref.as_ref().and_then(|r| r.component_name.as_deref());
-        if inherited_name != Some(target.name.as_str()) && !target.name.is_empty() {
-            swapped.name.clone_from(&target.name);
-        }
-        // A style-only swap should not resize a customized fixed-size button
-        // or squeeze its label into the library's example text box.
-        if let Some(size) = target.variant_properties.get("size") {
-            if swapped.variant_properties.get("size") == Some(size) {
-                swapped.width = target.width;
-                swapped.height = target.height;
-                if let ([old], [new]) = (target.children.as_slice(), swapped.children.as_mut_slice()) {
-                    if old.name == new.name && old.text.is_some() && new.text.is_some() {
-                        new.width = old.width;
-                    }
-                }
-            }
-        }
-        swapped.live_control = target.live_control;
-        if let Some(cell) = target.grid.as_deref() {
-            let grid = swapped.grid.get_or_insert_with(Default::default);
-            grid.column_anchor.clone_from(&cell.column_anchor);
-            grid.row_anchor.clone_from(&cell.row_anchor);
-            grid.column_span = cell.column_span;
-            grid.row_span = cell.row_span;
-        }
-        if target.interactions.iter().any(|link| !link.inherited) {
-            swapped.interactions.clone_from(&target.interactions);
-        }
-        if previous_radius.is_some_and(|r| r != target.corner_radius) {
-            swapped.corner_radius = target.corner_radius;
-        }
         *target = swapped;
     }
 
@@ -735,6 +687,7 @@ pub fn set_instance_property(
                                 source_doc_id: Some(source_doc_id.to_string()),
                                 overrides: HashMap::new(),
                                 component_prop_values: HashMap::new(),
+                                scale_factor: None,
                             });
                             *child = swapped;
                             mutated.push(saved_id);
@@ -1185,8 +1138,13 @@ macro_rules! follow {
 
 /// What an instance and each of its layers take from the component alike.
 fn follow_appearance(old: &FigNode, new: &FigNode, node: &mut FigNode) {
-    follow!(old, new, node: corner_radius, corner_radii, stroke_weight, effects, auto_layout,
-        variant_properties);
+    follow!(old, new, node: corner_radius, corner_radii, stroke_weight, effects, variant_properties);
+    if let (Some(was), Some(is), Some(flow)) = (&old.auto_layout, &new.auto_layout, &mut node.auto_layout) {
+        follow!(was, is, flow: mode, spacing, padding_top, padding_right, padding_bottom, padding_left,
+            primary_align, counter_align, primary_sizing, counter_sizing, wrap);
+    } else {
+        follow!(old, new, node: auto_layout);
+    }
     if node.fills == old.fills && node.fill_style == old.fill_style {
         node.fills.clone_from(&new.fills);
         node.fill_style.clone_from(&new.fill_style);
@@ -1221,19 +1179,280 @@ fn follow_layer(old: &FigNode, new: &FigNode, node: &mut FigNode) {
         }
     }
     if let (Some(was), Some(is), Some(text)) = (&old.text, &new.text, &mut node.text) {
-        // Own words keep following the style.
-        let own = (text.characters != was.characters).then(|| text.characters.clone());
-        if *text == *was {
-            text.clone_from(is);
-        } else if let Some(characters) = own {
-            let plain = |t: &crate::figma::parser::TextStyle| crate::figma::parser::TextStyle {
-                characters: String::new(), styled_segments: vec![], ..t.clone()
+        // The styles of a part describe the words they came with.
+        if text.characters == was.characters && text.styled_segments == was.styled_segments {
+            text.characters.clone_from(&is.characters);
+            text.styled_segments.clone_from(&is.styled_segments);
+        }
+        follow!(was, is, text: font_family, font_style, font_weight, font_size, text_align, shared_style, auto_width, max_lines);
+        let follow_measure = |own, was, is| in_pixels(if same_measure(own, was) { is } else { own }, text.font_size);
+        (text.line_height_ratio, text.line_height) = follow_measure((text.line_height_ratio, text.line_height),
+            (was.line_height_ratio, was.line_height), (is.line_height_ratio, is.line_height));
+        (text.letter_spacing_ratio, text.letter_spacing) = follow_measure((text.letter_spacing_ratio, text.letter_spacing),
+            (was.letter_spacing_ratio, was.letter_spacing), (is.letter_spacing_ratio, is.letter_spacing));
+    }
+}
+
+/// A line height or a letter spacing: the multiple of the font size and the pixels. The multiple decides when there is one.
+type Measure = (Option<f64>, Option<f64>);
+
+fn same_measure(a: Measure, b: Measure) -> bool {
+    if a.0.is_some() || b.0.is_some() { a.0 == b.0 } else { a.1 == b.1 }
+}
+
+fn in_pixels((ratio, pixels): Measure, font_size: f64) -> Measure {
+    (ratio, ratio.map(|ratio| scaled_line_height(ratio, font_size)).or(pixels))
+}
+
+/// The property a variable sets. Figma and the editor write the same one in different ways, each paint
+/// has its own ID and the four corners are one property.
+fn property_of(field: &str) -> String {
+    let name = field.split('/').next().unwrap_or_default().replace('_', "").to_lowercase();
+    match name.as_str() {
+        "fill" => "fills".into(),
+        "stroke" => "strokes".into(),
+        "characters" | "text" => "textdata".into(),
+        corner if corner.ends_with("cornerradius") => "cornerradius".into(),
+        _ => name,
+    }
+}
+
+/// The variables of one property, by the field each one is saved in.
+#[derive(Default, PartialEq)]
+struct Variables<'a> {
+    names: BTreeMap<&'a str, &'a str>,
+    ids: BTreeMap<&'a str, &'a Value>,
+}
+
+fn variables_of(node: &FigNode) -> BTreeMap<String, Variables<'_>> {
+    let mut out: BTreeMap<String, Variables> = BTreeMap::new();
+    for (field, name) in &node.bound_variables {
+        out.entry(property_of(field)).or_default().names.insert(field, name);
+    }
+    for (field, id) in &node.playback.variable_bindings {
+        out.entry(property_of(field)).or_default().ids.insert(field, id);
+    }
+    out
+}
+
+/// Whether a layer has another variable than its component. Without an ID, it may just not repeat the one it follows.
+fn another_variable(mine: Option<&Variables>, was: Option<&Variables>) -> bool {
+    let none = Variables::default();
+    let (mine, was) = (mine.unwrap_or(&none), was.unwrap_or(&none));
+    mine.names != was.names || !mine.ids.is_empty() && mine.ids != was.ids
+}
+
+fn take_variables(node: &mut FigNode, from: &FigNode, property: &str) {
+    node.bound_variables.retain(|field, _| property_of(field) != property);
+    node.bound_variables.extend(from.bound_variables.iter().filter(|(field, _)| property_of(field) == property).map(|(k, v)| (k.clone(), v.clone())));
+    let ids = &mut node.playback.variable_bindings;
+    ids.retain(|field, _| property_of(field) != property);
+    ids.extend(from.playback.variable_bindings.iter().filter(|(field, _)| property_of(field) == property).map(|(k, v)| (k.clone(), v.clone())));
+}
+
+/// `new`, a layer of the chosen variant, with what the instance changed in `old`, the layer it takes the
+/// place of. As Figma documents, a change stays only where the two variants had the same value, and the
+/// words always do. Links, modes, constraints, masks, grid cells and playback settings also always stay:
+/// Figma does not say what it does with them. `src/lib/interactive.ts` does the same while a prototype plays.
+///
+/// `resized` says, for the width and the height, if the layer around this one has another measure than in
+/// the component and if it keeps it.
+fn carry_changes(old: &FigNode, new: &FigNode, layer: &FigNode, resized: [Option<bool>; 2], next: &mut u64) -> FigNode {
+    let mut node = layer.clone();
+    follow_layer(old, new, &mut node);
+    follow!(old, new, node: active_mode_id, active_modes);
+
+    let (was, is, mine) = (variables_of(old), variables_of(new), variables_of(layer));
+    // A variable is part of the value, so that a value never ends with the variable of another layer.
+    let mut stays = HashMap::new();
+    macro_rules! settle {
+        ($old:ident, $new:ident, $layer:ident, $node:ident: $($property:literal $($field:ident)+),+) => { $(
+            let same = $($old.$field == $new.$field)&&+ && was.get($property) == is.get($property);
+            $($node.$field.clone_from(if same { &$layer.$field } else { &$new.$field });)+
+            stays.insert($property, same);
+        )+ };
+    }
+    settle!(old, new, layer, node: "visible" visible, "opacity" opacity, "rotation" rotation, "blendmode" blend_mode,
+        "cornerradius" corner_radius corner_radii, "fills" fills fill_style, "strokes" strokes stroke_style, "strokeweight" stroke_weight,
+        "effects" effects, "clipscontent" clips_content, "arc" arc, "mirror" mirror, "vector" vector_paths vector_network);
+    if let (Some(a), Some(b), Some(own), Some(flow)) = (&old.auto_layout, &new.auto_layout, &layer.auto_layout, &mut node.auto_layout) {
+        settle!(a, b, own, flow: "mode" mode, "itemspacing" spacing, "paddingtop" padding_top, "paddingright" padding_right,
+            "paddingbottom" padding_bottom, "paddingleft" padding_left, "primaryalign" primary_align, "counteralign" counter_align,
+            "primarysizing" primary_sizing, "countersizing" counter_sizing, "wrap" wrap);
+    } else {
+        settle!(old, new, layer, node: "autolayout" auto_layout);
+    }
+    if let (Some(a), Some(b), Some(own), Some(grid)) = (&old.grid, &new.grid, &layer.grid, &mut node.grid) {
+        settle!(a, b, own, grid: "columns" columns, "rows" rows, "columngap" column_gap, "rowgap" row_gap);
+    }
+    let mut typed = false;
+    if let (Some(a), Some(b), Some(own), Some(text)) = (&old.text, &new.text, &layer.text, &mut node.text) {
+        settle!(a, b, own, text: "fontfamily" font_family, "fontstyle" font_style, "fontweight" font_weight, "fontsize" font_size,
+            "textalign" text_align, "autowidth" auto_width, "maxlines" max_lines);
+        macro_rules! settle_measure {
+            ($property:literal $ratio:ident $pixels:ident) => {
+                let same = same_measure((a.$ratio, a.$pixels), (b.$ratio, b.$pixels)) && was.get($property) == is.get($property);
+                let from = if same { own } else { b };
+                (text.$ratio, text.$pixels) = in_pixels((from.$ratio, from.$pixels), text.font_size);
+                stays.insert($property, same);
             };
-            if plain(text) == plain(was) {
-                *text = crate::figma::parser::TextStyle { characters, ..plain(is) };
+        }
+        settle_measure!("lineheight" line_height_ratio line_height);
+        settle_measure!("letterspacing" letter_spacing_ratio letter_spacing);
+        // A shared style brings its own typography, so it only goes with exactly that one.
+        let typography = |t: &TextStyle| (t.font_family.clone(), t.font_style.clone(), t.font_weight, t.font_size, t.line_height, t.letter_spacing);
+        text.shared_style = if a.shared_style == b.shared_style && typography(text) == typography(own) {
+            own.shared_style.clone()
+        } else {
+            b.shared_style.clone().filter(|_| typography(text) == typography(b))
+        };
+        typed = own.characters != a.characters || another_variable(mine.get("textdata"), was.get("textdata"));
+        // The styles of a part describe the words they came with.
+        let same = typed || a.characters == b.characters && a.styled_segments == b.styled_segments && was.get("textdata") == is.get("textdata");
+        let from = if same { own } else { b };
+        text.characters.clone_from(&from.characters);
+        text.styled_segments.clone_from(&from.styled_segments);
+        stays.insert("textdata", same);
+    }
+
+    // What the layout or the words of the instance added to a measure goes along with the variant.
+    let hugs = |node: &FigNode| node.auto_layout.as_ref().map_or([false; 2], |flow| {
+        let [primary, counter] = [&flow.primary_sizing, &flow.counter_sizing].map(|sizing| sizing == "AUTO");
+        if flow.mode == "VERTICAL" { [counter, primary] } else { [primary, counter] }
+    });
+    let (before, after) = (hugs(layer), hugs(&node));
+    let along = |axis: usize, a: f64, b: f64, own: f64, derived: bool| match resized[axis] {
+        Some(false) => b,
+        _ if a == b => own,
+        kept => if kept.is_some() || derived { b + (own - a) } else { b },
+    };
+    node.x = along(0, old.x, new.x, layer.x, false);
+    node.y = along(1, old.y, new.y, layer.y, false);
+    let mut inside = [None; 2];
+    for (axis, (property, a, b, own)) in [("width", old.width, new.width, layer.width), ("height", old.height, new.height, layer.height)].into_iter().enumerate() {
+        let same = was.get(property) == is.get(property);
+        let size = if same { along(axis, a, b, own, typed || before[axis] && after[axis]).max(0.0) } else { b };
+        *(if axis == 0 { &mut node.width } else { &mut node.height }) = size;
+        stays.insert(property, same && (a == b || size != b));
+        inside[axis] = (own != a).then_some(size != b);
+    }
+
+    // An instance does not say that it leaves a setting to its component, so only another value is a change.
+    let (before, own) = (&old.playback, &layer.playback);
+    node.playback.clone_from(&new.playback);
+    let settings = &mut node.playback;
+    macro_rules! keep {
+        ($($field:ident),*) => { $(if own.$field.is_some() && own.$field != before.$field { settings.$field.clone_from(&own.$field); })* };
+    }
+    keep!(scroll_direction, scroll_behavior, scroll_offset, overlay_position_type, overlay_background_interaction,
+        overlay_background_appearance);
+    node.bound_variables.clone_from(&new.bound_variables);
+    for property in mine.keys().chain(is.keys()) {
+        let same = was.get(property) == is.get(property);
+        if stays.get(property.as_str()).copied().unwrap_or(same) && (!same || another_variable(mine.get(property), was.get(property))) {
+            take_variables(&mut node, layer, property);
+        }
+    }
+
+    node.id.clone_from(&new.id);
+    node.component_prop_defs.clone_from(&new.component_prop_defs);
+    node.component_prop_refs.clone_from(&new.component_prop_refs);
+    if old.node_type == "INSTANCE" && symbol_of(layer) != symbol_of(old) {
+        if symbol_of(old) != symbol_of(new) {
+            node.component_key.clone_from(&new.component_key);
+            node.instance_ref.clone_from(&new.instance_ref);
+            node.variant_properties.clone_from(&new.variant_properties);
+            node.children.clone_from(&new.children);
+            return node;
+        }
+        // The person chose another component here. Its icon still takes the color of the place.
+        node.variant_properties.clone_from(&layer.variant_properties);
+        // A mode gives other colors to the same variable, which is not a change.
+        let same = |a: &[Paint], b: &[Paint]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+            a == b || a.bound_variable.is_some() && *b == Paint { color: b.color.clone(), ..a.clone() }
+        });
+        let strokes = inherited_icon_strokes(new);
+        if !strokes.is_empty() && same(&inherited_icon_strokes(layer), &inherited_icon_strokes(old)) {
+            apply_inherited_icon_strokes(&mut node, &strokes, new.stroke_weight);
+        }
+        node.children.iter_mut().for_each(|child| reassign_guids_recursive_pub(child, next));
+        return node;
+    }
+    node.component_key.clone_from(&new.component_key);
+    if let (Some(was), Some(mine)) = (&old.instance_ref, &layer.instance_ref) {
+        node.instance_ref.clone_from(&new.instance_ref);
+        if let Some(link) = &mut node.instance_ref {
+            if mine.overrides != was.overrides {
+                link.overrides.clone_from(&mine.overrides);
+            }
+            if mine.component_prop_values != was.component_prop_values {
+                link.component_prop_values.clone_from(&mine.component_prop_values);
             }
         }
     }
+    // Figma finds the changes of an instance in another variant by the layer names of the component, in order.
+    let mut places: HashMap<&str, VecDeque<(&FigNode, &FigNode)>> = HashMap::new();
+    let paired = old.children.len() == layer.children.len();
+    if paired {
+        for pair in old.children.iter().zip(&layer.children) {
+            places.entry(&pair.0.name).or_default().push_back(pair);
+        }
+    }
+    node.children = new.children.iter().map(|child| {
+        match places.get_mut(child.name.as_str()).and_then(VecDeque::pop_front) {
+            Some((was, mine)) if was.node_type == mine.node_type && mine.node_type == child.node_type => {
+                carry_changes(was, child, mine, inside, next)
+            }
+            _ => child.clone(),
+        }
+    }).collect();
+    if !paired {
+        // The instance does not match the component it names. Its words can still be the person's.
+        apply_text_overrides(&mut node, &extract_text_overrides(layer));
+    }
+    node
+}
+
+/// Words whose layer has no counterpart in the same place go to the text layer with the same name, when
+/// each variant has only one.
+fn carry_words_by_name(old: &FigNode, new: &FigNode, layer: &FigNode, node: &mut FigNode) {
+    fn count<'a>(node: &'a FigNode, texts: &mut HashMap<&'a str, usize>) {
+        if node.text.is_some() {
+            *texts.entry(&node.name).or_default() += 1;
+        }
+        node.children.iter().for_each(|child| count(child, texts));
+    }
+    fn typed<'a>(old: &'a FigNode, layer: &'a FigNode, out: &mut Vec<(&'a FigNode, &'a FigNode)>) {
+        if old.text.as_ref().zip(layer.text.as_ref()).is_some_and(|(was, own)| was.characters != own.characters) {
+            out.push((old, layer));
+        }
+        if old.children.len() == layer.children.len() && symbol_of(old) == symbol_of(layer) {
+            old.children.iter().zip(&layer.children).for_each(|(old, layer)| typed(old, layer, out));
+        }
+    }
+    fn place(new: &FigNode, node: &mut FigNode, words: &HashMap<&str, (&FigNode, &FigNode)>) {
+        if let Some((old, layer)) = words.get(new.name.as_str()) {
+            if let (Some(own), Some(text)) = (&layer.text, &mut node.text) {
+                if text.characters != own.characters {
+                    text.characters.clone_from(&own.characters);
+                    text.styled_segments.clone_from(&own.styled_segments);
+                    node.width = (node.width + layer.width - old.width).max(0.0);
+                    node.height = (node.height + layer.height - old.height).max(0.0);
+                    take_variables(node, layer, "textdata");
+                }
+            }
+        }
+        if symbol_of(new) == symbol_of(node) {
+            new.children.iter().zip(&mut node.children).for_each(|(new, node)| place(new, node, words));
+        }
+    }
+    let (mut before, mut after, mut found) = (HashMap::new(), HashMap::new(), Vec::new());
+    count(old, &mut before);
+    count(new, &mut after);
+    old.children.iter().zip(&layer.children).for_each(|(old, layer)| typed(old, layer, &mut found));
+    found.retain(|(old, _)| [&before, &after].iter().all(|texts| texts.get(old.name.as_str()) == Some(&1)));
+    let words = found.into_iter().map(|pair| (pair.0.name.as_str(), pair)).collect();
+    new.children.iter().zip(&mut node.children).for_each(|(new, node)| place(new, node, &words));
 }
 
 /// Inspect all Component Sets across all loaded documents (for the Design Inspector Variant Switcher!).
@@ -1290,22 +1509,22 @@ fn find_matching_variant_across_docs(
     current_sym_id: Option<&str>,
     current_key: Option<&str>,
     target_props: &HashMap<String, String>,
-) -> Option<(String, FigNode)> {
+) -> Option<(String, FigNode, FigNode)> {
     fn search_node(
         node: &FigNode,
         doc_id: &str,
         current_sym_id: Option<&str>,
         current_key: Option<&str>,
         target_props: &HashMap<String, String>,
-    ) -> Option<(String, FigNode)> {
+    ) -> Option<(String, FigNode, FigNode)> {
         if node.is_component_set {
-            let contains_current = node.children.iter().any(|c| {
+            let current = node.children.iter().find(|c| {
                 current_key.map_or_else(
                     || current_sym_id == Some(c.id.as_str()),
                     |key| Some(key) == c.component_key.as_deref(),
                 )
             });
-            if contains_current {
+            if let Some(current) = current {
                 // Score variants by matching properties
                 let best = node
                     .children
@@ -1319,7 +1538,7 @@ fn find_matching_variant_across_docs(
                     })
                     .cloned();
                 if let Some(v) = best {
-                    return Some((doc_id.to_string(), v));
+                    return Some((doc_id.to_string(), current.clone(), v));
                 }
             }
         }
@@ -1536,6 +1755,50 @@ mod prop_tests {
     }
 
     #[test]
+    fn a_line_height_follows_the_component_with_its_ratio() {
+        let text = |ratio: Option<f64>, pixels: f64, font_size: f64| {
+            let mut layer = crate::figma::shadcn_kit::make_text("a".into(), "d", "Label", "Ok", font_size, 400, "#000000", None, 10., 10.);
+            let style = layer.text.as_mut().unwrap();
+            (style.line_height_ratio, style.line_height) = (ratio, Some(pixels));
+            (style.letter_spacing_ratio, style.letter_spacing) = (ratio, Some(pixels));
+            layer
+        };
+        let measures = |own: FigNode, old: FigNode, new: FigNode| {
+            let mut own = own;
+            follow_layer(&old, &new, &mut own);
+            let style = own.text.as_ref().unwrap();
+            assert_eq!((style.line_height_ratio, style.line_height), (style.letter_spacing_ratio, style.letter_spacing));
+            (style.line_height_ratio, style.line_height)
+        };
+        // The component goes from 150% of 10 to 12 pixels: the ratio goes away with the pixels.
+        assert_eq!(measures(text(Some(1.5), 15., 10.), text(Some(1.5), 15., 10.), text(None, 12., 10.)), (None, Some(12.)));
+        // A font size of its own makes another number of pixels out of the same ratio.
+        assert_eq!(measures(text(Some(1.5), 30., 20.), text(Some(1.5), 15., 10.), text(Some(2.), 20., 10.)), (Some(2.), Some(40.)));
+        // Its own measure stays whole.
+        assert_eq!(measures(text(None, 18., 10.), text(Some(1.5), 15., 10.), text(Some(2.), 20., 10.)), (None, Some(18.)));
+    }
+
+    #[test]
+    fn a_shared_text_style_leaves_a_swapped_layer_whose_typography_is_of_no_variant() {
+        let text = |style: &str, font_size: f64, weight: u32| {
+            let mut layer = crate::figma::shadcn_kit::make_text("a".into(), "d", "Label", "Ok", font_size, weight, "#000000", None, 10., 10.);
+            layer.text.as_mut().unwrap().line_height = Some(20.);
+            layer.text.as_mut().unwrap().shared_style = (!style.is_empty())
+                .then(|| crate::figma::parser::SharedStyle { id: style.into(), name: None });
+            layer
+        };
+        let style = |own: &FigNode, old: &FigNode, new: &FigNode| {
+            let text = carry_changes(old, new, own, [None; 2], &mut 100).text.clone().unwrap();
+            (text.font_size, text.font_weight, text.shared_style.map(|style| style.id))
+        };
+        let (old, bold) = (text("body", 14., 400), text("strong", 14., 700));
+        // Untouched, the layer has the style of the variant.
+        assert_eq!(style(&old, &old, &bold), (14., 700, Some("strong".into())));
+        // Its own size stays, and the weight comes from the variant: neither style says that.
+        assert_eq!(style(&text("", 18., 400), &old, &bold), (18., 700, None));
+    }
+
+    #[test]
     fn variant_switch_preserves_boolean_text_and_icon_instance_swap_through_roundtrip() {
         let mut doc = create_blank_document("Props.fig".into(), DocumentRole::DesignSystem, Some("desktop"));
         let page_id = doc.pages[0].id.clone();
@@ -1628,6 +1891,7 @@ mod prop_tests {
                 source_doc_id: Some(doc.id.clone()),
                 overrides: HashMap::new(),
                 component_prop_values: HashMap::new(),
+                scale_factor: None,
             });
             icon_slot.component_prop_refs = HashMap::from([
                 ("visible".into(), "p:showLeftIcon".into()),
