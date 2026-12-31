@@ -2,7 +2,10 @@
 
 use super::{
     conclude::{left_out, marked_since},
-    finish::{merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting},
+    finish::{
+        left_behind, merging, note_base, of_update, put_back, settle_as, unfinished, waiting,
+        Waiting,
+    },
     local_files::is_equal,
     switch::{inside, save_documents},
     Request, Store, Task,
@@ -199,6 +202,7 @@ pub(crate) fn finish(
                 if let Err(error) = note_base(&store, &git, &before.id, &before.commit) {
                     warnings.push(format!("A tarefa não registrou a base trazida. {error}"));
                 }
+                warnings.extend(left_behind(&git, &before.commit));
             }
         } else {
             let names: Vec<&str> = left.iter().map(|conflict| conflict.path.as_str()).collect();

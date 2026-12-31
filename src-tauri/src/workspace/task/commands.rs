@@ -291,13 +291,13 @@ async fn in_copy<T: Send + 'static>(
 
 #[tauri::command]
 pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<Updated> {
-    let ((conflicts, brought), warning) = in_copy(&state, |store, task, git, ws| {
+    let ((conflicts, brought, moved), warning) = in_copy(&state, |store, task, git, ws| {
         switch::reload(ws, "atualizar a tarefa", || {
             let since = git.head()?;
             let conflicts = finish::update(git, task)?;
             // Before the documents are read: a failure there must not lose what was brought.
             let brought = finish::note_base(store, git, &task.id, &since)?;
-            Ok((conflicts, brought))
+            Ok((conflicts, brought, finish::left_behind(git, &since)))
         })
     })
     .await?;
@@ -305,7 +305,7 @@ pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<
         conflicts,
         brought,
         workspace: state.workspace.lock().to_update(),
-        warning,
+        warning: joined(moved.into_iter().chain(warning).collect()),
     })
 }
 
@@ -324,16 +324,17 @@ pub(crate) async fn resolve_task_conflict(
     discard: Vec<String>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Resolved> {
-    let ((lost, conflicts), warning) = in_copy(&state, move |store, task, git, ws| {
+    let ((lost, conflicts, moved), warning) = in_copy(&state, move |store, task, git, ws| {
         switch::reload(ws, "resolver o conflito", || {
             let lost = finish::choose(git, task, &path, side, &discard)?;
             if !lost.is_empty() {
-                return Ok((lost, finish::conflicts(git, task)?.unwrap_or_default()));
+                let left = finish::conflicts(git, task)?.unwrap_or_default();
+                return Ok((lost, left, None));
             }
             let since = git.head()?;
             let conflicts = finish::settle(git, task)?;
             finish::note_base(store, git, &task.id, &since)?;
-            Ok((lost, conflicts))
+            Ok((lost, conflicts, finish::left_behind(git, &since)))
         })
     })
     .await?;
@@ -341,7 +342,7 @@ pub(crate) async fn resolve_task_conflict(
         conflicts,
         lost,
         workspace: state.workspace.lock().to_update(),
-        warning,
+        warning: joined(moved.into_iter().chain(warning).collect()),
     })
 }
 
@@ -468,20 +469,20 @@ pub(crate) async fn discard_task(
         }
         save_open(ws, &task, "descartar a tarefa")?;
         let task = conclude::discard(store, task, revision.as_deref().unwrap_or_default())?;
-        Ok((task, None))
+        Ok((task, Vec::new()))
     })
     .await
 }
 
 /// Ends a task with `finish`, which refuses with everything as it was, and removes its copy. Once
 /// the task has ended a failure is a warning, and the same command tries the rest again. The
-/// second answer of `finish` is a warning too.
+/// second answer of `finish` are warnings too.
 async fn end(
     app: &AppHandle,
     state: &ManagedAppState,
     id: String,
     keep: Vec<String>,
-    finish: impl FnOnce(&Store, Task, &mut WorkspaceState) -> AppResult<(Task, Option<String>)>
+    finish: impl FnOnce(&Store, Task, &mut WorkspaceState) -> AppResult<(Task, Vec<String>)>
         + Send
         + 'static,
 ) -> AppResult<Opened> {
@@ -499,8 +500,7 @@ async fn end(
         let store = Store::local()?;
         let task = of_project(&store, &id, &folder)?;
         let asked = conclude::leftovers(&task, &chosen)?;
-        let (task, warning) = finish(&store, task, &mut ws)?;
-        let mut warnings = Vec::from_iter(warning);
+        let (task, mut warnings) = finish(&store, task, &mut ws)?;
         warnings.extend(switch::forget_theme(&mut ws, &task));
         // Before the library reads the folder of the project.
         let failed = conclude::take_origins(&store, &task).err();

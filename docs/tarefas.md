@@ -83,6 +83,8 @@ O que a tarefa mudou em um arquivo que [fica fora do commit](#o-que-fica-fora-do
 
 Se a branch de origem também mudou, renomeou ou apagou um arquivo desses que está no disco da cópia, ou pôs uma pasta no lugar dele, nada é feito, e o Braid cita o nome. Guarde o arquivo fora da cópia e tente de novo. Se ele não está no disco, a atualização segue e grava a versão da branch de origem, e **Cancelar atualização** grava a do commit em que a tarefa saiu dessa branch.
 
+Se a branch de origem apagou ou renomeou um arquivo que a tarefa mudou, o Git pode levar a mudança para o arquivo que ele toma pelo novo, sem conflito. O Braid cita o nome quando a atualização termina, também na que **Concluir** faz: confira se a mudança está no arquivo novo.
+
 Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a atualização. **Cancelar atualização** volta a tarefa ao que era antes. Se uma escolha ou o cancelamento for apagar algo que você escreveu, o Braid mostra os nomes e só segue depois que você confirmar.
 
 ## Concluir
