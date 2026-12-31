@@ -528,7 +528,7 @@ impl PluginStore {
     }
 
     /// Reads, changes and saves the state of a project. Everything that changes it must pass here: Designer and
-    /// Desenvolvedor can do it at the same time, and `save_project` alone would lose what the other one saved.
+    /// Tarefas can do it at the same time, and `save_project` alone would lose what the other one saved.
     /// Nothing is saved when `change` refuses. A damaged file is kept under another name, in the place of the
     /// previous one, and `change` gets an empty state: what cannot be read approves nothing.
     pub fn update_project(
@@ -1270,7 +1270,7 @@ mod tests {
         assert!(store.project(repo).unwrap() == state);
     }
 
-    /// Designer and Desenvolvedor can connect at the same time.
+    /// Designer and Tarefas can connect at the same time.
     #[test]
     fn cleanup_defers_to_a_pending_approval_or_unreadable_state() {
         let (_folder, store) = store();

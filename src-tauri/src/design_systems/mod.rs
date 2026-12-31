@@ -169,7 +169,7 @@ pub struct DesignSystemProfile {
     #[serde(default)]
     pub token_config: DesignSystemTokenConfig,
     pub catalog_components: Vec<ScannedComponent>,
-    /// Which packages the agent of Desenvolvedor uses in this project. `None` follows the default.
+    /// Which packages the agent of Tarefas uses in this project. `None` follows the default.
     #[serde(
         default,
         deserialize_with = "plugins::lenient_choice",
@@ -190,7 +190,7 @@ impl DesignSystemProfile {
         self.context_block(false)
     }
 
-    /// The block of a request of Desenvolvedor. `skill` tells whether the session has the official shadcn
+    /// The block of a request of Tarefas. `skill` tells whether the session has the official shadcn
     /// skill, which already explains `asChild` and `render`.
     pub(crate) fn code_context_block(&self, skill: bool) -> String {
         self.context_block(skill && self.spec == "shadcn-registry")

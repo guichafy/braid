@@ -478,7 +478,7 @@ test("the background install waits for an agent that is connecting", async ({ pa
   await connection.release();
   await expect(run(page, "Instalando dependências…")).toBeVisible();
   await finishInstall(page);
-  // Desenvolvedor is on screen, so the app starts after it, apart from the session.
+  // Tarefas is on screen, so the app starts after it, apart from the session.
   await expectAppOpenOnce(page);
   expect(await commands(page)).toEqual(["install_dependencies", "start_dev_server"]);
   expect(await opened(page)).toMatchObject([{ share: false }]);
@@ -1237,7 +1237,7 @@ test("who only has the link of a template reaches the file and leaves the credit
   });
 });
 
-test("a created project shown in Desenvolvedor opens its app after the install, shared with the agent", async ({ page }) => {
+test("a created project shown in Tarefas opens its app after the install, shared with the agent", async ({ page }) => {
   await create(page);
   await expect(run(page, "Instalando dependências…")).toBeVisible();
   await openDeveloper(page);
@@ -1289,7 +1289,7 @@ test("a created project does not follow the script of an older one in the same f
   expect(await commands(page)).toEqual(["install_dependencies"]);
 });
 
-test("a created project whose install fails starts nothing in Desenvolvedor", async ({ page }) => {
+test("a created project whose install fails starts nothing in Tarefas", async ({ page }) => {
   const offline = "Não foi possível baixar as bibliotecas. Verifique a internet e tente novamente.";
   await create(page);
   await openDeveloper(page);
@@ -1782,7 +1782,7 @@ test("a project entered while another was still opening is not held by it", asyn
   await expectHeld(page);
   // The next project is still being read, so it is settling too. It opens apart from the agent, and
   // only what the previous one left behind could make it wait.
-  // It reopens in Desenvolvedor, so that it is settling from its first frame.
+  // It reopens in Tarefas, so that it is settling from its first frame.
   await page.evaluate((project) => {
     localStorage.setItem("braid.project-views", JSON.stringify([{ project, value: "developer" }]));
   }, blog);

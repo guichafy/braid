@@ -1934,7 +1934,7 @@ async fn a_connection_without_items_is_still_isolated() {
         .env
         .insert("CODEX_HOME".into(), "/personal".into());
     codex.config.env.insert("CODEX_CONFIG".into(), "{}".into());
-    // Items of Desenvolvedor never reach Designer.
+    // Items of Tarefas never reach Designer.
     let session = codex.connect(Mode::Design, shadcn_setup(), &trust).await;
     assert!(session.sent.is_empty());
     let home = dir.path().join("codex-home");

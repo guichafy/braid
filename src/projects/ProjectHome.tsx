@@ -72,7 +72,7 @@ function OptionCard({ art, title, hint, onClick }: { art: Mode | "design"; title
 function CodeSteps({ library }: { library: boolean }) {
   const steps = [
     `O Braid cria um app React ${library ? "com a biblioteca do Design System, " : ""}ainda sem telas.`,
-    "O projeto abre em Desenvolvedor. Com Node.js e Google Chrome instalados, o app aparece depois da instalação.",
+    "O projeto abre em Tarefas. Com Node.js e Google Chrome instalados, o app aparece depois da instalação.",
     "Você envia o pedido no chat, e o agente cria as telas no app.",
   ];
   return (

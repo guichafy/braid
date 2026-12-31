@@ -1,6 +1,6 @@
 # AGENTS.md
 
-**Braid** — app desktop Tauri v2 (Rust, React 19, TypeScript, Vite e Tailwind CSS v4) para projetos web **shadcn/ui** (**Radix UI** e **Base UI**): visões **Designer** e **Desenvolvedor**, início por código ou design, `.fig` offline, Code Connect, biblioteca de componentes, Tema shadcn e agentes ACP isolados.
+**Braid** — app desktop Tauri v2 (Rust, React 19, TypeScript, Vite e Tailwind CSS v4) para projetos web **shadcn/ui** (**Radix UI** e **Base UI**): visões **Designer** e **Tarefas**, início por código ou design, `.fig` offline, Code Connect, biblioteca de componentes, Tema shadcn e agentes ACP isolados.
 
 Ao mudar comportamento, atualize a documentação da área na mesma mudança: [README](README.md) (EN), [README.pt-BR](README.pt-BR.md) e [índice](docs/README.md).
 
@@ -37,7 +37,7 @@ Leia o `AGENTS.md` do módulo antes de editar.
 ### Frontend (`src/`) e testes (`tests/`)
 
 - [src](src/AGENTS.md) — UI transversal, casca, navegação, IPC, utilitários
-- [agent](src/agent/AGENTS.md) — Desenvolvedor, chat ACP, permissões, navegador, servidor local
+- [agent](src/agent/AGENTS.md) — Tarefas, chat ACP, permissões, navegador, servidor local
 - [canvas](src/canvas/AGENTS.md) — DOM/SVG, Skia/CanvasKit, exportação, índice espacial
 - [editor](src/editor/AGENTS.md) — viewport Canvas, inspetor, camadas, propriedades
 - [prototype](src/prototype/AGENTS.md) — painel, reprodutor navegável, gestos, controles
@@ -89,7 +89,7 @@ pnpm build && pnpm exec playwright test --config tests/studio/playwright.config.
 ## Convenções e invariantes
 
 - **Idioma e estilo:** UI e docs internas (`docs/`, `AGENTS.md`, skills) em PT-BR (“a pessoa”); `README.md` em inglês espelhado em `README.pt-BR.md`; identificadores, comentários e testes em inglês; `cargo fmt` só no alterado.
-- **Offline e isolamento:** `.fig` 100% offline (sem API/token). Isole sessão ACP, histórico e permissões entre **Designer** e **Desenvolvedor** (MCP só edita **Canvas** em turno de **Designer**). Claude Code e Codex iniciam sem config pessoal/do repositório; plugins, skills, MCPs e hooks exigem revisão e aprovação local (nada no repositório; chaves só no cofre do sistema).
+- **Offline e isolamento:** `.fig` 100% offline (sem API/token). Isole sessão ACP, histórico e permissões entre **Designer** e **Tarefas** (MCP só edita **Canvas** em turno de **Designer**). Claude Code e Codex iniciam sem config pessoal/do repositório; plugins, skills, MCPs e hooks exigem revisão e aprovação local (nada no repositório; chaves só no cofre do sistema).
 - **Arquivos e segredos:** caminhos do repositório só via [`src-tauri/src/acp/files.rs`](src-tauri/src/acp/files.rs) (sem travessia/symlinks; pastas de agentes protegidas). Nunca exponha credenciais, `env`, URLs privadas ou argumentos de servidores em UI, logs, disco ou testes.
 - **Identidade e fixtures:** preserve `dev.braid.app`, `.braid/`, `braid.connect.json`, `braid.*`, metadados `braid` no `.fig`, `src-tauri/tests/fixtures/` (nunca regenere para passar teste) e [`.gitignore`](.gitignore).
 

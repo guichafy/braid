@@ -49,7 +49,7 @@ test("Devin asks before running what the repository configures", async ({ page }
     finding(".agents/skills/deploy", { allowsCommands: true }),
   ]);
   await openDeveloper(page);
-  const code = chat(page, "Desenvolvedor");
+  const code = chat(page, "Tarefas");
   const card = notice(code);
   await expect(card).toHaveCount(0);
   await prompt(page).fill("Crie um botão");
@@ -131,8 +131,8 @@ test("Devin asks again in every connection when the approval cannot be kept", as
   }
   // The other area has its own connection.
   await openDeveloper(page);
-  await connect(chat(page, "Desenvolvedor")).click();
-  await expect(notice(chat(page, "Desenvolvedor"))).toBeVisible();
+  await connect(chat(page, "Tarefas")).click();
+  await expect(notice(chat(page, "Tarefas"))).toBeVisible();
 });
 
 test("Devin asks about what is there now, and not about an earlier list", async ({ page }) => {
@@ -282,7 +282,7 @@ test("the question says that it is loading and can be loaded again", async ({ pa
 
 test("the resources of the session say when Devin was not asked", async ({ page }) => {
   await openDeveloper(page);
-  const code = chat(page, "Desenvolvedor");
+  const code = chat(page, "Tarefas");
   await connect(code).click();
   await expect(connected(code)).toBeVisible();
   const refused = "O Braid não consultou o Devin porque este repositório precisa do seu aceite.";
@@ -904,8 +904,8 @@ const pack = (page, name) => catalog(page).getByRole("article", { name, exact: t
 const toggle = (container, name) => container.getByRole("switch", { name, exact: true });
 const view = (page, name) => button(catalog(page).getByRole("group", { name: "Visões de Plugins" }), name);
 const bar = (page) => catalog(page).getByRole("status").filter({ has: page.getByRole("button", { name: /^(Reconectar|Conectar agente|Conectando…)$/ }) });
-// The chat of Desenvolvedor is in another page.
-const online = (page) => viewSelect(page).getByRole("option", { name: "Desenvolvedor · Agente conectado" });
+// The chat of Tarefas is in another page.
+const online = (page) => viewSelect(page).getByRole("option", { name: "Tarefas · Agente conectado" });
 const dialogOf = (page, name) => page.getByRole("dialog", { name });
 const toolkitRequests = (page) => page.evaluate(() => window.toolkitRequests);
 const useDefault = "Usar o padrão do shadcn/ui";
@@ -1319,7 +1319,7 @@ test("a list of the agent that fails is explained, and the rest goes on", async 
   await expect(bar(page)).toContainText("2 mudanças ainda não chegaram ao agente");
 });
 
-test("the bar says nothing while it does not know, and only about Desenvolvedor", async ({ page }) => {
+test("the bar says nothing while it does not know, and only about Tarefas", async ({ page }) => {
   await connect(chat(page, "Designer")).click();
   await expect(connected(chat(page, "Designer"))).toBeVisible();
   await follow(page);
@@ -1356,10 +1356,10 @@ test("a refused connection is explained beside its button", async ({ page }) => 
   await configureDevin(page, [finding(".devin/config.json", { hooks: 1 })]);
   await openPlugins(page);
   await button(bar(page), "Conectar agente").click();
-  await expect(bar(page)).toContainText("Este repositório configura o Devin. Confirme no chat de Desenvolvedor para conectar o agente.");
+  await expect(bar(page)).toContainText("Este repositório configura o Devin. Confirme no chat de Tarefas para conectar o agente.");
   await openDeveloper(page, "app");
-  await button(notice(chat(page, "Desenvolvedor")), "Conectar mesmo assim").click();
-  await expect(connected(chat(page, "Desenvolvedor"))).toBeVisible();
+  await button(notice(chat(page, "Tarefas")), "Conectar mesmo assim").click();
+  await expect(connected(chat(page, "Tarefas"))).toBeVisible();
   await openDeveloper(page, "components");
   await expect(view(page, "Instalados")).toBeVisible();
   await expect(bar(page)).toHaveCount(0);
@@ -1573,11 +1573,11 @@ test("the setting of the Braid server is gone, and learned checks stay in the ch
   await openPlugins(page);
   await expect(catalog(page)).not.toContainText("Conferir layout");
   await openDeveloper(page, "app");
-  await chat(page, "Desenvolvedor").getByTitle(/^Skills do projeto/).click();
-  await expect(chat(page, "Desenvolvedor")).toContainText("Conferir layout");
+  await chat(page, "Tarefas").getByTitle(/^Skills do projeto/).click();
+  await expect(chat(page, "Tarefas")).toContainText("Conferir layout");
 });
 
-for (const area of ["Designer", "Desenvolvedor"]) {
+for (const area of ["Designer", "Tarefas"]) {
   test(`the tab opened while the agent of ${area} works shows everything, and only changes wait`, async ({ page }) => {
     await follow(page);
     await setRepository(page, [repositoryItem("mcp:docs", { path: ".mcp.json" })]);
@@ -1868,7 +1868,7 @@ test("an offer that changed is reviewed again before it is installed", async ({ 
   await expect(pack(page, "MCP docs")).toContainText("No projeto");
 });
 
-test("without its MCP server, Desenvolvedor does not say that it is ready", async ({ page }) => {
+test("without its MCP server, Tarefas does not say that it is ready", async ({ page }) => {
   await page.evaluate(() => { window.projectToolkit.braid = false; });
   await page.reload();
   await page.evaluate(() => { window.projectToolkit.braid = false; });
@@ -1877,7 +1877,7 @@ test("without its MCP server, Desenvolvedor does not say that it is ready", asyn
   const design = chat(page, "Designer");
   await expect(design.getByTitle("Servidor de contexto do Braid")).toHaveText("MCP configurado");
   await openDeveloper(page, "app");
-  const code = chat(page, "Desenvolvedor");
+  const code = chat(page, "Tarefas");
   const server = code.getByTitle("Servidor de contexto do Braid");
   await expect(server).toHaveText("Figma desativado");
   await button(code, "Sessão ACP").click();
@@ -1901,12 +1901,12 @@ test("without its MCP server, Desenvolvedor does not say that it is ready", asyn
   await expect(server).toHaveText("Figma configurado");
 });
 
-/** What each of the two places of Tokens asks Desenvolvedor about the colors of the frame. */
+/** What each of the two places of Tokens asks Tarefas about the colors of the frame. */
 async function colorRequests(page) {
   const asked = [];
   const read = async () => {
     await expect(prompt(page)).toHaveValue(/sinalize cores sem correspondência/);
-    await expect(chat(page, "Desenvolvedor").getByRole("checkbox", { name: "Anexar" })).toBeChecked();
+    await expect(chat(page, "Tarefas").getByRole("checkbox", { name: "Anexar" })).toBeChecked();
     asked.push(await prompt(page).inputValue());
     await prompt(page).fill("");
   };
@@ -1916,14 +1916,14 @@ async function colorRequests(page) {
   await openDesigner(page, "tokens");
   const design = chat(page, "Designer");
   if (!await design.isVisible()) await button(page, "Configurar com agente").click();
-  const option = button(design, "Revisar cores sem token no frame (em Desenvolvedor)");
+  const option = button(design, "Revisar cores sem token no frame (em Tarefas)");
   if (!await option.isVisible()) await button(design, "Sugestões de pedido").click();
   await option.click();
   await read();
   return asked;
 }
 
-test("the review of colors names a tool only when Desenvolvedor has the Figma tools", async ({ page }) => {
+test("the review of colors names a tool only when Tarefas has the Figma tools", async ({ page }) => {
   const withTool = "Revise os desvios de cor do frame em tokenDrift, de get_implementation_context. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.";
   const without = "Revise as cores sem token no frame anexado e compare-as com os tokens do projeto. Aplique os tokens corretos à implementação, preserve os valores visuais e sinalize cores sem correspondência.";
   await button(page, "Criar tela em branco").click();
@@ -1971,8 +1971,8 @@ test("the bar says what reconnecting does", async ({ page }) => {
   expect(text.x + text.width).toBeLessThanOrEqual(action.x);
 });
 
-// The notice of the chat of Desenvolvedor.
-const developer = (page) => chat(page, "Desenvolvedor");
+// The notice of the chat of Tarefas.
+const developer = (page) => chat(page, "Tarefas");
 const offer = (page) => developer(page).getByRole("region", { name: "Este projeto usa shadcn/ui" });
 const refusedConnection = (page) => developer(page).getByRole("region", { name: "O agente não conectou" });
 const failedServer = (page) => developer(page).getByRole("region", { name: "MCP do shadcn" });
@@ -2309,7 +2309,7 @@ test("Devin sandbox from the app keeps the permission selector and offers unavai
   await expect(offer(page)).toHaveCount(0);
 });
 
-test("the notices are only for the agent of Desenvolvedor that receives the items", async ({ page }) => {
+test("the notices are only for the agent of Tarefas that receives the items", async ({ page }) => {
   await setRepository(page, [repositoryItem("instructions:AGENTS.md"), repositoryItem("mcp:docs")]);
   const design = chat(page, "Designer");
   const all = (area) => area.getByRole("region", { name: "Este projeto usa shadcn/ui" }).or(area.getByRole("button", { name: /não incluído/ }));
@@ -2459,7 +2459,7 @@ test("a connection in wait does not come back with its project", async ({ page }
   expect(await connections(page)).toBe(0);
 });
 
-for (const [area, open] of [["Desenvolvedor", (page) => openDeveloper(page, "app")], ["Designer", openDesigner]]) {
+for (const [area, open] of [["Tarefas", (page) => openDeveloper(page, "app")], ["Designer", openDesigner]]) {
   test(`a connection waits for a request in ${area} that started before it, and says so`, async ({ page }) => {
     await openDeveloper(page, "app");
     const saving = await holdAnswer(page, "connect_toolkit");
@@ -2614,7 +2614,7 @@ test("the focus stays in the chat when its message is not on the screen", async 
   await expect(prompt(page)).toBeFocused();
 });
 
-for (const [area, open] of [["Desenvolvedor", (page) => openDeveloper(page, "app")], ["Designer", openDesigner]]) {
+for (const [area, open] of [["Tarefas", (page) => openDeveloper(page, "app")], ["Designer", openDesigner]]) {
   test(`the keyboard scrolls the conversation of ${area} after a click on it`, async ({ page }) => {
     await open(page);
     await page.evaluate(() => { window.mockAgentReply = Array.from({ length: 80 }, (_, index) => `Parágrafo ${index}.`).join("\n\n"); });

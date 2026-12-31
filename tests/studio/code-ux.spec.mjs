@@ -44,7 +44,7 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
   });
 
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   const log = chat.getByRole("log");
 
   await prompt(page).fill("Revise o botão principal");
@@ -117,7 +117,7 @@ test("renders ACP Markdown safely with GFM, highlighted code blocks, and externa
   expect(violations).toEqual([]);
 });
 
-test("renders syntax highlighted code with aligned line numbers in Desenvolvedor → Arquivos", async ({ page }) => {
+test("renders syntax highlighted code with aligned line numbers in Tarefas → Arquivos", async ({ page }) => {
   await openDeveloper(page, "files");
   await expect(button(tools(page), "Arquivos")).toHaveAttribute("aria-current", "page");
 
@@ -213,7 +213,7 @@ test("keeps the text after a code block that shares its line with a list item, a
   await prompt(page).fill("Como rodo?");
   await prompt(page).press("Enter");
 
-  const log = page.getByRole("region", { name: "Chat de Desenvolvedor" }).getByRole("log");
+  const log = page.getByRole("region", { name: "Chat de Tarefas" }).getByRole("log");
   await expect(log).toContainText("Depois rode o projeto.");
   await expect(log).toContainText("Tudo pronto.");
   await button(log, "Copiar código js").click();
@@ -265,7 +265,7 @@ test("Inspecionar e corrigir from the chat leaves an open comparison and starts 
   await expect(browser.getByText("Modo comparação", { exact: true })).toBeVisible();
 
   await openDeveloper(page, "files");
-  await button(page.getByRole("region", { name: "Chat de Desenvolvedor" }), "Inspecionar e corrigir").click();
+  await button(page.getByRole("region", { name: "Chat de Tarefas" }), "Inspecionar e corrigir").click();
   await expect(browser.getByText("Modo comparação", { exact: true })).toHaveCount(0);
   await expect(browser.getByText(/Clique em um componente na página/)).toBeVisible();
 });
@@ -410,7 +410,7 @@ test("a worktree that fails to resume can be discarded without leaving the origi
   expect(await page.evaluate(() => window.experimentActions)).toEqual(["discardWithoutReview"]);
 });
 
-const chat = (page) => page.getByRole("region", { name: "Chat de Desenvolvedor" });
+const chat = (page) => page.getByRole("region", { name: "Chat de Tarefas" });
 const appPage = (page) => page.getByRole("region", { name: "App local" });
 const address = (page) => appPage(page).getByLabel("URL do servidor local");
 const collapse = (page) => page.getByRole("button", { name: "Recolher conversa", exact: true });
@@ -642,14 +642,14 @@ async function openProjectWithServer(page, before = async () => {}) {
   await openDeveloper(page);
 }
 
-test("opening Desenvolvedor leaves the focus alone when there is an app to run", async ({ page }) => {
+test("opening Tarefas leaves the focus alone when there is an app to run", async ({ page }) => {
   await openProjectWithServer(page);
   await expect(button(appPage(page), "Rodar projeto")).toBeVisible();
   await twoFrames(page);
   await expect(address(page)).not.toBeFocused();
 });
 
-// Every read is held, because entering Desenvolvedor asks again while the first one waits.
+// Every read is held, because entering Tarefas asks again while the first one waits.
 async function holdProjectReads(page) {
   await page.evaluate(() => {
     const tauri = window.__TAURI_INTERNALS__;
@@ -878,7 +878,7 @@ async function prepareTokensRequest(page) {
   // The panel of the agent stays open from one visit to the next.
   const agent = page.getByRole("region", { name: "Chat de Designer" });
   if (!await agent.isVisible()) await button(page, "Configurar com agente").click();
-  const option = button(agent, "Configurar tokens no repositório (em Desenvolvedor)");
+  const option = button(agent, "Configurar tokens no repositório (em Tarefas)");
   if (!await option.isVisible()) await button(agent, "Sugestões de pedido").click();
   await option.click();
   await expect(prompt(page)).toHaveValue(/Configure os tokens do Figma/);

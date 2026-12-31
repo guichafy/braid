@@ -22,7 +22,7 @@ export const kindNotes = {
   skill: "Uma skill orienta o agente e pode pedir que ele execute comandos.",
   command: "Um comando de plugin orienta o agente e pode pedir que ele execute outros comandos.",
   agent: "Um subagente trabalha com as instruções do plugin.",
-  instructions: "As instruções entram em toda sessão de Desenvolvedor.",
+  instructions: "As instruções entram em toda sessão de Tarefas.",
 };
 
 const noteOf = ({ kind, remote }: ReviewItem) => kind === "mcp" && remote ? "remote" : kind;

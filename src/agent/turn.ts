@@ -33,7 +33,7 @@ export const NO_ANSWER = "O modelo encerrou o pedido sem escrever uma resposta."
 export const CONTINUE_REQUEST =
   "Continue de onde parou e escreva a resposta final do pedido anterior. Aproveite a análise já feita, sem repetir leituras.";
 
-/** For Desenvolvedor, with a frame attached. `braid` tells whether its session has the tools of Braid. */
+/** For Tarefas, with a frame attached. `braid` tells whether its session has the tools of Braid. */
 export function colorReviewRequest(braid: boolean): string {
   const review = braid
     ? "Revise os desvios de cor do frame em tokenDrift, de get_implementation_context."

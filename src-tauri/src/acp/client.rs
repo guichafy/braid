@@ -1294,7 +1294,7 @@ impl Connection {
                 ));
             }
             startup_errors.push(
-                "O servidor MCP do Braid não iniciou nesta sessão de Desenvolvedor. Ferramentas de leitura do Figma ficarão indisponíveis."
+                "O servidor MCP do Braid não iniciou nesta sessão de Tarefas. Ferramentas de leitura do Figma ficarão indisponíveis."
                     .to_owned(),
             );
         }

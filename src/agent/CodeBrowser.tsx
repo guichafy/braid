@@ -925,7 +925,7 @@ export function CodeBrowser({
               closeBlocked
                 ? "Aguarde o agente concluir para fechar a aba compartilhada"
                 : browser.devtools
-                  ? "Fechar Chrome e desconectar a sessão de Desenvolvedor"
+                  ? "Fechar Chrome e desconectar a sessão de Tarefas"
                   : "Fechar Chrome"
             }
             aria-label="Fechar preview local"
@@ -1228,7 +1228,7 @@ export function CodeBrowser({
                   title={
                     busy
                       ? "Aguarde o agente concluir para conectar o Chrome DevTools MCP"
-                      : "Conectar o Chrome DevTools MCP a esta aba (encerra a sessão atual de Desenvolvedor)"
+                      : "Conectar o Chrome DevTools MCP a esta aba (encerra a sessão atual de Tarefas)"
                   }
                 >
                   <Link2 />
@@ -1424,7 +1424,7 @@ export function CodeBrowser({
                     disabled={pending || busy}
                     onChange={(e) => chooseSharing(e.target.checked)}
                   />
-                  Compartilhar com o agente de Desenvolvedor
+                  Compartilhar com o agente de Tarefas
                 </label>
                 {openBlocked ? (
                   <p className="mt-2 text-xs leading-relaxed text-warning" role="status">
@@ -1445,7 +1445,7 @@ export function CodeBrowser({
                     Com a seleção anexada em 1×, o agente recebe as diferenças visuais por camada.
                     {session.connected && (
                       <strong className="mt-2 block text-warning">
-                        Ao abrir, a sessão atual de Desenvolvedor é encerrada. O chat fica visível, mas o agente se
+                        Ao abrir, a sessão atual de Tarefas é encerrada. O chat fica visível, mas o agente se
                         reconecta sem o contexto anterior no próximo pedido.
                       </strong>
                     )}

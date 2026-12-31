@@ -131,7 +131,7 @@ pub(crate) fn finish(
     answer: &str,
 ) -> AppResult<Finished> {
     let mut warnings = Vec::new();
-    // In Desenvolvedor the Canvas is the person's: what they change meanwhile is not of the request.
+    // In Tarefas the Canvas is the person's: what they change meanwhile is not of the request.
     if area == Mode::Design {
         let mut ws = state.workspace.lock();
         warnings = save_documents(&mut ws)?;

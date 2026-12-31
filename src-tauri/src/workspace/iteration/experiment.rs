@@ -403,7 +403,7 @@ pub(crate) async fn switch_code_experiment(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<SwitchResult> {
     if !confirmed {
-        return Err(invalid("Confirme a troca do ambiente de Desenvolvedor."));
+        return Err(invalid("Confirme a troca do ambiente de Tarefas."));
     }
     let _turn = state.reserve_turn()?;
     let _install = state

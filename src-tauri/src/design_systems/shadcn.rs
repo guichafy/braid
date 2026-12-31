@@ -328,7 +328,7 @@ pub(crate) fn context(ws: &crate::workspace::WorkspaceState) -> Value {
     })
 }
 
-/// How a request of Desenvolvedor works with components. Empty for a profile without registries.
+/// How a request of Tarefas works with components. Empty for a profile without registries.
 /// `skill` and `server` tell whether the session has the ones of shadcn: what it lacks is never named.
 pub(crate) fn guidance(
     ws: &crate::workspace::WorkspaceState,

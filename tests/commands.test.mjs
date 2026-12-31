@@ -6,7 +6,7 @@ test("the command palette shares unique shortcuts and accent-insensitive search 
   const keys = Object.keys(commands).map(shortcut).filter(Boolean);
   assert.equal(keys.length, new Set(keys).size);
   assert.deepEqual(commandMatches("prototipo canvas"), ["prototype"]);
-  assert.deepEqual(commandMatches("desenvolVedor app"), ["browser"]);
+  assert.deepEqual(commandMatches("taRefas app"), ["browser"]);
   assert.deepEqual(commandMatches("tema shadcn"), ["theme"]);
   assert.equal(shortcut("undo"), "z");
 });

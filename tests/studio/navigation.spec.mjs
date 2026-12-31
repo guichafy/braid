@@ -33,15 +33,19 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.unexpectedCommands)).toEqual([]);
 });
 
+test("the project areas are Designer and Tarefas", async ({ page }) => {
+  await expect(page.getByRole("combobox", { name: "Área do projeto" }).getByRole("option")).toHaveText(["Designer", "Tarefas"]);
+});
+
 test("opens an empty project on Canvas with the design chat and two project areas", async ({ page }) => {
-  await expect(viewSelect(page).getByRole("option")).toHaveText(["Designer", "Desenvolvedor"]);
+  await expect(viewSelect(page).getByRole("option")).toHaveText(["Designer", "Tarefas"]);
   await expect(button(page, "Criar tela em branco")).toBeInViewport();
   await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("region", { name: "Chat de Designer" })).toBeVisible();
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await review(page, "canvas");
   await viewSelect(page).focus();
-  await page.keyboard.type("desen");
+  await page.keyboard.type("taref");
   await expect(viewSelect(page)).toHaveValue("code");
   await expect(pages(page)).toBeVisible();
   await openDeveloper(page, "components");
@@ -170,11 +174,11 @@ test("a pending permission and a running agent show on the view switch from both
   await expect(viewSelect(page).locator('option[value="code"]')).not.toContainText("· Permissão");
   for (const view of ["developer", "designer"]) {
     await (view === "developer" ? openDeveloper(page) : openDesigner(page));
-    await expect(viewSelect(page)).toHaveAttribute("title", "Desenvolvedor · Em execução");
+    await expect(viewSelect(page)).toHaveAttribute("title", "Tarefas · Em execução");
     await expect(areas(page).getByTitle("Designer · Em execução")).toHaveCount(0);
   }
   await page.evaluate(() => window.finishTurn());
-  await expect(viewSelect(page)).not.toHaveAttribute("title", "Desenvolvedor · Em execução");
+  await expect(viewSelect(page)).not.toHaveAttribute("title", "Tarefas · Em execução");
 });
 
 test("the theme stays in the bar of the app and waits for the agent", async ({ page }) => {
@@ -190,7 +194,7 @@ test("the theme stays in the bar of the app and waits for the agent", async ({ p
   const before = await width();
   await prompt(page).fill("Ajuste o app");
   await prompt(page).press("Enter");
-  await expect(viewSelect(page)).toHaveAttribute("title", "Desenvolvedor · Em execução");
+  await expect(viewSelect(page)).toHaveAttribute("title", "Tarefas · Em execução");
   await expect(theme).toBeDisabled();
   await expect(theme).toHaveAttribute("title", "Aguarde o agente para mudar o tema");
   expect(await width()).toBe(before);
@@ -349,7 +353,7 @@ test("passes the selected Figma frame and design system to Code without sending 
   await expect(button(tools(page), "Figma e prévias")).toHaveCount(0);
   await expect(button(tools(page), "App")).toHaveAttribute("aria-current", "page");
   await expect(prompt(page)).toHaveValue(/Implemente.*Checkout/);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   await expect(chat.getByRole("checkbox", { name: "Anexar" })).toBeChecked();
   await chat.getByRole("button", { name: "Ver referência do Figma" }).click();
   const figmaDialog = page.getByRole("dialog", { name: /Referência Figma · Checkout/ });
@@ -406,7 +410,7 @@ test("Code measures an attached selection at 1x and keeps the comparison out of 
   await expect(report).toContainText("Action");
   await expect(report).toContainText("3,5% → 0,25%");
   await expect(report).toContainText("1.872");
-  await page.getByRole("region", { name: "Chat de Desenvolvedor" }).getByRole("checkbox", {name:"Anexar"}).uncheck();
+  await page.getByRole("region", { name: "Chat de Tarefas" }).getByRole("checkbox", {name:"Anexar"}).uncheck();
   await prompt(page).fill("Confira apenas o console");
   await prompt(page).press("Enter");
   await expect(log.getByText("Resposta de code")).toHaveCount(2);
@@ -681,7 +685,7 @@ test("browses repository files and opens Vínculos in Designer", async ({ page }
   await openDeveloper(page, "files");
   const files = button(tools(page), "Arquivos");
   await expect(files).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("region", { name: "Chat de Desenvolvedor" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Chat de Tarefas" })).toBeVisible();
   await button(page, "src").click();
   await button(page, "Card.tsx").click();
   const source = page.getByRole("region", { name: "Conteúdo do arquivo" });
@@ -961,7 +965,7 @@ test("navigates a local site without a frame and prepares a DevTools review", as
   await button(browser, "Fechar preview local").click();
   await expect(model).toBeHidden();
   await share.uncheck();
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await expect(model).toBeVisible();
   await address.fill(home);
@@ -1297,7 +1301,7 @@ test("an update of the adapter happens in the connection, without a question", a
     window.slowInstall = true;
   });
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   const progress = chat.getByRole("status").filter({ hasText: "Instalando o Codex. Pode levar alguns minutos…" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await expect(progress).toBeVisible();
@@ -1334,7 +1338,7 @@ async function useCodexWithoutAccount(page) {
 test("Codex asks to sign in once and can be cancelled", async ({ page }) => {
   await useCodexWithoutAccount(page);
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   const card = signInCard(chat);
   await expect(card).toHaveCount(0);
   await prompt(page).fill("Crie um botão");
@@ -1385,12 +1389,12 @@ test("Codex asks to sign in once and can be cancelled", async ({ page }) => {
 test("the sign-in to Codex goes on in every page of the chat", async ({ page }) => {
   await useCodexWithoutAccount(page);
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   const card = signInCard(chat);
   await chat.getByTitle("Ver detalhes da sessão ACP").click();
   await button(chat, "Conectar agente").last().click();
   await button(card, "Entrar").click();
-  for (const title of ["Eventos ACP", "Histórico de chats de Desenvolvedor", "Histórico de chats de Desenvolvedor"]) {
+  for (const title of ["Eventos ACP", "Histórico de chats de Tarefas", "Histórico de chats de Tarefas"]) {
     await chat.getByTitle(title, { exact: true }).click();
     await expect(button(card, "Cancelar")).toBeVisible();
   }
@@ -1403,7 +1407,7 @@ test("the sign-in to Codex goes on in every page of the chat", async ({ page }) 
 async function askForSignIn(page) {
   await useCodexWithoutAccount(page);
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   return { chat, card: signInCard(chat), connected: chat.getByTitle("Desconectar agente", { exact: true }) };
 }
@@ -1518,7 +1522,7 @@ test("the sign-in to Codex keeps the keyboard in the card", async ({ page }) => 
 test("choosing another agent gives up the sign-in to Codex", async ({ page }) => {
   await useCodexWithoutAccount(page);
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await button(signInCard(chat), "Entrar").click();
   await configureAgent(page, /Claude Code/);
@@ -1532,7 +1536,7 @@ test("a session of Codex that loses the account reconnects after the sign-in", a
   await useCodexWithoutAccount(page);
   await page.evaluate(() => { window.codexAccount = true; });
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await expect(chat.getByTitle("Desconectar agente", { exact: true })).toBeVisible();
   await page.evaluate(() => { window.codexAccount = false; });
@@ -1566,7 +1570,7 @@ test("settings and diagnostics point to the account of Codex in Braid", async ({
 
 test("changes session model inline, updates the composer and persists it to settings", async ({ page }) => {
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await chat.getByTitle("Ver detalhes da sessão ACP").click();
 
@@ -1616,7 +1620,7 @@ test("keeps chat header, session panel and Tokens free of Devin labels for Claud
     await button(dialog, "Salvar configuração").click();
     await expect(dialog).toBeHidden();
 
-    const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+    const chat = page.getByRole("region", { name: "Chat de Tarefas" });
     await chat.getByTitle("Conectar agente", { exact: true }).click();
     const composer = chat.getByTitle("Configurar agente");
     await expect(composer.locator("strong")).toHaveText(agent.name);
@@ -1657,7 +1661,7 @@ test("tells the skills that Braid sent from the ones of the agent", async ({ pag
       { name: "$skill-creator", category: null, description: "Cria skills", sent: false },
     ];
   });
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   await chat.getByTitle("Conectar agente", { exact: true }).click();
   await chat.getByTitle("Ver detalhes da sessão ACP").click();
 

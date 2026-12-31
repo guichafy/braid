@@ -108,7 +108,7 @@ const PERMISSION_MODES: Record<AgentProvider, Record<AgentPermissionMode, Permis
     },
     bypass: {
       label: "Bypass",
-      description: "O Claude Code pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Desenvolvedor (bypassPermissions). Em Designer, a edição no repositório continua bloqueada.",
+      description: "O Claude Code pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Tarefas (bypassPermissions). Em Designer, a edição no repositório continua bloqueada.",
     },
   },
   codex: {
@@ -126,7 +126,7 @@ const PERMISSION_MODES: Record<AgentProvider, Record<AgentPermissionMode, Permis
     },
     bypass: {
       label: "Bypass",
-      description: "O Codex opera com acesso total em Desenvolvedor (agent-full-access) sem pedir confirmação. Em Designer, opera em read-only sem escrever no repositório.",
+      description: "O Codex opera com acesso total em Tarefas (agent-full-access) sem pedir confirmação. Em Designer, opera em read-only sem escrever no repositório.",
     },
   },
   custom: {
@@ -144,7 +144,7 @@ const PERMISSION_MODES: Record<AgentProvider, Record<AgentPermissionMode, Permis
     },
     bypass: {
       label: "Bypass",
-      description: "O agente pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Desenvolvedor. Em Designer, a edição no repositório continua bloqueada.",
+      description: "O agente pode executar comandos, alterar arquivos e usar ferramentas sem pedir confirmação em Tarefas. Em Designer, a edição no repositório continua bloqueada.",
     },
   },
 };

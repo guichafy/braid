@@ -558,7 +558,7 @@ export interface OfficialThemePreset extends ThemeSample {
   values: ThemeImportResult;
 }
 
-/** Designer edits from the selected frame. Desenvolvedor only reaches a Design System library. */
+/** Designer edits from the selected frame. Tarefas only reaches a Design System library. */
 export type ThemeScope = "frame" | "library";
 
 export interface ThemeContext extends ThemeSample {
@@ -1469,7 +1469,7 @@ export interface AgentSetup {
   connected: boolean;
   customized: boolean;
   dismissed: boolean;
-  /** Braid's own MCP server, only in Desenvolvedor. */
+  /** Braid's own MCP server, only in Tarefas. */
   braid: boolean;
   /** What is wrong with the app data of the project or of the default, which then shows nothing as approved. */
   notice: string | null;
@@ -1503,7 +1503,7 @@ export interface DeliveryEntry {
   reason: string | null;
 }
 
-/** What the next session of Desenvolvedor receives. */
+/** What the next session of Tarefas receives. */
 export interface Delivery {
   agent: string;
   /** Something of the person or of the repository can still reach this agent. */

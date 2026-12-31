@@ -80,7 +80,7 @@ export function TopBar({
   const { options } = designSystemOptions(designSystems, activeDesignSystem?.id ?? "");
   const views = [
     { id: "canvas", label: "Designer", status: agentStatus(canvas) },
-    { id: "code", label: "Desenvolvedor", status: agentStatus(code) },
+    { id: "code", label: "Tarefas", status: agentStatus(code) },
   ] as const;
   const activity = views.find((view) => view.status === "Permissão")
     ?? views.find((view) => view.status === "Em execução")
@@ -216,7 +216,7 @@ export function TopBar({
       </div>
 
       <nav aria-label="Visões do projeto" className="relative flex h-8 w-36 shrink-0 items-center rounded-lg border border-line bg-selected px-3 text-xs font-medium text-accent hover:border-accent/50 focus-within:outline-2 focus-within:outline-accent">
-        <span aria-hidden="true">{activeTab === "canvas" ? "Designer" : "Desenvolvedor"}</span>
+        <span aria-hidden="true">{activeTab === "canvas" ? "Designer" : "Tarefas"}</span>
         <select
           aria-label="Área do projeto"
           aria-describedby={activity ? "view-activity" : undefined}

@@ -19,8 +19,8 @@ interface Props {
 
 /** These two wait for an answer that only the chat can ask for. */
 function reasonOf(error: unknown) {
-  if (isCodexSignIn(error)) return "Use Entrar no Codex, no chat de Desenvolvedor, para conectar o agente.";
-  if (isDevinRepository(error)) return "Este repositório configura o Devin. Confirme no chat de Desenvolvedor para conectar o agente.";
+  if (isCodexSignIn(error)) return "Use Entrar no Codex, no chat de Tarefas, para conectar o agente.";
+  if (isDevinRepository(error)) return "Este repositório configura o Devin. Confirme no chat de Tarefas para conectar o agente.";
   return plainError(error);
 }
 

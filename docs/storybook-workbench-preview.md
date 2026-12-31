@@ -1,6 +1,6 @@
 # Histórico da prévia do Storybook e do Workbench
 
-> **Escopo atual.** Consulte a [biblioteca de componentes](guia-de-uso.md#componentes-react-do-projeto) para usar **Desenvolvedor → Componentes → No projeto**. A galeria e o detalhe substituíram a lista lateral, as simulações e o alternador de origem nessa subaba. O Workbench monta exports do disco em documentos próprios, mesmo sem instâncias na página. A [prévia de itens disponíveis](testes-e-qualidade.md#isolamento-da-prévia-externa-de-componentes) usa uma superfície separada do Workbench.
+> **Escopo atual.** Consulte a [biblioteca de componentes](guia-de-uso.md#componentes-react-do-projeto) para usar **Tarefas → Componentes → No projeto**. A galeria e o detalhe substituíram a lista lateral, as simulações e o alternador de origem nessa subaba. O Workbench monta exports do disco em documentos próprios, mesmo sem instâncias na página. A [prévia de itens disponíveis](testes-e-qualidade.md#isolamento-da-prévia-externa-de-componentes) usa uma superfície separada do Workbench.
 >
 > Em **Designer → Vínculos**, continuam válidas as orientações abaixo sobre aprovação e ciclo de vida do Vite, identificação das instâncias, medição, variantes e providers. Consulte também [o guia de comparação](guia-de-uso.md#configurar-providers-e-contexto).
 
@@ -41,7 +41,7 @@ Numa primeira tentativa de prévia real, montamos cada arquivo `.tsx` individual
 - **Preservação do preview de Design System:** iniciar a prévia real para inspecionar componentes do projeto **não** altera automaticamente a exibição dos componentes de Design System (ex.: `Button`, `StatusBadge`); eles mantêm a prévia do Design System por padrão e oferecem um alternador explícito (`Design System` | `No app`) quando a pessoa quiser inspecioná-los no app vivo.
 - **Tela simplificada focada no palco de prévia:** os antigos cards inferiores (`Props` e `JSX e código-fonte`) foram removidos para que o palco ocupe a altura principal:
   - **Ícone de Props (`Sliders`)** abre um modal com as props em execução no DOM, controles tipados e o JSX gerado.
-  - **Ícone de Código (`FileCode2`)** leva direto para **Desenvolvedor → Arquivos** abrindo o arquivo do componente (expandindo a árvore para arquivos do repositório, exibindo o código-fonte de dependências em `node_modules` em modo somente leitura com proteção de symlink, ou exibindo o modelo do perfil quando o componente ainda não existe no disco).
+  - **Ícone de Código (`FileCode2`)** leva direto para **Tarefas → Arquivos** abrindo o arquivo do componente (expandindo a árvore para arquivos do repositório, exibindo o código-fonte de dependências em `node_modules` em modo somente leitura com proteção de symlink, ou exibindo o modelo do perfil quando o componente ainda não existe no disco).
 - **Transparência no palco de prévia:** rotular explicitamente a origem:
   - **Prévia real (App + Inspetor React)** — aplicação real rodando via Vite com destaque visual da árvore React no DOM;
   - **Prévia real (Storybook)** — iframe real da story vinculada quando há Storybook conectado (corrigindo a aba `Componentes`);

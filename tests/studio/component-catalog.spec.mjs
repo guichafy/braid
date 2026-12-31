@@ -470,7 +470,7 @@ test("library gallery explains unsupported projects and removed exports", async 
   await expect(explorer(page)).toContainText("não está mais na biblioteca");
 });
 
-test("opens repository component code and node_modules dependency code in Desenvolvedor → Arquivos", async ({ page }) => {
+test("opens repository component code and node_modules dependency code in Tarefas → Arquivos", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
   await explore(page);
@@ -547,7 +547,7 @@ test("Vínculos sits beside Tokens and shows nothing of the Code tools", async (
   await expect(page.getByRole("region", { name: "App local", exact: true })).toBeHidden();
   await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeHidden();
   await expect(page.getByRole("region", { name: "Saída do servidor local" })).toBeHidden();
-  await expect(page.getByRole("region", { name: "Chat de Desenvolvedor" })).toBeHidden();
+  await expect(page.getByRole("region", { name: "Chat de Tarefas" })).toBeHidden();
   await expect(page.getByRole("region", { name: "Chat de Designer" })).toBeHidden();
   await expect(page.getByRole("button", { name: /painel de Design/ })).toHaveCount(0);
 });
@@ -1189,7 +1189,7 @@ test("fills the Figma layer that was waiting for a component", async ({ page }) 
   await expect(page.getByRole("textbox", { name: "Componente React" })).toHaveValue("MetricCard");
 });
 
-test("the Figma links are reached from the components through Designer, with no counter in Developer", async ({ page }) => {
+test("the Figma links are reached from the components through Designer, with no counter in Tasks", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
   await explore(page);

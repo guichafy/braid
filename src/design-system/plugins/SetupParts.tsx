@@ -217,7 +217,7 @@ function BraidRow({ on, canTurn, locked, changes }: { on: boolean; canTurn: bool
       </div>
       <div className="space-y-2 pl-7">
         <Refusal at="braid" failure={changes.failure} />
-        <p>Em Desenvolvedor, o agente consulta as camadas, as imagens, os tokens e o Code Connect do projeto.</p>
+        <p>Em Tarefas, o agente consulta as camadas, as imagens, os tokens e o Code Connect do projeto.</p>
         {changes.scope.kind === "default" && (
           <p>Aqui você escolhe como um projeto começa. Os que já foram conectados mantêm a própria escolha.</p>
         )}

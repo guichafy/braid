@@ -23,7 +23,7 @@ test("command palette switches workspaces, filters accents and respects modal fo
   await search.press("Enter");
   await expect(button(page, "Protótipo")).toHaveAttribute("aria-current", "page");
   await button(page, "Paleta de comandos").click();
-  await search.fill("desenvolvedor app");
+  await search.fill("tarefas app");
   await expect(page.getByRole("option").first()).toContainText("5");
   await search.press("Enter");
   await expect(button(page, "App")).toHaveAttribute("aria-current", "page");
@@ -47,7 +47,7 @@ test("command palette switches workspaces, filters accents and respects modal fo
 });
 
 test("three-step prompt is opt-in and does not cross the two chat sessions", async ({ page }) => {
-  // Desenvolvedor offers it only with a screen of the Canvas attached.
+  // Tarefas offers it only with a screen of the Canvas attached.
   await button(page, "Criar tela em branco").click();
   await button(page, "Criar em três etapas").first().click();
   const input = page.getByRole("textbox", { name: "Pedido ao agente" });

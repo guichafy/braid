@@ -21,7 +21,7 @@ Unitários Node, E2E da UI (Playwright + IPC simulado) e casos Semgrep. Integra�
 - **CSP obrigatória.** Importe `test` e `expect` de `./app.mjs` para instalar a fixture automática que detecta violações de CSP. Use `serveApp(page)` para abrir o app com a política de `tauri.conf.json`.
 - **Mock IPC estrito:** `tauri.mjs` grava em `window.unexpectedCommands` e falha em comandos não simulados; nunca crie ramo `default` genérico.
 - **Build antes de Playwright isolado:** `tests/studio/` serve `dist/`; rode `pnpm build` antes de `playwright test -g` (`pnpm test:studio` já compila).
-- **Helpers (`app.mjs`):** navegue via `openDesigner(page, place?)` (`canvas|prototype|tokens|links`), `openDeveloper(page, place?)` (`app|components|files`), `viewSelect(page)` e `chooseDesign(page, option)`. Scripts aprovados sobem sozinhos em **Desenvolvedor**: use `openDeveloperStopped(page, place?)` ou `trusted: false` para servidor parado. Prefira `holdAnswer`, `delay`, `twoFrames` e `readPixels` a `waitForTimeout`.
+- **Helpers (`app.mjs`):** navegue via `openDesigner(page, place?)` (`canvas|prototype|tokens|links`), `openDeveloper(page, place?)` (`app|components|files`), `viewSelect(page)` e `chooseDesign(page, option)`. Scripts aprovados sobem sozinhos em **Tarefas**: use `openDeveloperStopped(page, place?)` ou `trusted: false` para servidor parado. Prefira `holdAnswer`, `delay`, `twoFrames` e `readPixels` a `waitForTimeout`.
 - **Paridade Rust/JS:** alinhe `shadcn-metrics.json` a `style_metrics_follow_native_kit` (`src-tauri/src/design_systems/shadcn_theme/studio.rs`).
 - **Semgrep e strip-types:** cada regra em `.semgrep/project.yml` exige `// ruleid:` e `// ok:` em `tests/semgrep/project.{ts,rs}`. Regras strip-types: [src/AGENTS.md](../src/AGENTS.md).
 

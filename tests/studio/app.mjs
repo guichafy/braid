@@ -96,8 +96,8 @@ export const openDesigner = (page, place) => openView(page, "designer", place);
 export const openDeveloper = (page, place) => openView(page, "developer", place);
 
 /**
- * Enters Desenvolvedor with approved commands and a stopped server. The app starts on its own only in a
- * project already approved when Desenvolvedor appears, so here the approval comes right after it.
+ * Enters Tarefas with approved commands and a stopped server. The app starts on its own only in a
+ * project already approved when Tarefas appears, so here the approval comes right after it.
  */
 export async function openDeveloperStopped(page, place) {
   const trusted = await page.evaluate(() => {

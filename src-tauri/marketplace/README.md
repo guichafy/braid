@@ -2,7 +2,7 @@
 
 As fontes oferecem plugins, skills e MCPs avulsos. Em **Explorar**, **Instalar** mostra cada item antes de aprovar. Um plugin passa por uma [revisão completa](#revisão-de-um-plugin). O que não está em uma fonte pode ser [adicionado à mão](#adicionar-à-mão).
 
-Em **Desenvolvedor → Componentes → Plugins → Explorar → Gerenciar fontes**, marque as fontes que devem aparecer. O Braid guarda a escolha e a última consulta nos dados locais do aplicativo, em `plugins-v1/market.json`, e elas valem para todos os projetos deste computador. As versões aprovadas ficam na mesma pasta, por projeto e perfil. Nada disso acompanha um clone do repositório.
+Em **Tarefas → Componentes → Plugins → Explorar → Gerenciar fontes**, marque as fontes que devem aparecer. O Braid guarda a escolha e a última consulta nos dados locais do aplicativo, em `plugins-v1/market.json`, e elas valem para todos os projetos deste computador. As versões aprovadas ficam na mesma pasta, por projeto e perfil. Nada disso acompanha um clone do repositório.
 
 As versões anteriores guardavam as fontes e as aprovações por projeto, em `marketplace-v1/`. O Braid não lê nem apaga esses arquivos. Depois de atualizar, cadastre as fontes e aprove os recursos de novo.
 

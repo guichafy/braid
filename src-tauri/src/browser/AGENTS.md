@@ -1,6 +1,6 @@
 # src-tauri/src/browser — Chrome Isolado, CDP e Revisão Visual
 
-Controla o Chrome isolado em **Desenvolvedor**, `chrome-devtools-mcp`, seletor React, capturas para o **Canvas** e revisão visual 1×.
+Controla o Chrome isolado em **Tarefas**, `chrome-devtools-mcp`, seletor React, capturas para o **Canvas** e revisão visual 1×.
 
 ## Mapa do módulo
 

@@ -27,7 +27,7 @@ Leia [src-tauri/src/dev_server/AGENTS.md](../../../src-tauri/src/dev_server/AGEN
 
 3. **Travas e cancelamento (`mod.rs`, `run.rs`):**
    - Todo comando que inicia algo passa por `DevServerManager::enter` e chama `refuse_if_stopped` antes de `begin`, `conflict::release` e de cada processo.
-   - `ManagedAppState::node_modules` tem um único escritor (instalação, Fast Refresh, CLI/skills ou agente de Desenvolvedor): use sempre `try_lock`, nunca aguarde bloqueando.
+   - `ManagedAppState::node_modules` tem um único escritor (instalação, Fast Refresh, CLI/skills ou agente de Tarefas): use sempre `try_lock`, nunca aguarde bloqueando.
    - `stop_for_repo_change` devolve `op_lock`, que precisa ficar retido até a troca do workspace concluir.
 
 4. **Frontend sem corridas (`useDevServer.ts`, `useRunProject.ts`, `runProject.ts`):**
