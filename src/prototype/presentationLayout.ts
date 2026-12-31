@@ -3,13 +3,26 @@ import { measureInBrowser, nativeLayout, savedTextLayout } from "../lib/textLayo
 
 export type Device = Pick<FigNode, "width" | "height">;
 
+/** The same limit as `MAX_DEVICE`, for the device saved in the page. */
+export const MAX_DEVICE_SIDE = 16384;
+
+/** A side typed by the person, or null outside the limits. */
+export function deviceSide(text: string): number | null {
+  const side = Number(text);
+  return side >= 1 && side <= MAX_DEVICE_SIDE ? side : null;
+}
+
+export const turned = ({ width, height }: Device): Device => ({ width: height, height: width });
+
 /** Device saved in the page. Its name comes from the Figma preset, such as `APPLE_IPHONE_11_PRO`. */
 export function fileDevice(page: Pick<FigNode, "presentation"> | undefined) {
   const device = page?.presentation?.device;
   if (!device) return null;
   const name = device.preset?.toLowerCase().split("_").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")
     .replace(/\bIp(?=hone|ad)/, "iP") ?? (device.type === "PRESENTATION" ? "Apresentação" : "Personalizado");
-  return { id: "file", label: `Do arquivo · ${name}`, width: device.width, height: device.height };
+  // Nothing in the file tells whether the size was saved already turned. A phone or a tablet on its side is landscape either way.
+  const { width, height } = device.rotation === "CCW_90" && device.height > device.width ? turned(device) : device;
+  return { id: "file", label: `Do arquivo · ${name}`, width, height };
 }
 
 export type PresentationBox = [x: number, y: number, width: number, height: number];

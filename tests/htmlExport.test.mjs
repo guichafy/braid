@@ -165,4 +165,6 @@ test("an overlay keeps its position, background and outside click, and the page 
   assert.match(html, /data-action="OVERLAY" data-to="2" data-x="-8" data-y="12"/);
   assert.match(html, /<body style="background:rgba\(255, 0, 0, 1\)">/);
   assert.match(html, /<main data-device style="--w:375;--h:667">/);
+  const turned = file([node("a")], { page: node("page", { presentation: { device: { type: "PRESET", width: 375, height: 667, rotation: "CCW_90" } } }) });
+  assert.match(turned, /<main data-device style="--w:667;--h:375">/);
 });

@@ -8,6 +8,7 @@ import { BACK, CLOSE, SCREEN_ACTIONS, actionName, hotspotsOf, linkPlays, linkWar
 import { reachableActions } from "../lib/prototypeState";
 import { overlayPosition } from "./overlay";
 import { scrolls } from "./pinned";
+import { fileDevice } from "./presentationLayout";
 import { transitionScroll } from "./usePlaybackScroll";
 
 const runs = ({ action }: PrototypeLink) => [...SCREEN_ACTIONS, BACK, CLOSE].includes(action);
@@ -313,7 +314,8 @@ export function prototypeHtml({ title, page, screens, doc, images, steps }: {
   /** Buttons to walk through the screens in order. */
   steps: boolean;
 }): string {
-  const { background, device } = page.presentation ?? {};
+  const background = page.presentation?.background;
+  const device = fileDevice(page);
   // An address that loads nothing. The script puts the picture in its place.
   const addresses = Object.fromEntries(Object.keys(images).map((hash, index) => [hash, `data:,${index}`]));
   const content = screens.map((screen, index) => {
