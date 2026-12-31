@@ -178,7 +178,7 @@ pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>>;
 
 **Interfaces**
 
-- Entrega os comandos `project_git() -> ProjectGit` e `init_project_git(name: Option<String>, email: Option<String>, ignore: bool, confirmed: bool) -> ProjectGit`:
+- Entrega os comandos `project_git() -> ProjectGit` e `init_project_git(name: Option<String>, email: Option<String>, confirmed: bool) -> ProjectGit`:
 
 ```ts
 export type ProjectGit =
