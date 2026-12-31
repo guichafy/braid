@@ -516,6 +516,20 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
 
 /// What to restore from: `before`, with the base that an update brought after it.
 fn source_of(git: &Git, task: &Task, before: String) -> AppResult<String> {
+    let Some(base) = brought_since(git, task, &before)? else {
+        return Ok(before);
+    };
+    let (clean, tree) = git.merge_tree(&before, &base)?;
+    if !clean {
+        return Err(invalid(
+            "Não dá para voltar a antes deste pedido: a atualização da base mudou os mesmos trechos.",
+        ));
+    }
+    Ok(tree)
+}
+
+/// The commit of the base that came into the branch after `before`.
+fn brought_since(git: &Git, task: &Task, before: &str) -> AppResult<Option<String>> {
     let recorded = match &task.base {
         Some(base) => commit_of(git, &base.commit)?,
         None => None,
@@ -535,19 +549,76 @@ fn source_of(git: &Git, task: &Task, before: String) -> AppResult<String> {
         }
         Err(_) => recorded,
     };
-    let Some(base) = base else {
-        return Ok(before);
+    match base {
+        Some(base) if !is_ancestor(git, &base, before)? => Ok(Some(base)),
+        _ => Ok(None),
+    }
+}
+
+/// Takes out of the branch what the agent committed by itself since `before` and Braid never does,
+/// `committed`, in a commit on top of its own. Each file goes back to what it was, and the ones on
+/// disk stay. Answers the paths, without the versions that came from the base.
+pub(super) fn keep_out(
+    git: &Git,
+    task: &Task,
+    before: &str,
+    update: Option<&Waiting>,
+    mut committed: BTreeMap<String, String>,
+) -> AppResult<Vec<String>> {
+    let tip = git.text(&["rev-parse", "HEAD"])?;
+    let mut task = task.clone();
+    if let (Some(update), Some(base)) = (update, &mut task.base) {
+        // Not noted yet, and the branch of the base may have been rewritten since.
+        if is_ancestor(git, &update.theirs, &tip)? {
+            base.commit.clone_from(&update.theirs);
+        }
+    }
+    if let Some(base) = brought_since(git, &task, before)? {
+        let (_, merged) = git.merge_tree(before, &base)?;
+        let theirs = changes::withheld_between(git, &base, &tip)?;
+        let merged = changes::withheld_between(git, &merged, &tip)?;
+        committed.retain(|path, was| {
+            // Equal to the base, or to what Git makes of the two sides.
+            let (Some(theirs), Some(merged)) = (theirs.get(path), merged.get(path)) else {
+                return false;
+            };
+            // Only the base changed it: with the older one, the conclusion would undo that there.
+            if theirs == merged {
+                was.clone_from(theirs);
+            }
+            true
+        });
+    }
+    if committed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let put = |index: Option<&Path>, but: &HashSet<String>| -> AppResult<()> {
+        let put = committed.iter().filter(|(path, _)| !but.contains(*path));
+        let entries: String = put.map(|(path, was)| format!("{was}\t{path}\0")).collect();
+        let args = ["update-index", "-z", "--index-info"];
+        git.run_with(&args, entries.as_bytes(), index).map(drop)
     };
-    if is_ancestor(git, &base, &before)? {
-        return Ok(before);
-    }
-    let (clean, tree) = git.merge_tree(&before, &base)?;
-    if !clean {
-        return Err(invalid(
-            "Não dá para voltar a antes deste pedido: a atualização da base mudou os mesmos trechos.",
-        ));
-    }
-    Ok(tree)
+    // On another index: `commit` would refuse with a conflict open, and take what is staged.
+    let folder = tempfile::tempdir()?;
+    let index = folder.path().join("index");
+    git.run_with(&["read-tree", &tip], b"", Some(&index))?;
+    put(Some(&index), &HashSet::new())?;
+    let tree = git.run_with(&["write-tree"], b"", Some(&index))?;
+    let tree = utf8(&tree)?.trim_end();
+    let message = "Keep out files that Braid never commits";
+    let commit = git.text(&["commit-tree", tree, "-p", &tip, "-m", message])?;
+    git.run(&["update-ref", "HEAD", &commit, &tip])?;
+    // What was staged after the commit of the agent, or by a merge, is for `changes::commit`.
+    let staged = [
+        "diff",
+        "--cached",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        &tip,
+    ];
+    put(None, &paths(&git.run(&staged)?)?)?;
+    Ok(committed.into_keys().collect())
 }
 
 /// A version of a `.fig`, `None` when it cannot be opened, and its size in bytes.
@@ -2554,6 +2625,248 @@ mod tests {
         let before = turn::begin(&state).unwrap().unwrap();
         let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
         assert!(finished.warning.is_none());
+    }
+
+    /// A commit that Braid did not make, also of what Git ignores.
+    fn commit_by_hand(fix: &Fix, files: &[&str]) -> String {
+        let git = fix.git();
+        git.run(&[&["add", "-A", "-f", "--"], files].concat())
+            .unwrap();
+        // Not `commit`, which `Git` refuses with a repository inside.
+        let tree = git.text(&["write-tree"]).unwrap();
+        let args = ["commit-tree", &tree, "-p", "HEAD", "-m", "by hand"];
+        let commit = git.text(&args).unwrap();
+        git.run(&["update-ref", "HEAD", &commit]).unwrap();
+        commit
+    }
+
+    fn in_head(fix: &Fix, path: &str) -> Option<String> {
+        fix.git().text(&["show", &format!("HEAD:{path}")]).ok()
+    }
+
+    fn changed(finished: &turn::Finished) -> Vec<&str> {
+        let files = finished.files.iter();
+        files.map(|file| file.path.as_str()).collect()
+    }
+
+    #[test]
+    fn what_the_agent_commits_by_itself_goes_back_when_braid_never_commits_it() {
+        let fix = Fix::new();
+        let state = app(&fix);
+        // Of the person, in a terminal: it stays.
+        write(&fix.copy, "own.key", "own\n");
+        commit_by_hand(&fix, &["own.key"]);
+        let before = turn::begin(&state).unwrap().unwrap();
+        let secrets = [
+            (".env", "A=1\n"),
+            (LOCAL, "SECRET=2\n"),
+            ("app/.npmrc", "_auth=x\n"),
+            ("key.pem", "of the agent\n"),
+            ("new.key", "x\n"),
+            ("own.key", "of the agent\n"),
+        ];
+        for (name, content) in secrets {
+            write(&fix.copy, name, content);
+        }
+        write(&fix.copy, "lib/.npmrc", "_auth=x\n");
+        write(&fix.copy, "page.txt", "agent\n");
+        write(&fix.copy, "nested/a", "x");
+        let git = fix.git();
+        git.run(&["init", "--quiet", "nested"]).unwrap();
+        commit(
+            &fix.project.open_at(&fix.copy.join("nested")).unwrap(),
+            "inside",
+        );
+        let by_agent = commit_by_hand(&fix, &["."]);
+        // What counts is what was committed, and not what is there now.
+        write(&fix.copy, "lib/.npmrc", "a=b\n");
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        assert!(finished.warning.is_none(), "{:?}", finished.warning);
+        assert_eq!(changed(&finished), ["lib/.npmrc", "page.txt"]);
+        assert_eq!(in_head(&fix, "lib/.npmrc").unwrap(), "a=b");
+        let withheld = [
+            ".env",
+            LOCAL,
+            "app/.npmrc",
+            "key.pem",
+            "lib/.npmrc",
+            "nested/",
+            "new.key",
+            "own.key",
+        ];
+        assert_eq!(finished.withheld, withheld);
+        assert_eq!(in_head(&fix, "key.pem").unwrap(), "key");
+        assert_eq!(in_head(&fix, "own.key").unwrap(), "own");
+        for (name, content) in secrets {
+            assert_eq!(fix.read(name), content);
+        }
+        // Nothing is rewritten, and nothing waits in the index.
+        assert!(fix.contains(&by_agent));
+        assert!(git.ask(&["diff", "--cached", "--quiet"]).unwrap().is_some());
+
+        // Also one that the agent took out.
+        let before = turn::begin(&state).unwrap().unwrap();
+        fs::remove_file(fix.copy.join("key.pem")).unwrap();
+        commit_by_hand(&fix, &["key.pem"]);
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        assert!(changed(&finished).is_empty());
+        assert_eq!(in_head(&fix, "key.pem").unwrap(), "key");
+        assert!(!fix.copy.join("key.pem").exists());
+    }
+
+    #[test]
+    fn without_a_commit_of_the_agent_a_request_makes_only_its_own() {
+        let fix = Fix::new();
+        let state = app(&fix);
+        let start = fix.head();
+        for (page, commits) in [(PAGE, "0"), ("agent\n", "1")] {
+            let before = turn::begin(&state).unwrap().unwrap();
+            write(&fix.copy, "new.key", "x\n");
+            write(&fix.copy, "page.txt", page);
+            let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+            assert_eq!(finished.withheld, ["new.key"]);
+            let range = format!("{start}..HEAD");
+            let made = fix.git().text(&["rev-list", "--count", &range]).unwrap();
+            assert_eq!(made, commits);
+        }
+    }
+
+    #[test]
+    fn what_the_base_brought_stays_when_the_agent_commits_the_update() {
+        for how in ["update", "rewritten", "merge"] {
+            for edits in [false, true] {
+                let fix = Fix::new();
+                let base = fix.task().base.unwrap().branch;
+                fix.in_copy(&[("page.txt", Some(b"ours\n"))]);
+                let theirs = fix.in_base(&[
+                    ("key.pem", Some(b"newer\n")),
+                    ("new.env", Some(b"A=1\n")),
+                    ("page.txt", Some(b"theirs\n")),
+                ]);
+                if how != "merge" {
+                    fix.update();
+                }
+                let state = app(&fix);
+                let before = turn::begin(&state).unwrap().unwrap();
+                let git = fix.git();
+                match how {
+                    "merge" => assert!(git.run(&["merge", &base]).is_err()),
+                    "rewritten" => {
+                        let git = fix.project.open().unwrap();
+                        let args = ["commit", "--quiet", "--amend", "-m", "amended"];
+                        git.run(&args).unwrap();
+                    }
+                    _ => {}
+                }
+                write(&fix.copy, "page.txt", "both\n");
+                if edits {
+                    write(&fix.copy, "key.pem", "of the agent\n");
+                    write(&fix.copy, "new.env", "of the agent\n");
+                }
+                git.run(&["commit", "--quiet", "-am", "by the agent"])
+                    .unwrap();
+                let head = fix.head();
+                let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+                assert!(finished.warning.is_none(), "{:?}", finished.warning);
+                assert!(fix.contains(&theirs), "{how}");
+                // Never to the older one: the conclusion would take it to the base.
+                assert_eq!(in_head(&fix, "key.pem").unwrap(), "newer", "{how}");
+                assert_eq!(in_head(&fix, "new.env").unwrap(), "A=1", "{how}");
+                let withheld: &[&str] = if edits { &["key.pem", "new.env"] } else { &[] };
+                assert_eq!(finished.withheld, withheld, "{how}");
+                assert_eq!(fix.head() == head, !edits, "{how}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_git_merged_of_the_two_sides_stays_when_the_agent_merges() {
+        let fix = Fix::new();
+        let base = fix.task().base.unwrap().branch;
+        let key = |first: &str, last: &str| format!("{first}\n1\n2\n3\n4\n{last}\n");
+        fix.in_base(&[("two.pem", Some(key("a", "b").as_bytes()))]);
+        fix.update();
+        write(&fix.copy, "two.pem", key("mine", "b"));
+        commit_by_hand(&fix, &["two.pem"]);
+        fix.in_base(&[("two.pem", Some(key("a", "theirs").as_bytes()))]);
+        let state = app(&fix);
+        let before = turn::begin(&state).unwrap().unwrap();
+        let git = fix.git();
+        git.run(&["merge", "--quiet", "--no-ff", "-m", "by the agent", &base])
+            .unwrap();
+        let head = fix.head();
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        assert_eq!(fix.head(), head);
+        assert!(finished.withheld.is_empty());
+        assert_eq!(fix.read("two.pem"), key("mine", "theirs"));
+    }
+
+    #[test]
+    fn a_secret_that_the_agent_committed_goes_back_with_a_conflict_open() {
+        let fix = Fix::new();
+        let base = fix.task().base.unwrap().branch;
+        fix.diverge();
+        let state = app(&fix);
+        let before = turn::begin(&state).unwrap().unwrap();
+        write(&fix.copy, "new.key", "x\n");
+        commit_by_hand(&fix, &["new.key"]);
+        assert!(fix.git().run(&["merge", &base]).is_err());
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        assert!(finished.warning.unwrap().contains("page.txt"));
+        assert_eq!(finished.withheld, ["new.key"]);
+        assert_eq!(in_head(&fix, "new.key"), None);
+        assert_eq!(listed(&fix.left()), [("page.txt", ConflictKind::Text)]);
+        // Cancelling does not count it as part of the update.
+        let lost = cancel_update(&fix.git(), &fix.task(), &names(&["page.txt"])).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        assert_eq!(fix.read("new.key"), "x\n");
+    }
+
+    #[test]
+    fn a_key_in_conflict_still_waits_after_the_one_of_the_agent_goes_back() {
+        let fix = Fix::new();
+        let base = fix.task().base.unwrap().branch;
+        fix.in_base(&[("key.pem", Some(b"newer\n"))]);
+        let state = app(&fix);
+        let before = turn::begin(&state).unwrap().unwrap();
+        write(&fix.copy, "key.pem", "of the agent\n");
+        commit_by_hand(&fix, &["key.pem"]);
+        assert!(fix.git().run(&["merge", &base]).is_err());
+        turn::finish(&state, before, Mode::Code, "").unwrap();
+        assert_eq!(in_head(&fix, "key.pem").unwrap(), "key");
+        assert_eq!(listed(&fix.left()), [("key.pem", ConflictKind::Choice)]);
+        // The version of the agent is still on disk, and the choice names it.
+        let choose =
+            |lost: &[String]| choose(&fix.git(), &fix.task(), "key.pem", Side::Base, lost).unwrap();
+        assert_eq!(choose(&[]), ["key.pem"]);
+        assert!(choose(&names(&["key.pem"])).is_empty());
+        take(&fix, Side::Base);
+        assert_eq!(in_head(&fix, "key.pem").unwrap(), "newer");
+    }
+
+    #[test]
+    fn a_secret_that_stays_in_the_branch_is_told() {
+        for other in [false, true] {
+            let fix = Fix::new();
+            let state = app(&fix);
+            let before = turn::begin(&state).unwrap().unwrap();
+            write(&fix.copy, "new.key", "x\n");
+            let head = commit_by_hand(&fix, &["new.key"]);
+            let git = fix.git();
+            let branch = format!("refs/heads/{}", fix.task().branch.unwrap());
+            let lock = git.git_path(&format!("{branch}.lock")).unwrap();
+            if other {
+                git.run(&["switch", "--quiet", "-c", "other"]).unwrap();
+            } else {
+                fs::write(&lock, "").unwrap();
+            }
+            // The answer of the agent is not lost.
+            let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+            let warning = finished.warning.unwrap();
+            assert!(warning.contains("new.key"), "{warning}");
+            assert_eq!(git.text(&["rev-parse", &branch]).unwrap(), head);
+            assert_eq!(fix.read("new.key"), "x\n");
+        }
     }
 
     #[test]

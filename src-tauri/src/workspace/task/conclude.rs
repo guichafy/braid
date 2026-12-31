@@ -2178,6 +2178,36 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_that_the_agent_committed_does_not_reach_the_base() {
+        let fix = Fix::new();
+        let start = fix.in_copy().text(&["rev-parse", "HEAD"]).unwrap();
+        write(&fix.copy, "page.txt", "task\n");
+        write(&fix.copy, "key.pem", "of the agent\n");
+        write(&fix.copy, ".env", "A=1\n");
+        write(&fix.copy, ".env.local", "SECRET=2\n");
+        let git = fix.in_copy();
+        git.run(&["add", "-A", "-f", "--", ".env", ".env.local"])
+            .unwrap();
+        git.run(&["commit", "--quiet", "-am", "by the agent"])
+            .unwrap();
+        let committed = changes::withheld_between(&git, &start, "HEAD").unwrap();
+        finish::keep_out(&git, &fix.task(), &start, None, committed).unwrap();
+        let review = fix.review();
+        assert_eq!(names(&review.files), ["page.txt"]);
+        assert_eq!(review.withheld, [".env", "key.pem"]);
+        assert_eq!(
+            left(&review),
+            [(".env", false), (".env.local", true), ("key.pem", true)]
+        );
+        fix.conclude().unwrap();
+        let base = |path: &str| fix.folder().text(&["show", &format!("HEAD:{path}")]).ok();
+        assert_eq!(base("page.txt").unwrap(), "task");
+        assert_eq!(base("key.pem").unwrap(), "key");
+        assert!(base(".env").is_none() && base(".env.local").is_none());
+        assert_eq!(read(fix.root(), ".env.local"), "SECRET=1\n");
+    }
+
+    #[test]
     fn a_local_file_that_the_task_took_is_named_only_when_it_differs() {
         let fix = Fix::new();
         assert_eq!(left(&fix.review()), []);
