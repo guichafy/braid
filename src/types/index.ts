@@ -223,6 +223,8 @@ export interface FigNode {
     backgroundType?: "NONE" | "SOLID_COLOR";
     backgroundColor?: RgbaColor;
   };
+  /** Only in pages. */
+  presentation?: Presentation;
   /** Only when the ellipse is a ring, a slice or an open arc. Angles in radians, clockwise from the right side. */
   arc?: EllipseArc;
   /** Flip inside the box of the layer, applied before the rotation. */
@@ -237,9 +239,24 @@ export interface EllipseArc {
   innerRadius: number;
 }
 
+/** How the file asks to present the screens of a page. Rust leaves out devices without a usable size. */
+export interface Presentation {
+  device?: {
+    type: "PRESET" | "CUSTOM" | "PRESENTATION" | string;
+    preset?: string;
+    /** Size as saved. The rotation is not applied to it. */
+    width: number;
+    height: number;
+    rotation?: "NONE" | "CCW_90" | string;
+  };
+  background?: RgbaColor;
+  /** Where files from before the flows start. */
+  startScreenId?: string;
+}
+
 /** Mirrors `figma/prototype.rs`. */
 export interface PrototypeLink {
-  /** Empty for a new link. Rust assigns the ID. */
+  /** Empty for a new link and for one read from the fields of older files. Rust assigns the ID when it is saved. */
   id: string;
   trigger: string;
   action: "NAVIGATE" | "BACK" | string;

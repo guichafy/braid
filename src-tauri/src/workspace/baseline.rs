@@ -529,7 +529,17 @@ mod tests {
         fs::write(&path, "preserved").unwrap();
         std::os::unix::fs::symlink(&path, root.join(saved_path(root, &path, &id))).unwrap();
         let path_str = path.to_string_lossy().into_owned();
-        assert!(ws.mark_document_saved(1, path_str.clone(), [0; 32]).is_some());
+        // The file also has no place for two links, and one warning does not hide the other.
+        let schema = &mut ws.raw_archives.get_mut(&doc).unwrap().schema;
+        let change = schema.definitions.iter_mut().find(|d| d.name == "NodeChange").unwrap();
+        change.fields.retain(|field| field.name != "prototypeInteractions");
+        let link: crate::figma::prototype::PrototypeLink = serde_json::from_value(json!({
+            "id": "1:1", "trigger": "ON_CLICK", "action": "BACK", "destinationId": null,
+            "transition": "INSTANT_TRANSITION", "durationMs": 300.0, "easing": "OUT_CUBIC",
+        })).unwrap();
+        ws.documents[1].pages[0].children[0].interactions = vec![link.clone(), link];
+        let warning = ws.mark_document_saved(1, path_str.clone(), [0; 32]).unwrap();
+        assert!(warning.contains("uma ligação por camada") && warning.contains("baselines"), "{warning}");
         assert_eq!(ws.documents[1].file_path, Some(path_str));
         assert_eq!(fs::read(&path).unwrap(), b"preserved");
     }

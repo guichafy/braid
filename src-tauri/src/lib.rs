@@ -80,7 +80,7 @@ pub struct SaveFigResponse {
     /// `None` when the file changed on disk and the person has to choose first.
     pub result: Option<SaveFigResult>,
     pub workspace: WorkspaceUpdate,
-    pub warning: Option<&'static str>,
+    pub warning: Option<String>,
 }
 
 pub struct ManagedAppState {

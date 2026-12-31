@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as prototype from "../src/lib/prototype.ts";
-import { afterSwap, back, canPlay, dragFrom, fire, fireAt, flowsOf, follow, hotspotsOf, isEditable, newLink, nextScreenX, prototypeWarnings, screenOf, releaseHeld, screensOf, shownScreen, start, startingScreen, targetsOf, timersOf, transitionFrames } from "../src/lib/prototype.ts";
+import { afterSwap, back, canPlay, dragFrom, fire, fireAt, flowsOf, follow, hotspotsOf, isEditable, newLink, nextScreenX, prototypeWarnings, screenOf, releaseHeld, screensOf, shownScreen, start, startingScreen, startsOf, targetsOf, timersOf, transitionFrames } from "../src/lib/prototype.ts";
 
 const node = (id, fields = {}) => ({ id, name: id, nodeType: "FRAME", visible: true, x: 0, y: 0, width: 100, height: 200, children: [], ...fields });
 const link = (destinationId, fields = {}) => ({ ...newLink(destinationId), id: `link-${destinationId}`, ...fields });
@@ -34,6 +34,18 @@ test("flows follow the Figma order and playback starts at the flow of the select
   assert.equal(startingScreen(file, "b"), "c");
   assert.equal(startingScreen(doc(node("x"), node("y")), "y"), "y");
   assert.equal(startingScreen(doc(), null), null);
+});
+
+test("an older file without flows starts where its page says, if that screen still exists", () => {
+  const page = (startScreenId, ...children) => ({ ...doc(...children).pages[0], presentation: { startScreenId } });
+  const file = { pages: [page("deleted", node("x")), page("b", node("a"), node("b"))] };
+  assert.equal(startingScreen(file, "a"), "b");
+  assert.equal(startingScreen(file, null), "b");
+  assert.deepEqual(startsOf(file), [{ screenId: "b", name: "b" }]);
+  assert.deepEqual(flowsOf(file), [], "it is not a flow of the file");
+  file.pages[0].children[0].flowStart = { name: "Login", position: "a" };
+  assert.equal(startingScreen(file, "a"), "x", "a flow comes first");
+  assert.deepEqual(startsOf(file), flowsOf(file));
 });
 
 test("only playable click links with an existing screen become hotspots", () => {
@@ -350,6 +362,9 @@ test("each interval belongs to a variant and to a visit to the screen", () => {
   assert.notEqual(first.key, second.key);
   assert.notEqual(timersOf(back(follow(state, link("b"))), file)[0].key, first.key);
   assert.deepEqual(timersOf(follow(state, link("b")), file), []);
+  // A longer wait would overflow the timer of the browser, which would then end at once.
+  const long = play(["one", 0, [swap("AFTER_TIMEOUT", "two", { timeoutMs: 1e12 })]], ["two", 0, []]);
+  assert.equal(timersOf(long.state, long.file)[0].delay, 2 ** 31 - 1);
 });
 
 test("variants stay when the person returns to a screen, and starting again resets them", () => {
@@ -357,4 +372,44 @@ test("variants stay when the person returns to a screen, and starting again rese
   const on = fire(state, file, PATH, "ON_CLICK");
   assert.equal(active(back(follow(on, link("b")))), "on");
   assert.equal(active(start("tela")), "off");
+});
+
+const resetting = (destinationId, fields = {}) => link(destinationId, {
+  source: { actions: [{ transitionResetInteractiveComponents: true }] }, ...fields,
+});
+
+test("a link that resets components restores only the screen it opens", () => {
+  const { file, state, active } = play(["off", 0, [swap("ON_CLICK", "on")]], ["on", 0, []]);
+  const before = structuredClone(file);
+  const [home, other] = file.pages[0].children;
+  other.children.push({ ...structuredClone(home.children[0]), id: "j" });
+  const click = (from, links) => {
+    const { id } = shownScreen(file, from);
+    screensOf(file).find((screen) => screen.id === id).interactions = links;
+    return fireAt(from, file, id, "ON_CLICK");
+  };
+  const on = fire(state, file, PATH, "ON_CLICK");
+  const away = click(on, [resetting("b")]);
+  assert.equal(away.variants.i, "on", "the screen that was left keeps its variants");
+  assert.equal(active(back(away)), "on", "Back does not repeat the reset of the link that left");
+  const changed = fireAt(away, file, "j", "ON_CLICK");
+  assert.equal(changed.variants.j, "on");
+  assert.deepEqual(click(changed, [resetting("tela")]).variants, { j: "on" });
+  assert.deepEqual(click(changed, [link("tela")]).variants, { i: "on", j: "on" });
+  assert.deepEqual(click(changed, [resetting(null, { action: "BACK" })]).variants, { j: "on" });
+  assert.deepEqual(click(changed, [resetting("b")]).variants, { i: "on" }, "a link to the same screen");
+  assert.deepEqual(click(changed, [resetting("tela", { action: "OVERLAY" })]).variants, { j: "on" });
+  assert.deepEqual(file.pages[0].children[2], before.pages[0].children[2]);
+});
+
+test("closing an overlay resets nothing, and nested instances go back with their screen", () => {
+  const { file, state } = play(["off", 0, [swap("ON_CLICK", "on")]], ["on", 0, []]);
+  const [home, other] = file.pages[0].children;
+  const nested = { ...state, variants: { i: "on", "i/on-knob": "x", elsewhere: "y" } };
+  home.interactions = [resetting("b", { action: "OVERLAY" })];
+  other.interactions = [resetting(null, { action: "CLOSE" })];
+  const menu = fireAt(nested, file, "tela", "ON_CLICK");
+  assert.deepEqual(fireAt(menu, file, "b", "ON_CLICK").variants, nested.variants);
+  other.interactions = [resetting("tela")];
+  assert.deepEqual(fireAt(menu, file, "b", "ON_CLICK").variants, { elsewhere: "y" });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, Pin, RotateCcw, X } from "lucide-react";
-import { DomSvgRenderer } from "../canvas/DomSvgRenderer";
-import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, stepTo, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
+import { DomSvgRenderer, rgbaToCss } from "../canvas/DomSvgRenderer";
+import { afterSwap, back, canPlay, framesIn, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, startsOf, stepTo, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
 import { presentationScale, presentationScreens, transitionArea, type PresentationScale } from "../lib/presentation";
@@ -9,6 +9,7 @@ import { usePresentationFullscreen } from "./usePresentationFullscreen";
 import { PlaybackOverlay } from "./PlaybackOverlay";
 import { LinkBanner } from "./LinkBanner";
 import { usePlaybackScroll } from "./usePlaybackScroll";
+import { fileDevice } from "./presentationLayout";
 import { usePresentationLayout } from "./usePresentationLayout";
 import { usePrototypeInput } from "./usePrototypeInput";
 import { usesSmartAnimate } from "./motion";
@@ -55,7 +56,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const focused = useRef<string | null>(null);
   const [origin, setOrigin] = useState(startId);
   const [state, setState] = useState(() => start(startId));
-  const [device, setDevice] = useState<typeof devices[number] | null>(null);
+  const [deviceId, setDeviceId] = useState("");
   const [closing, setClosing] = useState<Playback["overlays"][number]>();
   /** Open overlays whose entrance has ended. One can cover another that is still coming in. */
   const [entered, setEntered] = useState<Playback["overlays"]>([]);
@@ -107,6 +108,10 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const [reveal, setReveal] = useState(false);
 
   const screens = useMemo(() => screensOf(doc), [doc]);
+  const page = useMemo(() => doc.pages.find((item) => framesIn(item).some((screen) => screen.id === state.current)), [doc, state.current]);
+  const savedDevice = fileDevice(page);
+  const device = [savedDevice, ...devices].find((item) => item?.id === deviceId) ?? null;
+  const background = page?.presentation?.background && rgbaToCss(page.presentation.background);
   const top = state.overlays.at(-1);
   const base = useMemo(() => shownFrame(doc, state, state.current), [doc, state.current, state.variants, state.local]);
   const changed = !!state.local || Object.keys(state.variants).length > 0;
@@ -151,7 +156,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const onlyFigmaActions = useMemo(
     () => !!current && !canPlay(current, doc) && linkedLayers(current).length > 0, [current, doc]);
 
-  const flows = flowsOf(doc);
+  const flows = startsOf(doc);
   const selected = selectedId ? screenOf(doc, selectedId) : null;
   const origins = [
     ...flows.map((flow) => ({ id: flow.screenId, label: flow.name })),
@@ -340,6 +345,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
         event.preventDefault();
         run();
       }}
+      // A gradient keeps the color of the theme under a translucent one.
+      style={background ? { backgroundImage: `linear-gradient(${background}, ${background})` } : undefined}
       className={pinned
         ? `fixed inset-auto bottom-18 m-0 flex h-[min(48vh,460px)] w-[clamp(232px,21vw,304px)] flex-col overflow-hidden rounded-xl border border-line bg-canvas p-0 text-ink shadow-popover outline-none ${besideInspector ? "right-[calc(clamp(280px,24vw,320px)+12px)]" : "right-3"}`
         : "m-0 h-screen max-h-none w-screen max-w-none flex-col bg-canvas p-0 text-ink outline-none open:flex"}>
@@ -390,8 +397,9 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
               </select>
             )}
             <select aria-label="Dispositivo" title="Dispositivo" className={`${selectClass} w-36`} value={device?.id ?? ""}
-              onChange={(event) => setDevice(devices.find((item) => item.id === event.target.value) ?? null)}>
+              onChange={(event) => setDeviceId(event.target.value)}>
               <option value="">Sem dispositivo</option>
+              {savedDevice && <option value={savedDevice.id}>{savedDevice.label} ({Math.round(savedDevice.width)}×{Math.round(savedDevice.height)})</option>}
               {devices.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.width} × {item.height}</option>)}
             </select>
             <select aria-label="Escala" title="Escala (Z)" className={selectClass} value={mode}
@@ -430,8 +438,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
           </details>
         )}
       </>}
-      {fullscreenError && <p role="alert" className="p-2 text-center text-xs">{fullscreenError}</p>}
-      {(layoutError || overlayLayout.error) && <p role="alert" className="p-2 text-center text-xs">{overlayLayout.error ?? layoutError}</p>}
+      {fullscreenError && <p role="alert" className="bg-panel p-2 text-center text-xs">{fullscreenError}</p>}
+      {(layoutError || overlayLayout.error) && <p role="alert" className="bg-panel p-2 text-center text-xs">{overlayLayout.error ?? layoutError}</p>}
       <div className={`relative min-h-0 flex-1 ${pinned ? "m-2" : hidden ? "" : "m-6"}`}>
         <div ref={stage} data-prototype-stage="" tabIndex={-1} data-reveal={hints === "always" || reveal || undefined}
           className={`braid-scroll flex h-full select-none outline-none ${top ? "overflow-hidden" : "overflow-auto"}`}

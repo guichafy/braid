@@ -33,6 +33,7 @@ use crate::error::AppResult;
 use crate::figma::parser::{ParsedFigDocument, RawFigArchive, VariableMode};
 #[cfg(test)]
 use crate::figma::parser::{parse_fig_bytes_with_archive, resolve_cross_file_references, DocumentRole};
+use crate::figma::prototype::leaves_links_out;
 use crate::figma::roundtrip::{save_document_to_fig_file_with_thumbnail, SaveFigResult};
 use crate::figma::screens::tokens_in_use;
 use crate::figma::shared::Shared;
@@ -188,7 +189,7 @@ impl Repository {
 
 pub(crate) struct SavedDocument {
     pub result: SaveFigResult,
-    pub warning: Option<&'static str>,
+    pub warning: Option<String>,
 }
 
 fn changed_ids(
@@ -379,20 +380,24 @@ impl WorkspaceState {
         index: usize,
         path: String,
         hash: [u8; 32],
-    ) -> Option<&'static str> {
+    ) -> Option<String> {
         let doc = &mut self.documents[index];
         doc.file_path = Some(path.clone());
         self.written_files.insert(doc.id.clone(), hash);
         self.history.get_or_create(&doc.id).mark_saved();
-        // The .fig is already on disk. A failure in the separate baseline store is a warning.
-        let roots = self.pending_baseline_roots.remove(&doc.id)?;
-        let mut warning = None;
-        for root in roots {
-            if baseline::migrate(&root, self.target_repo_path.as_deref(), &doc.id, &path).is_err() {
-                warning = Some("Não foi possível transferir todos os baselines. Confira os marcos do arquivo salvo.");
-            }
+        // The .fig is already on disk. What it could not keep and a failure in the separate baseline store are warnings.
+        let mut warnings = Vec::new();
+        if self.raw_archives.get(&doc.id).is_some_and(|raw| leaves_links_out(doc, &raw.schema)) {
+            warnings.push("Este arquivo guarda só uma ligação por camada. Algumas alterações não foram salvas.");
         }
-        warning
+        let mut lost = false;
+        for root in self.pending_baseline_roots.remove(&doc.id).into_iter().flatten() {
+            lost |= baseline::migrate(&root, self.target_repo_path.as_deref(), &doc.id, &path).is_err();
+        }
+        if lost {
+            warnings.push("Não foi possível transferir todos os baselines. Confira os marcos do arquivo salvo.");
+        }
+        (!warnings.is_empty()).then(|| warnings.join(" "))
     }
 
     /// The folder of the project: with a task open, the open folder is a copy of it.

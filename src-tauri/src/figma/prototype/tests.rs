@@ -945,3 +945,433 @@ fn key_and_address_links_reach_playback_and_survive_an_edit_beside_them() {
         }
     }
 }
+
+const PAGE: &str = "0:1";
+/// How Figma saves "no destination".
+const NOWHERE: &str = "4294967295:4294967295";
+
+/// The single link that files from before `prototypeInteractions` keep in the layer itself.
+fn old_link(to: &str) -> Value {
+    json!({
+        "transitionNodeID": guid(to), "transitionType": "PUSH_FROM_RIGHT", "transitionDuration": 0.25,
+        "easingType": "INOUT_CUBIC", "interactionType": "ON_CLICK", "connectionType": "INTERNAL_NODE",
+    })
+}
+
+fn old_fields(change: &Value) -> Vec<&str> {
+    legacy_keys().filter(|key| change.get(*key).is_some()).collect()
+}
+
+fn set_raw(raw: &mut RawFigArchive, id: &str, fields: &Value) {
+    let node = raw_node(raw, id);
+    for (key, value) in fields.as_object().unwrap() {
+        node[key] = value.clone();
+    }
+}
+
+#[test]
+fn pages_carry_the_presentation_settings_of_the_file() {
+    let fields = json!({
+        "prototypeDevice": { "type": "PRESET", "size": { "x": 375.0, "y": 812.0 },
+            "presetIdentifier": "APPLE_IPHONE_11_PRO", "rotation": "CCW_90" },
+        "prototypeBackgroundColor": { "r": 0.25, "g": 0.5, "b": 1.0, "a": 1.0 },
+        "prototypeStartNodeID": guid(PIX),
+    });
+    let (mut doc, mut raw) = with_raw(PAGE, fields.clone());
+    let page = |doc: &ParsedFigDocument| json!(find_node(doc, PAGE).unwrap().shell());
+    assert_eq!(page(&doc)["presentation"], json!({
+        "device": { "type": "PRESET", "preset": "APPLE_IPHONE_11_PRO", "width": 375.0, "height": 812.0, "rotation": "CCW_90" },
+        "background": { "r": 0.25, "g": 0.5, "b": 1.0, "a": 1.0 },
+        "startScreenId": PIX,
+    }));
+    assert!(json!(find_node(&doc, HOME).unwrap().shell()).get("presentation").is_none());
+
+    let before = raw_node(&mut raw, PAGE).clone();
+    let edited = apply(&mut doc, vec![fade(HOME), EditorOp::UpdateNode {
+        node_id: PAGE.into(), patch: NodePatch { name: Some("Telas".into()), ..Default::default() },
+    }]).unwrap();
+    let (saved, mut after) = open(&save(&doc, Some(&raw), &edited));
+    assert_eq!(page(&saved)["presentation"], page(&doc)["presentation"]);
+    for key in fields.as_object().unwrap().keys() {
+        assert_eq!(raw_node(&mut after, PAGE)[key], before[key], "{key}");
+    }
+}
+
+#[test]
+fn a_page_offers_only_a_device_with_a_usable_size() {
+    let device = |kind: &str, x: f64, y: f64| {
+        let (doc, _) = with_raw(PAGE, json!({
+            "prototypeDevice": { "type": kind, "size": { "x": x, "y": y } },
+            "prototypeBackgroundColor": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 },
+        }));
+        let page = json!(find_node(&doc, PAGE).unwrap().shell());
+        // A bad device does not take the other settings with it.
+        assert_eq!(page["presentation"]["background"]["a"], 1.0);
+        page["presentation"]["device"].clone()
+    };
+    assert_eq!(device("CUSTOM", 320.0, 16384.0), json!({ "type": "CUSTOM", "width": 320.0, "height": 16384.0 }));
+    for (kind, x, y) in [
+        ("NONE", 320.0, 480.0), ("CUSTOM", 0.0, 480.0), ("CUSTOM", -320.0, 480.0), ("CUSTOM", 0.5, 480.0),
+        ("CUSTOM", 320.0, 16385.0), ("PRESET", 1e30, 480.0),
+    ] {
+        assert_eq!(device(kind, x, y), Value::Null, "{kind} {x} {y}");
+    }
+    let bad = json!({ "type": "CANVAS", "prototypeDevice": { "type": "CUSTOM", "size": { "x": f64::NAN, "y": 480.0 } } });
+    assert_eq!(read_presentation(&bad), None);
+}
+
+#[test]
+fn a_link_saved_in_the_older_fields_is_read_only_without_interactions() {
+    let (doc, _) = with_raw("20:110", old_link(PIX));
+    let link = &find_node(&doc, "20:110").unwrap().interactions[0];
+    assert_eq!((link.id.as_str(), link.trigger.as_str(), link.action.as_str()), ("", "ON_CLICK", "NAVIGATE"));
+    assert_eq!(link.destination_id.as_deref(), Some(PIX));
+    assert_eq!((link.transition.as_str(), link.duration_ms, link.easing.as_str()), ("PUSH_FROM_RIGHT", 250.0, "INOUT_CUBIC"));
+
+    let read = |fields: Value| read_links(&fields).into_iter()
+        .map(|l| (l.trigger, l.action, l.destination_id.unwrap_or_default(), l.timeout_ms)).collect::<Vec<_>>();
+    let one = |trigger: &str, action: &str, to: &str, wait| vec![(trigger.to_string(), action.to_string(), to.to_string(), wait)];
+    assert_eq!(read(json!({ "transitionNodeID": guid(PIX) })), one("ON_CLICK", "NAVIGATE", PIX, None));
+    assert_eq!(read(json!({ "transitionNodeID": guid(PIX), "destinationIsOverlay": true, "interactionType": "AFTER_TIMEOUT",
+        "transitionTimeout": 1.5 })), one("AFTER_TIMEOUT", "OVERLAY", PIX, Some(1500.0)));
+    assert_eq!(read(json!({ "transitionNodeID": guid(PIX), "destinationIsOverlay": true, "navigationType": "SWAP" })),
+        one("ON_CLICK", "SWAP", PIX, None));
+    assert_eq!(read(json!({ "connectionType": "BACK", "transitionNodeID": guid(NOWHERE) })), one("ON_CLICK", "BACK", "", None));
+    for nothing in [
+        json!({ "interactionType": "ON_CLICK", "transitionDuration": 0.3 }),
+        json!({ "connectionType": "INTERNAL_NODE", "transitionNodeID": guid(NOWHERE) }),
+        json!({ "connectionType": "NONE", "transitionNodeID": guid(PIX) }),
+    ] {
+        assert_eq!(read(nothing), []);
+    }
+
+    let mut both = old_link(PIX);
+    both["prototypeInteractions"] = raw_link(json!({ "connectionType": "BACK" }))["prototypeInteractions"].clone();
+    assert_eq!(read(both.clone()), one("ON_CLICK", "BACK", "", None));
+    both["prototypeInteractions"][0]["isDeleted"] = json!(true);
+    assert_eq!(read(both.clone()), []);
+    both["prototypeInteractions"] = json!([]);
+    assert_eq!(read(both), []);
+}
+
+#[test]
+fn an_older_link_stays_as_it_was_until_it_is_edited_and_then_has_one_version() {
+    let mut fields = old_link(PIX);
+    fields["transitionPreserveScroll"] = json!(true);
+    fields["destinationIsOverlay"] = json!(true);
+    let (mut doc, mut raw) = with_raw("20:110", fields);
+    let before = raw_node(&mut raw, "20:110").clone();
+    let edited = apply(&mut doc, vec![fade("20:110")]).unwrap();
+    let (_, mut same) = open(&save(&doc, Some(&raw), &edited));
+    let same = raw_node(&mut same, "20:110");
+    assert!(same.get("prototypeInteractions").is_none());
+    assert_eq!(old_fields(same), old_fields(&before));
+    old_fields(same).iter().for_each(|key| assert_eq!(same[key], before[key], "{key}"));
+
+    let mut next = find_node(&doc, "20:110").unwrap().interactions.clone();
+    next[0].duration_ms = 600.0;
+    let edited = apply(&mut doc, vec![links("20:110", next)]).unwrap();
+    let (saved, mut after) = open(&save(&doc, Some(&raw), &edited));
+    let after = raw_node(&mut after, "20:110");
+    assert_eq!(old_fields(after), [""; 0]);
+    let list = after["prototypeInteractions"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["actions"][0]["connectionType"], "INTERNAL_NODE");
+    assert_eq!(list[0]["actions"][0]["navigationType"], "OVERLAY");
+    assert_eq!(list[0]["actions"][0]["transitionPreserveScroll"], true);
+    let link = &find_node(&saved, "20:110").unwrap().interactions[0];
+    assert_eq!((link.id.is_empty(), link.destination_id.as_deref(), link.duration_ms), (false, Some(PIX), 600.0));
+
+    let edited = apply(&mut doc, vec![links("20:110", vec![])]).unwrap();
+    let (saved, mut after) = open(&save(&doc, Some(&raw), &edited));
+    assert!(find_node(&saved, "20:110").unwrap().interactions.is_empty());
+    assert_eq!(old_fields(raw_node(&mut after, "20:110")), [""; 0]);
+}
+
+#[test]
+fn an_older_link_to_a_deleted_screen_can_still_be_edited() {
+    let (mut doc, _) = with_raw("20:110", old_link("9:999"));
+    let mut next = find_node(&doc, "20:110").unwrap().interactions.clone();
+    next[0].duration_ms = 600.0;
+    next.push(back());
+    apply(&mut doc, vec![links("20:110", next)]).unwrap();
+    let ids: HashSet<_> = find_node(&doc, "20:110").unwrap().interactions.iter().map(|l| l.id.clone()).collect();
+    assert!(ids.len() == 2 && !ids.contains(""));
+}
+
+#[test]
+fn copies_of_an_older_link_follow_the_copied_screens() {
+    let (doc, mut raw) = on_one_page();
+    let (a, b) = (child(&doc, HOME), child(&doc, PIX));
+    set_raw(&mut raw, &a, &old_link(PIX));
+    set_raw(&mut raw, &b, &old_link(RECEIPT));
+    let (mut doc, raw) = open(&save(&doc, Some(&raw), &[RECEIPT.into()]));
+
+    let html = export_nodes_to_figma_clipboard(&doc, &[HOME.into(), PIX.into()], Some(&raw)).unwrap().html;
+    let (pasted, mut copied) = crate::figma::parser::parse_figma_clipboard_with_archive(&html, None).unwrap();
+    assert_eq!(find_node(&pasted, &a).unwrap().interactions[0].destination_id.as_deref(), Some(PIX));
+    assert!(find_node(&pasted, &b).unwrap().interactions.is_empty());
+    assert_eq!(old_fields(raw_node(&mut copied, &b)), [""; 0]);
+
+    let edited = apply(&mut doc, vec![EditorOp::DuplicateNodes {
+        node_ids: vec![HOME.into(), PIX.into()], offset_x: None, offset_y: None,
+    }]).unwrap();
+    let (saved, mut after) = open(&save(&doc, Some(&raw), &edited));
+    let copy = &find_node(&saved, &edited[0]).unwrap().children[0];
+    assert_eq!(copy.interactions[0].destination_id.as_deref(), Some(edited[1].as_str()));
+    let copy = raw_node(&mut after, &copy.id);
+    assert_eq!((old_fields(copy).len(), copy["prototypeInteractions"].as_array().unwrap().len()), (0, 1));
+    assert_eq!(find_node(&saved, &edited[1]).unwrap().children[0].interactions[0].destination_id.as_deref(), Some(RECEIPT));
+}
+
+#[test]
+fn instances_follow_and_override_the_older_link_of_their_component() {
+    let (doc, mut raw) = native();
+    let (id, master, _, layer) = family(&doc, &raw);
+    let (root, inner) = (override_key(&mut raw, &master), override_key(&mut raw, &layer));
+    set_raw(&mut raw, &master, &old_link(HOME));
+    set_raw(&mut raw, &layer, &old_link(HOME));
+    set_raw(&mut raw, &id, &old_link(HOME));
+    raw_node(&mut raw, &id)["symbolData"]["symbolOverrides"] =
+        json!([{ "guidPath": { "guids": [inner] }, "transitionDuration": 0.5 }]);
+    let (mut opened, mut raw) = open(&save(&doc, Some(&raw), &[]));
+    let link = &instance(&opened).interactions[0];
+    assert_eq!((link.destination_id.as_deref(), link.inherited), (Some(HOME), true));
+    let link = &instance(&opened).children[0].interactions[0];
+    assert_eq!((link.destination_id.as_deref(), link.duration_ms, link.inherited), (Some(HOME), 500.0, false));
+
+    // Another edit changes neither the copy on the instance nor its overrides.
+    let (was, edits) = (raw_node(&mut raw, &id).clone(), overrides(&mut raw, &id));
+    let edited = apply(&mut opened, vec![fade(&id)]).unwrap();
+    let (_, mut after) = open(&save(&opened, Some(&raw), &edited));
+    let now = raw_node(&mut after, &id);
+    assert!(now.get("prototypeInteractions").is_none());
+    assert_eq!(old_fields(now), old_fields(&was));
+    let after = overrides(&mut after, &id);
+    assert_eq!(at(&after, &inner)["transitionDuration"], at(&edits, &inner)["transitionDuration"]);
+    assert!(at(&after, &inner).get("prototypeInteractions").is_none());
+    assert_eq!(old_fields(at(&after, &root)), [""; 0]);
+
+    // Own links replace the older fields in every place, and removing them follows the component again.
+    let label = instance(&opened).children[0].id.clone();
+    let edited = apply(&mut opened, vec![links(&id, vec![back()]), links(&label, vec![back()])]).unwrap();
+    let (mut saved, mut raw) = open(&save(&opened, Some(&raw), &edited));
+    for node in [instance(&saved), &instance(&saved).children[0]] {
+        let own: Vec<_> = node.interactions.iter().map(|l| (l.action.as_str(), l.inherited)).collect();
+        assert_eq!(own, [("BACK", false)]);
+    }
+    assert_eq!(old_fields(raw_node(&mut raw, &id)), [""; 0]);
+    assert_eq!(old_fields(at(&overrides(&mut raw, &id), &inner)), [""; 0]);
+    assert_eq!(at(&overrides(&mut raw, &id), &root)["prototypeInteractions"].as_array().unwrap().len(), 1);
+    let edited = apply(&mut saved, vec![links(&id, vec![])]).unwrap();
+    let (restored, mut raw) = open(&save(&saved, Some(&raw), &edited));
+    let link = &instance(&restored).interactions[0];
+    assert_eq!((link.destination_id.as_deref(), link.inherited), (Some(HOME), true));
+    assert!(raw_node(&mut raw, &id).get("prototypeInteractions").is_none());
+}
+
+#[test]
+fn an_older_link_only_on_the_instance_is_its_own() {
+    let (doc, mut raw) = native();
+    let (id, master, ..) = family(&doc, &raw);
+    set_raw(&mut raw, &id, &old_link(HOME));
+    let (mut opened, archive) = open(&save(&doc, Some(&raw), &[]));
+    let link = &instance(&opened).interactions[0];
+    assert_eq!((link.destination_id.as_deref(), link.inherited), (Some(HOME), false));
+    let edited = apply(&mut opened, vec![fade(&id)]).unwrap();
+    let (_, mut after) = open(&save(&opened, Some(&archive), &edited));
+    let root = override_key(&mut after, &master);
+    assert_eq!(old_fields(at(&overrides(&mut after, &id), &root)), [""; 0]);
+
+    // The empty list of a current component means that the copy on the instance is outdated.
+    raw_node(&mut raw, &master)["prototypeInteractions"] = json!([]);
+    let (opened, _) = open(&save(&doc, Some(&raw), &[]));
+    assert!(instance(&opened).interactions.is_empty());
+}
+
+/// A file without some fields in its schema. The component of the first instance and a layer of it have
+/// an older link, and the instance changes both with `edit`.
+fn older_family(edit: &Value, without: &[&str]) -> (ParsedFigDocument, RawFigArchive) {
+    let (doc, mut raw) = native_with_set();
+    let (id, master, _, layer) = family(&doc, &raw);
+    let keys = [&master, &layer].map(|id| override_key(&mut raw, id));
+    let mut link = old_link(HOME);
+    link["transitionShouldSmartAnimate"] = json!(true);
+    [&master, &layer].iter().for_each(|id| set_raw(&mut raw, id, &link));
+    raw_node(&mut raw, &id)["symbolData"]["symbolOverrides"] = keys.iter().map(|key| {
+        let mut entry = edit.clone();
+        entry["guidPath"] = json!({ "guids": [key] });
+        entry
+    }).collect();
+    open(&save(&doc, Some(&older_schema(raw, without)), &[]))
+}
+
+fn older_schema(mut raw: RawFigArchive, without: &[&str]) -> RawFigArchive {
+    let fields = &mut raw.schema.definitions.iter_mut().find(|d| d.name == "NodeChange").unwrap().fields;
+    fields.retain(|f| !without.contains(&f.name.as_str()));
+    raw.raw_schema_deflated.clear();
+    raw
+}
+
+type Shown = Vec<(String, Option<String>, f64, bool)>;
+
+fn shown(node: &FigNode) -> Shown {
+    node.interactions.iter().map(|l| (l.action.clone(), l.destination_id.clone(), l.duration_ms, l.inherited)).collect()
+}
+
+/// The links of an instance and of its first layer.
+fn both(node: &FigNode) -> [Shown; 2] {
+    [shown(node), shown(&node.children[0])]
+}
+
+fn one(action: &str, to: Option<&str>, duration: f64, inherited: bool) -> [Shown; 2] {
+    let link = vec![(action.to_string(), to.map(String::from), duration, inherited)];
+    [link.clone(), link]
+}
+
+/// Change the links of these layers, save and open the file again.
+fn relink(doc: &ParsedFigDocument, raw: &RawFigArchive, ids: [&str; 2], change: impl Fn(&mut Vec<PrototypeLink>)) -> (ParsedFigDocument, RawFigArchive) {
+    let mut doc = doc.clone();
+    let ops = ids.map(|id| {
+        let mut next = find_node(&doc, id).unwrap().interactions.clone();
+        change(&mut next);
+        links(id, next)
+    });
+    let edited = apply(&mut doc, ops.to_vec()).unwrap();
+    open(&save(&doc, Some(raw), &edited))
+}
+
+#[test]
+fn editing_the_older_link_of_a_component_keeps_the_own_links_of_its_instances() {
+    for without in [&[][..], &["prototypeInteractions"]] {
+        for (edit, expected) in [
+            (json!({ "transitionDuration": 0.5 }), one("NAVIGATE", Some(HOME), 500.0, false)),
+            (json!({ "transitionNodeID": guid(PIX) }), one("NAVIGATE", Some(PIX), 250.0, false)),
+            (json!({ "connectionType": "NONE" }), [vec![], vec![]]),
+        ] {
+            let (doc, raw) = older_family(&edit, without);
+            assert_eq!(both(instance(&doc)), expected);
+            let (id, master, _, layer) = family(&doc, &raw);
+            let (saved, mut after) = relink(&doc, &raw, [&master, &layer], |links| links[0].easing = "LINEAR".into());
+            assert_eq!(find_node(&saved, &layer).unwrap().interactions[0].easing, "LINEAR");
+            assert_eq!(both(instance(&saved)), expected, "{edit} {without:?}");
+            if without.is_empty() {
+                let edits = overrides(&mut after, &id);
+                for layer in [&master, &layer] {
+                    let entry = at(&edits, &override_key(&mut after, layer)).clone();
+                    assert_eq!((old_fields(&entry), entry["prototypeInteractions"].as_array().unwrap().len()), (vec![], 1));
+                }
+                assert_eq!(old_fields(raw_node(&mut after, &id)), [""; 0]);
+            }
+
+            // The same when the instance or a layer of it changes before the file is saved.
+            for also in [&id, &instance(&doc).children[0].id] {
+                let mut doc = doc.clone();
+                let mut next = find_node(&doc, &master).unwrap().interactions.clone();
+                next[0].easing = "LINEAR".into();
+                let edited = apply(&mut doc, vec![links(&master, next), fade(also)]).unwrap();
+                assert_eq!(both(instance(&open(&save(&doc, Some(&raw), &edited)).0)), expected, "{edit} {without:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_file_from_before_the_interactions_keeps_the_links_of_an_instance_in_its_overrides() {
+    let (doc, raw) = older_family(&json!({ "transitionDuration": 0.5 }), &["prototypeInteractions"]);
+    let (id, layer) = (instance(&doc).id.clone(), instance(&doc).children[0].id.clone());
+    let ids = [id.as_str(), layer.as_str()];
+    let was = one("NAVIGATE", Some(HOME), 500.0, false);
+    assert_eq!(both(instance(&doc)), was);
+
+    let (saved, _) = relink(&doc, &raw, ids, |links| links[0].duration_ms = 900.0);
+    assert_eq!(both(instance(&saved)), one("NAVIGATE", Some(HOME), 900.0, false));
+    let (saved, _) = relink(&doc, &raw, ids, |links| links[0].transition = "DISSOLVE".into());
+    for node in [instance(&saved), &instance(&saved).children[0]] {
+        assert_eq!(node.interactions[0].transition, "DISSOLVE");
+        // The component still asks for it, and it would replace the new transition.
+        assert_ne!(node.interactions[0].source["actions"][0]["transitionShouldSmartAnimate"], true);
+    }
+    let (saved, _) = relink(&doc, &raw, ids, |links| *links = vec![back()]);
+    assert_eq!(both(instance(&saved)), one("BACK", None, 250.0, false));
+    let (saved, _) = relink(&doc, &raw, ids, Vec::clear);
+    // Without its own link, the instance follows the component, and an inner layer has none.
+    let [follows, _] = one("NAVIGATE", Some(HOME), 250.0, true);
+    assert_eq!(both(instance(&saved)), [follows, vec![]]);
+    let (saved, _) = relink(&doc, &raw, ids, |links| links.push(back()));
+    assert_eq!(both(instance(&saved)), was, "two links do not fit, so the saved one stays");
+
+    let mut copied = doc.clone();
+    let edited = apply(&mut copied, vec![EditorOp::DuplicateNodes { node_ids: vec![id], offset_x: None, offset_y: None }]).unwrap();
+    let (saved, _) = open(&save(&copied, Some(&raw), &edited));
+    assert_eq!(both(find_node(&saved, &edited[0]).unwrap()), was);
+}
+
+#[test]
+fn removing_the_older_link_that_only_an_instance_has_lasts_in_a_file_from_before_the_interactions() {
+    let (doc, mut raw) = native();
+    let (id, master, _, layer) = family(&doc, &raw);
+    let keys = [&master, &layer].map(|id| override_key(&mut raw, id));
+    raw_node(&mut raw, &id)["symbolData"]["symbolOverrides"] = keys.iter().map(|key| {
+        let mut entry = old_link(HOME);
+        entry["guidPath"] = json!({ "guids": [key] });
+        entry
+    }).collect();
+    let (doc, raw) = open(&save(&doc, Some(&older_schema(raw, &["prototypeInteractions"])), &[]));
+    assert_eq!(both(instance(&doc)), one("NAVIGATE", Some(HOME), 250.0, false));
+    let layer = instance(&doc).children[0].id.clone();
+    let (saved, _) = relink(&doc, &raw, [&id, &layer], Vec::clear);
+    assert_eq!(both(instance(&saved)), [vec![], vec![]]);
+}
+
+#[test]
+fn saving_warns_only_when_an_edited_link_was_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Fluxo.fig");
+    let warning = |without: &[&str], count: usize| {
+        let (doc, raw) = older_family(&json!({ "transitionDuration": 0.5 }), without);
+        let layer = instance(&doc).children[0].id.clone();
+        let mut ws = crate::workspace::WorkspaceState::empty();
+        ws.raw_archives.insert(doc.id.clone(), raw);
+        ws.documents = vec![doc];
+        if count > 0 {
+            let request = TransactionRequest {
+                doc_id: ws.documents[0].id.clone(), label: "Protótipo".into(), source: "user".into(), coalesce_key: None,
+                ops: vec![links(&layer, vec![back(); count])],
+            };
+            execute_transaction(&mut ws.documents[0], &mut ws.history, &request).unwrap();
+        }
+        crate::workspace::save_document(&mut ws, 0, &path, None).unwrap().warning
+    };
+    let older = &["prototypeInteractions"];
+    assert_eq!([warning(older, 0), warning(older, 1), warning(&[], 2)], [None, None, None]);
+    assert_eq!(warning(older, 2).as_deref(), Some("Este arquivo guarda só uma ligação por camada. Algumas alterações não foram salvas."));
+}
+
+#[test]
+fn a_file_from_before_the_interactions_saves_the_edited_link_in_its_own_fields() {
+    let list = "prototypeInteractions";
+    // Each older schema lacks one more field, and the older flag of overlays replaces `navigationType`.
+    for (without, overlay) in [
+        (vec![list], "OVERLAY"),
+        (vec![list, "navigationType"], "OVERLAY"),
+        (vec![list, "navigationType", "connectionType"], "OVERLAY"),
+        (vec![list, "navigationType", "destinationIsOverlay"], "NAVIGATE"),
+    ] {
+        let (doc, raw) = with_raw("20:110", old_link(PIX));
+        let (opened, raw) = open(&save(&doc, Some(&older_schema(raw, &without)), &[]));
+        let edit = |change: &dyn Fn(&mut Vec<PrototypeLink>)| {
+            let mut doc = opened.clone();
+            let mut next = find_node(&doc, "20:110").unwrap().interactions.clone();
+            change(&mut next);
+            let edited = apply(&mut doc, vec![links("20:110", next)]).unwrap();
+            shown(find_node(&open(&save(&doc, Some(&raw), &edited)).0, "20:110").unwrap())
+        };
+        let link = |action: &str, duration| vec![(action.to_string(), Some(PIX.to_string()), duration, false)];
+        assert_eq!(edit(&|links| links[0].duration_ms = 600.0), link("NAVIGATE", 600.0), "{without:?}");
+        assert_eq!(edit(&|links| links[0].action = "OVERLAY".into()), link(overlay, 250.0), "{without:?}");
+        assert_eq!(edit(&Vec::clear), []);
+        // A second link has no place in this format, so the saved one stays.
+        assert_eq!(edit(&|links| links.push(back())), link("NAVIGATE", 250.0));
+    }
+}

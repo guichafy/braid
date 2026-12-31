@@ -3,6 +3,7 @@
 use super::*;
 use crate::figma::compat::{bytes_to_hex, get_braid_plugin_data, sha1_bytes};
 use crate::figma::parser::{parse_paints, TextStyle};
+use crate::figma::prototype::PrototypeLink;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -66,6 +67,8 @@ struct Pair<'a> {
     path: Vec<Value>,
     /// The layer is an instance in the file, so its own component can be replaced.
     nested: bool,
+    /// The same layer in the component that it belongs to, however deep.
+    source: &'a FigNode,
     base: &'a FigNode,
     /// Another component when the nested instance was swapped.
     look: &'a FigNode,
@@ -91,6 +94,15 @@ struct Pairing<'a, 'k> {
 }
 
 impl<'a> Pairing<'a, '_> {
+    /// Links of the component and of the instance, as the format of the component compares them.
+    fn links(&self, pair: &Pair) -> [Vec<PrototypeLink>; 2] {
+        // A nested instance may have an older link of its own over a component in the current format.
+        let symbol = (self.component)(pair.child).filter(|_| pair.nested).unwrap_or(pair.source);
+        [pair.base, pair.child].map(|layer| {
+            prototype::adopt(&prototype::adopt(&layer.interactions, &pair.source.interactions), &symbol.interactions)
+        })
+    }
+
     fn layers(&self, master: &'a FigNode, instance: &'a FigNode) -> Vec<Pair<'a>> {
         let mut out = Vec::new();
         self.walk(&master.children, &master.children, &instance.children, &[], &mut out);
@@ -107,7 +119,7 @@ impl<'a> Pairing<'a, '_> {
             let nested = (self.nested)(source);
             let symbol = if nested { (self.component)(child) } else { None };
             let swapped = symbol.filter(|_| symbol_of(child) != symbol_of(base));
-            out.push(Pair { path: path.clone(), nested, base, look: swapped.unwrap_or(base), child });
+            out.push(Pair { path: path.clone(), nested, source, base, look: swapped.unwrap_or(base), child });
             match symbol {
                 Some(symbol) => self.walk(&symbol.children, &swapped.unwrap_or(base).children, &child.children, &path, out),
                 None if nested => {}
@@ -371,9 +383,7 @@ fn definitions(
         if let Some(original) = originals.get(&n.id) {
             keep_source_details(&mut change, original);
         }
-        if let Some(value) = change.get_mut("prototypeInteractions") {
-            prototype::remap_value(value, &|id| links.get(id).cloned());
-        }
+        prototype::remap_value(&mut change, &|id| links.get(id).cloned());
         change["guid"] = ids[n.id.as_str()].clone();
         if n.id != set.id {
             change["parentIndex"]["guid"] = ids[p.as_deref().unwrap()].clone();
@@ -519,7 +529,7 @@ fn bind<'a>(
     let mut root = take(json!({"guids":[(pairing.key)(master)]}), &rewritten);
     // Figma reads these fields from the override, so an edit has to reach it as well.
     for (key, value) in root.as_object_mut().unwrap() {
-        if key == "guidPath" || key == "prototypeInteractions" {
+        if key == "guidPath" || prototype::is_link_field(key) {
             continue;
         }
         if let Some(current) = change.get(key) {
@@ -567,7 +577,9 @@ fn bind<'a>(
     }
     let laid_out = change["derivedSymbolData"].as_array().cloned().unwrap_or_default();
     let mut derived = Vec::new();
-    for Pair { path, nested, base, look, child } in pairing.layers(master, instance) {
+    for pair in pairing.layers(master, instance) {
+        let [inherited, links] = pairing.links(&pair);
+        let Pair { path, nested, base, look, child, .. } = pair;
         let path = json!({ "guids": path });
         let mut edit = take(path.clone(), &[]);
         let size = json!({ "x": child.width, "y": child.height });
@@ -614,7 +626,7 @@ fn bind<'a>(
             }
         }
         let fields = edit.as_object_mut().unwrap();
-        prototype::write_override(fields, &base.interactions, &child.interactions);
+        prototype::write_override(fields, &inherited, &links, schema);
         write_look(fields, look, child, schema, pairing.saving);
         write_identity(fields, base, child);
         write_grid_and_control(fields, child, Some(base), schema);
@@ -657,7 +669,7 @@ fn bind<'a>(
         });
     }
     change["type"] = json!("INSTANCE");
-    prototype::write_links(change.as_object_mut().unwrap(), &instance.interactions);
+    prototype::write_links(change.as_object_mut().unwrap(), &prototype::adopt(&instance.interactions, &master.interactions), schema);
     if let Some(link) = &instance.instance_ref {
         if !link.component_prop_values.is_empty()
             && schema_message_has_field(schema, "NodeChange", "pluginData")
@@ -669,8 +681,12 @@ fn bind<'a>(
             );
         }
     }
-    change["symbolData"] =
-        json!({"symbolID":symbol,"symbolOverrides":edits,"uniformScaleFactor":1.0});
+    let data = &mut change["symbolData"];
+    data["symbolID"] = symbol;
+    data["symbolOverrides"] = json!(edits);
+    if data["uniformScaleFactor"].is_null() {
+        data["uniformScaleFactor"] = json!(1.0);
+    }
     change["derivedSymbolData"] = json!(derived);
     change["derivedSymbolDataLayoutVersion"] = json!(3);
 }
@@ -907,7 +923,7 @@ pub(super) fn attach_components(
     }
     let is_in = |set: &HashSet<String>, guid: &Value| guid_value_to_string(guid).is_some_and(|id| set.contains(&id));
     changes.retain(|c| !is_in(&remove, &c["guid"]) && !is_in(&bound, &c["parentIndex"]["guid"]));
-    prototype::sync_root_overrides(changes, |_| true);
+    prototype::sync_root_overrides(changes, schema, |_| true);
     sort_node_changes_by_guid(changes);
 }
 
@@ -1115,7 +1131,7 @@ impl Expander<'_> {
         for (i, (list, prefix)) in edits.iter().enumerate() {
             let component = node.interactions.clone();
             for edit in list.get(&format!("{prefix}{key}")).into_iter().flatten() {
-                if edit.get("prototypeInteractions").is_some() {
+                if prototype::changes_links(&component, edit) {
                     node.interactions = prototype::resolve(&component, edit);
                     // Only the instance on the page owns its changes. The others belong to a component.
                     let own = i + 1 == edits.len();
@@ -1159,7 +1175,8 @@ impl Expander<'_> {
         for (key, value) in edit.as_object().into_iter().flatten() {
             match key.as_str() {
                 // Links are completed with the fields of the component by the caller.
-                "guidPath" | "overriddenSymbolID" | "derivedTextData" | "prototypeInteractions" => {}
+                "guidPath" | "overriddenSymbolID" | "derivedTextData" => {}
+                key if prototype::is_link_field(key) => {}
                 "pluginData" => {
                     // The reader takes the first matching key. Keep the component's other keys
                     // available when the instance overrides only a control or a legacy grid.
@@ -1180,6 +1197,25 @@ impl Expander<'_> {
     }
 }
 
+/// Bring only the links of an instance into the older overrides that have them. They stop counting
+/// when an edit moves the component to the current format, even if nobody edited the instance.
+fn update_older_links<'a>(change: &mut Value, instance: &'a FigNode, master: &'a FigNode, pairing: &Pairing<'a, '_>, schema: &KiwiSchema) {
+    let own = prototype::adopt(&instance.interactions, &master.interactions);
+    let mut layers = vec![(vec![(pairing.key)(master)], [master.interactions.clone(), own.clone()])];
+    layers.extend(pairing.layers(master, instance).iter().map(|pair| (pair.path.clone(), pairing.links(pair))));
+    let mut root_changed = false;
+    for edit in change["symbolData"]["symbolOverrides"].as_array_mut().into_iter().flatten().filter(|edit| prototype::has_legacy(edit)) {
+        let Some(at) = layers.iter().position(|(path, _)| edit["guidPath"]["guids"] == json!(path)) else { continue };
+        let [inherited, links] = &layers[at].1;
+        let was = edit.clone();
+        prototype::write_override(edit.as_object_mut().unwrap(), inherited, links, schema);
+        root_changed |= at == 0 && *edit != was;
+    }
+    if root_changed {
+        prototype::write_links(change.as_object_mut().unwrap(), &own, schema);
+    }
+}
+
 pub(super) fn update_saved_instances(
     doc: &ParsedFigDocument,
     changes: &mut Vec<Value>,
@@ -1191,6 +1227,11 @@ pub(super) fn update_saved_instances(
     if masters.is_empty() {
         return;
     }
+    let edited: HashSet<&str> = masters.iter().filter(|(id, master)| {
+        let mut layers = Vec::new();
+        walk(master, &mut layers);
+        mutated.contains(**id) || layers.iter().any(|layer| mutated.contains(&layer.id))
+    }).map(|(id, _)| *id).collect();
     let mut groups = Vec::new();
     for p in doc.pages.iter().chain(&doc.internal_sets) {
         sets(p, &mut groups);
@@ -1237,6 +1278,12 @@ pub(super) fn update_saved_instances(
         }
         let mut children = Vec::new();
         walk(n, &mut children);
+        if c["symbolData"]["symbolOverrides"].as_array().into_iter().flatten().any(prototype::has_legacy)
+            && std::iter::once(master.id.as_str()).chain(children.iter().filter_map(|node| symbol_of(node)))
+                .any(|id| edited.contains(id))
+        {
+            update_older_links(c, n, master, &pairing, schema);
+        }
         if mutated.contains(&n.id)
             || !archived.contains(&n.id)
             || children.iter().any(|node| mutated.contains(&node.id))
