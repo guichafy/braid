@@ -4,7 +4,7 @@
 use super::{
     finish::{
         above, beneath, commit_of, commit_of_reference, delete_file, draft_of, found_at,
-        is_ancestor, note_base, on_branch, restore, unfinished, update,
+        is_ancestor, note_base, on_branch, unfinished, update,
     },
     local_files::{self, Left, Lost},
     start::undo,
@@ -15,7 +15,7 @@ use super::{
 use crate::{
     design_systems::library_store,
     error::{AppError, AppResult},
-    fs_atomic::replace_file,
+    fs_atomic::create_file,
     workspace::{
         git::{
             changes::{self, between, copy_with_time, files_of, listed, Change, Changes, Entry},
@@ -69,6 +69,8 @@ pub(crate) enum Blocker {
     Unfinished,
     FolderChanges {
         files: Vec<String>,
+        /// Those that are not there, such as after a crash. In none of the `files`.
+        missing: Vec<String>,
     },
     BaseGone,
 }
@@ -88,7 +90,7 @@ impl Blocker {
             Self::Unfinished => {
                 "Há uma operação do Git pela metade na pasta do projeto. Termine ou cancele antes de concluir.".into()
             }
-            Self::FolderChanges { files } => folder_changed(files),
+            Self::FolderChanges { files, missing } => folder_changed(files, missing),
             Self::BaseGone => {
                 format!("O branch “{base}”, base desta tarefa, não existe mais no repositório.")
             }
@@ -96,11 +98,27 @@ impl Blocker {
     }
 }
 
-fn folder_changed(files: &[String]) -> String {
-    format!(
-        "Nada mudou na pasta do projeto. A tarefa trocaria ou apagaria estes arquivos, e só essa pasta tem a versão deles que está lá: {}. Guarde ou desfaça essas alterações e tente de novo.",
-        listed(files)
-    )
+fn folder_changed(files: &[String], missing: &[String]) -> String {
+    let mut text = "Nada mudou na pasta do projeto.".to_owned();
+    if !files.is_empty() {
+        text += &format!(
+            " A tarefa trocaria ou apagaria estes arquivos, e só essa pasta tem a versão deles que está lá: {}. Guarde ou desfaça essas alterações e tente de novo.",
+            listed(files)
+        );
+    }
+    if !missing.is_empty() {
+        text += &format!(
+            " A tarefa muda estes arquivos, e eles não estão mais na pasta: {}. Traga cada um de volta com “git restore <arquivo>”, ou coloque o arquivo lá de novo, e tente de novo.",
+            listed(missing)
+        );
+    }
+    text
+}
+
+/// Nothing is at `path` or in its way: `git restore` would delete what is.
+fn is_missing(root: &Path, path: &str) -> bool {
+    let in_the_way = |at: &str| found_at(root, at).is_some_and(|found| !found.is_dir());
+    found_at(root, path).is_none() && !above(path).any(in_the_way)
 }
 
 /// A file that is not in Git, and that the folder does not have equal.
@@ -127,6 +145,14 @@ fn shown(left: Vec<Left>) -> BTreeMap<String, Vec<Left>> {
         shown.entry(name).or_default().push(left);
     }
     shown
+}
+
+fn named(shown: &BTreeMap<String, Vec<Left>>) -> Vec<Leftover> {
+    let shown = shown.iter().map(|(path, inside)| Leftover {
+        path: path.clone(),
+        replaces: inside.iter().any(|left| left.replaces),
+    });
+    shown.collect()
 }
 
 /// Git in the folder of the project and, while it is there, in the copy.
@@ -212,12 +238,10 @@ fn review_in(places: &Places, task: &Task) -> AppResult<Review> {
         let changes = changes::pending(copy)?;
         let lost = local_files::left(copy, &changes, folder.root(), task.state)?;
         review.generated = lost.generated;
-        for (path, inside) in shown(lost.files) {
-            let replaces = inside.iter().any(|left| left.replaces);
-            // Not what is in them: a log that grows is still the same one.
-            seen.push(format!("{path}\0{replaces}"));
-            review.leftovers.push(Leftover { path, replaces });
-        }
+        review.leftovers = named(&shown(lost.files));
+        // Not what is in them: a log that grows is still the same one.
+        let leftovers = review.leftovers.iter();
+        seen.extend(leftovers.map(|left| format!("{}\0{}", left.path, left.replaces)));
         // Of a finished task, only what is not in Git can be lost.
         if task.state != TaskState::Done {
             on_branch(copy, task)?;
@@ -267,10 +291,7 @@ fn compare(
         if review.blocker.is_none() {
             let plan = Plan::new(git, task, tip, &merged)?;
             seen.push(plan.stamp());
-            if !plan.blocked.is_empty() {
-                let files = plan.blocked.into_iter().collect();
-                review.blocker = Some(Blocker::FolderChanges { files });
-            }
+            review.blocker = plan.blocker;
         }
         if clean {
             (tip.clone(), merged)
@@ -366,8 +387,8 @@ impl File {
 /// What the folder has in place of the files that the result changes.
 struct Plan {
     files: BTreeMap<String, File>,
-    /// The ones that Git would write over or delete, and that only the folder has.
-    blocked: BTreeSet<String>,
+    /// Names the ones that Git would write over or delete, and that only the folder has.
+    blocker: Option<Blocker>,
 }
 
 impl Plan {
@@ -409,7 +430,8 @@ impl Plan {
         };
         // What `git add -N` puts in the index: there is nothing in it to lose.
         let empty = git.text(&["hash-object", "-t", "blob", "--stdin"])?;
-        let (mut files, mut blocked) = (BTreeMap::new(), BTreeSet::new());
+        let mut files = BTreeMap::new();
+        let (mut blocked, mut missing) = (BTreeSet::new(), BTreeSet::new());
         for path in paths.iter().chain(&in_the_way) {
             let file = File {
                 base: base.remove(path),
@@ -428,12 +450,19 @@ impl Plan {
             // Such as the folder of another repository, which is no file.
             let other = in_the_way.contains(path) && carried.flatten().is_none();
             let on_disk = known(&file.now) || as_taken(path);
-            if other || !on_disk || !(known(&file.staged) || nothing) {
+            if !on_disk && is_missing(git.root(), path) {
+                missing.insert(path.clone());
+            } else if other || !on_disk || !(known(&file.staged) || nothing) {
                 blocked.insert(path.clone());
             }
             files.insert(path.clone(), file);
         }
-        Ok(Self { files, blocked })
+        let any = !(blocked.is_empty() && missing.is_empty());
+        let blocker = any.then(|| Blocker::FolderChanges {
+            files: blocked.into_iter().collect(),
+            missing: missing.into_iter().collect(),
+        });
+        Ok(Self { files, blocker })
     }
 
     fn stamp(&self) -> String {
@@ -460,7 +489,10 @@ impl Plan {
             return Err(at.stopped(git, branch, &[], true));
         }
         // Git moves the branch last.
-        if self.advance(git, commit, &kept).is_ok() || head(git).is_ok_and(|head| head == commit) {
+        let advanced = self
+            .take_out(git, &kept)
+            .and_then(|()| self.advance(git, commit));
+        if advanced.is_ok() || head(git).is_ok_and(|head| head == commit) {
             return Ok(());
         }
         let (left, index_back) = self.put_back(git, &at, &saved, &kept);
@@ -481,11 +513,13 @@ impl Plan {
         let saved = self.files.iter().filter(|(path, file)| {
             now.get(*path) != file.now.as_ref() || kept.contains_key(path) != file.now.is_some()
         });
-        let saved: Vec<String> = saved.map(|(path, _)| path.clone()).collect();
-        if saved.is_empty() {
+        let saved = saved.map(|(path, _)| path.clone());
+        let (missing, saved): (Vec<_>, Vec<_>) =
+            saved.partition(|path| is_missing(git.root(), path));
+        if saved.is_empty() && missing.is_empty() {
             return Ok(kept);
         }
-        Err(invalid(&folder_changed(&saved)))
+        Err(invalid(&folder_changed(&saved, &missing)))
     }
 
     /// Git refuses to write over the files that are not as in the base: they become so, first in
@@ -500,16 +534,24 @@ impl Plan {
         })
     }
 
-    fn advance(&self, git: &Git, commit: &str, kept: &BTreeMap<&String, Kept>) -> AppResult<()> {
+    /// Deletes the files that are not as in the base.
+    fn take_out(&self, git: &Git, kept: &BTreeMap<&String, Kept>) -> AppResult<()> {
         for (path, _) in self.aside() {
             // Right before it goes away, since an editor may save at any time.
             if Kept::read(&git.root().join(path)).ok().as_ref() != kept.get(path) {
-                return Err(invalid(&folder_changed(std::slice::from_ref(path))));
+                return Err(old());
             }
             delete_file(git.root(), path)?;
         }
+        Ok(())
+    }
+
+    fn advance(&self, git: &Git, commit: &str) -> AppResult<()> {
         let in_base = self.aside().filter(|(_, file)| file.base.is_some());
-        restore(git, None, in_base.map(|(path, _)| path))?;
+        let in_base = changes::nul(in_base.map(|(path, _)| path));
+        // Unlike `git restore`, it refuses to write over a file that was saved meanwhile.
+        let args = ["checkout-index", "-u", "-z", "--stdin"];
+        git.run_with(&args, &in_base, None)?;
         let args = [
             "merge",
             "--quiet",
@@ -532,6 +574,11 @@ impl Plan {
         let index_back = change_index(git, at, |_, lock| {
             Ok(copy_with_time(fs::File::open(saved)?, lock)?)
         });
+        // Read before Git compares them: one that is not the same later was saved meanwhile too.
+        let read = |path: &String| Kept::read(&git.root().join(path)).ok();
+        let seen: BTreeMap<_, _> = self.files.keys().map(|path| (path, read(path))).collect();
+        let delete =
+            |path: &String| read(path) == seen[path] && delete_file(git.root(), path).is_ok();
         let now = on_disk(git, self.files.keys()).ok();
         // Anything but what this or Git left there was written meanwhile, and stays.
         let moved: Vec<(&String, &File)> = self
@@ -546,11 +593,11 @@ impl Plan {
             })
             .collect();
         for (path, _) in moved.iter().filter(|(_, file)| file.now.is_none()) {
-            let _ = delete_file(git.root(), path);
+            delete(path);
         }
         for (path, _) in moved {
-            if let Some(kept) = kept.get(path) {
-                let _ = kept.write(git.root(), path);
+            if let Some(kept) = kept.get(path).filter(|_| delete(path)) {
+                let _ = kept.write(&git.root().join(path));
             }
         }
         let left = match on_disk(git, self.files.keys()) {
@@ -653,18 +700,17 @@ impl Kept {
         })
     }
 
-    fn write(&self, root: &Path, path: &str) -> AppResult<()> {
-        let file = root.join(path);
+    /// Whatever is at `file` stays, and is an error.
+    fn write(&self, file: &Path) -> AppResult<()> {
         if let Some(folder) = file.parent() {
             fs::create_dir_all(folder)?;
         }
         match self {
             Self::File(content, permissions) => {
-                replace_file(&file, content)?;
-                fs::set_permissions(&file, permissions.clone())?;
+                create_file(file, content)?;
+                fs::set_permissions(file, permissions.clone())?;
             }
             Self::Link(target) => {
-                delete_file(root, path)?;
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(target, file)?;
                 #[cfg(windows)]
@@ -739,8 +785,8 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
             )));
         }
         let plan = Plan::new(folder, &task, &parent, &tree)?;
-        if !plan.blocked.is_empty() {
-            return Err(invalid(&folder_changed(&Vec::from_iter(plan.blocked))));
+        if let Some(blocker) = &plan.blocker {
+            return Err(blocker.refusal(base));
         }
         let args = ["commit-tree", &tree, "-p", &parent, "-m", &task.title];
         let commit = folder.text(&args)?;
@@ -829,14 +875,14 @@ pub(crate) fn take_origins(store: &Store, task: &Task) -> AppResult<()> {
 
 /// What goes away with the copy and is not in the folder, by name. Refuses a `keep` that is not
 /// part of it, or that cannot be copied.
-pub(crate) fn leftovers(task: &Task, keep: &[String]) -> AppResult<Vec<String>> {
+pub(crate) fn leftovers(task: &Task, keep: &[String]) -> AppResult<Vec<Leftover>> {
     if task.copy.is_none() {
         return Ok(Vec::new());
     }
     leftovers_in(&Places::open(&task.project, task)?, task, keep)
 }
 
-fn leftovers_in(places: &Places, task: &Task, keep: &[String]) -> AppResult<Vec<String>> {
+fn leftovers_in(places: &Places, task: &Task, keep: &[String]) -> AppResult<Vec<Leftover>> {
     let Places { folder, copy } = places;
     let lost = match copy {
         Some(copy) => local_files::left(copy, &changes::pending(copy)?, folder.root(), task.state)?,
@@ -849,7 +895,7 @@ fn leftovers_in(places: &Places, task: &Task, keep: &[String]) -> AppResult<Vec<
     if let Some(copy) = copy {
         local_files::check_back(copy.root(), folder.root(), &chosen(&shown, keep))?;
     }
-    Ok(shown.into_keys().collect())
+    Ok(named(&shown))
 }
 
 /// The files of `keep`, which has names as the person sees them.
@@ -915,11 +961,13 @@ fn clean_up_in(places: &Places, store: &Store, task: Task, keep: &[String]) -> A
             let returning = files.iter().filter(|left| left.returns);
             taken.extend(returning.map(|left| left.path.clone()));
         }
-        let folders = files.iter().filter(|left| left.path.ends_with('/'));
-        let folders: Vec<PathBuf> = folders.map(|left| copy.root().join(&left.path)).collect();
+        let folders = files.iter().filter_map(|left| left.path.strip_suffix('/'));
+        let folders: Vec<String> = folders.map(str::to_owned).collect();
         taken.extend(chosen(&shown(files), keep));
         local_files::bring_back(copy.root(), folder.root(), &taken)?;
-        folders.iter().for_each(|folder| make_readable(folder));
+        folders
+            .iter()
+            .for_each(|path| make_readable(copy.root(), path));
     } else if !keep.is_empty() {
         return Err(invalid(
             "A cópia desta tarefa não existe mais, e nada pode ser copiado dela.",
@@ -966,14 +1014,17 @@ fn clean_up_in(places: &Places, store: &Store, task: Task, keep: &[String]) -> A
 }
 
 /// Git stops halfway through a removal at a folder that it cannot read.
-fn make_readable(folder: &Path) {
+fn make_readable(copy: &Path, path: &str) {
     #[cfg(unix)]
-    if fs::read_dir(folder).is_err() {
+    if fs::read_dir(copy.join(path)).is_err()
+        // The change of mode follows a link.
+        && found_at(copy, path).is_some_and(|found| found.is_dir())
+    {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(copy.join(path), fs::Permissions::from_mode(0o700));
     }
     #[cfg(not(unix))]
-    let _ = folder;
+    let _ = (copy, path);
 }
 
 /// The copy and the branch of a task, which get deleted: `task.json` is a file, and nothing of it
@@ -1210,7 +1261,8 @@ mod tests {
         fn blocked_by(&self, files: &[&str]) {
             let files: Vec<String> = files.iter().map(|file| (*file).into()).collect();
             let blocker = self.review().blocker;
-            assert_eq!(blocker, Some(Blocker::FolderChanges { files }));
+            let missing = Vec::new();
+            assert_eq!(blocker, Some(Blocker::FolderChanges { files, missing }));
         }
     }
 
@@ -1319,8 +1371,10 @@ mod tests {
         let error = fix.refused(&["new.txt"]);
         assert!(!error.contains("page.txt"), "{error}");
         fs::remove_file(fix.root().join("page.txt")).unwrap();
-        fix.blocked_by(&["new.txt", "page.txt"]);
-        fix.refused(&["new.txt", "page.txt"]);
+        let (files, missing) = (vec!["new.txt".into()], vec!["page.txt".into()]);
+        let blocker = fix.review().blocker;
+        assert_eq!(blocker, Some(Blocker::FolderChanges { files, missing }));
+        fix.refused(&["só essa pasta", "new.txt", "git restore", "page.txt"]);
     }
 
     #[test]
@@ -1659,31 +1713,97 @@ mod tests {
             assert!(error.contains(name), "{error}");
             assert!(fix.state(fix.root()) == before, "{name}: {error}");
 
-            // Even right before the file goes away.
-            let (fix, base, commit) = carried();
-            let git = fix.folder();
-            let plan = Plan::new(&git, &fix.task(), "HEAD", &commit).unwrap();
-            let kept = plan.keep(&git).unwrap();
-            let at = At {
-                branch: &base,
-                commit: &fix.head(),
-            };
-            let saved = fix.root().with_file_name("index");
-            plan.set_index_aside(&git, &at, &saved).unwrap();
-            write(fix.root(), name, "mine\n");
-            plan.advance(&git, &commit, &kept).unwrap_err();
-            let (left, index_back) = plan.put_back(&git, &at, &saved, &kept);
-            assert_eq!((left, index_back), (vec![name.to_owned()], true));
-            assert_eq!(read(fix.root(), name), "mine\n");
-            fs::remove_file(saved).unwrap();
-            // The same as after the first one, in another folder.
-            let contents = |state: &Snapshot| {
-                let files = state.4.values().cloned();
-                (state.1.clone(), files.collect::<Vec<_>>())
-            };
-            let after = fix.state(fix.root());
-            assert_eq!(contents(&after), contents(&before), "{name}");
+            // Even right before the files go away, or right after.
+            for gone in [false, true] {
+                let (fix, base, commit) = carried();
+                let git = fix.folder();
+                let plan = Plan::new(&git, &fix.task(), "HEAD", &commit).unwrap();
+                let kept = plan.keep(&git).unwrap();
+                let at = At {
+                    branch: &base,
+                    commit: &fix.head(),
+                };
+                let saved = fix.root().with_file_name("index");
+                plan.set_index_aside(&git, &at, &saved).unwrap();
+                if gone {
+                    plan.take_out(&git, &kept).unwrap();
+                    write(fix.root(), name, "mine\n");
+                    plan.advance(&git, &commit).expect_err(name);
+                } else {
+                    write(fix.root(), name, "mine\n");
+                    let _ = plan
+                        .take_out(&git, &kept)
+                        .and_then(|()| plan.advance(&git, &commit))
+                        .expect_err(name);
+                }
+                let (left, index_back) = plan.put_back(&git, &at, &saved, &kept);
+                assert_eq!((left, index_back), (vec![name.to_owned()], true));
+                assert_eq!(read(fix.root(), name), "mine\n");
+                fs::remove_file(saved).unwrap();
+                // The same as after the first one, in another folder.
+                let contents = |state: &Snapshot| {
+                    let files = state.4.values().cloned();
+                    (state.1.clone(), files.collect::<Vec<_>>())
+                };
+                let after = fix.state(fix.root());
+                assert_eq!(contents(&after), contents(&before), "{name}");
+            }
         }
+    }
+
+    #[test]
+    fn a_file_that_is_missing_is_named_apart() {
+        // As a crash leaves the folder, with the files deleted and not yet written again.
+        let (fix, base, commit) = carried();
+        let git = fix.folder();
+        let plan = Plan::new(&git, &fix.task(), "HEAD", &commit).unwrap();
+        let at = At {
+            branch: &base,
+            commit: &fix.head(),
+        };
+        let saved = fix.root().with_file_name("index");
+        plan.set_index_aside(&git, &at, &saved).unwrap();
+        plan.take_out(&git, &plan.keep(&git).unwrap()).unwrap();
+        fs::remove_file(saved).unwrap();
+        let error = fix.refused(&["page.txt", "git restore"]);
+        assert!(!error.contains("só essa pasta"), "{error}");
+        git.run(&["restore", "page.txt"]).unwrap();
+        fix.conclude().unwrap();
+        assert_eq!(read(fix.root(), "page.txt"), "result\n");
+
+        // Deleted during the conclusion.
+        let (fix, base, commit) = carried();
+        let git = fix.folder();
+        let plan = Plan::new(&git, &fix.task(), "HEAD", &commit).unwrap();
+        fs::remove_file(fix.root().join("page.txt")).unwrap();
+        let error = plan.apply(&git, &commit, &base, "braid/x").err().unwrap();
+        assert!(error.to_string().contains("git restore"), "{error}");
+
+        // What took the place of a file would go away with that command.
+        let (file, folder) = ("lib/a.txt", "page.txt");
+        let fix = Fix::new();
+        write(&fix.copy, file, "task\n");
+        write(&fix.copy, folder, "task\n");
+        fs::remove_dir_all(fix.root().join("lib")).unwrap();
+        write(fix.root(), "lib", "mine\n");
+        fs::remove_file(fix.root().join(folder)).unwrap();
+        write(fix.root(), "page.txt/mine.txt", "mine\n");
+        fix.blocked_by(&["lib", file, folder, "page.txt/mine.txt"]);
+        let error = fix.refused(&[file, folder]);
+        assert!(!error.contains("git restore"), "{error}");
+    }
+
+    #[test]
+    fn putting_a_file_back_never_writes_over_another() {
+        let fix = Fix::new();
+        let file = fix.root().join("page.txt");
+        let kept = Kept::read(&file).unwrap();
+        write(fix.root(), "page.txt", "mine\n");
+        assert!(kept.write(&file).is_err());
+        assert_eq!(read(fix.root(), "page.txt"), "mine\n");
+        fs::remove_file(&file).unwrap();
+        kept.write(&file).unwrap();
+        assert_eq!(read(fix.root(), "page.txt"), PAGE);
     }
 
     #[test]
@@ -1734,7 +1854,8 @@ mod tests {
         git.run(&["add", "unrelated.txt"]).unwrap();
         git.run(&["commit", "--quiet", "-m", "other"]).unwrap();
         let before = fix.state(fix.root());
-        plan.advance(&git, &commit, &kept).unwrap_err();
+        plan.take_out(&git, &kept).unwrap();
+        plan.advance(&git, &commit).unwrap_err();
         assert!(plan.put_back(&git, &at, &saved, &kept).0.is_empty());
         assert!(fix.state(fix.root()) == before);
     }
@@ -1952,6 +2073,25 @@ mod tests {
         assert!(!fix.copy.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_a_folder_leaves_the_mode_of_the_other_one() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let fix = Fix::new();
+        let outside = fix.root().with_file_name("outside");
+        let folder = outside.join("in");
+        fs::create_dir_all(&folder).unwrap();
+        symlink(&folder, fix.copy.join("link")).unwrap();
+        symlink(&outside, fix.copy.join("above")).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0)).unwrap();
+        for path in ["link", "above/in"] {
+            make_readable(&fix.copy, path);
+            let mode = folder.symlink_metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0, "{path}");
+        }
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     #[test]
     fn leftovers_are_named_and_only_the_chosen_ones_go_to_the_folder() {
         let fix = Fix::new();
@@ -1982,7 +2122,7 @@ mod tests {
             let keep = [keep.to_owned()];
             leftovers_in(&fix.places().unwrap(), &fix.task(), &keep)
         };
-        assert_eq!(asked("x.log").unwrap().len(), 4);
+        assert_eq!(asked("x.log").unwrap(), review.leftovers);
         for other in ["page.txt", "notes/two.txt", "../x.log"] {
             assert!(asked(other).is_err());
         }

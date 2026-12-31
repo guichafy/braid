@@ -1971,7 +1971,8 @@ export type TaskBlocker =
   | { kind: "otherBranch"; current: string | null }
   | { kind: "otherWorktree"; path: string }
   | { kind: "unfinished" }
-  | { kind: "folderChanges"; files: string[] }
+  /** `missing`: the ones that are not in the folder, which are in none of the `files`. */
+  | { kind: "folderChanges"; files: string[]; missing: string[] }
   | { kind: "baseGone" };
 
 export interface TaskReview {

@@ -260,11 +260,15 @@ pub(super) fn reload<T>(
         && DesignSystemStore::load_from_path(&folder).is_ok();
     let unsaved = arrived && has_unsaved_profiles(ws, saved);
     let read = read_again(ws, &folder, &figs, arrived);
-    let changed = changed?;
-    read?;
-    let warning = unsaved.then(|| {
-        "Os perfis de Design System mudaram nos arquivos do projeto e foram lidos de novo. O que não estava salvo neles se perdeu.".into()
+    let warning = (unsaved && read.is_ok()).then(|| {
+        "Os perfis foram lidos de novo da pasta. Uma mudança neles que ainda não estava salva não ficou.".to_owned()
     });
+    let changed = changed.map_err(|error| match (&warning, error) {
+        (None, error) => error,
+        (Some(warning), AppError::InvalidInput(text)) => invalid(&format!("{text} {warning}")),
+        (Some(warning), error) => invalid(&format!("{error} {warning}")),
+    })?;
+    read?;
     Ok((changed, warning))
 }
 
@@ -799,7 +803,7 @@ pub(super) mod tests {
         let (_, warning) = read.unwrap();
         assert_eq!(ws.active_ds().name, "Newer");
         assert!(ws.pending_theme_references.is_empty());
-        assert!(warning.unwrap().contains("não estava salvo"));
+        assert!(warning.unwrap().contains("ainda não estava salva"));
         // Nothing was only in memory.
         newer.active_mut().name = "Newest".into();
         let read = reload(&mut ws, "atualizar", || newer.save_to_path(&copy));
@@ -824,6 +828,31 @@ pub(super) mod tests {
         let read = reload(&mut ws, "atualizar", || Ok(fs::remove_file(&file)?));
         assert!(read.unwrap().1.is_none());
         assert_eq!(ws.active_ds().name, "Chosen");
+    }
+
+    #[test]
+    fn a_failure_also_says_that_the_profiles_were_read_again() {
+        let (_project, _store, mut ws, _task, copy) = in_task();
+        let mut newer = ws.design_systems.clone();
+        newer.active_mut().name = "Newer".into();
+        ws.active_ds_mut().name = "Canvas".into();
+        let mut failed = |arrives: bool| {
+            let error = reload(&mut ws, "concluir a tarefa", || {
+                if arrives {
+                    newer.save_to_path(&copy)?;
+                }
+                Err::<(), _>(invalid("Em conflito: page.txt."))
+            });
+            let name = ws.active_ds().name.clone();
+            (error.err().unwrap().to_string(), name)
+        };
+        let (error, name) = failed(false);
+        assert!(error.ends_with("Em conflito: page.txt."), "{error}");
+        assert_eq!(name, "Canvas");
+        let (error, name) = failed(true);
+        let expected = "Invalid input: Em conflito: page.txt. Os perfis foram lidos de novo";
+        assert!(error.starts_with(expected), "{error}");
+        assert_eq!(name, "Newer");
     }
 
     #[test]
