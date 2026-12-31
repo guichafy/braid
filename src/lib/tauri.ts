@@ -654,11 +654,12 @@ export const api = {
     }
     return listen<AcpUiEvent>(`acp:${mode}`, (event) => cb(event.payload));
   },
-  /** Ask before throwing away the unsaved changes of these files. */
-  confirmDiscard: (names: string[], title: string, okLabel: string, theme = false) => confirm(
+  /** Ask before throwing away the unsaved changes of these files, and of the drafts of tasks. */
+  confirmDiscard: (names: string[], title: string, okLabel: string, theme = false, drafts: string[] = []) => confirm(
     [
       theme && "Se fechar, os ajustes do tema shadcn que você ainda não aplicou serão perdidos.",
       names.length > 0 && `Há arquivos sem salvar. Se continuar, as alterações serão perdidas.\n\n${names.join("\n")}`,
+      drafts.length > 0 && `Há rascunhos de tarefas sem salvar. Se continuar, o que você mudou neles será perdido.\n\n${drafts.join("\n")}`,
     ].filter(Boolean).join("\n\n"),
     { title, kind: "warning", okLabel, cancelLabel: "Cancelar" },
   ),
