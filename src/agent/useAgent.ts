@@ -77,6 +77,10 @@ export function useAgent(
   const sessionConnectedRef = useRef(false);
   const repoPathRef = useRef(repoPath);
   repoPathRef.current = repoPath;
+  // An answer about a conversation may arrive after another folder was opened, which has others.
+  const projectRef = useRef(projectScope);
+  const unsent = useRef(new Map<string, { text: string; taskKind: AgentTaskKind }>());
+  projectRef.current = projectScope;
   sessionConnectedRef.current = session.connected;
 
   const busy = phase !== "idle";
@@ -124,6 +128,7 @@ export function useAgent(
         return;
       }
       const meta = activeMetaRef.current;
+      const project = projectRef.current;
       const thread: ChatThread = {
         id: meta.id,
         mode,
@@ -135,7 +140,7 @@ export function useAgent(
       };
       try {
         const summary = await api.saveChatThread(thread);
-        setHistory((prev) => upsertSummary(prev, summary));
+        if (projectRef.current === project) setHistory((prev) => upsertSummary(prev, summary));
       } catch (err) {
         notify(String(err));
       }
@@ -338,9 +343,12 @@ export function useAgent(
   async function selectChat(chatId: string): Promise<boolean> {
     if (busy) return false;
     if (activeMetaRef.current?.id === chatId) return true;
+    const project = projectRef.current;
     try {
       const thread = await api.loadChatThread(mode, chatId);
+      if (projectRef.current !== project) return false;
       await disconnectIfConnected();
+      if (projectRef.current !== project) return false;
       activeMetaRef.current = {
         id: thread.id,
         title: thread.title,
@@ -354,7 +362,7 @@ export function useAgent(
       setNeedsContext(thread.turns.length > 0);
       return true;
     } catch (err) {
-      notify(String(err));
+      if (projectRef.current === project) notify(String(err));
       return false;
     }
   }
@@ -378,11 +386,12 @@ export function useAgent(
 
   async function deleteChat(chatId: string): Promise<boolean> {
     const isActive = activeMetaRef.current?.id === chatId;
+    const project = projectRef.current;
     if (busy && isActive) return false;
     try {
       await api.deleteChatThread(mode, chatId);
       setHistory((prev) => prev.filter((item) => item.id !== chatId));
-      if (isActive) {
+      if (isActive && projectRef.current === project) {
         await disconnectIfConnected();
         clearActiveChat();
       }
@@ -526,6 +535,8 @@ export function useAgent(
     activeChatId,
     activeChatTitle,
     needsHistoryContext,
+    /** What was written and not sent, by folder. The panel starts over in each one. */
+    unsent: unsent.current,
     respond,
     toggleConnection: () => changeConnection(),
     /** A new session, with what the project has now. The caller shows why it failed. */

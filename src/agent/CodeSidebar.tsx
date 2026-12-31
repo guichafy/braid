@@ -7,11 +7,13 @@ interface Props {
   visible: boolean;
   collapsed: boolean;
   onCollapsed: (collapsed: boolean) => void;
-  /** Receives the button that collapses, to be shown in the header of the conversation. */
+  /** What is in it now, for the names of the buttons. */
+  content: "conversa" | "tarefas";
+  /** Receives the button that collapses, to be shown in the header of what is in it. */
   children: (collapseButton: ReactNode) => ReactNode;
 }
 
-export function CodeSidebar({ visible, collapsed, onCollapsed, children }: Props) {
+export function CodeSidebar({ visible, collapsed, onCollapsed, content, children }: Props) {
   const [viewport, setViewport] = useState(window.innerWidth);
   const [preferred, setPreferred] = useState<number>();
   // Keep room for the repository tree and file viewer at the minimum window size.
@@ -55,8 +57,8 @@ export function CodeSidebar({ visible, collapsed, onCollapsed, children }: Props
             ref={expandRef}
             type="button"
             className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"
-            aria-label="Mostrar conversa"
-            title="Mostrar conversa"
+            aria-label={`Mostrar ${content}`}
+            title={`Mostrar ${content}`}
             onFocus={() => { onExpand.current = true; }}
             onBlur={() => { onExpand.current = false; }}
             onClick={() => toggle(false)}
@@ -68,7 +70,7 @@ export function CodeSidebar({ visible, collapsed, onCollapsed, children }: Props
       {/* Only hidden: the draft, the scroll and a running answer stay. */}
       <div className={collapsed ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col [&>.agent-root]:flex-1"}>
         {children(
-          <button ref={collapseRef} type="button" aria-label="Recolher conversa" title="Recolher conversa" onClick={() => toggle(true)}>
+          <button ref={collapseRef} type="button" aria-label={`Recolher ${content}`} title={`Recolher ${content}`} onClick={() => toggle(true)}>
             <PanelLeftClose />
           </button>,
         )}

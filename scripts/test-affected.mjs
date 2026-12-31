@@ -22,7 +22,7 @@ export function changedFiles(cwd = process.cwd()) {
   return [...files];
 }
 
-const agentSpecs = ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server"];
+const agentSpecs = ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server", "tasks"];
 
 // First match wins. Some Studio inputs are embedded in Rust too.
 const areas = [
@@ -50,7 +50,7 @@ const areas = [
   [/^src\/agent\/(CodeBrowser\.tsx|browser\.ts)$/, ["code-ux", "navigation", "run-project", "dev-server", "design-start"]],
   [/^src\/(design-system\/plugins\/|lib\/(agentSetup|pluginReview)\.ts$|shell\/ToolkitDefaults\.tsx$)/, ["plugins"]],
   [/^src\/agent\/AgentPanel\.tsx$/, [...agentSpecs, "navigation", "template", "shadcn-canvas"]],
-  [/^src\/(agent\/|lib\/(commands|codeEditor|codeHighlight|previewContext)\.ts$)/, agentSpecs],
+  [/^src\/(agent\/|lib\/(commands|codeEditor|codeHighlight|previewContext|tasks)\.ts$)/, agentSpecs],
   [/^src\/design-system\/(ComponentExplorer|LibraryDetail|LibraryGallery|LibraryManage|LibraryPreview|RegistryPreview)\.tsx$/, ["component-catalog", "registry-preview", "navigation"]],
   [/^src\/design-system\/(ShadcnThemeDialog\.tsx|SavedThemes\.tsx|Theme\w+\.tsx|useThemeDraft\.ts)$/, ["shadcn-canvas", "tokens", "navigation"]],
   [/^src\/design-system\/DesignSystemsDialog\.tsx$/, ["new-project", "navigation", "tokens"]],

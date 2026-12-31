@@ -4,6 +4,7 @@ export function installTauri() {
   if (window.top !== window) return;
   const path = "/projects/Loja";
   let repoPath = path;
+  let projectOpen = false;
   const savedCatalogs = new Map();
   const libraries = new Map();
   const codeConnect = { version: "1.0", framework: "react", styling: "tailwind", entries: window.codeConnectEntries ?? [] };
@@ -101,11 +102,25 @@ export function installTauri() {
     if (!task) throw "Não foi possível ler esta tarefa.";
     return task;
   };
+  // Each folder has conversations of its own.
+  const chatsOfFolders = new Map();
   // `null` opens the folder of the project.
   const enterTask = (task) => {
     const next = task ? task.copy : projectOfTasks();
     if (next !== repoPath) {
+      chatsOfFolders.set(repoPath, chatThreads);
+      chatThreads = chatsOfFolders.get(next) ?? { design: new Map(), code: new Map() };
+      // The `.fig` files of the folder are read again from the other one, as other documents.
+      workspace.documents = workspace.documents.map((doc) => {
+        if (!doc.filePath?.startsWith(`${repoPath}/`)) return doc;
+        const id = crypto.randomUUID();
+        return { ...JSON.parse(JSON.stringify(doc).replaceAll(`"docId":"${doc.id}"`, `"docId":"${id}"`)),
+          id, filePath: next + doc.filePath.slice(repoPath.length) };
+      });
       reviews = [];
+      for (const active of sessions.keys()) {
+        listeners.get("acp:" + active)({ payload: { eventType: "disconnected", reason: "ACP session closed" } });
+      }
       sessions.clear();
       browser = undefined;
       openRepository(next);
@@ -116,7 +131,7 @@ export function installTauri() {
   const listeners = new Map();
   const sessions = new Map();
   const permissions = new Map();
-  const chatThreads = { design: new Map(), code: new Map() };
+  let chatThreads = { design: new Map(), code: new Map() };
   const summarizeChat = (thread) => {
     const last = thread.turns.at(-1);
     const previewSrc = last?.request?.trim() || last?.response || "";
@@ -1530,8 +1545,13 @@ export function installTauri() {
         case "export_asset_file":
           window.exportedAssets.push(args);
           return { path: args.path, format: args.format, bytesWritten: args.payload.length };
+        // `window.restoredTask`: the page was read again with this task open.
         case "get_workspace_state":
-          return { ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: null };
+          if (!projectOpen && window.restoredTask) {
+            projectOpen = true;
+            enterTask(taskOf(window.restoredTask));
+          }
+          return { ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: projectOpen ? repoPath : null };
         case "start_project": {
           const { kind, path: folder, parent, name, profileId } = args.request;
           const creating = kind === "create";
@@ -1541,6 +1561,7 @@ export function installTauri() {
             await window.creationGate;
           }
           repoPath = creating ? `${parent}/${name}` : folder;
+          projectOpen = true;
           reviews = [];
           workspace.task = null;
           Object.assign(workspace, { documents: [], history: {} }, creating
@@ -1623,7 +1644,7 @@ export function installTauri() {
           let task = id && taskOf(id);
           if (!task) {
             task = { id: crypto.randomUUID(), project: projectOfTasks(), state: "draft", base: null, branch: null,
-              copy: null, carried: null, localFiles: {}, requests: [], result: null, tip: null, createdAt: now };
+              copy: null, carried: null, localFiles: {}, requests: [], result: null, tip: null, files: [], createdAt: now };
             (window.tasks ??= []).unshift(task);
           }
           Object.assign(task, { title, description, context: structuredClone(context), updatedAt: now });
@@ -1634,8 +1655,14 @@ export function installTauri() {
           taskOf(args.id);
           return structuredClone(window.startOffer
             ?? { base: "main", changes: [], withheld: [], localFiles: [], revision: "offered" });
+        // `window.openTaskError` stops the opening after the backend saw that the files on disk changed.
         case "start_task":
         case "open_task": {
+          if (command === "open_task") (window.openTaskRequests ??= []).push(args.id);
+          if (command === "open_task" && window.openTaskError) {
+            workspace.history = Object.fromEntries(workspace.documents.map((doc) => [doc.id, { dirty: true }]));
+            throw window.openTaskError;
+          }
           const task = args.id === null ? null : taskOf(args.id);
           if (command === "start_task") {
             if (task.state !== "draft") throw "Esta tarefa já começou.";
@@ -1716,7 +1743,7 @@ export function installTauri() {
             if (state === "done" && review.blocker) throw "A pasta do projeto não pode receber a tarefa agora.";
           }
           (window.endedTasks ??= []).push({ command, ...structuredClone(args) });
-          Object.assign(task, { state, result: state === "done" ? "1".repeat(40) : null });
+          Object.assign(task, { state, ...(state === "done" && { result: "1".repeat(40), files: review.files }) });
           if (workspace.task?.id === task.id) enterTask(null);
           if (!window.endTaskWarning) task.copy = null;
           return {

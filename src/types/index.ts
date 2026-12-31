@@ -1937,6 +1937,8 @@ export interface Task {
   localFiles: Record<string, string>;
   requests: { id: string; area: "design" | "code"; title: string; before: string; after: string }[];
   result: string | null;
+  /** What the `result` changed. */
+  files: CodeChange[];
   /** Commit of the branch when the task ended. */
   tip: string | null;
   createdAt: string;

@@ -103,6 +103,8 @@ export interface RunAnswer {
 interface Visit {
   projectPath: string | null;
   repoPath: string | null;
+  // Where the script and the sharing are remembered: the copy of a task uses the ones of its project.
+  ownerPath: string | null;
   storageKey: string | null;
   logs: ServerLogs;
   // Last state sent to React, to tell news from repetition as soon as it arrives.
@@ -115,10 +117,11 @@ interface Visit {
   outputClosed: boolean;
 }
 
-function startVisit(projectPath: string | null, repoPath: string | null): Visit {
+function startVisit(projectPath: string | null, repoPath: string | null, ownerPath: string | null): Visit {
   return {
     projectPath,
     repoPath,
+    ownerPath,
     storageKey: projectPath && repoPath && vitePreferenceKey(projectPath, repoPath),
     logs: createServerLogs(),
     known: EMPTY_STATE,
@@ -144,6 +147,7 @@ function readPreference({ storageKey }: Visit): VitePreference | null {
 export function useDevServer(
   projectPath: string | null,
   repoPath: string | null,
+  ownerPath: string | null,
   codeVisible: boolean,
   revisionKey: string,
   notify: (message: string) => void,
@@ -154,9 +158,9 @@ export function useDevServer(
   const [logsOpen, openLogs] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<DevServerTarget | null>(null);
   const [confirmError, setConfirmError] = useState("");
-  const [visit, setVisit] = useState(() => startVisit(projectPath, repoPath));
+  const [visit, setVisit] = useState(() => startVisit(projectPath, repoPath, ownerPath));
   const [preference, setPreference] = useState(() => readPreference(visit));
-  const [lastTarget, setLastTarget] = useState(() => repoPath && lastScript(repoPath));
+  const [lastTarget, setLastTarget] = useState(() => ownerPath && lastScript(ownerPath));
   // Restore the workspace script before discovery, even if it isn't the recommended one.
   const [preferredTargetId, setPreferredTargetId] = useState(lastTarget ?? preference?.targetId ?? null);
   const [acts, setActs] = useState(0);
@@ -180,9 +184,9 @@ export function useDevServer(
   // Start over during render, not in an effect: React discards this pass, so no frame
   // shows the new project with the state of the previous one.
   if (visit.projectPath !== projectPath || visit.repoPath !== repoPath) {
-    const next = startVisit(projectPath, repoPath);
+    const next = startVisit(projectPath, repoPath, ownerPath);
     const saved = readPreference(next);
-    const last = repoPath && lastScript(repoPath);
+    const last = ownerPath && lastScript(ownerPath);
     setVisit(next);
     setPreference(saved);
     setLastTarget(last);
@@ -218,13 +222,13 @@ export function useDevServer(
   }, [visit]);
   const act = useCallback(() => setActs((count) => count + 1), []);
   const approveScript = useCallback((target: DevServerTarget) => {
-    if (target.trusted || !visit.repoPath) return;
-    endSharing(visit.repoPath, target.install.created);
+    if (target.trusted || !visit.ownerPath) return;
+    endSharing(visit.ownerPath, target.install.created);
     setApprovals((count) => count + 1);
   }, [visit]);
   const saveScript = useCallback((targetId: string | null) => {
-    if (hasLeft() || !visit.repoPath || !targetId) return;
-    rememberScript(visit.repoPath, targetId);
+    if (hasLeft() || !visit.ownerPath || !targetId) return;
+    rememberScript(visit.ownerPath, targetId);
     setLastTarget(targetId);
   }, [visit, hasLeft]);
 

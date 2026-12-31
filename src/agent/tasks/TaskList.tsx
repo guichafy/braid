@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, LoaderCircle, Plus } from "lucide-react";
+import { visibleTasks, type TaskNotice } from "../../lib/tasks";
+import type { Task } from "../../types";
+import { describe } from "../CodeHistory";
+import { FREE, focusEntry, NEW, type TaskController } from "./useTasks";
+
+export const stateLabels: Record<Task["state"], string> = {
+  draft: "Rascunho", active: "Em andamento", done: "Concluída", discarded: "Descartada",
+};
+
+function Row({ title, state, notice = null, open = false, opening = false, reason, returned, expanded, onClick, children }: {
+  title: string;
+  state: string;
+  notice?: TaskNotice;
+  /** Its folder is the one that is open. */
+  open?: boolean;
+  opening?: boolean;
+  /** Why it cannot be opened now. */
+  reason?: string;
+  /** The person comes back from here. */
+  returned: boolean;
+  /** Only for a row that opens in its place. */
+  expanded?: boolean;
+  onClick: () => void;
+  children?: ReactNode;
+}) {
+  const working = opening || notice === "working";
+  return (
+    <div className={`chat-history-item${open ? " active" : ""}`}>
+      <button type="button" className="chat-history-open" ref={returned ? focusEntry : undefined}
+        disabled={!!reason} title={reason} aria-expanded={expanded} onClick={onClick}>
+        <span className="line-clamp-2 font-medium wrap-anywhere text-ink" title={title}>{title}</span>
+        <span className="mt-1 flex items-center gap-1.5 text-[11px]">
+          <span className={`flex min-w-0 flex-1 items-center gap-1.5 ${working ? "text-accent" : notice ? "text-warning" : "text-muted"}`}>
+            {working && <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />}
+            {opening ? "Abrindo…" : notice === "working" ? "Agente trabalhando" : notice ? "Aguardando você" : state}
+          </span>
+          {open && <span className="shrink-0 rounded bg-selected px-1.5 py-0.5 text-[10px] font-semibold text-accent">Aberta</span>}
+          {expanded !== undefined && <ChevronDown className={expanded ? "rotate-180" : ""} aria-hidden="true" />}
+        </span>
+      </button>
+      {expanded && children}
+    </div>
+  );
+}
+
+function Outcome({ task }: { task: Task }) {
+  if (task.state === "discarded") {
+    return <p className="px-2.5 pb-2.5 text-[11px] text-muted">As alterações desta tarefa não foram para o projeto.</p>;
+  }
+  const files = describe(task.files);
+  return (
+    <div className="space-y-1 px-2.5 pb-2.5 text-[11px] text-body">
+      {task.result && <p>Commit <code title={task.result}>{task.result.slice(0, 7)}</code>{task.base && ` em ${task.base.branch}`}</p>}
+      {/* A task concluded before the list was kept has none, which does not mean that nothing changed. */}
+      {files.length > 0 && <>
+        <p>{files.length === 1 ? "1 arquivo" : `${files.length} arquivos`}</p>
+        <ul className="braid-scroll max-h-40 overflow-auto" aria-label="Arquivos da tarefa">
+          {files.map((file) => <li key={file} className="py-0.5 break-all">{file}</li>)}
+        </ul>
+      </>}
+    </div>
+  );
+}
+
+export function TaskList({ controller, openId, notice, wait, start }: {
+  controller: TaskController;
+  /** The task whose copy is open. `null` in the folder of the project. */
+  openId: string | null;
+  /** What the agents of the open folder are doing. */
+  notice: TaskNotice;
+  /** Why another folder cannot be opened now. */
+  wait: string;
+  /** Comes first in the header. */
+  start: ReactNode;
+}) {
+  const { tasks, error, opening, left } = controller;
+  const [finished, setFinished] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // After the row that the person left, which is not always there.
+  useEffect(() => focusEntry(heading.current), []);
+  const over = visibleTasks(tasks ?? [], "finished");
+  const active = visibleTasks(tasks ?? [], "active");
+  const reason = opening ? "Aguarde a abertura terminar." : wait;
+  /** Of a row that opens another folder. The one that is opening keeps the keyboard. */
+  const folder = (id: string | null) => ({
+    open: id === openId,
+    opening: opening?.id === id,
+    notice: id === openId ? notice : null,
+    reason: id === openId || opening?.id === id ? undefined : reason || undefined,
+    onClick: () => void controller.open(id),
+  });
+
+  return (
+    <div className="agent-root agent-chat">
+      <header className="agent-header">
+        {start}
+        <h2 ref={heading} tabIndex={-1}>Tarefas</h2>
+        <button type="button" className="chat-new-btn" ref={left === NEW ? focusEntry : undefined}
+          onClick={() => controller.show({ view: "form", id: null })}>
+          <Plus aria-hidden="true" />Nova tarefa
+        </button>
+      </header>
+      {reason && <p role="status" className="border-b border-line px-4 py-2 text-xs text-muted">{reason}</p>}
+      {(over.length > 0 || finished) && (
+        <div className="px-3 pt-2">
+          <button type="button" aria-pressed={finished} onClick={() => setFinished(!finished)}>
+            Concluídas e descartadas ({over.length})
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="px-4 pt-3 text-xs text-danger">
+          {error} <button type="button" onClick={() => void controller.refresh()}>Tentar de novo</button>
+        </p>
+      )}
+      {!tasks && !error && <p role="status" className="px-4 pt-3 text-xs text-muted">Lendo as tarefas…</p>}
+      {tasks && !finished && !active.length && (
+        <div className="px-4 pt-3 pb-1 text-xs">
+          <p className="font-medium text-ink">{over.length ? "Nenhuma tarefa ativa" : "Nenhuma tarefa ainda"}</p>
+          <p className="mt-1 leading-relaxed text-muted">Crie uma para guardar o que você quer mudar no projeto.</p>
+        </div>
+      )}
+      <ul className="braid-scroll min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pt-2" aria-label="Tarefas">
+        {(finished ? over : active).map((task) => (
+          <li key={task.id}>
+            <Row title={task.title} state={stateLabels[task.state]} returned={left === task.id}
+              {...(task.state === "active" ? folder(task.id)
+                : task.state === "draft" ? { onClick: () => controller.show({ view: "form", id: task.id }) }
+                : { expanded: expanded === task.id, onClick: () => setExpanded(expanded === task.id ? null : task.id) })}>
+              <Outcome task={task} />
+            </Row>
+          </li>
+        ))}
+        {!finished && (
+          <li className="sticky bottom-0 border-t border-line bg-panel pt-1 pb-2">
+            <Row title="Conversa livre" state="Na pasta do projeto" returned={left === FREE} {...folder(null)} />
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}

@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import { designSystemOptions, shadcnLibrary } from "../lib/designSystems";
 import { ThemeSwitch } from "./ThemeSwitch";
-import type { DesignSystemProfile, StudioTab } from "../types";
+import { IN_TASK } from "../lib/tasks";
+import type { DesignSystemProfile, OpenTask, StudioTab } from "../types";
 import type { AgentController } from "../agent/useAgent";
 
 interface TopBarProps {
@@ -26,6 +27,8 @@ interface TopBarProps {
   onSelectDesignSystem: (profileId: string) => void;
   onOpenDesignSystemsManager: () => void;
   targetRepoPath: string | null;
+  /** The task whose copy is open, for both views. */
+  task: OpenTask | null;
   canvas: AgentController;
   code: AgentController;
   runProject: ReactNode;
@@ -65,6 +68,7 @@ export function TopBar({
   onSelectDesignSystem,
   onOpenDesignSystemsManager,
   targetRepoPath,
+  task,
   canvas,
   code,
   runProject,
@@ -216,11 +220,16 @@ export function TopBar({
       </div>
 
       <nav aria-label="Visões do projeto" className="relative flex h-8 w-36 shrink-0 items-center rounded-lg border border-line bg-selected px-3 text-xs font-medium text-accent hover:border-accent/50 focus-within:outline-2 focus-within:outline-accent">
-        <span aria-hidden="true">{activeTab === "canvas" ? "Designer" : "Tarefas"}</span>
+        <span aria-hidden="true" className="min-w-0 pr-5 leading-tight">
+          {activeTab === "canvas" ? "Designer" : "Tarefas"}
+          {task && <span className="block truncate text-[10px] font-normal text-body">{task.title}</span>}
+        </span>
+        {task && <span id="view-task" className="sr-only">Tarefa aberta: {task.title}</span>}
         <select
           aria-label="Área do projeto"
-          aria-describedby={activity ? "view-activity" : undefined}
-          title={activity ? `${activity.label} · ${activity.status}` : "Área do projeto"}
+          aria-describedby={[activity && "view-activity", task && "view-task"].filter(Boolean).join(" ") || undefined}
+          title={[activity ? `${activity.label} · ${activity.status}` : "Área do projeto", task && `Tarefa aberta: ${task.title}`]
+            .filter(Boolean).join("\n")}
           value={activeTab}
           onChange={(event) => onSelectTab(event.currentTarget.value as StudioTab)}
           className="absolute inset-0 size-full opacity-0"
@@ -276,10 +285,10 @@ export function TopBar({
 
         <button
           type="button"
-          disabled={agentBusy}
+          disabled={agentBusy || !!task}
           onClick={onSelectRepo}
           className={`${toolButton} border border-line`}
-          title={targetRepoPath ? `Trocar repositório de código · ${targetRepoPath}` : "Selecionar repositório do projeto"}
+          title={task ? IN_TASK : targetRepoPath ? `Trocar repositório de código · ${targetRepoPath}` : "Selecionar repositório do projeto"}
         >
           <FolderGit2 size={15} className="shrink-0" aria-hidden="true" />
           {/* The cut is on an inner element: not-sr-only would undo it on the same one. The column lets

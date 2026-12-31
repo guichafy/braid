@@ -3,7 +3,7 @@ import { GitBranch, History, LoaderCircle } from "lucide-react";
 import { api } from "../lib/tauri";
 import type { CodeChange, CodeCheckpoint, ExperimentStatus, WorkspaceSnapshot } from "../types";
 
-function describe(files: CodeChange[]) {
+export function describe(files: CodeChange[]) {
   const labels = { added: "Criado", modified: "Alterado", deleted: "Excluído" };
   return files.map(({ path, kind }) => `${labels[kind]} · ${path}`);
 }

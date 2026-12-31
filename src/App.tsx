@@ -10,6 +10,10 @@ import { agentDisplayName, canShareCodeBrowser } from "./agent/providers";
 import { ScreenQueueBar } from "./agent/ScreenQueueBar";
 import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
+import { TaskForm } from "./agent/tasks/TaskForm";
+import { TaskHeader } from "./agent/tasks/TaskHeader";
+import { TaskList } from "./agent/tasks/TaskList";
+import { useTasks } from "./agent/tasks/useTasks";
 import { buildInspectPrompt, forgetSharing, opensShared, savedSharing, type InspectedElement } from "./agent/browser";
 import { forgetScript, plainError } from "./agent/runProject";
 import { useDevServer } from "./agent/useDevServer";
@@ -46,6 +50,7 @@ import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/proto
 import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
 import { libraryThemeNotice } from "./lib/shadcnTheme";
 import { lastScreen, pickInitialSelection, rememberScreen, startFrame } from "./lib/startScreen";
+import { fileInProject, IN_TASK, projectPathOf, taskNotice } from "./lib/tasks";
 import { DesignStart } from "./projects/DesignStart";
 import { ProjectHome } from "./projects/ProjectHome";
 import { PrototypePanel } from "./prototype/PrototypePanel";
@@ -101,6 +106,12 @@ function findRootFrameForNode(doc: ParsedFigDocument, nodeId: string): FigNode |
   }
   return null;
 }
+
+/** The screen of the last time, which this computer remembers by its place in the project. */
+const lastSelection = (snap: WorkspaceSnapshot) => pickInitialSelection(
+  snap.documents.map((doc) => doc.filePath ? { ...doc, filePath: fileInProject(snap, doc.filePath) } : doc),
+  lastScreen(projectPathOf(snap)),
+);
 
 interface ComponentState {
   key: string;
@@ -210,6 +221,9 @@ export default function App() {
   }, []);
 
   const catalogKey = JSON.stringify([workspace?.targetRepoPath, workspace?.activeDesignSystemId]);
+  // The project of the open folder, for what this computer remembers: the copy of a task goes away.
+  const ownerPath = workspace && projectPathOf(workspace);
+  const memoryKey = JSON.stringify([ownerPath, workspace?.activeDesignSystemId]);
   // Code Connect and Componentes share this, and each repository and profile starts over.
   const [componentState, setComponentState] = useState(() => freshComponentState(""));
   const components = componentState.key === catalogKey ? componentState : freshComponentState(catalogKey);
@@ -219,6 +233,9 @@ export default function App() {
       return { ...current, ...patch(current) };
     });
   const projectScope = JSON.stringify([projectRevision, projectPath, workspace?.targetRepoPath]);
+  // As `shownProject`, also for another folder of the same project.
+  const shownScope = useRef(projectScope);
+  shownScope.current = projectScope;
   useEffect(() => { setThemeScope(undefined); }, [projectScope]);
   const sessionScope = JSON.stringify([
     workspace?.acpConfig.provider,
@@ -259,20 +276,20 @@ export default function App() {
     [canvas.turns, code.turns],
   );
   const lastCodeTurn = code.turns.filter((turn) => turn.result || turn.error).at(-1)?.id ?? "";
-  const devServer = useDevServer(projectPath, workspace?.targetRepoPath ?? null, activeTab === "code", lastCodeTurn, notify);
+  const devServer = useDevServer(projectPath, workspace?.targetRepoPath ?? null, ownerPath, activeTab === "code", lastCodeTurn, notify);
   const [entry, setEntry] = useState<ProjectEntry | null>(null);
   const runner = useRunProject(devServer, code, notify, (page) => {
     showView("developer", { codePage: page });
   }, entry, activeTab === "code");
   const installing = devServer.snapshot.status === "installing" || (devServer.pending && !!devServer.pendingInstall());
-  const createdHere = Boolean(entry?.created) && entry?.path === workspace?.targetRepoPath;
+  const createdHere = Boolean(entry?.created) && entry?.path === ownerPath;
   // A request typed for a project that starts from code is for the app that is about to open, also
   // when the person runs it before it opened on its own.
   const firstOpening = (runner.settling || runner.tookOver) && createdHere && entry?.origin === "code";
   // While Chrome opens to be shared with the agent, the backend refuses a turn. With a shared page
   // already open, the start opens no other Chrome.
   const openingShared = runner.settling && !!workspace?.targetRepoPath && !codeBrowserShared && opensShared({
-    saved: savedSharing(workspace.targetRepoPath), createdByBraid: createdHere,
+    saved: savedSharing(ownerPath), createdByBraid: createdHere,
     localAgent: canShareCodeBrowser(workspace.acpConfig), connected: code.session.connected,
   });
   const OPENING = "O app está abrindo. Seu pedido já pode ser escrito.";
@@ -285,6 +302,25 @@ export default function App() {
       : canvas.busy ? "Aguardando o agente de Designer" : "",
     code.session.connected ? code.session.isMock : workspace?.acpConfig.useMockAgent ?? false,
   );
+  const tasks = useTasks({
+    workspace, notify, onRefresh: setWorkspace,
+    onSwitch: (next, warning) => {
+      enterFolder(next, warning);
+      // The files of the folder were read again, as other documents. None of them is a new design.
+      previousDocuments.current = next.documents;
+      if (!next.documents.some((doc) => doc.id === selectedDocId)) {
+        const screen = lastSelection(next);
+        setSelectedDocId(screen.docId);
+        setSelectedFrameId(screen.frameId);
+        setSelectedNodeId(screen.nodeId);
+      }
+      setLastTokenEditedDocId(null);
+      setTokensPendingCodeSync(false);
+    },
+  });
+  const agentsBlocked = tasks.opening ? "Aguarde a abertura terminar." : "";
+  const taskWait = agentBusy || screenQueue.queue?.status === "running" ? "Aguarde o agente para trocar de tarefa."
+    : installing ? "Aguarde a instalação para trocar de tarefa." : openingShared ? "Aguarde o app abrir para trocar de tarefa." : "";
   // Since the project was entered, whatever was on screen: choosing where it already is counts too.
   const [chosen, setChosen] = useState(false);
   const moved = showProjects || chosen;
@@ -295,6 +331,8 @@ export default function App() {
   // Open already in the render that carries a prepared text: the panel focuses its message field
   // before an effect here could show it.
   const codeChatCollapsed = chatCollapsed && !agentPrefillPrompt;
+  // The tasks are of a folder. Without one, there is only the conversation.
+  const inChat = !workspace?.targetRepoPath || tasks.panel.view === "conversation" || !!agentPrefillPrompt;
   // Tokens belongs to Designer: its side panel is the Canvas chat, never the Code one.
   const showTokensChat = inTokens && tokensChatOpen;
   const [tokenFilter, setTokenFilter] = useState("");
@@ -320,7 +358,10 @@ export default function App() {
       // Componentes has no chat to answer a request for permission in.
       const page = nextCode ?? codePage;
       setCodePage(code.permissions.length && page === "components" ? "browser" : page);
-      if (code.permissions.length) setChatCollapsed(false);
+      if (code.permissions.length) {
+        setChatCollapsed(false);
+        if (activeTab !== "code") tasks.show({ view: "conversation" });
+      }
     }
     setActiveTab(viewTabs[view]);
     setChosen(true);
@@ -354,9 +395,14 @@ export default function App() {
       setChatCollapsed(false);
     }
   }, [code.permissions.length]);
+  /** Of the open folder: the one of the task, or the free one. */
+  function showConversation() {
+    setChatCollapsed(false);
+    tasks.show({ view: "conversation" });
+  }
   // A text prepared for the chat must not land out of sight.
   useEffect(() => {
-    if (agentPrefillPrompt) setChatCollapsed(false);
+    if (agentPrefillPrompt) showConversation();
   }, [agentPrefillPrompt]);
 
   const refreshTokens = useCallback(async () => {
@@ -377,10 +423,11 @@ export default function App() {
     setStartupError(null);
     try {
       const snap = await api.getWorkspaceState();
+      const project = projectPathOf(snap);
       setWorkspace(snap);
-      setProjectPath(snap.targetRepoPath);
-      shownProject.current = snap.targetRepoPath;
-      const init = pickInitialSelection(snap.documents, lastScreen(snap.targetRepoPath));
+      setProjectPath(project);
+      shownProject.current = project;
+      const init = lastSelection(snap);
       setSelectedDocId(init.docId);
       setSelectedFrameId(init.frameId);
       setSelectedNodeId(init.nodeId);
@@ -588,8 +635,9 @@ export default function App() {
   const missingImages = useMemo(() => selectedDoc ? missingImageCount(selectedDoc) : 0, [selectedDoc]);
   const unlinkedImages = useMemo(() => selectedDoc ? unlinkedImageCount(selectedDoc) : 0, [selectedDoc]);
   const [hiddenNotices, setHiddenNotices] = useState(0);
-  const imageNoticeHidden = useMemo(() => !!selectedDoc?.filePath && isImageNoticeHidden(projectPath ?? "", selectedDoc.filePath),
-    [projectPath, selectedDoc?.filePath, hiddenNotices]);
+  const projectFile = workspace && selectedDoc?.filePath ? fileInProject(workspace, selectedDoc.filePath) : null;
+  const imageNoticeHidden = useMemo(() => !!projectFile && isImageNoticeHidden(projectPath ?? "", projectFile),
+    [projectPath, projectFile, hiddenNotices]);
   // Only what the person sees. A library inside the file may miss many images that no screen uses.
   const imagePage = useMemo(() => selectedDoc?.pages.find((page) => page.children.some((frame) => frame.id === selectedFrameId)),
     [selectedDoc, selectedFrameId]);
@@ -639,7 +687,7 @@ export default function App() {
   const latestRootFrame = useRef(rootFrame);
   latestRootFrame.current = rootFrame;
 
-  const screenFile = selectedDoc?.role === "design_system" ? null : selectedDoc?.filePath;
+  const screenFile = selectedDoc?.role === "design_system" ? null : projectFile;
   const screenId = rootFrame?.id;
   useEffect(() => {
     if (!showProjects && projectPath && screenFile && screenId) {
@@ -810,8 +858,20 @@ export default function App() {
     }
   };
 
+  /** Another folder is open in the same project. */
+  const enterFolder = (next: WorkspaceSnapshot, warning: string | null) => {
+    if (warning) notify(warning);
+    setProjectRevision((revision) => revision + 1);
+    setRequestedCodeFile(null);
+    setDraftCodeConnect(null);
+    setSelectedCodeConnectId(null);
+    setAgentPrefillPrompt(null);
+    setWorkspace(next);
+    void refreshTokens();
+  };
+
   const enterProject = (snap: WorkspaceSnapshot, { created, origin, imported, draft }: ProjectStart) => {
-    const path = snap.targetRepoPath;
+    const path = projectPathOf(snap);
     const init = pickInitialSelection(snap.documents, created ? null : lastScreen(path));
     // What a new folder keeps is nothing: an older project may have been at the same path.
     const saved = !created && path ? savedView(path) : null;
@@ -819,6 +879,8 @@ export default function App() {
     if (created && path) {
       forgetScript(path);
       forgetSharing(path);
+      canvas.unsent.delete(path);
+      code.unsent.delete(path);
     }
     const screens = snap.documents.filter((doc) => doc.role === "screen").length;
     // Without history, the app of the folder is still unknown: `useLanding` decides once it is read.
@@ -835,6 +897,7 @@ export default function App() {
     setCanvasSidebarTab("chat");
     setInspectorOpen({ canvas: true, prototype: true });
     setChatCollapsed(false);
+    tasks.show({ view: draft ? "conversation" : "list" });
     setSelectedDocId(init.docId);
     setSelectedFrameId(init.frameId);
     setSelectedNodeId(init.nodeId);
@@ -981,7 +1044,8 @@ export default function App() {
     if (!currDoc) return;
     const choosePath = () => {
       const filename = currDoc.name.split(/[/\\]/).pop() || "Telas.fig";
-      return pickSaveFigDialog(projectPath ? `${projectPath}/${filename}` : filename);
+      const folder = workspace?.task ? workspace.targetRepoPath : projectPath;
+      return pickSaveFigDialog(folder ? `${folder}/${filename}` : filename);
     };
     try {
       let targetPath = currDoc.filePath || (await choosePath());
@@ -1025,7 +1089,7 @@ export default function App() {
     } catch (err) {
       notify(`Erro ao salvar .fig: ${String(err)}`);
     }
-  }, [projectPath, selectedDocId, workspace?.documents, notify, askToReplace]);
+  }, [projectPath, selectedDocId, workspace?.documents, workspace?.task, workspace?.targetRepoPath, notify, askToReplace]);
 
   const handleExportAsset = useCallback(
     async (node: FigNode, format: "png" | "svg" | "pdf", scale = 2) => {
@@ -1252,6 +1316,7 @@ export default function App() {
   );
 
   const handleSelectRepo = async () => {
+    if (workspace?.task) { notify(IN_TASK); return; }
     if (agentBusy) { notify("Aguarde o agente antes de trocar de projeto."); return; }
     try {
       const dir = await pickDirectoryDialog("Selecionar repositório React / Design System");
@@ -1263,6 +1328,7 @@ export default function App() {
       setSelectedCodeConnectId(null);
       setRequestedCodeFile(null);
       setWorkspace(snap);
+      if (tasks.panel.view === "form") tasks.show({ view: "list" });
       // Another folder is discovered by itself. Choosing the same one means looking again.
       if (snap.targetRepoPath === workspace?.targetRepoPath) void devServer.refresh();
       const count = snap.componentCatalog.localComponents.filter((comp) => comp.id.startsWith("repo-")).length;
@@ -1398,15 +1464,15 @@ export default function App() {
       showView("developer", { codePage: "files" });
       return;
     }
-    // Another project may be open by the time the source is found.
-    const project = shownProject.current;
+    // Another project, or a task, may be open by the time the source is found.
+    const scope = shownScope.current;
     try {
       const resolved = await api.resolveComponentSource(
         comp.name,
         comp.filePath,
         comp.importPath,
       );
-      if (shownProject.current !== project) return;
+      if (shownScope.current !== scope) return;
       setRequestedCodeFile({
         path: resolved.displayPath,
         sourceKind: resolved.sourceKind,
@@ -1418,7 +1484,7 @@ export default function App() {
       });
       showView("developer", { codePage: "files" });
     } catch (err) {
-      if (shownProject.current !== project) return;
+      if (shownScope.current !== scope) return;
       notify(`Não foi possível abrir o código de <${comp.name} />: ${String(err)}`);
     }
   };
@@ -1546,6 +1612,7 @@ export default function App() {
     },
     onOpenSettings: openSettings,
     onMappings: openMappings,
+    taskContext: tasks.current?.context,
   };
 
   return (
@@ -1573,6 +1640,7 @@ export default function App() {
           }}
           onOpenDesignSystemsManager={() => setDesignSystemsOpen(true)}
           targetRepoPath={workspace?.targetRepoPath ?? null}
+          task={workspace.task}
           canvas={canvas}
           code={code}
           runProject={<RunProject controller={runner} devServer={devServer} notify={notify} />}
@@ -1613,7 +1681,7 @@ export default function App() {
           <FileImagesNotice key={imagePage?.id} layers={layersMissingImage} reading={readingSource} onSource={handleImageSource}
             onReveal={(id) => revealLayer(selectedDoc.id, id)}
             onHide={() => {
-              hideImageNotice(projectPath ?? "", selectedDoc.filePath!);
+              hideImageNotice(projectPath ?? "", projectFile!);
               setHiddenNotices((count) => count + 1);
             }} />
         )
@@ -1658,6 +1726,7 @@ export default function App() {
                 agent={canvas}
                 pickedLayer={pickedLayer}
                 busyElsewhere={code.busy}
+                blocked={agentsBlocked}
                 visible={showTokensChat || (inCanvasEditor && canvasSidebarTab === "chat")}
                 onImplement={handleGenerateFromInspector}
                 tokensContext={inTokens}
@@ -1702,34 +1771,45 @@ export default function App() {
             creatingLibrary={isCreatingLibrary}
             onDispatchOps={handleDispatchOps}
           />
-          <CodeSidebar visible={showCodeChat} collapsed={codeChatCollapsed} onCollapsed={setChatCollapsed}>
+          <CodeSidebar visible={showCodeChat} collapsed={codeChatCollapsed} onCollapsed={setChatCollapsed} content={inChat ? "conversa" : "tarefas"}>
             {(collapseButton) => (
               <>
-                <ScreenQueueBar controller={screenQueue} />
-                <AgentPanel
-                  key={projectScope}
-                  {...chat}
-                  agent={code}
-                  usesShadcn={devServer.selectedTarget?.usesShadcn ?? !!workspace.detectedShadcn}
-                  braidMcp={braidMcp}
-                  defaultsRevision={defaultsRevision}
-                  busyElsewhere={canvas.busy}
-                  blocked={codeBlocked}
-                  visible={showCodeChat && !codeChatCollapsed}
-                  headerStart={collapseButton}
-                  prefill={agentPrefillPrompt}
-                  prefillOptions={agentPrefillOptions}
-                  onClearPrefill={() => {
-                    setAgentPrefillPrompt(null);
-                    setAgentPrefillOptions(null);
-                  }}
-                  onScreenAttached={reportCodeScreen}
-                  onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
-                  browserOpen={codeBrowserShared}
-                  onMappings={openMappings}
-                  onPlugins={openPlugins}
-                  onOpenTokens={() => openTokens()}
-                />
+                {inChat ? null : tasks.panel.view === "form" ? (
+                  <TaskForm key={tasks.panel.id} id={tasks.panel.id} controller={tasks} workspace={workspace}
+                    docId={selectedDocId} frame={rootFrame} selection={selectedNode} start={collapseButton} />
+                ) : (
+                  <TaskList controller={tasks} openId={workspace.task?.id ?? null} wait={taskWait} start={collapseButton}
+                    notice={taskNotice(true, agentBusy, canvas.permissions.length + code.permissions.length)} />
+                )}
+                {/* Only hidden: the draft, the scroll and a running answer stay. */}
+                <div className={inChat ? "flex min-h-0 flex-1 flex-col [&>.agent-chat]:flex-1" : "hidden"}>
+                  {inChat && workspace.targetRepoPath && <TaskHeader task={workspace.task} onBack={tasks.back} />}
+                  <ScreenQueueBar controller={screenQueue} />
+                  <AgentPanel
+                    key={projectScope}
+                    {...chat}
+                    agent={code}
+                    usesShadcn={devServer.selectedTarget?.usesShadcn ?? !!workspace.detectedShadcn}
+                    braidMcp={braidMcp}
+                    defaultsRevision={defaultsRevision}
+                    busyElsewhere={canvas.busy}
+                    blocked={agentsBlocked || codeBlocked}
+                    visible={showCodeChat && !codeChatCollapsed && inChat}
+                    headerStart={inChat && collapseButton}
+                    prefill={agentPrefillPrompt}
+                    prefillOptions={agentPrefillOptions}
+                    onClearPrefill={() => {
+                      setAgentPrefillPrompt(null);
+                      setAgentPrefillOptions(null);
+                    }}
+                    onScreenAttached={reportCodeScreen}
+                    onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
+                    browserOpen={codeBrowserShared}
+                    onMappings={openMappings}
+                    onPlugins={openPlugins}
+                    onOpenTokens={() => openTokens()}
+                  />
+                </div>
               </>
             )}
           </CodeSidebar>
@@ -1880,7 +1960,7 @@ export default function App() {
             docId={selectedDocId}
             selection={selectedNode}
             attached={codeScreenAttached}
-            onRequestSent={() => setChatCollapsed(false)}
+            onRequestSent={showConversation}
             busyElsewhere={canvas.busy}
             visible={activeTab === "code"}
             page={codePage}
@@ -1894,14 +1974,9 @@ export default function App() {
             }}
             onSelectRepo={handleSelectRepo}
             onSwitchRepository={(snapshot, warning) => {
-              if (warning) notify(warning);
-              setProjectRevision((revision) => revision + 1);
-              setRequestedCodeFile(null);
-              setDraftCodeConnect(null);
-              setSelectedCodeConnectId(null);
-              setAgentPrefillPrompt(null);
-              setWorkspace(snapshot);
-              void refreshTokens();
+              enterFolder(snapshot, warning);
+              // An experiment has no tasks.
+              tasks.show({ view: "conversation" });
             }}
             onCapture={({ workspace, docId, frameId, truncated }) => {
               setWorkspace(workspace);
@@ -1935,7 +2010,7 @@ export default function App() {
                 catalog={workspace.componentCatalog}
                 registries={activeDesignSystem?.spec === "shadcn-registry" && (
                   <ShadcnRegistries
-                    contextKey={`braid.previewContext.${catalogKey}`}
+                    contextKey={`braid.previewContext.${memoryKey}`}
                     onInstalled={applyInstallation}
                     project={workspace.detectedShadcn}
                     hasRepo={!!workspace.targetRepoPath}
@@ -1966,14 +2041,14 @@ export default function App() {
                     onBraid={setBraidMcp}
                   />
                 )}
-                storageKey={`braid.componentTemplates.${catalogKey}`}
+                storageKey={`braid.componentTemplates.${memoryKey}`}
               />
             )}
             {(connectView || connectVisited === catalogKey) && (
               <div className={connectView ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
                 <CodeConnectView
                   key={catalogKey}
-                  contextKey={`braid.previewContext.${catalogKey}`}
+                  contextKey={`braid.previewContext.${memoryKey}`}
                   onOpenComponentCode={handleOpenComponentCode}
                   tokens={tokensBundle?.tokens ?? activeDesignSystem?.referenceTokens ?? []}
                   active={connectView !== null}
@@ -2112,6 +2187,7 @@ export default function App() {
             if (colors) void refreshTokens();
             if (implement) {
               screenQueue.start(applied.screens);
+              showConversation();
               showView("developer", { codePage: "browser" });
             }
             const pages = applied.screens.length;
@@ -2169,7 +2245,7 @@ export default function App() {
           open={themeScope === projectScope}
           repoPath={workspace.targetRepoPath}
           catalog={workspace.componentCatalog.localComponents}
-          contextKey={`braid.previewContext.${catalogKey}`}
+          contextKey={`braid.previewContext.${memoryKey}`}
           closeState={themeCloseState}
           documents={workspace.documents}
           onClose={() => setThemeScope(undefined)}

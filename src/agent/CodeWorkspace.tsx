@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { projectPathOf } from "../lib/tasks";
 import type { FigNode, VisualIssue, WorkspaceSnapshot } from "../types";
 import type { InspectedElement } from "./browser";
 import type { AgentController } from "./useAgent";
@@ -160,7 +161,7 @@ function CodeContent({
           )}
           <CodeBrowser
             active={visible && page === "browser"}
-            repoPath={workspace.targetRepoPath}
+            projectPath={projectPathOf(workspace)}
             created={created}
             config={workspace.acpConfig}
             session={session}

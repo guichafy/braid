@@ -9,7 +9,10 @@ pub(crate) mod start;
 pub(crate) mod switch;
 pub(crate) mod turn;
 
-use super::{git::Git, iteration::private};
+use super::{
+    git::{changes::Change, Git},
+    iteration::private,
+};
 use crate::{
     acp::{config_store::write_private_atomic, turn::Mode},
     error::{AppError, AppResult},
@@ -100,6 +103,9 @@ pub(crate) struct Task {
     pub requests: Vec<Request>,
     /// Commit in the base.
     pub result: Option<String>,
+    /// What the `result` changed.
+    #[serde(default)]
+    pub files: Vec<Change>,
     /// Commit of the branch when the task ended. The branch is deleted only while it is there.
     pub tip: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -128,6 +134,7 @@ impl Task {
             local_files: BTreeMap::new(),
             requests: Vec::new(),
             result: None,
+            files: Vec::new(),
             tip: None,
             created_at: now,
             updated_at: now,

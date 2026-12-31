@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, Component, File, Frame, Layers, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Component, File, Frame, Layers, Plus, Search, X } from "lucide-react";
 import type { ComponentSetInfo, FigNode, ParsedFigDocument } from "../types";
 import { browseContext, contextCatalog, isLibraryIcon, searchContext, type ContextRow } from "./contextCatalog";
 import "./contextPicker.css";
@@ -14,6 +14,8 @@ interface Props {
   frame: FigNode | null;
   selection: FigNode | null;
   disabled: boolean;
+  /** Names a button that adds, instead of one that shows what is chosen. */
+  label?: string;
   onSelect: (docId: string, nodeId: string) => void;
 }
 
@@ -36,9 +38,9 @@ export function ContextPicker(props: Props) {
   const close = useCallback(() => setOpen(false), []);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const label = selection
+  const label = props.label ?? (selection
     ? (selection.id === frame?.id ? "" : "Camada · ") + selection.name
-    : "Escolher seleção";
+    : "Escolher seleção");
 
   useLayoutEffect(() => {
     if (disabled) setOpen(false);
@@ -47,10 +49,10 @@ export function ContextPicker(props: Props) {
   return (
     <>
       <button ref={trigger} type="button" className="context-trigger" title={label}
-        aria-label={`Seleção enviada ao agente · ${label}`} aria-haspopup="dialog"
+        aria-label={props.label ?? `Seleção enviada ao agente · ${label}`} aria-haspopup="dialog"
         aria-expanded={open} aria-controls={open ? id : undefined}
         disabled={disabled} onClick={() => setOpen(!open)}>
-        <Glyph node={selection} />
+        {props.label ? <Plus /> : <Glyph node={selection} />}
         <span className="truncate flex-1 text-left">{label}</span>
         <ChevronDown />
       </button>
