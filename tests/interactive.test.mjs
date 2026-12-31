@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { counterpart, layerTrail, materialize, swapHost, variantsFor } from "../src/lib/interactive.ts";
+import { completesDrag, counterpart, layerTrail, materialize, swapHost, variantsFor } from "../src/lib/interactive.ts";
 
 const solid = (r) => [{ paintType: "SOLID", visible: true, opacity: 1, color: { r, g: 0, b: 0, a: 1 } }];
 const node = (id, name, fields = {}) => ({
@@ -125,4 +125,17 @@ test("the variants offered for a layer come from the instances around it", () =>
   assert.deepEqual(variantsFor(doc, "c-s1-a").map((item) => item.id), ["small", "big", "hover", "s1", "s2"]);
   assert.deepEqual(variantsFor(doc, "s1-next").map((item) => item.id), ["s1", "s2"], "a layer of the component itself");
   assert.deepEqual(variantsFor(doc, screen.id), []);
+});
+
+test("a released drag completes from halfway or with a recent flick toward the destination", () => {
+  const steps = (...points) => points.map(([at, time]) => ({ at, time }));
+  const slow = steps([0, 0], [20, 200], [30, 300]);
+  assert.equal(completesDrag(0.5, 200, slow, 300), true);
+  assert.equal(completesDrag(0.49, 200, slow, 300), false);
+  const flick = steps([0, 0], [30, 30], [60, 50]);
+  assert.equal(completesDrag(0.1, 600, flick, 55), true);
+  assert.equal(completesDrag(0.1, 600, flick, 200), false, "the pointer stopped before the release");
+  assert.equal(completesDrag(0.1, 600, steps([0, 0], [200, 200], [140, 250]), 255), false, "the flick went back");
+  assert.equal(completesDrag(0.1, -600, flick.map(({ at, time }) => ({ at: -at, time })), 55), true, "a flick to the left");
+  assert.equal(completesDrag(0, 600, [], 10), false);
 });

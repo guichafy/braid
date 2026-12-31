@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
-import { layerTrail, screenDisplacement } from "../lib/interactive";
+import { completesDrag, FLICK_WINDOW, layerTrail, screenDisplacement } from "../lib/interactive";
 import { usesSmartAnimate } from "./motion";
 import { afterSwap, dragFrom, fire, fireAt, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
 import type { ParsedFigDocument } from "../types";
@@ -67,6 +67,8 @@ interface Press {
   x: number;
   y: number;
   drag?: Drag;
+  /** Pointer positions just before now, to tell a flick from a slow drag. */
+  moves: { x: number; y: number; time: number }[];
   /** The press itself did something, so releasing outside a click is not a miss. */
   acted: boolean;
 }
@@ -81,6 +83,8 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
   const hovered = useRef<string[]>([]);
   const pointer = useRef({ x: NaN, y: NaN });
   const press = useRef<Press | null>(null);
+  /** Animations of a released drag on the way back. Input waits for them, and a new press ends them. */
+  const returning = useRef<Animation[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const restoreFocus = useRef<Drag | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -150,14 +154,55 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
     return true;
   };
 
-  const release = (path: string[], cancelled: boolean) => {
+  const restore = (old: Playback, drag: Drag): Playback => {
+    const before = releaseHeld(drag.before, doc, "ON_PRESS");
+    // An instant return restores the visit's saved scroll without replaying the old transition.
+    if (old.step !== before.step) return {
+      ...before, step: old.step + 1, motion: { from: old.current, reverse: true, link: newLink(before.current) },
+    };
+    return { ...before, fade: null, swaps: old.swaps === before.swaps ? before.swaps : old.swaps + 1 };
+  };
+
+  const snapBack = (drag: Drag) => {
+    let released: Playback | undefined;
+    apply((old) => released = old);
+    const settle = () => {
+      returning.current = null;
+      setDragging(false);
+    };
+    for (const animation of drag.animations) {
+      // The player must not settle on the destination, and the first frame holds until the restore renders.
+      animation.onfinish = null;
+      animation.effect?.updateTiming({ fill: "both" });
+      animation.playbackRate = -1;
+      // Playing backwards from zero would start again from the end.
+      if (drag.progress > 0) animation.play();
+      else animation.finish();
+    }
+    returning.current = drag.animations;
+    Promise.all(drag.animations.map((animation) => animation.finished)).then(() => {
+      settle();
+      apply((old) => {
+        // Restarting or stepping from the toolbar wins over the return.
+        if (old !== released) return old;
+        restoreFocus.current = drag;
+        return restore(old, drag);
+      });
+      // Leaving the stage was ignored on the way back.
+      if (Number.isNaN(pointer.current.x)) hover([]);
+    }, settle);
+  };
+
+  const release = (path: string[], cancelled: boolean, time = 0) => {
     const pressed = press.current;
     press.current = null;
     if (!pressed) return;
     const { drag } = pressed;
     if (drag) {
-      setDragging(false);
       if (drag.stage.hasPointerCapture(pressed.pointerId)) drag.stage.releasePointerCapture(pressed.pointerId);
+      if (!cancelled && !completesDrag(drag.progress, drag.distance,
+        pressed.moves.map((move) => ({ at: move[drag.axis], time: move.time })), time)) return snapBack(drag);
+      setDragging(false);
       for (const animation of drag.animations) {
         if (cancelled) animation.cancel();
         else if (drag.progress === 1) animation.finish();
@@ -166,14 +211,7 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
       if (cancelled) restoreFocus.current = drag;
     }
     const acted = apply((old) => {
-      if (cancelled && drag) {
-        const before = releaseHeld(drag.before, doc, "ON_PRESS");
-        // An instant return restores the visit's saved scroll without replaying the old transition.
-        if (old.step !== before.step) return {
-          ...before, step: old.step + 1, motion: { from: old.current, reverse: true, link: newLink(before.current) },
-        };
-        return { ...before, fade: null, swaps: old.swaps === before.swaps ? before.swaps : old.swaps + 1 };
-      }
+      if (cancelled && drag) return restore(old, drag);
       let next = cancelled ? old : fire(old, doc, path, "MOUSE_UP");
       const held = next.held.find((item) => item.link.trigger === "ON_PRESS");
       next = releaseHeld(next, doc, "ON_PRESS");
@@ -196,7 +234,7 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
   useEffect(() => {
     // The button may be released outside the prototype.
     const up = (event: globalThis.PointerEvent) => {
-      if (event.pointerId === press.current?.pointerId) latestRelease.current(pathOf(event.target), event.type === "pointercancel");
+      if (event.pointerId === press.current?.pointerId) latestRelease.current(pathOf(event.target), event.type === "pointercancel", event.timeStamp);
     };
     const cancel = () => latestRelease.current([], true);
     window.addEventListener("pointerup", up);
@@ -235,26 +273,34 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
       // would alternate variants of different sizes forever.
       if (x === pointer.current.x && y === pointer.current.y) return;
       pointer.current = { x, y };
+      if (returning.current) return;
+      if (pressed) {
+        const time = event.timeStamp;
+        pressed.moves = [...pressed.moves.filter((move) => time - move.time <= FLICK_WINDOW), { x, y, time }];
+      }
       if (pressed && moveDrag(pressed, event.currentTarget, { x: x - pressed.x, y: y - pressed.y })) return;
       if (event.pointerType !== "touch") hover(pathOf(event.target));
     },
     onPointerLeave() {
       pointer.current = { x: NaN, y: NaN };
-      if (!press.current?.drag) hover([]);
+      if (!press.current?.drag && !returning.current) hover([]);
     },
     onPointerDown(event: PointerEvent) {
+      if (returning.current) return returning.current.forEach((animation) => animation.finish());
       if (press.current || event.button !== 0 || liveControl(event.target)) return;
       const path = pathOf(event.target);
       const acted = apply((old) => fire(fire(old, doc, path, "MOUSE_DOWN"), doc, path, "ON_PRESS"));
-      press.current = { pointerId: event.pointerId, path, x: event.clientX, y: event.clientY, acted };
+      press.current = { pointerId: event.pointerId, path, x: event.clientX, y: event.clientY, acted,
+        moves: [{ x: event.clientX, y: event.clientY, time: event.timeStamp }] };
     },
     onClick(event: MouseEvent) {
+      if (returning.current) return;
       // Native controls own the pointer and keyboard. Labels also dispatch a forwarded input click.
       if (liveControl(event.target) && event.target instanceof Element && !event.target.closest("button, input, textarea, select")) return;
       if (event.detail === 0 || liveControl(event.target)) apply((old) => fire(old, doc, pathOf(event.target), "ON_CLICK"));
     },
     onKeyDown(event: KeyboardEvent) {
-      if (liveControl(event.target)) return;
+      if (returning.current || liveControl(event.target)) return;
       if (event.key !== "Enter" && event.key !== " ") return;
       if (apply((old) => fire(old, doc, pathOf(event.target), "ON_CLICK"))) event.preventDefault();
     },
