@@ -161,8 +161,8 @@ fn state(git: &Git) -> AppResult<ProjectGit> {
 
 /// The branch and the commit that a task starts from, or why it cannot start.
 pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
-    let branch = match state(git)? {
-        ProjectGit::Ready { branch, .. } => branch,
+    let (branch, identity) = match state(git)? {
+        ProjectGit::Ready { branch, identity } => (branch, identity),
         ProjectGit::Blocked { reason } => return Err(invalid(&reason)),
         _ => {
             return Err(invalid(
@@ -188,6 +188,11 @@ pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
     let branch = branch.ok_or_else(|| {
         invalid("A pasta não está em um branch (HEAD solto). Entre em um branch antes de começar.")
     })?;
+    if identity.is_none() {
+        return Err(invalid(
+            "Faltam o nome e o e-mail do Git. Configure os dois antes de começar a tarefa.",
+        ));
+    }
     Ok((branch, git.text(&["rev-parse", "HEAD"])?))
 }
 

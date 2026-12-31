@@ -224,15 +224,36 @@ impl InstallStore {
         Some(plan(root, "", package_manager(root)?, Some(self)))
     }
 
-    /// Approves the install of `to` when the one of `from` is approved and reads the same files.
-    /// `to` is not marked as created.
+    /// Approves the install of `to` when the one of `from` is approved, reads the same files and
+    /// runs the same command. A project that Braid created stays one in `to`, or `to` would run
+    /// the scripts that the original skips.
     pub(super) fn carry(&self, from: &Path, to: &Path) -> AppResult<()> {
-        match (self.current(from), self.current(to)) {
-            (Some(old), Some(new)) if old.trusted && old.rootless == new.rootless => {
-                self.approve(to, &new.revision)
+        let (Some(old), Some(new)) = (self.current(from), self.current(to)) else {
+            return Ok(());
+        };
+        let created = self.entry(from).and_then(|entry| entry.created).map(|mut original| {
+            if original.revision == old.revision {
+                original.revision.clone_from(&new.revision);
             }
-            _ => Ok(()),
+            original
+        });
+        let untouched = created.as_ref().is_some_and(|original| original.revision == new.revision);
+        if !old.trusted
+            || old.rootless != new.rootless
+            || install_args(new.manager, untouched) != old.args
+        {
+            return Ok(());
         }
+        let key = Self::key(to)?;
+        self.update(|ledger| {
+            let entry = ledger
+                .entries
+                .entry(key)
+                .or_insert_with(|| InstallEntry::approved(&new.revision));
+            entry.fingerprint.clone_from(&new.revision);
+            entry.approved_at = Utc::now();
+            entry.created = created;
+        })
     }
 
     /// `None` when the install is already approved.
@@ -649,7 +670,8 @@ mod tests {
             carry_approvals_in(&project.root, &copy, data).unwrap();
             let target = project.target_at(&copy);
             let preview = root_preview_trusted(&copy.canonicalize().unwrap(), data);
-            assert!(!target.install.created);
+            // The mark of a created project goes with the approval of its install, and only with it.
+            assert_eq!(target.install.created, target.install.trusted);
             (target.trusted, target.install.trusted, preview)
         };
         assert_eq!(carried("igual", &|_| {}), (true, true, true));
@@ -667,6 +689,46 @@ mod tests {
         assert!(!server && !install);
         let vite = |copy: &Path| put(copy, "vite.config.ts", "export default {}");
         assert_eq!(carried("vite", &vite), (true, true, false));
+    }
+
+    /// The install plan of a copy of `project` that received its approvals, and the one of it.
+    fn carry_to_copy(project: &Created) -> (InstallPlan, InstallPlan) {
+        let copy = project.parent.path().join("Cópia");
+        copy_dir(&project.root, &copy);
+        carry_approvals_in(&project.root, &copy, project.data.path()).unwrap();
+        (project.target().install, project.target_at(&copy).install)
+    }
+
+    #[test]
+    fn the_copy_of_a_created_project_installs_as_the_project_does() {
+        let (original, copy) = carry_to_copy(&Created::new());
+        assert!(copy.trusted && copy.created);
+        assert!(copy.args.contains(&"--ignore-scripts"));
+        assert_eq!(copy.args, original.args);
+    }
+
+    #[test]
+    fn the_copy_of_a_changed_created_project_installs_as_the_project_does() {
+        let project = Created::new();
+        project.add_dependency();
+        let revision = project.target().install.revision;
+        project.store().approve(&project.root, &revision).unwrap();
+        let (original, copy) = carry_to_copy(&project);
+        assert!(copy.trusted && copy.created);
+        assert!(!copy.args.contains(&"--ignore-scripts"));
+        assert_eq!(copy.args, original.args);
+    }
+
+    #[test]
+    fn the_copy_of_another_project_is_not_marked_as_created() {
+        let project = Created::new();
+        // As a project that Braid did not create: approved by the person only.
+        fs::remove_file(project.data.path().join(LEDGER_FILE)).unwrap();
+        let revision = project.target().install.revision;
+        project.store().approve(&project.root, &revision).unwrap();
+        let (original, copy) = carry_to_copy(&project);
+        assert!(copy.trusted && !copy.created);
+        assert_eq!(copy.args, original.args);
     }
 
     #[test]

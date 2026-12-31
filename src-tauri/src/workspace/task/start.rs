@@ -120,7 +120,7 @@ fn start_in(git: &Git, store: &Store, mut task: Task, choice: Choice) -> AppResu
     let mut create = || {
         git.run(&["worktree", "add", "--quiet", "-b", &branch, path, tip])?;
         private(&copy)?;
-        local_files::take(git.root(), &copy, &local_files::of_braid(git)?)?;
+        local_files::take_all(git.root(), &copy, &local_files::of_braid(git)?)?;
         task.local_files = local_files::take(git.root(), &copy, &choice.local_files)?;
         task.base = Some(Base {
             branch: offer.base.clone(),
@@ -387,6 +387,40 @@ mod tests {
         write(&empty.root, ".gitmodules", "");
         let error = offer_in(&empty.open().unwrap()).err().unwrap().to_string();
         assert!(error.contains("submódulos"), "{error}");
+    }
+
+    #[test]
+    fn a_repository_without_a_git_identity_is_refused() {
+        let project = project();
+        let store = store(&project);
+        let chosen = choice(&project, true, &[]);
+        fs::write(project.root.parent().unwrap().join("home/.gitconfig"), "").unwrap();
+        let before = snapshot(&project);
+        let task = draft(&store, &project, "Login");
+        let id = task.id.clone();
+        for error in [
+            offer_in(&project.open().unwrap()).err(),
+            begin(&project, &store, task, chosen).err(),
+        ] {
+            let error = error.unwrap().to_string();
+            assert!(error.contains("nome e o e-mail"), "{error}");
+        }
+        assert_eq!(snapshot(&project), before);
+        assert_nothing(&store, &id);
+        assert!(!store.folder(&id).unwrap().join("project").exists());
+    }
+
+    #[test]
+    fn files_of_braid_have_no_limit() {
+        let project = project();
+        for name in 0..=5_000 {
+            write(&project.root, &format!(".braid/baselines/{name}.json"), "x");
+        }
+        let store = store(&project);
+        let task = draft(&store, &project, "Login");
+        let task = begin(&project, &store, task, choice(&project, false, &[])).unwrap();
+        let copy = task.copy.unwrap().join(".braid/baselines");
+        assert_eq!(fs::read_dir(copy).unwrap().count(), 5_001);
     }
 
     #[test]

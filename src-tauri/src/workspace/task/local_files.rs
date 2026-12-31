@@ -114,6 +114,11 @@ pub(crate) fn take(
     take_within(from, to, chosen, MAX_ENTRIES, MAX_BYTES)
 }
 
+/// `take` without limits, for the files of Braid: the person did not choose them.
+pub(crate) fn take_all(from: &Path, to: &Path, paths: &[String]) -> AppResult<()> {
+    take_within(from, to, paths, usize::MAX, u64::MAX).map(drop)
+}
+
 fn take_within(
     from: &Path,
     to: &Path,
@@ -148,7 +153,7 @@ fn take_within(
         } else if meta.is_file() {
             let mut content = Vec::new();
             File::open(&source)?
-                .take(bytes + 1)
+                .take(bytes.saturating_add(1))
                 .read_to_end(&mut content)?;
             bytes = bytes
                 .checked_sub(content.len() as u64)
