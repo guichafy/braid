@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { presentationScale, presentationScreens } from "../src/lib/presentation.ts";
+import { presentationScale, presentationScreens, transitionArea } from "../src/lib/presentation.ts";
 
 const node = (id, fields = {}) => ({ id, nodeType: "FRAME", visible: true, children: [], ...fields });
 
@@ -38,4 +38,15 @@ test("manual scaling distinguishes 100%, fitting the width and fitting the entir
   assert.equal(presentationScale(screen, stage, "actual"), 1);
   assert.equal(presentationScale(screen, stage, "width"), 2);
   assert.equal(presentationScale(screen, stage, "fit"), 0.25);
+});
+
+test("a transition keeps both screens where the stage centers them without growing the scroll area", () => {
+  const stage = { width: 1000, height: 600 };
+  const small = { width: 200, height: 300 }, large = { width: 400, height: 500 }, tall = { width: 200, height: 2200 };
+  // The small destination sits at (400, 150) and the large origin at (300, 50).
+  assert.deepEqual(transitionArea(stage, large, small), { left: -100, top: -100, width: 400, height: 500, x: -100, y: -100 });
+  assert.deepEqual(transitionArea(stage, small, large), { left: 0, top: 0, width: 400, height: 500, x: 100, y: 100 });
+  assert.deepEqual(transitionArea(stage, small, small), { left: 0, top: 0, width: 200, height: 300, x: 0, y: 0 });
+  // The part of the origin below the stage is not visible, so it must not add a scrollbar.
+  assert.deepEqual(transitionArea(stage, tall, small), { left: 0, top: -150, width: 200, height: 600, x: 0, y: -150 });
 });

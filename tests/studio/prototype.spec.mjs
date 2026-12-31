@@ -799,3 +799,122 @@ test("Push with Smart Animate moves unmatched layers by the screen width and res
     expect(await readPixels(page, strip.toString("base64"), [[.15, .5], [.7, .5]])).toEqual(["255,0,0", "0,255,0"]);
   }
 });
+
+/** Freezes every animation of the player at a fraction of its duration. */
+const freeze = (page, progress) => player(page).evaluate((dialog, progress) => {
+  for (const animation of dialog.getAnimations({ subtree: true })) {
+    animation.pause();
+    animation.currentTime = progress * animation.effect.getTiming().duration;
+  }
+}, progress);
+
+test("a directional overlay moves only its dialog while the backdrop dissolves in place", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    Object.assign(login.children[0].interactions[0], {
+      action: "OVERLAY", transition: "MOVE_FROM_BOTTOM", durationMs: 4000, easing: "LINEAR",
+    });
+    Object.assign(dashboard, {
+      height: 300, overlayBackgroundInteraction: "CLOSE_ON_CLICK_OUTSIDE",
+      overlayBackgroundAppearance: { backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.4 } },
+    });
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const base = await player(page).locator("[data-playing-base]").boundingBox();
+  await player(page).getByRole("button", { name: /^Entrar\./ }).click();
+  const backdrop = player(page).locator("[data-overlay-backdrop]");
+  const measure = async () => {
+    const outside = await backdrop.boundingBox();
+    const dialog = await backdrop.getByRole("dialog").boundingBox();
+    const { color, opacity } = await backdrop.evaluate((el) => ({ color: getComputedStyle(el).backgroundColor, opacity: getComputedStyle(el).opacity }));
+    return { outside, dialog, alpha: Number(/([\d.]+)\)$/.exec(color)[1]), opacity };
+  };
+  await expect(backdrop).toBeVisible();
+  await freeze(page, 0.5);
+  const half = await measure();
+  await freeze(page, 1);
+  const open = await measure();
+  expect(open.alpha).toBeCloseTo(0.4);
+  expect(half.outside.y).toBeCloseTo(base.y, 0);
+  expect(half.alpha).toBeCloseTo(0.2);
+  expect(half.opacity).toBe("1");
+  expect(half.dialog.y - open.dialog.y).toBeCloseTo(half.outside.height / 2, 0);
+  // Closing by a click outside replays both tracks backwards.
+  await backdrop.click({ position: { x: 5, y: 5 } });
+  await expect(backdrop).toHaveCount(1);
+  await freeze(page, 0.75);
+  const leaving = await measure();
+  expect(leaving.outside.y).toBeCloseTo(base.y, 0);
+  expect(leaving.alpha).toBeCloseTo(0.1);
+  expect(leaving.dialog.y - open.dialog.y).toBeCloseTo(leaving.outside.height * 0.75, 0);
+  await player(page).evaluate((dialog) => dialog.getAnimations({ subtree: true }).forEach((animation) => animation.finish()));
+  await expect(backdrop).toHaveCount(0);
+});
+
+for (const transition of ["PUSH_FROM_RIGHT", "MOVE_FROM_LEFT", "SMART_ANIMATE"]) {
+  test(`${transition} to a smaller screen does not crop the previous one`, async ({ page }) => {
+    await page.evaluate((transition) => {
+      const [login, dashboard] = window.prototypeDocument.pages[0].children;
+      Object.assign(dashboard, { width: 200, height: 240 });
+      Object.assign(login.children[0].interactions[0], { transition, durationMs: 4000, easing: "LINEAR" });
+    }, transition);
+    await button(page, "Remover fluxo").click();
+    await button(page, "Reproduzir").click();
+    const layerBox = (id) => player(page).locator(`[data-fig-layer="${id}"]`);
+    /** The part of a layer that no clipping ancestor hides. */
+    const visible = (id) => layerBox(id).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      let [left, top, right, bottom] = [box.left, box.top, box.right, box.bottom];
+      for (let parent = el.parentElement; parent && parent.tagName !== "DIALOG"; parent = parent.parentElement) {
+        if (getComputedStyle(parent).overflowX === "visible") continue;
+        const clip = parent.getBoundingClientRect();
+        [left, top, right, bottom] = [Math.max(left, clip.left), Math.max(top, clip.top), Math.min(right, clip.right), Math.min(bottom, clip.bottom)];
+      }
+      return [left, top, right - left, bottom - top].map(Math.round);
+    });
+    const stage = player(page).locator("[data-prototype-stage]").first();
+    const before = await visible("login");
+    await button(player(page), "Entrar. Ir para Dashboard").click();
+    await expect(layerBox("login")).toHaveCount(1);
+    await freeze(page, 0);
+    expect(await visible("login")).toEqual(before);
+    if (transition === "SMART_ANIMATE") {
+      const { x, y } = await layerBox("dashboard").boundingBox();
+      expect([Math.round(x), Math.round(y)]).toEqual(before.slice(0, 2));
+    }
+    expect(await stage.evaluate((el) => [el.scrollWidth > el.clientWidth, el.scrollHeight > el.clientHeight])).toEqual([false, false]);
+    if (transition === "PUSH_FROM_RIGHT") {
+      await freeze(page, 0.5);
+      const [login, dashboard] = [await layerBox("login").boundingBox(), await layerBox("dashboard").boundingBox()];
+      expect(dashboard.x).toBeGreaterThanOrEqual(login.x + login.width - 1);
+    }
+    await freeze(page, 1);
+    const arrived = await visible("dashboard");
+    await player(page).evaluate((dialog) => dialog.getAnimations({ subtree: true }).forEach((animation) => animation.finish()));
+    await expect(layerBox("login")).toHaveCount(0);
+    expect(await visible("dashboard")).toEqual(arrived);
+  });
+}
+
+test("dragging an overlay open scrubs its dialog and its backdrop together", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    Object.assign(login.children[0].interactions[0], {
+      trigger: "DRAG", action: "OVERLAY", transition: "MOVE_FROM_BOTTOM", durationMs: 4000, easing: "LINEAR",
+    });
+    dashboard.overlayBackgroundAppearance = { backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.4 } };
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const box = await player(page).locator('[data-fig-layer="login-0"]').boundingBox();
+  await page.mouse.move(box.x + 5, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 5 + box.width / 2, box.y + box.height / 2);
+  const progress = () => player(page).evaluate((dialog) => dialog.getAnimations({ subtree: true })
+    .map((animation) => [animation.playState, Math.round(animation.currentTime / 40)]));
+  await expect.poll(progress).toEqual([["paused", 50], ["paused", 50]]);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.mouse.up();
+  await expect(player(page).locator("[data-overlay-backdrop]")).toHaveCount(0);
+});

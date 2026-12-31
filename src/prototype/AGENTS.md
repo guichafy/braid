@@ -6,8 +6,8 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 
 - [PrototypePlayer.tsx](PrototypePlayer.tsx) — apresentação modal ou prévia fixa sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx): foco, `afterSwap`, variáveis em memória e `prefers-reduced-motion`.
 - [usePresentationFullscreen.ts](usePresentationFullscreen.ts) — alterna a janela pelo Tauri ou pela API do navegador e restaura o estado ao sair.
-- [presentation.ts](../lib/presentation.ts) — escala e sequência de telas visíveis em páginas sem ligações ativas.
-- [PlaybackOverlay.tsx](PlaybackOverlay.tsx) e [overlay.ts](overlay.ts) — pilha, fundo, posição e transições de overlays.
+- [presentation.ts](../lib/presentation.ts) — escala, sequência de telas visíveis em páginas sem ligações ativas e área comum às duas telas de uma transição.
+- [PlaybackOverlay.tsx](PlaybackOverlay.tsx) e [overlay.ts](overlay.ts) — pilha, posição e transições de overlays: o painel se move e o fundo só dissolve.
 - [PrototypeScroll.tsx](PrototypeScroll.tsx) e [usePlaybackScroll.ts](usePlaybackScroll.ts) — rolagem por eixo, fixos, adesivos e histórico por visita.
 - [motion.ts](motion.ts) e [smartAnimate.ts](smartAnimate.ts) — curvas, transições de tela e interpolação de camadas com a Web Animations API.
 - [usePresentationLayout.ts](usePresentationLayout.ts) e [presentationLayout.ts](presentationLayout.ts) — simulação de dispositivo e recálculo do Auto Layout em cópia local.
