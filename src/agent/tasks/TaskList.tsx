@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, LoaderCircle, Plus } from "lucide-react";
-import { visibleTasks, type TaskNotice } from "../../lib/tasks";
+import { ChevronDown, ListFilter, LoaderCircle, Plus } from "lucide-react";
+import { OPENING_FOLDER, visibleTasks, type TaskNotice } from "../../lib/tasks";
 import type { Task } from "../../types";
 import { describe } from "../CodeHistory";
 import { FREE, focusEntry, NEW, type TaskController } from "./useTasks";
@@ -8,6 +8,8 @@ import { FREE, focusEntry, NEW, type TaskController } from "./useTasks";
 export const stateLabels: Record<Task["state"], string> = {
   draft: "Rascunho", active: "Em andamento", done: "Concluída", discarded: "Descartada",
 };
+
+const noticeLabels = { working: "Agente trabalhando", waiting: "Aguardando você" };
 
 function Row({ title, state, notice = null, open = false, opening = false, reason, returned, expanded, onClick, children }: {
   title: string;
@@ -34,7 +36,7 @@ function Row({ title, state, notice = null, open = false, opening = false, reaso
         <span className="mt-1 flex items-center gap-1.5 text-[11px]">
           <span className={`flex min-w-0 flex-1 items-center gap-1.5 ${working ? "text-accent" : notice ? "text-warning" : "text-muted"}`}>
             {working && <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />}
-            {opening ? "Abrindo…" : notice === "working" ? "Agente trabalhando" : notice ? "Aguardando você" : state}
+            {opening ? "Abrindo…" : notice ? noticeLabels[notice] : state}
           </span>
           {open && <span className="shrink-0 rounded bg-selected px-1.5 py-0.5 text-[10px] font-semibold text-accent">Aberta</span>}
           {expanded !== undefined && <ChevronDown className={expanded ? "rotate-180" : ""} aria-hidden="true" />}
@@ -79,17 +81,17 @@ export function TaskList({ controller, openId, notice, wait, start }: {
   const [finished, setFinished] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  // After the row that the person left, which is not always there.
-  useEffect(() => focusEntry(heading.current), []);
+  // After the row that the person left, which is not always there. **Tentar de novo** goes away with the error.
+  useEffect(() => focusEntry(heading.current), [error]);
   const over = visibleTasks(tasks ?? [], "finished");
   const active = visibleTasks(tasks ?? [], "active");
-  const reason = opening ? "Aguarde a abertura terminar." : wait;
-  /** Of a row that opens another folder. The one that is opening keeps the keyboard. */
+  const reason = opening ? OPENING_FOLDER : wait;
+  /** Of a row that opens a folder. The one that is opening keeps the keyboard. */
   const folder = (id: string | null) => ({
     open: id === openId,
     opening: opening?.id === id,
     notice: id === openId ? notice : null,
-    reason: id === openId || opening?.id === id ? undefined : reason || undefined,
+    reason: opening?.id === id || (id === openId && !opening) ? undefined : reason || undefined,
     onClick: () => void controller.open(id),
   });
 
@@ -103,11 +105,15 @@ export function TaskList({ controller, openId, notice, wait, start }: {
           <Plus aria-hidden="true" />Nova tarefa
         </button>
       </header>
+      {/* What is inside a button is not announced when it changes. */}
+      <p role="status" className="sr-only">
+        {notice && `${controller.current?.title ?? "Conversa livre"}: ${noticeLabels[notice]}`}
+      </p>
       {reason && <p role="status" className="border-b border-line px-4 py-2 text-xs text-muted">{reason}</p>}
       {(over.length > 0 || finished) && (
         <div className="px-3 pt-2">
-          <button type="button" aria-pressed={finished} onClick={() => setFinished(!finished)}>
-            Concluídas e descartadas ({over.length})
+          <button type="button" className="border border-line" aria-pressed={finished} onClick={() => setFinished(!finished)}>
+            <ListFilter aria-hidden="true" />Concluídas e descartadas ({over.length})
           </button>
         </div>
       )}

@@ -26,6 +26,7 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, s
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   const first = useRef<HTMLInputElement>(null);
+  const contextTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => focusEntry(first.current), []);
   const write = (change: Partial<TaskFields>) => {
     setProblem("");
@@ -74,7 +75,7 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, s
             placeholder="O que muda e como saber que ficou pronto" onChange={(event) => write({ description: event.target.value })} />
         </label>
         <div role="group" aria-labelledby="task-form-context">
-          <h3 id="task-form-context" className="text-xs font-medium text-body">Contexto</h3>
+          <h3 ref={contextTitle} id="task-form-context" tabIndex={-1} className="text-xs font-medium text-body">Contexto</h3>
           <p className="mt-1 text-[11px] text-muted">
             {full ? `A tarefa aceita até ${CONTEXT_LIMIT} itens.` : "Telas, camadas e componentes de que a tarefa trata."}
           </p>
@@ -84,7 +85,11 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, s
                 <li key={`${item.file}/${item.nodeId}`} className="task-context" title={`${item.name} · ${item.file}`}>
                   <span className="truncate">{item.name}</span>
                   <button type="button" disabled={saving} aria-label={`Remover ${item.name}`} title={`Remover ${item.name}`}
-                    onClick={() => write({ context: context.filter((other) => other !== item) })}>
+                    onClick={() => {
+                      // The button goes away with the item.
+                      contextTitle.current?.focus();
+                      write({ context: context.filter((other) => other !== item) });
+                    }}>
                     <X aria-hidden="true" />
                   </button>
                 </li>
@@ -99,7 +104,8 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, s
       </div>
       <footer className="shrink-0 border-t border-line px-4 py-3">
         {problem && <p role="alert" className="mb-2 text-xs wrap-anywhere text-danger">{problem}</p>}
-        <button type="submit" className="primary" disabled={!!reason || saving} title={reason}>
+        {/* Not off while it saves, which would drop the focus. */}
+        <button type="submit" className="primary" disabled={!!reason} aria-disabled={saving} title={reason}>
           {saving ? "Salvando…" : "Salvar rascunho"}
         </button>
       </footer>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { projectPathOf } from "../../lib/tasks";
+import { OPENING_FOLDER, projectPathOf } from "../../lib/tasks";
 import { api } from "../../lib/tauri";
 import type { ContextRef, Task, WorkspaceSnapshot } from "../../types";
 import { plainError } from "../runProject";
@@ -24,8 +24,10 @@ export function focusEntry(element: HTMLElement | null) {
   if (element && document.activeElement === document.body) element.focus();
 }
 
-export function useTasks({ workspace, onSwitch, onRefresh, notify }: {
+export function useTasks({ workspace, mayLeave, onSwitch, onRefresh, notify }: {
   workspace: WorkspaceSnapshot | null;
+  /** Asks the person about what would be lost with a change of folder. */
+  mayLeave: () => Promise<boolean>;
   /** The open folder is another one now. */
   onSwitch: (next: WorkspaceSnapshot, warning: string | null) => void;
   /** The same folder, read again after an opening that failed. */
@@ -42,12 +44,15 @@ export function useTasks({ workspace, onSwitch, onRefresh, notify }: {
   // Kept until they are saved, by project and task: a prepared request can take the place of the form.
   const [written, setWritten] = useState<Record<string, TaskFields>>({});
   const [opening, setOpening] = useState<{ id: string | null } | null>(null);
-  const working = useRef(false);
+  /** Why nothing else can start. */
+  const working = useRef("");
   // An answer may arrive after another project was opened, or after the person chose another screen.
   const shown = useRef(project);
   shown.current = project;
   const live = useRef({ onSwitch, onRefresh });
   live.current = { onSwitch, onRefresh };
+  const latest = useRef(written);
+  latest.current = written;
 
   const tasks = read?.project === project ? read.tasks : null;
 
@@ -71,14 +76,17 @@ export function useTasks({ workspace, onSwitch, onRefresh, notify }: {
 
   /** Answers why it was not saved. */
   async function save(id: string | null): Promise<string> {
-    if (working.current) return "Aguarde a abertura terminar.";
-    working.current = true;
+    if (working.current) return working.current;
+    working.current = "Aguarde o rascunho ser salvo.";
     const fields = fieldsOf(id);
+    const sent = written[keyOf(id)];
     try {
       const task = await api.saveTask({ id, title: fields.title.trim(), description: fields.description, context: fields.context });
       setRead((current) => current?.project !== project ? current : {
         project, tasks: id ? current.tasks.map((item) => (item.id === id ? task : item)) : [task, ...current.tasks],
       });
+      // Written after it: this text is not saved yet.
+      if (latest.current[keyOf(id)] !== sent) return "";
       setWritten(({ [keyOf(id)]: saved, ...others }) => others);
       setLeft(task.id);
       setPanel((current) => current.view === "form" && current.id === id ? { view: "list" } : current);
@@ -86,17 +94,18 @@ export function useTasks({ workspace, onSwitch, onRefresh, notify }: {
     } catch (err) {
       return plainError(err);
     } finally {
-      working.current = false;
+      working.current = "";
     }
   }
 
   /** `null` is the folder of the project. */
   async function open(id: string | null) {
     if (id === openId) return setPanel({ view: "conversation" });
-    if (working.current) return;
-    working.current = true;
-    setOpening({ id });
+    if (working.current) return opening ? undefined : notify(working.current);
+    working.current = OPENING_FOLDER;
     try {
+      if (!await mayLeave()) return;
+      setOpening({ id });
       const { workspace: next, warning } = await api.openTask(id);
       if (shown.current !== project) return;
       live.current.onSwitch(next, warning);
@@ -108,7 +117,7 @@ export function useTasks({ workspace, onSwitch, onRefresh, notify }: {
       const next = await api.getWorkspaceState().catch(() => null);
       if (next && shown.current === project) live.current.onRefresh(next);
     } finally {
-      working.current = false;
+      working.current = "";
       setOpening(null);
     }
   }

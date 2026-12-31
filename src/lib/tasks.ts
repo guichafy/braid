@@ -6,6 +6,9 @@ export type TaskNotice = "working" | "waiting" | null;
 /** Why the repository cannot change while a task is open. */
 export const IN_TASK = "Para trocar de repositório, abra a Conversa livre em Tarefas.";
 
+/** Why nothing else starts while the folder changes. */
+export const OPENING_FOLDER = "Aguarde a abertura terminar.";
+
 type Folder = Pick<WorkspaceSnapshot, "targetRepoPath" | "task">;
 
 const finished = ({ state }: Task) => state === "done" || state === "discarded";
@@ -14,9 +17,9 @@ export const visibleTasks = (tasks: Task[], filter: "active" | "finished"): Task
   tasks.filter((task) => finished(task) === (filter === "finished"));
 
 /** The agents work only in the open folder, so no other task has a notice. */
-export function taskNotice(open: boolean, busy: boolean, permissions: number): TaskNotice {
+export function taskNotice(open: boolean, busy: boolean, questions: number): TaskNotice {
   if (!open) return null;
-  if (permissions) return "waiting";
+  if (questions) return "waiting";
   return busy ? "working" : null;
 }
 

@@ -1,4 +1,4 @@
-import { test, expect, holdAnswer, origin, serveApp, twoFrames, openDesigner, viewSelect } from "./app.mjs";
+import { test, expect, chooseDesign, holdAnswer, origin, serveApp, twoFrames, openDesigner, viewSelect } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -7,6 +7,11 @@ const list = (page) => panel(page).getByRole("list", { name: "Tarefas" });
 const row = (page, title) => list(page).getByRole("button", { name: new RegExp(`^${title}`) });
 const chat = (page) => page.getByRole("region", { name: "Chat de Tarefas" });
 const prompt = (page) => chat(page).getByRole("textbox", { name: "Pedido ao agente" });
+const designer = (page) => page.getByRole("region", { name: "Chat de Designer" });
+const implement = (page) => button(designer(page), "Implementar");
+const pages = (page) => page.getByRole("navigation", { name: "Páginas do app" });
+// Not the reason of a button, which stays in the panel.
+const notice = (page, text) => page.locator("[aria-live=polite]").getByText(text, { exact: true });
 const heading = (page, name) => panel(page).getByRole("heading", { name, exact: true });
 const back = (page) => button(panel(page), "Voltar às tarefas");
 const toTasks = (page) => viewSelect(page).selectOption("code");
@@ -24,7 +29,7 @@ function installTasks() {
     fills: [], strokes: [], effects: [], children, boundVariables: {}, variantProperties: {},
   });
   window.projectDocuments = { history: {}, documents: [{
-    id: "telas", name: "Telas.fig", filePath: "/projects/Loja/design/Telas.fig", role: "screen", images: {}, components: {},
+    id: "telas", name: "Telas.fig", filePath: "/projects/Loja/design/Telas.fig", role: "screen", images: {}, components: [],
     variableCollections: [], variables: [], nodeCount: 4,
     pages: [node("1:0", "CANVAS", "Página", [node("1:1", "FRAME", "Checkout", [node("1:2", "TEXT", "Título")]), node("1:3", "FRAME", "Login")])],
   }] };
@@ -228,14 +233,14 @@ test("the free conversation opens the project folder", async ({ page }) => {
 });
 
 test("text not sent stays with its folder and view until it is sent", async ({ page }) => {
-  const designer = page.getByRole("region", { name: "Chat de Designer" }).getByRole("textbox", { name: "Pedido ao agente" });
+  const design = designer(page).getByRole("textbox", { name: "Pedido ao agente" });
   const enter = async (title) => {
     await toTasks(page);
     await back(page).click();
     await row(page, title).click();
     await expect(heading(page, title)).toBeVisible();
   };
-  await designer.fill("Mude a cor");
+  await design.fill("Mude a cor");
   await toTasks(page);
   await row(page, "Conversa livre").click();
   const attach = chat(page).getByRole("checkbox", { name: "Anexar" });
@@ -248,7 +253,7 @@ test("text not sent stays with its folder and view until it is sent", async ({ p
   await expect(button(chat(page), "Remover etapas")).toHaveCount(0);
   await prompt(page).fill("Pedido da tarefa");
   await openDesigner(page);
-  await expect(designer).toHaveValue("");
+  await expect(design).toHaveValue("");
 
   await enter("Conversa livre");
   await expect(prompt(page)).toHaveValue("Pedido da pasta");
@@ -259,7 +264,7 @@ test("text not sent stays with its folder and view until it is sent", async ({ p
   await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
   expect((await read(page, "prompts")).at(-1)).toMatchObject({ prompt: "Pedido da pasta", taskKind: "multi_pass" });
   await openDesigner(page);
-  await expect(designer).toHaveValue("Mude a cor");
+  await expect(design).toHaveValue("Mude a cor");
 
   await enter("Corrigir login");
   await expect(prompt(page)).toHaveValue("Pedido da tarefa");
@@ -268,8 +273,7 @@ test("text not sent stays with its folder and view until it is sent", async ({ p
 });
 
 test("Implementar goes to the open task, and to the free conversation without one", async ({ page }) => {
-  const implement = page.getByRole("region", { name: "Chat de Designer" }).getByRole("button", { name: "Implementar", exact: true });
-  await implement.click();
+  await implement(page).click();
   await expect(heading(page, "Conversa livre")).toBeVisible();
   await expect(prompt(page)).toHaveValue(/^Implemente “Checkout”/);
   await expect(prompt(page)).toBeFocused();
@@ -280,7 +284,7 @@ test("Implementar goes to the open task, and to the free conversation without on
   await expect(heading(page, "Corrigir login")).toBeVisible();
   await back(page).click();
   await openDesigner(page);
-  await implement.click();
+  await implement(page).click();
   await expect(heading(page, "Corrigir login")).toBeVisible();
   await expect(prompt(page)).toHaveValue(/^Implemente “Checkout”/);
   expect(await read(page, "openTaskRequests")).toEqual(["login"]);
@@ -389,6 +393,264 @@ test("a request for permission shows on the row and brings the conversation back
   await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
 });
 
+// The question is in the conversation, which **Componentes** and the list hide.
+test("a request for permission is announced on the list, and Componentes leads to it", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar src/App.tsx" }]; });
+  const asking = await holdAnswer(page, "acp_connect");
+  await prompt(page).fill("Corrija o botão");
+  await prompt(page).press("Enter");
+  await asking.held();
+  await back(page).click();
+  const announced = panel(page).getByRole("status").filter({ hasText: "Corrigir login: Aguardando você" });
+  await expect(announced).toHaveCount(0);
+  await asking.release();
+  await expect(announced).toHaveCount(1);
+  await expect(list(page)).toBeVisible();
+
+  await button(pages(page), "Componentes").click();
+  await expect(button(chat(page), "Permitir uma vez")).toBeVisible();
+  await expect(button(pages(page), "App")).toHaveAttribute("aria-current", "page");
+});
+
+test("a request for permission that arrives on Componentes shows its question", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Editar src/App.tsx" }]; });
+  const asking = await holdAnswer(page, "acp_connect");
+  await prompt(page).fill("Corrija o botão");
+  await prompt(page).press("Enter");
+  await asking.held();
+  await back(page).click();
+  await button(pages(page), "Componentes").click();
+  await expect(panel(page)).toBeHidden();
+  await asking.release();
+  await expect(button(chat(page), "Permitir uma vez")).toBeVisible();
+});
+
+test("a request for permission of Designer is not of the conversation of Tarefas", async ({ page }) => {
+  await page.evaluate(() => { window.permissionRequests = [{ title: "Mudar o frame" }]; });
+  await designer(page).getByRole("textbox", { name: "Pedido ao agente" }).fill("Mude a cor");
+  await page.keyboard.press("Enter");
+  await expect(button(designer(page), "Permitir uma vez")).toBeVisible();
+  await toTasks(page);
+  await expect(row(page, "Conversa livre")).toHaveAccessibleName("Conversa livre Agente trabalhando Aberta");
+});
+
+test("an experiment has only the conversation", async ({ page }) => {
+  await page.evaluate(() => { window.gitEnabled = window.confirmAnswer = true; });
+  const alone = async () => {
+    await expect(page.getByText("Worktree isolado", { exact: true })).toBeVisible();
+    await expect(chat(page)).toBeVisible();
+    await expect(list(page)).toHaveCount(0);
+    await expect(back(page)).toHaveCount(0);
+  };
+  await toTasks(page);
+  await button(page, "Experimentar em worktree isolado").click();
+  await alone();
+  await openDesigner(page);
+  await toTasks(page);
+  await alone();
+  await button(page, "Descartar worktree").click();
+  await back(page).click();
+  await expect(row(page, "Corrigir login")).toBeVisible();
+
+  // Braid was closed with the experiment open.
+  await page.addInitScript(() => { window.gitEnabled = window.experiment = true; });
+  await page.reload();
+  await button(page, "Abrir projeto").click();
+  await alone();
+});
+
+test("a comparison not sent comes back as a general request", async ({ page }) => {
+  await button(page, "Marcar baseline").click();
+  await page.evaluate(() => {
+    window.testDelta.changed = [{ id: "1:2", path: "Checkout / Título", fields: [{ field: "width", before: 42, after: 48 }] }];
+  });
+  await implement(page).click();
+  await button(page, "Usar só alterações").click();
+  await expect(prompt(page)).toHaveValue(/^Atualize “Checkout”/);
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await back(page).click();
+  await row(page, "Conversa livre").click();
+  await expect(prompt(page)).toHaveValue(/^Atualize “Checkout”/);
+  // Its layer did not come back, and a comparison cannot go without it.
+  await prompt(page).press("Enter");
+  await expect.poll(async () => (await read(page, "prompts")).length).toBe(1);
+  expect((await read(page, "prompts"))[0]).toMatchObject({ taskKind: "general", attachFrameNodeId: null });
+});
+
+test("a change of folder leaves the focus in the panel, also without an app to run", async ({ page }) => {
+  await page.evaluate(() => {
+    for (const plan of Object.values(window.devServerPlans)) Object.assign(plan, { targets: [], recommendedId: null });
+    window.emitDevServerUpdate({});
+  });
+  await toTasks(page);
+  const address = page.getByRole("region", { name: "App local" }).getByLabel("URL do servidor local");
+  await expect(address).toBeFocused();
+  for (const title of ["Corrigir login", "Conversa livre"]) {
+    const reading = await holdAnswer(page, "dev_server_state");
+    await row(page, title).press("Enter");
+    await reading.held();
+    await expect(heading(page, title)).toBeFocused();
+    await reading.release();
+    await expect(heading(page, title)).toBeFocused();
+    await back(page).press("Enter");
+  }
+});
+
+test("while a task opens, the open folder waits and a prepared request is refused", async ({ page }) => {
+  await toTasks(page);
+  const opening = await holdAnswer(page, "open_task");
+  await row(page, "Corrigir login").click();
+  await opening.held();
+  await expect(row(page, "Conversa livre")).toBeDisabled();
+  await expect(row(page, "Conversa livre")).toHaveAccessibleDescription("Aguarde a abertura terminar.");
+  await openDesigner(page);
+  await implement(page).click();
+  await expect(notice(page, "Aguarde a abertura terminar.")).toBeVisible();
+  await expect(viewSelect(page)).toHaveValue("canvas");
+  await opening.release();
+  await toTasks(page);
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await expect(prompt(page)).toHaveValue("");
+  await back(page).click();
+  await row(page, "Conversa livre").click();
+  await expect(heading(page, "Conversa livre")).toBeVisible();
+  await expect(prompt(page)).toHaveValue("");
+});
+
+test("a stopped queue of screens waits for the person, and leaving it asks first", async ({ page }) => {
+  await page.goto(origin);
+  await page.evaluate(() => {
+    window.designPlan = {
+      screens: [["9:1", "Dashboard"], ["9:2", "Tables"], ["9:3", "Sign In"]].map(([nodeId, name]) => ({
+        docId: "doc", nodeId, name, path: `/${nodeId}`, file: `src/pages/${nodeId}.tsx`,
+      })),
+      look: null,
+    };
+    window.tasks = [{ ...window.tasks[0], project: "/projects/Painel", copy: "/tasks/login/Painel" }];
+  });
+  await chooseDesign(page, "Importar do Figma");
+  await page.evaluate(() => { window.dialogPath = "/downloads/Painel.fig"; });
+  await page.getByRole("button", { name: /^Arquivo do Figma/ }).click();
+  await page.evaluate(() => { window.dialogPath = "/projects"; });
+  await page.getByLabel("Local da nova pasta").click();
+  await button(page, "Criar projeto").click();
+  const start = page.getByRole("dialog", { name: "Começar pelas telas do design" });
+  await start.getByLabel(/^Implementar as páginas marcadas/).check();
+  await page.evaluate(() => { window.agentError = "Invalid input: O agente falhou."; });
+  await button(start, "Aplicar ao app").click();
+  const queue = page.getByRole("region", { name: "Telas em sequência" });
+  await expect(queue).toContainText("Parou em 1 de 3 · Dashboard");
+
+  await back(page).click();
+  await expect(row(page, "Conversa livre")).toHaveAccessibleName("Conversa livre Aguardando você Aberta");
+  await row(page, "Corrigir login").click();
+  await expect.poll(async () => (await read(page, "confirmRequests")).at(-1)?.message).toContain("Faltam 3 telas");
+  await expect(row(page, "Corrigir login")).toHaveAccessibleName("Corrigir login Em andamento");
+  expect(await read(page, "openTaskRequests")).toBeUndefined();
+  await row(page, "Conversa livre").click();
+  await expect(queue).toContainText("Parou em 1 de 3 · Dashboard");
+  await page.getByTitle("Trocar repositório de código · /projects/Painel").click();
+  await expect.poll(async () => (await read(page, "confirmRequests")).length).toBe(2);
+  await twoFrames(page);
+  await expect(queue).toContainText("Parou em 1 de 3 · Dashboard");
+
+  await page.evaluate(() => { window.confirmAnswer = true; });
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  // Nothing is left to ask about.
+  await back(page).click();
+  await row(page, "Conversa livre").click();
+  await expect(heading(page, "Conversa livre")).toBeVisible();
+  await expect(queue).toHaveCount(0);
+  expect(await read(page, "confirmRequests")).toHaveLength(3);
+});
+
+test("the layer picked in one folder is not attached in another", async ({ page }) => {
+  // A file outside of the folder is the same document in both.
+  await page.evaluate(() => { window.projectDocuments.documents[0].filePath = "/elsewhere/Telas.fig"; });
+  await button(page, "Projetos").click();
+  await button(page, "Abrir projeto").click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
+  await page.getByText("Login", { exact: true }).first().click();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  const attach = designer(page).getByRole("checkbox", { name: "Anexar" });
+  await expect(attach).toBeChecked();
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await openDesigner(page);
+  await expect(attach).not.toBeChecked();
+});
+
+test("a slow save keeps what was written after it, and says why a task waits", async ({ page }) => {
+  await toTasks(page);
+  const saving = await holdAnswer(page, "save_task");
+  await button(panel(page), "Nova tarefa").click();
+  const title = panel(page).getByLabel("Título");
+  await title.fill("Primeira");
+  await button(panel(page), "Salvar rascunho").click();
+  await saving.held();
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await expect(notice(page, "Aguarde o rascunho ser salvo.")).toBeVisible();
+  expect(await read(page, "openTaskRequests")).toBeUndefined();
+  await button(panel(page), "Nova tarefa").click();
+  await title.fill("Segunda ideia");
+  await saving.release();
+  await expect(title).toHaveValue("Segunda ideia");
+  await back(page).click();
+  await expect(row(page, "Primeira")).toBeVisible();
+  await button(panel(page), "Nova tarefa").click();
+  await expect(title).toHaveValue("Segunda ideia");
+});
+
+test("the keyboard keeps its place in the form and in the list", async ({ page }) => {
+  await page.evaluate(() => {
+    const { invoke } = window.__TAURI_INTERNALS__;
+    window.failing = "save_task";
+    window.__TAURI_INTERNALS__.invoke = async (command, ...args) => {
+      if (command === window.failing) throw "Invalid input: O disco está cheio.";
+      return invoke(command, ...args);
+    };
+  });
+  await toTasks(page);
+  await button(panel(page), "Nova tarefa").press("Enter");
+  await panel(page).getByLabel("Título").fill("Revisar o checkout");
+  await button(panel(page), "Adicionar tela ou camada").press("Enter");
+  await page.getByRole("combobox", { name: "Buscar em todos os arquivos" }).fill("Login");
+  await page.keyboard.press("Enter");
+  await button(panel(page), "Remover Login").press("Enter");
+  await expect(heading(page, "Contexto")).toBeFocused();
+
+  const saving = await holdAnswer(page, "save_task");
+  const save = panel(page).getByRole("button", { name: /^Salv/ });
+  await save.press("Enter");
+  await saving.held();
+  await expect(save).toHaveText("Salvando…");
+  await expect(save).toBeFocused();
+  await saving.release();
+  await expect(panel(page).getByRole("alert")).toHaveText("O disco está cheio.");
+  await expect(save).toBeFocused();
+
+  await page.evaluate(() => { window.failing = "list_tasks"; });
+  await back(page).press("Enter");
+  const retry = button(panel(page), "Tentar de novo");
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => { window.failing = ""; });
+  await retry.press("Enter");
+  await expect(retry).toHaveCount(0);
+  await expect(heading(page, "Tarefas")).toBeFocused();
+});
+
 test("a task that does not open keeps the folder and reads what is not saved", async ({ page }) => {
   await toTasks(page);
   await page.evaluate(() => { window.openTaskError = "Invalid input: Salve “Telas.fig” antes de sair."; });
@@ -432,9 +694,8 @@ test("nothing is sent while a task opens", async ({ page }) => {
   await expect(row(page, "Filtro de datas")).toHaveAccessibleDescription("Aguarde a abertura terminar.");
   await row(page, "Corrigir login").click();
   await openDesigner(page);
-  const designer = page.getByRole("region", { name: "Chat de Designer" });
-  await designer.getByRole("textbox", { name: "Pedido ao agente" }).fill("Mude a cor");
-  await expect(button(designer, "Enviar pedido")).toBeDisabled();
+  await designer(page).getByRole("textbox", { name: "Pedido ao agente" }).fill("Mude a cor");
+  await expect(button(designer(page), "Enviar pedido")).toBeDisabled();
   await opening.release();
   await twoFrames(page);
   expect(await read(page, "openTaskRequests")).toEqual(["login"]);

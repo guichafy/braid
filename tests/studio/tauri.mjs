@@ -1636,9 +1636,11 @@ export function installTauri() {
             screens: window.designPlan.screens.filter(({ nodeId }) => wanted.has(nodeId)),
           };
         }
+        // The copy of an experiment has no tasks.
         case "list_tasks":
-          return structuredClone((window.tasks ??= []).filter((task) => task.project === projectOfTasks()));
+          return window.experiment ? [] : structuredClone((window.tasks ??= []).filter((task) => task.project === projectOfTasks()));
         case "save_task": {
+          if (window.experiment) throw "Invalid input: Há um experimento aberto. Aplique ou descarte o experimento antes de usar as tarefas.";
           const { id, title, description, context } = args;
           const now = new Date().toISOString();
           let task = id && taskOf(id);

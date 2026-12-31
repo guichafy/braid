@@ -50,7 +50,7 @@ import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/proto
 import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
 import { libraryThemeNotice } from "./lib/shadcnTheme";
 import { lastScreen, pickInitialSelection, rememberScreen, startFrame } from "./lib/startScreen";
-import { fileInProject, IN_TASK, projectPathOf, taskNotice } from "./lib/tasks";
+import { fileInProject, IN_TASK, OPENING_FOLDER, projectPathOf, taskNotice } from "./lib/tasks";
 import { DesignStart } from "./projects/DesignStart";
 import { ProjectHome } from "./projects/ProjectHome";
 import { PrototypePanel } from "./prototype/PrototypePanel";
@@ -278,6 +278,8 @@ export default function App() {
   const lastCodeTurn = code.turns.filter((turn) => turn.result || turn.error).at(-1)?.id ?? "";
   const devServer = useDevServer(projectPath, workspace?.targetRepoPath ?? null, ownerPath, activeTab === "code", lastCodeTurn, notify);
   const [entry, setEntry] = useState<ProjectEntry | null>(null);
+  /** Since the project was entered. */
+  const [folderChanged, setFolderChanged] = useState(false);
   const runner = useRunProject(devServer, code, notify, (page) => {
     showView("developer", { codePage: page });
   }, entry, activeTab === "code");
@@ -302,8 +304,16 @@ export default function App() {
       : canvas.busy ? "Aguardando o agente de Designer" : "",
     code.session.connected ? code.session.isMock : workspace?.acpConfig.useMockAgent ?? false,
   );
+  /** Answers whether the folder may change: what is left of a stopped queue does not go along. */
+  async function leaveQueue() {
+    const { queue } = screenQueue;
+    const left = queue?.status === "stopped" ? queue.screens.length - queue.done : 0;
+    return !left || api.confirmCodeChange("Encerrar a sequência de telas",
+      `${left === 1 ? "Falta 1 tela" : `Faltam ${left} telas`} na sequência que parou nesta conversa. Ao sair desta pasta, a sequência acaba.`,
+      "Encerrar e sair");
+  }
   const tasks = useTasks({
-    workspace, notify, onRefresh: setWorkspace,
+    workspace, notify, mayLeave: leaveQueue, onRefresh: setWorkspace,
     onSwitch: (next, warning) => {
       enterFolder(next, warning);
       // The files of the folder were read again, as other documents. None of them is a new design.
@@ -318,7 +328,15 @@ export default function App() {
       setTokensPendingCodeSync(false);
     },
   });
-  const agentsBlocked = tasks.opening ? "Aguarde a abertura terminar." : "";
+  const agentsBlocked = tasks.opening ? OPENING_FOLDER : "";
+  // Read when a request is ready, which may be long after the click.
+  const openingFolder = useRef(false);
+  openingFolder.current = !!tasks.opening;
+  /** A request is for the open folder, which is about to be another one. */
+  function refusesRequest() {
+    if (openingFolder.current) notify(OPENING_FOLDER);
+    return openingFolder.current;
+  }
   const taskWait = agentBusy || screenQueue.queue?.status === "running" ? "Aguarde o agente para trocar de tarefa."
     : installing ? "Aguarde a instalação para trocar de tarefa." : openingShared ? "Aguarde o app abrir para trocar de tarefa." : "";
   // Since the project was entered, whatever was on screen: choosing where it already is counts too.
@@ -331,8 +349,10 @@ export default function App() {
   // Open already in the render that carries a prepared text: the panel focuses its message field
   // before an effect here could show it.
   const codeChatCollapsed = chatCollapsed && !agentPrefillPrompt;
-  // The tasks are of a folder. Without one, there is only the conversation.
-  const inChat = !workspace?.targetRepoPath || tasks.panel.view === "conversation" || !!agentPrefillPrompt;
+  const [experiment, setExperiment] = useState<string | null>(null);
+  // The tasks are of the folder of a project. Without one, and in the copy of an experiment, there is only the conversation.
+  const hasTasks = !!workspace?.targetRepoPath && workspace.targetRepoPath !== experiment;
+  const inChat = !hasTasks || tasks.panel.view === "conversation" || !!agentPrefillPrompt;
   // Tokens belongs to Designer: its side panel is the Canvas chat, never the Code one.
   const showTokensChat = inTokens && tokensChatOpen;
   const [tokenFilter, setTokenFilter] = useState("");
@@ -360,7 +380,7 @@ export default function App() {
       setCodePage(code.permissions.length && page === "components" ? "browser" : page);
       if (code.permissions.length) {
         setChatCollapsed(false);
-        if (activeTab !== "code") tasks.show({ view: "conversation" });
+        if (activeTab !== "code" || page === "components") tasks.show({ view: "conversation" });
       }
     }
     setActiveTab(viewTabs[view]);
@@ -391,7 +411,10 @@ export default function App() {
   }, [inTokens]);
   useEffect(() => {
     if (code.permissions.length) {
-      setCodePage((page) => (page === "components" ? "browser" : page));
+      if (codePage === "components") {
+        setCodePage("browser");
+        tasks.show({ view: "conversation" });
+      }
       setChatCollapsed(false);
     }
   }, [code.permissions.length]);
@@ -861,6 +884,8 @@ export default function App() {
   /** Another folder is open in the same project. */
   const enterFolder = (next: WorkspaceSnapshot, warning: string | null) => {
     if (warning) notify(warning);
+    setFolderChanged(true);
+    setPickedLayer(null);
     setProjectRevision((revision) => revision + 1);
     setRequestedCodeFile(null);
     setDraftCodeConnect(null);
@@ -891,6 +916,7 @@ export default function App() {
     setProjectPath(path);
     setProjectRevision((revision) => revision + 1);
     setEntry(path ? { path, origin, created, decided: created || saved !== null } : null);
+    setFolderChanged(false);
     setChosen(false);
     setCodePage("browser");
     setCanvasPage("canvas");
@@ -1320,7 +1346,7 @@ export default function App() {
     if (agentBusy) { notify("Aguarde o agente antes de trocar de projeto."); return; }
     try {
       const dir = await pickDirectoryDialog("Selecionar repositório React / Design System");
-      if (!dir) return;
+      if (!dir || !await leaveQueue()) return;
       const snap = await api.setTargetRepository(dir);
       setProjectRevision((revision) => revision + 1);
       void refreshTokens();
@@ -1392,6 +1418,7 @@ export default function App() {
       taskKind?: AgentTaskKind;
     },
   ) => {
+    if (refusesRequest()) return;
     setAgentPrefillPrompt(text);
     setAgentPrefillOptions({
       attach: options?.attach,
@@ -1405,13 +1432,10 @@ export default function App() {
   };
 
   const handleInspectSite = (element?: InspectedElement | null) => {
-    showView("developer", { codePage: "browser" });
-    if (codeBrowserShared) {
-      const live = code.session.connected ? code.session.mcpLive : braidMcp;
-      const measure = Boolean(live && codeScreenTicked && selectionSize(selectedNode));
-      setAgentPrefillOptions({ taskKind: "general" });
-      setAgentPrefillPrompt(buildInspectPrompt({ measure, element }));
-    }
+    if (!codeBrowserShared) return showView("developer", { codePage: "browser" });
+    const live = code.session.connected ? code.session.mcpLive : braidMcp;
+    const measure = Boolean(live && codeScreenTicked && selectionSize(selectedNode));
+    prepareCodePrompt(buildInspectPrompt({ measure, element }));
   };
 
   const handleOpenBrowserOrInspect = () => {
@@ -1427,13 +1451,14 @@ export default function App() {
       typography: "Revise a família, o peso, o tamanho e as quebras de linha dos textos",
       color: "Confira as cores, opacidades e vínculos com os tokens do tema",
     };
+    if (refusesRequest()) return;
     try {
       await api.reportVisualIssue(issue);
-      setAgentPrefillOptions({ attach: true, taskKind: "general" });
-      setAgentPrefillPrompt(
-        `${review[issue]} em “${selectedNode?.name}” conforme o Figma. Corrija a implementação e confira no navegador. `,
-      );
       notify("Revisão registrada nas skills. Confira o pedido antes de enviar.");
+      prepareCodePrompt(
+        `${review[issue]} em “${selectedNode?.name}” conforme o Figma. Corrija a implementação e confira no navegador. `,
+        { attach: true },
+      );
     } catch (error) {
       notify(String(error));
     }
@@ -1493,6 +1518,7 @@ export default function App() {
     figmaName: string,
     componentKey: string | null
   ) => {
+    if (refusesRequest()) return;
     const match = findFigmaNodeForPreview(workspace?.documents ?? [], componentKey, figmaName);
     const source = match && workspace?.documents.find(d => d.name === match.docName && findRootFrameForNode(d, match.node.id));
     if (match && source) {
@@ -1735,6 +1761,7 @@ export default function App() {
                 prefillOptions={canvasPrefill?.options}
                 onClearPrefill={() => setCanvasPrefill(null)}
                 onCodeTask={(text, options) => {
+                  if (refusesRequest()) return;
                   if (options.attach) setSelectedNodeId(selectedFrameId);
                   prepareCodePrompt(text, options);
                 }}
@@ -1779,11 +1806,11 @@ export default function App() {
                     docId={selectedDocId} frame={rootFrame} selection={selectedNode} start={collapseButton} />
                 ) : (
                   <TaskList controller={tasks} openId={workspace.task?.id ?? null} wait={taskWait} start={collapseButton}
-                    notice={taskNotice(true, agentBusy, canvas.permissions.length + code.permissions.length)} />
+                    notice={taskNotice(true, agentBusy, code.permissions.length + Number(screenQueue.queue?.status === "stopped"))} />
                 )}
                 {/* Only hidden: the draft, the scroll and a running answer stay. */}
                 <div className={inChat ? "flex min-h-0 flex-1 flex-col [&>.agent-chat]:flex-1" : "hidden"}>
-                  {inChat && workspace.targetRepoPath && <TaskHeader task={workspace.task} onBack={tasks.back} />}
+                  {inChat && hasTasks && <TaskHeader key={workspace.task?.id} task={workspace.task} onBack={tasks.back} />}
                   <ScreenQueueBar controller={screenQueue} />
                   <AgentPanel
                     key={projectScope}
@@ -1910,10 +1937,12 @@ export default function App() {
               onRetry={refreshTokens}
               notify={notify}
               onUseInAgent={() => {
+                if (refusesRequest()) return;
                 setSelectedNodeId(selectedFrameId);
                 prepareCodePrompt(colorReview, { attach: true });
               }}
               onAskDevinTokens={(kind, text) => {
+                if (refusesRequest()) return;
                 // The Canvas session cannot write files, so configuring is Code's work.
                 if (kind === "tokens_configure") {
                   prepareCodePrompt(text, { attach: false, taskKind: kind });
@@ -1957,10 +1986,15 @@ export default function App() {
             devServer={devServer}
             runner={runner}
             created={createdHere}
+            folderChanged={folderChanged}
             docId={selectedDocId}
             selection={selectedNode}
             attached={codeScreenAttached}
-            onRequestSent={showConversation}
+            onSendRequest={(request) => {
+              if (refusesRequest()) return;
+              void code.send(request, null, code.session.connected ? code.session.isMock : workspace.acpConfig.useMockAgent);
+              showConversation();
+            }}
             busyElsewhere={canvas.busy}
             visible={activeTab === "code"}
             page={codePage}
@@ -1968,16 +2002,13 @@ export default function App() {
             shared={codeBrowserShared}
             onShared={setCodeBrowserShared}
             onPage={codeView}
-            onPrepare={(text) => {
-              setAgentPrefillOptions({ taskKind: "general" });
-              setAgentPrefillPrompt(text);
-            }}
+            onPrepare={(text) => prepareCodePrompt(text, { page: codePage })}
             onSelectRepo={handleSelectRepo}
             onSwitchRepository={(snapshot, warning) => {
               enterFolder(snapshot, warning);
-              // An experiment has no tasks.
               tasks.show({ view: "conversation" });
             }}
+            onExperiment={() => setExperiment(workspace.targetRepoPath)}
             onCapture={({ workspace, docId, frameId, truncated }) => {
               setWorkspace(workspace);
               setSelectedDocId(docId);
