@@ -81,19 +81,27 @@ const checkout = { id: "1:1", name: "Checkout", x: 0, y: 0, children: [{ id: "1:
 const login = { id: "2:1", name: "Login", x: 500, y: 0 };
 
 test("the different screens come in the order of the pages, whatever each reading changes", () => {
+  const ids = (...versions) => differentScreens(...versions).map(({ id }) => id);
   const task = version("t", [[checkout], [login]]);
   // The keys of a map come in another order each time, and a frame moved in the page looks the same.
   const same = { ...checkout, x: 90, children: [{ ...checkout.children[0], boundVariables: { b: "2", a: "1" } }, checkout.children[1]] };
-  assert.deepEqual(differentScreens(task, version("b", [[same], [login]])), []);
+  assert.deepEqual(ids(task, version("b", [[same], [login]])), []);
   const inside = { ...checkout, children: [checkout.children[0], { ...checkout.children[1], name: "Comprar" }] };
-  const base = version("b", [[inside], [{ ...login, name: "Entrar" }]]);
-  assert.deepEqual(differentScreens(task, base), ["1:1", "2:1"]);
-  // A screen that only one of them has. The ones of the task come first.
-  assert.deepEqual(differentScreens(task, version("b", [[checkout]])), ["2:1"]);
-  assert.deepEqual(differentScreens(version("t", [[checkout]]), version("b", [[login]])), ["1:1", "2:1"]);
+  assert.deepEqual(ids(task, version("b", [[inside], [{ ...login, name: "Entrar" }]])), ["1:1", "2:1"]);
+  assert.deepEqual(ids(version("t", [[checkout]]), version("b", [[login]])), ["1:1", "2:1"]);
   // A layer that moved inside the screen is a difference.
   const moved = { ...checkout, children: [checkout.children[0], { ...checkout.children[1], x: 9 }] };
-  assert.deepEqual(differentScreens(task, version("b", [[moved], [login]])), ["1:1"]);
+  assert.deepEqual(ids(task, version("b", [[moved], [login]])), ["1:1"]);
+});
+
+test("a different screen tells its name, the only version that has it, and whether only names changed", () => {
+  const renamed = { ...checkout, children: [checkout.children[0], { ...checkout.children[1], name: "Comprar" }] };
+  const receipt = { id: "3:1", name: "Recibo" };
+  assert.deepEqual(differentScreens(version("t", [[checkout, login]]), version("b", [[renamed, receipt]])), [
+    { id: "1:1", name: "Checkout", only: null, looksSame: true },
+    { id: "2:1", name: "Login", only: "task", looksSame: false },
+    { id: "3:1", name: "Recibo", only: "base", looksSame: false },
+  ]);
 });
 
 test("the layers that differ are counted once each", () => {

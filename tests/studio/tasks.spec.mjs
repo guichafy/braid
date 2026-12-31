@@ -1957,7 +1957,8 @@ test("a text conflict solved in the editor is confirmed by the person", async ({
   expect(await read(page, "resolvedConflicts")).toEqual([{ path: "src/Login.tsx", side: "edited", discard: [] }]);
 });
 
-/** Two versions of the design of the project: only the title of the second screen is another one. */
+/** Two versions of the design of the project. The first screen only has another name for a layer, and the second one
+ * another size and no title. */
 async function twoVersions(page) {
   await page.evaluate(() => {
     const [ours] = window.projectDocuments.documents;
@@ -1965,6 +1966,7 @@ async function twoVersions(page) {
     ours.pages[0].children[1].children = [structuredClone(ours.pages[0].children[0].children[0])];
     ours.pages[0].children[1].children[0].id = "1:4";
     Object.assign(theirs, { docId: "main", id: "main" });
+    theirs.pages[0].children[0].children[0].name = "Cabeçalho";
     Object.assign(theirs.pages[0].children[1], { width: 200, height: 600 });
     theirs.pages[0].children.push({ ...structuredClone(theirs.pages[0].children[0]), id: "2:1", name: "Recibo" });
     window.figVersions = { task: ours, base: theirs };
@@ -1982,8 +1984,10 @@ test("a .fig conflict shows both versions side by side with their names", async 
   const [ours, theirs] = [task, base].map((side) => side.getByRole("img"));
   await expect(ours).toHaveAccessibleName("Login na versão da tarefa, 400 × 300, com 2 camadas");
   await expect(theirs).toHaveAccessibleName("Login na versão de main, 200 × 600, com 1 camada");
-  // The screen “Checkout” is the same in both, and “Recibo” is only in one.
-  await expect(panel(page)).toContainText("2 telas são diferentes. Esta é a primeira: “Login”, com 2 camadas diferentes.");
+  // The two of “Checkout” look the same, and this one does not.
+  await expect(panel(page)).toContainText("3 telas são diferentes. Aqui está “Login”, com 2 camadas diferentes.");
+  await expect(panel(page).getByRole("list", { name: "Outras telas diferentes" }).getByRole("listitem"))
+    .toHaveText(["Checkout, só com nomes diferentes", "Recibo, só na versão de main"]);
   await expect(task).toContainText("120 KB, 2 telas");
   await expect(base).toContainText("98 KB, 3 telas");
   // Side by side, and at the same scale.
@@ -2008,6 +2012,31 @@ test("a .fig conflict shows both versions side by side with their names", async 
   await expect(conflict(page, "design/Telas.fig")).toHaveCount(0);
   await expect(conflict(page, "design/Outro.fig")).toBeFocused();
   expect(await read(page, "resolvedConflicts")).toEqual([{ path: "design/Telas.fig", side: "base", discard: [] }]);
+});
+
+test("a .fig is read again when the first click may have saved it", async ({ page }) => {
+  await twoVersions(page);
+  await updateLogin(page, [{ path: "design/Telas.fig", kind: "fig" }]);
+  const task = panel(page).getByRole("figure", { name: "Versão da tarefa" });
+  await expect(task).toContainText("120 KB");
+  // What was not saved goes to the file with the first operation, and is in none of the sides.
+  await page.evaluate(() => { window.editedFiles = ["design/Telas.fig"]; window.figOnDisk = { taskSize: 160_000 }; });
+  await button(panel(page), "Manter a versão de main").click();
+  await expect(losing(page)).toContainText("design/Telas.fig");
+  await expect(task).toContainText("160 KB");
+  await button(losing(page), "Voltar").click();
+  await expect(button(panel(page), "Manter a versão de main")).toBeFocused();
+  await expect(task.getByRole("img")).toBeVisible();
+  expect(await read(page, "figRequests")).toHaveLength(2);
+});
+
+test("a .fig with only other names says so", async ({ page }) => {
+  await twoVersions(page);
+  await page.evaluate(() => { for (const { pages } of Object.values(window.figVersions)) pages[0].children.length = 1; });
+  await updateLogin(page, [{ path: "design/Telas.fig", kind: "fig" }]);
+  await expect(panel(page)).toContainText("1 tela é diferente: “Checkout”, só com nomes diferentes.");
+  await expect(panel(page).getByRole("figure").getByRole("img")).toHaveCount(2);
+  await expect(panel(page).getByRole("list", { name: "Outras telas diferentes" })).toHaveCount(0);
 });
 
 test("a .fig without a screen to compare is told by its name, size and screens", async ({ page }) => {
@@ -2041,10 +2070,10 @@ test("the version of the task that is on screen is the one on disk, also after t
   await conflict(page, "design/Telas.fig").click();
   const task = panel(page).getByRole("figure", { name: "Versão da tarefa" });
   await expect(task).toContainText("130 KB");
-  /** Writes the file as another one, with another name in its first screen. */
+  /** Writes the file as another one, with another name in the screen that is shown. */
   const write = (taskSize) => page.evaluate((taskSize) => {
     const doc = structuredClone(window.figOnDisk.task ?? window.figVersions.task);
-    doc.pages[0].children[0].name = `Login de ${taskSize} bytes`;
+    doc.pages[0].children[1].name = `Login de ${taskSize} bytes`;
     window.figOnDisk = { task: doc, taskSize };
   }, taskSize);
   await openDesigner(page);
