@@ -10,7 +10,13 @@ export function compatibilityInputs(env) {
     BRAID_SOURCE_FIG: env.BRAID_SOURCE_FIG ?? original,
     BRAID_SELECTION_FIG: env.BRAID_SELECTION_FIG ?? join(figma, "selecao.fig"),
     BRAID_CLIPBOARD: env.BRAID_CLIPBOARD ?? join(figma, "selecao.clipboard.html"),
+    BRAID_PROTOTYPE_DIR: env.BRAID_PROTOTYPE_DIR ?? join(figma, "prototipo"),
   };
+}
+
+/** Only the `prototype` suite writes files. The others read the ones that are already there. */
+export function testFilters(suite, filters) {
+  return suite === "prototype" ? ["write_prototype_files", "--nocapture"] : ["--skip", "write_prototype_files", ...filters];
 }
 
 if (import.meta.filename === process.argv[1]) {
@@ -18,12 +24,13 @@ if (import.meta.filename === process.argv[1]) {
   const targets = {
     all: ["figma_compat"],
     figma: ["figma_compat"],
+    prototype: ["figma_compat"],
   };
   const result = spawnSync("cargo", [
     "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked",
     "--features", "integration-inputs", "--no-fail-fast",
     ...targets[suite].flatMap(target => ["--test", target]),
-    "--", "--ignored", ...filters,
+    "--", "--ignored", ...testFilters(suite, filters),
   ], {
     stdio: "inherit",
     env: { ...process.env, ...compatibilityInputs(process.env) },

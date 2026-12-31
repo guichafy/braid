@@ -1332,6 +1332,7 @@ fn build_ds_component_instance(
             source_doc_id: None,
             overrides,
             component_prop_values: HashMap::new(),
+            scale_factor: None,
         }),
         bound_variables,
         vector_paths: vec![],

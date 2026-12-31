@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as prototype from "../src/lib/prototype.ts";
-import { afterSwap, back, canPlay, dragFrom, fire, fireAt, flowsOf, follow, hotspotsOf, isEditable, newLink, nextScreenX, prototypeWarnings, screenOf, releaseHeld, screensOf, shownScreen, start, startingScreen, startsOf, targetsOf, timersOf, transitionFrames } from "../src/lib/prototype.ts";
+import { afterSwap, back, canPlay, dragFrom, fire, fireAt, flowsOf, follow, hotspotsOf, isEditable, newLink, nextScreenX, prototypeWarnings, screenOf, releaseHeld, screensOf, shownScreen, start, startingScreen, startsOf, stepTo, targetsOf, timersOf, transitionFrames } from "../src/lib/prototype.ts";
 
 const node = (id, fields = {}) => ({ id, name: id, nodeType: "FRAME", visible: true, x: 0, y: 0, width: 100, height: 200, children: [], ...fields });
 const link = (destinationId, fields = {}) => ({ ...newLink(destinationId), id: `link-${destinationId}`, ...fields });
@@ -107,6 +107,8 @@ test("overlays stack and swap above the base, and Back dismisses one before navi
   const home = click(help, "help");
   assert.deepEqual(home.overlays, []);
   assert.equal(back(home).current, "base");
+  const arrow = stepTo(help, "home", file);
+  assert.deepEqual([arrow.current, arrow.overlays], ["home", []], "the arrows leave the overlays behind too");
   assert.equal(follow(base, replace).current, "help");
   assert.deepEqual(file, before);
 });
@@ -333,7 +335,42 @@ test("hover and press go back when they end, unless something else changed the v
   assert.equal(active(releaseHeld(left, file, "ON_PRESS")), "off", "left while pressed");
   const on = fire(over, file, PATH, "ON_CLICK");
   assert.equal(active(releaseHeld(on, file, "ON_HOVER", ["tela"])), "on");
-  assert.equal(active(back(follow(over, link("b")))), "off", "leaving the screen ends the hover");
+  assert.equal(active(back(follow(over, link("b"), file), file)), "off", "leaving the screen ends the hover");
+});
+
+test("leaving two nested layers that swap the same instance brings the first variant back", () => {
+  const { file, state, active } = play(["off", 0, [swap("ON_HOVER", "over")]], ["over", 0, [], [swap("ON_HOVER", "deep")]], ["deep", 0, []]);
+  const deep = fireAt(fireAt(state, file, "i", "ON_HOVER"), file, "i/over-knob", "ON_HOVER");
+  assert.equal(active(deep), "deep");
+  const left = releaseHeld(deep, file, "ON_HOVER", ["tela"]);
+  assert.deepEqual([active(left), left.held], ["off", []]);
+  assert.equal(active(releaseHeld(deep, file, "ON_HOVER", ["tela", "i"])), "over", "only the inner layer was left");
+});
+
+test("a click that chooses the variant of a press that is still held stays when the press ends", () => {
+  const { file, state, active } = play(
+    ["off", 0, [swap("ON_PRESS", "over")]], ["over", 0, [], [swap("ON_PRESS", "deep")]], ["deep", 0, [swap("ON_CLICK", "over")]],
+  );
+  const both = fireAt(fireAt(state, file, "i", "ON_PRESS"), file, "i/over-knob", "ON_PRESS");
+  assert.equal(active(both), "deep");
+  const clicked = fireAt(both, file, "i", "ON_CLICK");
+  assert.deepEqual([active(clicked), active(releaseHeld(clicked, file, "ON_PRESS")), active(back(follow(clicked, link("b"), file), file))], ["over", "over", "over"]);
+});
+
+test("a gesture ends without an error when the editor deleted or detached its instance", () => {
+  for (const [trigger, layer] of [["ON_HOVER", "i"], ["ON_PRESS", "i-knob"]]) {
+    const { file, state } = play(["off", 0, [swap(trigger, "over")], [swap(trigger, "over")]], ["over", 0, []]);
+    const held = fireAt(state, file, layer, trigger);
+    assert.equal(held.held.length, 1);
+    for (const edit of [() => [], ([host]) => [{ ...host, nodeType: "FRAME", instanceRef: null }]]) {
+      const edited = structuredClone(file);
+      const screen = screensOf(edited).find((item) => item.id === "tela");
+      screen.children = edit(screen.children);
+      const after = releaseHeld(held, edited, trigger, ["tela"]);
+      assert.deepEqual([after.held, after.variants], [[], {}]);
+      assert.deepEqual(shownScreen(edited, after), screen);
+    }
+  }
 });
 
 test("a hover or a press on a layer inside the instance also goes back", () => {
@@ -344,7 +381,7 @@ test("a hover or a press on a layer inside the instance also goes back", () => {
     assert.equal(over.held.length, 1);
     assert.equal(active(releaseHeld(over, file, trigger, ["tela", "i", "i/over-knob"])), "over", "still inside the layer that took its place");
     assert.equal(active(releaseHeld(over, file, trigger, ["tela", "i"])), "off");
-    assert.equal(active(back(follow(over, link("b")))), "off");
+    assert.equal(active(back(follow(over, link("b"), file), file)), "off");
   }
 });
 

@@ -142,7 +142,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const activeOverlay = useMemo(() => top ? shownScreen(doc, state) : null, [doc, top, state.variants, state.local]);
   useLayoutEffect(() => {
     if (top && !activeOverlay) {
-      apply(back);
+      apply((old) => back(old, doc));
       setClosing(undefined);
     }
   }, [top, activeOverlay]);
@@ -166,9 +166,9 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const index = sequence.findIndex((screen) => screen.id === state.current);
   const step = (delta: number) => {
     const next = sequence[index + delta];
-    if (next) apply((old) => stepTo(old, next.id));
+    if (next) apply((old) => stepTo(old, next.id, doc));
   };
-  const goBack = () => top || state.history.length ? apply(back) : step(-1);
+  const goBack = () => top || state.history.length ? apply((old) => back(old, doc)) : step(-1);
   const changeHints = (value: string) => {
     setHints(value);
     setReveal(false);
@@ -342,7 +342,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       <PlaybackOverlay key={key} entry={entry} screen={screen} viewport={viewport} scale={scale} active={active}
         bindDragAnimations={bindDragAnimations}
         entered={() => setEntered((old) => [...latest.current.overlays.filter((item) => item !== entry && old.includes(item)), entry])}
-        dismiss={() => apply(back)} closing={leaving ? () => setClosing(undefined) : undefined}>
+        dismiss={() => apply((old) => back(old, doc))} closing={leaving ? () => setClosing(undefined) : undefined}>
         <div tabIndex={-1} className="absolute inset-0 outline-none" data-playing={active ? "" : undefined}>
           <Screen screen={screen} images={doc.images} scale={scale} hotspots={leaving ? NO_HOTSPOTS : hotspotsFor(screen)} />
         </div>

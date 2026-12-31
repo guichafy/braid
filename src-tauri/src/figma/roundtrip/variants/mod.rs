@@ -227,11 +227,12 @@ fn write_text_style(edit: &mut Map<String, Value>, base: &TextStyle, text: &Text
     });
 }
 
+fn unbound(paints: &[Paint]) -> Vec<Paint> {
+    paints.iter().cloned().map(|p| Paint { bound_variable: None, ..p }).collect()
+}
+
 /// Bring the appearance of a layer into its override.
 fn write_look(edit: &mut Map<String, Value>, base: &FigNode, node: &FigNode, schema: &KiwiSchema, saving: bool) {
-    let shape = |paints: &[Paint]| -> Vec<Paint> {
-        paints.iter().cloned().map(|p| Paint { bound_variable: None, ..p }).collect()
-    };
     for (key, style_key, legacy_key, base_style, node_style, old, new) in [
         ("fillPaints", "styleIdForFill", "inheritFillStyleID", &base.fill_style, &node.fill_style, &base.fills, &node.fills),
         ("strokePaints", "styleIdForStrokeFill", "inheritFillStyleIDForStroke", &base.stroke_style, &node.stroke_style, &base.strokes, &node.strokes),
@@ -255,7 +256,7 @@ fn write_look(edit: &mut Map<String, Value>, base: &FigNode, node: &FigNode, sch
                 edit.remove("inheritFillStyleIDForBackground");
             }
         }
-        let saved = edit.get(key).is_some_and(|v| shape(&parse_paints(Some(v))) == shape(new));
+        let saved = edit.get(key).is_some_and(|v| unbound(&parse_paints(Some(v))) == unbound(new));
         set(edit, key, saved, !detaches && old == new, paints_to_kiwi(new, schema));
     }
     for (key, old, new) in [("opacity", base.opacity, node.opacity), ("strokeWeight", base.stroke_weight, node.stroke_weight)] {
@@ -495,6 +496,24 @@ fn definitions(
     items
 }
 
+/// Styles that only the root override of the file has. The reader leaves them out, so the instance
+/// does not show them, but they are still the ones of the paints that nobody edited.
+fn unread_styles(root: &Value, master: &FigNode, instance: &FigNode) -> Vec<(String, Value)> {
+    let mut styles = Vec::new();
+    for (key, style_keys, base, shown, base_style, style) in [
+        ("fillPaints", &["styleIdForFill", "inheritFillStyleID", "inheritFillStyleIDForBackground"][..],
+            &master.fills, &instance.fills, &master.fill_style, &instance.fill_style),
+        ("strokePaints", &["styleIdForStrokeFill", "inheritFillStyleIDForStroke"][..],
+            &master.strokes, &instance.strokes, &master.stroke_style, &instance.stroke_style),
+    ] {
+        let saved = root.get(key).map_or_else(|| base.clone(), |paints| parse_paints(Some(paints)));
+        if base_style.is_none() && style.is_none() && unbound(&saved) == unbound(shown) {
+            styles.extend(style_keys.iter().filter_map(|key| Some((key.to_string(), root.get(*key)?.clone()))));
+        }
+    }
+    styles
+}
+
 fn bind<'a>(
     change: &mut Value,
     instance: &'a FigNode,
@@ -506,8 +525,9 @@ fn bind<'a>(
     let symbol = (pairing.symbol)(master);
     prototype::write_settings(change.as_object_mut().unwrap(), Some(&master.playback), &instance.playback, schema);
     // Overrides of another component would point to layers that no longer exist.
-    let mut kept = match &change["symbolData"] {
-        data if data["symbolID"] == symbol => data["symbolOverrides"].as_array().cloned().unwrap_or_default(),
+    let same_component = change["symbolData"]["symbolID"] == symbol;
+    let mut kept = match &change["symbolData"]["symbolOverrides"] {
+        Value::Array(edits) if same_component => edits.clone(),
         _ => Vec::new(),
     };
     let order: Vec<Value> = kept.iter().map(|edit| edit["guidPath"].clone()).collect();
@@ -528,6 +548,7 @@ fn bind<'a>(
         rewritten.extend(CORNERS);
     }
     let mut root = take(json!({"guids":[(pairing.key)(master)]}), &rewritten);
+    let unread = unread_styles(&root, master, instance);
     // Figma reads these fields from the override, so an edit has to reach it as well.
     for (key, value) in root.as_object_mut().unwrap() {
         if key == "guidPath" || prototype::is_link_field(key) {
@@ -551,6 +572,7 @@ fn bind<'a>(
     write_look(root.as_object_mut().unwrap(), master, instance, schema, pairing.saving);
     prototype::write_settings(root.as_object_mut().unwrap(), Some(&master.playback), &instance.playback, schema);
     if pairing.saving {
+        root.as_object_mut().unwrap().extend(unread);
         // Figma also reads root instance style overrides directly from the INSTANCE NodeChange.
         for (style_key, legacy_key, base_style, inst_style) in [
             ("styleIdForFill", "inheritFillStyleID", &master.fill_style, &instance.fill_style),
@@ -579,6 +601,7 @@ fn bind<'a>(
     }
     let laid_out = change["derivedSymbolData"].as_array().cloned().unwrap_or_default();
     let mut derived = Vec::new();
+    let mut replaced = Vec::new();
     for pair in pairing.layers(master, instance) {
         let [inherited, links] = pairing.links(&pair);
         let Pair { path, nested, base, look, child, .. } = pair;
@@ -633,10 +656,14 @@ fn bind<'a>(
         prototype::write_settings(fields, Some(&base.playback), &child.playback, schema);
         write_identity(fields, base, child);
         write_grid_and_control(fields, child, Some(base), schema);
+        let before = fields.get("overriddenSymbolID").cloned();
         match (pairing.component)(child).filter(|_| nested && symbol_of(child) != symbol_of(base)) {
             Some(other) => fields.insert("overriddenSymbolID".into(), (pairing.symbol)(other)),
             None => fields.remove("overriddenSymbolID"),
         };
+        if fields.get("overriddenSymbolID") != before.as_ref() {
+            replaced.push(path["guids"].clone());
+        }
         let same_size = child.width == base.width && child.height == base.height;
         if !shows(&edit) {
             // A size that Figma calculated must not become a fixed size.
@@ -653,6 +680,14 @@ fn bind<'a>(
     }
     if pairing.saving {
         edits.append(&mut kept);
+        // Figma also calculates layers that the editor does not show. Those of a component that left are gone.
+        let gone = |entry: &Value| {
+            let path = entry["guidPath"]["guids"].as_array().map_or(&[][..], Vec::as_slice);
+            replaced.iter().filter_map(Value::as_array).any(|outer| path.starts_with(outer))
+                || derived.iter().any(|layout| layout["guidPath"] == entry["guidPath"])
+        };
+        let others: Vec<Value> = laid_out.iter().filter(|entry| same_component && !gone(entry)).cloned().collect();
+        derived.extend(others);
     }
     edits.sort_by_key(|edit| order.iter().position(|path| *path == edit["guidPath"]).unwrap_or(order.len()));
     if let Some(entries) = change.get_mut("pluginData").and_then(Value::as_array_mut) {
@@ -673,6 +708,12 @@ fn bind<'a>(
     }
     change["type"] = json!("INSTANCE");
     prototype::write_links(change.as_object_mut().unwrap(), &prototype::adopt(&instance.interactions, &master.interactions), schema);
+    if instance.interactions.is_empty() && !master.interactions.is_empty() {
+        prototype::write_no_links(change.as_object_mut().unwrap(), schema);
+    }
+    if pairing.saving && !same_component {
+        prototype::replace_component_settings(change.as_object_mut().unwrap(), instance, schema);
+    }
     if let Some(link) = &instance.instance_ref {
         if !link.component_prop_values.is_empty()
             && schema_message_has_field(schema, "NodeChange", "pluginData")
@@ -688,7 +729,7 @@ fn bind<'a>(
     data["symbolID"] = symbol;
     data["symbolOverrides"] = json!(edits);
     if data["uniformScaleFactor"].is_null() {
-        data["uniformScaleFactor"] = json!(1.0);
+        data["uniformScaleFactor"] = json!(instance.instance_ref.as_ref().and_then(|link| link.scale_factor).unwrap_or(1.0));
     }
     change["derivedSymbolData"] = json!(derived);
     change["derivedSymbolDataLayoutVersion"] = json!(3);
@@ -1207,16 +1248,19 @@ impl Expander<'_> {
     }
 }
 
-/// Bring only the links of an instance into the older overrides that have them. They stop counting
-/// when an edit moves the component to the current format, even if nobody edited the instance.
-fn update_older_links<'a>(change: &mut Value, instance: &'a FigNode, master: &'a FigNode, pairing: &Pairing<'a, '_>, schema: &KiwiSchema) {
+/// Bring the links of an instance into the overrides that the edited component breaks, even if nobody
+/// edited the instance. The others stay as they are in the file.
+fn update_links<'a>(change: &mut Value, instance: &'a FigNode, master: &'a FigNode, pairing: &Pairing<'a, '_>, schema: &KiwiSchema) {
     let own = prototype::adopt(&instance.interactions, &master.interactions);
     let mut layers = vec![(vec![(pairing.key)(master)], [master.interactions.clone(), own.clone()])];
     layers.extend(pairing.layers(master, instance).iter().map(|pair| (pair.path.clone(), pairing.links(pair))));
     let mut root_changed = false;
-    for edit in change["symbolData"]["symbolOverrides"].as_array_mut().into_iter().flatten().filter(|edit| prototype::has_legacy(edit)) {
+    for edit in change["symbolData"]["symbolOverrides"].as_array_mut().into_iter().flatten().filter(|edit| prototype::has_links(edit)) {
         let Some(at) = layers.iter().position(|(path, _)| edit["guidPath"]["guids"] == json!(path)) else { continue };
         let [inherited, links] = &layers[at].1;
+        if !prototype::loses_component(edit, inherited) {
+            continue;
+        }
         let was = edit.clone();
         prototype::write_override(edit.as_object_mut().unwrap(), inherited, links, schema);
         root_changed |= at == 0 && *edit != was;
@@ -1288,11 +1332,11 @@ pub(super) fn update_saved_instances(
         }
         let mut children = Vec::new();
         walk(n, &mut children);
-        if c["symbolData"]["symbolOverrides"].as_array().into_iter().flatten().any(prototype::has_legacy)
+        if c["symbolData"]["symbolOverrides"].as_array().into_iter().flatten().any(prototype::has_links)
             && std::iter::once(master.id.as_str()).chain(children.iter().filter_map(|node| symbol_of(node)))
                 .any(|id| edited.contains(id))
         {
-            update_older_links(c, n, master, &pairing, schema);
+            update_links(c, n, master, &pairing, schema);
         }
         if mutated.contains(&n.id)
             || !archived.contains(&n.id)

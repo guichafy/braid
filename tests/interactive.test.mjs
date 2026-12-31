@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { completesDrag, counterpart, layerTrail, materialize, swapHost, variantsFor } from "../src/lib/interactive.ts";
 
@@ -49,16 +50,15 @@ test("the place of the instance in its parent survives the swap: the scroll that
   assert.deepEqual(of("b"), { scrollBehavior: undefined, isMask: undefined, maskType: undefined });
 });
 
-test("text, pictures, size and layers changed in the instance survive the swap", () => {
+test("words and layers changed in the instance survive the swap, and the fill and the size that the variants do not share do not", () => {
   const photo = [{ paintType: "IMAGE", imageHash: "foto", visible: true, opacity: 1 }];
   const own = button("a", { width: 160, fills: photo });
   Object.assign(own.children[0], { name: "Título", width: 140, opacity: 0.5, text: { characters: "Pagar", fontSize: 12 } });
   const screen = node("screen", "Tela", { children: [own] });
   const a = find(materialize(screen, file(screen), { a: "on" }), "a");
-  assert.equal(a.width, 180, "60 pixels wider than the component, as before");
-  assert.deepEqual(a.fills, photo);
+  assert.deepEqual([a.width, a.fills], [120, on.fills]);
   const [label] = a.children;
-  assert.deepEqual([label.text.characters, label.name, label.x, label.width, label.opacity], ["Pagar", "Título", 20, 140, 0.5]);
+  assert.deepEqual([label.text.characters, label.name, label.x, label.width, label.opacity], ["Pagar", "Título", 20, 80, 0.5]);
 });
 
 test("a centered instance grows around its center and a layer on the right keeps its margin", () => {
@@ -101,6 +101,16 @@ test("a layer inside a variant swaps the instance around it and each picture fol
   const ids = [];
   (function visit(item) { ids.push(item.id); item.children.forEach(visit); })(materialize(node("two", "Duas", { children: [screen, { ...screen.children[0], id: "d" }] }), doc, { c: "s2", d: "s2" }));
   assert.equal(new Set(ids).size, ids.length);
+});
+
+test("the actions of an instance stay when only their content differs from the component", () => {
+  const sets = (floatValue) => link("ON_CLICK", null, { id: "click", action: "SET_VARIABLE", source: { actions: [{ connectionType: "SET_VARIABLE", targetVariableData: { value: { floatValue } } }] } });
+  const [rest, hover] = ["rest", "hover"].map((id) => symbol(id, `Estado=${id}`, { interactions: [sets(1)] }));
+  const own = instance("own", "Botão", rest, { interactions: [sets(7)] });
+  const screen = node("screen", "Tela", { children: [own, instance("same", "Botão", rest)] });
+  const doc = { pages: [node("page", "Telas", { nodeType: "CANVAS", children: [screen, set("set", "Botão", rest, hover)] })] };
+  const shown = materialize(screen, doc, { own: "hover", same: "hover" });
+  assert.deepEqual(shown.children.map((item) => item.interactions[0].source.actions[0].targetVariableData.value.floatValue), [7, 1]);
 });
 
 test("a layer can swap itself, inside a swapped component too, and keeps its own links", () => {
@@ -148,3 +158,37 @@ test("a released drag completes from halfway or with a recent flick toward the d
   assert.equal(completesDrag(0.1, -600, flick.map(({ at, time }) => ({ at: -at, time })), 55), true, "a flick to the left");
   assert.equal(completesDrag(0, 600, [], 10), false);
 });
+
+const shared = JSON.parse(readFileSync(new URL("./variant-cases.json", import.meta.url), "utf8"));
+/** A layer of the shared cases with the fields it leaves out. Rust reads the same file. */
+const complete = (layer, fields = {}) => {
+  const out = { ...structuredClone(shared.layer), ...fields, ...layer };
+  if (out.nodeType === "TEXT") out.text = { ...shared.text, ...layer.text };
+  for (const field of ["autoLayout", "instanceRef"]) if (layer[field]) out[field] = { ...shared[field], ...layer[field] };
+  if (out.interactions) out.interactions = out.interactions.map((item) => ({ ...shared.link, ...item }));
+  return { ...out, children: out.children.map((child) => complete(child)) };
+};
+/** Only the fields that `wanted` has, so that a difference shows both sides whole. */
+const pick = (actual, wanted) => {
+  if (Array.isArray(wanted)) return wanted.length ? actual?.map((item, index) => pick(item, wanted[index])) : actual ?? [];
+  if (!wanted || typeof wanted !== "object") return actual;
+  return Object.fromEntries(Object.keys(wanted).map((key) => [key, pick(actual?.[key], wanted[key])]));
+};
+
+for (const { name, components = [], from, to, instance: host, expected, playback } of shared.cases) {
+  test(`shared variant case: ${name}`, () => {
+    const symbols = [from, to].map((variant, index) => {
+      const Estado = ["Normal", "Ativo"][index];
+      return complete(variant, { name: `Estado=${Estado}`, nodeType: "SYMBOL", variantProperties: { Estado } });
+    });
+    const use = complete({ ...host, instanceRef: { symbolId: from.id, ...host.instanceRef } }, { id: "1:31", nodeType: "INSTANCE" });
+    const screen = complete({ id: "1:30" }, { width: 400 });
+    screen.children.push(use);
+    const doc = { pages: [complete({ id: "0:1" }, { nodeType: "CANVAS" })] };
+    doc.pages[0].children.push(screen, { ...complete({ id: "1:50" }, { isComponentSet: true }), children: symbols },
+      ...components.map((item) => complete(item, { nodeType: "SYMBOL" })));
+    const shown = find(materialize(screen, doc, { [use.id]: to.id }), use.id);
+    const wanted = { ...expected, ...playback?.expected };
+    assert.deepEqual(pick(shown, wanted), wanted);
+  });
+}

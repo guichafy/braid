@@ -5,6 +5,7 @@ Unitários Node, E2E da UI (Playwright + IPC simulado) e casos Semgrep. Integra�
 ## Mapa da camada
 
 - **`tests/*.test.mjs`** — suíte Node (`pnpm test`, `node --experimental-strip-types --test`): importa `.ts` puros de `src/lib/`, `src/agent/`, `src/canvas/tiles.ts`, `src-tauri/templates/web/`, `scripts/*.mjs` e checagens AST/harness (`scrollResult.test.mjs`, `harness.test.mjs`).
+- [variant-cases.json](variant-cases.json) — troca de variante em casos lidos por `interactive.test.mjs` e por `figma/roundtrip/variants/tests.rs`. Se um lado divergir, corrija o lado errado; `playback` só para diferença proposital, com `why`.
 - **`tests/studio/`** — infraestrutura Playwright (`pnpm test:studio`; catálogo de specs em [testes-e-qualidade.md](../docs/testes-e-qualidade.md)):
   - [playwright.config.mjs](studio/playwright.config.mjs) — viewports `1100 × 700` e `1440 × 900`.
   - [app.mjs](studio/app.mjs) — serve `dist/` com CSP de `tauri.conf.json`, fixtures `auto: true` contra violações e contra diálogos que o WebKit do macOS recolhe, e helpers.

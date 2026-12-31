@@ -1929,3 +1929,208 @@ fn fixed_values_are_not_bindings_and_inherited_paints_keep_their_ids() {
     assert_eq!(node(&doc, "4:8").fills[0].bound_variable.as_deref(), Some("tone"));
     assert_eq!(json!(bindings("4:8")), json!({ "fills/0": "1:43" }));
 }
+
+#[test]
+fn an_override_that_completes_a_link_keeps_it_when_the_component_replaces_or_removes_that_link() {
+    let other = json!({ "id": "6:9", "trigger": "MOUSE_UP", "action": "BACK", "transition": "DISSOLVE", "durationMs": 100, "easing": "LINEAR" });
+    for stray in [false, true] {
+        let mut changes = nested();
+        changes[0]["prototypeInteractions"] = json!([{ "id": key("6:1"), "event": { "interactionType": "ON_CLICK" },
+            "actions": [{ "connectionType": "BACK", "transitionDuration": 0.25 }] }]);
+        let mut root = json!({ "guidPath": { "guids": [key(CARD)] },
+            "prototypeInteractions": [{ "id": key("6:1"), "actions": [{ "transitionDuration": 0.5 }] }] });
+        if stray {
+            root["transitionDuration"] = json!(0.75);
+        }
+        changes[5]["symbolData"]["symbolOverrides"] = json!([root]);
+        let (doc, raw) = file(changes);
+        let bytes = save(&doc, &raw, &[]);
+        for change in ["remove", "replace", "edit"] {
+            let (mut doc, raw) = open(&bytes);
+            let mut links = node(&doc, CARD).interactions.clone();
+            match change {
+                "remove" => links.clear(),
+                "replace" => links[0] = serde_json::from_value(other.clone()).unwrap(),
+                _ => links[0].trigger = "MOUSE_UP".into(),
+            }
+            let edited = apply(&mut doc, vec![update(CARD, NodePatch { interactions: Some(links), ..Default::default() })]);
+            let (opened, after) = open(&save(&doc, &raw, &edited));
+            // What the override leaves out still comes from the component while the link is the same.
+            assert_eq!(raw_change(&after, SECOND) == raw_change(&raw, SECOND), change == "edit", "{change} {stray}");
+            let link = &node(&opened, SECOND).interactions[0];
+            assert_eq!((link.action.as_str(), link.duration_ms), ("BACK", 500.0), "{change} {stray}");
+        }
+    }
+}
+
+#[test]
+fn an_override_whose_link_has_no_id_stays_when_the_component_changes_in_something_else() {
+    let mut changes = nested();
+    changes[0]["prototypeInteractions"] = json!([{ "id": key("6:1"), "event": { "interactionType": "ON_CLICK" }, "actions": [{ "connectionType": "BACK" }] }]);
+    changes[5]["symbolData"]["symbolOverrides"] = json!([{ "guidPath": { "guids": [key(CARD)] },
+        "prototypeInteractions": [{ "event": { "interactionType": "MOUSE_UP" }, "actions": [{ "connectionType": "CLOSE" }] }] }]);
+    let (doc, raw) = file(changes);
+    let bytes = save(&doc, &raw, &[]);
+    for patch in [NodePatch { name: Some("Outro".into()), ..Default::default() }, NodePatch { fills: Some(red(0.4)), ..Default::default() }] {
+        let (mut doc, raw) = open(&bytes);
+        let edited = apply(&mut doc, vec![update(CARD, patch)]);
+        let (_, after) = open(&save(&doc, &raw, &edited));
+        assert_eq!(raw_change(&after, SECOND), raw_change(&raw, SECOND));
+    }
+}
+
+#[test]
+fn a_duplicate_keeps_the_links_removed_from_the_instance_and_its_scale() {
+    for older in [false, true] {
+        let mut changes = nested();
+        // Figma says that the instance has no link in the override of its component.
+        let mut root = json!({ "guidPath": { "guids": [key(CARD)] } });
+        if older {
+            changes[0]["connectionType"] = json!("BACK");
+            root["connectionType"] = json!("NONE");
+            root["transitionNodeID"] = json!({ "sessionID": u32::MAX, "localID": u32::MAX });
+        } else {
+            let mut link = json!({ "id": key("6:1"), "event": { "interactionType": "ON_CLICK" }, "actions": [{ "connectionType": "BACK" }] });
+            changes[0]["prototypeInteractions"] = json!([link]);
+            link["isDeleted"] = json!(true);
+            root["prototypeInteractions"] = json!([link]);
+        }
+        let mut using = of(CARD, json!([root]));
+        using["symbolData"]["uniformScaleFactor"] = json!(2.0);
+        changes.push(change("5:40", "0:1", "INSTANCE", "Sem ligação", using));
+        let (mut doc, mut raw) = file(changes);
+        if older {
+            // A schema from before the interactions has only the older fields.
+            let kind = raw.schema.definitions.iter_mut().find(|d| d.name == "NodeChange").unwrap();
+            kind.fields.retain(|field| field.name != "prototypeInteractions");
+            raw.raw_schema_deflated.clear();
+        }
+        let edited = apply(&mut doc, vec![EditorOp::DuplicateNodes { node_ids: vec!["5:40".into()], offset_x: None, offset_y: None }]);
+        let (opened, after) = open(&save(&doc, &raw, &edited));
+        for id in ["5:40", &edited[0]] {
+            assert!(node(&opened, id).interactions.is_empty(), "{id}, older: {older}");
+            assert_eq!(raw_change(&after, id)["symbolData"]["uniformScaleFactor"], 2.0, "{id}");
+        }
+        // Copying to Figma describes the instance from scratch.
+        let (_, pasted) = copy(&doc, &raw, "5:40");
+        let copies = pasted.raw_message["nodeChanges"].as_array().unwrap();
+        assert_eq!(copies.iter().find(|c| c["type"] == "INSTANCE").unwrap()["symbolData"]["uniformScaleFactor"], 2.0);
+    }
+}
+
+#[test]
+fn editing_an_instance_keeps_what_figma_saved_and_the_editor_does_not_read() {
+    let mut changes = nested();
+    changes.push(change("5:30", "0:1", "SYMBOL", "Aviso", json!({})));
+    changes.push(change("5:31", "5:30", "RECTANGLE", "Ícone", json!({})));
+    let gone = json!({ "guidPath": { "guids": [key("90:2")] }, "size": { "x": 7.0, "y": 7.0 } });
+    let inside = json!({ "guidPath": { "guids": [key(SECOND), key("90:3")] }, "size": { "x": 8.0, "y": 8.0 } });
+    let style = json!({ "guid": key("90:1") });
+    let mut using = of(LIST, json!([{ "guidPath": { "guids": [key(LIST)] }, "styleIdForFill": style, "styleIdForStrokeFill": style }]));
+    using["derivedSymbolData"] = json!([gone, inside]);
+    changes.push(change("5:40", "0:1", "INSTANCE", "Lista de novo", using));
+    let (mut doc, raw) = file(changes);
+    let saved = |doc: &ParsedFigDocument, edited: &[String]| {
+        let (_, after) = open(&save(doc, &raw, edited));
+        let layouts = raw_change(&after, "5:40")["derivedSymbolData"].as_array().unwrap().clone();
+        let root = edit_at(&after, "5:40", &[LIST]);
+        ([&gone, &inside].map(|entry| layouts.contains(entry)), [root["styleIdForFill"].clone(), root["styleIdForStrokeFill"].clone()])
+    };
+    let rename = |name: &str| update("5:40", NodePatch { name: Some(name.into()), ..Default::default() });
+    let edited = apply(&mut doc, vec![rename("Outra")]);
+    assert_eq!(saved(&doc, &edited), ([true; 2], [style.clone(), style.clone()]));
+
+    // Own paints let go of the style, and another component lets go of the layout of the one before.
+    let mut painted = doc.clone();
+    let edited = apply(&mut painted, vec![update("5:40", NodePatch { fills: Some(red(0.4)), ..Default::default() })]);
+    assert_eq!(saved(&painted, &edited).1, [Value::Null, style]);
+    let other = node(&doc, "5:30").clone();
+    let slot = &mut crate::editor::ops::find_node_mut(&mut doc, "5:40").unwrap().children[1];
+    slot.children = other.children.clone();
+    slot.instance_ref.as_mut().unwrap().symbol_id = Some(other.id.clone());
+    let edited = vec!["5:40".to_string()];
+    assert_eq!(saved(&doc, &edited).0, [true, false]);
+}
+
+/// A layer of the shared cases with the fields it leaves out. `tests/interactive.test.mjs` does the same.
+fn complete(shared: &Value, layer: &Value, fields: Value) -> Value {
+    let merged = |parts: &[&Value]| -> Value {
+        parts.iter().flat_map(|part| part.as_object().into_iter().flatten()).map(|(k, v)| (k.clone(), v.clone())).collect::<Map<_, _>>().into()
+    };
+    let mut out = merged(&[&shared["layer"], &fields, layer]);
+    if out["nodeType"] == "TEXT" {
+        out["text"] = merged(&[&shared["text"], &layer["text"]]);
+    }
+    for field in ["autoLayout", "instanceRef"].into_iter().filter(|field| layer[*field].is_object()) {
+        out[field] = merged(&[&shared[field], &layer[field]]);
+    }
+    for link in out.get_mut("interactions").and_then(Value::as_array_mut).into_iter().flatten() {
+        *link = merged(&[&shared["link"], link]);
+    }
+    for child in out["children"].as_array_mut().unwrap() {
+        *child = complete(shared, child, json!({}));
+    }
+    out
+}
+
+/// Where a layer differs from the fields that `wanted` has.
+fn differences(at: &str, actual: &Value, wanted: &Value) -> Vec<String> {
+    match (actual, wanted) {
+        (Value::Object(_), Value::Object(fields)) => {
+            // The layers of an instance get other IDs each time the file is opened.
+            fields.iter().filter(|(key, _)| *key != "id")
+                .flat_map(|(key, value)| differences(&format!("{at}.{key}"), &actual[key], value)).collect()
+        }
+        (Value::Array(items), Value::Array(all)) if items.len() == all.len() => {
+            items.iter().zip(all).enumerate().flat_map(|(i, (item, value))| differences(&format!("{at}[{i}]"), item, value)).collect()
+        }
+        // An empty list is left out of the JSON of a layer.
+        (Value::Null, Value::Array(all)) if all.is_empty() => vec![],
+        _ if actual == wanted || actual.is_number() && actual.as_f64() == wanted.as_f64() => vec![],
+        _ => vec![format!("{at}: {actual} instead of {wanted}")],
+    }
+}
+
+#[test]
+fn an_edited_variant_follows_the_cases_shared_with_the_player_and_the_file_keeps_it() {
+    let shared: Value = serde_json::from_str(include_str!("../../../../../tests/variant-cases.json")).unwrap();
+    let mut wrong = Vec::new();
+    for case in shared["cases"].as_array().unwrap() {
+        let layer = |layer: &Value, fields: Value| -> FigNode { serde_json::from_value(complete(&shared, layer, fields)).unwrap() };
+        let variant = |key: &str, state: &str| {
+            layer(&case[key], json!({ "name": format!("Estado={state}"), "nodeType": "SYMBOL", "variantProperties": { "Estado": state } }))
+        };
+        let mut used = case["instance"].clone();
+        used["instanceRef"]["symbolId"] = case["from"]["id"].clone();
+        let mut screen = layer(&json!({ "id": "1:30", "name": "Tela" }), json!({ "width": 400.0 }));
+        screen.children = vec![layer(&used, json!({ "id": "1:31", "nodeType": "INSTANCE" }))];
+        let mut set = layer(&json!({ "id": "1:50" }), json!({ "isComponentSet": true }));
+        set.children = vec![variant("from", "Normal"), variant("to", "Ativo")];
+        let components = case["components"].as_array().into_iter().flatten().map(|item| layer(item, json!({ "nodeType": "SYMBOL" })));
+
+        let blank = create_blank_document("Lista".into(), DocumentRole::Screen, None);
+        let (mut doc, raw) = open(&serialize_document_to_fig_bytes(&blank, None, &HashSet::new(), &HashSet::new()).unwrap());
+        doc.id = "d".into();
+        doc.pages[0].children = [screen, set].into_iter().chain(components).collect();
+        let mut new = Vec::new();
+        walk(&doc.pages[0], &mut new);
+        let new: Vec<String> = new.iter().map(|layer| layer.id.clone()).collect();
+        let (saved, raw) = open(&save(&doc, &raw, &new));
+        assert_eq!(raw_change(&raw, "1:31")["type"], "INSTANCE", "{}", case["name"]);
+
+        let mut check = |when: &str, doc: &ParsedFigDocument, wanted: &Value| {
+            for found in differences("", &json!(node(doc, "1:31")), wanted) {
+                wrong.push(format!("{} ({when}){found}", case["name"]));
+            }
+        };
+        check("before", &saved, &case["instance"]);
+        let mut docs = [doc, saved];
+        for (when, doc) in ["in memory", "from a file"].iter().zip(&mut docs) {
+            crate::editor::components::switch_instance_variant(std::slice::from_mut(doc), 0, "1:31", &HashMap::from([("Estado".into(), "Ativo".into())])).unwrap();
+            check(when, doc, &case["expected"]);
+        }
+        let (again, _) = open(&save(&docs[1], &raw, &["1:31".into()]));
+        check("saved", &again, &case["expected"]);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

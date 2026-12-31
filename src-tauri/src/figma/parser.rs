@@ -262,6 +262,9 @@ pub struct InstanceRef {
     pub overrides: HashMap<String, Value>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub component_prop_values: HashMap<String, Value>,
+    /// How much the scale tool of Figma enlarged the instance, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_factor: Option<f64>,
 }
 
 impl InstanceRef {
@@ -2276,6 +2279,7 @@ fn read_layer(
             source_doc_id: source_doc,
             overrides,
             component_prop_values,
+            scale_factor: nc["symbolData"]["uniformScaleFactor"].as_f64().filter(|scale| *scale != 1.0),
         })
     } else {
         None

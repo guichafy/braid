@@ -81,6 +81,7 @@ fn make_icon_slot(
         source_doc_id: Some(doc_id.into()),
         overrides: HashMap::new(),
         component_prop_values: HashMap::new(),
+        scale_factor: None,
     });
     if let Some(vp) = visible_prop_id {
         node.component_prop_refs.insert("visible".into(), vp.into());

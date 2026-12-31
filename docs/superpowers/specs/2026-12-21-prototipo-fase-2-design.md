@@ -205,7 +205,7 @@ Cada etapa pode ser entregue separadamente.
 | --- | --- |
 | Valores reais do Figma diferentes do esperado | A etapa 1 vem antes de qualquer código |
 | Camadas fixas mudarem a ordem de empilhamento | Teste visual com camada fixa entre duas que rolam |
-| Lógica de variantes divergir entre Rust e TypeScript | Cada lado tem os próprios testes. Compartilhar os casos em JSON continua pendente |
+| Lógica de variantes divergir entre Rust e TypeScript | Os dois lados leem os mesmos [casos em JSON](../../../tests/variant-cases.json). Uma diferença proposital traz o motivo no próprio caso |
 | Tela com muitas camadas travar ao trocar variante | Medido: com 1.000 camadas, a troca leva até 5 ms, e com 5.000, até 55 ms. Não precisa de otimização por enquanto |
 
 ## Decisões em aberto

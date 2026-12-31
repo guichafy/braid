@@ -59,6 +59,8 @@ A suíte roda sem Figma Desktop, arquivos privados ou credenciais de agentes. Os
 
 Os [cenários de exportação em HTML](../tests/studio/html-export.spec.mjs) abrem o arquivo gerado a partir do disco, sem rede, e percorrem telas e overlays por clique e teclado. Também conferem a rolagem, máscaras, imagens, limites, nomes com marcação HTML e os nomes que não podem sair do projeto. Os [testes do gerador](../tests/htmlExport.test.mjs) verificam o hash do roteiro, os avisos e as áreas clicáveis.
 
+Os casos de [variant-cases.json](../tests/variant-cases.json) descrevem a troca de variante uma única vez, com textos, cores, tamanhos, ligações e instâncias aninhadas. `cargo test` os aplica à edição e ao arquivo salvo, e `node --test`, ao reprodutor. Quando a reprodução difere de propósito, o caso traz o resultado dela em `playback`, com o motivo em `why`.
+
 Os [testes do catálogo de contexto](../tests/contextCatalog.test.mjs) verificam categorias, busca, nomes repetidos e camadas internas. Os [cenários de chat com a biblioteca](../tests/studio/shadcn-canvas.spec.mjs) cobrem cancelamento no Canvas, escolha pelo teclado em Tarefas, identificação do anexo no pedido e retorno à posição de leitura em uma lista com mais de 300 ícones.
 
 A jornada `select_compare_customize_save_reopen` em [shadcn-canvas.spec.mjs](../tests/studio/shadcn-canvas.spec.mjs) roda com os perfis Radix UI e Base UI. O teste compara Atual e Proposta, corrige o contraste do botão, personaliza a altura, salva uma cópia e revisa o resultado. Ao descartar, confere o estado do projeto e o catálogo de cópias. Ao aplicar, compara a entrada enviada com a prévia e reabre o tema sem novas alterações. Os dois tamanhos de janela usam a CSP de produção, com editor claro e escuro, foco por teclado e verificação de rolagem horizontal.
@@ -240,6 +242,102 @@ pnpm test:compat:figma
 ```
 
 A execução explícita falha com uma mensagem indicando qualquer entrada obrigatória ausente. Os exemplos sintéticos nunca são usados como substitutos. Cada teste lê os arquivos locais e cria os arquivos de saída em uma pasta temporária.
+
+### Conferir protótipos no Figma
+
+Os testes automáticos comparam o Braid com ele mesmo. Só o Figma confirma as linhas abaixo. O comando grava dez arquivos `.fig` pequenos, com conteúdo inventado, em `~/Braid-Compat-Figma/prototipo`. Para usar outra pasta, defina `BRAID_PROTOTYPE_DIR` com um caminho absoluto fora do repositório.
+
+```bash
+pnpm test:compat:prototype
+```
+
+O comando nunca substitui um arquivo: apague ou mova os anteriores antes de gerar de novo. Os arquivos saem do [gerador](../src-tauri/tests/support/figma_prototype.rs), e `pnpm test:figma` confere se cada um ainda contém o seu assunto depois de reaberto.
+
+Importe os arquivos no Figma e abra a apresentação no fluxo indicado. Em **Resultado**, escreva a data e “igual”, ou o que foi diferente com o número da issue. Vazio quer dizer que ninguém conferiu. O que esperar é o que o Braid faz ou supõe hoje, e não uma resposta já confirmada no Figma.
+
+**Arquivos do Braid abertos no Figma**
+
+| Arquivo | O que fazer | O que esperar | Resultado |
+| --- | --- | --- | --- |
+| `01-overlays` | Clique em **Abrir no centro** e depois fora do painel | O painel abre no centro, sobre um fundo preto a 50%, e o clique fora fecha | |
+| `01-overlays` | Clique em **Abrir em 40 × 300** | O painel abre 40 px à direita e 300 px abaixo do canto do botão, sem escurecer a tela | |
+| `01-overlays` | Clique em **Abrir embaixo** e depois fora do painel | O painel abre na base, no meio, e o clique fora não fecha | |
+| `01-overlays` | Abra o centro e clique em **Trocar por Embaixo** | O segundo painel, **Embaixo**, substitui o primeiro e usa as próprias opções: na base e sem escurecer a tela. Se ficar no centro ou com o fundo preto, o Figma mantém as do primeiro | |
+| `01-overlays` | Clique em **Abrir o editado no Braid** e depois fora do painel | O painel abre em cima, à direita, sobre um fundo azul a 25%, e o clique fora fecha. O Braid mudou essas três opções depois de salvar o arquivo | |
+| `02-rolagem` | No fluxo **Rolagem**, role a tela | O cabeçalho fica no lugar, e a faixa azul para no topo, atrás dele | |
+| `02-rolagem` | Role os cartões laranja para o lado | Só o carrossel se move | |
+| `02-rolagem` | Clique em **Rolar até o Bloco 1** | A tela rola aos poucos e para com o bloco logo abaixo do cabeçalho (`extraScrollOffset` de −56) | |
+| `02-rolagem` | Role um pouco, clique em **Ir mantendo a rolagem** e volte | A outra tela abre na mesma altura de rolagem | |
+| `02-rolagem` | Repita com **Ir voltando ao topo** | A outra tela abre no topo | |
+| `02-rolagem` | No fluxo **Instâncias**, role a lista de cima (**Segue o componente**) | Rola na vertical, como o componente | |
+| `02-rolagem` | Role a lista de baixo (**Rola na horizontal**) | A instância muda a direção do componente: anda 24 px para o lado e não rola na vertical | |
+| `03-arraste-e-tamanho` | Arraste o botão do controle para a esquerda, volte ao centro e arraste para a direita | Vai para o lado do gesto, mesmo com duas ligações **Ao arrastar** na mesma camada | |
+| `03-arraste-e-tamanho` | Clique nas três primeiras etiquetas cinza, de cima para baixo (presas em `MIN`, `CENTER` e `MAX`) | Crescem de 100 para 120 px: para a direita, para os dois lados e para a esquerda | |
+| `03-arraste-e-tamanho` | Clique na quarta etiqueta, a mais larga (**Redimensionada para 160**) | Vai para 120 px, a largura da nova variante, porque as originais são diferentes (100 e 120). Anote se fica em 160 ou vai para 180 | |
+| `03-arraste-e-tamanho` | Clique na última etiqueta, a mais alta (**Com 60 de altura**) | Continua com 60 px de altura, porque as duas variantes têm 40, e vai para 120 px de largura | |
+| `04-variaveis` | Clique em **Somar 1** duas vezes | O texto mostra 0, 1 e 2 | |
+| `04-variaveis` | Clique em **Usar o modo Escuro** | O fundo da tela escurece | |
+| `04-variaveis` | Clique duas vezes em **Se aberto, ir. Senão, abrir** | O primeiro clique só muda a variável, e o segundo abre a tela **Aberto** | |
+| `04-variaveis` | Compare os dois retângulos azuis: **Opacidade 0,5**, à esquerda, e **Opacidade 50**, à direita | O da esquerda fica pela metade, e o da direita, opaco. Se for o contrário, a variável vai de 0 a 100 | |
+| `04-variaveis` | Clique em **Escolher a variante Ativo** | A instância cinza fica azul: a variável escolhe a variante | |
+| `04-variaveis` | Com ela azul, passe o ponteiro sobre a instância e saia | Fica laranja enquanto o ponteiro está nela e volta ao azul | |
+| `04-variaveis` | Reinicie e clique duas vezes em **Somar 5, escurecer e abrir**, uma ligação de três ações criada no Braid | Cada clique soma 5. O primeiro escurece a tela e, pelo **Senão**, só muda a variável. O segundo abre a tela **Aberto** | |
+| `05-componentes` | Compare **Sem mudanças** e **Com texto e cor próprios** | Só a segunda tem o fundo azul-claro e o texto “Título da pessoa” | |
+| `05-componentes` | Clique no quadrado branco das duas | O quadrado fica azul, e o texto e o fundo da segunda continuam | |
+| `05-componentes` | No editor, troque **Fora de um conjunto** pelo componente **Aviso** | O Figma reconhece a instância e faz a troca | |
+| `05-componentes` | No fluxo **Ações**, clique em **Segue o componente** | Abre **A** vindo da direita, em 0,5 s e no mesmo ritmo do começo ao fim | |
+| `05-componentes` | Clique em **Só a duração no override** | Abre **A** do mesmo jeito, em 2 s. Se abrir sem transição ou não abrir, o Figma não completa as ações de um override campo por campo | |
+| `05-componentes` | Clique em **Outro destino, feito no Braid** | Abre **B** de uma vez. O override só tem o tipo e o destino: se vier da direita, o Figma completa com a transição do componente | |
+| `05-componentes` | Clique em **Mesmo destino, sem transição** e, no editor, olhe a ligação em **Prototype** | Abre **A** de uma vez, e nenhuma opção aparece ligada. O Braid grava o padrão do que só o componente tem: transição instantânea, 0,3 s, `OUT_CUBIC`, deslocamento 0 e `false` em `transitionOverridesEnabled`, `transitionResetInteractiveComponents` e `enableJitSmartAnimate` | |
+| `06-smart-animate-e-mascaras` | Clique em **Animar** na ida e na volta | O quadrado muda de lugar, tamanho, cor e ângulo em 0,8 s | |
+| `06-smart-animate-e-mascaras` | Repare na borda do quadrado, que só existe na segunda tela | Engrossa a partir de zero durante a animação | |
+| `06-smart-animate-e-mascaras` | No fluxo **Máscaras**, compare os três primeiros quadros, de cima para baixo | O azul aparece só na elipse: a 50% por transparência, inteiro pelo contorno e a 50% por luminosidade | |
+| `06-smart-animate-e-mascaras` | Olhe o último quadro (**Só com maskIsOutline**) | O azul aparece a 50%. Se aparecer inteiro, o campo antigo vale e o Braid precisa ler | |
+| `07-temporizador` | Clique em **Abrir o primeiro** e espere | Depois de entrar, conta 1,5 s e troca. O segundo entra, conta 2 s e fecha | |
+| `08-teclado` | Pressione **Enter**, **Ctrl+K** e **Shift+A**, voltando ao início entre uma e outra | Abrem **A**, **B** e **A**. Se as combinações falharem, `keyCodes` guarda os modificadores de outro jeito | |
+| `08-teclado` | Pressione **Espaço**, que está em duas ligações | Vale a primeira na ordem das camadas: abre **A** | |
+| `09-pagina-e-fluxos` | Abra a apresentação | Fundo laranja e um iPhone 11 Pro deitado. Se nada aparecer, o Figma não lê essas configurações na página (`CANVAS`) | |
+| `09-pagina-e-fluxos` | Repare para que lado o aparelho está virado | `CCW_90` é um quarto de volta no sentido anti-horário | |
+| `09-pagina-e-fluxos` | Abra a lista de fluxos | **Entrar** e **Resumo**, cada um com a sua descrição | |
+| `10-ligacoes-antigas` | Clique em **Duração 0,3** e, de volta, em **Duração 300** | A primeira leva 0,3 s. Se for a segunda, as durações antigas estão em milissegundos | |
+| `10-ligacoes-antigas` | No Braid, copie as duas telas com **Copiar p/ Figma** e cole no Figma | As ligações continuam e levam à tela colada | |
+
+**Arquivos do Figma abertos no Braid**
+
+No Figma, monte cada caso em um arquivo sem dados reais, salve uma cópia local `.fig` e abra no Braid. Se der diferente, guarde a cópia fora do repositório.
+
+| O que montar no Figma | O que esperar no Braid | Resultado |
+| --- | --- | --- |
+| Uma instância com a propriedade de variante ligada a uma variável de texto | A reprodução mostra a variante pedida pela variável, sem avisos de compatibilidade | |
+| O mesmo com uma variável booleana e com duas propriedades ligadas | A instância muda quando uma ação muda qualquer uma delas (`VARIANT_PROPERTIES` e `RESOLVE_VARIANT`) | |
+| Uma ação que usa o valor da variável em outro modo | A ação roda sem aviso (`VAR_MODE_LOOKUP`) | |
+| Uma ligação com **Ctrl** ou **⌘** e uma letra | **Protótipo** mostra a combinação, e a reprodução responde só a ela | |
+| Uma página com cor de fundo e um dispositivo deitado | **Dispositivo** já vem com o do arquivo, e **Orientação**, com **Paisagem**. Anote se a largura salva já vem trocada com a altura | |
+| Uma camada com opacidade ligada a uma variável de número | A opacidade é a mesma nos dois | |
+| Um **Switch** da biblioteca do Braid com o estado ligado a uma variável booleana | O controle e a variável mudam juntos na reprodução | |
+| Um texto ligado a uma propriedade de texto do componente, que segue uma variável | O texto acompanha a variável. O Braid ainda não lê esse vínculo | |
+| Uma instância que muda a rolagem ou as opções de overlay do componente | A escolha da instância vale. Anote se ela está na própria instância ou no override da raiz | |
+| Uma instância dentro de outra, com texto e cor próprios, copiada com **⌘C** e colada no Braid | Chega como instância, com o texto e a cor | |
+
+**Edições do Braid abertas no Figma**
+
+No Braid, faça a edição em um arquivo salvo pelo Figma, salve e abra a cópia no Figma.
+
+| O que fazer no Braid | O que esperar no Figma | Resultado |
+| --- | --- | --- |
+| Mudar a cor do fundo de uma instância e trocar para uma variante com o **mesmo** fundo original | A sua cor continua, como ao fazer a mesma troca no Figma, e **Reset all changes** volta ao componente | |
+| Mudar a cor do fundo de uma instância e trocar para uma variante com **outro** fundo original | Vale a cor da nova variante, como ao fazer a mesma troca no Figma | |
+| Digitar um texto em uma instância e trocar para uma variante que tem a mesma camada em outro grupo | O texto digitado continua | |
+| Trocar a variante de uma instância com ligação, modo de variáveis ou constraints próprios | Continuam. O Figma não documenta esse caso: anote se ele faz diferente | |
+| Duplicar uma instância ampliada em 2× com a ferramenta **Scale** | A cópia tem a mesma escala e o mesmo conteúdo | |
+| Duplicar uma instância sem a ligação do componente | A cópia também não tem a ligação | |
+| Em **Overlay**, mudar **Posição**, **Fundo** e **Fechar ao clicar fora** de uma tela que abre assim | As mesmas opções aparecem na tela do overlay e valem na apresentação | |
+| Em **Rolagem**, mudar **Direção** de um frame e **Ao rolar** de uma camada. Em uma ligação, mudar **Rolagem da tela que abre** | As mesmas opções aparecem em **Prototype** | |
+| Com **Adicionar ação**, criar uma ligação que faz **Definir variável** e **Trocar modo** | As ações aparecem na mesma ordem e rodam | |
+| Criar uma **Condição** com **Então** e **Senão** | O Figma mostra os dois ramos e escolhe o mesmo que o Braid | |
+| Mudar uma variável no painel **Estado** da reprodução e salvar | O valor inicial no arquivo continua o de antes | |
+| Usar **Iniciar fluxo aqui** em uma tela e ligar duas telas pelo Canvas | O fluxo e a ligação aparecem, e os fluxos de antes mantêm a descrição | |
+| **Exportar em HTML** um dos arquivos acima e abrir ao lado da apresentação do Figma | As mesmas telas e os mesmos cliques, sem animações e sem o que aparece em **O que não funciona no arquivo** | |
 
 ### Medir a importação de um template da Community
 

@@ -418,6 +418,7 @@ mod tests {
             source_doc_id: None,
             overrides: HashMap::new(),
             component_prop_values: HashMap::new(),
+            scale_factor: None,
         });
         doc.pages[0].children = vec![inst];
         doc.components.clear();
@@ -450,6 +451,7 @@ mod tests {
                 source_doc_id: None,
                 overrides: HashMap::new(),
                 component_prop_values: HashMap::new(),
+                scale_factor: None,
             });
             n
         };
