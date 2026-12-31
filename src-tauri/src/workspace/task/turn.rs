@@ -3,6 +3,7 @@
 use super::{
     conclude::{left_out, marked_since},
     finish::{merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting},
+    local_files::is_equal,
     switch::{inside, save_documents},
     Request, Store, Task,
 };
@@ -174,7 +175,8 @@ pub(crate) fn finish(
         ));
     } else {
         // Only to tell the person: it does not stop the commit.
-        let pending = changes::withheld_names(&git).unwrap_or_default();
+        let mut pending = changes::withheld_names(&git).unwrap_or_default();
+        pending.retain(|path| !is_equal(git.root(), &task.project, path));
         finished.withheld.extend(pending);
         finished.withheld.sort();
         finished.withheld.dedup();

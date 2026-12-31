@@ -65,7 +65,7 @@ Além do que o `.gitignore` já ignora, o Braid nunca põe em commit:
 - pastas que têm o próprio repositório Git;
 - os arquivos locais que você copiou.
 
-A regra vale mesmo que o arquivo já esteja no Git: a mudança nele não entra.
+A regra vale mesmo que o arquivo já esteja no Git: a mudança nele não entra. O chat, **Concluir** e **Descartar** citam esses arquivos, menos um que está igual na pasta do projeto e em nenhum commit da tarefa, porque com ele nada se perde.
 
 Vale também para um commit da tarefa que o Braid não fez, seja do agente ou seu, em um terminal. Ao concluir, cada um desses arquivos fica como está na branch de origem, e **Concluir** mostra os nomes. O commit continua na branch da tarefa até ela ser apagada, e o arquivo na cópia não muda. Quando é do agente, o chat também avisa no fim do pedido, se o Braid conseguir salvar esse pedido.
 
