@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as prototype from "../src/lib/prototype.ts";
 import { afterSwap, back, canPlay, dragFrom, fire, fireAt, flowsOf, follow, hotspotsOf, isEditable, newLink, nextScreenX, prototypeWarnings, screenOf, releaseHeld, screensOf, shownScreen, start, startingScreen, targetsOf, timersOf, transitionFrames } from "../src/lib/prototype.ts";
 
 const node = (id, fields = {}) => ({ id, name: id, nodeType: "FRAME", visible: true, x: 0, y: 0, width: 100, height: 200, children: [], ...fields });
@@ -123,6 +124,85 @@ test("new actions are editable but invalid screen and scroll targets are diagnos
     assert.match(prototypeWarnings(screen, file)[0], /destino/);
   }
   assert.equal(isEditable(link(null, { action: "CLOSE" })), true);
+});
+
+const press = (keyCode, fields = {}) => ({ keyCode, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...fields });
+const onKey = (keyCodes, destination, fields = {}) => link(destination, { trigger: "ON_KEY_DOWN", keyCodes, ...fields });
+
+test("a key runs the link of the active screen with the same modifiers, wherever the layer is", () => {
+  const keys = [onKey([75], "b"), onKey([16, 75], "c"), onKey([17, 18, 91, 75], "d"), onKey([39], "c", { action: "OVERLAY" })];
+  const file = doc(node("a", { children: [node("group", { children: [node("hidden", { visible: false, interactions: [onKey([13], "b")] }), node("layer", { interactions: keys })] })] }),
+    node("b"), node("c", { interactions: [onKey([75], "d")] }), node("d"));
+  const after = (key, state = start("a")) => prototype.fireKey(state, file, key);
+  assert.equal(after(press(75)).current, "b");
+  assert.equal(after(press(75, { shiftKey: true })).current, "c");
+  assert.equal(after(press(75, { ctrlKey: true, altKey: true, metaKey: true })).current, "d");
+  // A different combination, a hidden layer and a key without a link leave the key to the player.
+  for (const key of [press(75, { ctrlKey: true }), press(75, { shiftKey: true, altKey: true }), press(13), press(82), press(16, { shiftKey: true })])
+    assert.equal(after(key), null);
+  // Only the overlay on top listens.
+  const open = after(press(39));
+  assert.equal(open.overlays.length, 1);
+  assert.equal(after(press(39), open), null);
+  assert.equal(after(press(75), open).current, "d");
+});
+
+test("a key that matches belongs to the prototype even when its link changes nothing", () => {
+  const variants = node("set", { isComponentSet: true, children: [node("off", { nodeType: "SYMBOL" }), node("on", { nodeType: "SYMBOL" })] });
+  const toggle = node("toggle", { nodeType: "INSTANCE", instanceRef: { symbolId: "off", overrides: {} }, interactions: [onKey([32], "on", { action: "SWAP_STATE" })] });
+  const file = doc(node("a", { interactions: [onKey([8], null, { action: "BACK" }), onKey([82], "deleted")], children: [toggle] }), node("b"), variants);
+  const state = start("a");
+  assert.equal(prototype.fireKey(state, file, press(8)), state);
+  assert.equal(prototype.fireKey(state, file, press(82)), state);
+  assert.equal(prototype.fireKey(state, file, press(32)).variants.toggle, "on");
+});
+
+test("Escape, controllers and keys that cannot come together are diagnosed and inert", () => {
+  for (const [keyCodes, warning] of [[[27], /Esc/], [[16, 27], /Esc/], [undefined, /tecla/], [[65, 66], /tecla/]]) {
+    const screen = node("a", { interactions: [onKey(keyCodes, "b")] });
+    const file = doc(screen, node("b"));
+    for (const key of [press(27), press(27, { shiftKey: true }), press(65), press(66)]) assert.equal(prototype.fireKey(start("a"), file, key), null);
+    assert.equal(canPlay(screen, file), false);
+    assert.match(prototypeWarnings(screen, file)[0], warning);
+  }
+  const screen = node("a", { interactions: [onKey([13], "b")] });
+  const file = doc(screen, node("b"));
+  assert.equal(canPlay(screen, file), true);
+  assert.deepEqual(prototypeWarnings(screen, file), []);
+  assert.equal(isEditable(screen.interactions[0]), false); // the panel cannot choose a key
+});
+
+test("the name of a key puts the modifiers first and never hides an unknown code", () => {
+  for (const [keyCodes, name] of [[[75], "K"], [[75, 16, 17], "Ctrl + Shift + K"], [[18, 91, 55], "Alt + ⌘ + 7"], [[32], "Espaço"], [[39], "→"],
+    [[16], "Shift"], [[123], "F12"], [[17, 188], "Ctrl + código 188"], [[], ""], [undefined, ""]]) assert.equal(prototype.keyName(onKey(keyCodes, "b")), name);
+});
+
+const address = (connectionURL) => link(null, { action: "URL", source: { actions: [{ connectionType: "URL", connectionURL }] } });
+
+test("only plain web addresses can be opened from a prototype", () => {
+  for (const [text, shown] of [
+    ["https://example.com/a?b=1#c", "https://example.com/a?b=1#c"], ["HTTP://Example.com", "http://example.com/"],
+    [" https://example.com ", "https://example.com/"], ["https://exаmple.com", "https://xn--exmple-4nf.com/"],
+  ]) assert.equal(prototype.addressOf(address(text)), shown);
+  for (const text of ["javascript:alert(1)", "java\nscript:alert(1)", "file:///etc/passwd", "data:text/html,a", "mailto:a@b.com", "ftp://a.com", "tel:1",
+    "https://user@example.com", "https://user:pass@example.com", "https://:pass@example.com", "https://", "//example.com", "example.com", "", null, 7, { href: "https://a.com" }]) {
+    assert.equal(prototype.addressOf(address(text)), null, String(text));
+  }
+  assert.equal(prototype.addressOf(link(null, { action: "URL" })), null);
+});
+
+test("an address link only shows the address, and an invalid one is diagnosed", () => {
+  const good = address("https://example.com"), bad = address("javascript:alert(1)");
+  const screen = node("a", { children: [node("good", { interactions: [good] }), node("bad", { interactions: [bad] })] });
+  const file = doc(screen, node("b"));
+  const state = start("a");
+  const shown = fire(state, file, ["a", "good"], "ON_CLICK");
+  assert.deepEqual(shown, { ...state, url: good });
+  assert.equal(fire(state, file, ["a", "bad"], "ON_CLICK").url, bad);
+  assert.equal(hotspotsOf(screen, screensOf(file), file).get("good").label, "good. Abrir link");
+  const warnings = prototypeWarnings(screen, file);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^bad .*endereço/);
 });
 
 test("walks the six-screen transfer flow and returns with the reversed transition", () => {

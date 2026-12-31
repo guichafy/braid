@@ -7,6 +7,7 @@ import { addControls, type ControlValue, type PlayableLayer } from "./LiveContro
 import { presentationScale, presentationScreens, transitionArea, type PresentationScale } from "../lib/presentation";
 import { usePresentationFullscreen } from "./usePresentationFullscreen";
 import { PlaybackOverlay } from "./PlaybackOverlay";
+import { LinkBanner } from "./LinkBanner";
 import { usePlaybackScroll } from "./usePlaybackScroll";
 import { usePresentationLayout } from "./usePresentationLayout";
 import { usePrototypeInput } from "./usePrototypeInput";
@@ -68,6 +69,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const apply = (change: (old: Playback) => Playback): boolean => {
     const old = latest.current;
     latest.current = change(old);
+    if (latest.current.url === old.url && (latest.current.step !== old.step || latest.current.overlays !== old.overlays))
+      latest.current = { ...latest.current, url: undefined };
     const next = latest.current;
     if (next.swaps !== old.swaps) swapped.current = visible.current.active;
     if (next.step !== old.step) {
@@ -252,7 +255,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     return () => clearTimeout(timer);
   }, [reveal]);
 
-  const { bindDragAnimations, ...input } = usePrototypeInput(doc, state, !!previous || !!replaced || (!!top && !entered.includes(top)),
+  const { bindDragAnimations, pressKey, ...input } = usePrototypeInput(doc, state, !!previous || !!replaced || (!!top && !entered.includes(top)),
     apply, () => hints === "click" && setReveal(true));
 
   const initialScroll = !layout?.scrollDirection || layout.scrollDirection === "NONE" ? layout?.scrollOffset : undefined;
@@ -319,8 +322,13 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
           closePreview();
           return;
         }
-        if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.shiftKey ||
-          (event.target as Element).closest("input, textarea, select, [data-live-control]")) return;
+        const target = event.target as Element;
+        if (event.defaultPrevented || event.nativeEvent.isComposing ||
+          target.closest("input, textarea, select, [data-live-control]")) return;
+        // Enter and Space still press the focused button of the player.
+        const native = (event.key === "Enter" || event.key === " ") && target.closest("button, summary");
+        if (!native && pressKey(event)) return event.preventDefault();
+        if (event.altKey || event.shiftKey) return;
         const command = event.ctrlKey || event.metaKey;
         if (!command && sequence.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
           event.preventDefault();
@@ -463,6 +471,10 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
           {closing && overlay(closing, "closing", true)}
         </div>
       </div>
+      <LinkBanner link={state.url} onDismiss={() => {
+        stage.current!.focus({ preventScroll: true });
+        apply((old) => ({ ...old, url: undefined }));
+      }} />
     </dialog>
   );
 }

@@ -33,7 +33,7 @@ Em arquivos do Figma que combinam Smart Animate com uma transição direcional, 
 
 ## Executar ações importadas
 
-Abra um arquivo com ligações de variáveis e reproduza a tela. **Definir variável** aceita números, texto, booleanos e cores. **Trocar modo de variável** escolhe um modo da coleção. **Ação condicional** avalia os ramos em ordem e executa o primeiro verdadeiro ou o último sem condição. A sequência pode, por exemplo, somar um a um contador e navegar quando ele alcançar três. A troca de variante pode aparecer sozinha, em uma sequência ou no ramo de uma condição. Valores, modos e variantes são locais a cada reprodução.
+Abra um arquivo com ligações de variáveis e reproduza a tela. **Definir variável** aceita números, texto, booleanos e cores. **Trocar modo de variável** escolhe um modo da coleção. **Ação condicional** avalia os ramos em ordem e executa o primeiro verdadeiro ou o último sem condição. A sequência pode, por exemplo, somar um a um contador e navegar quando ele alcançar três. A troca de variante e a ação **Abrir link** podem aparecer sozinhas, em uma sequência ou no ramo de uma condição. O link só mostra o endereço, para a pessoa abrir ou copiar. Valores, modos e variantes são locais a cada reprodução.
 
 O reprodutor interpreta os dados Kiwi das ligações. Aceita referências e aliases, aritmética, comparação, lógica, conversão de texto e expressão ternária. Atualiza vínculos de texto, visibilidade, opacidade, dimensões, raio, preenchimentos e traços em uma cópia da tela. O reprodutor pode recalcular o Auto Layout na cópia após aplicar as variáveis. O painel identifica as ações importadas e permite removê-las. A criação de expressões no inspetor está fora deste marco.
 

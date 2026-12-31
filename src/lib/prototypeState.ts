@@ -23,7 +23,7 @@ export function hasStateActions(link: PrototypeLink): boolean {
   if (!["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL", "MULTIPLE"].includes(link.action)) return false;
   const actions = list(object(link.source).actions);
   return actions.length <= 128 && actions.some((action) =>
-    ["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL", "INTERNAL_NODE", "BACK", "CLOSE"].includes(String(object(action).connectionType)));
+    ["SET_VARIABLE", "SET_VARIABLE_MODE", "CONDITIONAL", "INTERNAL_NODE", "BACK", "CLOSE", "URL"].includes(String(object(action).connectionType)));
 }
 
 function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
@@ -258,6 +258,7 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
         }
         case "BACK":
         case "CLOSE":
+        case "URL":
           navigations.push(navigationOf(link, action));
           break;
         case "INTERNAL_NODE": {

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { completesDrag, FLICK_WINDOW, layerTrail, screenDisplacement } from "../lib/interactive";
 import { usesSmartAnimate } from "./motion";
-import { afterSwap, dragFrom, fire, fireAt, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
+import { afterSwap, dragFrom, fire, fireAt, fireKey, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
 import type { ParsedFigDocument } from "../types";
 
 /** A smaller movement while pressing is still a click. */
@@ -234,6 +234,17 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
     });
     if (!acted && !pressed.acted && !drag && !cancelled && path.length) onMiss();
   };
+  /** Whether the key belongs to the prototype, even when it changes nothing. A held key runs its link once. */
+  const pressKey = (event: KeyboardEvent): boolean => {
+    const waiting = event.repeat || !!returning.current || !!press.current?.drag;
+    let taken = false;
+    apply((old) => {
+      const next = fireKey(old, doc, event);
+      taken = !!next;
+      return waiting ? old : next ?? old;
+    });
+    return taken;
+  };
   const latestRelease = useRef(release);
   latestRelease.current = release;
 
@@ -271,6 +282,7 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
       drag.animations.push(...animations);
       seek(drag);
     },
+    pressKey,
     onPointerMove(event: PointerEvent<HTMLElement>) {
       const { clientX: x, clientY: y } = event;
       const pressed = press.current;
@@ -308,7 +320,7 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
     onKeyDown(event: KeyboardEvent) {
       if (returning.current || liveControl(event.target)) return;
       if (event.key !== "Enter" && event.key !== " ") return;
-      if (apply((old) => fire(old, doc, pathOf(event.target), "ON_CLICK"))) event.preventDefault();
+      if (pressKey(event) || apply((old) => fire(old, doc, pathOf(event.target), "ON_CLICK"))) event.preventDefault();
     },
   };
 }

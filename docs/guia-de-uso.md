@@ -184,7 +184,7 @@ Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da c
 | **⌘\\** ou **Ctrl+\\** | Oculta ou mostra os controles |
 | **Esc** | Mostra os controles, sai da tela cheia ou fecha, nessa ordem |
 
-Os atalhos não funcionam na prévia fixa, nem enquanto o foco está em um campo, em uma lista ou em um controle interativo.
+Os atalhos não funcionam na prévia fixa, nem enquanto o foco está em um campo, em uma lista ou em um controle interativo. Se uma ligação da tela ou do overlay aberto usa a mesma tecla, a ligação tem prioridade. **Esc** é sempre da reprodução.
 
 A reprodução não altera o documento. A opção de movimento reduzido do sistema desativa as transições.
 
@@ -208,6 +208,7 @@ Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de flux
 | Ao arrastar | Após 8 px, a transição de tela, variante ou overlay acompanha o ponteiro. Solte a partir da metade do percurso, ou com um movimento rápido na direção do destino, para concluir. Antes disso, a transição volta e recupera a tela, o foco e a rolagem. Cancelar o gesto recupera o estado e a rolagem anteriores. Com mais de um destino, escolhe a variante em que a camada arrastada mais se move na direção do gesto |
 | Ao passar o mouse e Ao pressionar | Só trocam variantes, e a variante anterior volta quando o gesto termina |
 | Após um intervalo | A contagem começa ao terminar a animação de entrada da tela, variante ou overlay. O intervalo é cancelado ao trocar de variante, sair da tela, reiniciar ou fechar |
+| Ao pressionar uma tecla | Criado no Figma. Responde à tecla com as mesmas teclas modificadoras, como **Shift** ou **⌘**, em qualquer camada visível da tela ou do overlay aberto. Não responde a **Esc**, a controles de jogo nem enquanto o foco está em um campo. Com o foco em um botão da reprodução, **Enter** e **Espaço** acionam o botão |
 
 Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no Figma, também são reproduzidos. As trocas de variante e ações de estado podem alterar o tamanho de uma instância. O reprodutor usa uma cópia para recalcular o Auto Layout sem gerar operações no histórico de edição.
 
@@ -218,7 +219,7 @@ Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no 
 - Use **Rolar até** para levar a pessoa a uma camada da mesma tela. Em frames roláveis aninhados, a ação aplica o deslocamento uma vez e rola os frames externos só o necessário para revelar a camada. Dentro de um overlay, a tela de fundo fica parada. Em arquivos importados, as regiões roláveis seguem os eixos do frame e respeitam camadas fixas ou adesivas, mesmo dentro de grupos e frames aninhados. Uma camada adesiva acompanha os eixos que rolam e para no fim do frame que a contém. **Voltar** recupera a posição anterior, salvo redefinição explícita na ligação. **Reiniciar** limpa as visitas.
 - Em **Dispositivo**, escolha **Celular** (390 × 844), **Tablet** (768 × 1024) ou **Desktop** (1440 × 900). A seleção simula a área de conteúdo. **Escala** controla seu tamanho na janela. **Sem dispositivo** recupera as dimensões originais. Nesse modo, transições entre telas de tamanhos diferentes mostram a tela anterior inteira até o fim da animação, dentro da área visível.
 
-O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Gatilhos de teclado criados no Figma ficam preservados ao salvar e aparecem na aba, mas ainda não são reproduzidos. [Smart Animate](grid-e-prototipos.md#animar-camadas-entre-telas-ou-variantes) interpola camadas correspondentes na navegação e na troca de variantes. Transições incompatíveis usam dissolução. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
+O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Uma ação **Abrir link** mostra o endereço em um aviso abaixo da tela, com **Abrir** e **Copiar**. Nada abre sem o seu clique. O aviso só aceita endereços `http` e `https`, sem usuário e senha, e some ao trocar de tela. A aba mostra a tecla e diz se a ligação funciona na reprodução. O teclado e o endereço vêm do Figma, não são editados na aba e ficam preservados ao salvar. [Smart Animate](grid-e-prototipos.md#animar-camadas-entre-telas-ou-variantes) interpola camadas correspondentes na navegação e na troca de variantes. Transições incompatíveis usam dissolução. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
 
 ## Copiar e colar entre o Figma e o Braid no macOS
 

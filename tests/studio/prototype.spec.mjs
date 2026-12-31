@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner, readPixels } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, readPixels, twoFrames } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -394,6 +394,145 @@ test("shortcuts still work after a button of the bar loses the focus", async ({ 
   await expect(dialog.getByLabel("Dicas de clique")).toHaveValue("never");
 });
 
+test("a key of the prototype wins over the shortcuts, except Escape", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard, transfer] = window.prototypeDocument.pages[0].children;
+    const link = login.children[0].interactions[0];
+    const key = (id, keyCodes, fields) => ({ ...link, id, trigger: "ON_KEY_DOWN", keyCodes, ...fields });
+    login.interactions = [key("r", [82], { destinationId: "dashboard" }), key("shift", [16, 75], { destinationId: "statement" }),
+      key("esc", [27], { destinationId: "transfer" }), key("back", [8], { action: "BACK", destinationId: null }),
+      key("space", [32], { destinationId: "confirm" })];
+    dashboard.interactions = [key("open", [90], { action: "OVERLAY", destinationId: "transfer" })];
+    transfer.height = 300;
+    transfer.interactions = [70, 13].map((code) => key(`close-${code}`, [code], { action: "CLOSE", destinationId: null }));
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await page.keyboard.press("Backspace"); // it matches and has nowhere to go back to
+  await page.keyboard.press("k"); // without Shift it is another key
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await page.keyboard.press("Shift+K");
+  await expect(heading(page, "Extrato")).toBeVisible();
+  await page.keyboard.press("r"); // no link here, so it restarts
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  // The focus is on a button of the bar, which keeps Space and gives the other keys away.
+  await button(dialog, "Tela cheia").focus();
+  await page.keyboard.press("Space");
+  await expect(button(dialog, "Sair da tela cheia")).toBeVisible();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await page.keyboard.press("r");
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  // Only the overlay on top listens, and its key does not reach the shortcut.
+  await page.keyboard.press("z");
+  await expect(dialog.getByRole("dialog", { name: "Transferências" })).toBeVisible();
+  await expect(dialog.getByLabel("Escala")).toHaveValue("auto");
+  await page.keyboard.press("f");
+  await expect(dialog.getByRole("dialog", { name: "Transferências" })).toHaveCount(0);
+  await expect(button(dialog, "Sair da tela cheia")).toBeVisible();
+  // The overlay focuses its first clickable layer, which must not take Enter from the link.
+  await page.keyboard.press("z");
+  await expect(button(dialog, "Continuar. Ir para Confirmação")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("dialog", { name: "Transferências" })).toHaveCount(0);
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await page.keyboard.press("f"); // no link on this screen
+  await expect(button(dialog, "Tela cheia")).toBeVisible();
+
+  await page.keyboard.press("r");
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await dialog.locator("[data-prototype-stage]").evaluate((el) => {
+    const press = (target, fields) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "r", keyCode: 82, bubbles: true, cancelable: true, ...fields }));
+    for (const html of ["<input>", "<textarea></textarea>", "<select></select>", "<div data-live-control><button>Aba</button></div>"]) {
+      el.insertAdjacentHTML("beforeend", html);
+      const field = el.lastElementChild;
+      press(field.firstElementChild ?? field);
+      field.remove();
+    }
+    press(el, { isComposing: true });
+    press(el, { repeat: true }); // a held key runs its link once
+  });
+  await twoFrames(page);
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await button(dialog, "Fixar prévia").click();
+  await page.keyboard.press("Shift+K");
+  await expect(preview(page).getByRole("heading", { name: "Extrato" })).toBeVisible();
+  await button(preview(page), "Expandir prévia").click();
+  await button(dialog, "Reiniciar").click();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await dialog.getByText(/1 aviso/).click();
+  await expect(dialog.getByRole("list")).toContainText("Esc");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
+test("an address of the prototype opens only when the person asks, and an unsafe one never does", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    const url = (connectionURL) => ({ action: "URL", destinationId: null, source: { actions: [{ connectionType: "URL", connectionURL }] } });
+    const copy = (id, name, y, fields) => ({ ...login.children[0], id, name, y, children: [], interactions: [{ ...login.children[0].interactions[0], id, ...fields }] });
+    login.children.push(copy("site", "Site", 200, url("https://example.com/ajuda?tema=pix")),
+      copy("script", "Script", 300, url("javascript:window.hacked=1")), copy("secret", "Senha", 400, url("https://ana:123@example.com")));
+    dashboard.children.push(copy("later", "Depois", 400, { ...url("https://example.com/depois"), trigger: "AFTER_TIMEOUT", timeoutMs: 100 }));
+    window.copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied.push(text); } } });
+    window.open = () => { throw new Error("The player must use the opener"); };
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const notice = dialog.getByRole("status");
+  await expect(notice).toHaveText("");
+  await button(dialog, "Site. Abrir link").click();
+  await expect(notice).toContainText("https://example.com/ajuda?tema=pix");
+  await review(page, "address");
+  // It neither covers the controls nor the screen.
+  const banner = await notice.locator("..").boundingBox();
+  for (const other of [dialog.locator("header"), dialog.locator("[data-prototype-stage]")]) {
+    const box = await other.boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(banner.y + 0.5);
+  }
+  expect(await page.evaluate(() => window.openedPages)).toEqual([]);
+  await expect(dialog.getByRole("link")).toHaveCount(0);
+  await button(dialog, "Copiar").click();
+  await expect(notice).toContainText("Endereço copiado.");
+  expect(await page.evaluate(() => window.copied)).toEqual(["https://example.com/ajuda?tema=pix"]);
+  await button(dialog, "Abrir").click();
+  expect(await page.evaluate(() => window.openedPages)).toEqual(["https://example.com/ajuda?tema=pix"]);
+  await button(dialog, "Dispensar aviso").click();
+  await expect(notice).toHaveText("");
+  await page.keyboard.press("h"); // the keyboard still works after the focused button is gone
+  await expect(dialog.getByLabel("Dicas de clique")).toHaveValue("always");
+
+  for (const name of ["Script", "Senha"]) {
+    await button(dialog, `${name}. Abrir link`).click();
+    await expect(notice).toContainText("não pode ser aberto");
+    await expect(notice).not.toContainText(/javascript|123/);
+    await expect(button(dialog, "Abrir")).toHaveCount(0);
+    await expect(button(dialog, "Copiar")).toHaveCount(0);
+    await button(dialog, "Dispensar aviso").click();
+  }
+  await dialog.getByText(/2 avisos/).click();
+  await expect(dialog.getByRole("list")).toContainText("Script");
+
+  // Another screen drops the notice, and an interval shows the address without opening it.
+  await button(dialog, "Site. Abrir link").click();
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await expect(notice).toContainText("https://example.com/depois");
+  await button(dialog, "Voltar").click();
+  await expect(notice).toHaveText("");
+  await button(dialog, "Site. Abrir link").click();
+  await button(dialog, "Ocultar controles").click();
+  await expect(button(dialog, "Abrir")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(dialog, "Fixar prévia").click();
+  await expect(preview(page).getByRole("status")).toContainText("https://example.com/ajuda");
+  await review(page, "address-pinned");
+  expect(await page.evaluate(() => [window.openedPages.length, window.hacked, window.editorRequests.length])).toEqual([1, undefined, 1]);
+});
+
 test("presentation changes scale and hotspot hints without resetting the flow", async ({ page }) => {
   await button(page, "Reproduzir").click();
   const dialog = player(page);
@@ -712,6 +851,29 @@ test("shows preserved Figma actions and broken destinations without losing them"
   const saved = (await lastPatch(page)).patch.interactions;
   expect(saved[0]).toMatchObject({ action: "OVERLAY", source });
   expect(saved[1]).toMatchObject({ destinationId: "dashboard" });
+});
+
+test("the panel tells which imported links run in the playback and which key they answer to", async ({ page }) => {
+  await page.evaluate(() => {
+    const link = { trigger: "ON_KEY_DOWN", action: "NAVIGATE", destinationId: "login", transition: "INSTANT_TRANSITION", durationMs: 300, easing: "OUT_CUBIC" };
+    const url = (connectionURL) => ({ trigger: "ON_CLICK", action: "URL", destinationId: null, source: { actions: [{ connectionType: "URL", connectionURL }] } });
+    window.prototypeDocument.pages[0].children[5].interactions = [
+      { ...link, keyCodes: [75, 16] }, { ...link, keyCodes: [13], transition: "UNKNOWN" }, { ...link, ...url("https://example.com") },
+      { ...link, keyCodes: [32], action: "SET_VARIABLE", source: { actions: [{ connectionType: "SET_VARIABLE" }] } }, { ...link, keyCodes: [27] }, { ...link, ...url("file:///etc/passwd") }, { ...link, trigger: "ON_HOVER" },
+    ].map((item, index) => ({ ...item, id: String(index) }));
+  });
+  await button(page, "Adicionar ligação").click(); // reloads the document from the simulated backend
+  await layer(page, "Extrato").click();
+  const runs = "Criada no Figma. Funciona na reprodução e fica preservada no arquivo.", kept = "Criada no Figma. Fica preservada no arquivo.";
+  for (const [index, trigger, note] of [
+    [1, "Ao pressionar Shift + K: Ir para uma tela", runs], [2, "Ao pressionar Enter: Ir para uma tela", runs], [3, "Ao clicar: Abrir link", runs],
+    [4, "Ao pressionar Espaço: Definir variável", "Usa o estado local da reprodução."],
+    [5, "Ao pressionar Esc: Ir para uma tela", kept], [6, "Ao clicar: Abrir link", kept], [7, "Ao passar o mouse: Ir para uma tela", kept],
+  ]) {
+    const group = page.getByRole("group", { name: `Ligação ${index}` });
+    await expect(group).toContainText(trigger);
+    await expect(group).toContainText(note);
+  }
 });
 
 test("a carousel made in Figma shows its actions with the right trigger", async ({ page }) => {

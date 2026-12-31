@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canPlay, fireAt, hotspotsOf, newLink, prototypeWarnings, shownFrame, shownScreen, start } from "../src/lib/prototype.ts";
+import { canPlay, fireAt, fireKey, hotspotsOf, newLink, prototypeWarnings, shownFrame, shownScreen, start } from "../src/lib/prototype.ts";
 import { executeActions } from "../src/lib/prototypeState.ts";
 
 const guid = (localID) => ({ sessionID: 1, localID });
@@ -264,6 +264,35 @@ test("invalid destinations cancel all changes in the selected branch", () => {
   }
 });
 
+test("a key changes variables and takes the branch of a condition", () => {
+  const trigger = { trigger: "ON_KEY_DOWN", keyCodes: [13] };
+  const count = { ...link(increment, conditional({ condition: expr("EQUALS", alias(10), number(2)), actions: [navigate(6)] })), ...trigger };
+  const file = { ...doc, pages: [node(1, { children: [node(2, { interactions: [count] }), node(6)] })] };
+  const enter = (state) => fireKey(state, file, { keyCode: 13, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false });
+  // The first press finds no branch to take and still counts.
+  const once = enter(start("1:2"));
+  assert.deepEqual([once.current, once.local.values["1:10"]], ["1:2", 1]);
+  assert.equal(enter(once).current, "1:6");
+});
+
+test("an address inside a sequence runs with the other actions and is diagnosed like the rest", () => {
+  const url = (connectionURL) => ({ connectionType: "URL", connectionURL });
+  const screen = (...actions) => node(2, { interactions: [link(...actions)] });
+  for (const [connectionURL, warnings] of [["https://example.com", 0], ["file:///etc/passwd", 1]]) {
+    const file = { ...doc, pages: [node(1, { children: [screen(url(connectionURL), increment, conditional({ actions: [navigate(6)] })), node(6)] })] };
+    const next = fireAt(start("1:2"), file, "1:2", "ON_CLICK");
+    assert.equal(next.current, "1:6");
+    assert.equal(next.local.values["1:10"], 1);
+    assert.equal(next.url.source.actions[0].connectionURL, connectionURL);
+    assert.equal(prototypeWarnings(file.pages[0].children[0], file).length, warnings);
+  }
+  // An unknown action still cancels everything, including the address.
+  const broken = { ...doc, pages: [node(1, { children: [screen(url("https://example.com"), { connectionType: "UPDATE_MEDIA_RUNTIME" })] })] };
+  const state = start("1:2");
+  assert.equal(fireAt(state, broken, "1:2", "ON_CLICK"), state);
+  assert.equal(prototypeWarnings(broken.pages[0].children[0], broken).length, 1);
+});
+
 test("unknown expressions, cycles, invalid targets and over-budget actions fail atomically", () => {
   const cycle = structuredClone(doc);
   cycle.variables[0].value = alias(10).value;
@@ -272,7 +301,7 @@ test("unknown expressions, cycles, invalid targets and over-budget actions fail 
   for (let i = 0; i < 64; i++) deep = expr("NEGATE", deep);
   for (const bad of [set(10, deep), set(10, expr("DIVIDE", number(1), number(0))),
     set(10, { value: { textValue: "wrong type" } }), set(99, number(1)),
-    { ...mode, targetVariableModeID: guid(999) }, { connectionType: "URL" },
+    { ...mode, targetVariableModeID: guid(999) }, { connectionType: "UPDATE_MEDIA_RUNTIME" },
     conditional({ condition: expr("UNKNOWN", number(1)), actions: [navigate(6)] }, { actions: [navigate(7)] }),
   ]) assert.equal(executeActions(doc, link(increment, bad)), undefined);
   assert.equal(executeActions(doc, link(...Array(129).fill(increment))), undefined);

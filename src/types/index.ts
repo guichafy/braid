@@ -249,6 +249,8 @@ export interface PrototypeLink {
   easing: string;
   /** Wait of an `AFTER_TIMEOUT` link. */
   timeoutMs?: number | null;
+  /** JavaScript key codes of an `ON_KEY_DOWN` link, modifiers included. Rust reads them from `source`. */
+  keyCodes?: number[];
   inherited?: boolean;
   /** Original Figma interaction. Send it back untouched so no field is lost. */
   source?: unknown;

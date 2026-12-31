@@ -73,7 +73,7 @@ fn navigate(to: &str) -> PrototypeLink {
     PrototypeLink {
         id: String::new(), trigger: "ON_CLICK".into(), action: "NAVIGATE".into(),
         destination_id: Some(to.into()), transition: "PUSH_FROM_RIGHT".into(), duration_ms: 250.0,
-        easing: "INOUT_CUBIC".into(), timeout_ms: None, inherited: false, source: Value::Null,
+        easing: "INOUT_CUBIC".into(), timeout_ms: None, key_codes: Vec::new(), inherited: false, source: Value::Null,
     }
 }
 
@@ -904,4 +904,44 @@ fn conditional_mode_and_expression_sources_survive_native_kiwi_and_unrelated_edi
     let link = &find_node(&after, &id).unwrap().interactions[0];
     assert_eq!(link.action, "MULTIPLE");
     assert_eq!(link.source, fields["prototypeInteractions"][0]);
+}
+
+#[test]
+fn key_and_address_links_reach_playback_and_survive_an_edit_beside_them() {
+    let mut fields = raw_link(json!({ "connectionType": "URL", "connectionURL": "https://example.com/ajuda?a=1", "openUrlInNewTab": true }));
+    // Figma may leave out the device, whose first value is the keyboard.
+    let keys = [
+        json!({ "keyCodes": [16, 75], "triggerDevice": "KEYBOARD" }), json!({ "keyCodes": [32] }),
+        json!({ "keyCodes": [13], "triggerDevice": "XBOX_ONE" }), json!({ "keyCodes": [65, -1], "triggerDevice": "KEYBOARD" }),
+    ];
+    for (index, trigger) in keys.iter().enumerate() {
+        fields["prototypeInteractions"].as_array_mut().unwrap().push(json!({
+            "id": guid(&format!("7:{}", 71 + index)), "event": { "interactionType": "ON_KEY_DOWN", "keyTrigger": trigger },
+            "actions": [{ "connectionType": "INTERNAL_NODE", "navigationType": "NAVIGATE", "transitionNodeID": guid(PIX) }],
+        }));
+    }
+    let (mut doc, raw) = with_raw("20:110", fields.clone());
+    let mut next = find_node(&doc, "20:110").unwrap().interactions.clone();
+    assert_eq!(next[0].action, "URL");
+    let codes: Vec<Value> = next.iter().map(|link| json!(link)["keyCodes"].clone()).collect();
+    assert_eq!(codes, [Value::Null, json!([16, 75]), json!([32]), Value::Null, Value::Null]);
+    next.push(back());
+    // The keys come from the file, whatever the interface sends back.
+    next[1] = serde_json::from_value({
+        let mut link = json!(next[1]);
+        link["keyCodes"] = json!([65]);
+        link["durationMs"] = json!(500);
+        link
+    }).unwrap();
+    let edited = apply(&mut doc, vec![links("20:110", next)]).unwrap();
+    assert_eq!(json!(find_node(&doc, "20:110").unwrap().interactions[1])["keyCodes"], json!([16, 75]));
+    let (_, mut raw) = open(&save(&doc, Some(&raw), &edited));
+    let saved = raw_node(&mut raw, "20:110")["prototypeInteractions"].as_array().unwrap().clone();
+    assert_eq!(saved.len(), 6);
+    for (index, original) in fields["prototypeInteractions"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(saved[index]["event"], original["event"]);
+        if index != 1 {
+            assert_eq!(saved[index]["actions"], original["actions"]);
+        }
+    }
 }
