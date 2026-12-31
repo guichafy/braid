@@ -50,6 +50,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const [state, setState] = useState(() => start(startId));
   const [device, setDevice] = useState<typeof devices[number] | null>(null);
   const [closing, setClosing] = useState<Playback["overlays"][number]>();
+  /** Open overlays whose entrance has ended. One can cover another that is still coming in. */
+  const [entered, setEntered] = useState<Playback["overlays"]>([]);
   const openers = useRef<string[]>([]);
   const restoreFocus = useRef<string | undefined>(undefined);
   // Several triggers can run before the next render, so each one starts from the latest playback.
@@ -229,7 +231,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     return () => clearTimeout(timer);
   }, [reveal]);
 
-  const { bindDragAnimations, ...input } = usePrototypeInput(doc, state, !!previous || !!replaced,
+  const { bindDragAnimations, ...input } = usePrototypeInput(doc, state, !!previous || !!replaced || (!!top && !entered.includes(top)),
     apply, () => hints === "click" && setReveal(true));
 
   const initialScroll = !layout?.scrollDirection || layout.scrollDirection === "NONE" ? layout?.scrollOffset : undefined;
@@ -269,6 +271,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     return (
       <PlaybackOverlay key={key} entry={entry} screen={screen} viewport={viewport} scale={scale} active={active}
         bindDragAnimations={bindDragAnimations}
+        entered={() => setEntered((old) => [...latest.current.overlays.filter((item) => item !== entry && old.includes(item)), entry])}
         dismiss={() => apply(back)} closing={leaving ? () => setClosing(undefined) : undefined}>
         <div tabIndex={-1} className="absolute inset-0 outline-none" data-playing={active ? "" : undefined}>
           <Screen screen={screen} images={doc.images} scale={scale} hotspots={leaving ? NO_HOTSPOTS : hotspotsFor(screen)} />
