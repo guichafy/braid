@@ -119,9 +119,9 @@ test("prototype scroll areas honor each axis, offsets and pinned layers only dur
   const bounds = await played(page, "BOTH").boundingBox();
   const relative = (layer) => played(page, "BOTH-" + layer).boundingBox().then(({ x, y }) => [x - bounds.x, y - bounds.y]);
   expect(await relative("fixed")).toEqual([10, 5]);
-  expect(await relative("sticky")).toEqual([-10, 30]);
+  expect(await relative("sticky")).toEqual([0, 30]);
   await scroller("BOTH").evaluate((el) => el.scrollTo(80, 100));
-  await expect.poll(() => relative("sticky")).toEqual([-70, 0]);
+  await expect.poll(() => relative("sticky")).toEqual([0, 0]);
   expect(await relative("fixed")).toEqual([10, 5]);
   expect(await relative("content")).toEqual([-80, -100]);
   await button(player(page), "Reiniciar").click();

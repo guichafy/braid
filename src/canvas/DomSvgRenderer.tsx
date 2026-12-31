@@ -3,6 +3,7 @@ import { figmaBlendMode, flattenSolids, isRadial, isSolid, layerPaths, linearGra
 import { embedImages, embeddedImages, type FigImages } from "../lib/figImages";
 import { fontStack, italicText, listenToTypography, nativeLayout, typographyRevision } from "../lib/textLayout";
 import { PrototypeScroll } from "../prototype/PrototypeScroll";
+import { hasPinnedLayers, pinnedStyle, scrolls, type ScrollArea } from "../prototype/pinned";
 import type { FigNode, Paint, RgbaColor } from "../types";
 import { exportNodeToSvg, layerBounds } from "./exporter";
 import type { CanvasRendererProps, OptimisticRect } from "./renderer";
@@ -143,7 +144,7 @@ export function DomSvgRenderer({
 function NodeSurface({
   node,
   rootScale,
-  scrollingParent,
+  scrollArea,
   images,
   optimisticRect,
   editingTextNodeId,
@@ -151,7 +152,7 @@ function NodeSurface({
 }: {
   node: FigNode;
   rootScale?: number;
-  scrollingParent?: boolean;
+  scrollArea?: ScrollArea;
   images?: Record<string, string>;
   optimisticRect: OptimisticRect | null;
   editingTextNodeId: string | null;
@@ -175,12 +176,7 @@ function NodeSurface({
   const y = isRoot ? 0 : isOpt ? optimisticRect.localY : node.y;
   const width = Math.max(isOpt ? optimisticRect.width : node.width, 2);
   const height = Math.max(isOpt ? optimisticRect.height : node.height, 2);
-  const pinned: CSSProperties | undefined = !scrollingParent ? undefined
-    : node.scrollBehavior === "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME"
-      ? { translate: "var(--scroll-x) var(--scroll-y)", zIndex: 2 }
-      : node.scrollBehavior === "STICKY_SCROLLS"
-        ? { translate: `0 max(0px, calc(var(--scroll-y) - ${y}px))`, zIndex: 1 }
-        : undefined;
+  const pinned = pinnedStyle(node, scrollArea);
 
   const lines = node.text && nativeLayout(node.text, width);
   const fills = visiblePaints(node.fills);
@@ -351,8 +347,12 @@ function NodeSurface({
   }
 
   const isEditingThisText = editingTextNodeId === node.id;
-  const scroll = !!hotspots && (!!node.scrollDirection && node.scrollDirection !== "NONE"
-    || isRoot && node.children.some((child) => child.scrollBehavior && child.scrollBehavior !== "SCROLLS"));
+  const scroll = !!hotspots && (scrolls(node) || isRoot && hasPinnedLayers(node));
+  const childArea: ScrollArea | undefined = scroll
+    // The stage scrolls every screen down, whatever its own direction.
+    ? { x: 0, y: 0, horizontal: node.scrollDirection === "HORIZONTAL" || node.scrollDirection === "BOTH", vertical: isRoot || node.scrollDirection !== "HORIZONTAL" }
+    // A pinned layer already carries its children.
+    : scrollArea && !pinned ? { ...scrollArea, x: scrollArea.x + x, y: scrollArea.y + y, width, height } : undefined;
 
   const renderChildren = (children: FigNode[]): ReactNode => {
     const split = splitAtMask(children);
@@ -362,7 +362,7 @@ function NodeSurface({
           <NodeSurface
             key={child.id}
             node={child}
-            scrollingParent={scroll}
+            scrollArea={childArea}
             images={images}
             optimisticRect={optimisticRect}
             editingTextNodeId={editingTextNodeId}
