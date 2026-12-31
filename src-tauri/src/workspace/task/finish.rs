@@ -296,21 +296,84 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
     if !discard && !lost.is_empty() {
         return Ok(lost);
     }
-    // Makes the files of the update as in `HEAD`, so that `--abort` has nothing to refuse. The
-    // removals first: a file may be where `HEAD` has a folder.
-    // Deepest first, so that a folder is empty when its own turn comes.
-    for path in touched.iter().rev().filter(|path| !in_head.contains(*path)) {
-        // Git does not remove a folder, even an empty one. On a file this does nothing.
-        remove_empty(&git.root().join(path));
-        remove_path(git, path)?;
+    // Forgotten first: whatever fails after this, the base never counts as merged.
+    git.run(&["merge", "--quit"])?;
+    if put_back(git, &touched, &in_head, &folders).is_ok() {
+        return Ok(Vec::new());
     }
-    for path in folders {
-        remove_empty(&git.root().join(path));
+    let mut left = Vec::new();
+    for path in &touched {
+        let before = entry(git, "HEAD", path).ok().flatten();
+        if !disk(git, path).is_ok_and(|now| is_one_of(&now, &[&before])) {
+            left.push(path.as_str());
+        }
+    }
+    if left.is_empty() {
+        left = touched.iter().map(String::as_str).collect();
+    }
+    Err(invalid(&format!(
+        "A atualização foi cancelada, mas não foi possível repor estes arquivos: {}. Confira as permissões das pastas.",
+        left.join(", ")
+    )))
+}
+
+/// Takes the files of a forgotten merge back to `HEAD`, in the index and on disk.
+fn put_back(
+    git: &Git,
+    touched: &BTreeSet<String>,
+    in_head: &HashSet<String>,
+    folders: &[&String],
+) -> AppResult<()> {
+    // Without paths, `reset` takes the whole index.
+    if touched.is_empty() {
+        return Ok(());
+    }
+    let args = [
+        "--literal-pathspecs",
+        "reset",
+        "--quiet",
+        "HEAD",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+    ];
+    git.run_with(&args, &nul(touched.iter()), None)?;
+    for path in touched.iter().filter(|path| !in_head.contains(*path)) {
+        delete_file(git.root(), path)?;
+    }
+    for folder in folders {
+        remove_empty(&git.root().join(folder));
     }
     let earlier = touched.iter().filter(|path| in_head.contains(*path));
-    restore(git, Some("HEAD"), earlier)?;
-    git.run(&["merge", "--abort"])?;
-    Ok(Vec::new())
+    restore(git, None, earlier)
+}
+
+/// Deletes the file or link at `path`, and the folders that this leaves empty. Never a folder
+/// with something in it, and nothing through a link.
+fn delete_file(root: &Path, path: &str) -> AppResult<()> {
+    let above: Vec<&str> = path
+        .match_indices('/')
+        .map(|(end, _)| &path[..end])
+        .collect();
+    let is_folder = |at: &&str| {
+        let found = root.join(at).symlink_metadata();
+        found.is_ok_and(|found| found.is_dir())
+    };
+    // Otherwise nothing of this path is there.
+    if !above.iter().all(is_folder) {
+        return Ok(());
+    }
+    let file = root.join(path);
+    match file.symlink_metadata() {
+        Ok(found) if !found.is_dir() => fs::remove_file(file)?,
+        _ => return Ok(()),
+    }
+    for folder in above.iter().rev() {
+        // One that is not empty stays, and so do the ones above it.
+        if fs::remove_dir(root.join(folder)).is_err() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// A new commit with the files as they were before the request, and after it. Answers the commit
@@ -1871,5 +1934,78 @@ mod tests {
         assert_eq!(fix.read("t.txt"), page("both"));
         assert!(!fix.copy.join("m.txt").exists() && !fix.copy.join("page.txt").exists());
         assert_no_markers(&fix);
+    }
+
+    /// Updates and cancels: the copy ends as it was.
+    fn cancels_back(fix: &Fix) {
+        let before = snapshot(fix);
+        assert!(!fix.update().is_empty());
+        let lost = cancel_update(&fix.git(), &fix.task(), false).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        assert_eq!(snapshot(fix), before);
+        assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
+    }
+
+    #[test]
+    fn a_cancel_undoes_renames_and_swaps_of_files_and_folders() {
+        // Renamed on both sides, with a file changed and deleted and another added.
+        let fix = Fix::new();
+        rename(&fix.copy, "t.txt", "ours");
+        fix.in_copy(&[("gone.txt", Some(b"changed\n"))]);
+        rename(&fix.project.root, "m.txt", "theirs");
+        fix.in_base(&[("gone.txt", None), ("new/added", Some(b"x"))]);
+        cancels_back(&fix);
+        assert!(!fix.copy.join("new").exists());
+
+        // A file of the task where the base has a folder, and the opposite.
+        let fix = Fix::new();
+        fix.in_copy(&[("x", Some(b"mine\n"))]);
+        fix.in_base(&[("x/y", Some(b"y\n"))]);
+        cancels_back(&fix);
+        let fix = Fix::new();
+        fix.in_copy(&[("x/y", Some(b"y\n"))]);
+        fix.in_base(&[("x", Some(b"theirs\n"))]);
+        cancels_back(&fix);
+
+        // A file that became a folder without a conflict of its own.
+        let fix = Fix::new();
+        fix.diverge();
+        fix.in_base(&[("gone.txt", None), ("gone.txt/in", Some(b"x"))]);
+        cancels_back(&fix);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancel_that_fails_halfway_never_counts_the_base_as_merged() {
+        use std::os::unix::fs::PermissionsExt;
+        let fix = Fix::new();
+        fix.in_base(&[("dir/f", Some(b"a\n"))]);
+        fix.update();
+        fix.in_copy(&[("page.txt", Some(b"ours\n"))]);
+        let theirs = fix.in_base(&[
+            ("page.txt", Some(b"theirs\n")),
+            ("dir/f", Some(b"b\n")),
+            ("dir/new", Some(b"x")),
+        ]);
+        fix.update();
+        let folder = fix.copy.join("dir");
+        let writable = |mode| {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        writable(0o500);
+        let result = cancel_update(&fix.git(), &fix.task(), false);
+        writable(0o700);
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("foi cancelada") && error.contains("dir/f") && error.contains("dir/new"),
+            "{error}"
+        );
+        assert!(!merging(&fix.git()).unwrap() && !fix.contains(&theirs));
+        assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+        assert!(!fix.contains(&theirs));
+
+        assert_eq!(fix.update().len(), 1);
+        take(&fix, Side::Base);
+        settles_with_all_of_the_base(&fix, &theirs);
     }
 }
