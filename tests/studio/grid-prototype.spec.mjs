@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner } from "./app.mjs";
+import { test, expect, origin, serveApp, openDesigner, twoFrames } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -548,5 +548,377 @@ test("hovering a bound variant keeps working after a variable action and gives w
   await button(dialog, "Reiniciar").click();
   await expect(counter).toHaveText("0");
   await hover("Normal");
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(0);
+});
+
+const review = async (page, view) => {
+  const dir = process.env.BRAID_STUDIO_SCREENSHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/state-${page.viewportSize().width}-${view}.png`, animations: "disabled" });
+};
+
+test("the state panel tests a branch, switches a mode, explains a cancelled sequence and restores the values", async ({ page }) => {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const [screen] = doc.pages[0].children;
+    const guid = (localID) => ({ sessionID: 1, localID });
+    const alias = (localID) => ({ value: { alias: { guid: guid(localID) } } });
+    const number = (floatValue) => ({ value: { floatValue } });
+    const expr = (expressionFunction, ...expressionArguments) => ({ value: { expressionValue: { expressionFunction, expressionArguments } } });
+    doc.variableCollections = [{ id: "1:71", name: "Estado", defaultModeId: "1:81", modes: [{ modeId: "1:81", name: "Claro" }, { modeId: "1:82", name: "Escuro" }] }];
+    const variable = (id, name, valueType, value, modeValues = {}) => ({ id, docId: "app", name, valueType, value, modeValues, collectionId: "1:71", collectionName: "Estado" });
+    doc.variables.push(variable("1:72", "liberado", "BOOLEAN", false), variable("1:73", "fundo", "COLOR", "#FFFFFF", { "1:81": "#FFFFFF", "1:82": "#112233" }),
+      variable("1:74", "estado", "STRING", "Normal"),
+      { ...variable("1:75", "color/primary", "COLOR", "#C2410C"), docId: "library", collectionId: "9:1", collectionName: "Tokens" });
+    screen.fills = [{ paintType: "SOLID", visible: true, opacity: 1, color: { r: 1, g: 1, b: 1, a: 1 }, boundVariable: "fundo" }];
+    const label = screen.children.at(-1);
+    const text = (id, name, ...actions) => ({ ...label, id, name, y: 460, boundVariables: {}, text: { ...label.text, characters: name },
+      interactions: actions.length ? [{ ...label.interactions[0], id: id + "-link", action: "CONDITIONAL", source: { actions } }] : [] });
+    const go = (id, navigationType = "NAVIGATE") => ({ connectionType: "INTERNAL_NODE", navigationType, transitionNodeID: guid(id) });
+    const variant = (id, Estado) => ({ ...label, id, name: `Estado=${Estado}`, nodeType: "SYMBOL", text: null, boundVariables: {}, interactions: [],
+      variantProperties: { Estado }, children: [{ ...text(id + "0", Estado), y: 0 }] });
+    screen.children.push(
+      text("1:91", "Continuar", { connectionType: "CONDITIONAL", conditionalActions: [{ condition: alias(72), actions: [go(11, "OVERLAY")] }] }),
+      text("1:92", "Dividir", { connectionType: "SET_VARIABLE", targetVariableID: guid(70), targetVariableValue: expr("DIVIDE", number(1), alias(70)) }),
+      { ...variant("1:93", "Normal"), name: "Selo", nodeType: "INSTANCE", y: 500,
+        instanceRef: { symbolId: "1:51", componentName: "Estado=Normal", overrides: {}, resolution: "local", componentKey: null, sourceDocId: "app" },
+        variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Estado", value: alias(74) }] } } } },
+    );
+    screen.children.at(-2).y = 480;
+    screen.height = 560;
+    screen.interactions = [{ ...label.interactions[0], id: "1:97", trigger: "ON_KEY_DOWN", keyCodes: [75], action: "OVERLAY", destinationId: "1:11", source: null }];
+    doc.pages[0].children.push({ ...screen, id: "1:11", name: "Confirmação", x: 500, width: 200, height: 120, children: [{ ...text("1:95", "Tudo certo"), y: 10 }] },
+      { ...screen, id: "1:50", name: "Selo", x: 900, isComponentSet: true, autoLayout: null, children: [variant("1:51", "Normal"), variant("1:52", "Pago")] });
+    window.emitWorkspaceUpdate({ documents: [structuredClone(doc)] });
+  });
+  await layer(page, "Preferências").click();
+  await openDesigner(page, "prototype");
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const toggle = button(dialog, "Estado");
+  const state = dialog.getByRole("complementary", { name: "Estado da reprodução" });
+  const field = (name) => state.getByLabel(name, { exact: true });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(state).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(state).toBeFocused();
+  const [side, area] = [await state.boundingBox(), await dialog.locator("[data-prototype-stage]").first().boundingBox()];
+  expect(side.x).toBeGreaterThanOrEqual(area.x + area.width);
+  const variables = state.getByRole("list", { name: "Variáveis de Estado" });
+  const restore = button(state, "Restaurar valores");
+  const recent = state.getByRole("list", { name: "Ações recentes" }).getByRole("listitem");
+  await expect(variables.getByRole("listitem")).toHaveCount(4);
+  // The tokens of a library stay closed until someone wants them.
+  await expect(field("color/primary")).toHaveCount(0);
+  await state.getByText("Tokens (1)").click();
+  await expect(field("color/primary")).toHaveValue("#C2410C");
+  await expect(restore).toBeDisabled();
+
+  // The branch depends on the variable, and the panel changes it.
+  const go = dialog.getByRole("button", { name: /^Continuar/ });
+  await go.click();
+  await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toHaveCount(0);
+  await field("liberado").check();
+  await expect(variables).toContainText("Inicial: falso");
+  await go.click();
+  await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toBeVisible();
+  await expect(state.getByRole("list", { name: "Overlays abertos" }).getByRole("listitem")).toHaveText(["Confirmação"]);
+  await expect(recent).toHaveText(["Continuar · Ação condicional"]);
+  await review(page, "panel");
+  await button(dialog, "Voltar").click();
+  await expect(state.getByRole("list", { name: "Overlays abertos" })).toHaveCount(0);
+
+  // The counter starts at zero, so the division cancels the sequence until its value changes.
+  const counter = dialog.getByRole("button", { name: /^Contador/ });
+  const divide = dialog.getByRole("button", { name: /^Dividir/ });
+  await divide.click();
+  await expect(recent.first()).toHaveText("Dividir · Ação condicionalCancelada. Divisão por zero.");
+  await divide.click();
+  await expect(recent).toHaveCount(2);
+  const count = field("count");
+  await count.fill("4");
+  await count.press("Enter");
+  await expect(counter).toHaveText("4");
+  await divide.click();
+  await expect(counter).toHaveText("0.25");
+  await expect(count).toHaveValue("0.25");
+
+  const color = field("fundo");
+  await color.fill("azul");
+  await expect(color).toHaveAttribute("aria-invalid", "true");
+  await count.focus();
+  await expect(color).toHaveValue("#FFFFFF");
+  await field("Modo de Estado").selectOption({ label: "Escuro" });
+  await expect(color).toHaveValue("#112233");
+  const background = dialog.locator('[data-playing] [data-fig-layer="1:10"]');
+  await expect(background).toHaveCSS("background-color", "rgb(17, 34, 51)");
+
+  const badge = dialog.locator('[data-playing] [data-fig-layer="1:93"]');
+  const swapped = state.getByRole("list", { name: "Variantes trocadas" }).getByRole("listitem");
+  await field("estado").fill("Pago");
+  await field("estado").press("Enter");
+  await expect(badge).toHaveText("Pago");
+  await expect(swapped).toHaveText(["Selo · Estado=Pago"]);
+  await field("estado").fill("Vencido");
+  await field("estado").press("Enter");
+  await expect(badge).toHaveText("Pago");
+  await expect(swapped).toContainText("Nenhuma variante tem a combinação pedida. A instância continua com esta.");
+  await review(page, "unmatched");
+
+  await button(state, "Restaurar count").click();
+  await expect(counter).toHaveText("0");
+  await expect(field("liberado")).toBeChecked();
+  // The keys typed in a field are neither shortcuts nor links of the prototype.
+  await field("estado").fill("");
+  await field("estado").pressSequentially("kr");
+  await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toHaveCount(0);
+  // Escape gives up what was typed and closes the panel.
+  await field("estado").press("Escape");
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await expect(field("estado")).toHaveValue("Vencido");
+  await expect(field("liberado")).toBeChecked();
+  // The panel comes back with the controls and with the expanded preview, and only a click on its button takes the focus.
+  const focusInside = () => page.evaluate(() => !!document.activeElement.closest("aside[aria-label='Estado da reprodução']"));
+  expect(await focusInside()).toBe(true);
+  await button(dialog, "Ocultar controles").click();
+  await expect(state).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(state).toBeVisible();
+  expect(await focusInside()).toBe(false);
+  await button(dialog, "Fixar prévia").click();
+  await button(page.getByRole("dialog", { name: "Prévia do protótipo" }), "Expandir prévia").click();
+  await expect(state).toBeVisible();
+  expect(await focusInside()).toBe(false);
+  await restore.click();
+  await expect(field("liberado")).not.toBeChecked();
+  await expect(field("Modo de Estado")).toHaveValue("1:81");
+  await expect(background).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(badge).toHaveText("Normal");
+  await expect(swapped).toHaveCount(0);
+  await expect(restore).toBeDisabled();
+  // The only change can also go back by itself.
+  await field("liberado").check();
+  await expect(restore).toBeEnabled();
+  await button(state, "Restaurar liberado").click();
+  await expect(restore).toBeDisabled();
+  await button(dialog, "Reiniciar").click();
+  await expect(recent).toHaveCount(0);
+
+  await field("count").press("Escape");
+  await expect(state).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => [window.editorRequests.length, window.undoRedoRequests.length])).toEqual([0, 0]);
+});
+
+test("one Escape only closes the state panel after a restore, or after a layer that hides itself", async ({ page }) => {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const [screen] = doc.pages[0].children;
+    doc.variables.push({ ...doc.variables[0], id: "1:72", valueType: "BOOLEAN", name: "aviso", value: true });
+    const label = screen.children.at(-1);
+    screen.children.push({ ...label, id: "1:90", name: "Dispensar", y: 455, text: { ...label.text, characters: "Dispensar" }, boundVariables: { VISIBLE: "aviso" },
+      interactions: [{ ...label.interactions[0], id: "1:91", source: { actions: [{ connectionType: "SET_VARIABLE",
+        targetVariableID: { sessionID: 1, localID: 72 }, targetVariableValue: { value: { boolValue: false } } }] } }] });
+    window.emitWorkspaceUpdate({ documents: [structuredClone(doc)] });
+  });
+  await layer(page, "Preferências").click();
+  await openDesigner(page, "prototype");
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const state = dialog.getByRole("complementary", { name: "Estado da reprodução" });
+  const count = state.getByLabel("count", { exact: true });
+  const escape = async () => {
+    await page.keyboard.press("Escape");
+    await expect(state).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(button(dialog, "Estado")).toBeFocused();
+  };
+  for (const [name, focused] of [["Restaurar count", count], ["Restaurar valores", state]]) {
+    await button(dialog, "Estado").click();
+    await count.fill("4");
+    await count.press("Enter");
+    await button(state, name).click();
+    await expect(count).toHaveValue("0");
+    await expect(button(state, "Restaurar valores")).toBeDisabled();
+    await expect(focused).toBeFocused();
+    await escape();
+  }
+  await button(dialog, "Estado").click();
+  const notice = dialog.getByRole("button", { name: /^Dispensar/ });
+  await notice.click();
+  await expect(notice).toHaveCount(0);
+  await escape();
+});
+
+test("library controls read and write the variables bound to them and keep the others on their own", async ({ page }) => {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const [screen] = doc.pages[0].children;
+    const guid = (localID) => ({ sessionID: 1, localID });
+    const [toggle, , name, notes, city, tabs, volume] = screen.children;
+    const label = screen.children.at(-1);
+    const variable = (id, name, valueType, value) => ({ id, docId: "app", name, valueType, value, modeValues: {}, collectionId: "1:71", collectionName: "Estado" });
+    doc.variables.push(variable("1:72", "avisos", "BOOLEAN", true), variable("1:73", "nome", "STRING", ""), variable("1:74", "notas", "STRING", "Oi"),
+      variable("1:75", "cidade", "STRING", ""), variable("1:76", "aba", "STRING", "Análises"), variable("1:77", "volume", "FLOAT", 20));
+    const bind = (node, field, name, id) => Object.assign(node, { boundVariables: { [field]: name }, variableBindings: { [field]: id } });
+    const text = (id, name, characters) => ({ ...label, id, name, x: 0, y: 0, boundVariables: {}, interactions: [], text: { ...label.text, characters } });
+    toggle.liveControl = true;
+    toggle.variableBindings = { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "checked", value: { value: { alias: { guid: guid(72) } } } }] } } };
+    name.children = [bind(text("1:60", "placeholder", ""), "TEXT_DATA", "nome", "1:73")];
+    bind(notes, "characters", "notas", "1:74");
+    city.children = [text("1:61", "placeholder", "Cidade | Recife | Curitiba")];
+    bind(city, "value", "cidade", "1:75");
+    bind(tabs, "value", "aba", "1:76");
+    bind(volume, "value", "volume", "1:77");
+    // The typed name decides the branch, and the next screen shows it.
+    screen.children.push({ ...text("1:62", "Avançar", "Avançar"), y: 460, interactions: [{ ...label.interactions[0], id: "1:63", action: "CONDITIONAL",
+      source: { actions: [{ connectionType: "CONDITIONAL", conditionalActions: [{
+        condition: { value: { expressionValue: { expressionFunction: "NOT_EQUAL", expressionArguments: [{ value: { alias: { guid: guid(73) } } }, { value: { textValue: "" } }] } } },
+        actions: [{ connectionType: "INTERNAL_NODE", navigationType: "NAVIGATE", transitionNodeID: guid(11) }] }] }] } }] });
+    screen.height = 500;
+    doc.pages[0].children.push({ ...screen, id: "1:11", name: "Resumo", x: 500, height: 300, children: [
+      bind({ ...text("1:64", "Nome escolhido", ""), y: 10 }, "TEXT_DATA", "nome", "1:73"),
+      { ...bind({ ...volume }, "value", "volume", "1:77"), id: "1:65", name: "Volume final", y: 60 }] });
+    window.emitWorkspaceUpdate({ documents: [structuredClone(doc)] });
+  });
+  await layer(page, "Preferências").click();
+  await openDesigner(page, "prototype");
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const screen = dialog.locator("[data-playing]");
+  const toggle = screen.getByRole("switch", { name: "Avisos" });
+  const name = screen.getByRole("textbox", { name: "Nome" });
+  const notes = screen.getByRole("textbox", { name: "Notas" });
+  const city = screen.getByRole("combobox", { name: "Cidade" });
+  const tab = (label) => screen.getByRole("tab", { name: label });
+  const slider = screen.getByRole("slider", { name: "Volume" });
+  // They open with the values of the variables, without any action.
+  await expect(toggle).toBeChecked();
+  await expect(name).toHaveValue("");
+  await expect(notes).toHaveValue("Oi");
+  await expect(city).toHaveValue("");
+  await expect(tab("Análises")).toHaveAttribute("aria-selected", "true");
+  await expect(slider).toHaveValue("20");
+
+  await button(dialog, "Estado").click();
+  const state = dialog.getByRole("complementary", { name: "Estado da reprodução" });
+  const field = (name) => state.getByLabel(name, { exact: true });
+  await toggle.press("Space");
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toBeFocused();
+  await expect(field("avisos")).not.toBeChecked();
+  const forward = screen.getByRole("button", { name: /^Avançar/ });
+  await forward.click();
+  await expect(dialog.getByRole("heading", { name: "Preferências" })).toBeVisible();
+  await name.pressSequentially("Ana Maria");
+  await expect(name).toHaveValue("Ana Maria");
+  await expect(name).toBeFocused();
+  await expect(field("nome")).toHaveValue("Ana Maria");
+  await notes.fill("Tchau");
+  await expect(field("notas")).toHaveValue("Tchau");
+  await city.selectOption("Curitiba");
+  await expect(field("cidade")).toHaveValue("Curitiba");
+  await tab("Análises").press("ArrowRight");
+  await expect(tab("Relatórios")).toBeFocused();
+  await expect(field("aba")).toHaveValue("Relatórios");
+  await slider.press("ArrowRight");
+  await expect(field("volume")).toHaveValue("21");
+
+  // The other way around: what changes the variable changes the control.
+  await field("cidade").fill("Olinda");
+  await field("cidade").press("Enter");
+  await expect(city).toHaveValue("Olinda");
+  await field("avisos").check();
+  await expect(toggle).toBeChecked();
+  // Without a variable, the value belongs to the control.
+  await screen.getByRole("checkbox", { name: "Termos" }).uncheck();
+  await review(page, "controls");
+
+  await forward.click();
+  await expect(dialog.getByRole("heading", { name: "Resumo" })).toBeVisible();
+  await expect(dialog.locator('[data-playing] [data-fig-layer="1:64"]')).toHaveText("Ana Maria");
+  await expect(screen.getByRole("slider", { name: "Volume final" })).toHaveValue("21");
+  await button(dialog, "Voltar").click();
+  await button(state, "Restaurar valores").click();
+  await expect(name).toHaveValue("");
+  await expect(notes).toHaveValue("Oi");
+  await expect(screen.getByRole("checkbox", { name: "Termos" })).not.toBeChecked();
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(0);
+});
+
+test("typing in a bound field and dragging a bound slider keep the recalculated layout on screen", async ({ page }) => {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const [screen] = doc.pages[0].children;
+    const variable = (id, name, valueType, value) => ({ id, docId: "app", name, valueType, value, modeValues: {}, collectionId: "1:71", collectionName: "Estado" });
+    doc.variables.push(variable("1:73", "nome", "STRING", ""), variable("1:77", "volume", "FLOAT", 20));
+    const bind = (name, field, id) => Object.assign(screen.children.find((item) => item.name === name),
+      { boundVariables: { value: field }, variableBindings: { value: id } });
+    bind("Nome", "nome", "1:73");
+    bind("Volume", "volume", "1:77");
+    // The backend takes its time, and moves the counter down by 20.
+    window.answers = [];
+    window.layoutOf = (layers, move) => layers.map(({ x, y, width, height }, i) => [x, i === layers.length - 1 ? y + move : y, width, height]);
+    window.mockPresentationLayout = (layers) => new Promise((resolve) => setTimeout(() => resolve(window.layoutOf(layers, 20)), 60));
+    window.emitWorkspaceUpdate({ documents: [structuredClone(doc)] });
+  });
+  await layer(page, "Preferências").click();
+  await openDesigner(page, "prototype");
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Escala").selectOption("actual");
+  const name = dialog.getByRole("textbox", { name: "Nome" });
+  const slider = dialog.getByRole("slider", { name: "Volume" });
+  const counter = dialog.locator('[data-playing] [data-fig-layer="1:88"]');
+  const top = async () => (await counter.boundingBox()).y;
+  const saved = await top();
+  await name.press("A");
+  await expect.poll(top).toBe(saved + 20);
+
+  // Every frame counts, because the jump lasted only until the next answer.
+  await page.evaluate(() => {
+    window.tops = new Set();
+    const look = () => {
+      window.tops.add(document.querySelector('[data-playing] [data-fig-layer="1:88"]').getBoundingClientRect().top);
+      window.looking = requestAnimationFrame(look);
+    };
+    look();
+  });
+  await name.pressSequentially("na Maria", { delay: 30 });
+  const track = await slider.boundingBox();
+  await page.mouse.move(track.x + track.width * 0.2, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width * 0.9, track.y + track.height / 2, { steps: 15 });
+  await page.mouse.up();
+  expect(Number(await slider.inputValue())).toBeGreaterThan(80);
+  await expect(name).toHaveValue("Ana Maria");
+  expect(await page.evaluate(() => [...window.tops])).toEqual([saved + 20]);
+
+  // The answers can come out of order, and the last change decides.
+  await page.evaluate(() => {
+    cancelAnimationFrame(window.looking);
+    window.mockPresentationLayout = (layers) => new Promise((resolve) => window.answers.push((move) => resolve(window.layoutOf(layers, move))));
+  });
+  const waiting = () => page.evaluate(() => window.answers.length);
+  await name.press("End");
+  await name.press("1");
+  await expect.poll(waiting).toBe(1);
+  await name.press("2");
+  await expect.poll(waiting).toBe(2);
+  await page.evaluate(() => window.answers[1](40));
+  await expect.poll(top).toBe(saved + 40);
+  await page.evaluate(() => window.answers[0](90));
+  await twoFrames(page);
+  expect(await top()).toBe(saved + 40);
+  // While a long drag goes on, the answer to an earlier point is still better than none.
+  await name.press("3");
+  await expect.poll(waiting).toBe(3);
+  await name.press("4");
+  await expect.poll(waiting).toBe(4);
+  await page.evaluate(() => window.answers[2](60));
+  await expect.poll(top).toBe(saved + 60);
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(0);
 });

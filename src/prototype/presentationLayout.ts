@@ -100,6 +100,12 @@ export function preparePresentation(screen: FigNode, device: Device | null, chan
   return { ...resizeScreen(screen, device, changed, viewport), viewport };
 }
 
+/** Whether the boxes of a screen fit another copy of it, which can differ in anything but its visible layers. */
+export function sameLayers(a: FigNode, b: FigNode): boolean {
+  return a.id === b.id && a.visible === b.visible
+    && (!a.visible || (a.children.length === b.children.length && a.children.every((child, i) => sameLayers(child, b.children[i]))));
+}
+
 /** The IPC returns boxes in the same visible preorder, including swapped instances. */
 export function applyPresentationBoxes(screen: FigNode, boxes: PresentationBox[], device: Device | null, viewport: boolean) {
   return resizeScreen(screen, device, false, viewport, boxes).screen;

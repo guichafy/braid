@@ -19,6 +19,22 @@ Ao salvar e reabrir um arquivo, cada instância aninhada mantém suas próprias 
 
 O reprodutor reconhece as chaves da biblioteca e usa elementos HTML locais com semântica de teclado. Respeita o estado inicial e as variantes desabilitadas. Os componentes de código do repositório não são carregados. Em Select, personalize o texto da instância usando `Cidade | Recife | Curitiba`. Sem opções explícitas, o protótipo oferece três opções de exemplo.
 
+### Vincular um controle a uma variável
+
+Quando a camada do controle tem uma variável de tipo compatível, o controle mostra o valor dela e o altera durante a reprodução. O que a pessoa digita ou escolhe passa a valer para condições e textos das telas seguintes. Sem um vínculo compatível, o valor fica só no controle, como antes.
+
+| Controle | Tipo da variável | Onde fica o vínculo |
+| --- | --- | --- |
+| Switch e Checkbox | Booleano | Propriedade `checked` da variante, ou `checked` ou `value` na instância |
+| Slider | Número | `value` na instância |
+| Input e Textarea | Texto | `value` ou o texto da instância, ou a primeira camada de texto dentro dela |
+| Select | Texto | O mesmo de Input. Para manter as opções no texto, vincule `value` na instância |
+| Tabs | Texto | `value` na instância, com o nome da aba, ou a propriedade `activeTab` da variante, com `first`, `second` ou `third` |
+
+Se o vínculo está na camada de texto, o valor inicial da variável aparece como texto de exemplo quando o campo fica vazio. Em Select, ele também traz as opções, separadas por `|`. Uma expressão, como a negação de outra variável, não conta como vínculo, porque o controle não teria onde gravar.
+
+Um texto vinculado por uma propriedade de texto do componente ainda não é reconhecido. Nesse caso, o valor fica só no controle.
+
 ## Animar camadas entre telas ou variantes
 
 Em **Transição**, selecione **Smart Animate**. Dê às camadas o mesmo nome, tipo e caminho de grupos nas duas telas ou variantes. Nomes repetidos entre irmãos seguem a ordem das camadas. Experimente manter o nome de um botão e mudar sua posição, largura, cor, raio, borda ou sombra na tela seguinte.
@@ -47,5 +63,17 @@ Os valores aparecem em uma cópia da tela, nas propriedades vinculadas a variáv
 Uma referência por ID só encontra a variável com esse ID. Se ele não existir, a sequência é cancelada, mesmo que outra variável tenha esse texto como nome. O nome só vale quando a ligação não traz o ID. O reprodutor procura primeiro no documento e depois nas bibliotecas abertas. Se houver mais de uma variável com o nome no mesmo lugar, nenhuma é escolhida.
 
 O interpretador limita uma interação a 512 etapas, 128 ações por lista, 16 níveis de condicionais e 24 de expressões ou aliases. Um alvo, modo ou variante inexistente, operação desconhecida, divisão por zero ou condição inválida cancela a sequência sem aplicar resultados parciais. Nenhum código do arquivo é executado. A interação Kiwi original permanece em `source` e volta ao arquivo ao salvar.
+
+## Acompanhar o estado da reprodução
+
+Na apresentação, clique em **Estado** para abrir o painel com o que a reprodução guarda na memória. Ele começa fechado e não aparece na prévia fixa.
+
+- **Variáveis:** aparecem por coleção, com o valor que têm na tela atual. As coleções de bibliotecas abertas começam recolhidas. Mude um valor para testar um ramo de uma condição e confirme com Enter ou saindo do campo. Números precisam ser finitos, cores usam `#RRGGBB` ou `#RRGGBBAA` e textos têm até 16.384 caracteres. Um valor inválido não é aplicado, e Esc desfaz o que foi digitado e fecha o painel. Uma variável alterada mostra o valor inicial e o botão **Restaurar**.
+- **Modo:** troca o modo da coleção. Uma variável já alterada mantém o próprio valor.
+- **Variantes trocadas:** lista as instâncias que não estão na variante do arquivo. Se nenhuma variante tem a combinação pedida pelas variáveis, ou se a variável não existe, a instância continua como estava, e o painel mostra o motivo.
+- **Overlays abertos:** lista a pilha, a partir do que está na frente.
+- **Ações recentes:** guarda as últimas 20. Quando uma sequência é cancelada, mostra o motivo, como uma divisão por zero ou uma variável que não existe. Repetições seguidas aparecem uma vez.
+
+**Restaurar valores** devolve todas as variáveis e os modos ao início, sem mudar de tela. As instâncias voltam para a variante do arquivo, menos quando um gesto ou uma ação **Trocar variante** escolheu a que está na tela. **Reiniciar** também limpa as ações recentes. Nada disso altera o arquivo nem entra em desfazer.
 
 A [RFC de colaboração local](colaboracao-p2p.md) descreve o estudo de uma sessão entre pares. Nenhum serviço de rede foi habilitado para essa proposta.

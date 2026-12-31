@@ -186,6 +186,12 @@ export function variantWith(doc: Components, symbolId: string | undefined, wante
   }))?.id;
 }
 
+/** `symbolId` with the properties in `keys` of another variant, when the set has this combination. */
+export function variantLike(doc: Components, symbolId: string, other: string, keys: string[]): string | undefined {
+  const properties = mastersOf(doc).get(other)?.node.variantProperties;
+  return variantWith(doc, symbolId, keys.map((key) => [key, own(properties, variantProperty(doc, symbolId, key) ?? key)]));
+}
+
 /** The instance a swap changes: the layer itself or the closest one around it that has the variant. */
 export function swapHost(screen: FigNode, layerId: string, destinationId: string, doc: Components): string | null {
   const masters = mastersOf(doc);

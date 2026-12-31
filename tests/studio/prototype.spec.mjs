@@ -791,6 +791,25 @@ test("the drawer starts closed, lists flows and visible screens, and starts from
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
 });
 
+test("the player keeps the focus when the list of flows goes away with its last choice", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const drawer = dialog.getByRole("navigation", { name: "Fluxos e telas" });
+  const flows = dialog.getByLabel("Fluxo", { exact: true });
+  await button(dialog, "Fluxos e telas").click();
+  await button(drawer, "Dashboard").click();
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  // The only flow is the one that stays, and a list with one item is not shown.
+  await flows.focus();
+  await flows.selectOption({ label: "Transferência" });
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await expect(flows).toHaveCount(0);
+  await expect(dialog.locator("[data-prototype-stage]").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+});
+
 test("hiding the controls and pinning the preview also hide the drawer", async ({ page }) => {
   await button(page, "Reproduzir").click();
   const dialog = player(page);
