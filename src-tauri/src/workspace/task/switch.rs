@@ -165,7 +165,7 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     if ws.task.is_none() {
         check_saved(ws, &folder)?;
     } else {
-        warnings = save_all(ws, &folder)?;
+        warnings = save_all(ws, &folder, "sair da tarefa")?;
     }
     let belongs = |file: &Option<String>| inside(&folder, file.as_deref()?);
     let opened_meanwhile = ws.documents.iter().any(|doc| {
@@ -218,11 +218,12 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     Ok(warnings)
 }
 
-/// `save_documents`, refusing when something of `folder` stays unsaved.
-fn save_all(ws: &mut WorkspaceState, folder: &Path) -> AppResult<Vec<String>> {
+/// `save_documents`, refusing when something of `folder` stays unsaved before `action`.
+fn save_all(ws: &mut WorkspaceState, folder: &Path, action: &str) -> AppResult<Vec<String>> {
     let mut warnings = save_documents(ws)?;
-    if !unsaved(ws, folder).is_empty() {
-        warnings.push("Salve o documento antes de sair da tarefa.".into());
+    if let Some(&index) = unsaved(ws, folder).first() {
+        let name = &ws.documents[index].name;
+        warnings.push(format!("Salve “{name}” antes de {action}."));
         return Err(invalid(&warnings.join(" ")));
     }
     Ok(warnings)
@@ -232,12 +233,13 @@ fn save_all(ws: &mut WorkspaceState, folder: &Path) -> AppResult<Vec<String>> {
 /// Who calls it holds the turn, and the project for the whole of it, so that no edit is lost.
 pub(super) fn reload<T>(
     ws: &mut WorkspaceState,
+    action: &str,
     change: impl FnOnce() -> AppResult<T>,
 ) -> AppResult<T> {
     let folder = ws.target_repo_path.clone().filter(|_| ws.task.is_some());
     let folder = folder.ok_or_else(|| invalid("Abra uma tarefa antes."))?;
     check_copy(&folder)?;
-    save_all(ws, &folder)?;
+    save_all(ws, &folder, action)?;
     let figs = root_figs(&folder)?;
     // Also after a failure, which may have changed part of the files.
     let changed = change();
@@ -247,36 +249,73 @@ pub(super) fn reload<T>(
     Ok(changed)
 }
 
-/// `earlier` are the `.fig` that the folder had, so that only new ones are opened.
+/// Reads again the documents whose file changed, and opens the `.fig` that `earlier` did not
+/// have. The others keep their undo history.
 fn read_again(ws: &mut WorkspaceState, folder: &Path, earlier: &[PathBuf]) -> AppResult<()> {
+    let changed: Vec<(String, PathBuf, DocumentRole)> = ws
+        .documents
+        .iter()
+        .enumerate()
+        .filter_map(|(index, doc)| {
+            let file = Path::new(doc.file_path.as_deref()?);
+            inside(folder, file.to_str()?)?;
+            let stale = on_disk(ws, index, file) != OnDisk::Unchanged;
+            stale.then(|| (doc.id.clone(), file.to_path_buf(), doc.role.clone()))
+        })
+        .collect();
     let new: Vec<PathBuf> = root_figs(folder)?
         .into_iter()
         .filter(|path| !earlier.contains(path))
+        .filter(|path| {
+            let mut open = ws.documents.iter();
+            !open.any(|doc| doc.file_path.as_deref().map(Path::new) == Some(path.as_path()))
+        })
         .collect();
-    let as_read = ws.documents.iter().enumerate().all(|(index, doc)| {
-        let file = doc.file_path.as_deref().map(Path::new);
-        file.filter(|file| file.starts_with(folder))
-            .is_none_or(|file| on_disk(ws, index, file) == OnDisk::Unchanged)
-    });
-    // Reading again drops the undo history.
-    if as_read && new.is_empty() {
+    if changed.is_empty() && new.is_empty() {
         return Ok(());
     }
-    let mut stage = stage(leaving(ws)?, folder.to_path_buf())?;
-    for path in new {
-        let Some(name) = path.file_name().map(PathBuf::from) else {
+    // All of it is read before one is replaced.
+    let repository = Repository::load(folder.to_path_buf())?;
+    let mut loaded = WorkspaceState::empty();
+    let mut replaced = Vec::new();
+    for (id, path, role) in changed {
+        let there = path.is_file();
+        if there {
+            load_document(&mut loaded, &path, role)?;
+        }
+        replaced.push((id, there.then(|| loaded.documents.len() - 1)));
+    }
+    for path in &new {
+        load_document(&mut loaded, path, role_of(path))?;
+    }
+    let mut read: Vec<_> = std::mem::take(&mut loaded.documents)
+        .into_iter()
+        .map(|doc| {
+            let archive = loaded.raw_archives.remove(&doc.id);
+            Some((doc, archive))
+        })
+        .collect();
+    for (id, at) in replaced {
+        let Some(index) = ws.documents.iter().position(|doc| doc.id == id) else {
             continue;
         };
-        if !stage.known.contains(&name) {
-            load_document(&mut stage.loaded, &path, role_of(&path))?;
-            stage.created.push(name);
+        ws.documents.remove(index);
+        ws.history.by_doc.remove(&id);
+        ws.forget_file(&id);
+        if let Some((doc, Some(archive))) = at.and_then(|at| read[at].take()) {
+            add_document(ws, doc, archive);
+            let doc = ws.documents.pop().into_iter();
+            ws.documents.splice(index..index, doc);
         }
     }
-    let unsaved_by_request = std::mem::take(&mut ws.unsaved_by_request);
-    let task = ws.task.clone();
-    let applied = apply(ws, stage, task);
-    ws.unsaved_by_request = unsaved_by_request;
-    applied.map(drop)
+    for (doc, archive) in read.into_iter().flatten() {
+        if let Some(archive) = archive {
+            add_document(ws, doc, archive);
+        }
+    }
+    resolve_cross_file_references(&mut ws.documents);
+    repository.apply(ws);
+    Ok(())
 }
 
 /// Where `file` is inside `folder`, also through a linked folder above it.
@@ -660,15 +699,47 @@ pub(super) mod tests {
         let (_project, _store, mut ws, _task, copy) = in_task();
         // Nothing changed on disk: the undo history of the documents stays.
         let id = ws.documents[0].id.clone();
-        reload(&mut ws, || Ok(())).unwrap();
+        reload(&mut ws, "atualizar", || Ok(())).unwrap();
         assert_eq!(ws.documents[0].id, id);
-        reload(&mut ws, || {
+        reload(&mut ws, "atualizar", || {
             fs::rename(copy.join("B.fig"), copy.join("C.fig"))?;
             Ok(())
         })
         .unwrap();
         let expected = [in_folder(&copy, "A.fig"), in_folder(&copy, "C.fig")];
         assert_eq!(files(&ws), expected);
+    }
+
+    #[test]
+    fn reading_again_keeps_the_history_of_what_did_not_change() {
+        let (_project, _store, mut ws, _task, copy) = in_task();
+        let kept = ws.documents[0].id.clone();
+        ws.history.get_or_create(&kept);
+        reload(&mut ws, "atualizar", || {
+            fs::copy(copy.join("A.fig"), copy.join("B.fig"))?;
+            let mut other = WorkspaceState::empty();
+            load_document(&mut other, &copy.join("B.fig"), DocumentRole::Screen)?;
+            edit(&mut other, 0);
+            save_document(&mut other, 0, &copy.join("B.fig"), None)?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ws.documents[0].id, kept);
+        assert!(ws.history.by_doc.contains_key(&kept));
+        assert_eq!(ws.documents[1].pages[0].children[0].name, "Edited");
+    }
+
+    #[test]
+    fn a_refusal_to_save_names_the_document_and_the_action() {
+        let (_project, _store, mut ws, _task, copy) = in_task();
+        edit(&mut ws, 0);
+        fs::write(copy.join("A.fig"), "other").unwrap();
+        let error = reload(&mut ws, "cancelar a atualização", || Ok(()));
+        let error = error.err().unwrap().to_string();
+        assert!(
+            error.contains("A.fig") && error.contains("antes de cancelar a atualização"),
+            "{error}"
+        );
     }
 
     #[test]

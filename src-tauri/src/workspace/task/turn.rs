@@ -1,7 +1,7 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
 use super::{
-    finish::{merging, note_base, settle_with},
+    finish::{merging, note_base, settle_as, unfinished},
     switch::save_documents,
     Request, Store, Task,
 };
@@ -84,12 +84,7 @@ pub(crate) fn begin(state: &ManagedAppState) -> AppResult<Option<Before>> {
     let (_, task, git) = open(state, &id)?;
     let branch = task.branch.clone();
     let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
-    // A cherry-pick leaves conflicted files without a `MERGE_HEAD`.
-    let unfinished = git
-        .ask(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])?
-        .is_some()
-        || !git.run(&["ls-files", "-u", "-z"])?.is_empty();
-    if current_branch(&git)?.as_ref() == Some(&branch) && !unfinished {
+    if current_branch(&git)?.as_ref() == Some(&branch) && !unfinished(&git)? {
         changes::commit(&git, "Save manual edits")?;
     }
     // Of the branch, whatever is checked out: what the request made starts there.
@@ -147,7 +142,7 @@ pub(crate) fn finish(
         finished.withheld = changes::withheld_names(&git).unwrap_or_default();
         // In an update, a file that still has a conflict is never committed.
         let updating = merging(&git)?;
-        let left = settle_with(&git, &message)?;
+        let left = settle_as(&git, &task, &message)?;
         if left.is_empty() {
             changes::commit(&git, &message)?;
             if updating {
@@ -767,6 +762,19 @@ mod tests {
         assert!(!answer.to_string().contains("braidAnswer"));
         let log = open.git().text(&["log", "--format=%B", "-1"]).unwrap();
         assert_eq!(log.trim(), "Add agent file");
+        open.state.code.disconnect().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_warning_of_the_start_is_told_when_the_agent_fails() {
+        let open = Open::new();
+        open.connect(Mode::Code, "refuse-prompt").await;
+        edit(&mut open.state.workspace.lock(), 0);
+        open.write("A.fig", "other");
+        let answer = ask(open.state.clone(), Mode::Code).await.unwrap();
+        assert_eq!(answer["stopReason"], "error");
+        let warnings = answer["warnings"].to_string();
+        assert!(warnings.contains("mudou no disco"), "{warnings}");
         open.state.code.disconnect().await;
     }
 

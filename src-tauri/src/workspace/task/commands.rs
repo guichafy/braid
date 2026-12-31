@@ -213,9 +213,45 @@ pub(crate) struct Updated {
 }
 
 #[derive(Serialize)]
+pub(crate) struct Resolved {
+    conflicts: Vec<Conflict>,
+    /// Work that the choice would discard. Not empty: nothing was done.
+    lost: Vec<String>,
+    workspace: WorkspaceUpdate,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Cancelled {
+    lost: Vec<String>,
+    workspace: WorkspaceUpdate,
+}
+
+#[derive(Serialize)]
 pub(crate) struct FigVersions {
     task: ParsedFigDocument,
     base: ParsedFigDocument,
+}
+
+fn open_copy_of(id: Option<String>) -> AppResult<(Store, Task, Git)> {
+    let id = id.ok_or_else(|| invalid("Abra uma tarefa antes."))?;
+    let store = Store::local()?;
+    let task = store.load(&id)?;
+    let git = task.open_copy()?;
+    Ok((store, task, git))
+}
+
+fn open_id(ws: &WorkspaceState) -> Option<String> {
+    ws.task.as_ref().map(|task| task.id.clone())
+}
+
+/// What only reads the copy of the open task. The project stays free while Git runs.
+async fn read_copy<T: Send + 'static>(
+    state: &ManagedAppState,
+    work: impl FnOnce(&Git) -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    let _turn = state.reserve_turn()?;
+    let id = open_id(&state.workspace.lock());
+    blocking(move || work(&open_copy_of(id)?.2)).await
 }
 
 /// The open task, its record and Git in its copy, with the turn and `node_modules` held.
@@ -232,11 +268,7 @@ async fn in_copy<T: Send + 'static>(
     blocking(move || {
         // Held to the end: an edit meanwhile would be lost when the files are read again.
         let mut ws = workspace.lock();
-        let id = ws.task.as_ref().map(|task| task.id.clone());
-        let id = id.ok_or_else(|| invalid("Abra uma tarefa antes."))?;
-        let store = Store::local()?;
-        let task = store.load(&id)?;
-        let git = task.open_copy()?;
+        let (store, task, git) = open_copy_of(open_id(&ws))?;
         work(&store, &task, &git, &mut ws)
     })
     .await
@@ -245,7 +277,7 @@ async fn in_copy<T: Send + 'static>(
 #[tauri::command]
 pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<Updated> {
     let conflicts = in_copy(&state, |store, task, git, ws| {
-        switch::reload(ws, || {
+        switch::reload(ws, "atualizar a tarefa", || {
             let conflicts = finish::update(git, task)?;
             // Before the documents are read: a failure there must not lose what was brought.
             finish::note_base(store, git, &task.id)?;
@@ -261,26 +293,31 @@ pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<
 
 #[tauri::command]
 pub(crate) async fn task_conflicts(state: State<'_, ManagedAppState>) -> AppResult<Vec<Conflict>> {
-    in_copy(&state, |_, _, git, _| finish::conflicts(git)).await
+    read_copy(&state, finish::conflicts).await
 }
 
 #[tauri::command]
 pub(crate) async fn resolve_task_conflict(
     path: String,
     side: Side,
+    discard: bool,
     state: State<'_, ManagedAppState>,
-) -> AppResult<Updated> {
-    let conflicts = in_copy(&state, move |store, task, git, ws| {
-        switch::reload(ws, || {
-            finish::choose(git, &path, side)?;
+) -> AppResult<Resolved> {
+    let (lost, conflicts) = in_copy(&state, move |store, task, git, ws| {
+        switch::reload(ws, "resolver o conflito", || {
+            let lost = finish::choose(git, task, &path, side, discard)?;
+            if !lost.is_empty() {
+                return Ok((lost, finish::conflicts(git)?));
+            }
             let conflicts = finish::settle(git, task)?;
             finish::note_base(store, git, &task.id)?;
-            Ok(conflicts)
+            Ok((lost, conflicts))
         })
     })
     .await?;
-    Ok(Updated {
+    Ok(Resolved {
         conflicts,
+        lost,
         workspace: state.workspace.lock().to_update(),
     })
 }
@@ -290,7 +327,7 @@ pub(crate) async fn task_fig_versions(
     path: String,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<FigVersions> {
-    in_copy(&state, move |_, _, git, _| {
+    read_copy(&state, move |git| {
         let (task, base) = finish::fig_versions(git, &path)?;
         Ok(FigVersions { task, base })
     })
@@ -299,25 +336,40 @@ pub(crate) async fn task_fig_versions(
 
 #[tauri::command]
 pub(crate) async fn cancel_task_update(
+    discard: bool,
     state: State<'_, ManagedAppState>,
-) -> AppResult<WorkspaceUpdate> {
-    in_copy(&state, |_, _, git, ws| {
-        switch::reload(ws, || finish::cancel_update(git))
+) -> AppResult<Cancelled> {
+    let lost = in_copy(&state, move |_, task, git, ws| {
+        switch::reload(ws, "cancelar a atualização", || {
+            finish::cancel_update(git, task, discard)
+        })
     })
     .await?;
-    Ok(state.workspace.lock().to_update())
+    Ok(Cancelled {
+        lost,
+        workspace: state.workspace.lock().to_update(),
+    })
 }
 
 #[tauri::command]
 pub(crate) async fn go_back_in_task(
     request: String,
     state: State<'_, ManagedAppState>,
-) -> AppResult<WorkspaceUpdate> {
-    in_copy(&state, move |_, task, git, ws| {
-        switch::reload(ws, || finish::go_back(git, task, &request))
+) -> AppResult<Opened> {
+    let (_, left) = in_copy(&state, move |_, task, git, ws| {
+        switch::reload(ws, "voltar o pedido", || {
+            finish::go_back(git, task, &request)
+        })
     })
     .await?;
-    Ok(state.workspace.lock().to_update())
+    let warning = (!left.is_empty()).then(|| {
+        let names = left.join(", ");
+        format!("Estes arquivos ficaram como estão no disco: {names}.")
+    });
+    Ok(Opened {
+        workspace: state.workspace.lock().to_update(),
+        warning,
+    })
 }
 
 fn joined(warnings: Vec<String>) -> Option<String> {

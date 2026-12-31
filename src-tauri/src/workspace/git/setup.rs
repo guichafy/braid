@@ -116,8 +116,29 @@ fn init(
     state(&git)
 }
 
+/// Why the Git of the computer is not enough. `None` also for a version that cannot be read.
+fn too_old(version: &str) -> Option<String> {
+    let number = version
+        .strip_prefix("git version ")?
+        .split_whitespace()
+        .next()?;
+    let mut parts = number.split('.').map(str::parse::<u32>);
+    let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    // `merge-tree --write-tree`, which updating a task needs.
+    ((major, minor) < (2, 38)).then(|| {
+        format!(
+            "O Braid precisa do Git 2.38 ou mais novo, e este computador tem o {number}. Atualize o Git."
+        )
+    })
+}
+
 /// The state of a folder that is not part of another repository.
 fn state(git: &Git) -> AppResult<ProjectGit> {
+    if let Some(reason) = too_old(&git.text(&["--version"])?) {
+        return Ok(ProjectGit::Blocked { reason });
+    }
     // `None` without a repository.
     let (status, output) = git.execute(&["rev-parse", "--is-bare-repository"], b"", None)?;
     let bare = status.success().then(|| output.starts_with(b"true"));
@@ -878,5 +899,25 @@ mod tests {
             assert!(!project.root.join(".git").exists());
             assert!(!project.root.join(".gitignore").exists());
         }
+    }
+
+    #[test]
+    fn a_git_older_than_merge_tree_is_refused_with_both_versions() {
+        for enough in [
+            "git version 2.38.0",
+            "git version 2.39.5 (Apple Git-154)",
+            "git version 2.53.0.windows.1",
+            "git version 3.0",
+            "git version next",
+            "",
+        ] {
+            assert_eq!(too_old(enough), None, "{enough}");
+        }
+        let reason = too_old("git version 2.37.1 (Apple Git-137.1)").unwrap();
+        assert!(
+            reason.contains("2.37.1") && reason.contains("2.38"),
+            "{reason}"
+        );
+        assert!(too_old("git version 1.9.5.windows.1").is_some());
     }
 }
