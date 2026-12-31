@@ -99,7 +99,7 @@ export function PluginReview({ setup, download, wanted, first, kind, name, dismi
               <ActionButton onClick={again}>Revisar de novo</ActionButton>
             </div>
           )}
-          {locked && !pending && <p>Há outra tarefa em andamento. Você pode {review.update ? "atualizar" : "instalar"} quando ela terminar.</p>}
+          {locked && !pending && <p>Há outra operação em andamento. Você pode {review.update ? "atualizar" : "instalar"} quando ela terminar.</p>}
           <Origin review={review} />
           {usable && (reach || (!setup.customized && <p>Vale só para este projeto, que passa a ter escolhas próprias.</p>))}
           <Contents review={review} on={on} locked={pending} onTurn={(ids, turnOn) => setOn((current) => {

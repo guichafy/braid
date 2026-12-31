@@ -4023,10 +4023,10 @@ test("a review can be read while the agent works, and is approved after it", asy
   await openPlugins(page);
   await button(pack(page, "flow"), "Revisar atualização de flow").click();
   const dialog = reviewOf(page, "flow");
-  await expect(dialog).toContainText("Há outra tarefa em andamento. Você pode atualizar quando ela terminar.");
+  await expect(dialog).toContainText("Há outra operação em andamento. Você pode atualizar quando ela terminar.");
   await expect(button(dialog, "Atualizar")).toHaveAttribute("aria-disabled", "true");
   await turn.release();
-  await expect(dialog).not.toContainText("Há outra tarefa em andamento");
+  await expect(dialog).not.toContainText("Há outra operação em andamento");
   await button(dialog, "Atualizar").click();
   await expect(dialog).toHaveCount(0);
 });
