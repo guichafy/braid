@@ -483,7 +483,7 @@ export const api = {
     afterSharedPage(() =>
       invokeWithWorkspace<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>("update_task")),
   taskConflicts: () => invoke<TaskConflict[]>("task_conflicts"),
-  /** `edited`: the text was resolved by hand in the file. `lost` not empty: nothing was done yet,
+  /** `edited`: as the file is on disk now, also deleted. `lost` not empty: nothing was done yet,
    * and `discard` accepts the loss. */
   resolveTaskConflict: (path: string, side: "task" | "base" | "edited", discard: boolean) =>
     afterSharedPage(() =>

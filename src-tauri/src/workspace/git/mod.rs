@@ -228,7 +228,7 @@ impl Git {
     }
 
     /// Where Git keeps `name`, also in a linked worktree.
-    fn git_path(&self, name: &str) -> AppResult<PathBuf> {
+    pub(crate) fn git_path(&self, name: &str) -> AppResult<PathBuf> {
         let output = self.run(&["rev-parse", "--git-path", name])?;
         // Only the line break: the folder may end in a space.
         let path = changes::utf8(output.strip_suffix(b"\n").unwrap_or(&output))?;
