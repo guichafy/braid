@@ -60,6 +60,11 @@ pub(crate) fn pending(git: &Git) -> AppResult<Changes> {
     })
 }
 
+/// The changed files that stay out of commits, without building the tree that `pending` compares.
+pub(crate) fn withheld_names(git: &Git) -> AppResult<Vec<String>> {
+    Ok(scan(git)?.withheld.into_iter().collect())
+}
+
 pub(crate) fn between(git: &Git, from: &str, to: &str) -> AppResult<Vec<Change>> {
     let output = git.run(&[
         "diff-tree",

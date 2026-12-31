@@ -94,6 +94,8 @@ pub struct WorkspaceState {
     /// The hash of the last file that this session wrote for each document. Until then the file is
     /// the one of its archive.
     written_files: HashMap<String, [u8; 32]>,
+    /// Documents without a file that a request of the open task could not save.
+    pub(crate) unsaved_by_request: HashSet<String>,
     /// Open documents survive repository switches. Pending snapshots stay in their own projects.
     pub(crate) pending_baseline_roots: HashMap<String, std::collections::BTreeSet<PathBuf>>,
     /// Per-document Undo/Redo stack + dirty tracking + AI batch highlights.
@@ -342,6 +344,7 @@ impl WorkspaceState {
             documents: Vec::new(),
             raw_archives: HashMap::new(),
             written_files: HashMap::new(),
+            unsaved_by_request: HashSet::new(),
             pending_baseline_roots: HashMap::new(),
             history: EditorHistoryStore::default(),
             target_repo_path: None,

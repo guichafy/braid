@@ -6,7 +6,7 @@ use crate::{
     error::{AppError, AppResult},
     workspace::{
         git::{
-            changes::{self, between, pending, Change},
+            changes::{self, between, Change},
             Git,
         },
         save_document, WorkspaceState,
@@ -17,7 +17,7 @@ use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
@@ -45,12 +45,15 @@ pub(crate) struct Before {
     id: String,
     commit: String,
     branch: String,
-    /// The documents that had no file, and so are not of this request.
-    unfiled: HashSet<String>,
+    /// The documents that had no file, with where their history was.
+    unfiled: HashMap<String, Mark>,
     /// What the request says about the task.
     pub prompt: String,
     pub warnings: Vec<String>,
 }
+
+/// Undo and redo entries, time of the last one, changed and deleted nodes: any edit moves one.
+type Mark = (usize, usize, Option<i64>, usize, usize);
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Finished {
@@ -77,14 +80,24 @@ pub(crate) fn begin(state: &ManagedAppState) -> AppResult<Option<Before>> {
     let (_, task, git) = open(state, &id)?;
     let branch = task.branch.clone();
     let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
-    let merging = git
+    // A cherry-pick leaves conflicted files without a `MERGE_HEAD`.
+    let unfinished = git
         .ask(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])?
-        .is_some();
-    if current_branch(&git)?.as_ref() == Some(&branch) && !merging {
+        .is_some()
+        || !git.run(&["ls-files", "-u", "-z"])?.is_empty();
+    if current_branch(&git)?.as_ref() == Some(&branch) && !unfinished {
         changes::commit(&git, "Save manual edits")?;
     }
+    // Of the branch, whatever is checked out: what the request made starts there.
+    let tip = format!("refs/heads/{branch}");
+    let commit = git.ask(&["rev-parse", "--verify", "--quiet", &tip])?;
+    let commit = commit.ok_or_else(|| {
+        invalid(&format!(
+            "O branch “{branch}” desta tarefa não existe mais no repositório."
+        ))
+    })?;
     Ok(Some(Before {
-        commit: head(&git)?,
+        commit: String::from_utf8_lossy(&commit).trim_end().to_owned(),
         prompt: instructions(&task),
         id,
         branch,
@@ -105,7 +118,9 @@ pub(crate) fn finish(
     if area == Mode::Design {
         let mut ws = state.workspace.lock();
         warnings = save_documents(&mut ws)?;
-        warnings.extend(save_created(&mut ws, &before.unfiled));
+        warnings.extend(save_unfiled(&mut ws, &before.unfiled));
+        // What `begin` already told.
+        warnings.retain(|warning| !before.warnings.contains(warning));
     }
     let (store, task, git) = open(state, &before.id)?;
     let message = commit_message(answer).unwrap_or_else(|| task.title.clone());
@@ -124,7 +139,8 @@ pub(crate) fn finish(
             before.branch
         ));
     } else {
-        finished.withheld = pending(&git)?.withheld;
+        // Only to tell the person: it does not stop the commit.
+        finished.withheld = changes::withheld_names(&git).unwrap_or_default();
         changes::commit(&git, &message)?;
         let after = head(&git)?;
         if after != before.commit {
@@ -156,38 +172,65 @@ pub(crate) fn finish(
 /// From the last closed `braid-commit` block of the answer, which is not trusted.
 pub(crate) fn commit_message(answer: &str) -> Option<String> {
     let lines: Vec<&str> = answer.lines().collect();
-    let block = (0..lines.len()).rev().find_map(|at| {
-        let open = lines[at].trim_start();
-        let info = open.trim_start_matches('`');
-        let ticks = open.len() - info.len();
-        if ticks < 3 || info.trim() != FENCE {
-            return None;
-        }
-        let body = &lines[at + 1..];
-        let end = body.iter().position(|line| {
-            let line = line.trim();
-            line.len() >= ticks && line.bytes().all(|byte| byte == b'`')
-        })?;
-        Some(&body[..end])
-    })?;
-    let kept: Vec<String> = block
+    let kept: Vec<String> = commit_block(&lines)?
         .iter()
         .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
-        // Trailers would give the commit another author.
-        .filter(|line| {
-            let line = line.trim_start().to_ascii_lowercase();
-            !line.starts_with("co-authored-by:") && !line.starts_with("signed-off-by:")
-        })
+        .filter(|line| !is_trailer(line))
         .collect();
     let text = kept.join("\n");
     let (subject, body) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
     let mut message: String = subject.trim_end().chars().take(SUBJECT_LIMIT).collect();
+    let body = body.trim_start_matches('\n');
     if !body.is_empty() {
-        message.push('\n');
+        message.push_str("\n\n");
         message.push_str(body);
     }
     let message: String = message.chars().take(MESSAGE_LIMIT).collect();
     (!message.is_empty()).then_some(message)
+}
+
+/// The fences are read from the start, so that a block quoted inside a longer one is not taken.
+fn commit_block<'a, 'b>(lines: &'b [&'a str]) -> Option<&'b [&'a str]> {
+    // The open fence: its mark, its length, and where the content of a `braid-commit` one starts.
+    let mut open: Option<(char, usize, Option<usize>)> = None;
+    let mut block = None;
+    for (at, line) in lines.iter().enumerate() {
+        let line = line.trim_start();
+        let Some(mark) = line.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+            continue;
+        };
+        let info = line.trim_start_matches(mark);
+        let length = line.len() - info.len();
+        // With another backtick in the line, it is inline code.
+        if length < 3 || (mark == '`' && info.contains('`')) {
+            continue;
+        }
+        let info = info.trim();
+        let commit = (info == FENCE).then_some(at + 1);
+        match open {
+            None => open = Some((mark, length, commit)),
+            Some((of, least, start)) if of == mark && length >= least => {
+                if info.is_empty() {
+                    block = start.map(|start| &lines[start..at]).or(block);
+                    open = None;
+                } else if start.is_none() && commit.is_some() {
+                    // The cut of the answer can leave a closing fence that looks like an opening.
+                    open = Some((mark, length, commit));
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    block
+}
+
+/// A trailer would give the commit another author.
+fn is_trailer(line: &str) -> bool {
+    line.split_once(':').is_some_and(|(key, _)| {
+        ["co-authored-by", "signed-off-by"]
+            .iter()
+            .any(|trailer| key.trim().eq_ignore_ascii_case(trailer))
+    })
 }
 
 fn instructions(task: &Task) -> String {
@@ -231,26 +274,49 @@ fn current_branch(git: &Git) -> AppResult<Option<String>> {
     }))
 }
 
-fn unfiled(ws: &WorkspaceState) -> HashSet<String> {
+fn unfiled(ws: &WorkspaceState) -> HashMap<String, Mark> {
     let documents = ws.documents.iter().filter(|doc| doc.file_path.is_none());
-    documents.map(|doc| doc.id.clone()).collect()
+    documents
+        .map(|doc| (doc.id.clone(), mark(ws, &doc.id)))
+        .collect()
 }
 
-/// The documents that the request created go to the root of the copy. Answers what was not saved.
-fn save_created(ws: &mut WorkspaceState, earlier: &HashSet<String>) -> Vec<String> {
+fn mark(ws: &WorkspaceState, id: &str) -> Mark {
+    let state = ws.history.by_doc.get(id);
+    state.map_or_else(Mark::default, |state| {
+        (
+            state.undo_stack.len(),
+            state.redo_stack.len(),
+            state.undo_stack.last().map(|entry| entry.timestamp_ms),
+            state.mutated_node_ids.len(),
+            state.deleted_node_ids.len(),
+        )
+    })
+}
+
+/// The documents without a file that the request created or changed, and the ones whose save
+/// failed before, go to the root of the copy. Answers what was not saved.
+fn save_unfiled(ws: &mut WorkspaceState, earlier: &HashMap<String, Mark>) -> Vec<String> {
     let mut warnings = Vec::new();
     let Some(copy) = ws.target_repo_path.clone() else {
         return warnings;
     };
     for index in 0..ws.documents.len() {
         let doc = &ws.documents[index];
-        if doc.file_path.is_some() || earlier.contains(&doc.id) {
+        let unchanged = earlier.get(&doc.id) == Some(&mark(ws, &doc.id));
+        if doc.file_path.is_some() || (unchanged && !ws.unsaved_by_request.contains(&doc.id)) {
             continue;
         }
-        let name = doc.name.clone();
+        let (id, name) = (doc.id.clone(), doc.name.clone());
         match save_document(ws, index, &free_path(&copy, &name), None) {
-            Ok(saved) => warnings.extend(saved.warning.map(Into::into)),
-            Err(error) => warnings.push(format!("Não foi possível salvar “{name}”. {error}")),
+            Ok(saved) => {
+                ws.unsaved_by_request.remove(&id);
+                warnings.extend(saved.warning.map(Into::into));
+            }
+            Err(error) => {
+                ws.unsaved_by_request.insert(id);
+                warnings.push(format!("Não foi possível salvar “{name}”. {error}"));
+            }
         }
     }
     warnings
@@ -482,6 +548,111 @@ mod tests {
         assert!(!open.copy.join("Mine.fig").exists());
     }
 
+    /// A document without a file, open before the request.
+    fn unfiled_document(open: &Open) -> usize {
+        let doc = create_blank_document("Mine".into(), DocumentRole::Screen, None);
+        let mut ws = open.state.workspace.lock();
+        ws.documents.push(doc);
+        ws.documents.len() - 1
+    }
+
+    /// As the design agent changes a document: with an entry in its history.
+    fn change(open: &Open, index: usize) {
+        let mut ws = open.state.workspace.lock();
+        let id = ws.documents[index].id.clone();
+        let before = ws.documents[index].pages.clone();
+        let node = &mut ws.documents[index].pages[0].children[0];
+        node.name = "Edited".into();
+        let node = node.id.clone();
+        let after = ws.documents[index].pages.clone();
+        let state = ws.history.get_or_create(&id);
+        state.record(
+            "Edit".into(),
+            "ai_mcp".into(),
+            None,
+            before,
+            after,
+            &[node],
+            &[],
+        );
+    }
+
+    #[test]
+    fn a_document_without_a_file_that_the_request_changed_is_saved() {
+        let open = Open::new();
+        let index = unfiled_document(&open);
+        // Changed before the request, and not by it.
+        change(&open, index);
+        let finished = open.finish(open.begin(), Mode::Design, "");
+        assert!(finished.files.is_empty() && finished.warning.is_none());
+        assert!(!open.copy.join("Mine.fig").exists());
+
+        let before = open.begin();
+        change(&open, index);
+        let finished = open.finish(before, Mode::Design, "");
+        assert_eq!(changed(&finished), ["Mine.fig"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_that_could_not_be_saved_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let open = Open::new();
+        let writable = |mode| {
+            fs::set_permissions(&open.copy, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let index = unfiled_document(&open);
+        let before = open.begin();
+        change(&open, index);
+        writable(0o500);
+        let finished = open.finish(before, Mode::Design, "");
+        writable(0o700);
+        assert!(finished.warning.unwrap().contains("Mine"));
+        // The next request does not touch it.
+        let finished = open.finish(open.begin(), Mode::Design, "");
+        assert_eq!(changed(&finished), ["Mine.fig"]);
+    }
+
+    #[test]
+    fn a_request_starts_at_the_branch_of_the_task_whatever_is_checked_out() {
+        let open = Open::new();
+        let branch = open.store.load(&open.id).unwrap().branch.unwrap();
+        let tip = open.head();
+        open.git()
+            .run(&["switch", "--quiet", "-c", "other"])
+            .unwrap();
+        open.write("other-only", "x");
+        commit(&open.git(), "on another branch");
+        let before = open.begin();
+        open.git().run(&["switch", "--quiet", &branch]).unwrap();
+        open.write("agent", "x");
+        let finished = open.finish(before, Mode::Code, "");
+        assert_eq!(changed(&finished), ["agent"]);
+        assert_eq!(open.requests()[0].before, tip);
+    }
+
+    #[test]
+    fn manual_edits_are_not_committed_in_the_middle_of_an_operation() {
+        // A merge leaves `MERGE_HEAD`; a cherry-pick only leaves the conflicted files.
+        for operation in [&["merge", "--no-commit", "--no-ff"][..], &["cherry-pick"]] {
+            let open = Open::new();
+            let branch = open.store.load(&open.id).unwrap().branch.unwrap();
+            let git = open.git();
+            git.run(&["switch", "--quiet", "-c", "other"]).unwrap();
+            open.write("a", "theirs");
+            commit(&git, "theirs");
+            git.run(&["switch", "--quiet", &branch]).unwrap();
+            open.write("a", "ours");
+            commit(&git, "ours");
+            // It stops at the conflict.
+            assert!(git.run(&[operation, &["other"]].concat()).is_err());
+            let head = open.head();
+            open.begin();
+            assert_eq!(open.head(), head, "{operation:?}");
+            assert!(!git.run(&["ls-files", "-u"]).unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn a_fig_changed_on_disk_is_not_overwritten() {
         let open = Open::new();
@@ -571,10 +742,44 @@ mod tests {
         open.connect(Mode::Code, "answer-with-commit-block").await;
         let answer = ask(open.state.clone(), Mode::Code).await.unwrap();
         assert_eq!(answer["task"]["title"], "Add agent file");
+        assert_eq!(answer["task"]["withheld"], serde_json::json!(["key.pem"]));
         assert!(!answer.to_string().contains("braidAnswer"));
         let log = open.git().text(&["log", "--format=%B", "-1"]).unwrap();
         assert_eq!(log.trim(), "Add agent file");
         open.state.code.disconnect().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fig_changed_on_disk_is_told_once() {
+        let open = Open::new();
+        open.connect(Mode::Design, "answer-prompt").await;
+        edit(&mut open.state.workspace.lock(), 0);
+        open.write("A.fig", "other");
+        let answer = ask(open.state.clone(), Mode::Design).await.unwrap();
+        let warnings = answer["warnings"].to_string();
+        assert_eq!(warnings.matches("mudou no disco").count(), 1, "{warnings}");
+        open.state.design.disconnect().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_commit_that_fails_is_told_with_whatever_the_agent_did() {
+        for (script, stop) in [
+            ("break-and-answer", "end_turn"),
+            ("break-and-fail", "error"),
+        ] {
+            let open = Open::new();
+            open.connect(Mode::Code, script).await;
+            let answer = ask(open.state.clone(), Mode::Code).await.unwrap();
+            assert_eq!(answer["stopReason"], stop, "{script}");
+            assert!(answer["task"].is_null());
+            let warnings = answer["warnings"].to_string();
+            assert!(
+                warnings.contains("commit da tarefa"),
+                "{script}: {warnings}"
+            );
+            assert_eq!(warnings.contains("scripted failure"), stop == "error");
+            open.state.code.disconnect().await;
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -611,6 +816,21 @@ mod tests {
         assert_eq!(message("```braid-commit\nAdd"), None);
         assert_eq!(message("Add login form"), None);
         assert_eq!(message("```braid-commit\n \n\u{7}\n```"), None);
+        // Quoted inside a longer fence, it is only an example.
+        assert_eq!(
+            message("```braid-commit\nReal\n```\n````md\n```braid-commit\nQuoted\n```\n````"),
+            Some("Real".into())
+        );
+        assert_eq!(message("~~~md\n```braid-commit\nQuoted\n```\n~~~"), None);
+        // What is left of a block that the cut of the answer opened.
+        assert_eq!(
+            message("x\n```\nDone.\n```braid-commit\nAdd\n```"),
+            Some("Add".into())
+        );
+        assert_eq!(
+            message("```braid-commit\nAdd\nWhy.\nCo-authored-by : x\nSigned-off-by\t: y\n```"),
+            Some("Add\n\nWhy.".into())
+        );
         // The last closed block wins.
         assert_eq!(
             message("```braid-commit\nOld\n```\n```braid-commit\nNew\n```\n```braid-commit\nOpen"),
