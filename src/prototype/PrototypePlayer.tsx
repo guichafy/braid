@@ -4,7 +4,7 @@ import { DomSvgRenderer } from "../canvas/DomSvgRenderer";
 import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
-import { presentationScale, presentationScreens, type PresentationScale } from "../lib/presentation";
+import { presentationScale, presentationScreens, transitionArea, type PresentationScale } from "../lib/presentation";
 import { usePresentationFullscreen } from "./usePresentationFullscreen";
 import { PlaybackOverlay } from "./PlaybackOverlay";
 import { usePlaybackScroll } from "./usePlaybackScroll";
@@ -179,10 +179,9 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
 
   useLayoutEffect(() => {
     if (!state.step || settledStep === state.step || pending) return;
-    const area = stage.current!;
     // The layer that had the focus is gone with its screen.
     if (focusPlayer.current && (!dialog.current!.contains(document.activeElement)
-      || leaving.current?.contains(document.activeElement))) area.focus({ preventScroll: true });
+      || leaving.current?.contains(document.activeElement))) stage.current!.focus({ preventScroll: true });
     const frames = state.motion && !reducedMotion() ? transitionFrames(state.motion.link, state.motion.reverse) : null;
     if (!frames || !entering.current || !leaving.current) {
       setSettledStep(state.step);
@@ -192,7 +191,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     entering.current.style.zIndex = frames.enterOnTop ? "1" : "0";
     leaving.current.style.zIndex = frames.enterOnTop ? "0" : "1";
     const animations = previous && layout && state.motion && usesSmartAnimate(state.motion.link)
-      ? smartAnimate(previous, layout, leaving.current, entering.current.querySelector<HTMLElement>("[data-playing-base]")!, timing, state.motion)
+      ? smartAnimate(previous, layout, leaving.current, entering.current.querySelector<HTMLElement>("[data-playing-base]")!, timing, state.motion,
+        { x: area.x / scale, y: area.y / scale, width: area.width / scale, height: area.height / scale })
       : [entering.current.animate(frames.enter, timing), leaving.current.animate(frames.leave, timing)];
     bindDragAnimations(animations);
     animations[0].onfinish = () => setSettledStep(state.step);
@@ -235,6 +235,11 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const initialScroll = !layout?.scrollDirection || layout.scrollDirection === "NONE" ? layout?.scrollOffset : undefined;
   const frame = device ?? layout;
   const scale = frame && size.width ? presentationScale(frame, size, mode) : 0;
+  const previousScale = previous ? device ? scale : presentationScale(previous, size, mode) : 0;
+  const scaled = (screen: FigNode, by: number) => ({ width: screen.width * by, height: screen.height * by });
+  const target = { width: (frame?.width ?? 0) * scale, height: (frame?.height ?? 0) * scale };
+  // A device keeps the same frame for both screens.
+  const area = transitionArea(size, previous && !device ? scaled(previous, previousScale) : target, target);
   const rememberScroll = usePlaybackScroll(stage, state, pending || overlayLayout.pending ? 0 : scale);
   useLayoutEffect(() => {
     const active = stage.current?.querySelector<HTMLElement>("[data-playing]");
@@ -400,22 +405,27 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
           onFocus={(event) => { focused.current = event.target.getAttribute("data-fig-layer"); }}
           {...input}>
           {layout && frame && scale > 0 ? (
-            <div inert={!!top} className="relative m-auto shrink-0 overflow-hidden"
-              style={{ width: frame.width * scale, height: frame.height * scale }}>
-              {previous && (
-                <div key={`${previous.id}-${state.step}-from`} ref={leaving} inert className="absolute inset-0">
-                  <Screen screen={previous} images={doc.images} scale={device ? scale : presentationScale(previous, size, mode)} hotspots={NO_HOTSPOTS} />
+            <div inert={!!top} className="relative m-auto shrink-0" style={target}>
+              <div className="absolute overflow-hidden" style={{ left: area.left, top: area.top, width: area.width, height: area.height }}>
+                {previous && (
+                  <div key={`${previous.id}-${state.step}-from`} ref={leaving} inert className="absolute inset-0">
+                    <div className="absolute overflow-hidden" style={{ left: area.x - area.left, top: area.y - area.top, ...scaled(previous, previousScale) }}>
+                      <Screen screen={previous} images={doc.images} scale={previousScale} hotspots={NO_HOTSPOTS} />
+                    </div>
+                  </div>
+                )}
+                <div key={`${layout.id}-${state.step}`} ref={entering} className="absolute inset-0"
+                  data-device-scroll={device ? "" : undefined} data-prototype-stage={device ? "" : undefined}
+                  style={device ? { overflow: "auto", scrollbarWidth: "none" } : undefined}>
+                  <div data-playing-base="" data-playing={top ? undefined : ""} data-scroll-x={initialScroll?.x}
+                    data-scroll-y={initialScroll?.y}
+                    // Smart Animate starts the destination at the size and place of the previous screen.
+                    className={`relative ${previous && state.motion && usesSmartAnimate(state.motion.link) ? "" : "overflow-hidden"}`}
+                    style={{ left: -area.left, top: -area.top, ...scaled(layout, scale) }}>
+                    <Screen screen={layout} images={doc.images} scale={scale} hotspots={baseHotspots} />
+                  </div>
+                  {!top && oldVariant && <div className="absolute" style={{ left: -area.left, top: -area.top }}>{oldVariant}</div>}
                 </div>
-              )}
-              <div key={`${layout.id}-${state.step}`} ref={entering} className="absolute inset-0"
-                data-device-scroll={device ? "" : undefined} data-prototype-stage={device ? "" : undefined}
-                style={device ? { overflow: "auto", scrollbarWidth: "none" } : undefined}>
-                <div data-playing-base="" data-playing={top ? undefined : ""} data-scroll-x={initialScroll?.x}
-                  data-scroll-y={initialScroll?.y} className="relative overflow-hidden"
-                  style={{ width: layout.width * scale, height: layout.height * scale }}>
-                  <Screen screen={layout} images={doc.images} scale={scale} hotspots={baseHotspots} />
-                </div>
-                {!top && oldVariant}
               </div>
             </div>
           ) : !base && (

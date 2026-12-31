@@ -30,16 +30,17 @@ test("manual positions add signed Kiwi offsets to the trigger and ignore invalid
 
 test("closing an overlay reverses its entrance unless the close action supplies an exit", () => {
   const opening = { ...link, transition: "MOVE_FROM_BOTTOM" };
-  const enter = [{ transform: "translateY(100%)" }, { transform: "none" }];
-  assert.deepEqual(overlayFrames(opening, false).frames, enter);
-  assert.deepEqual(overlayFrames(opening, true).frames, [...enter].reverse());
+  const enter = [{ translate: "0px 800px" }, { translate: "0px 0px" }];
+  // The dialog crosses the whole viewport, whatever its own size.
+  assert.deepEqual(overlayFrames(opening, false, viewport).frames, enter);
+  assert.deepEqual(overlayFrames(opening, true, viewport).frames, [...enter].reverse());
   for (const transition of ["SLIDE_OUT_TO_LEFT", "MOVE_OUT_TO_LEFT"]) {
     const close = { ...link, action: "CLOSE", transition, durationMs: 120, easing: "LINEAR" };
-    assert.deepEqual(overlayFrames(close, true), {
-      frames: [{ transform: "none" }, { transform: "translateX(-100%)" }], duration: 120, easing: "linear",
+    assert.deepEqual(overlayFrames(close, true, viewport), {
+      frames: [{ translate: "0px" }, { translate: "-390px" }], duration: 120, easing: "linear",
     });
   }
-  assert.deepEqual(overlayFrames({ ...link, transition: "DISSOLVE" }, true).frames, [{ opacity: 1 }, { opacity: 0 }]);
-  assert.equal(overlayFrames(link, false), null);
-  assert.equal(overlayFrames({ ...opening, durationMs: 0 }, true), null);
+  assert.deepEqual(overlayFrames({ ...link, transition: "DISSOLVE" }, true, viewport).frames, [{ opacity: 1 }, { opacity: 0 }]);
+  assert.equal(overlayFrames(link, false, viewport), null);
+  assert.equal(overlayFrames({ ...opening, durationMs: 0 }, true, viewport), null);
 });

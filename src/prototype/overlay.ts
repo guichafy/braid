@@ -1,4 +1,5 @@
 import { transitionFrames } from "../lib/prototype.ts";
+import { directionalFrames } from "./motion.ts";
 import type { FigNode, PrototypeLink } from "../types";
 
 type Point = { x: number; y: number };
@@ -22,9 +23,11 @@ export function overlayPosition(frame: FigNode, viewport: Pick<FigNode, "width" 
   };
 }
 
-export function overlayFrames(link: PrototypeLink, closing: boolean) {
+/** Motion of the dialog alone. It crosses the viewport, in rendered pixels, instead of its own size. */
+export function overlayFrames(link: PrototypeLink, closing: boolean, viewport: Pick<FigNode, "width" | "height">) {
   const transition = link.transition.replace(/^(MOVE|SLIDE)_OUT_TO_/, "$1_FROM_");
   const motion = transitionFrames({ ...link, transition }, false);
   if (!motion) return null;
-  return { frames: closing ? motion.enter.reverse() : motion.enter, duration: motion.duration, easing: motion.easing };
+  const enter = directionalFrames({ ...link, transition }, false, viewport)?.enter ?? motion.enter;
+  return { frames: closing ? enter.reverse() : enter, duration: motion.duration, easing: motion.easing };
 }

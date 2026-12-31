@@ -38,6 +38,8 @@ export function smartAnimate(
   before: FigNode, after: FigNode, leaving: HTMLElement, entering: HTMLElement,
   timing: { duration: number; easing: string; fill: "both" },
   motion?: Motion,
+  /** Where `before` starts and how far layers travel, in design units, when the screen sizes differ. */
+  area: { x: number; y: number; width: number; height: number } = { x: 0, y: 0, width: after.width, height: after.height },
 ): Animation[] {
   leaving.inert = true;
   if (timing.duration <= 0) return [];
@@ -54,7 +56,7 @@ export function smartAnimate(
     return animations;
   }
 
-  const frames = motion && directionalFrames(motion.link, motion.reverse, after);
+  const frames = motion && directionalFrames(motion.link, motion.reverse, area);
   const exit = frames?.leave.map(frame => ({ ...frame, visibility: "visible" }));
   const additive = { ...timing, composite: "add" as const };
   // Only outgoing subtrees override inherited visibility. Keep the foreground screen on top.
@@ -83,8 +85,12 @@ export function smartAnimate(
     const start: Keyframe = {};
     const end: Keyframe = {};
     // The renderer puts the root at (0,0). Children already inherit their parent's movement.
-    if (a !== before && (a.x !== b.x || a.y !== b.y)) {
-      start.translate = `${a.x - b.x}px ${a.y - b.y}px`;
+    // The outermost layers that move also cross the distance between the two centered screens.
+    const outermost = frames ? before.children.includes(a) : a === before;
+    const dx = (a === before ? 0 : a.x - b.x) + (outermost ? area.x : 0);
+    const dy = (a === before ? 0 : a.y - b.y) + (outermost ? area.y : 0);
+    if (dx || dy) {
+      start.translate = `${dx}px ${dy}px`;
       end.translate = "0px 0px";
     }
     for (const [prop, fallback] of properties) {
@@ -133,7 +139,7 @@ export function smartAnimate(
     const root = newLayers.get(after.id)!;
     const background = root.style.backgroundColor || root.style.backgroundImage;
     if (frames.enterOnTop && background) {
-      animate(leaving.parentElement!, { background }, { background });
+      animate(leaving.parentElement!.parentElement!, { background }, { background });
       animate(root, { background: "transparent" }, { background: "transparent" });
     }
     visitChildren(before, after);
