@@ -141,6 +141,7 @@ pub(crate) fn conflicts(git: &Git) -> AppResult<Vec<Conflict>> {
 /// What only the person settles in an update: a `.fig`, a binary file, or one deleted on a side.
 pub(super) struct Waiting {
     theirs: String,
+    pub paths: BTreeSet<String>,
     /// For `update-index --index-info`.
     entries: String,
 }
@@ -149,11 +150,11 @@ pub(super) struct Waiting {
 pub(super) fn waiting(git: &Git, theirs: String) -> AppResult<Waiting> {
     let left = unresolved(git, &theirs)?.into_iter();
     let left = left.filter(|(conflict, _)| conflict.kind != ConflictKind::Text);
-    let left: HashSet<String> = left.map(|(conflict, _)| conflict.path).collect();
+    let paths: BTreeSet<String> = left.map(|(conflict, _)| conflict.path).collect();
     let (mut removals, mut entries) = (String::new(), String::new());
     for line in utf8(&git.run(&["ls-files", "-u", "-z"])?)?.split_terminator('\0') {
         let (info, path) = line.split_once('\t').ok_or_else(unreadable)?;
-        if left.contains(path) {
+        if paths.contains(path) {
             let object = info.split(' ').nth(1).ok_or_else(unreadable)?;
             // Mode 0 takes out whatever is there. Git wants it before the versions of a conflict.
             removals.push_str(&format!("0 {object}\t{path}\0"));
@@ -162,19 +163,21 @@ pub(super) fn waiting(git: &Git, theirs: String) -> AppResult<Waiting> {
     }
     Ok(Waiting {
         theirs,
+        paths,
         entries: removals + &entries,
     })
 }
 
 /// Puts back in conflict what the agent staged of `waiting`. The files stay as they are. Not
 /// `--unresolve`: it needs what the index noted, which `read-tree` forgets, and it differs
-/// between versions of Git.
-pub(super) fn put_back(git: &Git, waiting: &Waiting) -> AppResult<()> {
-    if !waiting.entries.is_empty() && merge_head(git)?.as_ref() == Some(&waiting.theirs) {
-        let args = ["update-index", "-z", "--index-info"];
-        git.run_with(&args, waiting.entries.as_bytes(), None)?;
+/// between versions of Git. `false`: the update is over, and nothing changes.
+pub(super) fn put_back(git: &Git, waiting: &Waiting) -> AppResult<bool> {
+    if merge_head(git)?.as_ref() != Some(&waiting.theirs) {
+        return Ok(false);
     }
-    Ok(())
+    let args = ["update-index", "-z", "--index-info"];
+    git.run_with(&args, waiting.entries.as_bytes(), None)?;
+    Ok(true)
 }
 
 /// Resolves one path of `conflicts` with a side, or with what was written in it. A name in the
@@ -218,10 +221,12 @@ pub(crate) fn choose(
             return Ok(Vec::new());
         }
     };
-    // For a `.fig` or a binary file, the version of the task is the one on disk.
+    // For a `.fig` or a binary file, the version of the task is the one on disk, unless a choice
+    // that failed or the agent put the one of the base there.
     let as_on_disk = side == Side::Task
         && conflict.kind != ConflictKind::Text
         && matches!(on_disk, Disk::File(_))
+        && !is_one_of(&on_disk, &[&sides.base])
         && match &target {
             Some((_, object)) => {
                 sides.both
@@ -2111,6 +2116,10 @@ mod tests {
         git.run(&["commit", "--quiet", "-m", "example"]).unwrap();
         write(&fix.copy, "example", format!("more\n{line}"));
         changes::commit(&fix.git(), "edit").unwrap().unwrap();
+        // Once more than there is a marker of now.
+        write(&fix.copy, "example", format!("{line}{line}"));
+        assert_refused(changes::commit(&fix.git(), "twice"), "example");
+        write(&fix.copy, "example", format!("more\n{line}"));
         // Anything else with such a line waits, and so does going back to it.
         write(&fix.copy, "other", &line);
         assert_refused(changes::commit(&fix.git(), "other"), "other");
@@ -2171,6 +2180,27 @@ mod tests {
             assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
             assert_eq!(fix.read("page.txt"), old);
         }
+    }
+
+    #[test]
+    fn a_leftover_of_the_same_update_does_not_hide_its_markers() {
+        let fix = Fix::new();
+        let (_, theirs) = fix.diverge();
+        fix.update();
+        cancel_update(&fix.git(), &fix.task(), false).unwrap();
+        let old = format!("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> {theirs}\n");
+        write(&fix.copy, "page.txt", &old);
+        let git = fix.git();
+        git.run(&["commit", "--quiet", "-am", "old"]).unwrap();
+        assert_eq!(fix.update().len(), 1);
+        // Git no longer knows that there was a conflict.
+        git.run(&["read-tree", "HEAD"]).unwrap();
+        git.run(&["add", "-A"]).unwrap();
+        let settled = settle(&fix.git(), &fix.task()).unwrap();
+        assert_eq!(listed(&settled), [("page.txt", ConflictKind::Text)]);
+        assert!(!fix.contains(&theirs));
+        write(&fix.copy, "page.txt", &old);
+        assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
     }
 
     #[cfg(unix)]
@@ -2253,6 +2283,83 @@ mod tests {
         assert!(fix.contains(&tip));
         assert_eq!(fs::read(folder.join("A.fig")).unwrap(), theirs);
         assert!(!folder.join("gone").exists());
+    }
+
+    #[test]
+    fn the_file_of_the_base_on_disk_is_not_the_version_of_the_task() {
+        let fix = Fix::new();
+        let (mine, theirs) = (fig("mine"), fig("theirs"));
+        fix.in_copy(&[("A.fig", Some(&mine))]);
+        fix.in_base(&[("A.fig", Some(&theirs))]);
+        fix.update();
+        let take = |side, discard| choose(&fix.git(), &fix.task(), "A.fig", side, discard);
+        let on_disk = || fs::read(fix.copy.join("A.fig")).unwrap();
+        // The file is written, and the index is not.
+        let lock = fix.git().git_path("index.lock").unwrap();
+        fs::write(&lock, "").unwrap();
+        assert!(take(Side::Base, false).is_err());
+        fs::remove_file(&lock).unwrap();
+        assert!(on_disk() == theirs);
+        assert_eq!(take(Side::Task, false).unwrap(), ["A.fig"]);
+        assert!(on_disk() == theirs);
+        assert_eq!(conflicts(&fix.git()).unwrap().len(), 1);
+        assert!(take(Side::Task, true).unwrap().is_empty());
+        assert!(on_disk() == mine);
+        assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+        let saved = fix.git().run(&["cat-file", "blob", "HEAD:A.fig"]).unwrap();
+        assert!(saved == mine);
+    }
+
+    #[test]
+    fn taking_the_task_asks_nothing_where_the_base_has_no_other_file() {
+        let fix = Fix::new();
+        // Not a `.fig`: Git would take the two that are alike for a rename.
+        fix.in_copy(&[("A.fig", Some(&fig("mine"))), ("same.bin", Some(b"\0same"))]);
+        fix.in_base(&[("A.fig", None), ("same.bin", Some(b"\0same"))]);
+        fix.update();
+        // Git settles two equal files by itself: only an index written by hand has this.
+        let git = fix.git();
+        let object = git.text(&["rev-parse", "HEAD:same.bin"]).unwrap();
+        let sides = [("0", ""), ("100644", " 2"), ("100644", " 3")]
+            .map(|(mode, stage)| format!("{mode} {object}{stage}\tsame.bin\n"));
+        let args = ["update-index", "--index-info"];
+        git.run_with(&args, sides.concat().as_bytes(), None)
+            .unwrap();
+        assert_eq!(conflicts(&fix.git()).unwrap().len(), 2);
+        // Also with what was changed during the update.
+        write(&fix.copy, "A.fig", fig("edited"));
+        take(&fix, Side::Task);
+    }
+
+    #[test]
+    fn an_update_that_the_agent_ends_names_what_nobody_chose() {
+        let fix = Fix::new();
+        fix.in_copy(&[
+            ("A.fig", Some(&fig("mine"))),
+            ("gone.txt", Some(b"mine\n")),
+            ("page.txt", Some(b"ours\n")),
+        ]);
+        let theirs = fix.in_base(&[
+            ("A.fig", Some(&fig("theirs"))),
+            ("gone.txt", None),
+            ("page.txt", Some(b"theirs\n")),
+        ]);
+        fix.update();
+        let state = app(&fix);
+        let before = turn::begin(&state).unwrap().unwrap();
+        write(&fix.copy, "page.txt", "both\n");
+        let git = fix.git();
+        git.run(&["commit", "--quiet", "-am", "by the agent"])
+            .unwrap();
+        let head = fix.head();
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        let warning = finished.warning.unwrap();
+        assert!(warning.contains(": A.fig, gone.txt."), "{warning}");
+        assert!(finished.request.is_some());
+        assert!(fix.head() == head && fix.contains(&theirs));
+        let before = turn::begin(&state).unwrap().unwrap();
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        assert!(finished.warning.is_none());
     }
 
     #[test]

@@ -176,15 +176,15 @@ fn marked_in(git: &Git, scan: &Scan) -> AppResult<Vec<String>> {
     Ok(found)
 }
 
-/// Whether `content` has a line that closes a conflict, and that the file at `path` has in none
-/// of `revs`.
+/// Whether `content` has a line that closes a conflict more times than the file at `path` has it
+/// in each of `revs`.
 pub(crate) fn brings_markers(
     git: &Git,
     content: &[u8],
     revs: &[&str],
     path: &str,
 ) -> AppResult<bool> {
-    let mut closing: Vec<&[u8]> = closing_lines(content).collect();
+    let mut closing = closing_lines(content);
     for rev in revs {
         if closing.is_empty() {
             break;
@@ -192,15 +192,17 @@ pub(crate) fn brings_markers(
         // It also fails where `rev` has a folder, or nothing: no line is known from there.
         let file = format!("{rev}:{path}");
         let (_, had) = git.execute(&["cat-file", "blob", &file], b"", None)?;
-        let had: HashSet<&[u8]> = closing_lines(&had).collect();
-        closing.retain(|line| !had.contains(line));
+        let had = closing_lines(&had);
+        closing.retain(|line, times| *times > had.get(line).copied().unwrap_or(0));
     }
     Ok(!closing.is_empty())
 }
 
-/// The lines that close a conflict: `>>>>>>> <commit>`, with `:<path>` after it in a rename.
-fn closing_lines(content: &[u8]) -> impl Iterator<Item = &[u8]> {
-    content
+/// The lines that close a conflict, `>>>>>>> <commit>` with `:<path>` after it in a rename, and
+/// how many times each one is there.
+fn closing_lines(content: &[u8]) -> BTreeMap<&[u8], usize> {
+    let mut found = BTreeMap::new();
+    let lines = content
         .split(|byte| *byte == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .filter(|line| {
@@ -213,7 +215,11 @@ fn closing_lines(content: &[u8]) -> impl Iterator<Item = &[u8]> {
                 .take_while(|byte| byte.is_ascii_hexdigit())
                 .count();
             matches!(id, 40 | 64) && matches!(label.get(id), None | Some(b':'))
-        })
+        });
+    for line in lines {
+        *found.entry(line).or_default() += 1;
+    }
+    found
 }
 
 fn marked_refusal(names: &[String]) -> AppError {

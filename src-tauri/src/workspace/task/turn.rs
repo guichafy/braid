@@ -160,7 +160,13 @@ pub(crate) fn finish(
         finished.withheld = changes::withheld_names(&git).unwrap_or_default();
         // In an update, a file that still has a conflict is never committed.
         if let Some(waiting) = &before.update {
-            put_back(&git, waiting)?;
+            if !put_back(&git, waiting)? && !waiting.paths.is_empty() {
+                let names: Vec<&str> = waiting.paths.iter().map(String::as_str).collect();
+                warnings.push(format!(
+                    "A atualização terminou durante o pedido, sem que você escolhesse a versão destes arquivos: {}. Confira cada um: a versão da base pode ter ficado de fora.",
+                    names.join(", ")
+                ));
+            }
         }
         let updating = before.update.is_some() || merging(&git)?;
         let left = settle_as(&git, &task, &message)?;
