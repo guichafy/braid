@@ -348,15 +348,15 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
             elsewhere |= line == used;
         }
     }
-    if !half_made {
-        if copy.join(".git").is_file() {
-            return Ok(None);
-        }
-        if fs::read_dir(copy).is_ok_and(|mut entries| entries.next().is_some()) {
-            return Err(invalid(&format!(
-                "A pasta da cópia tem arquivos, mas não é mais uma cópia do repositório: {path}. Guarde o que quiser em outro lugar, apague a pasta e abra a tarefa de novo."
-            )));
-        }
+    let linked = copy.join(".git").is_file();
+    if linked && !half_made {
+        return Ok(None);
+    }
+    // Without the `.git` of `worktree add`, what is there is not ours to remove.
+    if !linked && fs::read_dir(copy).is_ok_and(|mut entries| entries.next().is_some()) {
+        return Err(invalid(&format!(
+            "A pasta da cópia tem arquivos, mas não é mais uma cópia do repositório: {path}. Guarde o que quiser em outro lugar, apague a pasta e abra a tarefa de novo."
+        )));
     }
     if git
         .ask(&["rev-parse", "--verify", "--quiet", &reference])?
@@ -411,6 +411,16 @@ pub(super) fn recover(
         match write_back(&mut ws, copy) {
             Ok(more) => warning.extend(more.iter().map(|more| format!(" {more}"))),
             Err(error) => {
+                // What was just written goes away with the copy: it counts as unsaved again.
+                let WorkspaceState {
+                    documents, history, ..
+                } = &mut *ws;
+                for doc in documents.iter() {
+                    let file = doc.file_path.as_deref();
+                    if file.is_some_and(|file| inside(copy, file).is_some()) {
+                        history.get_or_create(&doc.id).dirty = true;
+                    }
+                }
                 // Nothing of it is only there: the next try makes it again and writes all.
                 let _ = fs::remove_dir_all(copy);
                 return Err(error);
@@ -819,6 +829,46 @@ mod tests {
         assert!(copy.join("B.fig").is_file());
         let listed = git.text(&["worktree", "list", "--porcelain"]).unwrap();
         assert!(!listed.contains("locked"), "{listed}");
+    }
+
+    #[test]
+    fn a_failed_write_back_leaves_every_document_of_the_copy_unsaved() {
+        let (project, store, mut ws, task, copy) = in_task();
+        edit(&mut ws, 0);
+        edit(&mut ws, 1);
+        // Under a file of the branch, so the second one cannot be written.
+        ws.documents[1].file_path = Some(in_folder(&copy, ".gitignore/B.fig"));
+        let ws = Mutex::new(ws);
+        fs::remove_dir_all(&copy).unwrap();
+        let git = project.open().unwrap();
+        assert!(recover(&git, &store, &task, &ws).is_err());
+        assert!(!copy.exists());
+        {
+            let mut ws = ws.lock();
+            for index in 0..2 {
+                assert!(ws.history.by_doc[&ws.documents[index].id].dirty, "{index}");
+            }
+            ws.documents[1].file_path = Some(in_folder(&copy, "B.fig"));
+        }
+        recover(&git, &store, &task, &ws).unwrap();
+        for name in ["A.fig", "B.fig"] {
+            assert_eq!(name_in(&copy.join(name)), "Edited");
+        }
+    }
+
+    #[test]
+    fn a_half_made_copy_without_its_git_file_keeps_its_files() {
+        let (project, store, _ws) = opened();
+        let task = started(&project, &store, &[]);
+        let copy = task.copy.clone().unwrap();
+        let git = project.open().unwrap();
+        let path = copy.to_str().unwrap();
+        git.run(&["worktree", "lock", "--reason", "initializing", path])
+            .unwrap();
+        fs::remove_file(copy.join(".git")).unwrap();
+        let error = restore(&git, &store, &task).unwrap_err().to_string();
+        assert!(error.contains(path), "{error}");
+        assert!(copy.join("A.fig").is_file());
     }
 
     #[test]
