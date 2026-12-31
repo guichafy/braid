@@ -11,6 +11,7 @@ Gerencia o workspace (`.fig`, `Biblioteca.ds.fig`, repositório, Design Systems,
 - [web_app/pages.rs](web_app/pages.rs), [design_colors.rs](web_app/design_colors.rs), [imports.rs](web_app/imports.rs), [export.rs](web_app/export.rs) — rotas (`screens`, `Source::Code`), cores do design, checagem de imports (**Design System ativo**) e CSS de **Tokens**.
 - [library.rs](library.rs) e [template_studio.rs](template_studio.rs) — templates pessoais isolados e construtor em sessão ACP/workspace próprios.
 - [iteration/mod.rs](iteration/mod.rs), [snapshot.rs](iteration/snapshot.rs), [experiment.rs](iteration/experiment.rs) — restauração de **Desenvolvedor** e worktrees privados.
+- [git/mod.rs](git/mod.rs) — único lugar que executa Git no repositório da pessoa (`Git`): ambiente fechado, sem hooks nem protocolos, limite de tempo; `open` recusa configuração do repositório que execute programa (mantém a global).
 - [repository_files.rs](repository_files.rs), [routes.rs](routes.rs), [editor_link.rs](editor_link.rs), [template_audit.rs](template_audit.rs) — arquivos/pacotes/digest, rotas (**App**), **Abrir no editor** e `pnpm audit:template`.
 
 ## Invariantes críticos
