@@ -1,7 +1,10 @@
 //! The only place where Braid runs Git in the person's repository. The open folder may be
 //! untrusted, so nothing its configuration names can run; the person's global one still counts.
 
-use crate::error::{AppError, AppResult};
+use crate::{
+    dev_server::runner::{resolve_binary_outside_repo, signal_process_group},
+    error::{AppError, AppResult},
+};
 use std::{
     ffi::OsString,
     io::{Read, Write},
@@ -32,6 +35,20 @@ const OVERRIDES: &[&str] = &[
     "protocol.allow=never",
     "credential.helper=",
     "submodule.recurse=false",
+    // Both make Git run another Git inside a submodule.
+    "diff.submodule=short",
+    "status.submoduleSummary=false",
+    "merge.autoStash=false",
+    // Signing and verifying are also turned off by flags; these cover what flags do not reach.
+    "gpg.program=false",
+    "gpg.openpgp.program=false",
+    "gpg.x509.program=false",
+    "gpg.ssh.program=false",
+    // Git LFS ignores `protocol.allow`: no object is fetched, and nothing of the repository
+    // runs to reach a server.
+    "lfs.fetchexclude=*",
+    "core.sshCommand=false",
+    "core.askPass=",
 ];
 
 #[derive(Clone)]
@@ -58,9 +75,10 @@ impl Git {
         home: Option<OsString>,
         config_home: Option<OsString>,
     ) -> AppResult<Self> {
-        let root = root.canonicalize()?;
-        let (binary, path) = crate::dev_server::runner::resolve_binary_outside_repo("git", &root)
-            .map_err(|_| {
+        let root = root
+            .canonicalize()
+            .map_err(|_| invalid("Não encontrei a pasta do projeto."))?;
+        let (binary, path) = resolve_binary_outside_repo("git", &root).map_err(|_| {
             invalid("Não encontrei o Git no PATH. Confira a instalação e tente novamente.")
         })?;
         let git = Self {
@@ -77,14 +95,6 @@ impl Git {
             )));
         }
         Ok(git)
-    }
-
-    /// The same repository seen from another worktree.
-    pub(crate) fn at(&self, root: &Path) -> Self {
-        Self {
-            root: root.to_owned(),
-            ..self.clone()
-        }
     }
 
     pub(crate) fn run(&self, args: &[&str]) -> AppResult<Vec<u8>> {
@@ -120,12 +130,33 @@ impl Git {
             .to_owned())
     }
 
+    /// Whether the index has a gitlink. Git looks inside those folders, under their own
+    /// configuration, which `open` never saw.
+    pub(crate) fn has_submodules(&self) -> AppResult<bool> {
+        self.has_gitlink(None)
+    }
+
+    fn has_gitlink(&self, index: Option<&Path>) -> AppResult<bool> {
+        let entries = self.run_with(&["ls-files", "-s", "-z", "--", ":/"], b"", index)?;
+        Ok(entries
+            .split(|byte| *byte == 0)
+            .any(|entry| entry.starts_with(b"160000 ")))
+    }
+
     fn execute(
         &self,
         args: &[&str],
         stdin: &[u8],
         index: Option<&Path>,
     ) -> AppResult<(ExitStatus, Vec<u8>)> {
+        // Unlike `status` and `diff`, these two cannot be told to stay out of a submodule.
+        if subcommand(args).is_some_and(|at| matches!(args[at], "add" | "commit"))
+            && self.has_gitlink(index)?
+        {
+            return Err(invalid(
+                "Projetos com submódulos ainda não são aceitos pelo Braid.",
+            ));
+        }
         let mut child = self.command(args, index).spawn().map_err(|_| failed())?;
         if let Some(mut pipe) = child.stdin.take() {
             let input = stdin.to_vec();
@@ -164,13 +195,12 @@ impl Git {
         for option in OVERRIDES {
             command.args(["-c", option]);
         }
-        if let Some((subcommand, rest)) = args.split_first() {
-            command.arg(subcommand);
-            if matches!(*subcommand, "diff" | "log" | "show") {
-                command.args(["--no-ext-diff", "--no-textconv"]);
-            }
-            command.args(rest);
-        }
+        let split = subcommand(args).map_or(args.len(), |at| at + 1);
+        let (head, rest) = args.split_at(split);
+        command.args(head).args(inserted_flags(head.last(), rest));
+        command.args(rest);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -179,14 +209,71 @@ impl Git {
     }
 }
 
+/// Where the subcommand is, after global options such as `--literal-pathspecs`.
+fn subcommand(args: &[&str]) -> Option<usize> {
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        match *arg {
+            "-c" | "-C" => at += 2,
+            option if option.starts_with('-') => at += 1,
+            _ => return Some(at),
+        }
+    }
+    None
+}
+
+/// What goes right after the subcommand, so that the configuration of the repository cannot
+/// choose otherwise.
+fn inserted_flags(subcommand: Option<&&str>, rest: &[&str]) -> &'static [&'static str] {
+    match subcommand.copied() {
+        // `dirty`: Git does not look inside a submodule, where another configuration rules.
+        Some("diff") => &[
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+        ],
+        Some("log" | "show") => &["--no-ext-diff", "--no-textconv"],
+        Some("status" | "diff-index" | "diff-files") => &["--ignore-submodules=dirty"],
+        Some("commit") => &["--no-gpg-sign"],
+        // Their list of local changes looks inside submodules.
+        Some("checkout" | "switch") => &["--quiet"],
+        // These take no other option.
+        Some("merge")
+            if rest
+                .iter()
+                .any(|arg| matches!(*arg, "--abort" | "--continue" | "--quit")) =>
+        {
+            &[]
+        }
+        Some("merge") => &[
+            "--no-gpg-sign",
+            "--no-verify-signatures",
+            "--no-squash",
+            "--no-autostash",
+            "--commit",
+        ],
+        _ => &[],
+    }
+}
+
 /// Anything not known to only read gets the longer limit.
 fn limit(args: &[&str]) -> Duration {
-    match args.first() {
-        Some(
-            &("cat-file" | "config" | "diff" | "log" | "ls-files" | "ls-tree" | "rev-parse"
-            | "show" | "status"),
-        ) => READ_LIMIT,
-        _ => WRITE_LIMIT,
+    let Some(at) = subcommand(args) else {
+        return WRITE_LIMIT;
+    };
+    let rest = &args[at + 1..];
+    let reads = match args[at] {
+        "cat-file" | "config" | "diff" | "diff-tree" | "for-each-ref" | "log" | "ls-files"
+        | "ls-tree" | "merge-base" | "rev-list" | "rev-parse" | "show" | "status" => true,
+        "worktree" => rest.first() == Some(&"list"),
+        // With a second name it points the first one somewhere else.
+        "symbolic-ref" => rest.iter().filter(|arg| !arg.starts_with('-')).count() <= 1,
+        _ => false,
+    };
+    if reads {
+        READ_LIMIT
+    } else {
+        WRITE_LIMIT
     }
 }
 
@@ -203,18 +290,30 @@ fn finish(mut child: Child, limit: Duration) -> AppResult<(ExitStatus, Vec<u8>)>
     // Not a join: a grandchild may keep the pipe open after Git is gone.
     let output = receiver.recv_timeout(limit);
     while output.is_ok() && Instant::now() < deadline {
-        if let Some(status) = child.try_wait()? {
-            return Ok((status, output.map_err(|_| failed())??));
+        if let Some(status) = child.try_wait().map_err(|_| failed())? {
+            let output = output.map_err(|_| failed())?.map_err(|_| failed())?;
+            return Ok((status, output));
         }
         thread::sleep(Duration::from_millis(5));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    stop(&mut child);
     Err(invalid("O Git demorou demais e foi interrompido."))
 }
 
+/// Ends the whole process group: gently first, so that Git removes its lock files.
+fn stop(child: &mut Child) {
+    signal_process_group(child.id(), false);
+    let grace = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < grace && matches!(child.try_wait(), Ok(None)) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Also reaches the children that ignored the first signal.
+    signal_process_group(child.id(), true);
+    let _ = child.wait();
+}
+
 /// First option of the repository (`local` and `worktree` scopes) that names a program which
-/// local commands would run despite `OVERRIDES`.
+/// local commands would run despite `OVERRIDES`, or that moves the work tree elsewhere.
 /// shortcut: checked on `open` only, so a configuration changed afterwards is seen by the next one.
 fn blocked_option(config: &[u8]) -> Option<String> {
     let mut fields = config.split(|byte| *byte == 0);
@@ -228,6 +327,7 @@ fn blocked_option(config: &[u8]) -> Option<String> {
         let (subsection, name) = rest.rsplit_once('.').unwrap_or(("", rest));
         let section = section.to_ascii_lowercase();
         let blocked = match (section.as_str(), name.to_ascii_lowercase().as_str()) {
+            ("core", "worktree") => subsection.is_empty(),
             ("filter", "clean") => value != "git-lfs clean -- %f",
             ("filter", "smudge") => value != "git-lfs smudge -- %f",
             ("filter", "process") => value != "git-lfs filter-process",
@@ -450,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn another_worktree_is_seen_and_diff_programs_do_not_run() {
+    fn diff_programs_of_the_repository_do_not_run() {
         let project = Project::new();
         project.configure("[diff]\n\texternal = touch ran");
         fs::write(project.root.join("a"), "a\n").unwrap();
@@ -460,16 +560,248 @@ mod tests {
         git.run(&["add", "a"]).unwrap();
         git.run(&["commit", "--quiet", "-m", "first"]).unwrap();
         fs::write(project.root.join("a"), "b\n").unwrap();
-        assert!(git.text(&["diff"]).unwrap().contains("+b"));
+        for args in [&["diff"][..], &["--literal-pathspecs", "diff"]] {
+            assert!(git.text(args).unwrap().contains("+b"));
+        }
         assert!(!project.root.join("ran").exists());
-        let copy = project.home.join("copy");
-        let path = copy.to_str().unwrap();
-        git.run(&["worktree", "add", "--quiet", "--detach", path])
+    }
+
+    /// A commit with the given files of the project, so that other tests have a history.
+    fn commit(git: &Git, message: &str) {
+        git.run(&["add", "."]).unwrap();
+        git.run(&["commit", "--quiet", "-m", message]).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_nested_repository_runs_none_of_its_programs() {
+        let project = Project::new();
+        let marker = project.home.join("ran");
+        let nested = Project {
+            _temp: tempfile::tempdir().unwrap(),
+            root: project.root.join("nested"),
+            home: project.home.clone(),
+        };
+        fs::create_dir(&nested.root).unwrap();
+        let inner = nested.open().unwrap();
+        inner.run(&["init", "--quiet"]).unwrap();
+        fs::write(nested.root.join("a"), "a\n").unwrap();
+        commit(&inner, "inner");
+        let git = project.open().unwrap();
+        assert!(!git.has_submodules().unwrap());
+        git.run(&["add", "."]).unwrap();
+        // `run` refuses it, and the history is needed below.
+        let commit = git
+            .command(&["commit", "--quiet", "-m", "outer"], None)
+            .status()
             .unwrap();
-        assert!(git
-            .at(&copy)
-            .text(&["status", "--porcelain"])
-            .unwrap()
-            .is_empty());
+        assert!(commit.success());
+        assert!(git.has_submodules().unwrap());
+        nested.configure(&format!(
+            "[filter \"x\"]\n\tclean = touch {}; cat",
+            marker.display()
+        ));
+        fs::write(nested.root.join(".git/info/attributes"), "* filter=x\n").unwrap();
+        fs::write(nested.root.join("a"), "b\n").unwrap();
+        // What the repository could use to have Git look inside anyway.
+        fs::write(
+            project.root.join(".gitmodules"),
+            "[submodule \"n\"]\n\tpath = nested\n\turl = ./nested\n",
+        )
+        .unwrap();
+        project.configure(
+            "[submodule \"n\"]\n\tignore = none\n\turl = ./nested\n\tactive = true\n[diff]\n\tsubmodule = diff\n\tignoreSubmodules = none\n[status]\n\tsubmoduleSummary = true",
+        );
+        for args in [
+            &["status", "--porcelain=v2", "-z", "--untracked-files=all"][..],
+            &["status"],
+            &["diff"],
+            &["diff", "--name-only", "HEAD"],
+            &["--literal-pathspecs", "diff"],
+            &["diff-index", "HEAD"],
+            &["diff-files"],
+        ] {
+            git.run(args).unwrap();
+            assert!(!marker.exists(), "{args:?}");
+        }
+        for args in [
+            &["checkout", "-b", "x"][..],
+            &["checkout", "-"],
+            &["switch", "x"],
+        ] {
+            git.run(args).unwrap();
+            assert!(!marker.exists(), "{args:?}");
+        }
+        for args in [
+            &["add", "-A"][..],
+            &["--literal-pathspecs", "add", "a"],
+            &["commit", "-m", "nothing"],
+        ] {
+            let error = git.run(args).unwrap_err().to_string();
+            assert!(error.contains("submódulos"), "{error}");
+        }
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_configuration_of_one_worktree_is_checked_when_it_is_opened() {
+        let project = Project::new();
+        fs::write(project.root.join("a"), "a").unwrap();
+        let git = project.open().unwrap();
+        commit(&git, "first");
+        let copy = project.home.join("copy");
+        git.run(&[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            copy.to_str().unwrap(),
+        ])
+        .unwrap();
+        let open = || Git::open_in(&copy, Some(project.home.clone().into()), None);
+        open().unwrap();
+        project.configure("[extensions]\n\tworktreeConfig = true");
+        fs::write(
+            project.root.join(".git/worktrees/copy/config.worktree"),
+            "[filter \"x\"]\n\tclean = run-me\n",
+        )
+        .unwrap();
+        project.open().unwrap();
+        let error = open().err().expect("refused").to_string();
+        assert!(error.contains("filter.x.clean"));
+    }
+
+    #[test]
+    fn a_work_tree_elsewhere_is_refused() {
+        let project = Project::new();
+        project.configure("[core]\n\tworktree = /elsewhere");
+        assert!(project.refusal().contains("core.worktree"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signature_programs_of_the_repository_do_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let project = Project::new();
+        let marker = project.home.join("ran");
+        let program = project.home.join("gpg");
+        fs::write(&program, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let git = project.open().unwrap();
+        fs::write(project.root.join("a"), "a").unwrap();
+        commit(&git, "first");
+        let tree = git.text(&["rev-parse", "HEAD^{tree}"]).unwrap();
+        let head = git.text(&["rev-parse", "HEAD"]).unwrap();
+        let branch = git.text(&["symbolic-ref", "--short", "HEAD"]).unwrap();
+        let signed = format!(
+            "tree {tree}\nparent {head}\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n"
+        );
+        let id = git
+            .run_with(
+                &["hash-object", "-t", "commit", "-w", "--stdin"],
+                signed.as_bytes(),
+                None,
+            )
+            .unwrap();
+        let id = String::from_utf8(id).unwrap();
+        git.run(&["update-ref", "refs/heads/side", id.trim()])
+            .unwrap();
+        let path = program.display();
+        project.configure(&format!(
+            "[gpg]\n\tprogram = {path}\n[gpg \"openpgp\"]\n\tprogram = {path}\n[format]\n\tpretty = %G?\n[branch \"{branch}\"]\n\tmergeOptions = --verify-signatures -S --squash --autostash --no-commit"
+        ));
+        git.run(&["log", "side"]).unwrap();
+        git.run(&["show", "side"]).unwrap();
+        git.run(&["merge", "--ff-only", "side"]).unwrap();
+        assert_eq!(git.text(&["rev-parse", "HEAD"]).unwrap(), id.trim());
+        git.run(&["reset", "--quiet", "--hard", &head]).unwrap();
+        git.run(&["merge", "--no-ff", "--no-edit", "side"]).unwrap();
+        assert!(git.text(&["rev-parse", "HEAD^2"]).is_ok());
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_merge_can_be_aborted() {
+        let project = Project::new();
+        let git = project.open().unwrap();
+        let write = |text: &str| fs::write(project.root.join("a"), text).unwrap();
+        write("a");
+        commit(&git, "first");
+        let branch = git.text(&["symbolic-ref", "--short", "HEAD"]).unwrap();
+        git.run(&["checkout", "--quiet", "-b", "side"]).unwrap();
+        write("b");
+        commit(&git, "side");
+        git.run(&["checkout", "--quiet", &branch]).unwrap();
+        write("c");
+        commit(&git, "main");
+        assert!(git.run(&["merge", "side"]).is_err());
+        git.run(&["merge", "--abort"]).unwrap();
+        assert!(git.text(&["status", "--porcelain"]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn git_lfs_cannot_reach_the_network() {
+        let project = Project::new();
+        project.configure(
+            "[core]\n\tsshCommand = run-me\n\taskPass = run-me\n[lfs]\n\tfetchexclude = nothing",
+        );
+        let git = project.open().unwrap();
+        for (key, value) in [
+            ("core.sshCommand", "false"),
+            ("core.askPass", ""),
+            ("lfs.fetchexclude", "*"),
+        ] {
+            assert_eq!(git.text(&["config", "--get", key]).unwrap(), value, "{key}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_of_git_does_not_outlive_the_limit() {
+        let project = Project::new();
+        let late = project.root.join("late");
+        fs::write(
+            project.home.join(".gitconfig"),
+            "[alias]\n\tslow = \"!(trap '' TERM; sleep 1; touch late) & sleep 30\"\n",
+        )
+        .unwrap();
+        let git = project.open().unwrap();
+        let child = git.command(&["slow"], None).spawn().unwrap();
+        finish(child, Duration::from_millis(200)).unwrap_err();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!late.exists());
+    }
+
+    #[test]
+    fn a_missing_folder_is_reported_without_the_system_error() {
+        let project = Project::new();
+        let error = Git::open(&project.root.join("none"))
+            .err()
+            .expect("refused");
+        assert!(!error.to_string().contains("os error"));
+    }
+
+    #[test]
+    fn reads_have_the_shorter_limit() {
+        for args in [
+            &["worktree", "list", "--porcelain"][..],
+            &["for-each-ref"],
+            &["merge-base", "a", "b"],
+            &["rev-list", "a"],
+            &["diff-tree", "a"],
+            &["--literal-pathspecs", "ls-files"],
+            &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            &["-c", "a.b=c", "status"],
+        ] {
+            assert_eq!(limit(args), READ_LIMIT, "{args:?}");
+        }
+        for args in [
+            &["worktree", "add", "x"][..],
+            &["symbolic-ref", "HEAD", "refs/heads/x"],
+            &["--literal-pathspecs", "add", "x"],
+            &["commit"],
+        ] {
+            assert_eq!(limit(args), WRITE_LIMIT, "{args:?}");
+        }
     }
 }
