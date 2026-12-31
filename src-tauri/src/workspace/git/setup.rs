@@ -159,6 +159,38 @@ fn state(git: &Git) -> AppResult<ProjectGit> {
     })
 }
 
+/// The branch and the commit that a task starts from, or why it cannot start.
+pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
+    let branch = match state(git)? {
+        ProjectGit::Ready { branch, .. } => branch,
+        ProjectGit::Blocked { reason } => return Err(invalid(&reason)),
+        _ => {
+            return Err(invalid(
+                "O projeto ainda não tem um commit. Inicie o Git antes de começar a tarefa.",
+            ))
+        }
+    };
+    let mut unfinished = !git.run(&["ls-files", "-u", "-z"])?.is_empty();
+    for name in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+    ] {
+        unfinished |= git.git_path(name)?.symlink_metadata().is_ok();
+    }
+    if unfinished {
+        return Err(invalid(
+            "Há uma operação do Git pela metade na pasta. Termine ou cancele antes de começar.",
+        ));
+    }
+    let branch = branch.ok_or_else(|| {
+        invalid("A pasta não está em um branch (HEAD solto). Entre em um branch antes de começar.")
+    })?;
+    Ok((branch, git.text(&["rev-parse", "HEAD"])?))
+}
+
 /// Why Braid does not use Git here.
 fn blocker(git: &Git, bare: Option<bool>) -> AppResult<Option<&'static str>> {
     const SUBMODULES: &str = "Projetos com submódulos ainda não são aceitos pelo Braid.";

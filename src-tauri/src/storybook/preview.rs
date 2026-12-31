@@ -1061,6 +1061,26 @@ pub(crate) fn approve_root_preview(repo_root: &Path, data_dir: &Path) -> AppResu
     WorkbenchTrustStore::at(data_dir.join(LEDGER_FILE)).record_trust(repo_root, "", &fingerprint)
 }
 
+/// Approves the preview of `to` when the one of `from` is approved for the same configuration.
+pub(crate) fn carry_preview_approval(from: &Path, to: &Path, data_dir: &Path) -> AppResult<()> {
+    let store = WorkbenchTrustStore::at(data_dir.join(LEDGER_FILE));
+    // A project without a preview has nothing to carry.
+    let plan = |root: &Path| inspect_workbench_preview_with_store(root, Some(&store)).ok();
+    let (Some(old), Some(new)) = (plan(from), plan(to)) else {
+        return Ok(());
+    };
+    match &new.trust_fingerprint {
+        Some(fingerprint)
+            if old.trusted
+                && old.project_root_relative == new.project_root_relative
+                && old.trust_fingerprint == new.trust_fingerprint =>
+        {
+            store.record_trust(to, &new.project_root_relative, fingerprint)
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn root_preview_trusted(repo_root: &Path, data_dir: &Path) -> bool {
     let store = WorkbenchTrustStore::at(data_dir.join(LEDGER_FILE));

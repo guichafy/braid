@@ -210,6 +210,10 @@ impl Git {
         Ok(Path::new(path).canonicalize().ok())
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Where Git keeps `name`, also in a linked worktree.
     fn git_path(&self, name: &str) -> AppResult<PathBuf> {
         let output = self.run(&["rev-parse", "--git-path", name])?;

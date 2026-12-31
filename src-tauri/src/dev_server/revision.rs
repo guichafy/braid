@@ -102,6 +102,8 @@ pub(crate) fn chooses_packages(path: &str) -> bool {
 pub(super) struct Revision {
     /// Root, package manager, manifests, configuration and locks.
     pub hash: String,
+    /// `hash` without the root, to compare two folders. Approvals never store it.
+    pub rootless: String,
     /// The same files without the locks, which the package manager itself may rewrite.
     pub manifests: String,
     /// What is left without the root `package.json` too, which a package manager also rewrites.
@@ -142,8 +144,12 @@ impl Revision {
                 }
             }
         }
+        let hash = sha256_b64(&all);
+        // The second part is the root.
+        all.remove(1);
         Self {
-            hash: sha256_b64(&all),
+            hash,
+            rootless: sha256_b64(&all),
             manifests: sha256_b64(&manifests),
             settings: sha256_b64(&settings),
             complete: inputs.complete,
