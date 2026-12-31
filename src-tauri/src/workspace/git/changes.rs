@@ -210,7 +210,7 @@ fn scan(git: &Git) -> AppResult<Scan> {
         // A gitlink, or a folder with its own repository, which would become one.
         let nested = path.ends_with('/')
             || (entry.starts_with('1') && (fields[4] == "160000" || fields[5] == "160000"));
-        if nested || withheld(&git.root, path) {
+        if nested || git.keep_out.contains(path) || withheld(&git.root, path) {
             let staged = mode.is_some() && !fields[1].starts_with('.');
             // What a merge made of the two sides is history, not a local file.
             let accepted = !nested

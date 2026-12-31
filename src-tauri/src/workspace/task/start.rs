@@ -13,7 +13,7 @@ use crate::{
 };
 use chrono::Utc;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{fs, io::ErrorKind, path::Path};
 
 const SLUG_LIMIT: usize = 40;
 
@@ -95,16 +95,6 @@ fn start_in(git: &Git, store: &Store, mut task: Task, choice: Choice) -> AppResu
     let folder = store.folder(&task.id)?;
     let name = git.root().file_name();
     let copy = folder.join(name.ok_or_else(|| invalid("A pasta do projeto não tem nome."))?);
-    // What is already there is not ours to remove after a failure.
-    if copy.symlink_metadata().is_ok()
-        || git
-            .ask(&["rev-parse", "--verify", "--quiet", &reference])?
-            .is_some()
-    {
-        return Err(invalid(
-            "Já existe uma cópia ou um branch desta tarefa. Crie outra tarefa.",
-        ));
-    }
     let path = copy
         .to_str()
         .ok_or_else(|| invalid("O caminho da cópia precisa ser um texto UTF-8."))?;
@@ -117,6 +107,20 @@ fn start_in(git: &Git, store: &Store, mut task: Task, choice: Choice) -> AppResu
         None
     };
     let tip = carried.as_deref().unwrap_or(&commit);
+    // Creating the folder claims it: what was already there, such as the copy of another start of
+    // this draft, is not ours to remove after a failure.
+    let exists = || invalid("Já existe uma cópia ou um branch desta tarefa. Crie outra tarefa.");
+    fs::create_dir(&copy).map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => exists(),
+        _ => error.into(),
+    })?;
+    if git
+        .ask(&["rev-parse", "--verify", "--quiet", &reference])?
+        .is_some()
+    {
+        let _ = fs::remove_dir(&copy);
+        return Err(exists());
+    }
     let mut create = || {
         git.run(&["worktree", "add", "--quiet", "-b", &branch, path, tip])?;
         private(&copy)?;
@@ -134,13 +138,32 @@ fn start_in(git: &Git, store: &Store, mut task: Task, choice: Choice) -> AppResu
         store.save(&task)
     };
     if let Err(error) = create() {
-        // The first error matters more than a failure to clean up.
-        let _ = git.run(&["worktree", "remove", "--force", path]);
-        // Only if it still points where this call put it.
-        let _ = git.run(&["update-ref", "-d", &reference, tip]);
+        undo(git, &copy, &reference, tip);
         return Err(error);
     }
     Ok(task)
+}
+
+/// Removes the claimed folder, its worktree and the branch of this call. The first error matters
+/// more than a failure to clean up.
+fn undo(git: &Git, copy: &Path, reference: &str, tip: &str) {
+    if let Some(path) = copy.to_str() {
+        // Twice: a killed `worktree add` leaves it locked.
+        let _ = git.run(&["worktree", "remove", "--force", "--force", path]);
+    }
+    let _ = fs::remove_dir_all(copy);
+    // Never the branch of a worktree that is still listed.
+    let used = format!("branch {reference}");
+    let Ok(listed) = git.run(&["worktree", "list", "--porcelain"]) else {
+        return;
+    };
+    if !listed
+        .split(|byte| *byte == b'\n')
+        .any(|line| line == used.as_bytes())
+    {
+        // Only if it still points where this call put it.
+        let _ = git.run(&["update-ref", "-d", reference, tip]);
+    }
 }
 
 /// `braid/<title in ASCII>-<start of the id>`.
@@ -179,7 +202,10 @@ fn invalid(message: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::git::tests::{commit, Project};
+    use crate::workspace::git::{
+        changes,
+        tests::{commit, Project},
+    };
     use std::{collections::BTreeMap, fs, path::Path};
 
     fn write(root: &Path, path: &str, text: &str) {
@@ -421,6 +447,145 @@ mod tests {
         let task = begin(&project, &store, task, choice(&project, false, &[])).unwrap();
         let copy = task.copy.unwrap().join(".braid/baselines");
         assert_eq!(fs::read_dir(copy).unwrap().count(), 5_001);
+    }
+
+    /// Starts without the changes and tries to commit in the copy what it received.
+    fn commit_in_copy(project: &Project, task: &Task) -> (Option<String>, Vec<String>) {
+        let copy = task.copy.as_ref().unwrap();
+        let git = task.keep_local(project.open_at(copy).unwrap());
+        let withheld = pending(&git).unwrap().withheld;
+        (changes::commit(&git, "save").unwrap(), withheld)
+    }
+
+    #[test]
+    fn local_files_stay_out_of_a_copy_that_lacks_the_new_ignore_rules() {
+        let project = project();
+        write(&project.root, ".gitignore", ".env*\nsecrets.json\nkeys/\n");
+        write(&project.root, "secrets.json", "token");
+        write(&project.root, "keys/x", "x");
+        let store = store(&project);
+        let task = draft(&store, &project, "Login");
+        let chosen = choice(&project, false, &["secrets.json", "keys/"]);
+        let task = begin(&project, &store, task, chosen).unwrap();
+        let (commit, withheld) = commit_in_copy(&project, &task);
+        assert_eq!(commit, None);
+        assert_eq!(withheld, ["keys/x", "secrets.json"]);
+    }
+
+    #[test]
+    fn a_local_file_that_the_base_still_tracks_keeps_the_content_of_the_base() {
+        let project = project();
+        write(&project.root, "config.local", "shared");
+        let git = project.open().unwrap();
+        git.run(&["add", "--force", "config.local"]).unwrap();
+        git.run(&["commit", "--quiet", "-m", "config"]).unwrap();
+        git.run(&["rm", "--quiet", "--cached", "config.local"])
+            .unwrap();
+        write(&project.root, "config.local", "mine");
+        let store = store(&project);
+        let task = draft(&store, &project, "Login");
+        let chosen = choice(&project, false, &["config.local"]);
+        let task = begin(&project, &store, task, chosen).unwrap();
+        let (commit, withheld) = commit_in_copy(&project, &task);
+        assert_eq!(commit, None);
+        assert_eq!(withheld, ["config.local"]);
+        assert_eq!(
+            in_copy(&project, &task, &["show", "HEAD:config.local"]),
+            "shared"
+        );
+    }
+
+    #[test]
+    fn a_local_file_stays_out_after_its_ignore_rule_is_removed() {
+        let project = project();
+        write(&project.root, "local/x", "x");
+        let store = store(&project);
+        let task = draft(&store, &project, "Login");
+        let chosen = choice(&project, false, &["local/"]);
+        let task = begin(&project, &store, task, chosen).unwrap();
+        write(task.copy.as_ref().unwrap(), ".gitignore", ".env*\n");
+        let (commit, withheld) = commit_in_copy(&project, &task);
+        assert_eq!(withheld, ["local/x"]);
+        assert!(commit.is_some());
+        assert_eq!(
+            in_copy(&project, &task, &["diff", "--name-only", "HEAD~1"]),
+            ".gitignore"
+        );
+    }
+
+    #[test]
+    fn of_two_starts_of_a_draft_only_one_succeeds_and_keeps_its_copy() {
+        let project = project();
+        let store = store(&project);
+        for _ in 0..10 {
+            let task = draft(&store, &project, "Login");
+            let barrier = std::sync::Barrier::new(2);
+            let run = |task: Task, choice: Choice| {
+                let git = project.open().unwrap();
+                barrier.wait();
+                start_in(&git, &store, task, choice)
+            };
+            let chosen = [choice(&project, true, &[]), choice(&project, true, &[])];
+            let results = std::thread::scope(|scope| {
+                chosen
+                    .map(|chosen| {
+                        let (run, task) = (&run, task.clone());
+                        scope.spawn(move || run(task, chosen))
+                    })
+                    .map(|thread| thread.join().unwrap())
+            });
+            let started: Vec<Task> = results.into_iter().filter_map(Result::ok).collect();
+            assert_eq!(started.len(), 1);
+            let branch = started[0].branch.clone().unwrap();
+            assert_eq!(
+                in_copy(&project, &started[0], &["symbolic-ref", "--short", "HEAD"]),
+                branch
+            );
+            assert!(store.load(&task.id).unwrap().state == TaskState::Active);
+        }
+    }
+
+    #[test]
+    fn the_undo_removes_a_locked_worktree_and_keeps_the_branch_of_one_that_stays() {
+        let project = project();
+        let git = project.open().unwrap();
+        let tip = git.text(&["rev-parse", "HEAD"]).unwrap();
+        let copy = project.root.parent().unwrap().join("copy");
+        let path = copy.to_str().unwrap();
+        git.run(&["worktree", "add", "--quiet", "-b", "braid/x", path, &tip])
+            .unwrap();
+        let exists = || {
+            let args = ["rev-parse", "--verify", "--quiet", "refs/heads/braid/x"];
+            git.ask(&args).unwrap().is_some()
+        };
+        // An entry that cannot be removed: this is not its path.
+        let elsewhere = copy.with_file_name("elsewhere");
+        undo(&git, &elsewhere, "refs/heads/braid/x", &tip);
+        assert!(exists() && copy.exists());
+        // As a killed `worktree add` leaves it.
+        git.run(&["worktree", "lock", "--reason", "initializing", path])
+            .unwrap();
+        undo(&git, &copy, "refs/heads/braid/x", &tip);
+        assert!(!exists() && !copy.exists());
+    }
+
+    #[test]
+    fn a_branch_named_braid_is_explained() {
+        let project = project();
+        let store = store(&project);
+        let chosen = choice(&project, true, &[]);
+        project.open().unwrap().run(&["branch", "braid"]).unwrap();
+        let task = draft(&store, &project, "Login");
+        let id = task.id.clone();
+        for error in [
+            offer_in(&project.open().unwrap()).err(),
+            begin(&project, &store, task, chosen).err(),
+        ] {
+            let error = error.unwrap().to_string();
+            assert!(error.contains("chamado “braid”"), "{error}");
+        }
+        assert_nothing(&store, &id);
+        assert!(!store.folder(&id).unwrap().join("project").exists());
     }
 
     #[test]

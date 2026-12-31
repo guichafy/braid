@@ -111,18 +111,20 @@ pub(crate) fn take(
     to: &Path,
     chosen: &[String],
 ) -> AppResult<BTreeMap<String, String>> {
-    take_within(from, to, chosen, MAX_ENTRIES, MAX_BYTES)
+    take_within(from, to, chosen, true, MAX_ENTRIES, MAX_BYTES)
 }
 
 /// `take` without limits, for the files of Braid: the person did not choose them.
 pub(crate) fn take_all(from: &Path, to: &Path, paths: &[String]) -> AppResult<()> {
-    take_within(from, to, paths, usize::MAX, u64::MAX).map(drop)
+    take_within(from, to, paths, false, usize::MAX, u64::MAX).map(drop)
 }
 
 fn take_within(
     from: &Path,
     to: &Path,
     chosen: &[String],
+    // Whether the person chose them: one of those that vanished is an error.
+    by_person: bool,
     mut entries: usize,
     mut bytes: u64,
 ) -> AppResult<BTreeMap<String, String>> {
@@ -130,7 +132,10 @@ fn take_within(
         || invalid("Os arquivos locais são grandes demais para copiar. Escolha menos arquivos.");
     let mut taken = BTreeMap::new();
     // Whether the path was chosen, or found inside a chosen folder.
-    let mut pending: Vec<(String, bool)> = chosen.iter().map(|path| (path.clone(), true)).collect();
+    let mut pending: Vec<(String, bool)> = chosen
+        .iter()
+        .map(|path| (path.clone(), by_person))
+        .collect();
     while let Some((path, asked)) = pending.pop() {
         let path = path.trim_end_matches('/');
         if fs::symlink_metadata(from.join(path)).is_ok_and(|meta| meta.is_symlink()) {
@@ -143,17 +148,24 @@ fn take_within(
             Err(_) => continue,
         };
         entries = entries.checked_sub(1).ok_or_else(too_much)?;
-        let meta = fs::symlink_metadata(&source)?;
+        let Some(meta) = found(fs::symlink_metadata(&source), path, asked)? else {
+            continue;
+        };
         if meta.is_dir() {
-            for entry in fs::read_dir(&source)? {
+            let Some(listed) = found(fs::read_dir(&source), path, asked)? else {
+                continue;
+            };
+            for entry in listed {
                 let name = entry?.file_name();
                 let name = name.to_str().ok_or_else(|| outside(path))?;
                 pending.push((format!("{path}/{name}"), false));
             }
         } else if meta.is_file() {
+            let Some(file) = found(File::open(&source), path, asked)? else {
+                continue;
+            };
             let mut content = Vec::new();
-            File::open(&source)?
-                .take(bytes.saturating_add(1))
+            file.take(bytes.saturating_add(1))
                 .read_to_end(&mut content)?;
             bytes = bytes
                 .checked_sub(content.len() as u64)
@@ -168,6 +180,15 @@ fn take_within(
         }
     }
     Ok(taken)
+}
+
+/// `None` for what vanished and was not chosen by itself.
+fn found<T>(result: std::io::Result<T>, path: &str, asked: bool) -> AppResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !asked => Ok(None),
+        Err(_) => Err(outside(path)),
+    }
 }
 
 /// Keeps only the permissions of the owner.
@@ -215,12 +236,19 @@ mod tests {
         }
         fs::write(temp.path().join("x"), "x").unwrap();
         let folder = ["many/".to_owned()];
-        assert_eq!(take_within(&from, &to, &folder, 4, 12).unwrap().len(), 3);
+        assert_eq!(
+            take_within(&from, &to, &folder, true, 4, 12).unwrap().len(),
+            3
+        );
         for (files, bytes) in [(3, 12), (4, 11)] {
-            let error = take_within(&from, &to, &folder, files, bytes).unwrap_err();
+            let error = take_within(&from, &to, &folder, true, files, bytes).unwrap_err();
             assert!(error.to_string().contains("grandes demais"), "{error}");
         }
         assert!(take(&from, &to, &["../x".to_owned()]).is_err());
+        let gone = [".braid/gone".to_owned()];
+        let error = take(&from, &to, &gone).unwrap_err().to_string();
+        assert!(error.contains("“.braid/gone”"), "{error}");
+        take_all(&from, &to, &gone).unwrap();
         assert!(!to.join("../x").is_dir());
     }
 }

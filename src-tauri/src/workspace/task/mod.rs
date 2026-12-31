@@ -91,6 +91,21 @@ pub(crate) struct Task {
     pub updated_at: DateTime<Utc>,
 }
 
+impl Task {
+    /// Git in the copy. Every operation in a copy goes through here: the local files that came
+    /// from the folder stay out of its commits, whatever the ignore rules of the copy say.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(crate) fn open_copy(&self) -> AppResult<Git> {
+        let copy = self.copy.as_deref();
+        let copy = copy.ok_or_else(|| invalid("Esta tarefa não tem uma cópia."))?;
+        Ok(self.keep_local(Git::open(copy)?))
+    }
+
+    fn keep_local(&self, git: Git) -> Git {
+        git.keeping_out(self.local_files.keys().cloned())
+    }
+}
+
 pub(crate) struct Store {
     base: PathBuf,
 }

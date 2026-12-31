@@ -10,6 +10,7 @@ use crate::{
     error::{AppError, AppResult},
 };
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -74,6 +75,8 @@ pub(crate) struct Git {
     path: OsString,
     home: Option<OsString>,
     config_home: Option<OsString>,
+    /// Paths that never go into a commit, besides the ones `changes` withholds by name.
+    keep_out: BTreeSet<String>,
 }
 
 impl Git {
@@ -127,6 +130,7 @@ impl Git {
             path,
             home,
             config_home,
+            keep_out: BTreeSet::new(),
         };
         let own = git.root.join(".git").symlink_metadata().is_ok();
         // Before the options: a folder inside a repository is told so, whatever that one has.
@@ -208,6 +212,11 @@ impl Git {
         }
         let path = changes::utf8(output.strip_suffix(b"\n").unwrap_or(&output))?;
         Ok(Path::new(path).canonicalize().ok())
+    }
+
+    pub(crate) fn keeping_out(mut self, paths: impl IntoIterator<Item = String>) -> Self {
+        self.keep_out.extend(paths);
+        self
     }
 
     pub(crate) fn root(&self) -> &Path {
