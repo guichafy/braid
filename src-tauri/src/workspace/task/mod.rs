@@ -124,8 +124,8 @@ impl Store {
         }
     }
 
-    #[cfg_attr(test, allow(dead_code))]
     /// Newest first. Adopts the tasks of a project that was moved.
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn list(&self, project: &Path) -> AppResult<Vec<Task>> {
         self.list_in(project, Git::open(project).ok())
     }
@@ -154,11 +154,12 @@ impl Store {
     /// A moved project still lists the copies of its tasks as worktrees. What fails here is tried
     /// again by the next list.
     fn adopt(&self, git: &Git, project: &Path, tasks: &mut [Task]) {
-        let Ok(listed) = git.run(&["worktree", "list", "--porcelain", "-z"]) else {
+        // Without `-z`, which needs Git 2.36.
+        let Ok(listed) = git.run(&["worktree", "list", "--porcelain"]) else {
             return;
         };
         let copies: Vec<PathBuf> = listed
-            .split(|byte| *byte == 0)
+            .split(|byte| *byte == b'\n')
             .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"worktree ")?).ok())
             .map(|path| {
                 Path::new(path)
@@ -166,33 +167,33 @@ impl Store {
                     .unwrap_or_else(|_| path.into())
             })
             .collect();
-        let of_copy = |task: &Task| {
+        let has_copy = |task: &Task| {
             copies
                 .iter()
-                .find(|copy| self.copy_id(copy) == Some(&task.id))
+                .any(|copy| self.copy_id(copy) == Some(&task.id))
         };
         let moved: BTreeSet<PathBuf> = tasks
             .iter()
-            .filter(|task| task.project != project && of_copy(task).is_some())
-            .filter(|task| !task.project.exists())
+            .filter(|task| task.project != project && has_copy(task))
+            // A folder that cannot be read did not move.
+            .filter(|task| matches!(task.project.try_exists(), Ok(false)))
             .map(|task| task.project.clone())
             .collect();
-        let mut repair = vec!["worktree", "repair"];
-        repair.extend(
-            tasks
-                .iter()
-                .filter(|task| moved.contains(&task.project))
-                .filter_map(|task| of_copy(task)?.to_str()),
-        );
-        if moved.is_empty() || git.run(&repair).is_err() {
+        // Without paths: Git then fails on a deleted copy and never gets past it.
+        if moved.is_empty() || git.run(&["worktree", "repair"]).is_err() {
             return;
         }
-        for task in tasks
+        let mut adopted: Vec<&mut Task> = tasks
             .iter_mut()
             .filter(|task| moved.contains(&task.project))
-        {
+            .collect();
+        // The ones with a copy are how the next list finds the move, so they are saved last.
+        adopted.sort_by_key(|task| has_copy(task));
+        for task in adopted {
             task.project = project.into();
-            let _ = self.save(task);
+            if self.save(task).is_err() {
+                break;
+            }
         }
     }
 
@@ -209,8 +210,10 @@ impl Store {
 
     pub(crate) fn save(&self, task: &Task) -> AppResult<()> {
         validate(task)?;
-        let file = self.folder(&task.id)?.join(FILE);
+        let folder = self.folder(&task.id)?;
         private(&self.base)?;
+        private(&folder)?;
+        let file = folder.join(FILE);
         write_private_atomic(&file, &serde_json::to_vec_pretty(task)?)
     }
 
@@ -236,8 +239,10 @@ fn invalid(message: &str) -> AppError {
 }
 
 fn validate(task: &Task) -> AppResult<()> {
-    let title = task.title.trim().chars().count();
-    if !(1..=120).contains(&title) || task.title.chars().any(char::is_control) {
+    if task.title.trim().is_empty()
+        || task.title.chars().count() > 120
+        || task.title.chars().any(char::is_control)
+    {
         return Err(invalid(
             "O título precisa de 1 a 120 caracteres, em uma só linha.",
         ));
@@ -316,18 +321,23 @@ mod tests {
         let project = Project::new();
         fs::write(project.root.join("a"), "x").unwrap();
         commit(&project.open().unwrap(), "first");
-        let mut task = task(&project.root, "com cópia");
+        let task = add_copy(store, &project, "braid/x");
+        (project, task)
+    }
+
+    fn add_copy(store: &Store, project: &Project, branch: &str) -> Task {
+        let mut task = task(&project.root, branch);
         let copy = store.folder(&task.id).unwrap().join("project");
         fs::create_dir_all(copy.parent().unwrap()).unwrap();
         let path = copy.to_str().unwrap();
         project
             .open()
             .unwrap()
-            .run(&["worktree", "add", "--quiet", "-b", "braid/x", path])
+            .run(&["worktree", "add", "--quiet", "-b", branch, path])
             .unwrap();
         task.copy = Some(copy);
         store.save(&task).unwrap();
-        (project, task)
+        task
     }
 
     #[test]
@@ -387,6 +397,7 @@ mod tests {
             let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(&file), 0o600);
             assert_eq!(mode(&store.base), 0o700);
+            assert_eq!(mode(file.parent().unwrap()), 0o700);
         }
     }
 
@@ -400,7 +411,8 @@ mod tests {
             change(&mut bad);
             assert!(store.save(&bad).is_err());
         };
-        for title in ["", "   ", "a\nb", "a\n", &"a".repeat(121)] {
+        let padded = format!(" {}", "a".repeat(120));
+        for title in ["", "   ", "a\nb", "a\n", &"a".repeat(121), &padded] {
             refused(&|task| task.title = title.into());
         }
         refused(&|task| task.description = "a".repeat(20_001));
@@ -430,6 +442,22 @@ mod tests {
         let copy = task_with_copy.copy.unwrap();
         project.open_at(&copy).unwrap().run(&["status"]).unwrap();
         assert_eq!(store.load(&task_with_copy.id).unwrap().project, renamed);
+    }
+
+    #[test]
+    fn a_deleted_copy_does_not_stop_the_adoption() {
+        let (_temp, store) = store();
+        let (project, kept) = with_copy(&store);
+        let deleted = add_copy(&store, &project, "braid/y");
+        fs::remove_dir_all(deleted.copy.unwrap()).unwrap();
+        let renamed = project.root.with_file_name("renamed");
+        fs::rename(&project.root, &renamed).unwrap();
+        let tasks = store
+            .list_in(&renamed, project.open_at(&renamed).ok())
+            .unwrap();
+        assert_eq!(tasks.len(), 2);
+        let copy = kept.copy.unwrap();
+        project.open_at(&copy).unwrap().run(&["status"]).unwrap();
     }
 
     #[test]

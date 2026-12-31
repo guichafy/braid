@@ -524,9 +524,7 @@ impl PluginStore {
 
     pub fn save_project(&self, repo: &Path, state: &ProjectState) -> AppResult<()> {
         self.keep_builtin(state.packages.values().flat_map(BTreeMap::values))?;
-        let repo = task::project_of_in(&self.tasks(), repo);
-        let key = repo.as_os_str().as_encoded_bytes();
-        self.save_state(PROJECTS, key, state, PROJECT_STATE)
+        self.save_json(&self.project_path(repo), MAX_STATE_BYTES, state, PROJECT_STATE)
     }
 
     /// Reads, changes and saves the state of a project. Everything that changes it must pass here: Designer and

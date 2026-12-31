@@ -4,8 +4,8 @@
 //! come from this catalog, never from model output, a design, or a repository.
 
 use crate::error::{AppError, AppResult};
-use crate::workspace::task;
 use crate::figma::ir::DesignSystemAudit;
+use crate::workspace::task;
 use crate::workspace::WorkspaceState;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, Utc};

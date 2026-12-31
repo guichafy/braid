@@ -5,7 +5,6 @@
 //! files. The counts come from the same read as the hash, and only counts and paths leave this module: names
 //! of servers, commands and arguments are not trusted and can have secrets.
 
-use crate::workspace::task;
 use super::config_store::AdapterTrustStore;
 use super::files::folded_name;
 use super::isolation::project_folders;
@@ -14,6 +13,7 @@ use crate::design_systems::plugins::{
     MAX_FILES,
 };
 use crate::error::{AppError, AppResult};
+use crate::workspace::task;
 use crate::ManagedAppState;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde::Serialize;
