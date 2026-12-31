@@ -266,7 +266,7 @@ pub(crate) fn project_of(path: &Path) -> Cow<'_, Path>;
 ```
 
 - [ ] **Passo 2:** Rust `workspace::task`. Esperado: não compila.
-- [ ] **Passo 3: implementar.** `list` lê `git worktree list --porcelain`. Se um worktree está em `tasks-v1/<id>` e o `project` gravado não existe mais, troca o `project` de todas as tarefas daquele caminho e roda `git worktree repair <cópia>`. Os cinco arquivos que usam o caminho como chave passam por `project_of`. O hash do Devin inclui os arquivos, então uma configuração diferente na cópia continua pedindo confirmação.
+- [ ] **Passo 3: implementar.** `list` lê `git worktree list --porcelain`. Se um worktree está em `tasks-v1/<id>` e o `project` gravado não existe mais, troca o `project` de todas as tarefas daquele caminho e roda `git worktree repair`, sem caminhos, para que uma cópia apagada não impeça as outras. A origem dos componentes instalados (`origins.json`) descreve os arquivos da pasta aberta: a cópia tem a sua, em `tasks-v1/<id>/origins.json`, e lê a do projeto enquanto não tem. Os cinco arquivos que usam o caminho como chave passam por `project_of`. O hash do Devin inclui os arquivos, então uma configuração diferente na cópia continua pedindo confirmação.
 - [ ] **Passo 4:** Rust `workspace::task` e Rust `design_systems::plugins`. Esperado: passam.
 - [ ] **Passo 5: commit** `feat(tasks): keep the tasks of each project`
 
@@ -499,6 +499,7 @@ discardTask(id: string, revision: string | null): Promise<{ workspace: Workspace
 #[test] fn only_branches_of_braid_are_deleted()                         // task.json edited to "main": refused
 #[test] fn discarding_removes_copy_and_branch_and_leaves_the_folder()
 #[test] fn discarding_a_draft_touches_no_git()
+#[test] fn concluding_takes_the_origins_of_the_components_to_the_project() // the project keeps the ones that only it has; discarding takes nothing
 ```
 
 - [ ] **Passo 2:** Rust `workspace::task::finish`. Esperado: falham.
@@ -510,7 +511,7 @@ discardTask(id: string, revision: string | null): Promise<{ workspace: Workspace
   4. Guardar em memória os arquivos da pasta iguais aos levados ou aos finais, e devolvê-los à base com `restore`. Os que a base não tem são removidos.
   5. `git merge --ff-only --no-overwrite-ignore <commit>`. Se falhar, regravar os arquivos guardados e parar.
   6. Gravar `state: done` e `result`. A partir daqui, uma falha é aviso, não erro.
-  7. Abrir a pasta do projeto e chamar `clean_up`: copiar `keep` e os arquivos de `.braid/` fora do Git, `git worktree remove --force <cópia>` e `git update-ref -d refs/heads/<branch> <commit conhecido>`, só com o prefixo `braid/`.
+  7. Juntar o `origins.json` da cópia ao do projeto, em que o da cópia vence, antes de a biblioteca ler a pasta do projeto. Abrir a pasta do projeto e chamar `clean_up`: copiar `keep` e os arquivos de `.braid/` fora do Git, `git worktree remove --force <cópia>` e `git update-ref -d refs/heads/<branch> <commit conhecido>`, só com o prefixo `braid/`.
 
 - [ ] **Passo 4:** Rust `workspace` e Harness. Esperado: passam. Final.
 - [ ] **Passo 5: commit** `feat(tasks): conclude a task in the local branch`
