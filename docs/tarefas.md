@@ -91,6 +91,7 @@ Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a
 
 - A pasta precisa estar na branch de origem, sem merge, rebase, cherry-pick ou revert pela metade, e com os `.fig` dela salvos. Essa branch também não pode estar aberta em outro worktree.
 - O que você mudou na pasta em outros arquivos continua lá. Se a tarefa for trocar um arquivo que tem outra versão só na pasta, nada muda, e o Braid cita o arquivo.
+- Um arquivo da tarefa que ainda tem marcas de conflito, em um commit do agente ou não, impede a conclusão, e o Braid cita o nome. Quando o commit é do agente, o chat também avisa no fim do pedido. Um arquivo que já tinha essas marcas na branch de origem não conta.
 - Em **Arquivos que só estão na cópia**, marque os que vão para a pasta. Os outros são apagados. Arquivos de `.braid/` fora do Git que só a tarefa mudou voltam sem pergunta.
 - Depois, a cópia e a branch são apagadas, junto com as pastas geradas (`node_modules`, `dist` e outras). A conversa da tarefa não abre mais.
 
@@ -106,7 +107,7 @@ Nas tarefas, o Braid só executa estes comandos:
 
 | Para quê | Comandos |
 | --- | --- |
-| Ler e comparar | `--version`, `config` (leitura), `rev-parse`, `symbolic-ref`, `status`, `diff`, `diff-tree`, `ls-files`, `ls-tree`, `cat-file`, `hash-object`, `check-ignore`, `merge-base`, `rev-list`, `merge-tree`, `worktree list`; `mktree`, `read-tree`, `update-index` e `write-tree`, sem mover branch; antes de **Iniciar Git**, `init --bare` em uma pasta temporária |
+| Ler e comparar | `--version`, `config` (leitura), `rev-parse`, `symbolic-ref`, `status`, `diff`, `diff-tree`, `ls-files`, `ls-tree`, `cat-file`, `grep`, `hash-object`, `check-ignore`, `merge-base`, `rev-list`, `merge-tree`, `worktree list`; `mktree`, `read-tree`, `update-index` e `write-tree`, sem mover branch; antes de **Iniciar Git**, `init --bare` em uma pasta temporária |
 | Iniciar Git | `init`, `config --local` (nome e e-mail), `update-index`, `reset`, `commit` |
 | Criar, consertar e apagar a cópia | `commit-tree` (alterações levadas), `worktree add`, `worktree repair`, `worktree remove --force`, `update-ref -d` |
 | Na branch da tarefa | `update-index`, `reset`, `commit`, `merge --no-ff`, `checkout-index`, `restore`, `rm` |

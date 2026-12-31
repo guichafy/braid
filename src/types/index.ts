@@ -1988,6 +1988,8 @@ export type TaskBlocker =
   | { kind: "unfinished" }
   /** `missing`: the ones that are not in the folder, which are in none of the `files`. */
   | { kind: "folderChanges"; files: string[]; missing: string[] }
+  /** Files that the task has with a conflict still in them. */
+  | { kind: "markers"; files: string[] }
   | { kind: "baseGone" };
 
 export interface TaskReview {
