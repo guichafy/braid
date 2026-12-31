@@ -1,7 +1,7 @@
 # Protótipos interativos, fase 2: overlays, rolagem e componentes interativos
 
 - **Data:** 21/12/2026
-- **Situação:** etapas 4 (instâncias completas) e 5 (componentes interativos e gatilhos) implementadas, seguindo o [plano](../plans/2026-12-21-prototipo-componentes-interativos.md). A reprodução de overlays e rolagem foi implementada com testes sintéticos de ida e volta. A conferência manual com um arquivo real de referência continua pendente.
+- **Situação:** etapas 4 (instâncias completas) e 5 (componentes interativos e gatilhos) implementadas, seguindo o [plano](../plans/2026-12-21-prototipo-componentes-interativos.md). A reprodução de overlays e rolagem foi implementada com testes sintéticos de ida e volta. O painel edita as opções da tela de overlay, a rolagem dos frames e das camadas e os deslocamentos de cada ligação. A conferência manual com um arquivo real de referência continua pendente.
 - **Depende de:** fase 1, já implementada (ligações, reprodução, voltar, fluxos e transições simples).
 - **Próxima fase:** [Smart Animate, variáveis e condições](2026-12-21-prototipo-fase-3-design.md).
 

@@ -1198,6 +1198,11 @@ fn follow_appearance(old: &FigNode, new: &FigNode, node: &mut FigNode) {
     if node.interactions.iter().all(|link| link.inherited) && (!node.interactions.is_empty() || old.interactions.is_empty()) {
         node.interactions = prototype::inherit(&new.interactions);
     }
+    if old.playback != new.playback {
+        let (old, new, node) = (&old.playback, &new.playback, &mut node.playback);
+        follow!(old, new, node: scroll_direction, scroll_behavior, overlay_position_type, overlay_background_interaction,
+            overlay_background_appearance);
+    }
 }
 
 fn follow_layer(old: &FigNode, new: &FigNode, node: &mut FigNode) {

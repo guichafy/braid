@@ -33,7 +33,7 @@ use crate::error::AppResult;
 use crate::figma::parser::{ParsedFigDocument, RawFigArchive, VariableMode};
 #[cfg(test)]
 use crate::figma::parser::{parse_fig_bytes_with_archive, resolve_cross_file_references, DocumentRole};
-use crate::figma::prototype::leaves_links_out;
+use crate::figma::prototype::{leaves_links_out, leaves_options_out};
 use crate::figma::roundtrip::{save_document_to_fig_file_with_thumbnail, SaveFigResult};
 use crate::figma::screens::tokens_in_use;
 use crate::figma::shared::Shared;
@@ -389,6 +389,9 @@ impl WorkspaceState {
         let mut warnings = Vec::new();
         if self.raw_archives.get(&doc.id).is_some_and(|raw| leaves_links_out(doc, &raw.schema)) {
             warnings.push("Este arquivo guarda só uma ligação por camada. Algumas alterações não foram salvas.");
+        }
+        if self.raw_archives.get(&doc.id).is_some_and(|raw| leaves_options_out(doc, &raw.schema)) {
+            warnings.push("Este arquivo é de uma versão antiga do Figma. Algumas opções de protótipo não cabem nele e não foram salvas.");
         }
         let mut lost = false;
         for root in self.pending_baseline_roots.remove(&doc.id).into_iter().flatten() {

@@ -504,6 +504,7 @@ fn bind<'a>(
     schema: &KiwiSchema,
 ) {
     let symbol = (pairing.symbol)(master);
+    prototype::write_settings(change.as_object_mut().unwrap(), Some(&master.playback), &instance.playback, schema);
     // Overrides of another component would point to layers that no longer exist.
     let mut kept = match &change["symbolData"] {
         data if data["symbolID"] == symbol => data["symbolOverrides"].as_array().cloned().unwrap_or_default(),
@@ -548,6 +549,7 @@ fn bind<'a>(
         }
     }
     write_look(root.as_object_mut().unwrap(), master, instance, schema, pairing.saving);
+    prototype::write_settings(root.as_object_mut().unwrap(), Some(&master.playback), &instance.playback, schema);
     if pairing.saving {
         // Figma also reads root instance style overrides directly from the INSTANCE NodeChange.
         for (style_key, legacy_key, base_style, inst_style) in [
@@ -628,6 +630,7 @@ fn bind<'a>(
         let fields = edit.as_object_mut().unwrap();
         prototype::write_override(fields, &inherited, &links, schema);
         write_look(fields, look, child, schema, pairing.saving);
+        prototype::write_settings(fields, Some(&base.playback), &child.playback, schema);
         write_identity(fields, base, child);
         write_grid_and_control(fields, child, Some(base), schema);
         match (pairing.component)(child).filter(|_| nested && symbol_of(child) != symbol_of(base)) {
@@ -1078,6 +1081,7 @@ impl Expander<'_> {
         } else if change.get("strokePaints").is_none() && node.stroke_style.is_none() {
             node.strokes = master.strokes.clone();
         }
+        node.playback.complete(&master.playback);
         // Paints that came from the component bring the IDs of their variables.
         for (paints, inherited) in [("fills/", node.fills == master.fills), ("strokes/", node.strokes == master.strokes)] {
             for (field, id) in master.playback.variable_bindings.iter().filter(|(field, _)| inherited && field.starts_with(paints)) {

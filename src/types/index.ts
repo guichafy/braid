@@ -274,7 +274,7 @@ export interface PrototypeLink {
   /** JavaScript key codes of an `ON_KEY_DOWN` link, modifiers included. Rust reads them from `source`. */
   keyCodes?: number[];
   inherited?: boolean;
-  /** Original Figma interaction. Send it back untouched so no field is lost. */
+  /** Kiwi interaction, always up to date with the fields above. Change only what the person edits, so no field is lost. */
   source?: unknown;
 }
 
@@ -1676,6 +1676,12 @@ export interface NodePatch {
   interactions?: PrototypeLink[];
   flowStart?: FlowStart;
   clearFlowStart?: boolean;
+  scrollDirection?: FigNode["scrollDirection"];
+  scrollBehavior?: FigNode["scrollBehavior"];
+  overlayPositionType?: FigNode["overlayPositionType"];
+  overlayBackgroundInteraction?: FigNode["overlayBackgroundInteraction"];
+  /** Replaces the whole background. Send back the fields that stay the same. */
+  overlayBackgroundAppearance?: FigNode["overlayBackgroundAppearance"];
 }
 
 export interface VariableUpdate {
