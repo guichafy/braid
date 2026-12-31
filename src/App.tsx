@@ -316,7 +316,9 @@ export default function App() {
   const tasks = useTasks({
     workspace, notify, mayLeave: leaveQueue, onRefresh: setWorkspace,
     // The description waits in the field, for the person to review and send.
-    onStart: (description) => {
+    onDescribe: (folder, description) => {
+      // Text kept for the folder, also an erased one, is what the person wants there.
+      if (code.unsent.has(folder)) return;
       setAgentPrefillPrompt(description);
       setAgentPrefillOptions(null);
     },
@@ -1070,11 +1072,11 @@ export default function App() {
 
   const replaceFile = useReplaceFile();
   const askToReplace = replaceFile.ask;
-  /** Answers whether the file is on disk now. */
-  const handleSaveFig = useCallback(async (docId = selectedDocId) => {
+  /** Answers `true` when the file is on disk now, and why it is not: `""` when the person gave up. */
+  const handleSaveFig = useCallback(async (docId = selectedDocId): Promise<true | string> => {
     // An agent can open another document while the person answers.
     const currDoc = workspace?.documents.find((d) => d.id === docId);
-    if (!currDoc) return false;
+    if (!currDoc) return "";
     const choosePath = () => {
       const filename = currDoc.name.split(/[/\\]/).pop() || "Telas.fig";
       const folder = workspace?.task ? workspace.targetRepoPath : projectPath;
@@ -1082,7 +1084,7 @@ export default function App() {
     };
     try {
       let targetPath = currDoc.filePath || (await choosePath());
-      if (!targetPath) return false;
+      if (!targetPath) return "";
       // Generate a real 400x240 rendered thumbnail.png to embed inside the .fig archive!
       let thumbB64: string | null = null;
       const thumbFrame = currDoc.pages.flatMap((p) => p.children)[0];
@@ -1114,14 +1116,14 @@ export default function App() {
           return true;
         }
         const answer = await askToReplace(pathName(targetPath));
-        if (answer === "cancel") return false;
+        if (answer === "cancel") return "";
         if (answer === "saveAs") targetPath = await choosePath();
-        if (!targetPath) return false;
+        if (!targetPath) return "";
         replaceChanged = answer === "replace";
       }
     } catch (err) {
       notify(`Erro ao salvar .fig: ${String(err)}`);
-      return false;
+      return plainError(err);
     }
   }, [projectPath, selectedDocId, workspace?.documents, workspace?.task, workspace?.targetRepoPath, notify, askToReplace]);
 
