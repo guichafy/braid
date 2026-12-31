@@ -26,6 +26,7 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, w
   const fields = controller.fieldsOf(id);
   const { title, description, context } = fields;
   const [saving, setSaving] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [problem, setProblem] = useState("");
   const first = useRef<HTMLInputElement>(null);
   const contextTitle = useRef<HTMLHeadingElement>(null);
@@ -53,9 +54,16 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, w
     setSaving(false);
   }
 
+  async function discard(draft: string) {
+    setDiscarding(true);
+    setProblem(await controller.discardDraft(draft) ?? "");
+    setDiscarding(false);
+  }
+
   const full = context.length >= CONTEXT_LIMIT;
   const reason = title.trim() ? undefined : "Dê um título à tarefa.";
-  const notNow = reason ?? ((controller.opening ? OPENING_FOLDER : wait) || undefined);
+  const waiting = (controller.opening ? OPENING_FOLDER : wait) || undefined;
+  const notNow = reason ?? waiting;
   return (
     <form className="agent-root agent-chat" aria-labelledby="task-form-title" onSubmit={(event) => {
       event.preventDefault();
@@ -116,6 +124,12 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, w
             onClick={() => { if (!saving) void save(true); }}>
             Começar
           </button>
+          {id && (
+            <button type="button" className="ml-auto text-muted!" disabled={!!waiting} aria-disabled={saving || discarding} title={waiting}
+              onClick={() => { if (!saving && !discarding) void discard(id); }}>
+              Descartar
+            </button>
+          )}
         </div>
       </footer>
     </form>

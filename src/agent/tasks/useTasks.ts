@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OPENING_FOLDER, projectPathOf } from "../../lib/tasks";
 import { api } from "../../lib/tauri";
-import type { ContextRef, StartChoice, Task, WorkspaceSnapshot } from "../../types";
+import type { ContextRef, StartChoice, Task, TaskReview, WorkspaceSnapshot } from "../../types";
 import { plainError } from "../runProject";
 
 /** `added`: the form of a new task that was saved without leaving it, which stays the same form. */
@@ -33,7 +33,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   onSwitch: (next: WorkspaceSnapshot, warning: string | null) => void;
   /** After `onSwitch`, for the copy of a task that has no request and no conversation yet. */
   onDescribe: (folder: string, description: string, started: boolean) => void;
-  /** The same folder, read again after an opening that failed. */
+  /** The same folder, read again: after a failure, or when its files or its `.fig` may be others. */
   onRefresh: (next: WorkspaceSnapshot) => void;
   notify: (text: string) => void;
 }) {
@@ -49,6 +49,8 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   const [opening, setOpening] = useState<{ id: string | null } | null>(null);
   /** The draft whose start is being confirmed. */
   const [starting, setStarting] = useState<Task | null>(null);
+  /** The task of which the person is confirming the end, or the end of the cleanup. */
+  const [ending, setEnding] = useState<{ task: Task; discard: boolean } | null>(null);
   /** Why nothing else can start. */
   const working = useRef("");
   // An answer may arrive after another project was opened, or after the person chose another screen.
@@ -73,7 +75,10 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     }
   }, [project]);
   // A dialog of another project never comes back by itself.
-  useEffect(() => setStarting(null), [project]);
+  useEffect(() => {
+    setStarting(null);
+    setEnding(null);
+  }, [project]);
   const listed = panel.view === "list";
   useEffect(() => { if (listed) void refresh(); }, [refresh, listed]);
 
@@ -109,16 +114,25 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   }
 
   /**
-   * Goes to the folder that `request` opens. Answers `""` when it did, why it did not, or `null`
-   * when the person stayed or is in another project.
+   * Goes to the folder that `request` opens: the one of the task `id`, which may be where it already
+   * is. Answers `""` when it did, why it did not, or `null` when the person stayed or is in another
+   * project.
    */
   async function enter(id: string | null, request: () => ReturnType<typeof api.openTask>, started?: Task): Promise<string | null> {
     if (working.current) return working.current;
     working.current = OPENING_FOLDER;
     try {
-      if (!await mayLeave()) return null;
-      setOpening({ id });
+      if (id !== openId) {
+        if (!await mayLeave()) return null;
+        setOpening({ id });
+      }
       const { workspace: next, warning } = await request();
+      // Also when a task ended and its copy could not be left.
+      if (shown.current === project && (next.task?.id ?? null) === openId) {
+        live.current.onRefresh(next);
+        if (warning) notify(warning);
+        return "";
+      }
       // The description is what a task asks first. A started one shows its field even without it.
       const task = next.task && (started ?? tasks?.find((item) => item.id === id));
       const first = !!task && !task.requests.length && (!!started || !!task.description)
@@ -127,8 +141,6 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
       if (shown.current !== project) return null;
       live.current.onSwitch(next, warning);
       if (first && next.targetRepoPath) live.current.onDescribe(next.targetRepoPath, task.description, !!started);
-      // Who started to write a draft meanwhile stays in it.
-      setPanel((current) => current.view === "form" ? current : { view: "conversation" });
       return "";
     } catch (err) {
       // The backend may have seen that the documents are not as they are on disk.
@@ -147,6 +159,8 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     if (opening) return;
     const problem = await enter(id, () => api.openTask(id));
     if (problem) notify(problem);
+    // Who started to write a draft meanwhile stays in it.
+    if (problem === "") setPanel((current) => current.view === "form" ? current : { view: "conversation" });
   }
 
   /** Answers why the task did not start, to be shown in the dialog. */
@@ -159,6 +173,8 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
       setRead((current) => current && {
         ...current, tasks: current.tasks.map((item) => (item.id === task.id ? { ...item, state: "active" } : item)),
       });
+      // With the base and the copy, which the end of the task needs.
+      void refresh();
     } else if (problem) {
       // The copy may exist with the opening failed: then the task is no longer a draft to start.
       const next = await api.listTasks().catch(() => null);
@@ -169,6 +185,56 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
       }
     }
     return problem;
+  }
+
+  async function review(task: Task): Promise<TaskReview> {
+    try {
+      return await api.reviewTask(task.id);
+    } finally {
+      // It saves the `.fig` files of the open copy, also when it fails later.
+      const next = task.id === openId ? await api.getWorkspaceState().catch(() => null) : null;
+      if (next && shown.current === project) live.current.onRefresh(next);
+    }
+  }
+
+  /** Also removes what is left of a task that is over. Answers why it did not, as `enter`. */
+  async function end(task: Task, discard: boolean, revision: string | null, keep: string[] = []): Promise<string | null> {
+    const open = task.id === openId;
+    const over = task.state === "done" || task.state === "discarded";
+    const said = task.state === "draft" ? "Rascunho descartado." : discard ? "Tarefa descartada."
+      : `Tarefa concluída em ${task.base?.branch}.`;
+    const problem = await enter(open ? null : openId, async () => {
+      const { workspace: next, warning } = await (discard
+        ? api.discardTask(task.id, revision) : api.concludeTask(task.id, revision ?? "", keep));
+      return { workspace: next, warning: over ? warning ?? "A limpeza terminou." : [said, warning].filter(Boolean).join(" ") };
+    });
+    if (problem === "") {
+      await refresh();
+      // The row of a cleanup stays, without the button that had the focus.
+      setLeft(over ? task.id : "");
+      setEnding(null);
+      setPanel({ view: "list" });
+    } else if (problem && open && !discard) {
+      // The base came in and stopped halfway: the next step is in the conversation.
+      const conflicts = await api.taskConflicts().catch(() => []);
+      if (conflicts.length && shown.current === project) {
+        const names = conflicts.slice(0, 20).map(({ path }) => path).join(", ");
+        const more = conflicts.length > 20 ? ` e mais ${conflicts.length - 20}` : "";
+        setEnding(null);
+        setPanel({ view: "conversation" });
+        notify(`A tarefa não foi concluída. Estes arquivos estão em conflito com “${task.base?.branch}”: ${names}${more}. Resolva os conflitos e conclua de novo.`);
+        return null;
+      }
+    }
+    return problem;
+  }
+
+  /** Without a review, since only the text is lost. Answers why it was not discarded. */
+  async function discardDraft(id: string): Promise<string | null> {
+    const task = tasks?.find((item) => item.id === id);
+    if (!task || !await api.confirmCodeChange("Descartar o rascunho",
+      `“${task.title}” sai da lista de tarefas ativas, e a descrição e o contexto não abrem mais. O projeto não muda.`, "Descartar")) return null;
+    return end(task, true, null);
   }
 
   return {
@@ -192,6 +258,16 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     starting: starting?.project === project ? starting : null,
     start,
     cancelStart: () => setStarting(null),
+    ending,
+    /** Opens the dialog that shows what happens, for `end`. */
+    askEnd: (task: Task, discard: boolean) => {
+      setLeft("");
+      setEnding({ task, discard });
+    },
+    cancelEnd: () => setEnding(null),
+    review,
+    end,
+    discardDraft,
   };
 }
 

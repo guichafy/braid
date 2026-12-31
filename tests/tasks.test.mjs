@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileIn, fileInProject, nextAction, projectPathOf, taskNotice, visibleTasks } from "../src/lib/tasks.ts";
+import { diffRuns, fileIn, fileInProject, nextAction, projectPathOf, taskNotice, visibleTasks } from "../src/lib/tasks.ts";
 
 const task = (id, state) => ({ id, state });
 const inTask = { targetRepoPath: "/tasks/1/Loja", task: { id: "1", title: "Login", projectPath: "/projects/Loja" } };
@@ -45,4 +45,18 @@ test("a task keeps the path of a screen from the root of the project, on any sys
   assert.equal(fileIn("C:\\Loja", "C:\\Loja\\design\\Telas.fig"), "design/Telas.fig");
   assert.equal(fileIn("/projects/Loja", "/projects/Loja 2/Telas.fig"), null);
   assert.equal(fileIn("/projects/Loja", "/elsewhere/Telas.fig"), null);
+});
+
+test("a diff is cut in runs of the same kind, and nothing of it is lost", () => {
+  const diff = [
+    "diff --git a/q.sql b/q.sql", "index 1..2 100644", "--- a/q.sql", "+++ b/q.sql", "@@ -1,3 +1,3 @@ select",
+    " a", "--- an old comment", "-b", "+++c", "+d", "", "\\ No newline at end of file",
+    "diff --git a/x.png b/x.png", "Binary files a/x.png and b/x.png differ", "",
+  ].join("\n");
+  const runs = diffRuns(diff);
+  assert.deepEqual(runs.map(({ kind }) => kind), ["file", "place", "same", "removed", "added", "same", "file"]);
+  assert.equal(runs[3].text, "--- an old comment\n-b\n");
+  assert.equal(runs[4].text, "+++c\n+d\n");
+  assert.equal(runs.map(({ text }) => text).join(""), diff);
+  assert.deepEqual(diffRuns(""), []);
 });
