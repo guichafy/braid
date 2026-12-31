@@ -6,7 +6,7 @@ const node = (id, fields = {}) => ({ id, nodeType: "FRAME", visible: true, child
 
 test("free navigation follows the current page through visible sections and skips nested frames", () => {
   const page = node("page", { children: [
-    node("a", { flowStart: { name: "Start" } }),
+    node("a"),
     node("s", { nodeType: "SECTION", children: [node("b", { children: [node("nested")] })] }),
     node("hidden", { nodeType: "SECTION", visible: false, children: [node("draft")] }),
     node("text", { nodeType: "TEXT" }), node("hiddenFrame", { visible: false }), node("c"),
@@ -17,12 +17,54 @@ test("free navigation follows the current page through visible sections and skip
   assert.deepEqual(presentationScreens(doc, "missing"), []);
 });
 
+test("free navigation leaves component sets out and keeps a standalone component", () => {
+  const set = node("set", { isComponentSet: true, children: [node("variant", { nodeType: "SYMBOL" })] });
+  const doc = { pages: [node("page", { children: [node("a"), set, node("component", { nodeType: "SYMBOL" }), node("b")] })] };
+  assert.deepEqual(presentationScreens(doc, "a").map((screen) => screen.id), ["a", "component", "b"]);
+  assert.deepEqual(presentationScreens(doc, "set"), []);
+});
+
 test("a visible interaction prevents skipping a guided flow from any screen on its page", () => {
   const button = node("button", { interactions: [{ action: "NAVIGATE", destinationId: "b" }] });
   const doc = { pages: [node("page", { children: [node("a", { children: [button] }), node("b"), node("draft")] })] };
   assert.deepEqual(presentationScreens(doc, "b"), []);
   button.visible = false;
   assert.equal(presentationScreens(doc, "b").length, 3);
+});
+
+test("local interactions keep the free navigation", () => {
+  const source = { actions: [{ connectionType: "CONDITIONAL", conditionalActions: [
+    { actions: [{ connectionType: "SET_VARIABLE" }, { connectionType: "INTERNAL_NODE", navigationType: "SWAP_STATE" }] },
+  ] }, { connectionType: "BACK" }] };
+  const interactions = [
+    ...["SWAP_STATE", "BACK", "CLOSE", "SCROLL_TO", "SET_VARIABLE", "SET_VARIABLE_MODE", "URL"].map((action) => ({ action, trigger: "ON_HOVER" })),
+    { action: "MULTIPLE", source },
+  ];
+  const doc = { pages: [node("page", { children: [node("a", { children: [node("button", { interactions })] }), node("b")] })] };
+  assert.deepEqual(presentationScreens(doc, "a").map((screen) => screen.id), ["a", "b"]);
+});
+
+test("a visible flow start guides the page even without links", () => {
+  const start = node("a", { flowStart: { name: "Start" } });
+  const doc = { pages: [node("page", { children: [node("s", { nodeType: "SECTION", children: [start] }), node("b"), node("c")] })] };
+  assert.deepEqual(presentationScreens(doc, "b"), []);
+  start.visible = false;
+  assert.deepEqual(presentationScreens(doc, "b").map((screen) => screen.id), ["b", "c"]);
+});
+
+test("every link that moves between screens guides the page, also inside conditions", () => {
+  const internal = (navigationType) => ({ connectionType: "INTERNAL_NODE", navigationType, transitionNodeID: { sessionID: 1, localID: 2 } });
+  const branch = (...actions) => ({ connectionType: "CONDITIONAL", conditionalActions: [{ actions: [] }, { actions }] });
+  for (const link of [
+    { action: "NAVIGATE" }, { action: "OVERLAY" }, { action: "SWAP" },
+    { action: "CONDITIONAL", source: { actions: [branch(internal("OVERLAY"))] } },
+    { action: "MULTIPLE", source: { actions: [{ connectionType: "SET_VARIABLE" }, branch(branch(internal("SWAP")))] } },
+    // Figma leaves out the default kind of navigation.
+    { action: "MULTIPLE", source: { actions: [{ connectionType: "SET_VARIABLE" }, internal(undefined)] } },
+  ]) {
+    const doc = { pages: [node("page", { children: [node("a", { interactions: [link] }), node("b")] })] };
+    assert.deepEqual(presentationScreens(doc, "b"), [], JSON.stringify(link));
+  }
 });
 
 test("automatic scaling fits devices without enlarging them and keeps tall pages scrollable", () => {

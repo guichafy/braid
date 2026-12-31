@@ -12,7 +12,7 @@ export const OVERLAY = "OVERLAY";
 export const SWAP_OVERLAY = "SWAP";
 export const CLOSE = "CLOSE";
 export const SCROLL_TO = "SCROLL_TO";
-const SCREEN_ACTIONS = [NAVIGATE, OVERLAY, SWAP_OVERLAY];
+export const SCREEN_ACTIONS = [NAVIGATE, OVERLAY, SWAP_OVERLAY];
 /** Triggers that end with the gesture. Figma goes back when the pointer leaves or is released. */
 const TEMPORARY = ["ON_HOVER", "ON_PRESS"];
 const TRIGGERS = [...TEMPORARY, "ON_CLICK", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP", "DRAG", "AFTER_TIMEOUT"];
@@ -280,6 +280,11 @@ export function back(state: Playback): Playback {
     motion: { from: state.current, link: previous.link, reverse: true },
     step: state.step + 1,
   };
+}
+
+/** Free navigation. No link leads to the screen, so there is no transition and nothing to go back to. */
+export function stepTo(state: Playback, screenId: string): Playback {
+  return { ...leave(state), current: screenId, motion: null, step: state.step + 1 };
 }
 
 export function follow(state: Playback, link: PrototypeLink, layerId = state.overlays.at(-1)?.screenId ?? state.current): Playback {

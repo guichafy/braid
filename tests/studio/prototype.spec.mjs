@@ -78,7 +78,7 @@ test("plays the whole transfer flow and never edits the document", async ({ page
   await review(page, "player");
   // The Canvas listens on the window. The layer behind the player must stay as it is.
   const pressCanvasShortcuts = async () => {
-    for (const key of ["Backspace", "Delete", "ControlOrMeta+d", "ControlOrMeta+g"]) await page.keyboard.press(key);
+    for (const key of ["Delete", "ControlOrMeta+d", "ControlOrMeta+g"]) await page.keyboard.press(key);
   };
   await pressCanvasShortcuts();
   for (const [action, next] of [
@@ -275,6 +275,123 @@ test("presentation steps through an unlinked page with buttons and keys even wit
   await button(dialog, "Reiniciar").click();
   await expect(heading(page, "Tela de Login")).toBeVisible();
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
+test("local variant swaps keep the linear navigation and a flow start turns it off", async ({ page }) => {
+  await page.evaluate(() => {
+    for (const screen of window.prototypeDocument.pages[0].children) {
+      for (const child of screen.children) for (const link of child.interactions) Object.assign(link, { action: "SWAP_STATE", trigger: "ON_HOVER" });
+    }
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  await expect(player(page).getByText("1 / 6")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await page.keyboard.press("Backspace");
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(page, "Iniciar fluxo aqui").click();
+  await button(page, "Reproduzir").click();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await expect(button(player(page), "Próxima tela")).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+});
+
+test("presentation shortcuts work in the player and never reach the document", async ({ page }) => {
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Entrar").click(); // the Canvas would delete this layer on Backspace
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await button(dialog, "Ver extrato. Ir para Extrato").click();
+  await page.keyboard.press("Backspace");
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await page.keyboard.press("r");
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await expect(button(dialog, "Voltar")).toBeDisabled();
+  await page.keyboard.press("Backspace"); // nothing left to go back to
+
+  for (const [name, keys] of [["Voltar", "Backspace"], ["Reiniciar", "R"], ["Tela cheia", "F"], ["Ocultar controles", "⌘\\ ou Ctrl+\\"]]) {
+    await expect(button(dialog, name)).toHaveAttribute("title", `${name} (${keys})`);
+  }
+  const scale = dialog.getByLabel("Escala");
+  await expect(scale).toHaveAttribute("title", "Escala (Z)");
+  for (const value of ["actual", "width", "fit", "auto"]) {
+    await page.keyboard.press("z");
+    await expect(scale).toHaveValue(value);
+  }
+  const hints = dialog.getByLabel("Dicas de clique");
+  await expect(hints).toHaveAttribute("title", "Dicas de clique (H)");
+  await page.keyboard.press("h");
+  await expect(hints).toHaveValue("always");
+  await expect(dialog.locator("[data-reveal]")).toHaveCount(1);
+  await page.keyboard.press("h");
+  await expect(hints).toHaveValue("never");
+  await page.keyboard.press("h");
+  await expect(hints).toHaveValue("click");
+
+  await page.keyboard.press("f");
+  await expect(button(dialog, "Sair da tela cheia")).toBeVisible();
+  await page.keyboard.press("f");
+  await expect(button(dialog, "Tela cheia")).toBeVisible();
+
+  for (const modifier of ["Control", "Meta"]) {
+    await button(dialog, "Reiniciar").focus(); // it goes away with the bar
+    await page.keyboard.press(`${modifier}+Backslash`);
+    await expect(dialog.locator("header")).toBeHidden();
+    await page.keyboard.press(`${modifier}+Backslash`);
+    await expect(dialog.locator("header")).toBeVisible();
+  }
+  // Escape still shows the controls before it closes.
+  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("Escape");
+  await expect(dialog.locator("header")).toBeVisible();
+
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  for (const key of ["Control+r", "Meta+r", "Alt+r", "Shift+R", "Control+f", "Control+z", "Control+h", "Control+Backspace"]) {
+    await dialog.evaluate((el, key) => {
+      const [modifier, name] = key.split("+");
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, [{ Control: "ctrlKey", Meta: "metaKey", Alt: "altKey", Shift: "shiftKey" }[modifier]]: true }));
+    }, key);
+  }
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await expect(scale).toHaveValue("auto");
+  await expect(button(dialog, "Tela cheia")).toBeVisible();
+  // Typing, choosing in a list and composing text do not run shortcuts.
+  await scale.focus();
+  await page.keyboard.press("Backspace");
+  await dialog.locator("[data-prototype-stage]").evaluate((el) => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, isComposing: true }));
+    for (const html of ["<input>", "<textarea></textarea>", "<div data-live-control><button>Aba</button></div>"]) {
+      el.insertAdjacentHTML("beforeend", html);
+      const field = el.lastElementChild;
+      for (const key of ["r", "Backspace"]) (field.firstElementChild ?? field).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      field.remove();
+    }
+  });
+  await expect(heading(page, "Dashboard")).toBeVisible();
+
+  await button(dialog, "Fixar prévia").click();
+  for (const key of ["r", "f", "h", "z", "Backspace", "Control+Backslash"]) await page.keyboard.press(key);
+  await expect(preview(page).getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  expect(await page.evaluate(() => window.windowFullscreen)).toBe(false);
+  expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
+});
+
+test("shortcuts still work after a button of the bar loses the focus", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await button(dialog, "Voltar").click(); // disabled now, with nothing left in the history
+  await expect(button(dialog, "Voltar")).toBeDisabled();
+  await page.keyboard.press("h");
+  await expect(dialog.getByLabel("Dicas de clique")).toHaveValue("always");
+  await button(dialog, "Ocultar controles").click();
+  await button(dialog, "Mostrar controles").click();
+  await page.keyboard.press("h");
+  await expect(dialog.getByLabel("Dicas de clique")).toHaveValue("never");
 });
 
 test("presentation changes scale and hotspot hints without resetting the flow", async ({ page }) => {

@@ -1,15 +1,19 @@
 import type { FigNode, ParsedFigDocument } from "../types";
-import { framesIn } from "./prototype.ts";
+import { framesIn, SCREEN_ACTIONS } from "./prototype.ts";
+import { reachableActions } from "./prototypeState.ts";
 
-function hasLinks(node: FigNode): boolean {
-  return node.visible && (!!node.interactions?.length || node.children.some(hasLinks));
+/** Swapping a variant, scrolling or going back does not guide anyone through the screens. */
+function movesOn(node: FigNode): boolean {
+  return node.visible && (!!node.interactions?.some((link) => reachableActions(link).some(({ action }) => SCREEN_ACTIONS.includes(action)))
+    || node.children.some(movesOn));
 }
 
 /** Stepping through every frame of a guided page could bypass a condition or reveal a draft. */
 export function presentationScreens(doc: Pick<ParsedFigDocument, "pages">, currentId: string): FigNode[] {
   for (const page of doc.pages) {
-    const screens = framesIn(page, true);
-    if (screens.some((screen) => screen.id === currentId)) return screens.some(hasLinks) ? [] : screens;
+    // A component set is a sheet of variants, not a screen.
+    const screens = framesIn(page, true).filter((screen) => !screen.isComponentSet);
+    if (screens.some((screen) => screen.id === currentId)) return screens.some((screen) => screen.flowStart || movesOn(screen)) ? [] : screens;
   }
   return [];
 }

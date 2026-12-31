@@ -331,6 +331,42 @@ test("hover and press last as long as the gesture and do not flicker under a sti
   await expect(button(player(page), "Chave. Trocar para Estado=Normal")).toHaveCount(1);
 });
 
+test("stepping to another screen puts back the variant that the hover was showing", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home] = window.prototypeDocument.pages[0].children;
+    home.children = home.children.filter((layer) => layer.id !== "exit"); // without it, the page is not guided
+  });
+  await button(page, "Reproduzir").click();
+  const hovering = button(player(page), "Chave. Trocar para Estado=Ligado");
+  await played(page, "toggle").hover();
+  await expect(hovering).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
+  await expect(played(page, "end")).toBeVisible();
+  await page.mouse.move(5, 300);
+  await page.keyboard.press("ArrowLeft");
+  await expect(played(page, "toggle")).toBeVisible();
+  await expect(hovering).toHaveCount(0);
+  await played(page, "toggle").hover({ position: { x: 10, y: 10 } });
+  await expect(hovering).toHaveCount(1);
+});
+
+test("a hover works again after the keyboard leaves and comes back under a still pointer", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home] = window.prototypeDocument.pages[0].children;
+    home.children = home.children.filter((layer) => layer.id !== "exit"); // without it, the page is not guided
+  });
+  await button(page, "Reproduzir").click();
+  const hovering = button(player(page), "Chave. Trocar para Estado=Ligado");
+  for (const [x, keys] of [[10, ["ArrowRight", "ArrowLeft"]], [20, ["r"]], [30, []]]) {
+    await played(page, "toggle").hover({ position: { x, y: 10 } });
+    await expect(hovering).toHaveCount(1);
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await expect(hovering).toHaveCount(0);
+    }
+  }
+});
+
 test("a press on a layer inside the instance goes back on release and still counts as a click", async ({ page }) => {
   await open(page);
   await button(page, "Reproduzir").click();
