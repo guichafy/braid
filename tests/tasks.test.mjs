@@ -120,7 +120,7 @@ test("context suggestions ignore layers that do not exist, repeated ones and bro
   const doc = (filePath, ...children) => ({ id: filePath, filePath, pages: [layer("0:1", "Página", children)] });
   const folder = "/tasks/1/Loja";
   const documents = [
-    doc(`${folder}/design/Telas.fig`, layer("1:1", "Checkout", [layer("1:2", "Título")]), ...[3, 4, 5, 6, 7].map((n) => layer(`1:${n}`, `Tela ${n}`))),
+    doc(`${folder}/design/Telas.fig`, layer("1:1", "Checkout", [layer("1:2", "Título"), layer("1:9", " ")]), ...[3, 4, 5, 6, 7].map((n) => layer(`1:${n}`, `Tela ${n}`))),
     doc("/elsewhere/Fora.fig", layer("1:1", "Fora")),
     doc(null, layer("1:1", "Sem arquivo")),
   ];
@@ -137,10 +137,15 @@ test("context suggestions ignore layers that do not exist, repeated ones and bro
   ])), []);
   assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }, { file, nodeId: "1:1" }, { file, nodeId: "1:2" }]), [title]), [checkout]);
   assert.deepEqual(suggest(block([1, 2, 3, 4, 5, 6, 7].map((n) => ({ file, nodeId: `1:${n}` })))).map(({ nodeId }) => nodeId), ["1:1", "1:2", "1:3", "1:4", "1:5"]);
+  // The limit is of the answer: no other one takes the place of the one that was added.
+  assert.deepEqual(suggest(block([1, 2, 3, 4, 5, 6, 7].map((n) => ({ file, nodeId: `1:${n}` }))), [checkout, title]).map(({ nodeId }) => nodeId), ["1:3", "1:4", "1:5"]);
+  assert.deepEqual(suggest(block([{ file, nodeId: "1:9" }])), [{ file, nodeId: "1:9", name: "1:9" }]);
 
   for (const broken of ["[{", "", "null", "7", { file, nodeId: "1:1" }]) assert.deepEqual(suggest(block(broken)), [], JSON.stringify(broken));
   assert.deepEqual(suggest("Sem sugestões."), []);
   assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }]).replace("\n```\n", "")), []);
+  assert.deepEqual(suggest(`\`\`\`\`md\n${block([{ file, nodeId: "1:1" }])}\`\`\`\``), []);
+  assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }]).replaceAll("```", "~~~")), [checkout]);
   // The last block is the one that counts, also when it is the broken one.
   assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }]) + block([{ file, nodeId: "1:2" }])), [title]);
   assert.deepEqual(suggest(block([{ file, nodeId: "1:1" }]) + block("[{")), []);

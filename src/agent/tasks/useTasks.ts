@@ -139,7 +139,8 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
   }, [readUpdate, agentWorking]);
 
   const listed = panel.view === "list";
-  useEffect(() => { if (listed) void refresh(); }, [refresh, listed]);
+  // An agent leaves another request in the open task, and its card looks for it.
+  useEffect(() => { if (listed || !agentWorking) void refresh(); }, [refresh, listed, agentWorking]);
 
   const keyOf = (id: string | null) => JSON.stringify([project, id]);
   const fieldsOf = (id: string | null): TaskFields =>
@@ -347,16 +348,22 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
   const cancelUpdate = (discard: string[]) =>
     change(() => api.cancelTaskUpdate(discard), () => "Atualização cancelada. A tarefa voltou ao que era antes dela.");
 
-  /** The requests that leave with `id`, in order. Read again: the list may not have the last ones of both chats. */
+  /** The requests that leave with `id`, in order. Read again: the list on screen may be of before the last one. */
   async function requestsAfter(id: string): Promise<Task["requests"]> {
     const requests = (await api.listTasks()).find((task) => task.id === openId)?.requests ?? [];
-    return requests.slice(requests.findIndex((request) => request.id === id) + 1);
+    const at = requests.findIndex((request) => request.id === id);
+    return at < 0 ? [] : requests.slice(at + 1).filter((request) => !request.undone);
   }
   /** The files of the open task go back to what they were before a request. Answers why they did not, as `enter`. */
-  const goBack = (id: string, title: string) => enter(openId, async () => {
-    const { workspace: next, warning } = await api.goBackInTask(id);
-    return { workspace: next, warning: [`A tarefa voltou ao que era antes de “${title}”.`, warning].filter(Boolean).join(" ") };
-  }, { wait: "Aguarde a tarefa voltar ao que era antes do pedido." });
+  async function goBack(id: string, title: string): Promise<string | null> {
+    const problem = await enter(openId, async () => {
+      const { workspace: next, warning } = await api.goBackInTask(id);
+      return { workspace: next, warning: [`A tarefa voltou ao que era antes de “${title}”.`, warning].filter(Boolean).join(" ") };
+    }, { wait: "Aguarde a tarefa voltar ao que era antes do pedido." });
+    // Also after a failure, which may be only of the reading of the files.
+    await refresh();
+    return problem;
+  }
 
   /** Adds a layer to what the open task is about. Answers why it did not. */
   async function addContext(item: ContextRef): Promise<string> {

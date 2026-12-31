@@ -67,6 +67,9 @@ pub(crate) struct Request {
     /// Commits of the branch around the request.
     pub before: String,
     pub after: String,
+    /// It left the files, with itself or with an earlier one.
+    #[serde(default)]
+    pub undone: bool,
 }
 
 /// The task whose copy is the open folder.
@@ -476,8 +479,13 @@ mod tests {
             serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         assert_eq!(json["state"], "active");
         json["later"] = true.into();
+        // An earlier one did not have all of them.
+        json["requests"] = serde_json::json!([
+            { "id": "r", "area": "code", "title": "t", "before": "a", "after": "b" }
+        ]);
         fs::write(&file, json.to_string()).unwrap();
-        assert!(store.load(&saved.id).unwrap().state == TaskState::Active);
+        let read = store.load(&saved.id).unwrap();
+        assert!(read.state == TaskState::Active && !read.requests[0].undone);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

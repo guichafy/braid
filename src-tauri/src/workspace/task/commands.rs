@@ -385,13 +385,18 @@ pub(crate) async fn go_back_in_task(
     request: String,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Opened> {
-    let ((_, left), warning) = in_copy(&state, move |_, task, git, ws| {
+    let ((left, unnoted), warning) = in_copy(&state, move |store, task, git, ws| {
         switch::reload(ws, "voltar o pedido", || {
-            finish::go_back(git, task, &request)
+            finish::go_back(store, git, task, &request)
         })
     })
     .await?;
     let mut warnings = Vec::from_iter(warning);
+    if let Some(error) = unnoted {
+        warnings.push(format!(
+            "Os arquivos voltaram, mas a tarefa não registrou que o pedido saiu. Volte o mesmo pedido de novo. {error}"
+        ));
+    }
     if !left.is_empty() {
         let names = listed(&left);
         warnings.push(format!(

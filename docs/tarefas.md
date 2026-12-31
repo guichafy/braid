@@ -39,7 +39,7 @@ O Braid pede ao agente que não rode `git push`, `commit`, `checkout`, `switch`,
 
 No fim de cada pedido que gerou um commit, o chat mostra um cartão com a mensagem do commit, os arquivos alterados e os nomes do que [fica fora do commit](#o-que-fica-fora-do-commit). Um pedido que não mudou nada não tem cartão.
 
-**Voltar este pedido** deixa os arquivos da tarefa como estavam antes dele. Antes de confirmar, você vê os pedidos seguintes, de **Tarefas** e de **Designer**, que saem junto. O que você mudou à mão depois do pedido também sai.
+**Voltar este pedido** deixa os arquivos da tarefa como estavam antes dele. Antes de confirmar, você vê os pedidos seguintes que ainda estão na tarefa, de **Tarefas** e de **Designer**. Eles saem junto. O que você mudou à mão depois do pedido também sai.
 
 - Nada é apagado do histórico da branch: o Braid cria um commit novo, e antes dele salva em outro o que você mudou à mão.
 - O que **Atualizar tarefa** trouxe da branch de origem continua na tarefa.
@@ -47,7 +47,8 @@ No fim de cada pedido que gerou um commit, o chat mostra um cartão com a mensag
 - Se voltar for apagar um arquivo que só existe no disco, nada muda, e o Braid cita o nome.
 - Durante uma atualização, termine ou cancele a atualização antes.
 - Se uma atualização feita depois do pedido mudou os mesmos trechos que ele, não dá para voltar, e nada muda.
-- As mensagens continuam na conversa.
+- As mensagens continuam na conversa. No cartão de cada pedido que saiu, **Este pedido já saiu da tarefa** toma o lugar do botão.
+- Não há como refazer um pedido que saiu: o que ele mudou fica só no histórico da branch.
 
 ### O que fica fora do commit
 
