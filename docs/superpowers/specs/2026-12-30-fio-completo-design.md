@@ -206,7 +206,7 @@ A leitura do GitHub acontece com a visão aberta e ao clicar em **Atualizar**. S
 
 ### O que mudou na etapa 1
 
-O critério de pronto foi conferido no app real, sem internet, com um agente roteirizado no lugar de um agente real. **Não foi testado** com Claude Code, Codex nem Devin, porque não havia um login que o teste pudesse usar.
+O critério de pronto foi conferido no app real, sem internet, com um agente roteirizado no lugar de um agente real. **Não foi testado** com Claude Code, Codex nem Devin, porque não havia um login que o teste pudesse usar. O uso real foi só no Linux; macOS e Windows não foram testados.
 
 Onde o que foi feito difere deste documento, vale o que está em [tarefas.md](../../tarefas.md):
 

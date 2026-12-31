@@ -3158,7 +3158,7 @@ export function installTauri() {
           if (workspace.task) {
             const task = taskOf(workspace.task.id);
             const { title = task.title, files = [], withheld = [], ...left } = window.commits?.shift() ?? {};
-            warnings = left.warnings ?? warnings;
+            warnings = left.warnings ?? [];
             committed = { request: files.length ? crypto.randomUUID() : null, title, files, withheld };
             if (committed.request) {
               task.requests.push({ id: committed.request, area: mode, title, before: "0".repeat(40), after: "1".repeat(40), undone: false });
