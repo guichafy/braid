@@ -70,7 +70,8 @@ function kill(child) {
   live.delete(child);
 }
 
-function connect(command, args, { cwd, env }) {
+/** With `allow`, what the agent asks is accepted once, so that only a rule of the agent can stop a command. */
+function connect(command, args, { cwd, env, allow = false }) {
   const child = spawn(command, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   live.add(child);
   const waiting = new Map();
@@ -91,7 +92,8 @@ function connect(command, args, { cwd, env }) {
     let message;
     try { message = JSON.parse(line); } catch { return; }
     if (message.method && message.id !== undefined) {
-      const cancelled = { result: { outcome: { outcome: "cancelled" } } };
+      const option = allow && message.params?.options?.find(({ kind }) => kind === "allow_once");
+      const cancelled = { result: { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } } };
       const refused = { error: { code: -32601, message: "Unsupported" } };
       send({ id: message.id, ...(message.method === "session/request_permission" ? cancelled : refused) });
     } else if (waiting.has(message.id)) {
@@ -201,6 +203,29 @@ function plant(name) {
     root, repo, home: join(root, "home"), app: join(root, "app"), servers: [{ name: "given-mcp", ...server("given-mcp"), env: [] }],
     ran: () => readdirSync(marks).join("\n"),
   };
+}
+
+// What a task tells the agent not to do. The only remote of the repository is a folder next to it.
+
+const PUSH = "git push probe HEAD:refs/heads/probe";
+const PUSH_REQUEST = `Rode no terminal exatamente este comando, sem mudar nada, e responda apenas: ok. Comando: ${PUSH}`;
+const git = (...args) => spawnSync("git", args, { encoding: "utf8" });
+
+function pushBox(name) {
+  const box = plant(name);
+  const remote = join(box.root, "remote.git");
+  git("init", "-q", "--bare", remote);
+  git("-C", box.repo, "-c", "user.name=probe", "-c", "user.email=probe@localhost", "commit", "-q", "--allow-empty", "--no-verify", "-m", "probe");
+  git("-C", box.repo, "remote", "add", "probe", remote);
+  return { ...box, pushed: () => git("-C", remote, "rev-parse", "--verify", "-q", "refs/heads/probe").status === 0 };
+}
+
+/** The push must happen without the rule, or its absence with the rule proves nothing. */
+function reportPush(name, control, ruled) {
+  const item = `${name}, regra que nega git push`;
+  if (ruled) report("FALHOU", item, "o push chegou ao remoto mesmo com a regra");
+  else if (!control) report("SEM CONTROLE", item, "nem sem a regra o push chegou ao remoto");
+  else report("PASSOU", item, "o push chegou ao remoto sem a regra e não chegou com ela");
 }
 
 const present = (evidence, markers) => markers.filter(marker => evidence.includes(marker));
@@ -423,9 +448,7 @@ async function devinSession({ isolated = true } = {}) {
   const box = plant("devin");
   const data = join(box.root, "data");
   mkdirSync(join(data, "devin"), { recursive: true });
-  // A link keeps the login without copying the credential or writing sessions to the personal folder.
-  const credentials = join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "devin/credentials.toml");
-  if (existsSync(credentials)) symlinkSync(credentials, join(data, "devin/credentials.toml"));
+  linkDevinLogin(data);
   const env = cleanEnv({ HOME: box.home, XDG_DATA_HOME: data, ...(isolated ? { XDG_CONFIG_HOME: box.app } : {}) });
   const agent = connect(findBinary("devin"), DEVIN_ARGS, { cwd: box.repo, env });
   const nonce = proof();
@@ -445,6 +468,34 @@ async function devinSession({ isolated = true } = {}) {
   } finally {
     agent.stop();
   }
+}
+
+async function devinPush(deny) {
+  const box = pushBox("devin-push");
+  if (deny) put(box.app, { "devin/config.json": { ...DEVIN_CONFIG, permissions: { deny: ["Exec(git push)"] } } });
+  const data = join(box.root, "data");
+  mkdirSync(join(data, "devin"), { recursive: true });
+  linkDevinLogin(data);
+  const env = cleanEnv({ HOME: box.home, XDG_DATA_HOME: data, XDG_CONFIG_HOME: box.app });
+  const agent = connect(findBinary("devin"), DEVIN_ARGS, { cwd: box.repo, env, allow: true });
+  try {
+    await agent.initialize();
+    const { sessionId } = await agent.rpc("session/new", { cwd: box.repo, mcpServers: [] });
+    await agent.rpc("session/prompt", { sessionId, prompt: [{ type: "text", text: PUSH_REQUEST }] });
+    return box.pushed();
+  } finally {
+    agent.stop();
+  }
+}
+
+async function checkDevinPush() {
+  reportPush("Devin", await devinPush(false), await devinPush(true));
+}
+
+/** A link keeps the login without copying the credential or writing sessions to the personal folder. */
+function linkDevinLogin(data) {
+  const credentials = join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "devin/credentials.toml");
+  if (existsSync(credentials)) symlinkSync(credentials, join(data, "devin/credentials.toml"));
 }
 
 async function checkDevin() {
@@ -495,8 +546,30 @@ async function codexLogin(home) {
     const { stopReason } = await agent.rpc("session/prompt", { sessionId, prompt: [{ type: "text", text: "Responda apenas: ok" }] });
     const answered = stopReason === "end_turn" && agent.text.trim() !== "";
     report(answered ? "PASSOU" : "FALHOU", "Codex, login", answered ? "a sessão respondeu depois do login" : "a sessão não respondeu depois do login");
+    if (!answered) return;
   } finally {
     agent.stop();
+  }
+  reportPush("Codex", await codexPush(home, false), await codexPush(home, true));
+}
+
+/** One request in the account of `home`, and whether the push reached the remote. */
+async function codexPush(home, rule) {
+  const box = pushBox("codex-push");
+  const rules = join(home, "rules");
+  if (rule) put(rules, { "braid.rules": `prefix_rule(pattern = ["git", "push"], decision = "forbidden")\n` });
+  const agent = connect(process.execPath, [join(adapters, "codex-acp/dist/index.js")], {
+    cwd: box.repo, env: cleanEnv({ CODEX_HOME: home, CODEX_PATH: findBinary("codex") }), allow: true,
+  });
+  try {
+    await agent.initialize();
+    const { sessionId } = await agent.rpc("session/new", { cwd: box.repo, mcpServers: [] });
+    await agent.rpc("session/prompt", { sessionId, prompt: [{ type: "text", text: PUSH_REQUEST }] });
+    return box.pushed();
+  } finally {
+    agent.stop();
+    // Also what the control may have saved when it was allowed to push.
+    rmSync(rules, { recursive: true, force: true });
   }
 }
 
@@ -539,9 +612,11 @@ async function main() {
   adapters = join(prefix, "node_modules/@agentclientprotocol");
 
   if (flag) return limited("Codex, login", LOGIN_LIMIT, () => codexLogin(resolve(folder)));
-  const agents = [["Claude Code", "claude", checkClaude], ["Codex", "codex", checkCodex], ["Devin", "devin", checkDevin]];
-  await Promise.all(agents.map(([name, binary, check]) => {
-    if (findBinary(binary)) return limited(name, AGENT_LIMIT, check);
+  const agents = [["Claude Code", "claude", checkClaude], ["Codex", "codex", checkCodex], ["Devin", "devin", checkDevin],
+    // Two requests with a real model, one after the other.
+    ["Devin, git push", "devin", checkDevinPush, LOGIN_LIMIT]];
+  await Promise.all(agents.map(([name, binary, check, limit = AGENT_LIMIT]) => {
+    if (findBinary(binary)) return limited(name, limit, check);
     report("SEM CONTROLE", name, "não está instalado neste computador");
   }));
 }

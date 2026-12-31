@@ -479,6 +479,15 @@ O isolamento do Devin é parcial. Estas leituras continuam:
 - Pastas sem uso há 7 dias são removidas quando o app abre.
 - `--config` e `--process-model` são retirados dos argumentos.
 
+**Em uma tarefa,** o Braid salva cada pedido em um commit do branch da tarefa, e só ele deve mover o branch. O pedido ao agente proíbe `git push`, `commit`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `reset`, `worktree`, `stash` e o `gh`. Nenhum dos bloqueios é um sandbox. O que protege a tarefa é a conferência do branch ao fim do pedido: com outro branch na cópia, nada é salvo em um commit.
+
+| Agente | O que impede esses comandos em uma tarefa |
+| --- | --- |
+| **Claude Code** | A instrução e as regras de `disallowedTools` da sessão |
+| **Codex** | Só a instrução. A regra `forbidden` em `rules/braid.rules` não foi testada em uma sessão, por falta de login do Codex no Braid |
+| **Devin CLI** | Só a instrução. A regra `permissions.deny` no `config.json` não foi testada, por falta de login usado pelo Braid |
+| **Personalizado** | Só a instrução |
+
 **Sandbox do Devin.** O Devin continua local e o sandbox só restringe os comandos do agente. O Braid deixa o modo de permissão indisponível e não envia itens de plugins quando o sandbox é ativado por `--sandbox` ou por uma variável de sandbox não vazia. A configuração do agente tem precedência sobre o ambiente do app, mesmo quando está vazia. A interface recebe apenas a indicação de que o sandbox está ativo. A variável por si só não desativa a confirmação de gravações delegadas em modo Manual.
 
 - Para todo Devin local, o Braid copia da configuração da pessoa só a seção `sandbox`: os domínios permitidos e bloqueados, o modo de rede e os comandos liberados para rodar fora do sandbox. Uma organização pode exigir o sandbox mesmo sem a opção.

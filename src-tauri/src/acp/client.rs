@@ -352,6 +352,8 @@ fn is_mcp_startup_title(title: &str, starting: &[String]) -> bool {
             .is_some_and(|name| starting.iter().any(|id| id == name))
 }
 
+const ANSWER_TAIL: usize = 8 * 1024;
+
 #[derive(Default)]
 struct Turn {
     cancelled: bool,
@@ -364,10 +366,22 @@ struct Turn {
     instructions: Option<String>,
     files: BTreeSet<String>,
     tools: HashMap<String, ToolCall>,
+    /// The end of the answer, for the commit of a task. Never logged or saved.
+    answer: String,
 }
 
 impl Turn {
     fn record(&mut self, update: &Value) {
+        if update["sessionUpdate"] == "agent_message_chunk" {
+            self.answer
+                .push_str(update["content"]["text"].as_str().unwrap_or_default());
+            let mut cut = self.answer.len().saturating_sub(ANSWER_TAIL);
+            while !self.answer.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.answer.drain(..cut);
+            return;
+        }
         if !matches!(
             update["sessionUpdate"].as_str(),
             None | Some("tool_call" | "tool_call_update")
@@ -487,6 +501,8 @@ pub(crate) struct SessionServers {
     pub npx: Option<PathBuf>,
     /// Hash of the configuration of Devin in the repository that the person accepted for this connection.
     pub accepted_devin: Option<String>,
+    /// The open folder is the copy of a task.
+    pub task: bool,
 }
 
 #[derive(Default)]
@@ -1116,6 +1132,7 @@ impl Connection {
                 self.provider,
                 self.area,
                 config.permission_mode,
+                servers.task,
                 &setup,
                 &mut session_params,
             );
@@ -1469,6 +1486,7 @@ impl Connection {
                     result["stopReason"] = json!("cancelled");
                 }
                 result["braid"] = turn.summary();
+                result["braidAnswer"] = json!(turn.answer);
             }
             Ok(result)
         } else {

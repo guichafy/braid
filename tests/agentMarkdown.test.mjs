@@ -64,6 +64,16 @@ test("never shows the start of a token proposal that was cut short", () => {
   }
 });
 
+test("hides the commit block, also while it is arriving", () => {
+  for (const content of [
+    "Pronto!\n\n```braid-commit\nAdd login form\n```",
+    "Pronto!\n\n```braid-commit\nAdd login form",
+    "Pronto!\n\n```braid-com",
+  ]) {
+    for (const streaming of [true, false]) assert.equal(render(content, streaming).trim(), "<p>Pronto!</p>", content);
+  }
+});
+
 test("keeps the text after blocks opened in a list item or shown as an indented example", () => {
   assert.match(render("1. ```bash\n   npm i\n   ```\n2. Rode o projeto.\n\nFim."), /Rode o projeto\.[\s\S]*Fim\./);
   assert.match(render("Exemplo:\n\n    ```ts\n\nFim."), /Fim\./);

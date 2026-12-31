@@ -445,7 +445,7 @@ fn invalid(message: &str) -> AppError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         figma::{parser::DocumentRole, sample::generate_sample_screen_fig},
@@ -513,7 +513,7 @@ mod tests {
     }
 
     /// A project with a task open in its copy.
-    fn in_task() -> (Project, Store, WorkspaceState, Task, PathBuf) {
+    pub(in crate::workspace::task) fn in_task() -> (Project, Store, WorkspaceState, Task, PathBuf) {
         let (project, store, mut ws) = opened();
         let task = started(&project, &store, &[]);
         let copy = task.copy.clone().unwrap();
@@ -521,13 +521,13 @@ mod tests {
         (project, store, ws, task, copy)
     }
 
-    fn name_in(path: &Path) -> String {
+    pub(in crate::workspace::task) fn name_in(path: &Path) -> String {
         let mut ws = WorkspaceState::empty();
         load_document(&mut ws, path, DocumentRole::Screen).unwrap();
         ws.documents[0].pages[0].children[0].name.clone()
     }
 
-    fn edit(ws: &mut WorkspaceState, index: usize) {
+    pub(in crate::workspace::task) fn edit(ws: &mut WorkspaceState, index: usize) {
         let id = ws.documents[index].id.clone();
         let node = &mut ws.documents[index].pages[0].children[0];
         node.name = "Edited".into();

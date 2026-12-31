@@ -90,6 +90,12 @@ impl Git {
         )
     }
 
+    /// For tests, which never read the Git configuration of the computer.
+    #[cfg(test)]
+    pub(in crate::workspace) fn open_with_home(root: &Path, home: &Path) -> AppResult<Self> {
+        Self::open_in(root, Some(home.into()), None)
+    }
+
     fn open_in(
         root: &Path,
         home: Option<OsString>,
@@ -504,7 +510,7 @@ pub(super) mod tests {
     pub(in crate::workspace) struct Project {
         _temp: tempfile::TempDir,
         pub(in crate::workspace) root: PathBuf,
-        pub(super) home: PathBuf,
+        pub(in crate::workspace) home: PathBuf,
     }
 
     impl Project {
