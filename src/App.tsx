@@ -2040,7 +2040,11 @@ export default function App() {
             selection={selectedNode}
             attached={codeScreenAttached}
             onSendRequest={(request) => {
-              if (refusesRequest()) return;
+              // It goes without the field, which would say why it waits.
+              if (agentsBlocked) {
+                notify(agentsBlocked);
+                return;
+              }
               void code.send(request, null, code.session.connected ? code.session.isMock : workspace.acpConfig.useMockAgent);
               showConversation();
             }}
