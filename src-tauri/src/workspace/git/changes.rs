@@ -31,15 +31,16 @@ pub(crate) struct Changes {
     pub withheld: Vec<String>,
 }
 
-/// What `status` found. Paths are relative to `root`, the top of the work tree.
+/// What `status` found.
 struct Scan {
-    root: String,
     head: bool,
     merging: bool,
     unmerged: bool,
     /// The paths to save, and whether each one is gone from the work tree.
     paths: BTreeMap<String, bool>,
     withheld: BTreeSet<String>,
+    /// The withheld paths whose staged version goes back to the one in `HEAD`.
+    reset: BTreeSet<String>,
 }
 
 pub(crate) fn pending(git: &Git) -> AppResult<Changes> {
@@ -52,7 +53,7 @@ pub(crate) fn pending(git: &Git) -> AppResult<Changes> {
             .trim_end()
             .to_owned()
     };
-    let tree = tree(git, &scan, scan.paths.iter())?;
+    let tree = tree(git, &scan.reset, scan.paths.iter(), scan.head)?;
     Ok(Changes {
         files: between(git, &base, &tree)?,
         withheld: scan.withheld.into_iter().collect(),
@@ -89,12 +90,17 @@ pub(crate) fn is_withheld(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(&path);
     let extension = name.rsplit_once('.').map(|(_, extension)| extension);
     path.starts_with(".braid/baselines/")
-        || path.starts_with(".braid/preview-")
+        || (path.starts_with(".braid/preview-") && extension == Some("png"))
         || (name.starts_with(".env.") && name != ".env.example")
         || matches!(
             name,
             ".env"
+                | ".envrc"
                 | "id_rsa"
+                | "id_dsa"
+                | "id_ecdsa"
+                | "id_ecdsa_sk"
+                | "id_ed25519_sk"
                 | "id_ed25519"
                 | "credentials"
                 | "credentials.json"
@@ -104,7 +110,20 @@ pub(crate) fn is_withheld(path: &str) -> bool {
         )
         || matches!(
             extension,
-            Some("pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "crt" | "cer")
+            Some(
+                "env"
+                    | "pem"
+                    | "key"
+                    | "p8"
+                    | "p12"
+                    | "pfx"
+                    | "ppk"
+                    | "jks"
+                    | "keystore"
+                    | "crt"
+                    | "cer"
+                    | "der"
+            )
         )
 }
 
@@ -112,8 +131,11 @@ pub(crate) fn is_withheld(path: &str) -> bool {
 pub(crate) fn working_tree(git: &Git, changes: &Changes) -> AppResult<String> {
     let scan = scan(git)?;
     let files: HashSet<&String> = changes.files.iter().map(|change| &change.path).collect();
+    // A change that is not listed goes back to `HEAD`, also when it is already staged.
+    let others = scan.paths.keys().filter(|path| !files.contains(path));
+    let reset = scan.reset.iter().chain(others).cloned().collect();
     let paths = scan.paths.iter().filter(|(path, _)| files.contains(path));
-    tree(git, &scan, paths)
+    tree(git, &reset, paths, scan.head)
 }
 
 /// `None` with nothing to save. Finishes a merge when there is one.
@@ -124,23 +146,7 @@ pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>> {
             "Há arquivos em conflito. Resolva o conflito antes de salvar.",
         ));
     }
-    // Without paths, `reset` would unstage everything.
-    if !scan.withheld.is_empty() {
-        git.run_with(
-            &[
-                "-C",
-                &scan.root,
-                "--literal-pathspecs",
-                "reset",
-                "--quiet",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-            ],
-            &nul(scan.withheld.iter()),
-            None,
-        )?;
-    }
-    stage(git, &scan.root, scan.paths.iter(), None)?;
+    update(git, &scan.reset, scan.paths.iter(), None)?;
     if !scan.merging && git.ask(&["diff", "--cached", "--quiet"])?.is_some() {
         return Ok(None);
     }
@@ -160,29 +166,17 @@ pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>> {
 }
 
 fn scan(git: &Git) -> AppResult<Scan> {
-    let root = git.text(&["rev-parse", "--show-toplevel"])?;
     let exists = |name| git.ask(&["rev-parse", "--verify", "--quiet", name]);
     let head = exists("HEAD")?.is_some();
     let merging = exists("MERGE_HEAD")?.is_some();
-    // During a merge, what is staged as the other side has it is history, not a local file.
-    let ours = if merging {
-        let output = git.run(&[
-            "diff",
-            "--cached",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            "MERGE_HEAD",
-        ])?;
-        Some(
-            output
-                .split(|byte| *byte == 0)
-                .map(<[u8]>::to_vec)
-                .collect::<HashSet<_>>(),
-        )
-    } else {
-        None
-    };
+    // The index differs from each of these in the paths of its set.
+    let merged = if merging { merged(git)? } else { Vec::new() };
+    // Marked to be left as they are in the index, whether or not they are on disk.
+    let tagged = git.run(&["ls-files", "-t", "-z"])?;
+    let skipped: HashSet<&[u8]> = tagged
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| entry.strip_prefix(b"S "))
+        .collect();
     let status = git.run(&[
         "status",
         "--porcelain=v2",
@@ -196,7 +190,7 @@ fn scan(git: &Git) -> AppResult<Scan> {
         unmerged: false,
         paths: BTreeMap::new(),
         withheld: BTreeSet::new(),
-        root,
+        reset: BTreeSet::new(),
     };
     for entry in status.split(|byte| *byte == 0).filter(|e| !e.is_empty()) {
         let entry = utf8(entry)?;
@@ -204,7 +198,9 @@ fn scan(git: &Git) -> AppResult<Scan> {
         let (skip, mode) = match entry.as_bytes()[0] {
             b'1' => (8, Some(5)),
             b'u' => (10, Some(6)),
-            _ => (1, None),
+            b'?' => (1, None),
+            // Headers, such as the number of stashes.
+            _ => continue,
         };
         let fields: Vec<&str> = entry.splitn(skip + 1, ' ').collect();
         let path = *fields.get(skip).ok_or_else(super::failed)?;
@@ -213,14 +209,22 @@ fn scan(git: &Git) -> AppResult<Scan> {
         // A gitlink, or a folder with its own repository, which would become one.
         let nested = path.ends_with('/')
             || (entry.starts_with('1') && (fields[4] == "160000" || fields[5] == "160000"));
-        let incoming = entry.starts_with('1')
-            && fields[1].ends_with('.')
-            && ours
-                .as_ref()
-                .is_some_and(|ours| !ours.contains(path.as_bytes()));
-        if nested || (!incoming && withheld(&scan.root, path)) {
-            scan.withheld.insert(path.to_owned());
-        } else {
+        if nested || withheld(&git.root, path) {
+            let staged = mode.is_some() && !fields[1].starts_with('.');
+            // What a merge made of the two sides is history, not a local file.
+            let accepted = !nested
+                && staged
+                && entry.starts_with('1')
+                && merged
+                    .iter()
+                    .any(|differs| !differs.contains(path.as_bytes()));
+            if !accepted || !fields[1].ends_with('.') {
+                scan.withheld.insert(path.to_owned());
+            }
+            if staged && !accepted {
+                scan.reset.insert(path.to_owned());
+            }
+        } else if !skipped.contains(path.as_bytes()) {
             // A file removed from the index only shows twice: gone, and then untracked.
             let entry = scan.paths.entry(path.to_owned()).or_insert(gone);
             *entry &= gone;
@@ -229,13 +233,47 @@ fn scan(git: &Git) -> AppResult<Scan> {
     Ok(scan)
 }
 
-fn withheld(root: &str, path: &str) -> bool {
+/// Where the index differs from `MERGE_HEAD`, and from what Git merges by itself without a
+/// conflict. The latter needs Git 2.38; without it, only the two sides are accepted.
+fn merged(git: &Git) -> AppResult<Vec<HashSet<Vec<u8>>>> {
+    let differs = |rev: &str| -> AppResult<HashSet<Vec<u8>>> {
+        let output = git.run(&["diff", "--cached", "--name-only", "--no-renames", "-z", rev])?;
+        Ok(output
+            .split(|byte| *byte == 0)
+            .map(<[u8]>::to_vec)
+            .collect())
+    };
+    let mut merged = vec![differs("MERGE_HEAD")?];
+    let (status, output) = git.execute(
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-z",
+            "HEAD",
+            "MERGE_HEAD",
+        ],
+        b"",
+        None,
+    )?;
+    // Status 1 is a merge with conflicts: the tree, and then the files that have them.
+    if matches!(status.code(), Some(0 | 1)) {
+        let mut fields = output.split(|byte| *byte == 0);
+        let mut automatic = differs(utf8(fields.next().unwrap_or_default())?)?;
+        automatic.extend(fields.map(<[u8]>::to_vec));
+        merged.push(automatic);
+    }
+    Ok(merged)
+}
+
+fn withheld(root: &Path, path: &str) -> bool {
     is_withheld(path)
         || (path
             .rsplit('/')
             .next()
             .is_some_and(|name| name.eq_ignore_ascii_case(".npmrc"))
-            && has_credential(Path::new(root), path))
+            && has_credential(root, path))
 }
 
 /// Whatever cannot be read counts as a credential.
@@ -247,35 +285,82 @@ fn has_credential(root: &Path, path: &str) -> bool {
     match File::open(file).and_then(|file| file.take(NPMRC_LIMIT + 1).read_to_end(&mut bytes)) {
         Err(error) => error.kind() != io::ErrorKind::NotFound,
         Ok(_) if bytes.len() as u64 > NPMRC_LIMIT => true,
-        Ok(_) => String::from_utf8_lossy(&bytes).lines().any(|line| {
-            let line = line.trim_start();
-            !line.starts_with(['#', ';'])
-                && line
-                    .split_once('=')
-                    .is_some_and(|(key, _)| key.contains("_auth") || key.contains("_password"))
+        Ok(_) => std::str::from_utf8(&bytes).map_or(true, |text| {
+            text.lines().any(|line| {
+                let line = line.trim_start();
+                !line.starts_with(['#', ';'])
+                    && line
+                        .split_once('=')
+                        .is_some_and(|(key, _)| key.contains("_auth") || key.contains("_password"))
+            })
         }),
     }
 }
 
-/// The tree of `HEAD` with `paths` taken from the work tree, built in an index of its own.
+/// The tree that `update` would leave, made on a copy of the index, which keeps what only it
+/// knows: modes, flags and file times.
 fn tree<'a>(
     git: &Git,
-    scan: &Scan,
+    reset: &BTreeSet<String>,
     paths: impl Iterator<Item = (&'a String, &'a bool)> + Clone,
+    head: bool,
 ) -> AppResult<String> {
     let folder = tempfile::tempdir()?;
     let index = folder.path().join("index");
-    let start = if scan.head { "HEAD" } else { "--empty" };
-    git.run_with(&["read-tree", start], b"", Some(&index))?;
-    stage(git, &scan.root, paths, Some(&index))?;
+    copy_index(git, &index, head)?;
+    update(git, reset, paths, Some(&index))?;
     let tree = git.run_with(&["write-tree"], b"", Some(&index))?;
     Ok(String::from_utf8_lossy(&tree).trim_end().to_owned())
+}
+
+fn copy_index(git: &Git, to: &Path, head: bool) -> AppResult<()> {
+    let output = git.run(&["rev-parse", "--git-path", "index"])?;
+    // Only the line break: the folder may end in a space.
+    let path = utf8(output.strip_suffix(b"\n").unwrap_or(&output))?;
+    match File::open(git.root.join(path)) {
+        Ok(mut from) => {
+            let mut copy = File::create(to)?;
+            io::copy(&mut from, &mut copy)?;
+            // Git trusts a file time only when it is older than the index.
+            copy.set_modified(from.metadata()?.modified()?)?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if head {
+                git.run_with(&["read-tree", "HEAD"], b"", Some(to))?;
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
+/// Puts `reset` back as in `HEAD`, and takes `paths` from the work tree.
+fn update<'a>(
+    git: &Git,
+    reset: &BTreeSet<String>,
+    paths: impl Iterator<Item = (&'a String, &'a bool)> + Clone,
+    index: Option<&Path>,
+) -> AppResult<()> {
+    // Without paths, `reset` would unstage everything.
+    if !reset.is_empty() {
+        git.run_with(
+            &[
+                "--literal-pathspecs",
+                "reset",
+                "--quiet",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            &nul(reset.iter()),
+            index,
+        )?;
+    }
+    stage(git, paths, index)
 }
 
 /// Exactly these files: `add` would also take what is inside a path that is now a folder.
 fn stage<'a>(
     git: &Git,
-    root: &str,
     paths: impl Iterator<Item = (&'a String, &'a bool)> + Clone,
     index: Option<&Path>,
 ) -> AppResult<()> {
@@ -288,7 +373,7 @@ fn stage<'a>(
         if input.is_empty() {
             continue;
         }
-        let mut args = vec!["-C", root, "update-index"];
+        let mut args = vec!["update-index"];
         args.extend(flags);
         args.extend(["-z", "--stdin"]);
         git.run_with(&args, &input, index)?;
@@ -366,6 +451,15 @@ mod tests {
             ".git-credentials",
             ".braid/baselines/k.json",
             ".braid/preview-1.png",
+            "id_ecdsa",
+            "id_dsa",
+            "id_ecdsa_sk",
+            "id_ed25519_sk",
+            "AuthKey.p8",
+            "x.ppk",
+            "x.der",
+            ".envrc",
+            "deploy/prod.env",
         ] {
             assert!(is_withheld(path), "{path}");
         }
@@ -376,6 +470,7 @@ mod tests {
             ".gitignore",
             ".braid/design-systems.json",
             ".github/workflows/ci.yml",
+            ".braid/preview-config.json",
             "src/keyboard.key.ts",
         ] {
             assert!(!is_withheld(path), "{path}");
@@ -492,9 +587,11 @@ mod tests {
     fn working_tree_leaves_the_folder_and_its_index_alone() {
         let project = Project::new();
         project.configure("[core]\n\tautocrlf = true");
-        for path in ["a", "b", "old"] {
+        for path in [".same", "a", "b", "old"] {
             write(&project, path, "x\n");
         }
+        // Without conversion, so that Git can tell it is unchanged and note its new times.
+        write(&project, ".gitattributes", ".same -text\n");
         let git = project.open().unwrap();
         commit_all(&git, "first");
         let head = git.text(&["rev-parse", "HEAD"]).unwrap();
@@ -510,15 +607,21 @@ mod tests {
             fs::set_permissions(project.root.join("new"), fs::Permissions::from_mode(0o755))
                 .unwrap();
         }
-        let state = || {
-            let status = git.text(&["status", "--porcelain=v2"]).unwrap();
-            let index = fs::read(project.root.join(".git/index")).unwrap();
-            (Sha256::digest(index).to_vec(), status)
-        };
-        let before = state();
+        let status = || git.text(&["status", "--porcelain=v2"]).unwrap();
+        let index = || Sha256::digest(fs::read(project.root.join(".git/index")).unwrap()).to_vec();
+        let listed = status();
+        // The same content with other times: `status` would rewrite the index to note them.
+        fs::File::options()
+            .write(true)
+            .open(project.root.join(".same"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        let before = index();
         let changes = pending(&git).unwrap();
         let tree = working_tree(&git, &changes).unwrap();
-        assert_eq!(state(), before);
+        assert_eq!(status(), listed);
+        assert_eq!(index(), before);
         assert_eq!(
             summary(&between(&git, &head, &tree).unwrap()),
             [
@@ -664,39 +767,154 @@ mod tests {
         assert_eq!(content(&git, &format!("{id}:.env")), "theirs");
     }
 
+    /// `first` on the current branch and on `side`, then `theirs` and `mine` on top of each.
+    fn diverge(project: &Project, git: &Git, theirs: &[(&str, &str)], mine: &[(&str, &str)]) {
+        commit_all(git, "first");
+        let branch = git.text(&["symbolic-ref", "--short", "HEAD"]).unwrap();
+        git.run(&["checkout", "--quiet", "-b", "side"]).unwrap();
+        for (path, text) in theirs {
+            write(project, path, text);
+        }
+        commit_all(git, "theirs");
+        git.run(&["checkout", "--quiet", &branch]).unwrap();
+        for (path, text) in mine {
+            write(project, path, text);
+        }
+        commit_all(git, "mine");
+    }
+
     #[test]
-    fn a_project_in_a_subfolder_saves_the_whole_repository() {
+    fn a_merge_keeps_what_git_merged_of_a_withheld_file() {
         let project = Project::new();
-        write(&project, "outside", "x");
-        write(&project, "app/inside", "x");
-        write(&project, "app/.env", "secret");
-        let git = Git::open_in(
-            &project.root.join("app"),
-            Some(project.home.clone().into()),
-            None,
-        )
-        .unwrap();
-        git.run(&["add", ".env"]).unwrap();
-        assert_eq!(pending(&git).unwrap().withheld, ["app/.env"]);
+        let lines = |first: &str, last: &str| format!("{first}\n1\n2\n3\n4\n5\n{last}\n");
+        for path in [".env", "theirs.pem", "ours.pem", "agent.pem", "a"] {
+            write(&project, path, &lines("old", "old"));
+        }
+        let git = project.open().unwrap();
+        let (new_first, new_last) = (lines("new", "old"), lines("old", "new"));
+        diverge(
+            &project,
+            &git,
+            &[
+                (".env", &new_first),
+                ("theirs.pem", "theirs"),
+                ("a", "theirs"),
+            ],
+            &[(".env", &new_last), ("ours.pem", "ours"), ("a", "mine")],
+        );
+        // A conflict elsewhere must not hide what merged cleanly.
+        assert!(git.run(&["merge", "side"]).is_err());
+        write(&project, "a", "both");
+        write(&project, "agent.pem", "secret");
+        git.run(&["add", "a", "agent.pem"]).unwrap();
+        let changes = pending(&git).unwrap();
+        assert_eq!(changes.withheld, ["agent.pem"]);
+        assert_eq!(
+            summary(&changes.files),
+            [".env", "a", "theirs.pem"].map(|path| (path, Kind::Modified))
+        );
+        let tree = working_tree(&git, &changes).unwrap();
         let id = save(&git);
         assert_eq!(
-            files(&project.open().unwrap(), &id),
-            ["app/inside", "outside"]
+            git.text(&["rev-parse", &format!("{id}^{{tree}}")]).unwrap(),
+            tree
+        );
+        assert_eq!(
+            content(&git, &format!("{id}:.env")),
+            lines("new", "new").trim_end()
+        );
+        assert_eq!(content(&git, &format!("{id}:theirs.pem")), "theirs");
+        assert_eq!(content(&git, &format!("{id}:ours.pem")), "ours");
+        assert_eq!(
+            content(&git, &format!("{id}:agent.pem")),
+            lines("old", "old").trim_end()
         );
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_verbose_commit_runs_no_textconv() {
+    fn a_merge_keeps_the_files_outside_a_sparse_checkout() {
         let project = Project::new();
-        project.configure("[commit]\n\tverbose = true\n[diff \"x\"]\n\ttextconv = touch ran; cat");
-        write(&project, ".gitattributes", "* diff=x\n");
+        write(&project, "a", "x");
+        write(&project, "out/b", "x");
+        let git = project.open().unwrap();
+        diverge(
+            &project,
+            &git,
+            &[("out/b", "theirs"), ("out/new", "theirs")],
+            &[("a", "mine")],
+        );
+        git.run(&["sparse-checkout", "set", "--no-cone", "/*", "!/out/"])
+            .unwrap();
+        assert!(!project.root.join("out").exists());
+        git.run(&["merge", "--no-commit", "side"]).unwrap();
+        let changes = pending(&git).unwrap();
+        assert_eq!(
+            summary(&changes.files),
+            [("out/b", Kind::Modified), ("out/new", Kind::Added)]
+        );
+        let tree = working_tree(&git, &changes).unwrap();
+        let id = save(&git);
+        assert_eq!(
+            git.text(&["rev-parse", &format!("{id}^{{tree}}")]).unwrap(),
+            tree
+        );
+        assert_eq!(files(&git, &id), ["a", "out/b", "out/new"]);
+        assert_eq!(content(&git, &format!("{id}:out/b")), "theirs");
+    }
+
+    #[test]
+    fn a_file_marked_as_skipped_is_not_a_change() {
+        let project = Project::new();
+        write(&project, "a", "x");
         let git = project.open().unwrap();
         commit_all(&git, "first");
-        write(&project, ".gitattributes", "* diff=x\n\n");
-        git.run(&["add", "."]).unwrap();
-        // Without a message Git gives up, after filling the template.
-        assert!(git.run(&["commit"]).is_err());
-        assert!(!project.root.join("ran").exists());
+        git.run(&["update-index", "--skip-worktree", "a"]).unwrap();
+        fs::remove_file(project.root.join("a")).unwrap();
+        let changes = pending(&git).unwrap();
+        assert!(changes.files.is_empty());
+        assert_eq!(files(&git, &working_tree(&git, &changes).unwrap()), ["a"]);
+        assert!(commit(&git, "nothing").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_staged_mode_is_kept_where_the_folder_has_none() {
+        let project = Project::new();
+        project.configure("[core]\n\tfileMode = false");
+        write(&project, "a", "x");
+        let git = project.open().unwrap();
+        commit_all(&git, "first");
+        git.run(&["update-index", "--chmod=+x", "a"]).unwrap();
+        let changes = pending(&git).unwrap();
+        assert_eq!(summary(&changes.files), [("a", Kind::Modified)]);
+        let tree = working_tree(&git, &changes).unwrap();
+        let id = save(&git);
+        assert_eq!(
+            git.text(&["rev-parse", &format!("{id}^{{tree}}")]).unwrap(),
+            tree
+        );
+        assert!(git
+            .text(&["ls-tree", &id, "a"])
+            .unwrap()
+            .starts_with("100755 "));
+    }
+
+    #[test]
+    fn header_lines_of_status_are_not_files() {
+        let project = Project::new();
+        write(&project, "a", "x");
+        let git = project.open().unwrap();
+        commit_all(&git, "first");
+        git.run(&["update-ref", "--create-reflog", "refs/stash", "HEAD"])
+            .unwrap();
+        project.configure("[status]\n\tshowStash = true");
+        assert!(scan(&project.open().unwrap()).unwrap().paths.is_empty());
+    }
+
+    #[test]
+    fn an_npmrc_that_is_not_text_is_withheld() {
+        let project = Project::new();
+        fs::write(project.root.join(".npmrc"), b"a=\xff\n").unwrap();
+        let changes = pending(&project.open().unwrap()).unwrap();
+        assert_eq!(changes.withheld, [".npmrc"]);
     }
 }
