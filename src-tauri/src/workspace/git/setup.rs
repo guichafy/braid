@@ -3,17 +3,18 @@
 use super::{changes, invalid, Git, Opened};
 use crate::{
     error::{AppError, AppResult},
-    fs_atomic::create_file,
+    fs_atomic::{create_file, replace_file},
     workspace::iteration::{blocking, root},
     ManagedAppState,
 };
 use serde::Serialize;
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::SystemTime};
 use tauri::State;
 
 /// Proposed when the project has no `.gitignore`.
 const IGNORE: &str = "node_modules/\ndist/\nbuild/\ncoverage/\n.vite/\n*.tsbuildinfo\n.env\n.env.*\n!.env.example\n.braid/baselines/\n.DS_Store\n";
 const SHOWN: usize = 200;
+const INSIDE: &str = "Esta pasta faz parte de outro repositório. O Git não pode ser iniciado aqui.";
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Identity {
@@ -57,13 +58,12 @@ pub(crate) async fn project_git(state: State<'_, ManagedAppState>) -> AppResult<
 pub(crate) async fn init_project_git(
     name: Option<String>,
     email: Option<String>,
-    ignore: bool,
     confirmed: bool,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<ProjectGit> {
     let _turn = state.reserve_turn()?;
     let repo = root(&state)?;
-    blocking(move || init(Git::discover(&repo), name, email, ignore, confirmed)).await
+    blocking(move || init(Git::discover(&repo), name, email, confirmed)).await
 }
 
 fn inspect(opened: AppResult<Opened>) -> AppResult<ProjectGit> {
@@ -86,31 +86,32 @@ fn init(
     opened: AppResult<Opened>,
     name: Option<String>,
     email: Option<String>,
-    ignore: bool,
     confirmed: bool,
 ) -> AppResult<ProjectGit> {
     if !confirmed {
         return Err(invalid("Confirme antes de iniciar o Git neste projeto."));
     }
     let Opened::Root(git) = opened? else {
-        return Err(invalid(
-            "Esta pasta faz parte de outro repositório. O Git não pode ser iniciado aqui.",
-        ));
+        return Err(invalid(INSIDE));
     };
     match state(&git)? {
         ProjectGit::Missing {
-            total,
+            files,
             lacks_ignore,
             ..
         } => {
-            if total == 0 {
+            // The proposed `.gitignore` alone is nothing to commit.
+            if files
+                .iter()
+                .all(|file| lacks_ignore && file == ".gitignore")
+            {
                 return Err(nothing());
             }
-            create(&git, name, email, ignore && lacks_ignore)?;
+            create(&git, name, email, lacks_ignore)?;
         }
         ProjectGit::Ready { .. } => save_identity(&git, name, email)?,
         ProjectGit::Blocked { reason } => return Err(invalid(&reason)),
-        ProjectGit::Inside { .. } => unreachable!("only `inspect` answers it"),
+        ProjectGit::Inside { .. } => return Err(invalid(INSIDE)),
     }
     state(&git)
 }
@@ -139,6 +140,12 @@ fn state(git: &Git) -> AppResult<ProjectGit> {
             .map(|name| String::from_utf8_lossy(&name).trim_end().to_owned());
         return Ok(ProjectGit::Ready { branch, identity });
     }
+    // An orphan branch: a "first" commit would start a second history.
+    if repository && !git.run(&["rev-list", "-n", "1", "--all"])?.is_empty() {
+        return Ok(ProjectGit::Blocked {
+            reason: "O branch atual não tem commits, mas o repositório já tem histórico. Volte para um branch com commits para usar o Git pelo Braid.".into(),
+        });
+    }
     let lacks_ignore = git.root.join(".gitignore").symlink_metadata().is_err();
     let (mut files, withheld) = first_commit(git, repository, lacks_ignore)?;
     let total = files.len();
@@ -155,18 +162,10 @@ fn state(git: &Git) -> AppResult<ProjectGit> {
 /// Why Braid does not use Git here.
 fn blocker(git: &Git, bare: Option<bool>) -> AppResult<Option<&'static str>> {
     const SUBMODULES: &str = "Projetos com submódulos ainda não são aceitos pelo Braid.";
-    match bare {
-        Some(true) => {
-            return Ok(Some(
-                "Este repositório é do tipo bare, sem pasta de trabalho, e o Braid não o aceita.",
-            ))
-        }
-        None if git.root.join(".git").symlink_metadata().is_ok() => {
-            return Ok(Some(
-                "O Git não conseguiu ler o repositório desta pasta. Confira a pasta .git.",
-            ))
-        }
-        _ => {}
+    if bare == Some(true) {
+        return Ok(Some(
+            "Este repositório é do tipo bare, sem pasta de trabalho, e o Braid não o aceita.",
+        ));
     }
     if git.root.join(".gitmodules").symlink_metadata().is_ok() {
         return Ok(Some(SUBMODULES));
@@ -226,15 +225,27 @@ fn first_commit(
     }
     fs::create_dir_all(empty.join("info"))?;
     fs::write(empty.join("info/exclude"), exclude)?;
-    let output = git.run(&[
-        &format!("--git-dir={}", utf8(&empty)?),
-        // The project, where Git already runs.
-        "--work-tree=.",
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-    ])?;
+    // The empty repository does not read the options of this one.
+    let own = git.ask(&["config", "--type=path", "--get", "core.excludesFile"])?;
+    let own = own
+        .map(|path| {
+            let path = changes::utf8(path.strip_suffix(b"\n").unwrap_or(&path))?;
+            AppResult::Ok(format!("core.excludesFile={path}"))
+        })
+        .transpose()?;
+    let git_dir = format!("--git-dir={}", utf8(&empty)?);
+    let mut base = Vec::new();
+    if let Some(option) = &own {
+        base.extend(["-c", option.as_str()]);
+    }
+    // The project, where Git already runs.
+    base.extend([git_dir.as_str(), "--work-tree=."]);
+    let list = [
+        &base[..],
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    ]
+    .concat();
+    let output = git.run(&list)?;
     let (mut files, mut withheld) = (Vec::new(), Vec::new());
     for path in output.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
         let path = changes::utf8(path)?;
@@ -245,13 +256,31 @@ fn first_commit(
             files.push(path.to_owned());
         }
     }
+    // The proposed one does not exist yet, and the person's own rules may cover it.
+    let ignored = [
+        &base[..],
+        &["check-ignore", "-q", "--no-index", ".gitignore"],
+    ]
+    .concat();
+    if lacks_ignore && git.ask(&ignored)?.is_none() {
+        files.push(".gitignore".to_owned());
+        files.sort();
+    }
     Ok((files, withheld))
 }
 
-/// `git init`, the ignore file, the identity and the first commit, or none of them.
+/// `git init`, the ignore file, the identity and the first commit. On failure, what was created
+/// goes away and the index comes back; an identity saved in an existing repository stays.
 fn create(git: &Git, name: Option<String>, email: Option<String>, ignore: bool) -> AppResult<()> {
     let repository = git.root.join(".git");
     let existed = repository.symlink_metadata().is_ok();
+    let index = if existed {
+        let path = git.git_path("index")?;
+        let before = read_index(&path)?;
+        Some((path, before))
+    } else {
+        None
+    };
     let ignore_file = git.root.join(".gitignore");
     let mut wrote = false;
     let result = (|| {
@@ -264,6 +293,21 @@ fn create(git: &Git, name: Option<String>, email: Option<String>, ignore: bool) 
             wrote = true;
         }
         save_identity(git, name, email)?;
+        // What was staged before the rules leaves the index; the files stay.
+        let ignored = git.run(&[
+            "ls-files",
+            "--cached",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+        ])?;
+        if !ignored.is_empty() {
+            git.run_with(
+                &["update-index", "--force-remove", "-z", "--stdin"],
+                &ignored,
+                None,
+            )?;
+        }
         changes::commit(git, "Start project")?.ok_or_else(nothing)?;
         Ok(())
     })();
@@ -272,11 +316,34 @@ fn create(git: &Git, name: Option<String>, email: Option<String>, ignore: bool) 
         if wrote {
             let _ = fs::remove_file(ignore_file);
         }
-        if !existed {
-            let _ = fs::remove_dir_all(repository);
+        match index {
+            Some((path, before)) => drop(restore_index(&path, before)),
+            None => drop(fs::remove_dir_all(repository)),
         }
     }
     result
+}
+
+/// The bytes and the time of the index, which Git compares with the times of the files.
+type Index = Option<(Vec<u8>, SystemTime)>;
+
+fn read_index(path: &Path) -> AppResult<Index> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some((bytes, fs::metadata(path)?.modified()?))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn restore_index(path: &Path, before: Index) -> std::io::Result<()> {
+    let Some((bytes, modified)) = before else {
+        return fs::remove_file(path);
+    };
+    replace_file(path, &bytes)?;
+    fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(modified)
 }
 
 /// Saves in this repository what the person does not have configured yet.
@@ -346,7 +413,6 @@ mod tests {
             name.map(str::to_owned),
             email.map(str::to_owned),
             true,
-            true,
         )
     }
 
@@ -385,8 +451,8 @@ mod tests {
         else {
             panic!("not missing")
         };
-        // `a`, `.env.example` and `src/`.
-        assert_eq!((total, files.len()), (252, 200));
+        // `.gitignore`, `.env.example`, `a` and `src/`.
+        assert_eq!((total, files.len()), (253, 200));
         assert!(files.iter().all(|file| !file.starts_with("node_modules")));
         assert_eq!(withheld, ["site.pem"]);
         assert!(lacks_ignore);
@@ -404,7 +470,7 @@ mod tests {
             panic!("not inside")
         };
         assert_eq!(Path::new(&root).canonicalize().unwrap(), project.root);
-        let error = init(discover(&project, &app), None, None, true, true).unwrap_err();
+        let error = init(discover(&project, &app), None, None, true).unwrap_err();
         assert!(error.to_string().contains("outro repositório"));
         assert!(!app.join(".git").exists());
     }
@@ -482,7 +548,7 @@ mod tests {
         write(&project, ".env", "secret");
         write(&project, "site.pem", "secret");
         let before = global(&project);
-        let denied = init(discover(&project, &project.root), None, None, true, false);
+        let denied = init(discover(&project, &project.root), None, None, false);
         assert!(denied.is_err() && !project.root.join(".git").exists());
         let state = start(&project, Some("Other"), None).unwrap();
         assert!(
@@ -542,7 +608,7 @@ mod tests {
         let ProjectGit::Missing { files, .. } = look(&project) else {
             panic!("not missing")
         };
-        assert_eq!(files, ["a"]);
+        assert_eq!(files, [".gitignore", "a"]);
         start(&project, None, None).unwrap();
         assert_eq!(git(&project, &["symbolic-ref", "--short", "HEAD"]), "trunk");
         assert_eq!(git(&project, &["log", "--format=%s"]), "Start project");
@@ -591,7 +657,7 @@ mod tests {
     #[test]
     fn a_failure_removes_only_what_was_created() {
         let project = folder();
-        // Refused after `git init` and the ignore file.
+        // Without an identity: refused after `git init` and the ignore file, before the commit.
         fs::write(project.home.join(".gitconfig"), "").unwrap();
         assert!(start(&project, None, None).is_err());
         assert!(!project.root.join(".git").exists());
@@ -605,6 +671,154 @@ mod tests {
         assert!(start(&project, None, None).is_err());
         assert!(project.root.join(".git").is_dir());
         assert!(project.root.join(".gitignore").is_file());
+    }
+
+    /// What `project_git` lists is what the first commit has.
+    fn committed_as_listed(project: &Project) -> Vec<String> {
+        let ProjectGit::Missing { files, total, .. } = look(project) else {
+            panic!("not missing")
+        };
+        assert_eq!(total, files.len());
+        start(project, None, None).unwrap();
+        let tree = git(project, &["ls-tree", "-r", "--name-only", "HEAD"]);
+        assert_eq!(tree.lines().collect::<Vec<_>>(), files);
+        files
+    }
+
+    #[test]
+    fn the_first_commit_has_what_was_listed() {
+        let project = folder();
+        for path in ["node_modules/x", ".env", "site.pem"] {
+            write(&project, path, "x");
+        }
+        assert_eq!(committed_as_listed(&project), [".gitignore", "a"]);
+
+        // Staged before the first commit, ignore rules or not.
+        let project = Project::new();
+        for path in ["a", "node_modules/x", ".env", "site.pem", "mine"] {
+            write(&project, path, "x");
+        }
+        fs::write(project.root.join(".git/info/exclude"), "mine\n").unwrap();
+        git(&project, &["add", "-f", "."]);
+        assert_eq!(committed_as_listed(&project), [".gitignore", "a"]);
+        for path in ["node_modules/x", ".env", "site.pem", "mine"] {
+            assert!(project.root.join(path).is_file(), "{path}");
+        }
+
+        let project = Project::new();
+        for path in ["a", "secret/b", "kept"] {
+            write(&project, path, "x");
+        }
+        write(&project, "rules", "secret/\n");
+        project.configure("[core]\n\texcludesFile = rules");
+        assert_eq!(
+            committed_as_listed(&project),
+            [".gitignore", "a", "kept", "rules"]
+        );
+
+        // Ignored by the person, so neither listed nor committed.
+        let project = folder();
+        write(&project, "global", ".gitignore\nglobal\n");
+        let path = project.root.join("global");
+        let config = String::from_utf8(global(&project)).unwrap();
+        fs::write(
+            project.home.join(".gitconfig"),
+            format!("{config}[core]\n\texcludesFile = {}\n", path.display()),
+        )
+        .unwrap();
+        assert_eq!(committed_as_listed(&project), ["a"]);
+    }
+
+    #[test]
+    fn a_repository_that_git_cannot_read_is_never_nested() {
+        let project = folder();
+        write(&project, "app/a", "x");
+        // Stands in for a repository of another owner, which Git also refuses to read.
+        write(&project, ".git", "gitdir: /nowhere\n");
+        let app = project.root.join("app");
+        let ProjectGit::Inside { root } = inspect(discover(&project, &app)).unwrap() else {
+            panic!("not inside")
+        };
+        assert_eq!(Path::new(&root), project.root);
+        assert!(Git::open_in(&app, Some(project.home.clone().into()), None).is_err());
+        assert!(init(discover(&project, &app), None, None, true).is_err());
+        assert!(!app.join(".git").exists());
+        assert!(reason(&project).contains("ler o repositório"));
+        assert!(project.open().is_err());
+    }
+
+    #[test]
+    fn a_subfolder_of_a_bare_or_unsafe_repository_is_inside_it() {
+        let bare = folder();
+        bare.open()
+            .unwrap()
+            .run(&["init", "--quiet", "--bare"])
+            .unwrap();
+        let unsafe_one = Project::new();
+        unsafe_one.configure("[filter \"x\"]\n\tclean = run-me");
+        for project in [bare, unsafe_one] {
+            write(&project, "app/a", "x");
+            let app = project.root.join("app");
+            let ProjectGit::Inside { root } = inspect(discover(&project, &app)).unwrap() else {
+                panic!("not inside")
+            };
+            assert_eq!(Path::new(&root), project.root);
+            assert!(Git::open_in(&app, Some(project.home.clone().into()), None).is_err());
+        }
+    }
+
+    #[test]
+    fn an_orphan_branch_of_a_repository_with_history_is_blocked() {
+        let project = Project::new();
+        write(&project, "a", "x");
+        commit(&project.open().unwrap(), "first");
+        git(&project, &["checkout", "--quiet", "--orphan", "other"]);
+        assert!(reason(&project).contains("histórico"));
+        assert!(start(&project, None, None).is_err());
+        assert_eq!(git(&project, &["rev-list", "--all", "--count"]), "1");
+    }
+
+    #[test]
+    fn a_failed_commit_leaves_the_folder_as_it_was() {
+        // Git accepts the configuration and refuses the name only when it commits.
+        let project = folder();
+        fs::write(project.home.join(".gitconfig"), "").unwrap();
+        assert!(start(&project, Some(",;"), Some("a@b")).is_err());
+        assert!(!project.root.join(".git").exists());
+        assert!(!project.root.join(".gitignore").exists());
+
+        // A repository that was there keeps its index, byte for byte.
+        let project = Project::new();
+        write(&project, "a", "x");
+        write(&project, "node_modules/x", "x");
+        git(&project, &["add", "."]);
+        let branch = git(&project, &["symbolic-ref", "HEAD"]);
+        write(&project, &format!(".git/{branch}.lock"), "");
+        let index = project.root.join(".git/index");
+        let before = (
+            fs::read(&index).unwrap(),
+            index.metadata().unwrap().modified().unwrap(),
+        );
+        assert!(start(&project, None, None).is_err());
+        assert_eq!(
+            (
+                fs::read(&index).unwrap(),
+                index.metadata().unwrap().modified().unwrap()
+            ),
+            before
+        );
+        assert!(project.root.join(".git").is_dir());
+        assert!(!project.root.join(".gitignore").exists());
+    }
+
+    #[test]
+    fn a_failed_commit_without_an_index_leaves_none() {
+        let project = Project::new();
+        write(&project, "a", "x");
+        let branch = git(&project, &["symbolic-ref", "HEAD"]);
+        write(&project, &format!(".git/{branch}.lock"), "");
+        assert!(start(&project, None, None).is_err());
+        assert!(!project.root.join(".git/index").exists());
     }
 
     #[test]

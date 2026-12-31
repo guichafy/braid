@@ -459,8 +459,8 @@ export const api = {
   switchCodeExperiment: (action: "start" | "apply" | "discard" | "discardWithoutReview", revision: string | null, fromOrigin: boolean) =>
     invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("switch_code_experiment", { action, revision, fromOrigin, confirmed: true }),
   projectGit: () => invoke<ProjectGit>("project_git"),
-  initProjectGit: (name: string | null, email: string | null, ignore: boolean) =>
-    invoke<ProjectGit>("init_project_git", { name, email, ignore, confirmed: true }),
+  initProjectGit: (name: string | null, email: string | null) =>
+    invoke<ProjectGit>("init_project_git", { name, email, confirmed: true }),
   setTargetRepository: (repoPath: string) =>
     afterSharedPage(() => invokeWorkspace("set_target_repository", { repoPath })),
   inspectFastRefresh: () => invoke<FastRefreshPlan | null>("inspect_fast_refresh"),
