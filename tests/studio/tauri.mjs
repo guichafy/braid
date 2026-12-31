@@ -111,19 +111,41 @@ export function installTauri() {
       throw "Invalid input: A cópia desta tarefa foi apagada. Abra a tarefa de novo para recriá-la antes de salvar ou sair.";
     }
   };
+  // The update of each task, by id. What the next one stops at is in `window.updateConflicts`, and `window.baseNews` is
+  // for a base that brings something and stops at nothing. `window.solvedFiles` are the text files without markers now,
+  // and `window.editedFiles` what was written since the update and is in none of its sides.
+  const updates = () => (window.taskUpdates ??= {});
+  const bringBase = (id) => {
+    const found = (window.updateConflicts ?? []).map((item) => ({ inTask: true, inBase: true, ...item }));
+    if (!found.length && !window.baseNews) return false;
+    updates()[id] = { found, left: found };
+    window.updateConflicts = [];
+    window.baseNews = false;
+    return true;
+  };
+  // As `settle` of `task/finish.rs`: text without markers is staged, and with nothing left the update is over.
+  const settleUpdate = (id) => {
+    const update = updates()[id];
+    update.left = update.left.filter(({ path, kind }) => kind !== "text" || !window.solvedFiles?.includes(path));
+    if (!update.left.length) delete updates()[id];
+    return structuredClone(update.left);
+  };
+  // The `.fig` files of the folder are read again from `next`, as other documents.
+  const readFigs = (next) => {
+    workspace.documents = workspace.documents.map((doc) => {
+      if (!doc.filePath?.startsWith(`${repoPath}/`)) return doc;
+      const id = crypto.randomUUID();
+      return { ...JSON.parse(JSON.stringify(doc).replaceAll(`"docId":"${doc.id}"`, `"docId":"${id}"`)),
+        id, filePath: next + doc.filePath.slice(repoPath.length) };
+    });
+  };
   // `null` opens the folder of the project.
   const enterTask = (task, again = false) => {
     const next = task ? task.copy : projectOfTasks();
     if (next !== repoPath || again) {
       chatsOfFolders.set(repoPath, chatThreads);
       chatThreads = chatsOfFolders.get(next) ?? { design: new Map(), code: new Map() };
-      // The `.fig` files of the folder are read again from the other one, as other documents.
-      workspace.documents = workspace.documents.map((doc) => {
-        if (!doc.filePath?.startsWith(`${repoPath}/`)) return doc;
-        const id = crypto.randomUUID();
-        return { ...JSON.parse(JSON.stringify(doc).replaceAll(`"docId":"${doc.id}"`, `"docId":"${id}"`)),
-          id, filePath: next + doc.filePath.slice(repoPath.length) };
-      });
+      readFigs(next);
       reviews = [];
       for (const active of sessions.keys()) {
         listeners.get("acp:" + active)({ payload: { eventType: "disconnected", reason: "ACP session closed" } });
@@ -1725,44 +1747,79 @@ export function installTauri() {
               : (command === "open_task" ? window.openTaskWarning : window.startTaskWarning) || null,
           };
         }
-        // A spec lists what an update conflicts with in `window.updateConflicts`, and what a choice or
-        // a cancel would discard in `window.lostWork`.
+        // `window.updateTaskError` stops an update before anything changes, and `window.taskConflictsError` the reading.
+        // `window.figsChanged` is for a change that reaches the `.fig` files that are open.
         case "update_task":
         case "task_conflicts":
         case "resolve_task_conflict":
         case "task_fig_versions":
         case "cancel_task_update":
         case "go_back_in_task": {
-          if (!workspace.task) throw "Abra uma tarefa antes.";
+          if (!workspace.task) throw "Invalid input: Abra uma tarefa antes.";
+          const { id } = workspace.task;
           const snapshot = () => structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
-          const pending = (window.pendingConflicts ??= []);
-          if (command === "task_conflicts") return structuredClone(pending);
-          if (command === "update_task") {
-            if (!pending.length) window.pendingConflicts = structuredClone(window.updateConflicts ?? []);
-            return { conflicts: structuredClone(window.pendingConflicts), workspace: snapshot(), warning: null };
+          const update = updates()[id];
+          if (command === "task_conflicts") {
+            await window.conflictsGate;
+            checkCopy();
+            if (window.taskConflictsError) throw window.taskConflictsError;
+            return updates()[id] ? structuredClone(updates()[id].left) : null;
           }
-          const lost = args.discard ? [] : [...(window.lostWork ?? [])];
+          const conflict = update?.left.find((item) => item.path === args.path);
+          if (command === "task_fig_versions") {
+            (window.figRequests ??= []).push(args.path);
+            if (window.figVersionsError) throw window.figVersionsError;
+            if (conflict?.kind !== "fig") throw "Invalid input: Este arquivo .fig não está em conflito.";
+            return structuredClone({ taskSize: 120_000, baseSize: 98_000, ...window.figVersions });
+          }
+          if (devServer.status === "installing") throw "Aguarde a instalação das dependências para enviar o pedido.";
+          checkCopy();
+          for (const doc of workspace.documents) {
+            if (doc.filePath?.startsWith(`${repoPath}/`) && workspace.history[doc.id]) workspace.history[doc.id].dirty = false;
+          }
+          if (window.figsChanged) readFigs(repoPath);
+          const edited = (path) => !!window.editedFiles?.includes(path);
+          if (command === "update_task") {
+            if (window.updateTaskError) throw window.updateTaskError;
+            if (!update && !bringBase(id)) return { conflicts: [], brought: false, workspace: snapshot(), warning: null };
+            const conflicts = settleUpdate(id);
+            return { conflicts, brought: !conflicts.length, workspace: snapshot(), warning: window.updateWarning ?? null };
+          }
           if (command === "cancel_task_update") {
-            if (!pending.length) throw "Não há uma atualização em andamento.";
-            if (!lost.length) window.pendingConflicts = [];
+            if (!update) throw "Invalid input: Não há uma atualização em andamento.";
+            const lost = args.discard ? [] : [...new Set([...window.editedFiles ?? [], ...window.solvedFiles ?? []])];
+            if (!lost.length) {
+              delete updates()[id];
+              // The base still has it.
+              window.updateConflicts = update.found;
+              if (window.cancelError) throw window.cancelError;
+            }
             return { lost, workspace: snapshot(), warning: null };
           }
           if (command === "go_back_in_task") {
-            if (pending.length) throw "Há uma atualização em andamento. Termine ou cancele a atualização antes de voltar um pedido.";
-            if (!taskOf(workspace.task.id).requests.some((request) => request.id === args.request)) {
-              throw "Este pedido não é desta tarefa.";
+            if (update) throw "Invalid input: Há uma atualização em andamento. Termine ou cancele a atualização antes de voltar um pedido.";
+            if (!taskOf(id).requests.some((request) => request.id === args.request)) {
+              throw "Invalid input: Este pedido não é desta tarefa.";
             }
             (window.goneBack ??= []).push(args.request);
             return { workspace: snapshot(), warning: window.goBackWarning ?? null };
           }
-          const conflict = pending.find((item) => item.path === args.path);
-          if (command === "task_fig_versions") {
-            if (conflict?.kind !== "fig") throw "Este arquivo .fig não está em conflito.";
-            return structuredClone(window.figVersions);
+          const { path, side, discard } = args;
+          if (!conflict && !(update && side === "edited")) throw "Invalid input: Este arquivo não está em conflito.";
+          if (side === "edited") {
+            if (conflict?.kind === "text" && !window.solvedFiles?.includes(path)) {
+              throw `Invalid input: “${path}” ainda tem marcas de conflito. Apague as marcas antes de continuar.`;
+            }
+          } else {
+            const has = side === "task" ? conflict.inTask : conflict.inBase;
+            const isText = conflict.kind === "text";
+            // For what is not text, the version of the task is the one on disk, with what was edited in it.
+            const loses = isText && !has || edited(path) && !(side === "task" && !isText && has);
+            if (loses && !discard) return { conflicts: structuredClone(update.left), lost: [path], workspace: snapshot(), warning: null };
           }
-          if (!conflict) throw "Este arquivo não está em conflito.";
-          if (!lost.length) window.pendingConflicts = pending.filter((item) => item !== conflict);
-          return { conflicts: structuredClone(window.pendingConflicts), lost, workspace: snapshot(), warning: null };
+          update.left = update.left.filter((item) => item !== conflict);
+          (window.resolvedConflicts ??= []).push({ path, side, discard });
+          return { conflicts: settleUpdate(id), lost: [], workspace: snapshot(), warning: window.updateWarning ?? null };
         }
         // A spec gives parts of the review in `window.taskReview`, and makes the removal of the copy
         // stop with `window.endTaskWarning`. `window.updateConflicts` also stops a conclusion, after
@@ -1804,18 +1861,19 @@ export function installTauri() {
           }
           if (task.copy && args.revision !== revision) throw old;
           if (conclude && task.state === "active") {
-            if (window.pendingConflicts?.length) {
+            if (updates()[task.id]) {
               throw "Invalid input: Há uma atualização em andamento. Resolva os conflitos ou cancele a atualização antes de concluir.";
             }
             if (review.blocker) throw "Invalid input: A pasta do projeto não pode receber a tarefa agora.";
-            if (review.baseAdvanced && window.updateConflicts?.length) {
-              window.pendingConflicts = structuredClone(window.updateConflicts);
-              throw `Invalid input: “${task.base.branch}” mudou, e estes arquivos ficaram em conflito com a tarefa: ${
-                window.pendingConflicts.map(({ path }) => path).join(", ")}. Resolva os conflitos e conclua de novo.`;
+            if (review.baseAdvanced && bringBase(task.id)) {
+              const left = settleUpdate(task.id);
+              if (left.length) throw `Invalid input: “${task.base.branch}” mudou, e estes arquivos ficaram em conflito com a tarefa: ${
+                left.map(({ path }) => path).join(", ")}. Resolva os conflitos e conclua de novo.`;
             }
             Object.assign(task, { result: "1".repeat(40), files: review.files });
           }
           (window.endedTasks ??= []).push({ command, ...structuredClone(args) });
+          delete updates()[task.id];
           task.state = over;
           // `window.stuckInTask`: the task ended, and the folder of the project did not open.
           if (open && !window.stuckInTask) enterTask(null);
@@ -3078,6 +3136,8 @@ export function installTauri() {
           }
           const cancelled = new Promise((resolve) => { cancelTurn = () => resolve(true); });
           const stopped = await Promise.race([window.replyHold, cancelled]) === true;
+          // However the request ended, the text that it solved is settled.
+          if (updates()[workspace.task?.id]) settleUpdate(workspace.task.id);
           if (window.agentError) throw window.agentError;
           return {
             checkpoint: mode === "code" ? window.checkpoint : null,
@@ -3492,16 +3552,23 @@ export function installTauri() {
     set_active_design_system: "ACP protocol error: Aguarde a execução atual.",
     apply_shadcn_theme: "ACP protocol error: Aguarde a execução atual.",
     acp_send_prompt: "ACP protocol error: Já existe uma execução em andamento.",
+    acp_connect: "ACP protocol error: Aguarde a execução atual.",
     review_task: "ACP protocol error: Aguarde a execução atual.",
     conclude_task: "ACP protocol error: Aguarde a execução atual.",
     discard_task: "ACP protocol error: Aguarde a execução atual.",
+    update_task: "ACP protocol error: Aguarde a execução atual.",
+    task_conflicts: "ACP protocol error: Aguarde a execução atual.",
+    resolve_task_conflict: "ACP protocol error: Aguarde a execução atual.",
+    task_fig_versions: "ACP protocol error: Aguarde a execução atual.",
+    cancel_task_update: "ACP protocol error: Aguarde a execução atual.",
+    go_back_in_task: "ACP protocol error: Aguarde a execução atual.",
   };
   window.__TAURI_INTERNALS__.invoke = async (command, args) => {
     const free = command === "apply_shadcn_theme" && !args.input.syncToCode && !args.saveDocuments;
     if (turnHolder && refusals[command] && !free) {
       throw turnHolder === "page" ? "O app está abrindo no navegador. Aguarde e tente de novo." : refusals[command];
     }
-    const holds = command === "acp_send_prompt" ? "agent"
+    const holds = ["acp_send_prompt", "task_conflicts", "task_fig_versions"].includes(command) ? "agent"
       : command === "open_code_browser" && (args.share || browser?.share || sessions.get("code")?.devtoolsAttached) ? "page" : null;
     if (!holds) return invoke(command, args);
     turnHolder = holds;

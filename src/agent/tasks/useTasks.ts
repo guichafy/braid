@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isCopyGone, OPENING_FOLDER, projectPathOf } from "../../lib/tasks";
+import { isCopyGone, OPENING_FOLDER, projectPathOf, UPDATING_TASK } from "../../lib/tasks";
 import { api } from "../../lib/tauri";
-import type { ContextRef, StartChoice, Task, TaskReview, WorkspaceSnapshot } from "../../types";
+import type { ContextRef, StartChoice, Task, TaskConflict, TaskReview, WorkspaceSnapshot } from "../../types";
 import { plainError } from "../runProject";
 
 /** `added`: the form of a new task that was saved without leaving it, which stays the same form. */
-export type Panel = { view: "list" } | { view: "form"; id: string | null; added?: boolean } | { view: "conversation" };
+export type Panel = { view: "list" } | { view: "form"; id: string | null; added?: boolean } | { view: "conversation" } | { view: "conflicts" };
 
 /** What the person writes in a draft. */
 export interface TaskFields {
@@ -27,8 +27,26 @@ export function focusEntry(element: HTMLElement | null) {
   if (element && document.activeElement === document.body) element.focus();
 }
 
-export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh, notify }: {
+export type ConflictSide = Parameters<typeof api.resolveTaskConflict>[1];
+
+/** `problem` is why it was not done, as in `enter`. With names in `lost`, nothing was done: they are work
+ * that it would discard, and the person has to be asked. */
+export interface UpdateAnswer {
+  problem: string | null;
+  lost: string[];
+}
+
+interface Changed {
+  conflicts?: TaskConflict[];
+  lost?: string[];
+  workspace: WorkspaceSnapshot;
+  warning: string | null;
+}
+
+export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescribe, onRefresh, notify }: {
   workspace: WorkspaceSnapshot | null;
+  /** An agent has the files of the open folder, and nothing else can read them. */
+  agentWorking: boolean;
   /** Asks the person about what would be lost with a change of folder. */
   mayLeave: () => Promise<boolean>;
   /** The open folder is another one now. */
@@ -53,6 +71,9 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   const [starting, setStarting] = useState<Task | null>(null);
   /** The task of which the person is confirming the end, or the end of the cleanup. */
   const [ending, setEnding] = useState<{ task: Task; discard: boolean } | null>(null);
+  /** The update of a task from its base that is open, with what is left to choose. */
+  const [update, setUpdate] = useState<{ id: string; conflicts: TaskConflict[] } | null>(null);
+  const [updating, setUpdating] = useState(false);
   /** Why nothing else can start. */
   const working = useRef("");
   /** The copy of the open task was deleted, which only a refusal tells. Opening the task makes it again. */
@@ -60,12 +81,16 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   // An answer may arrive after another project was opened, or after the person chose another screen.
   const shown = useRef(project);
   shown.current = project;
+  const shownTask = useRef(openId);
+  shownTask.current = openId;
   const live = useRef({ onSwitch, onDescribe, onRefresh });
   live.current = { onSwitch, onDescribe, onRefresh };
   const latest = useRef(written);
   latest.current = written;
 
   const tasks = read?.project === project ? read.tasks : null;
+  const current = tasks?.find((task) => task.id === openId) ?? null;
+  const base = current?.base?.branch;
 
   const refresh = useCallback(async () => {
     if (!project) return;
@@ -84,6 +109,28 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     setEnding(null);
     copyGone.current = false;
   }, [project]);
+
+  const conflicts = update?.id === openId ? update.conflicts : null;
+  /** `null`: the update of the task `id` is over, or there was none. */
+  const showUpdate = useCallback((id: string, left: TaskConflict[] | null) => {
+    if (shownTask.current !== id) return;
+    setUpdate(left && { id, conflicts: left });
+    if (!left) setPanel((current) => current.view === "conflicts" ? { view: "conversation" } : current);
+  }, []);
+  /** `undefined` when it could not be read: what is known stays. */
+  const readUpdate = useCallback(async () => {
+    const left = openId ? await api.taskConflicts().catch(() => undefined) : undefined;
+    if (openId && left !== undefined) showUpdate(openId, left);
+    return left;
+  }, [openId, showUpdate]);
+  useEffect(() => {
+    if (agentWorking) return;
+    // A request may solve the text files, and the update ends with the last one.
+    void readUpdate().then((left) => {
+      if (conflicts && left === null && shownTask.current === openId) notify("Não há mais conflitos nesta tarefa.");
+    });
+  }, [readUpdate, agentWorking]);
+
   const listed = panel.view === "list";
   useEffect(() => { if (listed) void refresh(); }, [refresh, listed]);
 
@@ -124,10 +171,11 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
    * `null` when the person stayed or is in another project.
    */
   async function enter(
-    id: string | null, request: () => ReturnType<typeof api.openTask>, { started, again }: { started?: Task; again?: boolean } = {},
+    id: string | null, request: () => ReturnType<typeof api.openTask>,
+    { started, again, wait = OPENING_FOLDER }: { started?: Task; again?: boolean; wait?: string } = {},
   ): Promise<string | null> {
     if (working.current) return working.current;
-    working.current = OPENING_FOLDER;
+    working.current = wait;
     try {
       if (id !== openId && !await mayLeave()) return null;
       if (id !== openId || again) setOpening({ id });
@@ -146,6 +194,8 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
         && await api.listChatHistory("code").then((chats) => !chats.length, () => false);
       if (shown.current !== project) return null;
       live.current.onSwitch(next, warning);
+      // The new copy may not have the update that the old one had.
+      if (again) void readUpdate();
       if (first && next.targetRepoPath) live.current.onDescribe(next.targetRepoPath, task.description, !!started);
       return "";
     } catch (err) {
@@ -244,19 +294,49 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
       // The answer to the discard of a draft may find the person in another form.
       setPanel((current) => task.state === "draft" && !(current.view === "form" && current.id === task.id) ? current : { view: "list" });
     } else if (problem && open && !discard) {
-      // The base came in and stopped halfway: the next step is in the conversation.
-      const conflicts = await api.taskConflicts().catch(() => []);
-      if (conflicts.length && shown.current === project) {
-        const names = conflicts.slice(0, 20).map(({ path }) => path).join(", ");
-        const more = conflicts.length > 20 ? ` e mais ${conflicts.length - 20}` : "";
-        setEnding(null);
-        setPanel({ view: "conversation" });
-        notify(`A tarefa não foi concluída. Estes arquivos estão em conflito com “${task.base?.branch}”: ${names}${more}. Resolva os conflitos e conclua de novo.`);
-        return null;
-      }
+      const conflicts = await readUpdate();
+      if (!conflicts || shownTask.current !== task.id) return problem;
+      // The base came in and stopped halfway: the next step is to choose.
+      setEnding(null);
+      setPanel({ view: "conflicts" });
+      notify(conflicts.length
+        ? `A tarefa não foi concluída: há conflitos com “${task.base?.branch}”. Resolva os conflitos e conclua de novo.` : problem);
+      return null;
     }
     return problem;
   }
+
+  /** An action on the update of the open task. `said` is for when the update is over. */
+  async function change<T extends Changed>(request: () => Promise<T>, said: (answer: T) => string): Promise<UpdateAnswer> {
+    if (working.current || !openId) return { problem: working.current || null, lost: [] };
+    let lost: string[] = [];
+    setUpdating(true);
+    const problem = await enter(openId, async () => {
+      const answer = await request();
+      const { workspace: next, warning, conflicts: left = [] } = answer;
+      lost = answer.lost ?? [];
+      if (lost.length) return answer;
+      showUpdate(openId, left.length ? left : null);
+      return { workspace: next, warning: left.length ? warning : [said(answer), warning].filter(Boolean).join(" ") };
+    }, { wait: UPDATING_TASK });
+    // The panel that shows it goes away with an update that ended and still failed.
+    if (problem && await readUpdate() === null && conflicts) notify(problem);
+    setUpdating(false);
+    return { problem, lost };
+  }
+  /** Brings the base into the open task, or ends an update that has nothing left to choose. */
+  const updateTask = () => change(async () => {
+    const answer = await api.updateTask();
+    // Who went elsewhere meanwhile stays there.
+    if (answer.conflicts.length) setPanel((current) => current.view === "conversation" ? { view: "conflicts" } : current);
+    return answer;
+  }, ({ brought }) => brought ? `A tarefa recebeu o que estava em ${base}.` : `A tarefa já tem tudo o que está em ${base}.`);
+
+  const resolve = (path: string, side: ConflictSide, discard: boolean) =>
+    change(() => api.resolveTaskConflict(path, side, discard), () => `Conflitos resolvidos. A tarefa recebeu o que estava em ${base}.`);
+
+  const cancelUpdate = (discard: boolean) =>
+    change(() => api.cancelTaskUpdate(discard), () => "Atualização cancelada. A tarefa voltou ao que era antes dela.");
 
   /** Without a review, since only the text is lost. Answers why it was not discarded. */
   async function discardDraft(id: string): Promise<string | null> {
@@ -267,7 +347,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   }
 
   return {
-    panel,
+    panel: panel.view === "conflicts" && !(conflicts && base) ? { view: "conversation" as const } : panel,
     show: setPanel,
     left,
     back: () => {
@@ -278,7 +358,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     tasks,
     error,
     refresh,
-    current: tasks?.find((task) => task.id === openId) ?? null,
+    current,
     opening,
     fieldsOf,
     write: (id: string | null, fields: TaskFields) => setWritten((current) => ({ ...current, [keyOf(id)]: fields })),
@@ -298,6 +378,12 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     recreate,
     end,
     discardDraft,
+    /** What is left to choose. `null` without an update in progress. */
+    conflicts,
+    updating,
+    updateTask,
+    resolve,
+    cancelUpdate,
   };
 }
 

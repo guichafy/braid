@@ -29,7 +29,7 @@ export function useAction() {
 const UNREAD_MS = 600;
 
 /** What a person confirms about a task, in steps. The title names the step, and the dialog with it. */
-export function TaskDialog({ title, about, busy, problem, note, close, action, onSubmit, onClose, children }: {
+export function TaskDialog({ title, about, busy, problem, note, close, action, answers = false, onSubmit, onClose, children }: {
   title: string;
   /** Title of the task. */
   about: string;
@@ -40,6 +40,8 @@ export function TaskDialog({ title, about, busy, problem, note, close, action, o
   close: string;
   /** `null` when there is nothing to confirm. */
   action: { label: string; running: string; off?: boolean; danger?: boolean } | null;
+  /** What opens it is the answer to an action, and not the action itself. */
+  answers?: boolean;
   onSubmit: () => void;
   onClose: () => void;
   children: ReactNode;
@@ -47,7 +49,7 @@ export function TaskDialog({ title, about, busy, problem, note, close, action, o
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const id = useId();
-  const ran = useRef(false);
+  const ran = useRef(answers);
   const [unread, setUnread] = useState(false);
 
   useLayoutEffect(() => {

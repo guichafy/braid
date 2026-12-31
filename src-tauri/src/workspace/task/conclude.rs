@@ -1623,7 +1623,7 @@ mod tests {
         assert_eq!((&after.0, &after.1), (&before.0, &before.1));
         assert_eq!((&after.3, &after.4), (&before.3, &before.4));
         assert!(fix.task().state == TaskState::Active);
-        assert_eq!(finish::conflicts(&fix.in_copy()).unwrap().len(), 1);
+        assert_eq!(finish::conflicts(&fix.in_copy()).unwrap().unwrap().len(), 1);
         fix.refused(&["atualização em andamento"]);
         write(&fix.copy, "page.txt", "both\n");
         finish::settle(&fix.in_copy(), &fix.task()).unwrap();

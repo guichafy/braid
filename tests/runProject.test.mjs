@@ -199,6 +199,7 @@ test("an error of the backend is shown without its technical prefix", () => {
     ["Error: Invalid input: Feche o app.", "Feche o app."],
     ["I/O error: Permission denied (os error 13)", "Permission denied (os error 13)"],
     ["Not found: Loja", "Loja"],
+    ["Figma parse error: Faltam camadas.", "Faltam camadas."],
     ["ACP protocol error: O tempo acabou.", "O tempo acabou."],
     [new Error("Not found: Loja"), "Loja"],
     ["O script mudou: dev", "O script mudou: dev"],

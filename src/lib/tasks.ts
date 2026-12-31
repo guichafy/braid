@@ -1,4 +1,4 @@
-import type { Task, WorkspaceSnapshot } from "../types";
+import type { FigNode, ParsedFigDocument, Task, WorkspaceSnapshot } from "../types";
 
 /** Agente trabalhando | Aguardando você. */
 export type TaskNotice = "working" | "waiting" | null;
@@ -8,6 +8,9 @@ export const IN_TASK = "Para trocar de repositório, abra a Conversa livre em Ta
 
 /** Why nothing else starts while the folder changes. */
 export const OPENING_FOLDER = "Aguarde a abertura terminar.";
+
+/** Why nothing else starts while an update changes the files of the open task. */
+export const UPDATING_TASK = "Aguarde a atualização da tarefa.";
 
 /** How `check_copy` in `src-tauri/src/workspace/task/switch.rs` starts, for the open task. */
 export const COPY_GONE = "A cópia desta tarefa foi apagada.";
@@ -28,10 +31,70 @@ export function taskNotice(open: boolean, busy: boolean, questions: number): Tas
   return busy ? "working" : null;
 }
 
-export function nextAction(task: Task, conflicts: number): "start" | "conclude" | "resolve" | null {
+/** `updating`: an update of the task from its base is open, maybe with nothing left to choose. */
+export function nextAction(task: Task, updating: boolean): "start" | "conclude" | "resolve" | null {
   if (finished(task)) return null;
   if (task.state === "draft") return "start";
-  return conflicts ? "resolve" : "conclude";
+  return updating ? "resolve" : "conclude";
+}
+
+/** For the agent, which receives all the text files at once. The person reads it before sending. */
+export const conflictRequest = (files: string[], base: string, branch: string): string =>
+  `Resolva os conflitos da atualização desta tarefa. O Braid trouxe a branch “${base}” para “${branch}”, e os dois lados mudaram os mesmos trechos destes arquivos:
+
+${files.map((file) => `- ${file}`).join("\n")}
+
+Entre <<<<<<< e ======= está a versão da tarefa. Entre ======= e >>>>>>> está a versão de “${base}”. Em cada arquivo, junte as duas mudanças sem perder o que cada lado queria e apague todas as marcas. Não mude outros arquivos em conflito nem execute git add ou git commit: o Braid confere as marcas e termina a atualização.`;
+
+/** What each reading of the same file makes again. */
+const READING = ["docId", "sourceDocId"];
+
+function same(a: unknown, b: unknown, skip = READING): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = (value: object) => Object.keys(value).filter((key) => !skip.includes(key));
+  const own = keys(left);
+  // The keys of a map come in any order.
+  return own.length === keys(right).length && own.every((key) => key in right && same(left[key], right[key]));
+}
+
+/** Where a screen is in its page does not change how it looks. */
+const PLACE = [...READING, "x", "y"];
+
+export const screensOf = (doc: ParsedFigDocument): FigNode[] => doc.pages.flatMap((page) => page.children);
+
+/** The ids of the screens of both versions of a `.fig`, and whether one is not the same in the two, or is in only one. */
+function compareScreens(task: ParsedFigDocument, base: ParsedFigDocument) {
+  const [ours, theirs] = [task, base].map((doc) => new Map(screensOf(doc).map((screen) => [screen.id, screen])));
+  return {
+    ids: [...new Set([...ours.keys(), ...theirs.keys()])],
+    differs: (id: string) => !same(ours.get(id), theirs.get(id), PLACE),
+  };
+}
+
+export function differentScreens(task: ParsedFigDocument, base: ParsedFigDocument): string[] {
+  const { ids, differs } = compareScreens(task, base);
+  return ids.filter(differs);
+}
+
+export function firstDifferentScreen(task: ParsedFigDocument, base: ParsedFigDocument): string | null {
+  const { ids, differs } = compareScreens(task, base);
+  return ids.find(differs) ?? null;
+}
+
+/** A screen and everything in it, by id. */
+export function layersOf(screen: FigNode, found = new Map<string, FigNode>()): Map<string, FigNode> {
+  found.set(screen.id, screen);
+  screen.children.forEach((child) => layersOf(child, found));
+  return found;
+}
+
+/** How many layers are not the same in the two versions of a screen, or are in only one. */
+export function differentLayers(task: FigNode, base: FigNode): number {
+  const [ours, theirs] = [layersOf(task), layersOf(base)];
+  return [...new Set([...ours.keys(), ...theirs.keys()])].filter((id) =>
+    !same(ours.get(id), theirs.get(id), [...(id === task.id ? PLACE : READING), "children"])).length;
 }
 
 /** The folder that the person opened. With a task open, `targetRepoPath` is its copy. */
