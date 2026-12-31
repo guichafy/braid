@@ -98,7 +98,8 @@ pub(crate) fn between(git: &Git, from: &str, to: &str) -> AppResult<Vec<Change>>
 }
 
 /// The files that differ between two commits and that a commit of Braid leaves out: of each one,
-/// the mode and the object in `from`, as `update-index --index-info` takes them.
+/// the mode and the object in `from`, as `update-index --index-info` takes them. As in `pending`,
+/// a folder with its own repository ends in `/`.
 pub(crate) fn withheld_between(
     git: &Git,
     from: &str,
@@ -113,15 +114,17 @@ pub(crate) fn withheld_between(
         let [from_mode, mode, from_object, object, status] = info[..] else {
             return Err(super::failed());
         };
+        let nested = mode == "160000";
         // What was committed, and not what is on disk now.
-        let withheld = mode == "160000"
+        let withheld = nested
             || git.keep_out.contains(path)
             || is_withheld(path)
             || (is_npmrc(path)
                 && status != "D"
                 && credential_in(&git.run(&["cat-file", "blob", object])?));
         if withheld {
-            found.insert(path.to_owned(), format!("{from_mode} {from_object}"));
+            let end = if nested { "/" } else { "" };
+            found.insert(format!("{path}{end}"), format!("{from_mode} {from_object}"));
         }
     }
     Ok(found)

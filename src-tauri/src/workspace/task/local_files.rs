@@ -181,6 +181,11 @@ pub(crate) fn left(
     for path in &changes.withheld {
         let name = path.trim_end_matches('/');
         if let Some(found) = found_at(root, name) {
+            // A folder in the place of a file: what is in it has names of its own.
+            let nested = || root.join(name).join(".git").symlink_metadata().is_ok();
+            if found.is_dir() && !path.ends_with('/') && !nested() {
+                continue;
+            }
             let end = if found.is_dir() { "/" } else { "" };
             paths.insert(format!("{name}{end}"), None);
         }
