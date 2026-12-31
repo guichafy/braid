@@ -27,9 +27,11 @@ test("a link can only reach the other screens of its page, as in Figma", () => {
 test("flows follow the Figma order and playback starts at the flow of the selected screen", () => {
   const file = doc(
     node("a", { flowStart: { name: "Pix", position: "b" } }), node("b"),
-    node("c", { flowStart: { name: "Login", position: "a" } }),
+    node("c", { flowStart: { name: "Login", description: "Com senha", position: "a" } }),
   );
-  assert.deepEqual(flowsOf(file), [{ screenId: "c", name: "Login" }, { screenId: "a", name: "Pix" }]);
+  assert.deepEqual(flowsOf(file), [
+    { screenId: "c", name: "Login", description: "Com senha" }, { screenId: "a", name: "Pix", description: undefined },
+  ]);
   assert.equal(startingScreen(file, "a"), "a");
   assert.equal(startingScreen(file, "b"), "c");
   assert.equal(startingScreen(doc(node("x"), node("y")), "y"), "y");

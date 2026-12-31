@@ -171,9 +171,10 @@ Para implementar a navegação, anexe a tela no chat de **Tarefas** e [escolha q
 
 Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da camada selecionada, inclusive quando outra tela inicia o fluxo. **Reiniciar** volta à origem escolhida. Em páginas sem início de fluxo e sem ligações entre telas, use **Tela anterior**, **Próxima tela** ou as setas ← e → para percorrer as telas visíveis na ordem da página, sem contar conjuntos de variantes. O contador mostra a posição atual. Trocas de variante, rolagem e variáveis não mudam isso. Se uma tela visível inicia um fluxo, ou se uma ligação leva a outra tela ou a um overlay, mesmo dentro de uma condição, siga as ligações e use **Voltar** para rever a tela anterior.
 
+- Abra **Fluxos e telas**, no início da barra, para ver os fluxos do arquivo, com a descrição que vem do Figma, e as telas visíveis da página, sem contar conjuntos de variantes. Escolher um fluxo ou uma tela recomeça a reprodução ali, com o histórico vazio, e **Reiniciar** passa a voltar para esse ponto. O painel começa fechado e reduz o palco em vez de cobri-lo.
 - Em **Escala**, escolha **Automática**, **100%**, **Ajustar à largura** ou **Caber na janela**. A opção automática mantém páginas longas roláveis.
 - Em **Dicas de clique**, escolha se as áreas clicáveis ficam destacadas sempre, ao clicar fora delas ou nunca. A navegação por teclado continua disponível.
-- Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
+- Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois fecha **Fluxos e telas**, sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
 - Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O inspetor e a prévia verificam se as variáveis, coleções e modos existem no documento ou nas bibliotecas abertas. Depois de uma condição, o diagnóstico verifica os destinos em cada tela possível, sem executar expressões. O inspetor verifica cada tela como se a reprodução começasse nela. A prévia parte da tela, dos overlays e do histórico que já estão abertos, por isso o aviso de um overlay pode mudar conforme a tela que está embaixo dele. Se a sequência executada tiver uma referência inválida, a reprodução cancela toda a sequência.
 
 | Tecla | O que faz |
@@ -184,7 +185,7 @@ Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da c
 | **Z** | Passa para a próxima opção de **Escala** |
 | **H** | Passa para a próxima opção de **Dicas de clique** |
 | **⌘\\** ou **Ctrl+\\** | Oculta ou mostra os controles |
-| **Esc** | Mostra os controles, sai da tela cheia ou fecha, nessa ordem |
+| **Esc** | Mostra os controles, fecha **Fluxos e telas**, sai da tela cheia ou fecha a reprodução, nessa ordem |
 
 Os atalhos não funcionam na prévia fixa, nem enquanto o foco está em um campo, em uma lista ou em um controle interativo. Se uma ligação da tela ou do overlay aberto usa a mesma tecla, a ligação tem prioridade. **Esc** é sempre da reprodução.
 
@@ -193,6 +194,8 @@ A reprodução não altera o documento. A opção de movimento reduzido do siste
 ### Editar com a prévia aberta
 
 Clique em **Fixar prévia** para manter a tela atual ao lado do inspetor. Você pode mudar uma ligação e testá-la sem reiniciar o fluxo. A prévia ajusta a escala ao espaço disponível. Enquanto o foco estiver nela, os atalhos de edição não alteram o Canvas. Com o foco no editor, uma transição automática deixa a pessoa continuar digitando. Alterar uma ligação temporizada reinicia a contagem. Editar outra camada mantém o prazo e a ação usa o documento atualizado.
+
+Quando o arquivo tem mais de um fluxo, a prévia mostra um seletor para trocar entre eles. Se a tela tem avisos de compatibilidade, um botão com um triângulo aparece ao lado do nome dela. Clique nele para abrir ou fechar a lista.
 
 Se você excluir o overlay aberto, a prévia volta ao overlay anterior ou à tela de fundo. Se excluir a tela inicial, **Reiniciar** procura outra tela pelo mesmo critério de **Reproduzir**. Quando não restarem telas, feche a prévia para continuar.
 
@@ -220,7 +223,7 @@ Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no 
 - Ao importar um protótipo, a posição e o fundo vêm da tela do overlay. O clique fora só fecha quando o arquivo permite. A posição manual usa o deslocamento da ligação em relação à camada de origem. Nas transições direcionais, só o painel se move, e o fundo escurece ou clareia no lugar.
 - Use **Rolar até** para levar a pessoa a uma camada da mesma tela. Em frames roláveis aninhados, a ação aplica o deslocamento uma vez e rola os frames externos só o necessário para revelar a camada. Dentro de um overlay, a tela de fundo fica parada. Em arquivos importados, as regiões roláveis seguem os eixos do frame e respeitam camadas fixas ou adesivas, mesmo dentro de grupos e frames aninhados. Uma camada adesiva acompanha os eixos que rolam e para no fim do frame que a contém. **Voltar** recupera a posição anterior, salvo redefinição explícita na ligação. **Reiniciar** limpa as visitas.
 - A cor de fundo da apresentação salva na página do `.fig` aparece em volta da tela. Sem ela, o fundo segue o tema do Braid.
-- Em **Dispositivo**, escolha **Celular** (390 × 844), **Tablet** (768 × 1024) ou **Desktop** (1440 × 900). A seleção simula a área de conteúdo. Quando a página do `.fig` tem um dispositivo salvo, ele aparece antes dos outros, como **Do arquivo · Apple iPhone 11 Pro (375×812)**. O Braid não o escolhe sozinho e ainda não aplica a rotação salva. Se o dispositivo for mais baixo que a tela, o conteúdo rola. Uma tela que já rola o próprio conteúdo assume a altura do dispositivo, e as camadas presas à base continuam visíveis. **Escala** controla seu tamanho na janela. **Sem dispositivo** recupera as dimensões originais. Nesse modo, transições entre telas de tamanhos diferentes mostram a tela anterior inteira até o fim da animação, dentro da área visível.
+- Em **Dispositivo**, escolha **Celular** (390 × 844), **Tablet** (768 × 1024) ou **Desktop** (1440 × 900). A seleção simula a área de conteúdo. Quando a página do `.fig` tem um dispositivo salvo, ele aparece antes dos outros, como **Do arquivo · Apple iPhone 11 Pro (375×812)**. O Braid não o escolhe sozinho. Se ele foi salvo com rotação, começa em **Paisagem**. Com um dispositivo escolhido, use **Orientação** para trocar entre **Retrato** e **Paisagem**, o que inverte a largura e a altura. **Personalizado** aceita lados de 1 a 16.384 pixels. Se o dispositivo for mais baixo que a tela, o conteúdo rola. Uma tela que já rola o próprio conteúdo assume a altura do dispositivo, e as camadas presas à base continuam visíveis. **Escala** controla seu tamanho na janela. **Sem dispositivo** recupera as dimensões originais. Nesse modo, transições entre telas de tamanhos diferentes mostram a tela anterior inteira até o fim da animação, dentro da área visível.
 
 O reprodutor executa [variáveis e condições importadas](grid-e-prototipos.md#executar-ações-importadas). Uma ação **Abrir link** mostra o endereço em um aviso abaixo da tela, com **Abrir** e **Copiar**. Nada abre sem o seu clique. O aviso só aceita endereços `http` e `https`, sem usuário e senha, e some ao trocar de tela. A aba mostra a tecla e diz se a ligação funciona na reprodução. O teclado e o endereço vêm do Figma, não são editados na aba e ficam preservados ao salvar. [Smart Animate](grid-e-prototipos.md#animar-camadas-entre-telas-ou-variantes) interpola camadas correspondentes na navegação e na troca de variantes. Transições incompatíveis usam dissolução. As próximas etapas estão nas especificações da [fase 2](superpowers/specs/2026-12-21-prototipo-fase-2-design.md) e da [fase 3](superpowers/specs/2026-12-21-prototipo-fase-3-design.md).
 
@@ -242,7 +245,7 @@ Uma ligação que não funciona no arquivo continua ocupando a sua área, sem a�
 
 - **Overlay com posição manual:** ao trocar um overlay por outro com posição manual, o novo fica junto do botão que abriu o primeiro. Na reprodução do Braid, ele vai para o canto superior esquerdo.
 - **Fontes:** o arquivo não leva as fontes. Os textos usam as do computador que abrir o arquivo. Se faltar uma, o navegador usa outra, e a largura do texto pode mudar.
-- **Tamanho das telas:** uma tela mais larga que a janela diminui até caber, e uma mais alta rola. Se a página do `.fig` tem um dispositivo salvo, o arquivo mostra as telas na área dele, sem recalcular o Auto Layout nem aplicar a rotação. O diálogo informa qual é o dispositivo.
+- **Tamanho das telas:** uma tela mais larga que a janela diminui até caber, e uma mais alta rola. Se a página do `.fig` tem um dispositivo salvo, o arquivo mostra as telas na área dele, em paisagem quando ele foi salvo com rotação, sem recalcular o Auto Layout. O diálogo informa qual é o dispositivo.
 - **Fundo:** a cor de fundo da apresentação salva na página aparece em volta das telas. Sem ela, o fundo é claro.
 - **Limites:** 16.384 px por lado e 16 megapixels por tela, 16 megapixels por imagem, 64 megapixels e 64 MiB na soma das imagens e 64 MiB no arquivo. Acima disso, o Braid avisa e não salva. Ele também não salva quando uma imagem não pode ser lida, e indica a camada.
 

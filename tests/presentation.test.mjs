@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { presentationScale, presentationScreens, transitionArea } from "../src/lib/presentation.ts";
+import { pageScreens, presentationScale, presentationScreens, transitionArea } from "../src/lib/presentation.ts";
 
 const node = (id, fields = {}) => ({ id, nodeType: "FRAME", visible: true, children: [], ...fields });
 
@@ -22,6 +22,15 @@ test("free navigation leaves component sets out and keeps a standalone component
   const doc = { pages: [node("page", { children: [node("a"), set, node("component", { nodeType: "SYMBOL" }), node("b")] })] };
   assert.deepEqual(presentationScreens(doc, "a").map((screen) => screen.id), ["a", "component", "b"]);
   assert.deepEqual(presentationScreens(doc, "set"), []);
+});
+
+test("the index of a page has its visible screens also when a flow guides it", () => {
+  const page = node("page", { children: [
+    node("a", { flowStart: { name: "Login" } }), node("hidden", { visible: false }),
+    node("section", { nodeType: "SECTION", children: [node("b")] }), node("set", { isComponentSet: true }),
+  ] });
+  assert.deepEqual(presentationScreens({ pages: [page] }, "a"), []);
+  assert.deepEqual(pageScreens(page).map((screen) => screen.id), ["a", "b"]);
 });
 
 test("a visible interaction prevents skipping a guided flow from any screen on its page", () => {

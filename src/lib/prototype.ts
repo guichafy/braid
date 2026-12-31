@@ -69,6 +69,7 @@ export function scrollTargets(screen: FigNode): FigNode[] {
 export interface Flow {
   screenId: string;
   name: string;
+  description?: string;
 }
 
 export function flowsOf(doc: Pages): Flow[] {
@@ -79,7 +80,7 @@ export function flowsOf(doc: Pages): Flow[] {
         const [x, y] = [a.flowStart!.position ?? "", b.flowStart!.position ?? ""];
         return x < y ? -1 : x > y ? 1 : 0;
       })
-      .map((screen) => ({ screenId: screen.id, name: screen.flowStart!.name || screen.name }))
+      .map((screen) => ({ screenId: screen.id, name: screen.flowStart!.name || screen.name, description: screen.flowStart!.description }))
   );
 }
 

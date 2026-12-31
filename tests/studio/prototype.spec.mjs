@@ -733,6 +733,233 @@ test("offers the device of the file and shows its background without changing th
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
 });
 
+test("the drawer starts closed, lists flows and visible screens, and starts from the chosen one", async ({ page }) => {
+  await page.evaluate(() => {
+    const { children } = window.prototypeDocument.pages[0];
+    children[0].flowStart.description = "Do login ao comprovante";
+    children[2].visible = false;
+    children.push({ ...children[5], id: "set", name: "Conjunto de botões", isComponentSet: true, children: [] });
+  });
+  await layer(page, "Extrato").click();
+  await button(page, "Iniciar fluxo aqui").click(); // reloads the document from the simulated backend
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const toggle = button(dialog, "Fluxos e telas");
+  const drawer = dialog.getByRole("navigation", { name: "Fluxos e telas" });
+  const stage = dialog.locator("[data-prototype-stage]").first();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(drawer).toHaveCount(0);
+  const closed = await stage.boundingBox();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const flows = drawer.getByRole("list", { name: "Fluxos" });
+  const screens = drawer.getByRole("list", { name: "Telas" });
+  await expect(flows.getByRole("button")).toHaveText(["Fluxo 2", "TransferênciaDo login ao comprovante"]);
+  await expect(screens.getByRole("button")).toHaveText(["Tela de Login", "Dashboard", "Confirmação", "Transferência concluída", "Extrato"]);
+  await expect(flows.getByRole("button", { name: "Fluxo 2" })).toBeFocused();
+  // It takes room from the stage instead of covering it.
+  const [side, area] = [await drawer.boundingBox(), await stage.boundingBox()];
+  expect(side.x + side.width).toBeLessThanOrEqual(area.x);
+  await review(page, "drawer");
+
+  await flows.getByRole("button", { name: /^Transferência/ }).click();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  await expect(button(dialog, "Voltar")).toBeEnabled();
+  await button(screens, "Confirmação").click();
+  await expect(heading(page, "Confirmação")).toBeVisible();
+  await expect(button(dialog, "Voltar")).toBeDisabled();
+  await expect(button(screens, "Confirmação")).toHaveAttribute("aria-current", "true");
+  await expect(dialog.getByLabel("Fluxo", { exact: true }).locator("option:checked")).toHaveText("A partir de Confirmação");
+  await button(dialog, "Confirmar. Ir para Transferência concluída").click();
+  await button(dialog, "Reiniciar").click();
+  await expect(heading(page, "Confirmação")).toBeVisible();
+
+  // The first Escape only closes the drawer, wherever the focus is, and also in fullscreen.
+  await button(dialog, "Tela cheia").click();
+  await expect(button(dialog, "Sair da tela cheia")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Escape");
+  await expect(button(dialog, "Tela cheia")).toBeVisible();
+  expect(await stage.boundingBox()).toEqual(closed);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
+test("hiding the controls and pinning the preview also hide the drawer", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const drawer = page.getByRole("navigation", { name: "Fluxos e telas" });
+  const focusInside = () => page.evaluate(() => !!document.activeElement.closest("nav"));
+  await button(dialog, "Fluxos e telas").click();
+  expect(await focusInside()).toBe(true);
+  await button(dialog, "Ocultar controles").click();
+  await expect(drawer).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeVisible();
+  // It came back by itself, so the focus stays where it was.
+  expect(await focusInside()).toBe(false);
+  await button(dialog, "Fixar prévia").click();
+  await expect(preview(page)).toBeVisible();
+  await expect(drawer).toHaveCount(0);
+  await button(preview(page), "Expandir prévia").click();
+  await expect(drawer).toBeVisible();
+  expect(await focusInside()).toBe(false);
+  await button(dialog, "Fixar prévia").click();
+  await page.keyboard.press("Escape");
+  await expect(preview(page)).toBeHidden();
+});
+
+test("a device turns to landscape and takes a custom size within the limits", async ({ page }) => {
+  await page.evaluate(() => {
+    window.prototypeDocument.pages[0].presentation = {
+      device: { type: "PRESET", preset: "APPLE_IPHONE_8", width: 320, height: 500, rotation: "CCW_90" },
+    };
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    dashboard.interactions = [{ ...login.children[0].interactions[0], id: "key", trigger: "ON_KEY_DOWN", keyCodes: [75], destinationId: "statement" }];
+  });
+  await button(page, "Remover fluxo").click(); // reloads the document from the simulated backend
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const device = dialog.getByLabel("Dispositivo");
+  const orientation = dialog.getByLabel("Orientação");
+  const [width, height] = [dialog.getByLabel("Largura"), dialog.getByLabel("Altura")];
+  const viewport = dialog.locator("[data-device-scroll]");
+  const stage = dialog.locator("[data-prototype-stage]").first();
+  const expectSize = async (...size) => {
+    await expect(viewport).toHaveCSS("width", `${size[0]}px`);
+    await expect(viewport).toHaveCSS("height", `${size[1]}px`);
+  };
+  await dialog.getByLabel("Escala").selectOption("actual");
+  await expect(orientation).toHaveCount(0);
+
+  await device.selectOption("phone");
+  await expectSize(390, 844);
+  await expect(orientation).toHaveValue("portrait");
+  await expect(width).toHaveCount(0);
+  await orientation.selectOption("landscape");
+  await expectSize(844, 390);
+  await device.selectOption("tablet");
+  await expectSize(768, 1024);
+  await device.selectOption("file");
+  await expect(device.locator("option:checked")).toHaveText("Do arquivo · Apple iPhone 8 (500×320)");
+  await expect(orientation).toHaveValue("landscape");
+  await expectSize(500, 320);
+  await orientation.selectOption("portrait");
+  await expectSize(320, 500);
+
+  await device.selectOption("custom");
+  await expect(orientation).toHaveValue("portrait");
+  await width.fill("640");
+  await width.press("Enter");
+  await height.fill("360");
+  await height.press("Tab");
+  await expectSize(640, 360);
+  await expect(orientation).toHaveValue("landscape");
+  await review(page, "custom-device");
+  await orientation.selectOption("portrait");
+  await expectSize(360, 640);
+  await expect(width).toHaveValue("360");
+  await width.fill("0");
+  await expect(width).toHaveAttribute("aria-invalid", "true");
+  await height.focus();
+  await expect(width).toHaveValue("360");
+  await expect(width).toHaveAttribute("aria-invalid", "false");
+  await expectSize(360, 640);
+  // Escape gives the size back, even when it closes the drawer and takes the focus to its button.
+  await button(dialog, "Fluxos e telas").click();
+  await width.fill("500");
+  await width.press("Escape");
+  await expect(button(dialog, "Fluxos e telas")).toBeFocused();
+  await expect(width).toHaveValue("360");
+  await expectSize(360, 640);
+  await width.fill("500");
+  await width.press("Enter");
+  await expectSize(500, 640);
+  // The keys typed in a field are neither shortcuts nor links of the prototype.
+  await button(dialog, "Entrar. Ir para Dashboard").click();
+  for (const key of ["r", "k", "Backspace", "ArrowLeft"]) await height.press(key);
+  await expect(heading(page, "Dashboard")).toBeVisible();
+  await stage.press("k");
+  await expect(heading(page, "Extrato")).toBeVisible();
+  await stage.press("r");
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await device.selectOption("");
+  await expect(viewport).toHaveCount(0);
+  await expect(orientation).toHaveCount(0);
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
+test("an overlay opened by a timer leaves the focus in the size being typed", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login] = window.prototypeDocument.pages[0].children;
+    login.interactions = [{ ...login.children[0].interactions[0], id: "later", trigger: "AFTER_TIMEOUT", timeoutMs: 1500, action: "OVERLAY", destinationId: "confirm" }];
+  });
+  await button(page, "Remover fluxo").click(); // reloads the document from the simulated backend
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Dispositivo").selectOption("custom");
+  const width = dialog.getByLabel("Largura");
+  await width.fill("50");
+  await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toBeVisible();
+  await expect(width).toBeFocused();
+  await width.pressSequentially("0");
+  await expect(width).toHaveValue("500");
+});
+
+test("an overlay opened by a timer leaves the focus in the lists of the bar", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login] = window.prototypeDocument.pages[0].children;
+    login.interactions = [{ ...login.children[0].interactions[0], id: "later", trigger: "AFTER_TIMEOUT", timeoutMs: 1500, action: "OVERLAY", destinationId: "confirm" }];
+  });
+  await button(page, "Remover fluxo").click(); // reloads the document from the simulated backend
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Dispositivo").selectOption("phone");
+  const orientation = dialog.getByLabel("Orientação");
+  await orientation.focus();
+  await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toBeVisible();
+  await expect(orientation).toBeFocused();
+});
+
+test("the pinned preview switches flows and shows warnings only when there are any", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  await button(player(page), "Fixar prévia").click();
+  const panel = preview(page);
+  const flow = panel.getByLabel("Fluxo", { exact: true });
+  const warnings = panel.getByRole("button", { name: /de compatibilidade$/ });
+  await expect(panel.getByRole("heading", { name: "Tela de Login" })).toBeVisible();
+  await expect(flow).toHaveCount(0);
+  await expect(warnings).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window.prototypeDocument.pages[0].children[5].children[1].interactions = [
+      { id: "broken", trigger: "ON_CLICK", action: "NAVIGATE", destinationId: "deleted", transition: "INSTANT_TRANSITION", durationMs: 300, easing: "OUT_CUBIC" },
+    ];
+  });
+  await layer(page, "Extrato").click();
+  await button(page, "Iniciar fluxo aqui").click();
+  await expect(warnings).toHaveCount(0);
+  await flow.selectOption({ label: "Fluxo 2" });
+  await expect(panel.getByRole("heading", { name: "Extrato" })).toBeVisible();
+  await expect(warnings).toHaveAccessibleName("1 aviso de compatibilidade");
+  await expect(warnings).toHaveAttribute("aria-expanded", "false");
+  await review(page, "pinned-flows");
+  await warnings.click();
+  await expect(warnings).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("listitem")).toHaveText("Ajuda · Ligação 1. A tela de destino não foi encontrada nesta página.");
+  await review(page, "pinned-warnings");
+  await flow.selectOption({ label: "Transferência" });
+  await expect(panel.getByRole("heading", { name: "Tela de Login" })).toBeVisible();
+  await expect(panel.getByRole("listitem")).toHaveCount(0);
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
 test("scroll to reveals a layer inside an offscreen scrolling frame", async ({ page }) => {
   await page.evaluate(() => {
     const [screen] = window.prototypeDocument.pages[0].children;
@@ -884,7 +1111,7 @@ test("names, starts and removes flows, and the player switches between them", as
   expect((await lastPatch(page)).patch.flowStart).toMatchObject({ name: "Consulta" });
   await button(page, "Reproduzir").click();
   await expect(heading(page, "Extrato")).toBeVisible();
-  await player(page).getByLabel("Fluxo").selectOption({ label: "Transferência" });
+  await player(page).getByLabel("Fluxo", { exact: true }).selectOption({ label: "Transferência" });
   await expect(heading(page, "Tela de Login")).toBeVisible();
   await button(player(page), "Fechar").click();
   await button(page, "Remover fluxo").click();
@@ -980,7 +1207,7 @@ test("a carousel made in Figma shows its actions with the right trigger", async 
   const notice = player(page).getByText("As ações desta tela foram criadas no Figma e ainda não são reproduzidas aqui.");
   await button(page, "Reproduzir").click();
   await expect(notice).toHaveCount(0); // the flow starts on a screen that can be played
-  await player(page).getByLabel("Fluxo").selectOption({ label: "A partir de Extrato" });
+  await player(page).getByLabel("Fluxo", { exact: true }).selectOption({ label: "A partir de Extrato" });
   await expect(notice).toBeVisible();
   await button(player(page), "Fechar").click();
 

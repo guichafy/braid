@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyPresentationBoxes, fileDevice, preparePresentation } from "../src/prototype/presentationLayout.ts";
+import { applyPresentationBoxes, deviceSide, fileDevice, preparePresentation, turned } from "../src/prototype/presentationLayout.ts";
 import { registerTypography } from "../src/lib/textLayout.ts";
 
 const frame = (fields = {}) => ({
@@ -131,4 +131,20 @@ test("the device of the file is named after its Figma preset", () => {
   assert.equal(fileDevice(page({ type: "PRESENTATION", width: 1920, height: 1080 })).label, "Do arquivo · Apresentação");
   assert.equal(fileDevice({}), null);
   assert.equal(fileDevice(undefined), null);
+});
+
+test("the rotation saved in the file only sets the starting orientation of its device", () => {
+  const start = (width, height, rotation) => {
+    const device = fileDevice({ presentation: { device: { type: "PRESET", width, height, rotation } } });
+    return [device.width, device.height];
+  };
+  assert.deepEqual(start(375, 812, "NONE"), [375, 812]);
+  assert.deepEqual(start(375, 812, "CCW_90"), [812, 375]);
+  assert.deepEqual(start(812, 375, "CCW_90"), [812, 375], "the size may have been saved already turned");
+  assert.deepEqual(turned({ width: 375, height: 812 }), { width: 812, height: 375 });
+});
+
+test("a custom size accepts the same sides as the device of a file", () => {
+  assert.deepEqual(["1", "390", " 412.5 ", "16384"].map(deviceSide), [1, 390, 412.5, 16384]);
+  for (const text of ["", " ", "0", "0.5", "-390", "16385", "Infinity", "1e9", "abc"]) assert.equal(deviceSide(text), null, text);
 });

@@ -1,15 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, Pin, RotateCcw, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, PanelLeft, Pin, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { DomSvgRenderer, rgbaToCss } from "../canvas/DomSvgRenderer";
 import { afterSwap, back, canPlay, framesIn, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, startsOf, stepTo, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
-import { presentationScale, presentationScreens, transitionArea, type PresentationScale } from "../lib/presentation";
+import { pageScreens, presentationScale, presentationScreens, transitionArea, type PresentationScale } from "../lib/presentation";
 import { usePresentationFullscreen } from "./usePresentationFullscreen";
 import { PlaybackOverlay } from "./PlaybackOverlay";
 import { LinkBanner } from "./LinkBanner";
+import { DeviceBar } from "./DeviceBar";
+import { PlayerDrawer } from "./PlayerDrawer";
 import { usePlaybackScroll } from "./usePlaybackScroll";
-import { fileDevice } from "./presentationLayout";
+import { fileDevice, turned } from "./presentationLayout";
 import { usePresentationLayout } from "./usePresentationLayout";
 import { usePrototypeInput } from "./usePrototypeInput";
 import { usesSmartAnimate } from "./motion";
@@ -57,6 +59,12 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const [origin, setOrigin] = useState(startId);
   const [state, setState] = useState(() => start(startId));
   const [deviceId, setDeviceId] = useState("");
+  const [customSize, setCustomSize] = useState({ width: 390, height: 844 });
+  const [onSide, setOnSide] = useState(false);
+  const drawerId = useId();
+  const drawerButton = useRef<HTMLButtonElement>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [warningsOpen, setWarningsOpen] = useState(false);
   const [closing, setClosing] = useState<Playback["overlays"][number]>();
   /** Open overlays whose entrance has ended. One can cover another that is still coming in. */
   const [entered, setEntered] = useState<Playback["overlays"]>([]);
@@ -91,9 +99,11 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
         setClosing({ ...old.overlays.at(-1)!, link: top.link });
       } else setClosing(undefined);
     }
-    // A timer started in the modal can fire while someone is typing in the inspector.
+    // A timer can fire while someone is using the inspector or a field or a list of the player.
     const player = dialog.current;
-    focusPlayer.current = !!player && (player.open || player.contains(document.activeElement));
+    const active = document.activeElement;
+    const typing = !!active?.matches("input, select, textarea") && !stage.current?.contains(active);
+    focusPlayer.current = !!player && !typing && (player.open || player.contains(active));
     setState(next);
     return latest.current !== old;
   };
@@ -102,6 +112,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const [size, setSize] = useState({ width: 0, height: 0 });
   const { fullscreen, fullscreenError, toggleFullscreen, onFullscreenCancel } = usePresentationFullscreen(!pinned);
   const [hidden, setHidden] = useState(false);
+  const showDrawer = drawer && !pinned && !hidden;
   const [preferredScale, setPreferredScale] = useState<PresentationScale>("auto");
   const mode = pinned ? "auto" : preferredScale;
   const [hints, setHints] = useState("click");
@@ -110,7 +121,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const screens = useMemo(() => screensOf(doc), [doc]);
   const page = useMemo(() => doc.pages.find((item) => framesIn(item).some((screen) => screen.id === state.current)), [doc, state.current]);
   const savedDevice = fileDevice(page);
-  const device = [savedDevice, ...devices].find((item) => item?.id === deviceId) ?? null;
+  const chosenDevice = deviceId === "custom" ? customSize : [savedDevice, ...devices].find((item) => item?.id === deviceId) ?? null;
+  const device = chosenDevice && onSide ? turned(chosenDevice) : chosenDevice;
   const background = page?.presentation?.background && rgbaToCss(page.presentation.background);
   const top = state.overlays.at(-1);
   const base = useMemo(() => shownFrame(doc, state, state.current), [doc, state.current, state.variants, state.local]);
@@ -160,8 +172,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const selected = selectedId ? screenOf(doc, selectedId) : null;
   const origins = [
     ...flows.map((flow) => ({ id: flow.screenId, label: flow.name })),
-    ...(selected && !flows.some((flow) => flow.screenId === selected.id)
-      ? [{ id: selected.id, label: `A partir de ${selected.name}` }] : []),
+    ...screens.filter(({ id }) => (id === selected?.id || id === origin) && !flows.some((flow) => flow.screenId === id))
+      .map((screen) => ({ id: screen.id, label: `A partir de ${screen.name}` })),
   ];
 
   const restart = (screenId: string) => {
@@ -194,6 +206,11 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       element.showModal();
     }
   }, [pinned]);
+
+  const closeDrawer = () => {
+    drawerButton.current!.focus();
+    setDrawer(false);
+  };
 
   const closePreview = () => {
     trigger.current?.focus({ preventScroll: true });
@@ -310,6 +327,14 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     );
   };
 
+  const warningsTitle = `${warnings.length} ${warnings.length === 1 ? "aviso" : "avisos"} de compatibilidade`;
+  const warningList = <ul className="list-disc space-y-1 pt-2 pl-5">{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>;
+  const flowSelect = (className: string) => (
+    <select aria-label="Fluxo" title="Fluxo" value={origin} onChange={(event) => restart(event.target.value)} className={className}>
+      {origins.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+    </select>
+  );
+
   return (
     <dialog ref={dialog} tabIndex={-1} popover={pinned ? "manual" : undefined}
       aria-label={pinned ? "Prévia do protótipo" : "Reprodução do protótipo"}
@@ -322,9 +347,11 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (pinned && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        // Without its default, the key does not cancel the dialog.
+        const closeFirst = pinned ? closePreview : showDrawer && closeDrawer;
+        if (closeFirst && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
-          closePreview();
+          closeFirst();
           return;
         }
         const target = event.target as Element;
@@ -350,20 +377,33 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       className={pinned
         ? `fixed inset-auto bottom-18 m-0 flex h-[min(48vh,460px)] w-[clamp(232px,21vw,304px)] flex-col overflow-hidden rounded-xl border border-line bg-canvas p-0 text-ink shadow-popover outline-none ${besideInspector ? "right-[calc(clamp(280px,24vw,320px)+12px)]" : "right-3"}`
         : "m-0 h-screen max-h-none w-screen max-w-none flex-col bg-canvas p-0 text-ink outline-none open:flex"}>
-      {pinned ? (
+      {pinned ? <>
         <header className="flex h-10 shrink-0 items-center border-b border-line bg-panel px-1">
           <button type="button" className={compactButton} aria-label="Voltar" title="Voltar"
             disabled={!top && !state.history.length && index <= 0}
             onClick={goBack}><ArrowLeft size={15} /></button>
           <button type="button" className={compactButton} aria-label="Reiniciar" title="Reiniciar" disabled={!screens.length}
             onClick={() => restart(origin)}><RotateCcw size={14} /></button>
-          <h2 aria-live="polite" className="min-w-0 flex-1 truncate px-1 text-center text-xs font-semibold">{current?.name ?? "Tela excluída"}</h2>
+          <h2 aria-live="polite" title={current?.name}
+            className="min-w-0 flex-1 truncate px-1 text-center text-xs font-semibold">{current?.name ?? "Tela excluída"}</h2>
+          {warnings.length > 0 && (
+            <button type="button" className={compactButton} aria-label={warningsTitle} title={warningsTitle}
+              aria-expanded={warningsOpen} onClick={() => setWarningsOpen(!warningsOpen)}>
+              <TriangleAlert size={14} className="text-warning" aria-hidden="true" />
+            </button>
+          )}
           <button type="button" className={compactButton} aria-label="Expandir prévia" title="Expandir prévia"
             onClick={() => onPin(false)}><Expand size={15} /></button>
           <button type="button" className={compactButton} aria-label="Fechar" title="Fechar (Esc)"
             onClick={closePreview}><X size={16} /></button>
         </header>
-      ) : hidden ? (
+        {flows.length > 1 && (
+          <div className="flex shrink-0 border-b border-line bg-panel px-2 py-1">{flowSelect("h-7 w-full rounded-md border border-line bg-workspace px-2 text-xs text-ink")}</div>
+        )}
+        {warnings.length > 0 && warningsOpen && (
+          <div className="braid-scroll max-h-24 shrink-0 overflow-auto border-b border-line bg-panel px-2 pb-1.5 text-xs text-body">{warningList}</div>
+        )}
+      </> : hidden ? (
         <button type="button" aria-label="Mostrar controles" title="Mostrar controles (Esc, ⌘\ ou Ctrl+\)"
           className="absolute top-2 right-2 z-10 rounded-lg bg-panel p-2 text-ink opacity-0 hover:opacity-100 focus-visible:opacity-100"
           onClick={() => showControls(true)}>
@@ -372,6 +412,9 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       ) : <>
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3">
           <div className="flex shrink-0 items-center gap-1">
+            <button ref={drawerButton} type="button" className={headerButton} aria-label="Fluxos e telas" title="Fluxos e telas"
+              aria-expanded={drawer} aria-controls={drawer ? drawerId : undefined} disabled={!screens.length}
+              onClick={() => (drawer ? closeDrawer() : setDrawer(true))}><PanelLeft size={16} /></button>
             {sequence.length > 1 ? <>
               <button type="button" className={headerButton} aria-label="Tela anterior" title="Tela anterior (←)"
                 disabled={index === 0} onClick={() => step(-1)}><ChevronLeft size={16} /></button>
@@ -381,26 +424,25 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
             </> : (
               <button type="button" className={headerButton} title="Voltar (Backspace)" disabled={!top && !state.history.length}
                 onClick={goBack}>
-                <ArrowLeft size={15} aria-hidden="true" /> Voltar
+                <ArrowLeft size={15} aria-hidden="true" /> <span className="max-xl:sr-only">Voltar</span>
               </button>
             )}
             <button type="button" className={headerButton} title="Reiniciar (R)" disabled={!screens.length} onClick={() => restart(origin)}>
-              <RotateCcw size={14} aria-hidden="true" /> Reiniciar
+              <RotateCcw size={14} aria-hidden="true" /> <span className="max-xl:sr-only">Reiniciar</span>
             </button>
           </div>
           <h2 aria-live="polite" className="min-w-0 truncate text-sm font-semibold">{current?.name ?? "Tela excluída"}</h2>
           <div className="flex shrink-0 items-center gap-1.5">
-            {origins.length > 1 && (
-              <select aria-label="Fluxo" value={origin} onChange={(event) => restart(event.target.value)}
-                className={selectClass}>
-                {origins.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-              </select>
-            )}
-            <select aria-label="Dispositivo" title="Dispositivo" className={`${selectClass} w-36`} value={device?.id ?? ""}
-              onChange={(event) => setDeviceId(event.target.value)}>
+            {origins.length > 1 && flowSelect(`${selectClass} max-xl:max-w-32`)}
+            <select aria-label="Dispositivo" title="Dispositivo" className={`${selectClass} w-36`} value={device ? deviceId : ""}
+              onChange={(event) => {
+                setDeviceId(event.target.value);
+                setOnSide(false);
+              }}>
               <option value="">Sem dispositivo</option>
               {savedDevice && <option value={savedDevice.id}>{savedDevice.label} ({Math.round(savedDevice.width)}×{Math.round(savedDevice.height)})</option>}
               {devices.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.width} × {item.height}</option>)}
+              <option value="custom">Personalizado</option>
             </select>
             <select aria-label="Escala" title="Escala (Z)" className={selectClass} value={mode}
               onChange={(event) => setPreferredScale(event.target.value as PresentationScale)}>
@@ -426,6 +468,10 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
             </button>
           </div>
         </header>
+        {device && (
+          <DeviceBar device={device} onTurn={() => (deviceId === "custom" ? setCustomSize(turned(customSize)) : setOnSide(!onSide))}
+            onResize={deviceId === "custom" ? setCustomSize : undefined} />
+        )}
         {onlyFigmaActions && (
           <p role="status" className="shrink-0 border-b border-line bg-panel px-3 py-2 text-center text-xs text-muted">
             As ações desta tela foram criadas no Figma e ainda não são reproduzidas aqui.
@@ -433,14 +479,18 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
         )}
         {warnings.length > 0 && (
           <details key={state.current} className="braid-scroll max-h-32 shrink-0 overflow-auto border-b border-line bg-panel px-4 py-1.5 text-xs text-body">
-            <summary className="cursor-pointer">{warnings.length} {warnings.length === 1 ? "aviso" : "avisos"} de compatibilidade</summary>
-            <ul className="list-disc space-y-1 pt-2 pl-5">{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>
+            <summary className="cursor-pointer">{warningsTitle}</summary>
+            {warningList}
           </details>
         )}
       </>}
       {fullscreenError && <p role="alert" className="bg-panel p-2 text-center text-xs">{fullscreenError}</p>}
       {(layoutError || overlayLayout.error) && <p role="alert" className="bg-panel p-2 text-center text-xs">{overlayLayout.error ?? layoutError}</p>}
-      <div className={`relative min-h-0 flex-1 ${pinned ? "m-2" : hidden ? "" : "m-6"}`}>
+      <div className={`relative min-h-0 flex-1 ${pinned ? "m-2" : hidden ? "" : showDrawer ? "m-6 ml-76" : "m-6"}`}>
+        {drawer && (
+          <PlayerDrawer id={drawerId} hidden={!showDrawer} flows={flows} screens={page ? pageScreens(page) : []} origin={origin} current={state.current}
+            onStart={restart} />
+        )}
         <div ref={stage} data-prototype-stage="" tabIndex={-1} data-reveal={hints === "always" || reveal || undefined}
           className={`braid-scroll flex h-full select-none outline-none ${top ? "overflow-hidden" : "overflow-auto"}`}
           onFocus={(event) => { focused.current = event.target.getAttribute("data-fig-layer"); }}
