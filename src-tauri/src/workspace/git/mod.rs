@@ -128,24 +128,86 @@ impl Git {
             home,
             config_home,
         };
-        let config = git.run(&["config", "--list", "-z", "--show-scope", "--includes"])?;
+        let own = git.root.join(".git").symlink_metadata().is_ok();
+        // Before the options: a folder inside a repository is told so, whatever that one has.
+        if !own {
+            if let Some(outer) = git.enclosing()? {
+                return Ok(Opened::Inside(outer));
+            }
+        }
+        let unreadable = || {
+            invalid("O Git não conseguiu ler o repositório desta pasta. Confira a pasta .git e quem é o dono dela.")
+        };
+        let config = git
+            .run(&["config", "--list", "-z", "--show-scope", "--includes"])
+            .map_err(|error| if own { unreadable() } else { error })?;
         if let Some(option) = blocked_option(&config) {
             return Err(invalid(&format!(
                 "A configuração deste repositório não é segura para o Braid ({option}). Remova a opção para usar o Git pelo Braid."
             )));
         }
-        // Fails outside a work tree. The second line is empty at the root.
-        let (status, output) = git.execute(
+        // Otherwise it would pass for a folder without Git, or for part of the one around it.
+        if own && !git.reads_own_repository()? {
+            return Err(unreadable());
+        }
+        Ok(Opened::Root(git))
+    }
+
+    fn reads_own_repository(&self) -> AppResult<bool> {
+        let (status, output) = self.execute(
             &["rev-parse", "--show-toplevel", "--show-prefix"],
             b"",
             None,
         )?;
-        if status.success() && !output.ends_with(b"\n\n") {
-            let top = String::from_utf8_lossy(&output);
-            let top = top.lines().next().unwrap_or_default();
-            return Ok(Opened::Inside(top.into()));
+        if status.success() {
+            // The second line is empty at the root.
+            return Ok(output.ends_with(b"\n\n"));
         }
-        Ok(Opened::Root(git))
+        // A bare repository has no work tree.
+        let dot_git = self.root.join(".git").canonicalize().ok();
+        Ok(self
+            .bare_directory()?
+            .is_some_and(|found| Some(found) == dot_git))
+    }
+
+    /// The root of the repository around a folder that has no `.git` of its own.
+    fn enclosing(&self) -> AppResult<Option<PathBuf>> {
+        let (status, output) = self.execute(
+            &["rev-parse", "--show-toplevel", "--show-prefix"],
+            b"",
+            None,
+        )?;
+        if status.success() {
+            if output.ends_with(b"\n\n") {
+                return Ok(None);
+            }
+            let top = String::from_utf8_lossy(&output);
+            return Ok(Some(top.lines().next().unwrap_or_default().into()));
+        }
+        if let Some(found) = self.bare_directory()? {
+            return Ok(match found.parent() {
+                _ if found == self.root => None,
+                Some(parent) if found.ends_with(".git") => Some(parent.into()),
+                _ => Some(found),
+            });
+        }
+        // Git may refuse to read a repository that is there, such as one of another owner.
+        Ok(self
+            .root
+            .ancestors()
+            .skip(1)
+            .find(|folder| folder.join(".git").symlink_metadata().is_ok())
+            .map(Path::to_path_buf))
+    }
+
+    /// The Git folder found from here, when Git can read one without a work tree.
+    fn bare_directory(&self) -> AppResult<Option<PathBuf>> {
+        let (status, output) = self.execute(&["rev-parse", "--absolute-git-dir"], b"", None)?;
+        if !status.success() {
+            return Ok(None);
+        }
+        let path = changes::utf8(output.strip_suffix(b"\n").unwrap_or(&output))?;
+        Ok(Path::new(path).canonicalize().ok())
     }
 
     /// Where Git keeps `name`, also in a linked worktree.
