@@ -1841,6 +1841,31 @@ test("Atualizar tarefa brings the base and says when there is nothing new", asyn
   expect(await fits(panel(page))).toBe(true);
 });
 
+test("the errors of the app are not sent while the task is updated", async ({ page }) => {
+  await page.evaluate(() => {
+    window.baseNews = true;
+    window.previewDiagnostics = [{ id: 1, kind: "TypeError", line: 12, column: 3 }];
+  });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(update(page)).toBeVisible();
+  const app = page.getByRole("region", { name: "App local" });
+  await app.getByLabel("URL do servidor local").fill("http://localhost:5173");
+  await button(app, "Abrir").click();
+  await button(app, "Diagnósticos da prévia (1)").click();
+  const updating = await holdAnswer(page, "update_task");
+  await update(page).click();
+  await updating.held();
+  await button(app, "Enviar erros ao agente").click();
+  await expect(notice(page, "Aguarde a atualização da tarefa.")).toBeVisible();
+  await updating.release();
+  await expect(update(page)).toBeVisible();
+  await button(app, "Diagnósticos da prévia (1)").click();
+  await button(app, "Enviar erros ao agente").click();
+  await expect(chat(page).getByRole("log")).toContainText("Verifique estes erros da prévia");
+  expect(await page.evaluate(() => window.prompts.length)).toBe(1);
+});
+
 test("a text conflict goes to the agent only after the person sends it", async ({ page }) => {
   await updateLogin(page, [text("src/Login.tsx"), { path: "design/Telas.fig", kind: "fig" }, text("src/login.css")]);
   // One request for all of them, and never what only the person chooses.
