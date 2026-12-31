@@ -7,6 +7,8 @@ pub(crate) mod design_start;
 pub(crate) mod editor_link;
 pub(crate) mod iteration;
 pub(crate) mod fig_preview;
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod git;
 pub(crate) mod library;
 mod origin;
 pub(crate) mod project;
