@@ -1647,6 +1647,44 @@ export function installTauri() {
             warning: (command === "open_task" && window.openTaskWarning) || null,
           };
         }
+        // A spec lists what an update conflicts with in `window.updateConflicts`.
+        case "update_task":
+        case "task_conflicts":
+        case "resolve_task_conflict":
+        case "task_fig_versions":
+        case "cancel_task_update":
+        case "go_back_in_task": {
+          if (!workspace.task) throw "Abra uma tarefa antes.";
+          const snapshot = () => structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
+          const pending = (window.pendingConflicts ??= []);
+          if (command === "task_conflicts") return structuredClone(pending);
+          if (command === "update_task") {
+            if (!pending.length) window.pendingConflicts = structuredClone(window.updateConflicts ?? []);
+            return { conflicts: structuredClone(window.pendingConflicts), workspace: snapshot() };
+          }
+          if (command === "cancel_task_update") {
+            if (!pending.length) throw "Não há uma atualização em andamento.";
+            window.pendingConflicts = [];
+            return snapshot();
+          }
+          if (command === "go_back_in_task") {
+            if (pending.length) throw "Há uma atualização em andamento. Termine ou cancele a atualização antes de voltar um pedido.";
+            if (!taskOf(workspace.task.id).requests.some((request) => request.id === args.request)) {
+              throw "Este pedido não é desta tarefa.";
+            }
+            (window.goneBack ??= []).push(args.request);
+            return snapshot();
+          }
+          const conflict = pending.find((item) => item.path === args.path);
+          if (command === "task_fig_versions") {
+            if (conflict?.kind !== "fig") throw "Este arquivo .fig não está em conflito.";
+            return structuredClone(window.figVersions);
+          }
+          if (!conflict) throw "Este arquivo não está em conflito.";
+          if (args.side === "edited" && conflict.kind !== "text") throw "Escolha a versão da tarefa ou a da base.";
+          window.pendingConflicts = pending.filter((item) => item !== conflict);
+          return { conflicts: structuredClone(window.pendingConflicts), workspace: snapshot() };
+        }
         case "set_target_repository":
           if (workspace.task) throw "Há uma tarefa aberta. Volte para a Conversa livre antes de fazer isso.";
           repoPath = args.repoPath;

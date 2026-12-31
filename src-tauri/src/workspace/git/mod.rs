@@ -1,7 +1,6 @@
 //! The only place where Braid runs Git in the person's repository. The open folder may be
 //! untrusted, so nothing its configuration names can run; the person's global one still counts.
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod changes;
 pub(crate) mod setup;
 
@@ -261,6 +260,18 @@ impl Git {
             Some(1) => Ok(None),
             _ => Err(failed()),
         }
+    }
+
+    /// The tree that merging `theirs` into `ours` gives, markers included, and whether it is free
+    /// of conflicts. Changes neither the index nor the work tree.
+    pub(crate) fn merge_tree(&self, ours: &str, theirs: &str) -> AppResult<(bool, String)> {
+        let args = ["merge-tree", "--write-tree", "--no-messages", ours, theirs];
+        let (status, output) = self.execute(&args, b"", None)?;
+        let Some(code @ (0 | 1)) = status.code() else {
+            return Err(failed());
+        };
+        let tree = output.split(|byte| *byte == b'\n').next().unwrap_or_default();
+        Ok((code == 0, String::from_utf8_lossy(tree).into_owned()))
     }
 
     pub(crate) fn text(&self, args: &[&str]) -> AppResult<String> {

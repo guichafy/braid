@@ -165,11 +165,7 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     if ws.task.is_none() {
         check_saved(ws, &folder)?;
     } else {
-        warnings = save_documents(ws)?;
-        if !unsaved(ws, &folder).is_empty() {
-            warnings.push("Salve o documento antes de sair da tarefa.".into());
-            return Err(invalid(&warnings.join(" ")));
-        }
+        warnings = save_all(ws, &folder)?;
     }
     let belongs = |file: &Option<String>| inside(&folder, file.as_deref()?);
     let opened_meanwhile = ws.documents.iter().any(|doc| {
@@ -220,6 +216,67 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     ws.unsaved_by_request.clear();
     ws.task = task;
     Ok(warnings)
+}
+
+/// `save_documents`, refusing when something of `folder` stays unsaved.
+fn save_all(ws: &mut WorkspaceState, folder: &Path) -> AppResult<Vec<String>> {
+    let mut warnings = save_documents(ws)?;
+    if !unsaved(ws, folder).is_empty() {
+        warnings.push("Salve o documento antes de sair da tarefa.".into());
+        return Err(invalid(&warnings.join(" ")));
+    }
+    Ok(warnings)
+}
+
+/// Saves the open documents of the copy, lets `change` work on its files, and reads them again.
+/// Who calls it holds the turn, and the project for the whole of it, so that no edit is lost.
+pub(super) fn reload<T>(
+    ws: &mut WorkspaceState,
+    change: impl FnOnce() -> AppResult<T>,
+) -> AppResult<T> {
+    let folder = ws.target_repo_path.clone().filter(|_| ws.task.is_some());
+    let folder = folder.ok_or_else(|| invalid("Abra uma tarefa antes."))?;
+    check_copy(&folder)?;
+    save_all(ws, &folder)?;
+    let figs = root_figs(&folder)?;
+    // Also after a failure, which may have changed part of the files.
+    let changed = change();
+    let read = read_again(ws, &folder, &figs);
+    let changed = changed?;
+    read?;
+    Ok(changed)
+}
+
+/// `earlier` are the `.fig` that the folder had, so that only new ones are opened.
+fn read_again(ws: &mut WorkspaceState, folder: &Path, earlier: &[PathBuf]) -> AppResult<()> {
+    let new: Vec<PathBuf> = root_figs(folder)?
+        .into_iter()
+        .filter(|path| !earlier.contains(path))
+        .collect();
+    let as_read = ws.documents.iter().enumerate().all(|(index, doc)| {
+        let file = doc.file_path.as_deref().map(Path::new);
+        file.filter(|file| file.starts_with(folder))
+            .is_none_or(|file| on_disk(ws, index, file) == OnDisk::Unchanged)
+    });
+    // Reading again drops the undo history.
+    if as_read && new.is_empty() {
+        return Ok(());
+    }
+    let mut stage = stage(leaving(ws)?, folder.to_path_buf())?;
+    for path in new {
+        let Some(name) = path.file_name().map(PathBuf::from) else {
+            continue;
+        };
+        if !stage.known.contains(&name) {
+            load_document(&mut stage.loaded, &path, role_of(&path))?;
+            stage.created.push(name);
+        }
+    }
+    let unsaved_by_request = std::mem::take(&mut ws.unsaved_by_request);
+    let task = ws.task.clone();
+    let applied = apply(ws, stage, task);
+    ws.unsaved_by_request = unsaved_by_request;
+    applied.map(drop)
 }
 
 /// Where `file` is inside `folder`, also through a linked folder above it.
@@ -596,6 +653,22 @@ pub(super) mod tests {
         let copy = task.copy.clone().unwrap();
         enter(&mut ws, &task);
         assert_eq!(files(&ws), [in_folder(&copy, "A.fig")]);
+    }
+
+    #[test]
+    fn reading_again_follows_the_files_of_the_copy() {
+        let (_project, _store, mut ws, _task, copy) = in_task();
+        // Nothing changed on disk: the undo history of the documents stays.
+        let id = ws.documents[0].id.clone();
+        reload(&mut ws, || Ok(())).unwrap();
+        assert_eq!(ws.documents[0].id, id);
+        reload(&mut ws, || {
+            fs::rename(copy.join("B.fig"), copy.join("C.fig"))?;
+            Ok(())
+        })
+        .unwrap();
+        let expected = [in_folder(&copy, "A.fig"), in_folder(&copy, "C.fig")];
+        assert_eq!(files(&ws), expected);
     }
 
     #[test]

@@ -1,6 +1,10 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
-use super::{switch::save_documents, Request, Store, Task};
+use super::{
+    finish::{merging, note_base, settle_with},
+    switch::save_documents,
+    Request, Store, Task,
+};
 use crate::{
     acp::turn::Mode,
     error::{AppError, AppResult},
@@ -141,7 +145,23 @@ pub(crate) fn finish(
     } else {
         // Only to tell the person: it does not stop the commit.
         finished.withheld = changes::withheld_names(&git).unwrap_or_default();
-        changes::commit(&git, &message)?;
+        // In an update, a file that still has a conflict is never committed.
+        let updating = merging(&git)?;
+        let left = settle_with(&git, &message)?;
+        if left.is_empty() {
+            changes::commit(&git, &message)?;
+            if updating {
+                if let Err(error) = note_base(&store, &git, &before.id) {
+                    warnings.push(format!("A tarefa não registrou a base trazida. {error}"));
+                }
+            }
+        } else {
+            let names: Vec<&str> = left.iter().map(|conflict| conflict.path.as_str()).collect();
+            warnings.push(format!(
+                "Há arquivos em conflito, e nada foi salvo em um commit: {}. Resolva o conflito ou cancele a atualização.",
+                names.join(", ")
+            ));
+        }
         let after = head(&git)?;
         if after != before.commit {
             finished.files = between(&git, &before.commit, &after)?;
@@ -191,8 +211,9 @@ pub(crate) fn commit_message(answer: &str) -> Option<String> {
 
 /// The fences are read from the start, so that a block quoted inside a longer one is not taken.
 fn commit_block<'a, 'b>(lines: &'b [&'a str]) -> Option<&'b [&'a str]> {
-    // The open fence: its mark, its length, and where the content of a `braid-commit` one starts.
-    let mut open: Option<(char, usize, Option<usize>)> = None;
+    // The open fence: its mark, its length, whether it has no info string, and where the content of
+    // a `braid-commit` one starts.
+    let mut open: Option<(char, usize, bool, Option<usize>)> = None;
     let mut block = None;
     for (at, line) in lines.iter().enumerate() {
         let line = line.trim_start();
@@ -208,14 +229,14 @@ fn commit_block<'a, 'b>(lines: &'b [&'a str]) -> Option<&'b [&'a str]> {
         let info = info.trim();
         let commit = (info == FENCE).then_some(at + 1);
         match open {
-            None => open = Some((mark, length, commit)),
-            Some((of, least, start)) if of == mark && length >= least => {
+            None => open = Some((mark, length, info.is_empty(), commit)),
+            Some((of, least, bare, start)) if of == mark && length >= least => {
                 if info.is_empty() {
                     block = start.map(|start| &lines[start..at]).or(block);
                     open = None;
-                } else if start.is_none() && commit.is_some() {
+                } else if bare && commit.is_some() {
                     // The cut of the answer can leave a closing fence that looks like an opening.
-                    open = Some((mark, length, commit));
+                    open = Some((mark, length, false, commit));
                 }
             }
             Some(_) => {}
@@ -822,6 +843,7 @@ mod tests {
             Some("Real".into())
         );
         assert_eq!(message("~~~md\n```braid-commit\nQuoted\n```\n~~~"), None);
+        assert_eq!(message("```md\n```braid-commit\nQuoted\n```\n```"), None);
         // What is left of a block that the cut of the answer opened.
         assert_eq!(
             message("x\n```\nDone.\n```braid-commit\nAdd\n```"),

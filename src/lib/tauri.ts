@@ -28,6 +28,8 @@ import type {
   StartChoice,
   StartOffer,
   Task,
+  TaskConflict,
+  ParsedFigDocument,
   AgentTaskKind,
   ChatSummary,
   ChatThread,
@@ -476,6 +478,19 @@ export const api = {
   openTask: (id: string | null) =>
     afterSharedPage(() =>
       invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("open_task", { id })),
+  /** Empty `conflicts`: the base is in the branch of the task. */
+  updateTask: () =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>("update_task")),
+  taskConflicts: () => invoke<TaskConflict[]>("task_conflicts"),
+  /** `edited`: the text was resolved by hand in the file. */
+  resolveTaskConflict: (path: string, side: "task" | "base" | "edited") =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>("resolve_task_conflict", { path, side })),
+  taskFigVersions: (path: string) =>
+    invoke<{ task: ParsedFigDocument; base: ParsedFigDocument }>("task_fig_versions", { path }),
+  cancelTaskUpdate: () => afterSharedPage(() => invokeWorkspace("cancel_task_update")),
+  goBackInTask: (request: string) => afterSharedPage(() => invokeWorkspace("go_back_in_task", { request })),
   setTargetRepository: (repoPath: string) =>
     afterSharedPage(() => invokeWorkspace("set_target_repository", { repoPath })),
   inspectFastRefresh: () => invoke<FastRefreshPlan | null>("inspect_fast_refresh"),
