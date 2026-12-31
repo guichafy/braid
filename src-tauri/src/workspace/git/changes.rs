@@ -281,19 +281,35 @@ pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>> {
     if !scan.merging && git.ask(&["diff", "--cached", "--quiet"])?.is_some() {
         return Ok(None);
     }
-    git.run_with(
-        &[
-            "commit",
-            "--quiet",
-            "--no-verify",
-            "--cleanup=verbatim",
-            "-F",
-            "-",
-        ],
-        message.as_bytes(),
-        None,
-    )?;
+    commit_index(git, message)?;
     git.text(&["rev-parse", "HEAD"]).map(Some)
+}
+
+/// Commits what is staged, whatever it is.
+pub(crate) fn commit_index(git: &Git, message: &str) -> AppResult<()> {
+    let args = [
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "--cleanup=verbatim",
+        "-F",
+        "-",
+    ];
+    git.run_with(&args, message.as_bytes(), None).map(drop)
+}
+
+/// Puts these files in the index, in the versions of `withheld_between`. The disk stays as it is.
+pub(crate) fn set_versions(
+    git: &Git,
+    versions: &BTreeMap<String, String>,
+    index: Option<&Path>,
+) -> AppResult<()> {
+    let lines: String = versions
+        .iter()
+        .map(|(path, version)| format!("{version}\t{}\0", path.trim_end_matches('/')))
+        .collect();
+    let args = ["update-index", "-z", "--index-info"];
+    git.run_with(&args, lines.as_bytes(), index).map(drop)
 }
 
 fn scan(git: &Git) -> AppResult<Scan> {
