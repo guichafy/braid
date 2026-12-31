@@ -1647,7 +1647,8 @@ export function installTauri() {
             warning: (command === "open_task" && window.openTaskWarning) || null,
           };
         }
-        // A spec lists what an update conflicts with in `window.updateConflicts`.
+        // A spec lists what an update conflicts with in `window.updateConflicts`, and what a choice or
+        // a cancel would discard in `window.lostWork`.
         case "update_task":
         case "task_conflicts":
         case "resolve_task_conflict":
@@ -1662,10 +1663,11 @@ export function installTauri() {
             if (!pending.length) window.pendingConflicts = structuredClone(window.updateConflicts ?? []);
             return { conflicts: structuredClone(window.pendingConflicts), workspace: snapshot() };
           }
+          const lost = args.discard ? [] : [...(window.lostWork ?? [])];
           if (command === "cancel_task_update") {
             if (!pending.length) throw "Não há uma atualização em andamento.";
-            window.pendingConflicts = [];
-            return snapshot();
+            if (!lost.length) window.pendingConflicts = [];
+            return { lost, workspace: snapshot() };
           }
           if (command === "go_back_in_task") {
             if (pending.length) throw "Há uma atualização em andamento. Termine ou cancele a atualização antes de voltar um pedido.";
@@ -1673,7 +1675,7 @@ export function installTauri() {
               throw "Este pedido não é desta tarefa.";
             }
             (window.goneBack ??= []).push(args.request);
-            return snapshot();
+            return { workspace: snapshot(), warning: window.goBackWarning ?? null };
           }
           const conflict = pending.find((item) => item.path === args.path);
           if (command === "task_fig_versions") {
@@ -1682,8 +1684,8 @@ export function installTauri() {
           }
           if (!conflict) throw "Este arquivo não está em conflito.";
           if (args.side === "edited" && conflict.kind !== "text") throw "Escolha a versão da tarefa ou a da base.";
-          window.pendingConflicts = pending.filter((item) => item !== conflict);
-          return { conflicts: structuredClone(window.pendingConflicts), workspace: snapshot() };
+          if (!lost.length) window.pendingConflicts = pending.filter((item) => item !== conflict);
+          return { conflicts: structuredClone(window.pendingConflicts), lost, workspace: snapshot() };
         }
         case "set_target_repository":
           if (workspace.task) throw "Há uma tarefa aberta. Volte para a Conversa livre antes de fazer isso.";

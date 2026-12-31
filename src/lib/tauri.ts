@@ -483,14 +483,21 @@ export const api = {
     afterSharedPage(() =>
       invokeWithWorkspace<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>("update_task")),
   taskConflicts: () => invoke<TaskConflict[]>("task_conflicts"),
-  /** `edited`: the text was resolved by hand in the file. */
-  resolveTaskConflict: (path: string, side: "task" | "base" | "edited") =>
+  /** `edited`: the text was resolved by hand in the file. `lost` not empty: nothing was done yet,
+   * and `discard` accepts the loss. */
+  resolveTaskConflict: (path: string, side: "task" | "base" | "edited", discard: boolean) =>
     afterSharedPage(() =>
-      invokeWithWorkspace<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>("resolve_task_conflict", { path, side })),
+      invokeWithWorkspace<{ conflicts: TaskConflict[]; lost: string[]; workspace: WorkspaceSnapshot }>(
+        "resolve_task_conflict", { path, side, discard })),
   taskFigVersions: (path: string) =>
     invoke<{ task: ParsedFigDocument; base: ParsedFigDocument }>("task_fig_versions", { path }),
-  cancelTaskUpdate: () => afterSharedPage(() => invokeWorkspace("cancel_task_update")),
-  goBackInTask: (request: string) => afterSharedPage(() => invokeWorkspace("go_back_in_task", { request })),
+  /** `lost` not empty: nothing was done yet, and `discard` accepts the loss. */
+  cancelTaskUpdate: (discard: boolean) =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ lost: string[]; workspace: WorkspaceSnapshot }>("cancel_task_update", { discard })),
+  goBackInTask: (request: string) =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("go_back_in_task", { request })),
   setTargetRepository: (repoPath: string) =>
     afterSharedPage(() => invokeWorkspace("set_target_repository", { repoPath })),
   inspectFastRefresh: () => invoke<FastRefreshPlan | null>("inspect_fast_refresh"),

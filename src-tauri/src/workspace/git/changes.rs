@@ -392,11 +392,11 @@ fn stage<'a>(
     Ok(())
 }
 
-fn nul<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<u8> {
+pub(crate) fn nul<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<u8> {
     paths.flat_map(|path| path.bytes().chain([0])).collect()
 }
 
-pub(super) fn utf8(bytes: &[u8]) -> AppResult<&str> {
+pub(in crate::workspace) fn utf8(bytes: &[u8]) -> AppResult<&str> {
     std::str::from_utf8(bytes)
         .map_err(|_| invalid("Há um arquivo com o nome fora do padrão UTF-8. Renomeie-o."))
 }
