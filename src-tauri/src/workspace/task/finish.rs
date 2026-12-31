@@ -167,7 +167,7 @@ pub(crate) fn choose(
         Side::Task => sides.task.clone(),
         Side::Base => sides.base.clone(),
         Side::Edited => {
-            if has_markers(git, path, &sides, &theirs)? {
+            if has_markers(git, path, &sides)? {
                 return Err(invalid(&format!(
                     "“{path}” ainda tem marcas de conflito. Apague as marcas antes de continuar."
                 )));
@@ -228,7 +228,7 @@ pub(super) fn settle_as(git: &Git, task: &Task, message: &str) -> AppResult<Vec<
     for (conflict, sides) in unresolved(git, &theirs)? {
         let resolved = conflict.kind == ConflictKind::Text
             && !matches!(disk(git, &conflict.path)?, Disk::Folder)
-            && !has_markers(git, &conflict.path, &sides, &theirs)?;
+            && !has_markers(git, &conflict.path, &sides)?;
         if resolved {
             stage(git, &conflict.path)?;
         } else {
@@ -296,9 +296,20 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
     if !discard && !lost.is_empty() {
         return Ok(lost);
     }
-    // Forgotten first: whatever fails after this, the base never counts as merged.
-    git.run(&["merge", "--quit"])?;
-    if put_back(git, &touched, &in_head, &folders).is_ok() {
+    // Forgets the merge and takes the index back to `HEAD`, leaving the files. It takes the lock
+    // of the index first: with another program holding it, nothing changes.
+    git.run(&["reset", "--quiet"])?;
+    // Every file is tried, so that as few as possible stay with what the merge left.
+    let mut failed = false;
+    for path in touched.iter().filter(|path| !in_head.contains(*path)) {
+        failed |= delete_file(git.root(), path).is_err();
+    }
+    for folder in folders {
+        remove_empty(&git.root().join(folder));
+    }
+    let earlier = touched.iter().filter(|path| in_head.contains(*path));
+    failed |= restore(git, None, earlier).is_err();
+    if !failed {
         return Ok(Vec::new());
     }
     let mut left = Vec::new();
@@ -312,39 +323,9 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
         left = touched.iter().map(String::as_str).collect();
     }
     Err(invalid(&format!(
-        "A atualização foi cancelada, mas não foi possível repor estes arquivos: {}. Confira as permissões das pastas.",
+        "A atualização foi cancelada, mas não foi possível repor estes arquivos: {}. Libere o acesso a eles e confira o conteúdo antes do próximo pedido.",
         left.join(", ")
     )))
-}
-
-/// Takes the files of a forgotten merge back to `HEAD`, in the index and on disk.
-fn put_back(
-    git: &Git,
-    touched: &BTreeSet<String>,
-    in_head: &HashSet<String>,
-    folders: &[&String],
-) -> AppResult<()> {
-    // Without paths, `reset` takes the whole index.
-    if touched.is_empty() {
-        return Ok(());
-    }
-    let args = [
-        "--literal-pathspecs",
-        "reset",
-        "--quiet",
-        "HEAD",
-        "--pathspec-from-file=-",
-        "--pathspec-file-nul",
-    ];
-    git.run_with(&args, &nul(touched.iter()), None)?;
-    for path in touched.iter().filter(|path| !in_head.contains(*path)) {
-        delete_file(git.root(), path)?;
-    }
-    for folder in folders {
-        remove_empty(&git.root().join(folder));
-    }
-    let earlier = touched.iter().filter(|path| in_head.contains(*path));
-    restore(git, None, earlier)
 }
 
 /// Deletes the file or link at `path`, and the folders that this leaves empty. Never a folder
@@ -416,6 +397,19 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
     }
     if !in_the_way.is_empty() {
         return Err(delete_refusal(&Vec::from_iter(in_the_way)));
+    }
+    // What would come back with the markers of a merge, which the branch no longer has.
+    let mut marked = Vec::new();
+    for change in changed.iter().filter(|change| change.kind != Kind::Added) {
+        let path = &change.path;
+        if changes::any_closes_conflict(git, &[&source], path)?
+            && !changes::any_closes_conflict(git, &[&current], path)?
+        {
+            marked.push(path.clone());
+        }
+    }
+    if !marked.is_empty() {
+        return Err(changes::marked_refusal(&marked));
     }
     changes::commit(git, "Save manual edits")?;
     if !changed.is_empty() {
@@ -510,33 +504,22 @@ pub(crate) fn fig_versions(
     Ok((read(sides.task)?, read(sides.base)?))
 }
 
-/// Notes in the task which commit of the base its branch has now.
-pub(crate) fn note_base(store: &Store, git: &Git, id: &str) -> AppResult<()> {
-    if merging(git)? {
+/// Notes in the task the commit of the base that an update brought since `since`: the second
+/// parent of its merge, which tells it even when the base branch was rewritten or deleted.
+pub(crate) fn note_base(store: &Store, git: &Git, id: &str, since: &str) -> AppResult<()> {
+    let range = format!("{since}..HEAD");
+    let args = ["rev-list", "-1", "--merges", "--first-parent", &range];
+    let merge = git.text(&args)?;
+    if merge.is_empty() {
         return Ok(());
     }
-    let task = store.load(id)?;
-    let Some(base) = &task.base else {
-        return Ok(());
-    };
-    // Without the branch, what was noted stays.
-    let reference = format!("refs/heads/{}", base.branch);
-    let Some(tip) = commit_of_reference(git, &reference)? else {
-        return Ok(());
-    };
-    let found = git.ask(&["merge-base", "HEAD", &tip])?;
-    let Some(found) = found else {
-        return Ok(());
-    };
-    let found = String::from_utf8_lossy(&found).trim_end().to_owned();
-    if found != base.commit {
-        store.change(id, |task| {
-            if let Some(base) = &mut task.base {
-                base.commit = found;
-            }
-            task.updated_at = Utc::now();
-        })?;
-    }
+    let brought = git.text(&["rev-parse", &format!("{merge}^2")])?;
+    store.change(id, |task| {
+        if let Some(base) = &mut task.base {
+            base.commit = brought;
+        }
+        task.updated_at = Utc::now();
+    })?;
     Ok(())
 }
 
@@ -820,8 +803,7 @@ fn stages(git: &Git) -> AppResult<BTreeMap<String, Sides>> {
     Ok(all)
 }
 
-/// The conflicts that are not resolved: the ones Git waits for, text staged with its markers, and
-/// files where the markers of this merge went.
+/// The conflicts that are not resolved: the ones Git waits for, and text staged with its markers.
 fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
     let merged = auto_tree(git, theirs)?;
     let fork = git.text(&["merge-base", "HEAD", theirs])?;
@@ -840,12 +822,9 @@ fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
             ConflictKind::Fig
         } else {
             let text = match entry(git, &merged, &path)? {
-                Some((_, object)) => marked(
-                    git,
-                    &git.run(&["cat-file", "blob", &object])?,
-                    &sides,
-                    theirs,
-                )?,
+                Some((_, object)) => {
+                    marked(git, &git.run(&["cat-file", "blob", &object])?, &sides)?
+                }
                 None => false,
             };
             if text {
@@ -857,81 +836,35 @@ fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
         // Staged by somebody else: the markers may be in the index, in the file, or in both.
         if sides.unmerged
             || (kind == ConflictKind::Text
-                && (has_markers(git, &path, &sides, theirs)?
-                    || staged_markers(git, &path, &sides, theirs)?))
+                && (has_markers(git, &path, &sides)? || staged_markers(git, &path, &sides)?))
         {
             found.push((Conflict { path, kind }, sides));
         }
     }
-    // A conflicted file that was moved or copied takes its markers to another path.
-    let mut elsewhere = BTreeSet::new();
-    for args in [
-        &["diff", "--name-only", "--no-renames", "-z", "HEAD"][..],
-        &[
-            "diff",
-            "--cached",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            "HEAD",
-        ],
-        &["ls-files", "--others", "--exclude-standard", "-z"],
-    ] {
-        elsewhere.extend(paths(&git.run(args)?)?);
-    }
-    let withheld = withheld(git)?;
-    for path in elsewhere {
-        let listed = found.iter().any(|(conflict, _)| conflict.path == path);
-        let file = git.root().join(&path);
-        let readable = file.symlink_metadata().is_ok_and(|found| found.is_file());
-        if listed || withheld.contains(&path) || !readable {
-            continue;
-        }
-        if lines(&fs::read(file)?).any(|line| is_marker_of(line, theirs)) {
-            let sides = Sides {
-                task: entry(git, "HEAD", &path)?,
-                base: entry(git, theirs, &path)?,
-                ancestor: entry(git, &fork, &path)?,
-                ..Sides::default()
-            };
-            let kind = ConflictKind::Text;
-            found.push((Conflict { path, kind }, sides));
-        }
-    }
-    found.sort_by(|a, b| a.0.path.cmp(&b.0.path));
     Ok(found)
 }
 
-fn staged_markers(git: &Git, path: &str, sides: &Sides, theirs: &str) -> AppResult<bool> {
+fn staged_markers(git: &Git, path: &str, sides: &Sides) -> AppResult<bool> {
     let staged = format!(":0:{path}");
     let found = git.ask(&["rev-parse", "--verify", "--quiet", &staged])?;
     match found {
-        Some(_) => marked(
-            git,
-            &git.run(&["cat-file", "blob", &staged])?,
-            sides,
-            theirs,
-        ),
+        Some(_) => marked(git, &git.run(&["cat-file", "blob", &staged])?, sides),
         None => Ok(false),
     }
 }
 
-fn has_markers(git: &Git, path: &str, sides: &Sides, theirs: &str) -> AppResult<bool> {
+fn has_markers(git: &Git, path: &str, sides: &Sides) -> AppResult<bool> {
     let file = git.root().join(path);
     // Nothing else is read: not a folder, not where a link points.
     if !file.symlink_metadata().is_ok_and(|found| found.is_file()) {
         return Ok(false);
     }
-    marked(git, &fs::read(file)?, sides, theirs)
+    marked(git, &fs::read(file)?, sides)
 }
 
-/// Whether there are more conflict markers of some kind than the two sides bring, or the one that
-/// closes a conflict of this merge, which no file has by itself. They bring what one of them had,
-/// or what each added to what they started from, such as two headings underlined with `=======`.
-fn marked(git: &Git, content: &[u8], sides: &Sides, theirs: &str) -> AppResult<bool> {
-    if lines(content).any(|line| is_marker_of(line, theirs)) {
-        return Ok(true);
-    }
+/// Whether there are more conflict markers of some kind than the two sides bring: what one of
+/// them had, or what each added to what they started from, such as two headings underlined with `=======`.
+fn marked(git: &Git, content: &[u8], sides: &Sides) -> AppResult<bool> {
     let found = count_markers(content);
     if found == [0; 4] {
         return Ok(false);
@@ -976,15 +909,6 @@ fn marker(line: &[u8]) -> Option<usize> {
             length >= 7 && matches!(line.get(length), None | Some(b' '))
         })
         .map(|(kind, _)| kind)
-}
-
-/// `>>>>>>> <commit>`, with a path after it in a rename.
-fn is_marker_of(line: &[u8], theirs: &str) -> bool {
-    marker(line) == Some(3)
-        && line
-            .splitn(2, |byte| *byte == b' ')
-            .nth(1)
-            .is_some_and(|label| label.starts_with(theirs.as_bytes()))
 }
 
 fn paths(output: &[u8]) -> AppResult<HashSet<String>> {
@@ -1160,8 +1084,9 @@ mod tests {
         }
 
         fn update(&self) -> Vec<Conflict> {
+            let since = self.head();
             let left = update(&self.git(), &self.task()).unwrap();
-            note_base(&self.store, &self.git(), &self.id).unwrap();
+            note_base(&self.store, &self.git(), &self.id, &since).unwrap();
             left
         }
 
@@ -1367,16 +1292,7 @@ mod tests {
     fn a_request_during_an_update_settles_what_it_resolved() {
         let fix = Fix::new();
         let (ours, theirs) = fix.diverge();
-        let mut ws = WorkspaceState::empty();
-        ws.target_repo_path = Some(fix.copy.clone());
-        ws.task = Some(super::super::OpenTask {
-            id: fix.id.clone(),
-            title: "Login".into(),
-            project_path: fix.project.root.clone(),
-        });
-        let mut state = ManagedAppState::for_tests(ws, None);
-        state.tasks = Some((fix.store.base.clone(), fix.project.home.clone()));
-        let state = Arc::new(state);
+        let state = app(&fix);
         fix.update();
         let request = || {
             let before = turn::begin(&state).unwrap().unwrap();
@@ -1444,8 +1360,9 @@ mod tests {
         fix.in_base(&[("page.txt", Some(b"theirs\n"))]);
         fix.update();
         write(&fix.copy, "page.txt", "both\n");
+        let head = fix.head();
         settle(&fix.git(), &fix.task()).unwrap();
-        note_base(&fix.store, &fix.git(), &fix.id).unwrap();
+        note_base(&fix.store, &fix.git(), &fix.id, &head).unwrap();
         let head = fix.head();
         assert!(fix.go_back(&request).is_err());
         assert_eq!(fix.head(), head);
@@ -1581,8 +1498,8 @@ mod tests {
         let (ours, _) = fix.diverge();
         fix.update();
         fs::rename(fix.copy.join("page.txt"), fix.copy.join("moved.txt")).unwrap();
-        let left = settle(&fix.git(), &fix.task()).unwrap();
-        assert_eq!(listed(&left), [("moved.txt", ConflictKind::Text)]);
+        let error = settle(&fix.git(), &fix.task()).err().unwrap().to_string();
+        assert!(error.contains("moved.txt"), "{error}");
         assert_eq!(fix.head(), ours);
         write(&fix.copy, "moved.txt", "both\n");
         assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
@@ -2007,5 +1924,163 @@ mod tests {
         assert_eq!(fix.update().len(), 1);
         take(&fix, Side::Base);
         settles_with_all_of_the_base(&fix, &theirs);
+    }
+
+    /// The app with the copy of the task open.
+    fn app(fix: &Fix) -> Arc<ManagedAppState> {
+        let mut ws = WorkspaceState::empty();
+        ws.target_repo_path = Some(fix.copy.clone());
+        ws.task = Some(super::super::OpenTask {
+            id: fix.id.clone(),
+            title: "Login".into(),
+            project_path: fix.project.root.clone(),
+        });
+        let mut state = ManagedAppState::for_tests(ws, None);
+        state.tasks = Some((fix.store.base.clone(), fix.project.home.clone()));
+        Arc::new(state)
+    }
+
+    fn assert_refused<T>(result: AppResult<T>, names: &str) {
+        let error = result.err().expect("not refused").to_string();
+        assert!(error.contains(names), "{error}");
+    }
+
+    /// A request and an update, after a cancel left markers in `path`: neither commits them.
+    fn keeps_markers_out(fix: &Fix, path: &str) {
+        let head = fix.head();
+        let state = app(fix);
+        let before = turn::begin(&state).unwrap().unwrap();
+        assert_eq!(fix.head(), head);
+        let error = turn::finish(&state, before, Mode::Code, "").err().unwrap();
+        assert!(error.to_string().contains(path), "{error}");
+        assert_refused(update(&fix.git(), &fix.task()), path);
+        assert_eq!(fix.head(), head);
+        assert_no_markers(fix);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_conflicted_file_that_a_cancel_could_not_rewrite_is_never_committed() {
+        use std::os::unix::fs::PermissionsExt;
+        let fix = Fix::new();
+        fix.in_base(&[("dir/f", Some(b"a\n"))]);
+        fix.update();
+        fix.in_copy(&[("dir/f", Some(b"ours\n")), ("page.txt", Some(b"ours\n"))]);
+        fix.in_base(&[
+            ("dir/f", Some(b"theirs\n")),
+            ("page.txt", Some(b"theirs\n")),
+        ]);
+        fix.update();
+        let folder = fix.copy.join("dir");
+        let writable = |mode| {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        writable(0o500);
+        let result = cancel_update(&fix.git(), &fix.task(), false);
+        writable(0o700);
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("dir/f") && !error.contains("page.txt"),
+            "{error}"
+        );
+        assert_eq!(fix.read("page.txt"), "ours\n");
+        keeps_markers_out(&fix, "dir/f");
+        // Solved, it is saved.
+        write(&fix.copy, "dir/f", "both\n");
+        assert_eq!(fix.update().len(), 2);
+    }
+
+    #[test]
+    fn a_moved_file_that_a_cancel_left_is_never_committed() {
+        let fix = Fix::new();
+        fix.diverge();
+        fix.update();
+        fs::rename(fix.copy.join("page.txt"), fix.copy.join("moved.txt")).unwrap();
+        assert!(cancel_update(&fix.git(), &fix.task(), true)
+            .unwrap()
+            .is_empty());
+        keeps_markers_out(&fix, "moved.txt");
+    }
+
+    #[test]
+    fn markers_of_a_rename_are_not_committed_either() {
+        let fix = Fix::new();
+        rename(&fix.copy, "t.txt", "ours");
+        changes::commit(&fix.git(), "task").unwrap();
+        rename(&fix.project.root, "m.txt", "theirs");
+        fix.in_base(&[]);
+        fix.update();
+        // As an agent could do it.
+        fix.git().run(&["add", "-A"]).unwrap();
+        assert_refused(settle(&fix.git(), &fix.task()), "t.txt");
+        assert_no_markers(&fix);
+    }
+
+    #[test]
+    fn a_line_that_the_branch_already_had_can_be_committed() {
+        let fix = Fix::new();
+        let line = format!(">>>>>>> {}\n", "a".repeat(40));
+        write(&fix.copy, "example", &line);
+        // Committed by somebody: it is in `HEAD` now.
+        let git = fix.git();
+        git.run(&["add", "example"]).unwrap();
+        git.run(&["commit", "--quiet", "-m", "example"]).unwrap();
+        write(&fix.copy, "example", format!("more\n{line}"));
+        changes::commit(&fix.git(), "edit").unwrap().unwrap();
+        // Anything else with such a line waits, and so does going back to it.
+        write(&fix.copy, "other", &line);
+        assert_refused(changes::commit(&fix.git(), "other"), "other");
+        fs::remove_file(fix.copy.join("other")).unwrap();
+        let request = fix.request(&[("example", Some(b"gone\n"))]);
+        let head = fix.head();
+        assert_refused(fix.go_back(&request), "example");
+        assert_eq!(fix.head(), head);
+        assert_eq!(fix.read("example"), "gone\n");
+    }
+
+    #[test]
+    fn a_cancel_with_a_locked_index_changes_nothing() {
+        let fix = Fix::new();
+        let (ours, _) = fix.diverge();
+        fix.update();
+        let before = snapshot(&fix);
+        let lock = fix.git().git_path("index.lock").unwrap();
+        fs::write(&lock, "").unwrap();
+        let error = cancel_update(&fix.git(), &fix.task(), false);
+        fs::remove_file(&lock).unwrap();
+        let error = error.unwrap_err().to_string();
+        assert!(!error.contains("permiss"), "{error}");
+        assert_eq!(snapshot(&fix), before);
+        assert!(cancel_update(&fix.git(), &fix.task(), false)
+            .unwrap()
+            .is_empty());
+        assert_eq!(fix.head(), ours);
+    }
+
+    #[test]
+    fn what_an_update_brought_is_noted_even_if_the_base_was_rewritten() {
+        for deleted in [false, true] {
+            let fix = Fix::new();
+            let request = fix.request(&[("mine", Some(b"x"))]);
+            fix.in_copy(&[("page.txt", Some(b"ours\n"))]);
+            let theirs = fix.in_base(&[("page.txt", Some(b"theirs\n")), ("theirs", Some(b"x"))]);
+            fix.update();
+            let git = fix.project.open().unwrap();
+            if deleted {
+                let base = fix.task().base.unwrap().branch;
+                git.run(&["switch", "--quiet", "-c", "other"]).unwrap();
+                git.run(&["branch", "--quiet", "-D", &base]).unwrap();
+            } else {
+                git.run(&["commit", "--quiet", "--amend", "-m", "amended"])
+                    .unwrap();
+            }
+            write(&fix.copy, "page.txt", "both\n");
+            let since = fix.head();
+            assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+            note_base(&fix.store, &fix.git(), &fix.id, &since).unwrap();
+            assert_eq!(fix.task().base.unwrap().commit, theirs);
+            fix.go_back(&request).unwrap();
+            assert_eq!(fix.read("theirs"), "x");
+        }
     }
 }
