@@ -223,7 +223,17 @@ pub(crate) fn marked_between(
     revs: &[&str],
 ) -> AppResult<Vec<String>> {
     // One look at everything, so that only the few that have such a line are read.
-    let args = ["grep", "-z", "-l", "-I", "-E", CLOSING, to, "--"];
+    let args = [
+        "grep",
+        "--no-color",
+        "-z",
+        "-l",
+        "-I",
+        "-E",
+        CLOSING,
+        to,
+        "--",
+    ];
     let listed = git.ask(&args)?.unwrap_or_default();
     let start = format!("{to}:");
     let marked: HashSet<&[u8]> = listed
