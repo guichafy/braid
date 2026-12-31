@@ -410,6 +410,8 @@ impl Git {
         command.args(rest);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        #[cfg(windows)]
+        crate::dev_server::runner::without_console(&mut command);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
