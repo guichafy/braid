@@ -40,6 +40,15 @@ test("a variant replaces the instance in a copy and keeps its place", () => {
   assert.equal(materialize(screen, doc, { a: "off" }), screen);
 });
 
+test("the place of the instance in its parent survives the swap: the scroll that it follows and the mask that it is", () => {
+  const place = { scrollBehavior: "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME", isMask: true, maskType: "LUMINANCE" };
+  const screen = node("screen", "Tela", { children: [button("a", place), button("b")] });
+  const shown = materialize(screen, file(screen), { a: "on", b: "on" });
+  const of = (id) => { const { scrollBehavior, isMask, maskType } = find(shown, id); return { scrollBehavior, isMask, maskType }; };
+  assert.deepEqual(of("a"), place);
+  assert.deepEqual(of("b"), { scrollBehavior: undefined, isMask: undefined, maskType: undefined });
+});
+
 test("text, pictures, size and layers changed in the instance survive the swap", () => {
   const photo = [{ paintType: "IMAGE", imageHash: "foto", visible: true, opacity: 1 }];
   const own = button("a", { width: 160, fills: photo });

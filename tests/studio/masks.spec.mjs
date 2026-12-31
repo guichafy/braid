@@ -37,13 +37,17 @@ const EXPECTED = [[100, 50, "255,128,128"], [300, 50, "255,255,255"], [100, 150,
 const points = EXPECTED.map(([x, y]) => [x / 400, y / 300]);
 const colors = EXPECTED.map(([, , color]) => color);
 
+async function start(page) {
+  await page.goto(origin);
+  await button(page, "Abrir projeto").click();
+  await button(page, "Criar tela em branco").click();
+}
+
 test.beforeEach(async ({ page }) => {
   await serveApp(page);
   await page.addInitScript(installTauri);
   await page.addInitScript(installMask);
-  await page.goto(origin);
-  await button(page, "Abrir projeto").click();
-  await button(page, "Criar tela em branco").click();
+  await start(page);
 });
 
 test.afterEach(async ({ page }) => {
@@ -79,3 +83,40 @@ test("a masked group does not take the clicks of the layers below it", async ({ 
   await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
   await expect(player.getByRole("heading", { name: "Próxima" })).toBeVisible();
 });
+
+// A translucent green mask: its outline shows everything, and its brightness is 0.7152 of its 0.5 of transparency.
+for (const [maskType, red, green] of [["OUTLINE", "255,0,0", "0,255,0"], ["LUMINANCE", "255,164,164", "164,255,164"]]) {
+  test(`a mask of type ${maskType} looks the same in both engines, in the player and in the PNG`, async ({ page }) => {
+    await page.addInitScript((type) => {
+      const mask = window.prototypeDocument.pages[0].children[0].children[1];
+      Object.assign(mask, { maskType: type, opacity: 0.5 });
+      mask.fills[0].color = { r: 0, g: 1, b: 0, a: 1 };
+    }, maskType);
+    await start(page);
+    const expected = colors.with(0, red).with(2, green);
+    // Each engine rounds the brightness in its own way.
+    const difference = (shown) => Math.max(...shown.flatMap((color, i) =>
+      color.split(",").map((value, channel) => Math.abs(value - expected[i].split(",")[channel]))));
+    const inside = async (layer) => difference(await readPixels(page, (await page.screenshot({ clip: await layer.boundingBox() })).toString("base64"), points));
+
+    const canvas = page.getByRole("region", { name: /Canvas editor/ });
+    const engine = canvas.getByTitle(/Alternar engine|alternar para DOM/);
+    await engine.click();
+    const screen = canvas.locator('[data-fig-layer="screen"]');
+    const clip = await screen.boundingBox();
+    await expect.poll(() => inside(screen)).toBeLessThanOrEqual(2);
+    await engine.click();
+    await expect(screen).toHaveCount(0);
+    await expect.poll(() => inside({ boundingBox: () => clip })).toBeLessThanOrEqual(2);
+
+    await button(page, "PNG @2x").click();
+    await expect.poll(() => page.evaluate(() => window.exportedAssets.length)).toBe(1);
+    const payload = await page.evaluate(() => window.exportedAssets[0].payload);
+    expect(difference(await readPixels(page, payload, points))).toBeLessThanOrEqual(2);
+
+    await openDesigner(page, "prototype");
+    await button(page, "Reproduzir").click();
+    const player = page.getByRole("dialog", { name: "Reprodução do protótipo" });
+    await expect.poll(() => inside(player.locator('[data-fig-layer="screen"]'))).toBeLessThanOrEqual(2);
+  });
+}

@@ -1764,6 +1764,9 @@ fn fig_node_to_new_node_change(
     }
     if node.is_mask && schema_message_has_field(schema, "NodeChange", "mask") {
         nc["mask"] = json!(true);
+        if let Some(kind) = node.mask_type.as_deref().filter(|kind| schema_enum_supports(schema, "MaskType", kind)) {
+            nc["maskType"] = json!(kind);
+        }
     }
     if let Some(constraints) = &node.constraints {
         for (key, value) in [("horizontalConstraint", &constraints.horizontal), ("verticalConstraint", &constraints.vertical)] {

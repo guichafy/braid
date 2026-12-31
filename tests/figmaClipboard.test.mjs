@@ -307,6 +307,49 @@ test("a pasted frame renders consistently in the canvas and SVG export", async (
       const hidden = exportNodeToSvg({ ...group, children: group.children.map((item) => ({ ...item, visible: item.id !== "mask" })) });
       assert.doesNotMatch(hidden, /<mask/);
     });
+    await t.test("the type of a mask chooses its shape, its transparency or its brightness", async () => {
+      const layer = (id, fields) => ({ ...card(id), effects: [], ...fields });
+      const paint = (color, opacity) => ({ visible: true, paintType: "SOLID", opacity, color });
+      const group = (fields) => layer("group", { nodeType: "FRAME", fills: [], children: [
+        layer("mask", { isMask: true, opacity: 0.5, fills: [paint({ r: 1, g: 0, b: 0, a: 1 }, 0.3)], strokes: [paint({ r: 0, g: 1, b: 0, a: 1 }, 0.2)], strokeWeight: 2, ...fields }),
+        layer("above"),
+      ] });
+      const plain = exportNodeToSvg(group({}));
+      assert.equal(exportNodeToSvg(group({ maskType: "ALPHA" })), plain);
+      const mask = (svg) => /<mask [^>]*>.*?<\/mask>/.exec(svg)[0];
+      assert.equal(mask(exportNodeToSvg(group({ maskType: "LUMINANCE" }))), mask(plain).replace("mask-type:alpha", "mask-type:luminance"));
+      const outline = mask(exportNodeToSvg(group({ maskType: "OUTLINE" })));
+      assert.match(outline, /mask-type:alpha/);
+      assert.match(outline, /fill="rgba\(255, 255, 255, 1\)" stroke="rgba\(255, 255, 255, 1\)"/);
+      assert.doesNotMatch(outline, /opacity/);
+      // A luminance mask inside it also counts as an outline, so a dark one must not hide the layers above it.
+      const black = [paint({ r: 0, g: 0, b: 0, a: 1 }, 1)];
+      const nested = exportNodeToSvg(group({ maskType: "OUTLINE", nodeType: "FRAME", children: [
+        layer("inner", { isMask: true, maskType: "LUMINANCE", fills: black }), layer("content", { fills: black }),
+      ] }));
+      const [, inner] = /mask-type:luminance[^>]*>(.*?)<\/mask>/.exec(nested);
+      assert.match(inner, /data-id="inner".*fill="rgba\(255, 255, 255, 1\)"/);
+      // A mask without a visible paint shows nothing.
+      assert.match(mask(exportNodeToSvg(group({ maskType: "OUTLINE", fills: [], strokes: [] }))), /fill="none" \/>/);
+    });
+    await t.test("the DOM keeps the same output for a mask without a type and for a layer outside playback", async () => {
+      const { DomSvgRenderer } = await vite.ssrLoadModule("/src/canvas/DomSvgRenderer.tsx");
+      const { createElement } = await import("react");
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      const layer = (id, fields) => ({ ...card(id), effects: [], ...fields });
+      const screen = (fields) => layer("screen", { nodeType: "FRAME", children: [layer("mask", { isMask: true, ...fields }), layer("above")] });
+      const render = (fields, hotspots) => renderToStaticMarkup(createElement(DomSvgRenderer, {
+        rootFrame: screen(fields), pan: { x: 0, y: 0 }, zoom: 1, optimisticRect: null, editingTextNodeId: null, hotspots }));
+      assert.equal(render({ maskType: "ALPHA" }), render({}));
+      assert.doesNotMatch(render({}), /mask-mode|data-fig-stroke/);
+      assert.match(render({ maskType: "LUMINANCE" }), /mask-mode:luminance/);
+      assert.match(render({}, new Map()), /data-fig-stroke/);
+      const text = { nodeType: "TEXT", strokes: [], text: { characters: "Olá", fontFamily: "Inter", fontSize: 14, fontWeight: 400, fontStyle: "Regular", textAlign: "LEFT" } };
+      const label = (hotspots) => renderToStaticMarkup(createElement(DomSvgRenderer, {
+        rootFrame: layer("label", text), pan: { x: 0, y: 0 }, zoom: 1, optimisticRect: null, editingTextNodeId: null, hotspots }));
+      assert.match(label(new Map()), /data-fig-stroke/);
+      assert.doesNotMatch(label(), /data-fig-stroke|0px solid/);
+    });
   } finally {
     await vite.close();
   }

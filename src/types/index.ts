@@ -181,6 +181,8 @@ export interface FigNode {
   rotation?: number;
   blendMode?: string;
   isMask?: boolean;
+  /** Without it, the mask cuts by its transparency. */
+  maskType?: "OUTLINE" | "LUMINANCE";
   constraints?: NodeConstraints | null;
   x: number;
   y: number;

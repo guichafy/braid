@@ -1,4 +1,4 @@
-import { isSolid, visiblePaints } from "../lib/figmaGeometry.ts";
+import { isSolid, paintStrokeOutline, visiblePaints } from "../lib/figmaGeometry.ts";
 import type { Motion } from "../lib/prototype.ts";
 import type { FigNode } from "../types";
 import { directionalFrames } from "./motion.ts";
@@ -15,14 +15,19 @@ function layersOf(container: HTMLElement) {
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
+const isVector = (node: FigNode) => node.nodeType === "VECTOR" || node.nodeType === "BOOLEAN_OPERATION";
+/** DomSvgRenderer draws these as SVG shapes. The others are boxes. */
+const isShape = (node: FigNode) => node.nodeType === "LINE" || !!node.arc || (isVector(node) && !!node.vectorPaths?.length);
+
 function compatible(a: FigNode, b: FigNode) {
   if (a.nodeType !== b.nodeType || !same(a.text, b.text) || !same(a.arc, b.arc)) return false;
-  const vector = a.nodeType === "VECTOR" || a.nodeType === "BOOLEAN_OPERATION";
+  const vector = isVector(a);
   if (vector && !same(a.vectorPaths, b.vectorPaths)) return false;
   if (a.text && !a.text.autoWidth && a.width !== b.width) return false;
-  if (a.fills === b.fills) return true;
-  const from = visiblePaints(a.fills);
-  const to = visiblePaints(b.fills);
+  const [before, after] = [paintStrokeOutline(a).fills, paintStrokeOutline(b).fills];
+  if (before === after) return true;
+  const from = visiblePaints(before);
+  const to = visiblePaints(after);
   if ((vector || a.arc) && from.length !== to.length) return false;
   return (from.every(isSolid) && to.every(isSolid)) || same(from, to);
 }
@@ -31,6 +36,7 @@ const key = (node: FigNode) => `${node.nodeType}:${node.name}`;
 const properties = [
   ["width", "0px"], ["height", "0px"], ["opacity", "1"],
   ["transform", "none"], ["borderRadius", "0px"], ["backgroundColor", "transparent"],
+  ["boxShadow", "none"], ["filter", "none"], ["backdropFilter", "none"],
 ] as const;
 
 /** The two renderer trees can contain the same IDs. Only the destination receives input. */
@@ -48,6 +54,13 @@ export function smartAnimate(
   const animations: Animation[] = [];
   function animate(target: Element, start: Keyframe, end: Keyframe) {
     animations.push(target.animate([start, end], timing));
+  }
+  function animateChanges(target: Element, start: Keyframe, end: Keyframe) {
+    for (const prop of Object.keys(end)) if (start[prop] === end[prop]) {
+      delete start[prop];
+      delete end[prop];
+    }
+    if (Object.keys(end).length) animate(target, start, end);
   }
 
   if (!oldLayers.has(before.id) || !newLayers.has(after.id)) {
@@ -90,31 +103,46 @@ export function smartAnimate(
     const dx = (a === before ? 0 : a.x - b.x) + (outermost ? area.x : 0);
     const dy = (a === before ? 0 : a.y - b.y) + (outermost ? area.y : 0);
     if (dx || dy) {
-      start.translate = `${dx}px ${dy}px`;
-      end.translate = "0px 0px";
+      const move = [{ translate: `${dx}px ${dy}px` }, { translate: "0px 0px" }];
+      // A fixed or sticky layer already uses `translate` to follow the scroll, so the movement adds to it.
+      if (to.style.translate) animations.push(to.animate(move, additive));
+      else {
+        Object.assign(start, move[0]);
+        Object.assign(end, move[1]);
+      }
     }
     for (const [prop, fallback] of properties) {
-      if (from.style[prop] === to.style[prop]) continue;
-      start[prop] = from.style[prop] || fallback;
-      end[prop] = to.style[prop] || fallback;
+      const [old, next] = [from.style[prop], to.style[prop]];
+      if (old === next) continue;
+      start[prop] = old || fallback;
+      end[prop] = next || fallback;
     }
     if (Object.keys(start).length) animate(to, start, end);
 
-    // DomSvgRenderer paints text and paths inside the positioned layer.
+    // DomSvgRenderer paints text, shapes and borders inside the positioned layer.
     if (a.text) {
       const oldText = from.querySelector<HTMLElement>(":scope > div.h-full.w-full");
       const newText = to.querySelector<HTMLElement>(":scope > div.h-full.w-full");
       if (oldText && newText && oldText.style.color !== newText.style.color) {
         animate(newText, { color: oldText.style.color }, { color: newText.style.color });
       }
-    } else if ((a.vectorPaths?.length || a.arc) && !same(a.fills, b.fills)) {
-      const selector = ':scope > path[fill]:not([fill="none"])';
-      const oldPaths = from.querySelectorAll(selector);
-      to.querySelectorAll(selector).forEach((path, index) => {
-        const fill = oldPaths[index]?.getAttribute("fill");
-        const next = path.getAttribute("fill");
-        if (fill && next && fill !== next) animate(path, { fill }, { fill: next });
-      });
+    }
+    if (isShape(a)) {
+      const animateShapes = (selector: string, read: (shape: Element) => Keyframe) => {
+        const old = from.querySelectorAll(selector);
+        to.querySelectorAll(selector).forEach((shape, index) => {
+          if (old[index]) animateChanges(shape, read(old[index]), read(shape));
+        });
+      };
+      if (!same(paintStrokeOutline(a).fills, paintStrokeOutline(b).fills)) {
+        animateShapes(':scope > path[fill]:not([fill="none"])', (path) => ({ fill: path.getAttribute("fill") }));
+      }
+      animateShapes(":scope > [stroke]", (shape) => ({ stroke: shape.getAttribute("stroke"), strokeWidth: shape.getAttribute("stroke-width") }));
+    } else if (!same(a.strokes, b.strokes) || a.strokeWeight !== b.strokeWeight) {
+      // A live control has the border on the layer itself.
+      const [old, next] = [from, to].map((layer) => layer.querySelector<HTMLElement>(":scope > [data-fig-stroke]") ?? layer);
+      const border = (layer: Layer) => ({ border: layer.style.border || "0px solid transparent" });
+      animateChanges(next, border(old), border(next));
     }
 
     visitChildren(a, b);

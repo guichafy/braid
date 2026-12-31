@@ -380,6 +380,9 @@ pub struct Layer {
     pub blend_mode: String,
     #[serde(default)]
     pub is_mask: bool,
+    /// `OUTLINE` or `LUMINANCE`. Without it, the mask cuts by its transparency.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_type: Option<String>,
     #[serde(default)]
     pub constraints: Option<NodeConstraints>,
     pub x: f64,
@@ -1466,6 +1469,7 @@ fn build_document_from_message(
             rotation: 0.0,
             blend_mode: "NORMAL".into(),
             is_mask: false,
+            mask_type: None,
             constraints: None,
             x: 0.0,
             y: 0.0,
@@ -1967,6 +1971,11 @@ fn read_layer(
         .map(|s| s.to_string())
         .unwrap_or_else(|| "NORMAL".to_string());
     let is_mask = nc.get("mask").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mask_type = nc
+        .get("maskType")
+        .and_then(|v| v.as_str())
+        .filter(|kind| *kind != "ALPHA")
+        .map(String::from);
     let constraints = {
         let h = nc.get("horizontalConstraint").and_then(|v| v.as_str());
         let v = nc.get("verticalConstraint").and_then(|v| v.as_str());
@@ -2354,6 +2363,7 @@ fn read_layer(
         rotation,
         blend_mode,
         is_mask,
+        mask_type,
         constraints,
         x,
         y,

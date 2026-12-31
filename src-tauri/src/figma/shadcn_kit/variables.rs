@@ -519,6 +519,7 @@ pub(crate) fn build_tokens_page(doc_id: &str, id_gen: &mut IdGen) -> FigNode {
         rotation: 0.0,
         blend_mode: "NORMAL".into(),
         is_mask: false,
+        mask_type: None,
         constraints: None,
         x: 0.0,
         y: 0.0,

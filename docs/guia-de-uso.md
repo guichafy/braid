@@ -236,7 +236,7 @@ Se o aviso de imagens ausentes continuar em uma colagem, salve uma cópia local 
 
 Para substituir um preenchimento, selecione a camada no painel **Design** e use **Usar imagem** ou **Trocar imagem**. Escolha **Preencher** para cobrir a área ou **Ajustar** para mostrar a imagem inteira. As alterações aceitam desfazer e refazer.
 
-Máscaras do Figma recortam as camadas acima delas no Canvas, na reprodução de protótipos e na exportação. O recorte usa a transparência da máscara. Máscaras de contorno ou de luminância podem aparecer diferentes do Figma.
+Máscaras do Figma recortam as camadas acima delas no Canvas, na reprodução de protótipos e na exportação. O recorte segue o tipo da máscara definido no Figma. **Alpha** usa a transparência. **Vector**, o contorno, mostra tudo o que está dentro dos preenchimentos e traços visíveis, mesmo que sejam translúcidos. **Luminance** usa o brilho: o branco mostra e o preto esconde. O tipo é mantido ao salvar e ao duplicar a camada. A exportação pela [CLI](cli-e-mcp.md) ainda não aplica máscaras.
 
 Se o arquivo usa fontes que o computador não tem, a barra do **Canvas** mostra quantas são. Clique no aviso para ver cada fonte, quantos textos ela afeta e um dos textos no Canvas. O aviso mostra a família que o Canvas usa no lugar, sem mudar o arquivo. Veja [Fontes locais e quebras de linha](fontes-locais.md). O agente recebe a mesma lista na IR e pode sugerir pacotes de fontes abertas para o app, mas só instala com a sua autorização.
 

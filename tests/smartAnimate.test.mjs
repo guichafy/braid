@@ -118,7 +118,8 @@ test("interpolates the actual solid paint on text and the paths of an unchanged 
     const side = container(root);
     const [, label, icon] = side.querySelectorAll("[data-fig-layer]");
     label.querySelector = () => ({ style: { color }, animate: label.animate });
-    icon.querySelectorAll = () => [{ getAttribute: () => color, animate: icon.animate }];
+    icon.querySelectorAll = (selector) => selector.includes("fill")
+      ? [{ getAttribute: () => color, animate: icon.animate }] : [];
     return side;
   }
   const before = screen(0);
@@ -128,4 +129,110 @@ test("interpolates the actual solid paint on text and the paths of an unchanged 
   assert.deepEqual(animations.filter(({ id }) => id !== "wrapper").map(({ frames }) => frames), [
     [{ color: "black" }, { color: "red" }], [{ fill: "black" }, { fill: "red" }],
   ]);
+});
+
+const stroked = (r, strokeWeight = 1) => ({
+  strokes: [{ paintType: "SOLID", color: { r, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 }], strokeWeight,
+});
+
+test("interpolates the border that the renderer paints inside the layer, including one that appears", () => {
+  const before = node("screen", { children: [node("card", stroked(0)), node("plain"), node("still", stroked(0))] });
+  const after = node("screen", { children: [node("card", stroked(1, 4)), node("plain", stroked(1, 2)), node("still", stroked(0))] });
+  function rendered(root, borders) {
+    const side = container(root);
+    for (const layer of side.querySelectorAll("[data-fig-layer]")) {
+      const id = layer.dataset.figLayer;
+      layer.querySelector = (selector) => {
+        assert.equal(selector, ":scope > [data-fig-stroke]");
+        assert.notEqual(id, "still", "a layer with the same stroke needs no lookup");
+        return { style: { border: borders[id] }, animate: (...args) => layer.animate(...args) };
+      };
+    }
+    return side;
+  }
+  const entering = rendered(after, { card: "4px solid red", plain: "2px solid red" });
+  smartAnimate(before, after, rendered(before, { card: "1px solid black", plain: "0px solid transparent" }), entering, timing);
+  assert.deepEqual(entering.animations.map(({ id, frames }) => [id, ...frames]), [
+    ["card", { border: "1px solid black" }, { border: "4px solid red" }],
+    ["plain", { border: "0px solid transparent" }, { border: "2px solid red" }],
+  ]);
+});
+
+test("interpolates the border of a text apart from its color, including one that appears", () => {
+  const paint = (r) => [{ paintType: "SOLID", color: { r, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 }];
+  const label = (id, r, fields) => node(id, { nodeType: "TEXT", text: { characters: "Next" }, fills: paint(r), ...fields });
+  const before = node("screen", { children: [label("both", 0, stroked(0)), label("plain", 0), label("color", 0, stroked(0))] });
+  const after = node("screen", { children: [label("both", 1, stroked(1, 4)), label("plain", 0, stroked(1, 2)), label("color", 1, stroked(0))] });
+  function rendered(root, styles) {
+    const side = container(root);
+    for (const layer of side.querySelectorAll("[data-fig-layer]").slice(1)) {
+      const [color, border] = styles[layer.dataset.figLayer];
+      layer.querySelector = (selector) => ({ style: selector === ":scope > [data-fig-stroke]" ? { border } : { color }, animate: layer.animate });
+    }
+    return side;
+  }
+  const entering = rendered(after, { both: ["red", "4px solid red"], plain: ["black", "2px solid red"], color: ["red", "1px solid black"] });
+  const leaving = rendered(before, { both: ["black", "1px solid black"], plain: ["black", "0px solid transparent"], color: ["black", "1px solid black"] });
+  smartAnimate(before, after, leaving, entering, timing);
+  assert.deepEqual(entering.animations.map(({ id, frames }) => [id, ...frames]), [
+    ["both", { color: "black" }, { color: "red" }],
+    ["both", { border: "1px solid black" }, { border: "4px solid red" }],
+    ["plain", { border: "0px solid transparent" }, { border: "2px solid red" }],
+    ["color", { color: "black" }, { color: "red" }],
+  ]);
+});
+
+test("interpolates the strokes of vectors, arcs and lines, and an outline that is painted as a fill", () => {
+  const path = [{ data: "M0 0H10Z", isStroke: true }];
+  const shapes = (r, weight) => [
+    node("icon", { nodeType: "VECTOR", vectorPaths: path, ...stroked(r, weight) }),
+    node("ring", { nodeType: "ELLIPSE", arc: { start: 0, end: 1, innerRadius: 0.5 }, ...stroked(r, weight) }),
+    node("line", { nodeType: "LINE", ...stroked(r, weight) }),
+    node("outline", { nodeType: "VECTOR", vectorPaths: path, vectorNetwork: {}, ...stroked(r, weight) }),
+  ];
+  const before = node("screen", { children: shapes(0, 1) });
+  const after = node("screen", { children: shapes(1, 3) });
+  function rendered(root, color, width) {
+    const side = container(root);
+    for (const layer of side.querySelectorAll("[data-fig-layer]").slice(1)) {
+      const outline = layer.dataset.figLayer === "outline";
+      const shape = (attributes) => ({ getAttribute: (name) => attributes[name] ?? null, animate: layer.animate });
+      layer.querySelectorAll = (selector) => selector.includes("fill")
+        ? (outline ? [shape({ fill: color })] : [])
+        : [shape(outline ? { stroke: "transparent", "stroke-width": "0" } : { stroke: color, "stroke-width": width })];
+    }
+    return side;
+  }
+  const entering = rendered(after, "red", "3");
+  smartAnimate(before, after, rendered(before, "black", "1"), entering, timing);
+  const stroke = [{ stroke: "black", strokeWidth: "1" }, { stroke: "red", strokeWidth: "3" }];
+  assert.deepEqual(entering.animations.map(({ id, frames }) => [id, frames]), [
+    ["icon", stroke], ["ring", stroke], ["line", stroke], ["outline", [{ fill: "black" }, { fill: "red" }]],
+  ]);
+});
+
+test("interpolates shadows and blurs, also when only one side has the effect", () => {
+  const before = node("a");
+  const after = node("b");
+  const from = { boxShadow: "rgb(0, 0, 0) 0px 1px 2px 0px", filter: "blur(8px)" };
+  const to = { boxShadow: "rgb(255, 0, 0) 0px 9px 20px 4px", backdropFilter: "blur(12px)" };
+  const entering = container(after, { b: to });
+  smartAnimate(before, after, container(before, { a: from }), entering, timing);
+  assert.deepEqual(entering.animations[0].frames, [{ ...from, backdropFilter: "none" }, { ...to, filter: "none" }]);
+});
+
+test("adds the movement of a pinned layer to the offset that keeps it in place", () => {
+  const screen = (x, opacity) => node("screen", { children: [
+    node("header", { x, opacity, scrollBehavior: "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" }), node("card", { x }),
+  ] });
+  const before = screen(10, 1);
+  const after = screen(40, 0.5);
+  const translate = "var(--scroll-x) var(--scroll-y)";
+  const entering = container(after, { header: { translate, opacity: "0.5" } });
+  const animations = smartAnimate(before, after, container(before, { header: { translate, opacity: "1" } }), entering, timing);
+  const move = [{ translate: "-30px 0px" }, { translate: "0px 0px" }];
+  assert.deepEqual(entering.animations.map(({ id, frames, options }) => [id, frames, options.composite]), [
+    ["header", move, "add"], ["header", [{ opacity: "1" }, { opacity: "0.5" }], undefined], ["card", move, undefined],
+  ]);
+  assert.ok(entering.animations.every((animation) => animations.includes(animation) && animation.options.duration === timing.duration));
 });

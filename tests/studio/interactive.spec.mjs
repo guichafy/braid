@@ -561,6 +561,85 @@ test("Smart Animate moves the knob while the instance's stacked solid fills chan
   expect(middle).toEqual([20, "rgb(153, 51, 51)"]);
 });
 
+/** Holds every animation of the player halfway. */
+const halfway = (page, duration) => player(page).evaluate((dialog, time) => {
+  for (const animation of dialog.getAnimations({ subtree: true })) {
+    animation.pause();
+    animation.currentTime = time;
+  }
+}, duration / 2);
+
+test("Smart Animate interpolates borders, vector strokes, shadows and blurs, also when one side has none", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home, end] = window.prototypeDocument.pages[0].children;
+    const exit = home.children.find((node) => node.id === "exit");
+    Object.assign(exit.interactions[0], { transition: "SMART_ANIMATE", easing: "LINEAR", durationMs: 5000 });
+    const [white, black, red] = [end.fills, exit.fills, [{ ...exit.fills[0], color: { r: 1, g: 0, b: 0, a: 1 } }]];
+    const layer = (id, name, fields) => ({ ...exit, id, name, x: 20, y: 20, interactions: [], fills: white, ...fields });
+    const effect = (effectType, radius, offsetY = 0) => ({ effectType, visible: true, radius, offsetX: 0, offsetY, spread: 0, color: { r: 0, g: 0, b: 0, a: 1 } });
+    const icon = { nodeType: "VECTOR", vectorPaths: [{ data: "M0 0L40 40", windingRule: "nonzero", isStroke: true }] };
+    const label = { nodeType: "TEXT", text: { characters: "Olá", fontFamily: "Inter", fontSize: 14, fontWeight: 400, fontStyle: "Regular", textAlign: "LEFT" } };
+    home.children = [exit,
+      layer("card-a", "Card", { strokes: black, strokeWeight: 2, effects: [effect("DROP_SHADOW", 4, 2), effect("BACKGROUND_BLUR", 4)] }),
+      layer("gone-a", "Gone", { strokes: black, strokeWeight: 4, effects: [effect("LAYER_BLUR", 8)] }),
+      layer("icon-a", "Icon", { ...icon, strokes: black, strokeWeight: 2 }),
+      layer("label-a", "Label", { ...label, fills: black }),
+    ];
+    end.children = [
+      layer("card-b", "Card", { strokes: red, strokeWeight: 6, effects: [effect("DROP_SHADOW", 20, 10), effect("BACKGROUND_BLUR", 12)] }),
+      layer("gone-b", "Gone"),
+      layer("icon-b", "Icon", { ...icon, strokes: red, strokeWeight: 6 }),
+      layer("label-b", "Label", { ...label, fills: red, strokes: red, strokeWeight: 4 }),
+    ];
+  });
+  await button(page, "Reproduzir").click();
+  await played(page, "exit").click();
+  await expect(played(page, "card-b")).toBeAttached();
+  await halfway(page, 5000);
+  const styles = (id, selector, ...properties) => played(page, id).evaluate((el, [selector, properties]) => {
+    const style = getComputedStyle(selector ? el.querySelector(selector) : el);
+    return properties.map((property) => style.getPropertyValue(property));
+  }, [selector, properties]);
+  expect(await styles("card-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgb(128, 0, 0)", "4px"]);
+  expect(await styles("card-b", null, "box-shadow", "backdrop-filter")).toEqual(["rgb(0, 0, 0) 0px 6px 12px 0px", "blur(8px)"]);
+  expect(await styles("gone-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgba(0, 0, 0, 0.5)", "2px"]);
+  expect(await styles("gone-b", null, "filter")).toEqual(["blur(4px)"]);
+  expect(await styles("label-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgba(255, 0, 0, 0.5)", "2px"]);
+  expect(await styles("label-b", ":scope > .w-full", "color")).toEqual(["rgb(128, 0, 0)"]);
+  expect(await styles("icon-b", "path", "stroke", "stroke-width")).toEqual(["rgb(128, 0, 0)", "4px"]);
+});
+
+test("Smart Animate moves fixed and sticky layers without losing the scroll that they follow", async ({ page }) => {
+  await open(page, undefined, () => {
+    const [home, end] = window.prototypeDocument.pages[0].children;
+    home.height = end.height = 2200;
+    const exit = home.children.find((node) => node.id === "exit");
+    exit.y = 400;
+    Object.assign(exit.interactions[0], { transition: "SMART_ANIMATE", easing: "LINEAR", durationMs: 200 });
+    const pinned = (id, name, x, y, scrollBehavior) => ({ ...exit, id, name, x, y, height: 30, interactions: [], scrollBehavior });
+    home.children = [exit, pinned("bar-a", "Bar", 10, 5, "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME"), pinned("tab-a", "Tab", 10, 100, "STICKY_SCROLLS")];
+    end.children = [pinned("bar-b", "Bar", 210, 5, "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME"), pinned("tab-b", "Tab", 210, 100, "STICKY_SCROLLS")];
+  });
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Escala").selectOption("actual");
+  const stage = dialog.locator("[data-prototype-stage]").first();
+  await expect(played(page, "bar-a")).toBeVisible();
+  await stage.evaluate((el) => { el.scrollTop = 250; });
+  await played(page, "exit").click();
+  await expect(dialog.locator('[data-fig-layer="home"]')).toHaveCount(0);
+  await button(dialog, "Voltar").click();
+  await expect(played(page, "bar-a")).toBeAttached();
+  await halfway(page, 200);
+  await twoFrames(page);
+  expect(await stage.evaluate((el) => el.scrollTop)).toBe(250);
+  const top = (await stage.boundingBox()).y;
+  const left = (await played(page, "home").boundingBox()).x;
+  const place = async (id) => { const { x, y } = await played(page, id).boundingBox(); return [Math.round(x - left), Math.round(y - top)]; };
+  expect(await place("bar-a")).toEqual([110, 5]);
+  expect(await place("tab-a")).toEqual([110, 0]);
+});
+
 test("a click survives the hover variant replacing the pressed layer before pointerup", async ({ page }) => {
   await open(page, undefined, () => {
     const [home, , , , variants] = window.prototypeDocument.pages[0].children;

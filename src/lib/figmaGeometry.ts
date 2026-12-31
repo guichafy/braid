@@ -100,10 +100,29 @@ export function flattenSolids(paints: Paint[]): RgbaColor | null {
 export const isSolid = (paint: Paint) => !!paint.color && paint.paintType !== "IMAGE" && !paint.paintType.startsWith("GRADIENT_");
 export const isRadial = (paint: Paint) => paint.paintType === "GRADIENT_RADIAL" || paint.paintType === "GRADIENT_DIAMOND";
 
-/** A Figma mask cuts the later layers of its parent and is not drawn itself. */
+const outlines = new WeakMap<FigNode, FigNode>();
+
+/** An outline mask shows everything inside its visible fills and strokes, however transparent they are.
+ * White, because a luminance mask inside it also counts as an outline.
+ * The copy is kept, so the renderers can compare it between frames. */
+function opaqueOutline(node: FigNode): FigNode {
+  const known = outlines.get(node);
+  if (known) return known;
+  const opaque = (paints: Paint[]): Paint[] => visiblePaints(paints).length
+    ? [{ paintType: "SOLID", visible: true, opacity: 1, color: { r: 1, g: 1, b: 1, a: 1 }, imageHash: null, boundVariable: null }] : [];
+  const outline = { ...node, opacity: 1, blendMode: undefined, effects: [], fills: opaque(node.fills), strokes: opaque(node.strokes),
+    children: node.children.map(opaqueOutline) };
+  outlines.set(node, outline);
+  return outline;
+}
+
+/** A Figma mask cuts the later layers of its parent and is not drawn itself.
+ * The renderers cut by transparency, or by brightness when `mask.maskType` is `LUMINANCE`. */
 export function splitAtMask(children: FigNode[]): { below: FigNode[]; mask: FigNode; above: FigNode[] } | null {
   const at = children.findIndex((child) => child.isMask && child.visible);
-  return at < 0 ? null : { below: children.slice(0, at), mask: children[at], above: children.slice(at + 1) };
+  if (at < 0) return null;
+  const mask = children[at];
+  return { below: children.slice(0, at), mask: mask.maskType === "OUTLINE" ? opaqueOutline(mask) : mask, above: children.slice(at + 1) };
 }
 
 /** Keep the same alphabetic baseline as the editable Kiwi glyphs in text_layout.rs. */
