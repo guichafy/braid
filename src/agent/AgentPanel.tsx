@@ -14,6 +14,7 @@ import {
   Eye,
   FileCheck2,
   FolderGit2,
+  GitBranchPlus,
   History,
   Layers,
   Link2,
@@ -44,13 +45,16 @@ import { agentDisplayName, asksForCodexAccount, refusesItems, runsDevinRepositor
 import { contextWindow, launchOptions, modelWithLevel, permissionModesFor, permissionSettings } from "./session";
 import { SessionPanel } from "./SessionPanel";
 import { Elapsed } from "./Elapsed";
+import { ContextSuggestions } from "./tasks/ContextSuggestions";
+import { RequestCommitCard } from "./tasks/RequestCommitCard";
+import type { TaskController } from "./tasks/useTasks";
 import { artifacts, CONTINUE_REQUEST, NO_ANSWER, type Turn } from "./turn";
 import type { AgentController } from "./useAgent";
 import { api } from "../lib/tauri";
 import { findLayer } from "../lib/layerTree";
-import { fileIn, IN_TASK } from "../lib/tasks";
+import { contextSuggestions, fileIn, IN_TASK } from "../lib/tasks";
 import { extractTokenProposal } from "../lib/tokenConfig";
-import type { AgentTaskKind, ContextRef, DesignIRDocument, FigNode, ProjectSkill, WorkspaceSnapshot } from "../types";
+import type { AgentTaskKind, DesignIRDocument, FigNode, ProjectSkill, WorkspaceSnapshot } from "../types";
 import "./agent.css";
 import { ComparisonDetails, makeReference, selectionSize, visualChange } from "./visualReview";
 
@@ -93,8 +97,12 @@ interface Props {
   pickedLayer?: string | null;
   /** Whether a screen of the Canvas goes with the next request, and whether the person ticked it. */
   onScreenAttached?: (attached: boolean, ticked: boolean) => void;
-  /** What the open task is about. Each one goes with a request only after a click. */
-  taskContext?: ContextRef[];
+  /** The context of the open task goes with a request only after a click on each item. */
+  tasks: TaskController;
+  /** Why no request of the open task can be undone now. */
+  undoWait: string;
+  /** Opens the draft of a task that takes what is changed in the folder. Only for the free conversation. */
+  onCreateTask?: () => void;
   /** The switch of Braid's own server in the project. Designer always has it. */
   braidMcp?: boolean;
   /** Another number when the default of a Design System changed in Settings. */
@@ -145,8 +153,13 @@ function TurnMessage({
   turn,
   streaming,
   name,
+  workspace,
+  tasks,
+  undoWait,
   edit,
   onContinue,
+  onCreateTask,
+  onContextAdded,
   notify,
   onOpenPreview,
   onOpenTokens,
@@ -154,9 +167,16 @@ function TurnMessage({
   turn: Turn;
   streaming: boolean;
   name: string;
+  workspace: WorkspaceSnapshot;
+  tasks: TaskController;
+  undoWait: string;
   edit: (text: string, taskKind?: AgentTaskKind) => void;
   /** Only when the session can still go on from this turn. */
   onContinue?: () => void;
+  /** Only for the last turn that changed something. */
+  onCreateTask?: () => void;
+  /** Nothing that the agent suggested in this turn is left. */
+  onContextAdded: () => void;
   notify: (message: string) => void;
   onOpenPreview: (payload: PreviewModalPayload) => void;
   onOpenTokens?: () => void;
@@ -166,6 +186,12 @@ function TurnMessage({
   const proposal = useMemo(
     () => (result ? extractTokenProposal(turn.response, result.tokenBaseline) : null),
     [result, turn.response],
+  );
+  const context = tasks.current?.context;
+  const { documents, targetRepoPath } = workspace;
+  const suggested = useMemo(
+    () => (result && context && targetRepoPath ? contextSuggestions(turn.response, documents, context, targetRepoPath) : []),
+    [result, turn.response, documents, context, targetRepoPath],
   );
   const reuse = () => edit(turn.request, turn.taskKind ?? "general");
   const htmlPreview = useMemo(() => (turn.mock ? artifacts(turn.response).html : undefined), [turn.mock, turn.response]);
@@ -313,6 +339,18 @@ function TurnMessage({
         </div>
       )}
       {turn.mode === "code" && result?.checkpoint && <CheckpointCard point={result.checkpoint} />}
+      {onCreateTask && (
+        <button type="button" className="mb-2 border border-line" onClick={(event) => {
+          // The form waits for a free focus, and the chat is only hidden.
+          event.currentTarget.blur();
+          onCreateTask();
+        }}>
+          <GitBranchPlus aria-hidden="true" />
+          Criar tarefa com estas alterações
+        </button>
+      )}
+      {result?.task && <RequestCommitCard commit={result.task} tasks={tasks} wait={undoWait} />}
+      {suggested.length > 0 && <ContextSuggestions items={suggested} onAdd={tasks.addContext} onLast={onContextAdded} />}
       {result && (
         <small>
           {result.stopReason === "end_turn"
@@ -380,7 +418,9 @@ export function AgentPanel({
   onBrowse,
   pickedLayer = null,
   onScreenAttached,
-  taskContext = [],
+  tasks,
+  undoWait,
+  onCreateTask,
   braidMcp = true,
   defaultsRevision = 0,
   busyElsewhere,
@@ -480,6 +520,9 @@ export function AgentPanel({
   const largeScreen = !design && !tokensContext && attach && ir?.frameId === node?.id && parts.length > 1 ? parts : null;
   const [context, setContext] = useState(false);
   const last = turns.at(-1);
+  const taskContext = tasks.current?.context ?? [];
+  // A task takes everything that is changed in the folder, and not only what one request did.
+  const lastChange = onCreateTask && turns.filter((turn) => turn.result?.checkpoint?.files.length).at(-1);
 
   useEffect(() => {
     let active = true;
@@ -989,6 +1032,11 @@ export function AgentPanel({
                   key={turn.id}
                   name={agentName}
                   turn={turn}
+                  workspace={workspace}
+                  tasks={tasks}
+                  undoWait={undoWait}
+                  onCreateTask={turn === lastChange ? onCreateTask : undefined}
+                  onContextAdded={() => input.current?.focus()}
                   streaming={busy && index === turns.length - 1 && !turn.result && !turn.error}
                   notify={notify}
                   onOpenPreview={setPreviewModal}

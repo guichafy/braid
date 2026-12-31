@@ -1,8 +1,9 @@
 import { TOKEN_PROPOSAL_FENCE } from "./tokenConfig.ts";
 
-/** The message of the commit of a task, which Braid reads in the backend. */
-const COMMIT_FENCE = "braid-commit";
-const HIDDEN_FENCES = [TOKEN_PROPOSAL_FENCE, COMMIT_FENCE];
+/** The message of the commit of a task, which Braid reads in the backend, and the layers that the agent
+ * suggests for its context, which `contextSuggestions` reads. */
+const TASK_FENCES = ["braid-commit", "braid-context"];
+const HIDDEN_FENCES = [TOKEN_PROPOSAL_FENCE, ...TASK_FENCES];
 
 interface MarkdownNode {
   type: string;
@@ -13,7 +14,7 @@ interface MarkdownNode {
 
 /**
  * Remark plugin that hides what an ACP answer should not show:
- * - The internal `braid-token-proposal` and `braid-commit` blocks, even when the agent did not close them.
+ * - The internal blocks of `HIDDEN_FENCES`, even when the agent did not close them.
  * - While the answer is still arriving, a last block that was not closed yet, so that partial code
  *   does not flash. A finished answer shows it: hiding it would lose what the agent wrote.
  *

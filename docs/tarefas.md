@@ -14,6 +14,12 @@ As tarefas ficam no painel esquerdo de **Tarefas**. **Conversa livre**, no fim d
    - **Arquivos locais para copiar**: arquivos que o Git ignora ou que o Braid não põe em commit, como um `.env.local`. Só vai o que você marcar. A lista só tem arquivos que não estão na branch: um `.env` que já está no Git vai na versão do último commit.
 3. O Braid cria a branch `braid/<título>-<id>` a partir da branch em que a pasta está, faz a cópia e abre a tarefa.
 
+### Levar o que a conversa livre mudou
+
+Depois de um pedido da **Conversa livre** que mudou arquivos, o chat mostra **Criar tarefa com estas alterações**. O botão abre um rascunho em branco, e **Começar** já vem com **Levar para a tarefa** marcado. Vai tudo o que está sem commit na pasta, e não só o que aquele pedido mudou. Se você salvar o rascunho para começar depois, a tela volta a perguntar.
+
+### A cópia
+
 A cópia ocupa espaço em disco e não vem com `node_modules`: ela instala as próprias dependências, em **Rodar projeto**. Ela usa os plugins, as chaves e as skills do projeto. Os arquivos de `.braid/` que estão fora do Git vão junto.
 
 ## Trabalhar
@@ -25,8 +31,23 @@ A cópia ocupa espaço em disco e não vem com `node_modules`: ela instala as pr
 - A mensagem vem da resposta do agente ou, sem ela, do título da tarefa.
 - Com outra branch aberta na cópia, nada é salvo em um commit, e o chat avisa.
 - O Braid atende um pedido por vez. Para trocar de tarefa, espere o agente terminar.
+- O agente pode sugerir até 5 telas ou camadas dos `.fig` abertos para o contexto da tarefa. Cada uma só entra no contexto com um clique, e só vai em um pedido quando você a marca no campo de mensagem.
 
 O Braid pede ao agente que não rode `git push`, `commit`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `reset`, `worktree`, `stash`, `add`, `rm`, `pull`, `cherry-pick`, `revert` nem o `gh`. O Claude Code também recebe o bloqueio desses comandos. Codex, Devin e o agente Personalizado recebem só a instrução. Nem a instrução nem o bloqueio é um sandbox.
+
+### Voltar um pedido
+
+No fim de cada pedido que gerou um commit, o chat mostra um cartão com a mensagem do commit, os arquivos alterados e os nomes do que [fica fora do commit](#o-que-fica-fora-do-commit). Um pedido que não mudou nada não tem cartão.
+
+**Voltar este pedido** deixa os arquivos da tarefa como estavam antes dele. Antes de confirmar, você vê os pedidos seguintes, de **Tarefas** e de **Designer**, que saem junto. O que você mudou à mão depois do pedido também sai.
+
+- Nada é apagado do histórico da branch: o Braid cria um commit novo, e antes dele salva em outro o que você mudou à mão.
+- O que **Atualizar tarefa** trouxe da branch de origem continua na tarefa.
+- Os arquivos que ficam fora do commit não mudam. Se outro arquivo ficar como está no disco, o Braid mostra o nome.
+- Se voltar for apagar um arquivo que só existe no disco, nada muda, e o Braid cita o nome.
+- Durante uma atualização, termine ou cancele a atualização antes.
+- Se uma atualização feita depois do pedido mudou os mesmos trechos que ele, não dá para voltar, e nada muda.
+- As mensagens continuam na conversa.
 
 ### O que fica fora do commit
 
@@ -53,7 +74,9 @@ Vale também para um commit da tarefa que o Braid não fez, seja do agente ou se
 - **Texto:** **Pedir ao agente** (o pedido vai para o campo de mensagem, e você envia), resolva no editor e use **Já resolvi**, ou fique com um lado.
 - **`.fig`, binário ou arquivo apagado em um dos lados:** só você escolhe a versão que fica. Um `.fig` mostra as duas lado a lado, e o arquivo inteiro fica como na escolhida.
 
-O que a tarefa mudou em um arquivo que [fica fora do commit](#o-que-fica-fora-do-commit) nunca entra na atualização. Se isso está em um commit da tarefa, **Atualizar tarefa** faz antes outro commit, que devolve o arquivo à versão que veio da branch de origem. O arquivo na cópia não muda, e o histórico não é reescrito. Se a branch de origem também mudou, renomeou ou apagou esse arquivo, ou pôs uma pasta no lugar dele, nada é feito, e o Braid cita o nome. Guarde o arquivo fora da cópia e tente de novo.
+O que a tarefa mudou em um arquivo que [fica fora do commit](#o-que-fica-fora-do-commit) não entra na atualização. Se isso está em um commit da tarefa, **Atualizar tarefa** faz antes outro commit, que devolve o arquivo à versão que veio da branch de origem. O arquivo na cópia não muda, e o histórico não é reescrito. A exceção é um arquivo que um commit da tarefa apagou e que a branch de origem renomeou: ele aparece como conflito, com o nome novo.
+
+Se a branch de origem também mudou, renomeou ou apagou um arquivo desses que está no disco da cópia, ou pôs uma pasta no lugar dele, nada é feito, e o Braid cita o nome. Guarde o arquivo fora da cópia e tente de novo. Se ele não está no disco, a atualização segue e grava a versão da branch de origem, e **Cancelar atualização** grava a do commit em que a tarefa saiu dessa branch.
 
 Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a atualização. **Cancelar atualização** volta a tarefa ao que era antes. Se uma escolha ou o cancelamento for apagar algo que você escreveu, o Braid mostra os nomes e só segue depois que você confirmar.
 

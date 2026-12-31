@@ -15,8 +15,10 @@ const choices = [
 ] as const;
 
 /** What the project needs before the draft can start, in order: Git, unsaved `.fig` files, then the offer. */
-export function StartTaskDialog({ task, workspace, onSave, onStart, onClose }: {
+export function StartTaskDialog({ task, carry: asked, workspace, onSave, onStart, onClose }: {
   task: Task;
+  /** The person already asked to take the changes of the folder, when the draft was opened. */
+  carry: boolean;
   workspace: WorkspaceSnapshot;
   /** Saves one document as the person does. Answers `true` when it is on disk, and why it is not. */
   onSave: (docId: string) => Promise<true | string>;
@@ -26,7 +28,7 @@ export function StartTaskDialog({ task, workspace, onSave, onStart, onClose }: {
 }) {
   const [git, setGit] = useState<ProjectGit | null>(null);
   const [offer, setOffer] = useState<StartOffer | null>(null);
-  const [carry, setCarry] = useState<boolean | null>(null);
+  const [carry, setCarry] = useState<boolean | null>(asked || null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -113,7 +115,7 @@ export function StartTaskDialog({ task, workspace, onSave, onStart, onClose }: {
         {git.lacksIgnore && !empty && <p>O Braid vai criar um .gitignore que deixa de fora dependências, builds e arquivos de ambiente.</p>}
       </>}
       {identity && !empty && <>
-        <p>O Git precisa de um nome e um e-mail para os commits. O Braid grava os dois só neste repositório.</p>
+        <p>O Git precisa de um nome e um e-mail para os commits. O Braid grava só o que falta, e só neste repositório.</p>
         <label className="block text-xs font-medium">
           Nome
           <input className={field} value={name} readOnly={busy} autoComplete="name" onChange={(event) => setName(event.target.value)} />
@@ -129,6 +131,7 @@ export function StartTaskDialog({ task, workspace, onSave, onStart, onClose }: {
       </>}
       {step === "offer" && offer && <>
         <p>A tarefa parte da branch <strong>{offer.base}</strong>.</p>
+        {asked && !offer.changes.length && <p>A pasta não tem mais alterações sem commit para levar.</p>}
         {offer.changes.length > 0 && <fieldset className="space-y-2" aria-disabled={busy}>
           <legend className="font-medium text-ink">Alterações sem commit na pasta</legend>
           <Names label="Alterações sem commit" names={describe(offer.changes)} />

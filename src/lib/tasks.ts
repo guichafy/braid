@@ -1,4 +1,5 @@
-import type { FigNode, ParsedFigDocument, Task, WorkspaceSnapshot } from "../types";
+import type { ContextRef, FigNode, ParsedFigDocument, Task, WorkspaceSnapshot } from "../types";
+import { findNodeWithParent } from "./layerTree.ts";
 
 /** Agente trabalhando | Aguardando você. */
 export type TaskNotice = "working" | "waiting" | null;
@@ -104,6 +105,31 @@ export const projectPathOf = ({ task, targetRepoPath }: Folder): string | null =
 export function fileIn(folder: string, file: string): string | null {
   const rest = file.startsWith(folder) ? file.slice(folder.length) : "";
   return /^[\\/]/.test(rest) ? rest.slice(1).replaceAll("\\", "/") : null;
+}
+
+const SUGGESTIONS_LIMIT = 5;
+
+/** The layers of the last `braid-context` block of an answer that are in the `documents` of `folder` and not in
+ * `chosen`. The answer is not trusted: it only points to a layer, whose name comes from the design. */
+export function contextSuggestions(answer: string, documents: ParsedFigDocument[], chosen: ContextRef[], folder: string): ContextRef[] {
+  const block = [...answer.matchAll(/^`{3}braid-context[ \t]*\r?\n([\s\S]*?)^`{3}[ \t]*\r?$/gm)].at(-1)?.[1];
+  let items: unknown;
+  try {
+    items = JSON.parse(block ?? "[]");
+  } catch {
+    return [];
+  }
+  const found: ContextRef[] = [];
+  // Each item goes through a whole document, and the list can have any length.
+  for (const item of Array.isArray(items) ? items.slice(0, 50) : []) {
+    const { file, nodeId } = (item ?? {}) as Record<string, unknown>;
+    if (typeof file !== "string" || typeof nodeId !== "string") continue;
+    if ([...chosen, ...found].some((other) => other.file === file && other.nodeId === nodeId)) continue;
+    const doc = documents.find(({ filePath }) => filePath && fileIn(folder, filePath) === file);
+    const node = doc && screensOf(doc).map((screen) => findNodeWithParent(screen, nodeId)?.node).find(Boolean);
+    if (node && found.push({ file, nodeId, name: node.name }) === SUGGESTIONS_LIMIT) break;
+  }
+  return found;
 }
 
 /** What this computer remembers about a file is of the project, and not of the copy of a task. */

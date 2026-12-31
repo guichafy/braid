@@ -361,6 +361,8 @@ export default function App() {
   const waitFor = agentBusy || screenQueue.queue?.status === "running" ? "Aguarde o agente"
     : installing ? "Aguarde a instalação" : openingShared ? "Aguarde o app abrir" : "";
   const taskWait = waitFor && `${waitFor} para trocar de tarefa.`;
+  const undoWait = agentsBlocked || (tasks.conflicts ? "Termine ou cancele a atualização para voltar um pedido."
+    : waitFor && `${waitFor} para voltar um pedido.`);
   const conflictsWait = code.permissions.length ? "O agente espera uma resposta sua na conversa." : waitFor && `${waitFor} para resolver os conflitos.`;
   // Since the project was entered, whatever was on screen: choosing where it already is counts too.
   const [chosen, setChosen] = useState(false);
@@ -1665,14 +1667,14 @@ export default function App() {
     },
     onOpenSettings: openSettings,
     onMappings: openMappings,
-    taskContext: tasks.current?.context,
+    tasks, undoWait,
   };
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-workspace text-ink">
       <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} handlers={commands} />
       {tasks.starting && workspace && (
-        <StartTaskDialog key={tasks.starting.id} task={tasks.starting} workspace={workspace}
+        <StartTaskDialog key={tasks.starting.task.id} {...tasks.starting} workspace={workspace}
           onSave={handleSaveFig} onStart={tasks.start} onClose={tasks.cancelStart} />
       )}
       {tasks.ending && (
@@ -1872,6 +1874,7 @@ export default function App() {
                         setAgentPrefillOptions(null);
                       }}
                       onScreenAttached={reportCodeScreen}
+                      onCreateTask={hasTasks && !workspace.task ? () => tasks.show({ view: "form", id: null, carry: true }) : undefined}
                       onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
                       browserOpen={codeBrowserShared}
                       onMappings={openMappings}

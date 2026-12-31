@@ -377,7 +377,7 @@ fn read_again(
 }
 
 /// Where `file` is inside `folder`, also through a linked folder above it.
-fn inside(folder: &Path, file: &str) -> Option<PathBuf> {
+pub(super) fn inside(folder: &Path, file: &str) -> Option<PathBuf> {
     let file = Path::new(file);
     let parent = file.parent().and_then(|parent| parent.canonicalize().ok());
     let real = parent
