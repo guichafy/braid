@@ -1,4 +1,4 @@
-import { test, expect, chooseDesign, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, viewSelect } from "./app.mjs";
+import { test, expect, chooseDesign, delay, holdAnswer, origin, serveApp, twoFrames, openDesigner, openDeveloper, viewSelect } from "./app.mjs";
 import { installTauri } from "./tauri.mjs";
 
 const button = (container, name) => container.getByRole("button", { name, exact: true });
@@ -16,6 +16,11 @@ const heading = (page, name) => panel(page).getByRole("heading", { name, exact: 
 const back = (page) => button(panel(page), "Voltar às tarefas");
 const toTasks = (page) => viewSelect(page).selectOption("code");
 const read = (page, name) => page.evaluate((key) => window[key], name);
+/** Whether nothing of `container` goes past its side. Not its `scrollWidth`: the divider of the panel hangs over the edge. */
+const fits = (container) => container.evaluate((el) => {
+  const edge = el.getBoundingClientRect().right;
+  return [...el.querySelectorAll("button, h2, p, li, figure")].every((part) => part.getBoundingClientRect().right <= edge);
+});
 const kept = (page, key) => page.evaluate((name) => JSON.parse(localStorage.getItem(name)), key);
 // The name of the dialog is the step it is on.
 const dialog = (page) => page.getByRole("dialog", { name: /^(Começar a tarefa|Iniciar Git|Nome e e-mail do Git|Salvar os arquivos do design|Não é possível começar)$/ });
@@ -102,8 +107,7 @@ test("the list takes the place of the chat and the app stays beside it", async (
 
   await button(page.getByRole("navigation", { name: "Páginas do app" }), "Arquivos").click();
   await expect(list(page)).toBeVisible();
-  const { scrollWidth, clientWidth } = await panel(page).evaluate((el) => el);
-  expect(scrollWidth).toBe(clientWidth);
+  expect(await fits(panel(page))).toBe(true);
 
   // The panel closes and opens again on the list, by the same button of the chat.
   await panel(page).getByRole("button", { name: /^Recolher/ }).click();
@@ -919,8 +923,7 @@ test("a long offer scrolls inside the dialog and keeps the button on screen", as
   await expect(confirmStart(page)).toBeInViewport({ ratio: 1 });
   await dialog(page).getByRole("checkbox", { name: "local/arquivo-99.local" }).check();
   await expect(confirmStart(page)).toBeInViewport({ ratio: 1 });
-  const { scrollWidth, clientWidth } = await dialog(page).evaluate((el) => el);
-  expect(scrollWidth).toBe(clientWidth);
+  expect(await fits(dialog(page))).toBe(true);
 });
 
 test("a failure keeps the draft and what the person chose", async ({ page }) => {
@@ -1440,8 +1443,7 @@ test("ending a task waits for the agent", async ({ page }) => {
   }
   await page.evaluate(() => window.reply());
   await expect(button(panel(page), "Concluir")).toBeEnabled();
-  const { scrollWidth, clientWidth } = await panel(page).evaluate((el) => el);
-  expect(scrollWidth).toBe(clientWidth);
+  expect(await fits(panel(page))).toBe(true);
 });
 
 test("nothing closes the dialog while the task ends", async ({ page }) => {
@@ -1498,8 +1500,7 @@ test("a review of 512 KiB keeps its question and its button on screen", async ({
   await lines.scrollIntoViewIfNeeded();
   await lines.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(button(ending(page), "Concluir")).toBeInViewport({ ratio: 1 });
-  const { scrollWidth, clientWidth } = await ending(page).evaluate((el) => el);
-  expect(scrollWidth).toBe(clientWidth);
+  expect(await fits(ending(page))).toBe(true);
 });
 
 const left = (path, replaces = false) => ({ path, replaces });
@@ -1577,8 +1578,7 @@ test("a task that is not open is discarded from its row, also with nothing left 
   await row(page, "Corrigir login").click();
   await back(page).click();
   await expect(discard("Corrigir login")).toHaveCount(0);
-  const { scrollWidth, clientWidth } = await panel(page).evaluate((el) => el);
-  expect(scrollWidth).toBe(clientWidth);
+  expect(await fits(panel(page))).toBe(true);
 });
 
 test("the open task that lost its copy gets it back in the dialog", async ({ page }) => {
@@ -1747,7 +1747,7 @@ test("a list that fails after a start does not take the actions of the task", as
 const conflictsHeading = (page) => heading(page, "Resolver conflitos com “main”");
 /** The row of a file, which opens what can be done with it. */
 const conflict = (page, path) => panel(page).getByRole("button", { name: new RegExp(`^${path.replaceAll(".", "\\.")} `) });
-const losing = (page) => page.getByRole("dialog", { name: /^(Manter a versão|Apagar, como|Cancelar a atualização)/ });
+const losing = (page) => page.getByRole("dialog", { name: /^(Manter a versão|Apagar|Cancelar a atualização)/ });
 const update = (page) => button(panel(page), "Atualizar tarefa");
 const cancelUpdate = (page) => button(panel(page), "Cancelar atualização");
 const text = (path, more) => ({ path, kind: "text", ...more });
@@ -1793,8 +1793,7 @@ test("Atualizar tarefa brings the base and says when there is nothing new", asyn
   await update(page).click();
   await expect(notice(page, "A tarefa já tem tudo o que está em main.")).toBeVisible();
   await expect(panel(page).getByRole("alert")).toHaveCount(0);
-  const { scrollWidth, clientWidth } = await panel(page).evaluate((el) => el);
-  expect(scrollWidth).toBe(clientWidth);
+  expect(await fits(panel(page))).toBe(true);
 });
 
 test("a text conflict goes to the agent only after the person sends it", async ({ page }) => {
@@ -1823,6 +1822,24 @@ test("a text conflict goes to the agent only after the person sends it", async (
   await button(panel(page), "Pedir ao agente").click();
   await expect(prompt(page)).toHaveValue(asked);
 
+  // After one of the files is settled, the request takes the place of the earlier one, between what the person wrote.
+  const mine = `${asked}\n\nE rode os testes.`;
+  await twoFrames(page);
+  await prompt(page).fill(mine);
+  await button(panel(page), "Resolver conflito").click();
+  await conflict(page, "src/login.css").click();
+  await button(panel(page), "Manter a versão de main").click();
+  await expect(conflict(page, "src/login.css")).toHaveCount(0);
+  await button(panel(page), "Pedir ao agente").click();
+  await expect(prompt(page)).toHaveValue(mine.replace("\n- src/login.css", ""));
+  // One that the person changed is theirs: the new one goes after it.
+  const changed = mine.replace("\n- src/login.css", "").replace("apague todas as marcas", "apague as marcas");
+  await twoFrames(page);
+  await prompt(page).fill(changed);
+  await button(panel(page), "Resolver conflito").click();
+  await button(panel(page), "Pedir ao agente").click();
+  await expect(prompt(page)).toHaveValue(new RegExp(`^${changed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n\nResolva os conflitos`));
+
   await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.reply = resolve; }); });
   await prompt(page).press("Enter");
   await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
@@ -1830,7 +1847,7 @@ test("a text conflict goes to the agent only after the person sends it", async (
   await button(panel(page), "Resolver conflito").click();
   await expect(panel(page)).toContainText("Aguarde o agente para resolver os conflitos.");
   await expect(cancelUpdate(page)).toBeDisabled();
-  await page.evaluate(() => { window.solvedFiles = ["src/Login.tsx", "src/login.css"]; window.reply(); });
+  await page.evaluate(() => { window.solvedFiles = ["src/Login.tsx"]; window.reply(); });
   await expect(conflict(page, "src/Login.tsx")).toHaveCount(0);
   await expect(conflict(page, "src/login.css")).toHaveCount(0);
   await expect(panel(page).getByRole("status").getByText("Falta 1 arquivo.")).toBeVisible();
@@ -1855,6 +1872,7 @@ test("a text conflict solved in the editor is confirmed by the person", async ({
   await expect(conflict(page, "src/Login.tsx")).toHaveAttribute("aria-expanded", "true");
   await page.evaluate(() => { localStorage.setItem("braid.editor", "vscode"); });
   await expect(button(panel(page), "Abrir no editor")).toBeVisible();
+  await expect(panel(page)).toContainText("Um texto salvo sem as marcas conta como resolvido mesmo sem este botão, e a última escolha termina a atualização.");
   const solved = button(panel(page), "Já resolvi");
   await solved.click();
   await expect(panel(page).getByRole("alert")).toHaveText("“src/Login.tsx” ainda tem marcas de conflito. Apague as marcas antes de continuar.");
@@ -1866,7 +1884,7 @@ test("a text conflict solved in the editor is confirmed by the person", async ({
   await expect(chat(page)).toBeVisible();
   await expect(heading(page, "Corrigir login")).toBeFocused();
   await expect(button(panel(page), "Concluir")).toBeVisible();
-  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "src/Login.tsx", side: "edited", discard: false }]);
+  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "src/Login.tsx", side: "edited", discard: [] }]);
 });
 
 /** Two versions of the design of the project: only the title of the second screen is another one. */
@@ -1904,13 +1922,22 @@ test("a .fig conflict shows both versions side by side with their names", async 
   expect(left.width / right.width).toBeCloseTo(2, 1);
   expect(right.height / left.height).toBeCloseTo(2, 1);
   expect(await read(page, "figRequests")).toEqual(["design/Telas.fig"]);
-  const { scrollWidth, clientWidth } = await panel(page).evaluate((el) => el);
-  expect(scrollWidth).toBe(clientWidth);
+  await base.getByRole("button", { name: "Ampliar Login na versão de main" }).click();
+  const large = page.getByRole("dialog", { name: "Login na versão de main" });
+  await expect(large).toContainText("200 × 600 px");
+  // Two clicks in a row are two steps here.
+  await large.getByTitle("Tamanho original").click();
+  await button(large, "Aumentar zoom").dblclick();
+  await expect(large).toContainText("156%");
+  await button(large, "Fechar prévia").click();
+  await expect(large).toHaveCount(0);
+  await expect(base.getByRole("button", { name: "Ampliar Login na versão de main" })).toBeFocused();
+  expect(await fits(panel(page))).toBe(true);
 
   await button(base, "Manter a versão de main").click();
   await expect(conflict(page, "design/Telas.fig")).toHaveCount(0);
   await expect(conflict(page, "design/Outro.fig")).toBeFocused();
-  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "design/Telas.fig", side: "base", discard: false }]);
+  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "design/Telas.fig", side: "base", discard: [] }]);
 });
 
 test("a .fig without a screen to compare is told by its name, size and screens", async ({ page }) => {
@@ -1923,13 +1950,59 @@ test("a .fig without a screen to compare is told by its name, size and screens",
   await expect(button(base, "Manter a versão de main")).toBeEnabled();
 });
 
+test("a .fig version that cannot be opened is told by its name and size", async ({ page }) => {
+  await page.evaluate(() => { window.figVersions = { task: window.projectDocuments.documents[0], base: null }; });
+  await updateLogin(page, [{ path: "design/Telas.fig", kind: "fig" }]);
+  const [task, base] = ["Versão da tarefa", "Versão de main"].map((name) => panel(page).getByRole("figure", { name }));
+  await expect(task).toContainText("Telas.fig, 120 KB, 2 telas");
+  await expect(base).toContainText("Telas.fig, 98 KB");
+  await expect(base).toContainText("Não foi possível abrir esta versão.");
+  await expect(base).not.toContainText("tela");
+  await expect(panel(page)).toContainText("As telas só podem ser comparadas quando as duas versões abrem.");
+  await expect(panel(page).getByRole("alert")).toHaveCount(0);
+  await expect(button(base, "Manter a versão de main")).toBeEnabled();
+  await expect(button(task, "Manter a versão da tarefa")).toBeEnabled();
+});
+
+test("the version of the task that is on screen is the one on disk, also after the agent or Designer wrote it", async ({ page }) => {
+  await twoVersions(page);
+  await page.evaluate(() => { window.figOnDisk = { taskSize: 130_000 }; });
+  await updateLogin(page, [{ path: "design/Telas.fig", kind: "fig" }, text("src/Login.tsx")]);
+  await conflict(page, "design/Telas.fig").click();
+  const task = panel(page).getByRole("figure", { name: "Versão da tarefa" });
+  await expect(task).toContainText("130 KB");
+  /** Writes the file as another one, with another name in its first screen. */
+  const write = (taskSize) => page.evaluate((taskSize) => {
+    const doc = structuredClone(window.figOnDisk.task ?? window.figVersions.task);
+    doc.pages[0].children[0].name = `Login de ${taskSize} bytes`;
+    window.figOnDisk = { task: doc, taskSize };
+  }, taskSize);
+  await openDesigner(page);
+  await write(140_000);
+  await openDeveloper(page);
+  await expect(task).toContainText("140 KB");
+  await expect(task.getByRole("img")).toHaveAccessibleName(/^Login de 140000 bytes na versão da tarefa/);
+
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.reply = resolve; }); });
+  await button(panel(page), "Pedir ao agente").click();
+  await prompt(page).press("Enter");
+  await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
+  await button(panel(page), "Resolver conflito").click();
+  await conflict(page, "design/Telas.fig").click();
+  await expect(panel(page)).toContainText("Aguarde o agente para resolver os conflitos.");
+  await write(150_000);
+  await page.evaluate(() => window.reply());
+  await expect(task).toContainText("150 KB");
+  await expect(button(task, "Manter a versão da tarefa")).toBeEnabled();
+});
+
 test("a .fig that cannot be read still has its two choices", async ({ page }) => {
   await page.evaluate(() => { window.figVersionsError = "Figma parse error: O arquivo está danificado."; });
   await updateLogin(page, [{ path: "design/Telas.fig", kind: "fig" }]);
   await expect(panel(page)).toContainText("Não foi possível mostrar as duas versões: O arquivo está danificado.");
   await button(panel(page), "Manter a versão da tarefa").click();
   await expect(notice(page, "Conflitos resolvidos. A tarefa recebeu o que estava em main.")).toBeVisible();
-  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "design/Telas.fig", side: "task", discard: false }]);
+  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "design/Telas.fig", side: "task", discard: [] }]);
 });
 
 test("a deleted file asks which side stays", async ({ page }) => {
@@ -1954,7 +2027,7 @@ test("a deleted file asks which side stays", async ({ page }) => {
   await button(panel(page), "Manter a versão de main").click();
   await expect(panel(page).getByRole("status").getByText("Falta 1 arquivo.")).toBeVisible();
   expect(await read(page, "resolvedConflicts")).toEqual([
-    { path: "src/Banner.tsx", side: "base", discard: false }, { path: "src/Antigo.tsx", side: "base", discard: false },
+    { path: "src/Banner.tsx", side: "base", discard: [] }, { path: "src/Antigo.tsx", side: "base", discard: [] },
   ]);
 });
 
@@ -2001,17 +2074,55 @@ test("edits that a choice or the cancel would lose are named, and only a second 
   await button(losing(page), "Apagar o arquivo").click();
   await expect(conflict(page, "src/login.css")).toBeFocused();
   expect(await read(page, "resolvedConflicts")).toEqual([
-    { path: "src/Login.tsx", side: "base", discard: true }, { path: "src/Novo.tsx", side: "base", discard: true },
+    { path: "src/Login.tsx", side: "base", discard: ["src/Login.tsx"] },
+    { path: "src/Novo.tsx", side: "base", discard: ["src/Novo.tsx"] },
   ]);
 
   await page.evaluate(() => { window.editedFiles = ["src/login.css", "src/App.tsx"]; });
   await cancelUpdate(page).click();
   await expect(losing(page).getByRole("listitem")).toHaveText(["src/login.css", "src/App.tsx"]);
+  await expect(losing(page).getByRole("alert")).toHaveCount(0);
+  // Written while the question is on screen: the person accepted only the names that were there.
+  await page.evaluate(() => { window.editedFiles.push("src/Outro.tsx"); });
+  await button(losing(page), "Descartar e cancelar a atualização").click();
+  await expect(losing(page).getByRole("listitem")).toHaveText(["src/login.css", "src/App.tsx", "src/Outro.tsx"]);
+  await expect(losing(page).getByRole("alert")).toHaveText("Nada foi descartado: a lista mudou. Confira os nomes de novo.");
   expect(await read(page, "taskUpdates")).toHaveProperty("login");
   await button(losing(page), "Descartar e cancelar a atualização").click();
   await expect(notice(page, "Atualização cancelada. A tarefa voltou ao que era antes dela.")).toBeVisible();
   await expect(heading(page, "Corrigir login")).toBeFocused();
   expect(await read(page, "taskUpdates")).toEqual({});
+  const names = ["src/login.css", "src/App.tsx"];
+  expect(await read(page, "cancels")).toEqual([[], names, [...names, "src/Outro.tsx"]]);
+});
+
+test("text that was moved with its markers is not called deleted, and its button says what it does", async ({ page }) => {
+  await updateLogin(page, [
+    text("src/Aqui.tsx", { inTask: false, inBase: false }), text("src/Novo.tsx", { inBase: false }), text("src/Login.tsx"),
+    { path: "src/Foi.tsx", kind: "choice", inTask: false, inBase: false },
+  ]);
+  const actions = () => panel(page).getByRole("group", { name: "Qual versão fica" }).getByRole("button").allTextContents();
+  const whole = panel(page).getByText("Ou fique com um lado inteiro:");
+  await expect(conflict(page, "src/Aqui.tsx")).toContainText("Movido com as marcas de conflito");
+  await conflict(page, "src/Aqui.tsx").click();
+  await expect(whole).toHaveCount(0);
+  await expect(panel(page)).toContainText("Nenhum dos dois lados tem um arquivo com este nome");
+  expect(await actions()).toEqual(["Apagar o arquivo"]);
+  await button(panel(page), "Apagar o arquivo").click();
+  await expect(losing(page)).toHaveAccessibleName("Apagar o arquivo");
+  await expect(losing(page)).toContainText("Nenhum dos dois lados tem este arquivo.");
+  await button(losing(page), "Voltar").click();
+
+  await conflict(page, "src/Novo.tsx").click();
+  await expect(whole).toHaveCount(0);
+  await expect(panel(page)).toContainText("Ou fique com a versão da tarefa inteira, ou apague o arquivo, que “main” não tem:");
+  expect(await actions()).toEqual(["Manter a versão da tarefa", "Apagar, como em main"]);
+  await conflict(page, "src/Login.tsx").click();
+  await expect(whole).toBeVisible();
+
+  await expect(conflict(page, "src/Foi.tsx")).toContainText("Apagado ou movido nos dois lados");
+  await conflict(page, "src/Foi.tsx").click();
+  expect(await actions()).toEqual(["Deixar sem o arquivo"]);
 });
 
 test("a second click or a held Enter never discards what was just named", async ({ page }) => {
@@ -2047,7 +2158,7 @@ test("a second click or a held Enter never discards what was just named", async 
   await click(1);
   await expect(losing(page)).toHaveCount(0);
   await expect(conflict(page, "src/login.css")).toBeFocused();
-  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "src/Login.tsx", side: "base", discard: true }]);
+  expect(await read(page, "resolvedConflicts")).toEqual([{ path: "src/Login.tsx", side: "base", discard: ["src/Login.tsx"] }]);
   // The file that took the focus opens once, however long the key is down.
   for (let i = 0; i < 2; i++) await page.keyboard.down("Enter");
   await expect(conflict(page, "src/login.css")).toHaveAttribute("aria-expanded", "true");
@@ -2104,15 +2215,96 @@ test("a reading that fails keeps what is known", async ({ page }) => {
   await expect(conflict(page, "src/Login.tsx")).toBeVisible();
 });
 
-test("what the person does waits for the reading of the conflicts", async ({ page }) => {
-  await page.evaluate(() => { window.conflictsGate = new Promise((resolve) => { window.openGate = resolve; }); });
+test("nothing waits for a reading of the conflicts", async ({ page }) => {
+  await page.evaluate(() => {
+    window.conflictsGate = new Promise((resolve) => { window.openGate = resolve; });
+    window.replyHold = new Promise(() => {});
+  });
   await toTasks(page);
   await row(page, "Corrigir login").click();
   await prompt(page).fill("Corrija o botão");
   await prompt(page).press("Enter");
-  await page.evaluate(() => window.openGate());
   await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
-  await expect(chat(page)).not.toContainText("Já existe uma execução em andamento");
+  // A stop reaches the request, which is not in a line.
+  await button(chat(page), "Cancelar").click();
+  await expect(button(chat(page), "Enviar pedido")).toBeVisible();
+  await button(panel(page), "Concluir").click();
+  await expect(ending(page)).toContainText("As alterações da tarefa foram lidas.");
+  await page.evaluate(() => window.openGate());
+});
+
+test("an older answer about the conflicts never takes the place of a newer one", async ({ page }) => {
+  await page.evaluate(() => {
+    const found = ["src/Login.tsx", "src/login.css"].map((path) => ({ path, kind: "text", inTask: true, inBase: true }));
+    window.taskUpdates = { login: { found, left: found } };
+  });
+  await toTasks(page);
+  const first = await holdAnswer(page, "task_conflicts");
+  await row(page, "Corrigir login").click();
+  await first.held();
+  await page.evaluate(() => { window.solvedFiles = ["src/Login.tsx"]; });
+  await prompt(page).fill("Junte o login");
+  await prompt(page).press("Enter");
+  await button(panel(page), "Resolver conflito").click();
+  const status = panel(page).getByRole("status").getByText("Falta 1 arquivo.");
+  await expect(status).toBeVisible();
+  await first.release();
+  await expect(status).toBeVisible();
+  await expect(conflict(page, "src/Login.tsx")).toHaveCount(0);
+});
+
+test("an update that stops on conflicts stays open when an older reading arrives", async ({ page }) => {
+  await toTasks(page);
+  const reading = await holdAnswer(page, "task_conflicts");
+  await page.evaluate(() => { window.updateConflicts = [{ path: "src/Login.tsx", kind: "text" }]; });
+  await row(page, "Corrigir login").click();
+  await reading.held();
+  await update(page).click();
+  await expect(conflictsHeading(page)).toBeVisible();
+  await reading.release();
+  await expect(conflictsHeading(page)).toBeVisible();
+  await expect(conflict(page, "src/Login.tsx")).toBeVisible();
+});
+
+test("a merge that is not the update opens no conflicts, and an action says why", async ({ page }) => {
+  await page.evaluate(() => { window.otherMerge = true; });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(chat(page)).toBeVisible();
+  await expect(button(panel(page), "Resolver conflito")).toHaveCount(0);
+  await expect(panel(page).getByRole("alert")).toHaveCount(0);
+  await update(page).click();
+  await expect(panel(page).getByRole("alert")).toHaveText(/^O merge em andamento na cópia não é da atualização desta tarefa/);
+  await expect(conflictsHeading(page)).toHaveCount(0);
+});
+
+test("a long refusal scrolls inside its own box", async ({ page }) => {
+  const names = Array.from({ length: 200 }, (_, i) => `src/arquivo-${i}.log`).join(", ");
+  const refusal = `Invalid input: Nada foi alterado: isto apagaria arquivos que só existem no seu disco: ${names}.`;
+  const scrolls = async () => {
+    const alert = panel(page).getByRole("alert");
+    await expect(alert).toContainText("arquivo-199");
+    const [content, height, tabIndex] = await alert.evaluate((el) => [el.scrollHeight, el.clientHeight, el.tabIndex]);
+    expect(content).toBeGreaterThan(height);
+    expect(height).toBeLessThanOrEqual(160);
+    expect(tabIndex).toBe(0);
+  };
+  await page.evaluate((refusal) => {
+    window.updateTaskError = refusal;
+    window.taskUpdates = { login: { found: [], left: [] } };
+  }, refusal);
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await button(panel(page), "Resolver conflito").click();
+  await button(panel(page), "Terminar atualização").click();
+  await scrolls();
+  await expect(cancelUpdate(page)).toBeInViewport();
+
+  await cancelUpdate(page).click();
+  await expect(chat(page)).toBeVisible();
+  await update(page).click();
+  await scrolls();
+  await expect(prompt(page)).toBeInViewport();
 });
 
 test("a request for permission takes the place of the conflicts", async ({ page }) => {

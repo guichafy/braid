@@ -57,7 +57,7 @@ import { ComparisonDetails, makeReference, selectionSize, visualChange } from ".
 export interface AgentPrefillOptions {
   attach?: boolean;
   taskKind?: AgentTaskKind;
-  /** Goes after the text that is in the field, which keeps what it asks for. */
+  /** Goes after the text that is in the field, which keeps what it asks for, or in the place of the last one that did. */
   append?: boolean;
 }
 
@@ -545,11 +545,15 @@ export function AgentPanel({
       }
     });
   }
+  /** The last text that went after the one in the field. */
+  const appended = useRef("");
   useEffect(() => {
     // An empty text only takes the person to the field.
     if (prefill != null) {
+      const earlier = [prefill, appended.current].find((text) => text && draft.includes(text));
+      if (prefillOptions?.append) appended.current = prefill;
       if (prefillOptions?.append && draft.trim()) {
-        show(draft.includes(prefill) ? draft : `${draft.trimEnd()}\n\n${prefill}`, "end");
+        show(earlier ? draft.replace(earlier, () => prefill) : `${draft.trimEnd()}\n\n${prefill}`, "end");
       } else {
         // Without a choice of its own, a text follows what the person ticked.
         edit(prefill, prefillOptions?.taskKind ?? "general", undefined, prefillOptions?.attach);

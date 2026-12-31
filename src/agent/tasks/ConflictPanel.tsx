@@ -6,8 +6,9 @@ import { conflictRequest, differentLayers, differentScreens, firstDifferentScree
 import { api } from "../../lib/tauri";
 import { EditorButton, type EditorLink } from "../../shell/EditorDialog";
 import type { TaskConflict } from "../../types";
+import { PreviewModal, type PreviewModalPayload } from "../PreviewModal";
 import { plainError } from "../runProject";
-import { Names, TaskDialog, useAction } from "./TaskDialog";
+import { Names, Problem, TaskDialog, useAction } from "./TaskDialog";
 import { focusEntry, type ConflictSide, type TaskController, type UpdateAnswer } from "./useTasks";
 
 type Side = Exclude<ConflictSide, "edited">;
@@ -17,13 +18,16 @@ const amount = (n: number, one: string, many: string) => `${n.toLocaleString("pt
 
 /** A side always has the name of the task or of the branch. */
 const versionOf = (side: Side, base: string) => side === "task" ? "versão da tarefa" : `versão de ${base}`;
-const choiceOf = (side: Side, { inTask, inBase }: TaskConflict, base: string) =>
-  (side === "task" ? inTask : inBase) ? `Manter a ${versionOf(side, base)}` : `Apagar, como ${side === "task" ? "na tarefa" : `em ${base}`}`;
+function choiceOf(side: Side, { kind, inTask, inBase }: TaskConflict, base: string): string {
+  // Without a version in any of them, only moved text is still there.
+  if (!inTask && !inBase) return kind === "text" ? "Apagar o arquivo" : "Deixar sem o arquivo";
+  return (side === "task" ? inTask : inBase) ? `Manter a ${versionOf(side, base)}` : `Apagar, como ${side === "task" ? "na tarefa" : `em ${base}`}`;
+}
 
 /** What happened to the file, in the words of its row. */
 function reasonOf({ kind, inTask, inBase }: TaskConflict, base: string): string {
   if (inTask && inBase) return "Mudou nos dois lados";
-  if (!inTask && !inBase) return "Apagado ou movido nos dois lados";
+  if (!inTask && !inBase) return kind === "text" ? "Movido com as marcas de conflito" : "Apagado ou movido nos dois lados";
   const [gone, stays] = inTask ? [`em ${base}`, "na tarefa"] : ["na tarefa", `em ${base}`];
   return kind === "text" ? `Só existe ${stays}` : `Apagado ou movido ${gone}`;
 }
@@ -31,13 +35,14 @@ function reasonOf({ kind, inTask, inBase }: TaskConflict, base: string): string 
 interface Version {
   /** `null` when this version does not have the screen. */
   screen: { name: string; width: number; height: number; layers: number } | null;
-  screens: number;
+  /** `null` when this version cannot be opened. */
+  screens: number | null;
   size: number;
 }
 
 interface Versions extends Record<Side, Version> {
-  /** How many screens are not the same. */
-  different: number;
+  /** How many screens are not the same. `null` when one of the versions cannot be opened. */
+  different: number | null;
   /** How many layers of the screen are not the same, when both versions have it. */
   layers: number | null;
   /** Of the larger one, so that both have the same scale. */
@@ -46,11 +51,14 @@ interface Versions extends Record<Side, Version> {
 }
 
 /** The first screen that is not the same in the two versions of a `.fig`, one beside the other. */
-function FigVersions({ path, base, wait, choice }: {
+function FigVersions({ path, base, wait, visible, onOpen, choice }: {
   path: string;
   base: string;
-  /** Why the file cannot be read now. */
+  /** Why nothing can be chosen now. The agent may be writing the file. */
   wait: string;
+  /** Behind the Designer, the file can become another one. */
+  visible: boolean;
+  onOpen: (picture: PreviewModalPayload) => void;
   choice: (side: Side, off: boolean) => ReactNode;
 }) {
   const [versions, setVersions] = useState<Versions | null>(null);
@@ -58,23 +66,27 @@ function FigVersions({ path, base, wait, choice }: {
   const [pictures, setPictures] = useState<Partial<Record<Side, string>>>({});
   const [problem, setProblem] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const done = useRef(false);
 
+  // Again whenever something else had the file: what is on screen is what the choice keeps.
   useEffect(() => {
-    if (done.current || wait) return;
+    if (wait || !visible) return;
     let active = true;
     setProblem("");
+    setVersions(null);
+    setPictures({});
     void (async () => {
       const read = await api.taskFigVersions(path);
       if (!active) return;
-      const id = firstDifferentScreen(read.task, read.base);
-      const screenOf = (side: Side) => screensOf(read[side]).find((screen) => screen.id === id);
+      const { task, base } = read;
+      const found = { task: task && screensOf(task), base: base && screensOf(base) };
+      const id = task && base && firstDifferentScreen(task, base);
+      const screenOf = (side: Side) => found[side]?.find((screen) => screen.id === id);
       const both = { task: screenOf("task"), base: screenOf("base") };
       const version = (side: Side): Version => {
         const screen = both[side];
         return {
           screen: screen ? { name: screen.name, width: screen.width, height: screen.height, layers: layersOf(screen).size } : null,
-          screens: screensOf(read[side]).length,
+          screens: found[side]?.length ?? null,
           size: side === "task" ? read.taskSize : read.baseSize,
         };
       };
@@ -82,24 +94,23 @@ function FigVersions({ path, base, wait, choice }: {
       const [width, height] = [larger("width"), larger("height")];
       setVersions({
         task: version("task"), base: version("base"), width, height,
-        different: id ? differentScreens(read.task, read.base).length : 0,
+        different: task && base && (id ? differentScreens(task, base).length : 0),
         layers: both.task && both.base ? differentLayers(both.task, both.base) : null,
       });
-      const images = { ...read.task.images, ...read.base.images };
+      const images = { ...task?.images, ...base?.images };
       for (const side of SIDES) {
         const screen = both[side];
         if (!screen) continue;
         // The screen answers between one picture and the other.
         await new Promise((resolve) => setTimeout(resolve));
         if (!active) return;
-        const drawn = await renderNodeToDataUrl(screen, images, Math.min(2, 800 / width, 8000 / height)).catch(() => null);
+        const drawn = await renderNodeToDataUrl(screen, images, Math.min(2, 1600 / width, 8000 / height)).catch(() => null);
         if (!active) return;
         setPictures((current) => ({ ...current, [side]: drawn?.dataUrl ?? "" }));
       }
-      done.current = true;
     })().catch((err) => { if (active) setProblem(plainError(err)); });
     return () => { active = false; };
-  }, [path, wait, attempt]);
+  }, [path, wait, visible, attempt]);
 
   const name = (versions?.task.screen ?? versions?.base.screen)?.name;
   const only = versions && versions.layers === null && (versions.task.screen ? "task" : "base");
@@ -110,7 +121,8 @@ function FigVersions({ path, base, wait, choice }: {
     </p>}
     {!versions && !problem && !wait && <p role="status">Lendo as duas versões…</p>}
     {versions && <p>
-      {versions.different === 0 ? "As telas são iguais nas duas versões. A diferença está em outra parte do arquivo."
+      {versions.different === null ? "As telas só podem ser comparadas quando as duas versões abrem."
+        : versions.different === 0 ? "As telas são iguais nas duas versões. A diferença está em outra parte do arquivo."
         : <>
           {versions.different === 1 ? "1 tela é diferente: " : `${versions.different.toLocaleString("pt-BR")} telas são diferentes. Esta é a primeira: `}
           “{name}”, {only ? `que só existe na ${versionOf(only, base)}` : `com ${amount(versions.layers!, "camada diferente", "camadas diferentes")}`}.
@@ -130,14 +142,19 @@ function FigVersions({ path, base, wait, choice }: {
               <span className="block font-semibold text-ink">{title}</span>
               {/* Without a picture, it is all there is to tell the versions apart. */}
               {version && !picture && `${path.split("/").at(-1)}, `}
-              {version && `${fileSize(version.size)}, ${amount(version.screens, "tela", "telas")}`}
+              {version && [fileSize(version.size), version.screens !== null && amount(version.screens, "tela", "telas")].filter(Boolean).join(", ")}
             </figcaption>
             <div className="flex-1">
               {versions && screen && (picture
-                ? <img src={picture} className="bg-white shadow-sm outline outline-line" style={{ width: `${(screen.width / versions.width) * 100}%` }}
-                    alt={`${screen.name} na ${label}, ${Math.round(screen.width)} × ${Math.round(screen.height)}, com ${amount(screen.layers, "camada", "camadas")}`} />
+                ? <button type="button" className="block! p-0!" style={{ width: `${(screen.width / versions.width) * 100}%` }}
+                    aria-label={`Ampliar ${screen.name} na ${label}`} title="Ampliar"
+                    onClick={() => onOpen({ kind: "capture", title: `${screen.name} na ${label}`, png: picture, width: screen.width, height: screen.height })}>
+                    <img src={picture} className="w-full bg-white shadow-sm outline outline-line"
+                      alt={`${screen.name} na ${label}, ${Math.round(screen.width)} × ${Math.round(screen.height)}, com ${amount(screen.layers, "camada", "camadas")}`} />
+                  </button>
                 : <p>{picture === "" ? "Não foi possível desenhar esta tela." : "Desenhando…"}</p>)}
-              {version && !screen && versions.different > 0 && <p>Esta versão não tem a tela “{name}”.</p>}
+              {version?.screens === null && <p>Não foi possível abrir esta versão.</p>}
+              {version && !screen && versions.different ? <p>Esta versão não tem a tela “{name}”.</p> : null}
             </div>
             <div className="sticky bottom-0 bg-panel py-2">{choice(side, !versions && !problem)}</div>
           </figure>
@@ -154,15 +171,18 @@ interface Question {
   about: string;
   text: string;
   action: string;
-  request: (discard: boolean) => Promise<UpdateAnswer>;
+  /** With the names that the person accepted to lose. */
+  request: (discard: string[]) => Promise<UpdateAnswer>;
   path?: string;
 }
 
 /** In the place of the conversation: what is left to choose in the update of the open task. */
-export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
+export function ConflictPanel({ controller, wait, visible, editorLink, start, onAsk }: {
   controller: TaskController;
   /** Why nothing can be chosen now. */
   wait: string;
+  /** Not behind another view. */
+  visible: boolean;
   editorLink: EditorLink;
   /** Comes first in the header. */
   start: ReactNode;
@@ -176,6 +196,7 @@ export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
   const choices = conflicts.filter(({ kind }) => kind !== "text");
   const [open, setOpen] = useState(conflicts.length === 1 ? conflicts[0].path : null);
   const [question, setQuestion] = useState<Question & { lost: string[] } | null>(null);
+  const [picture, setPicture] = useState<PreviewModalPayload | null>(null);
   const { busy, problem, setProblem, run } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   /** The file after the one that is resolved, or `""`. */
@@ -188,10 +209,11 @@ export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
     next.current = null;
   }, [busy]);
 
-  const attempt = (asked: Question, discard = false) => run(async () => {
-    const { problem, lost } = await asked.request(discard);
+  const attempt = (asked: Question, accepted: string[] = []) => run(async () => {
+    const { problem, lost } = await asked.request(accepted);
     if (problem) return setProblem(problem);
     setQuestion(lost.length ? { ...asked, lost } : null);
+    if (lost.length && accepted.length) setProblem("Nada foi descartado: a lista mudou. Confira os nomes de novo.");
     if (lost.length || !asked.path) return;
     const files = [...texts, ...choices].map(({ path }) => path);
     next.current = files[files.indexOf(asked.path) + 1] ?? "";
@@ -201,10 +223,11 @@ export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
     // What the person wrote is never lost with it, so this one asks nothing.
     const title = side === "edited" ? "Já resolvi" : choiceOf(side, conflict, base);
     const keeps = side === "task" ? conflict.inTask : conflict.inBase;
+    const lacks = !conflict.inTask && !conflict.inBase ? "Nenhum dos dois lados tem" : `${side === "task" ? "A tarefa" : `“${base}”`} não tem`;
     return attempt({
       title, about: path, path,
       text: keeps ? "Este arquivo foi editado depois da atualização, e nenhuma das duas versões tem o que foi escrito. Essa edição se perde:"
-        : `${side === "task" ? "A tarefa" : `“${base}”`} não tem este arquivo. Ele é apagado, com o que está nele:`,
+        : `${lacks} este arquivo. Ele é apagado, com o que está nele:`,
       action: keeps ? `Descartar e ${title[0].toLowerCase()}${title.slice(1)}` : "Apagar o arquivo",
       request: (discard) => controller.resolve(path, side, discard),
     });
@@ -225,7 +248,7 @@ export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
   const sides = (conflict: TaskConflict) =>
     // Without a version in any of them, both do the same.
     (conflict.inTask || conflict.inBase ? SIDES : ["task"] as const).map((side) => <span key={side} className="contents">
-      {button(conflict.inTask || conflict.inBase ? choiceOf(side, conflict, base) : "Apagar o arquivo", () => choose(conflict, side))}
+      {button(choiceOf(side, conflict, base), () => choose(conflict, side))}
     </span>);
   const row = (conflict: TaskConflict) => {
     const { path, kind, inTask, inBase } = conflict;
@@ -251,10 +274,15 @@ export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
                 <EditorButton link={editorLink} target={{ path }} />
                 {button("Já resolvi", () => choose(conflict, "edited"))}
               </div>
-              <p>Ou fique com um lado inteiro:</p>
+              <p>Um texto salvo sem as marcas conta como resolvido mesmo sem este botão, e a última escolha termina a atualização.</p>
+              <p>
+                {inTask && inBase ? "Ou fique com um lado inteiro:"
+                  : !inTask && !inBase ? "Nenhum dos dois lados tem um arquivo com este nome: o texto foi movido com as marcas. Se ele não serve mais, apague o arquivo:"
+                  : `Ou fique com a ${versionOf(inTask ? "task" : "base", base)} inteira, ou apague o arquivo, que ${inTask ? `“${base}”` : "a tarefa"} não tem:`}
+              </p>
             </>}
             {kind === "fig"
-              ? <FigVersions path={path} base={base} wait={wait} choice={(side, off) =>
+              ? <FigVersions path={path} base={base} wait={wait} visible={visible} onOpen={setPicture} choice={(side, off) =>
                   button(choiceOf(side, conflict, base), () => choose(conflict, side), "w-full border border-line", off)} />
               : <>
                 {kind === "choice" && <p>
@@ -271,7 +299,7 @@ export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
     );
   };
 
-  return (
+  return <>
     <div className="agent-root agent-chat"
       // An answer changes what is under the pointer and the focus: the rest of the same gesture is not for it.
       onKeyDown={(event) => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }}
@@ -311,17 +339,19 @@ export function ConflictPanel({ controller, wait, editorLink, start, onAsk }: {
         )}
       </div>
       <footer className="border-t border-line px-4 py-2 text-xs">
-        {problem && !question && <p role="alert" className="mb-1 wrap-anywhere text-danger">{problem}</p>}
+        {problem && !question && <Problem text={problem} className="mb-1" />}
         {button("Cancelar atualização", cancel, "text-muted!")}
       </footer>
       {question && (
         <TaskDialog title={question.title} about={question.about} busy={busy} problem={problem} answers close="Voltar"
           action={{ label: question.action, running: "Descartando…", danger: true }}
-          onSubmit={() => attempt(question, true)} onClose={() => { setProblem(""); setQuestion(null); }}>
+          onSubmit={() => attempt(question, question.lost)} onClose={() => { setProblem(""); setQuestion(null); }}>
           <p>{question.text}</p>
           <Names label="O que se perde" names={question.lost} />
         </TaskDialog>
       )}
     </div>
-  );
+    {/* Out of the panel, where a second click counts. */}
+    <PreviewModal payload={picture} onClose={() => setPicture(null)} />
+  </>;
 }

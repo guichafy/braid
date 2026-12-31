@@ -1748,7 +1748,9 @@ export function installTauri() {
           };
         }
         // `window.updateTaskError` stops an update before anything changes, and `window.taskConflictsError` the reading.
-        // `window.figsChanged` is for a change that reaches the `.fig` files that are open.
+        // `window.figsChanged` is for a change that reaches the `.fig` files that are open, and `window.figOnDisk` for
+        // what was written since the update in the one that is compared. `window.otherMerge`: the merge in progress was
+        // not started by an update.
         case "update_task":
         case "task_conflicts":
         case "resolve_task_conflict":
@@ -1759,24 +1761,31 @@ export function installTauri() {
           const { id } = workspace.task;
           const snapshot = () => structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
           const update = updates()[id];
+          const checkMerge = () => {
+            if (window.otherMerge) throw "Invalid input: O merge em andamento na cópia não é da atualização desta tarefa, porque não vem do branch “main”. Termine ou cancele esse merge no terminal.";
+          };
           if (command === "task_conflicts") {
             await window.conflictsGate;
             checkCopy();
+            checkMerge();
             if (window.taskConflictsError) throw window.taskConflictsError;
             return updates()[id] ? structuredClone(updates()[id].left) : null;
           }
           const conflict = update?.left.find((item) => item.path === args.path);
           if (command === "task_fig_versions") {
             (window.figRequests ??= []).push(args.path);
+            checkMerge();
             if (window.figVersionsError) throw window.figVersionsError;
             if (conflict?.kind !== "fig") throw "Invalid input: Este arquivo .fig não está em conflito.";
-            return structuredClone({ taskSize: 120_000, baseSize: 98_000, ...window.figVersions });
+            // As `fig_versions` of `task/finish.rs`: the version of the task is the one on disk, and not the one of its commit.
+            return structuredClone({ taskSize: 120_000, baseSize: 98_000, ...window.figVersions, ...window.figOnDisk });
           }
           if (devServer.status === "installing") throw "Aguarde a instalação das dependências para enviar o pedido.";
           checkCopy();
           for (const doc of workspace.documents) {
             if (doc.filePath?.startsWith(`${repoPath}/`) && workspace.history[doc.id]) workspace.history[doc.id].dirty = false;
           }
+          checkMerge();
           if (window.figsChanged) readFigs(repoPath);
           const edited = (path) => !!window.editedFiles?.includes(path);
           if (command === "update_task") {
@@ -1787,14 +1796,14 @@ export function installTauri() {
           }
           if (command === "cancel_task_update") {
             if (!update) throw "Invalid input: Não há uma atualização em andamento.";
-            const lost = args.discard ? [] : [...new Set([...window.editedFiles ?? [], ...window.solvedFiles ?? []])];
-            if (!lost.length) {
-              delete updates()[id];
-              // The base still has it.
-              window.updateConflicts = update.found;
-              if (window.cancelError) throw window.cancelError;
-            }
-            return { lost, workspace: snapshot(), warning: null };
+            const lost = [...new Set([...window.editedFiles ?? [], ...window.solvedFiles ?? []])];
+            (window.cancels ??= []).push(args.discard);
+            if (lost.some((path) => !args.discard.includes(path))) return { lost, workspace: snapshot(), warning: null };
+            delete updates()[id];
+            // The base still has it.
+            window.updateConflicts = update.found;
+            if (window.cancelError) throw window.cancelError;
+            return { lost: [], workspace: snapshot(), warning: null };
           }
           if (command === "go_back_in_task") {
             if (update) throw "Invalid input: Há uma atualização em andamento. Termine ou cancele a atualização antes de voltar um pedido.";
@@ -1815,7 +1824,7 @@ export function installTauri() {
             const isText = conflict.kind === "text";
             // For what is not text, the version of the task is the one on disk, with what was edited in it.
             const loses = isText && !has || edited(path) && !(side === "task" && !isText && has);
-            if (loses && !discard) return { conflicts: structuredClone(update.left), lost: [path], workspace: snapshot(), warning: null };
+            if (loses && !discard.includes(path)) return { conflicts: structuredClone(update.left), lost: [path], workspace: snapshot(), warning: null };
           }
           update.left = update.left.filter((item) => item !== conflict);
           (window.resolvedConflicts ??= []).push({ path, side, discard });
@@ -3557,9 +3566,7 @@ export function installTauri() {
     conclude_task: "ACP protocol error: Aguarde a execução atual.",
     discard_task: "ACP protocol error: Aguarde a execução atual.",
     update_task: "ACP protocol error: Aguarde a execução atual.",
-    task_conflicts: "ACP protocol error: Aguarde a execução atual.",
     resolve_task_conflict: "ACP protocol error: Aguarde a execução atual.",
-    task_fig_versions: "ACP protocol error: Aguarde a execução atual.",
     cancel_task_update: "ACP protocol error: Aguarde a execução atual.",
     go_back_in_task: "ACP protocol error: Aguarde a execução atual.",
   };
@@ -3568,7 +3575,7 @@ export function installTauri() {
     if (turnHolder && refusals[command] && !free) {
       throw turnHolder === "page" ? "O app está abrindo no navegador. Aguarde e tente de novo." : refusals[command];
     }
-    const holds = ["acp_send_prompt", "task_conflicts", "task_fig_versions"].includes(command) ? "agent"
+    const holds = command === "acp_send_prompt" ? "agent"
       : command === "open_code_browser" && (args.share || browser?.share || sessions.get("code")?.devtoolsAttached) ? "page" : null;
     if (!holds) return invoke(command, args);
     turnHolder = holds;

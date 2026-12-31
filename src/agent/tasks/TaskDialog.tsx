@@ -7,6 +7,11 @@ export function Names({ label, names }: { label: string; names: string[] }) {
   return <ul className={box} aria-label={label} tabIndex={0}>{names.map((name) => <li key={name}>{name}</li>)}</ul>;
 }
 
+/** Why something was not done. It may name many files, so it scrolls in its own box. */
+export function Problem({ text, className }: { text: string; className: string }) {
+  return <p role="alert" tabIndex={0} className={`braid-scroll max-h-40 overflow-y-auto text-xs wrap-anywhere text-danger ${className}`}>{text}</p>;
+}
+
 /** One action at a time, and why the last one failed. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
@@ -104,7 +109,7 @@ export function TaskDialog({ title, about, busy, problem, note, close, action, a
           {children}
         </div>
         <footer className="shrink-0 border-t border-line px-6 py-4 text-[13px] font-medium">
-          {problem && <p role="alert" tabIndex={0} className="braid-scroll mb-2 max-h-40 overflow-y-auto text-xs wrap-anywhere text-danger">{problem}</p>}
+          {problem && <Problem text={problem} className="mb-2" />}
           {note && <p id={`${id}-note`} className="mb-2 text-xs text-muted">{note}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className="rounded-lg px-4 py-2 hover:bg-hover disabled:opacity-50" disabled={busy} onClick={onClose}>

@@ -138,24 +138,10 @@ const invokeWithWorkspace = async <T extends { workspace: WorkspaceSnapshot }>(c
 // While Chrome opens a page that the agent will see, the backend refuses to change the project. It
 // takes a moment and the person did not ask for it, so wait instead of showing the refusal.
 let sharedPageOpening: Promise<unknown> | null = null;
-/** The same while the update of a task is read. */
-let taskReading: Promise<unknown> | null = null;
 
 async function afterSharedPage<T>(run: () => Promise<T>): Promise<T> {
-  await Promise.all([sharedPageOpening, taskReading]);
+  await sharedPageOpening;
   return run();
-}
-
-async function afterTaskReading<T>(run: () => Promise<T>): Promise<T> {
-  await taskReading;
-  return run();
-}
-
-/** What only reads the update of the open task, and holds the turn meanwhile. */
-function readTask<T>(run: () => Promise<T>): Promise<T> {
-  const reading = afterSharedPage(run);
-  taskReading = reading.catch(() => {});
-  return reading;
 }
 
 export function isTauriRuntime(): boolean {
@@ -498,23 +484,23 @@ export const api = {
     afterSharedPage(() =>
       invokeWithWorkspace<{ conflicts: TaskConflict[]; brought: boolean; workspace: WorkspaceSnapshot; warning: string | null }>("update_task")),
   /** `null` without an update in progress. Empty: nothing is left to choose, and `updateTask` ends it. */
-  taskConflicts: () => readTask(() => invoke<TaskConflict[] | null>("task_conflicts")),
-  /** `edited`: as the file is on disk now, also deleted. `lost` not empty: nothing was done yet,
-   * and `discard` accepts the loss. */
-  resolveTaskConflict: (path: string, side: "task" | "base" | "edited", discard: boolean) =>
+  taskConflicts: () => invoke<TaskConflict[] | null>("task_conflicts"),
+  /** `edited`: as the file is on disk now, also deleted. `lost` not empty: nothing was done, because
+   * one of them is not in `discard`, the names whose loss the person accepted. */
+  resolveTaskConflict: (path: string, side: "task" | "base" | "edited", discard: string[]) =>
     afterSharedPage(() =>
       invokeWithWorkspace<{ conflicts: TaskConflict[]; lost: string[]; workspace: WorkspaceSnapshot; warning: string | null }>(
         "resolve_task_conflict", { path, side, discard })),
-  taskFigVersions: (path: string) => readTask(() => invoke<TaskFigVersions>("task_fig_versions", { path })),
-  /** `lost` not empty: nothing was done yet, and `discard` accepts the loss. */
-  cancelTaskUpdate: (discard: boolean) =>
+  taskFigVersions: (path: string) => invoke<TaskFigVersions>("task_fig_versions", { path }),
+  /** `lost` and `discard`: as in `resolveTaskConflict`. */
+  cancelTaskUpdate: (discard: string[]) =>
     afterSharedPage(() =>
       invokeWithWorkspace<{ lost: string[]; workspace: WorkspaceSnapshot; warning: string | null }>("cancel_task_update", { discard })),
   goBackInTask: (request: string) =>
     afterSharedPage(() =>
       invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("go_back_in_task", { request })),
   /** Also of a finished task that still has a `copy`: what goes away with it. */
-  reviewTask: (id: string) => afterSharedPage(() => invoke<TaskReview>("review_task", { id })),
+  reviewTask: (id: string) => invoke<TaskReview>("review_task", { id }),
   /** `keep`: the leftovers that go to the folder. On a task that is done, removes the copy that stayed. */
   concludeTask: (id: string, revision: string, keep: string[]) =>
     afterSharedPage(() =>
@@ -594,7 +580,7 @@ export const api = {
   reportVisualIssue: (issue: VisualIssue) =>
     invoke<ProjectSkill[]>("report_visual_issue", { issue }),
   openCodeBrowser: (url: string, width: number, height: number, share: boolean) => {
-    const opening = afterTaskReading(() => invoke<OpenBrowser>("open_code_browser", { url, width, height, share }));
+    const opening = invoke<OpenBrowser>("open_code_browser", { url, width, height, share });
     if (share) sharedPageOpening = opening.catch(() => {});
     return opening;
   },
@@ -622,8 +608,7 @@ export const api = {
   acpSetConfigOption: (mode: AgentMode, configId: string, value: string | boolean) =>
     invoke<AcpConfigOptionUpdate>("acp_set_config_option", { mode, configId, value }),
   /** `acceptedDevin` is the hash of a `DevinRepository`, and only for this connection. */
-  acpConnect: (mode: AgentMode, acceptedDevin?: string) =>
-    afterTaskReading(() => invoke<AcpSessionInfo>("acp_connect", { mode, acceptedDevin })),
+  acpConnect: (mode: AgentMode, acceptedDevin?: string) => invoke<AcpSessionInfo>("acp_connect", { mode, acceptedDevin }),
   acpDisconnect: (mode: AgentMode) => invoke<void>("acp_disconnect", { mode }),
   /** Resolves when the person ends the login in the browser. */
   acpSignIn: () => invoke<void>("acp_sign_in"),
@@ -641,7 +626,7 @@ export const api = {
     taskKind?: AgentTaskKind,
     historyContext?: string | null,
   ) =>
-    afterTaskReading(() => invoke<AgentResult>("acp_send_prompt", {
+    invoke<AgentResult>("acp_send_prompt", {
       mode,
       prompt,
       attachFrameDocId: attachFrameDocId ?? null,
@@ -649,7 +634,7 @@ export const api = {
       visualReference: visualReference ?? null,
       taskKind: taskKind ?? null,
       historyContext: historyContext ?? null,
-    })),
+    }),
   acpCancelTurn: (mode: AgentMode) => invoke<void>("acp_cancel_turn", { mode }),
   acpRespondPermission: (mode: AgentMode, requestId: string, optionId: string | null) =>
     invoke<void>("acp_respond_permission", { mode, requestId, optionId }),

@@ -133,8 +133,8 @@ pub(super) fn draft_of(git: &Git, changes: &Changes) -> AppResult<String> {
 }
 
 /// The paths that wait for the person or the agent. `None` without an update in progress.
-pub(crate) fn conflicts(git: &Git) -> AppResult<Option<Vec<Conflict>>> {
-    let Some(theirs) = merge_head(git)? else {
+pub(crate) fn conflicts(git: &Git, task: &Task) -> AppResult<Option<Vec<Conflict>>> {
+    let Some(theirs) = of_update(git, task)? else {
         return Ok(None);
     };
     let left = unresolved(git, &theirs)?.into_iter();
@@ -183,14 +183,34 @@ pub(super) fn put_back(git: &Git, waiting: &Waiting) -> AppResult<bool> {
     Ok(true)
 }
 
+/// Whether the version of the task is the file on disk, and not the one of its commit. It is for a
+/// `.fig` or a binary file, unless a choice that failed or the agent put the one of the base there.
+fn task_is_on_disk(
+    git: &Git,
+    conflict: &Conflict,
+    sides: &Sides,
+    on_disk: &Disk,
+) -> AppResult<bool> {
+    let Some((_, object)) = &sides.task else {
+        return Ok(false);
+    };
+    Ok(conflict.kind != ConflictKind::Text
+        && matches!(on_disk, Disk::File(_))
+        && !is_one_of(on_disk, &[&sides.base])
+        && (sides.both
+            || conflict.path.to_ascii_lowercase().ends_with(".fig")
+            || git.run(&["cat-file", "blob", object])?.contains(&0)))
+}
+
 /// Resolves one path of `conflicts` with a side, or with what was written in it. A name in the
-/// answer is work that the choice would discard: nothing was done, and `discard` accepts the loss.
+/// answer is work that the choice would discard: nothing was done. `discard` has the names whose
+/// loss the person accepted.
 pub(crate) fn choose(
     git: &Git,
     task: &Task,
     path: &str,
     side: Side,
-    discard: bool,
+    discard: &[String],
 ) -> AppResult<Vec<String>> {
     let not_listed = || invalid("Este arquivo não está em conflito.");
     let theirs = of_update(git, task)?.ok_or_else(not_listed)?;
@@ -224,21 +244,7 @@ pub(crate) fn choose(
             return Ok(Vec::new());
         }
     };
-    // For a `.fig` or a binary file, the version of the task is the one on disk, unless a choice
-    // that failed or the agent put the one of the base there.
-    let as_on_disk = side == Side::Task
-        && conflict.kind != ConflictKind::Text
-        && matches!(on_disk, Disk::File(_))
-        && !is_one_of(&on_disk, &[&sides.base])
-        && match &target {
-            Some((_, object)) => {
-                sides.both
-                    || path.to_ascii_lowercase().ends_with(".fig")
-                    || git.run(&["cat-file", "blob", object])?.contains(&0)
-            }
-            None => false,
-        };
-    if as_on_disk {
+    if side == Side::Task && task_is_on_disk(git, &conflict, &sides, &on_disk)? {
         stage(git, path)?;
         return Ok(Vec::new());
     }
@@ -251,8 +257,9 @@ pub(crate) fn choose(
     let merged = entry(git, &auto_tree(git, &theirs)?, path)?;
     // Text that this side does not have was moved there: taking the side only deletes it.
     let deletes = conflict.kind == ConflictKind::Text && target.is_none();
-    if !discard && (deletes || !is_one_of(&on_disk, &[&merged, &target])) {
-        return Ok(vec![path.to_owned()]);
+    let lost = path.to_owned();
+    if !discard.contains(&lost) && (deletes || !is_one_of(&on_disk, &[&merged, &target])) {
+        return Ok(vec![lost]);
     }
     match target {
         Some((mode, object)) => {
@@ -299,8 +306,8 @@ pub(super) fn settle_as(git: &Git, task: &Task, message: &str) -> AppResult<Vec<
 }
 
 /// Back to the commit before the update. Names in the answer are work that this would discard:
-/// nothing was done, and `discard` accepts the loss.
-pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<Vec<String>> {
+/// nothing was done, because one of them is not in `discard`, the ones that the person accepted.
+pub(crate) fn cancel_update(git: &Git, task: &Task, discard: &[String]) -> AppResult<Vec<String>> {
     let theirs =
         of_update(git, task)?.ok_or_else(|| invalid("Não há uma atualização em andamento."))?;
     let merged = auto_tree(git, &theirs)?;
@@ -350,7 +357,7 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
     if !in_the_way.is_empty() {
         return Err(delete_refusal(&Vec::from_iter(in_the_way)));
     }
-    if !discard && !lost.is_empty() {
+    if lost.iter().any(|path| !discard.contains(path)) {
         return Ok(lost);
     }
     // Forgets the merge and takes the index back to `HEAD`, leaving the files. It takes the lock
@@ -543,35 +550,56 @@ fn source_of(git: &Git, task: &Task, before: String) -> AppResult<String> {
     Ok(tree)
 }
 
-/// A version of a `.fig`, and its size in bytes.
-type FigVersion = (ParsedFigDocument, usize);
+/// A version of a `.fig`, `None` when it cannot be opened, and its size in bytes.
+type FigVersion = (Option<ParsedFigDocument>, usize);
 
-/// The version of the task and the one of the base of a `.fig` in conflict, read in memory.
-pub(crate) fn fig_versions(git: &Git, path: &str) -> AppResult<(FigVersion, FigVersion)> {
-    let found = match merge_head(git)? {
+/// What `choose` keeps with each side of a `.fig` in conflict, read in memory.
+pub(crate) fn fig_versions(
+    git: &Git,
+    task: &Task,
+    path: &str,
+) -> AppResult<(FigVersion, FigVersion)> {
+    let found = match of_update(git, task)? {
         Some(theirs) => unresolved(git, &theirs)?,
         None => Vec::new(),
     }
     .into_iter()
     .find(|(conflict, _)| conflict.path == path && conflict.kind == ConflictKind::Fig);
-    let Some((_, sides)) = found else {
+    let Some((conflict, sides)) = found else {
         return Err(invalid("Este arquivo .fig não está em conflito."));
     };
-    let read = |entry: Option<Entry>| -> AppResult<FigVersion> {
-        let (_, object) = entry.ok_or_else(|| invalid("Falta uma das versões do .fig."))?;
+    let stored = |entry: &Option<Entry>| -> AppResult<Vec<u8>> {
+        let (_, object) = entry
+            .as_ref()
+            .ok_or_else(|| invalid("Falta uma das versões do .fig."))?;
         // With the filters, as the file would be on disk.
-        let filtered = format!("--path={path}");
-        let bytes = git.run(&["cat-file", "--filters", &filtered, &object])?;
+        git.run(&["cat-file", "--filters", &format!("--path={path}"), object])
+    };
+    let on_disk = || -> AppResult<Vec<u8>> {
+        let file = git.root().join(path);
+        // As Git keeps a link: nothing is read through it.
+        Ok(match fs::read_link(&file) {
+            Ok(target) => target.into_os_string().into_encoded_bytes(),
+            Err(_) => fs::read(file)?,
+        })
+    };
+    let open = |bytes: Vec<u8>| -> FigVersion {
         let file = Path::new(path);
         let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let (doc, _) =
-            parse_fig_bytes_with_archive(&bytes, None, name.into_owned(), role_of(file))?;
-        Ok((doc, bytes.len()))
+        let doc = parse_fig_bytes_with_archive(&bytes, None, name.into_owned(), role_of(file));
+        (doc.ok().map(|(doc, _)| doc), bytes.len())
     };
-    let (task, mut base) = (read(sides.task)?, read(sides.base)?);
-    // Its name is the hash of its bytes, and a design can have many megabytes of them.
-    let known = &task.0.images;
-    base.0.images.retain(|hash, _| !known.contains_key(hash));
+    let task = if task_is_on_disk(git, &conflict, &sides, &disk(git, path)?)? {
+        on_disk()?
+    } else {
+        stored(&sides.task)?
+    };
+    let (task, mut base) = (open(task), open(stored(&sides.base)?));
+    if let (Some(task), Some(base)) = (&task.0, &mut base.0) {
+        // Its name is the hash of its bytes, and a design can have many megabytes of them.
+        let known = &task.images;
+        base.images.retain(|hash, _| !known.contains_key(hash));
+    }
     Ok((task, base))
 }
 
@@ -1174,7 +1202,7 @@ mod tests {
 
         /// The conflicts of an update that is open.
         fn left(&self) -> Vec<Conflict> {
-            conflicts(&self.git()).unwrap().unwrap()
+            conflicts(&self.git(), &self.task()).unwrap().unwrap()
         }
 
         fn go_back(&self, request: &str) -> AppResult<String> {
@@ -1185,6 +1213,11 @@ mod tests {
             let args = ["merge-base", "--is-ancestor", commit, "HEAD"];
             self.git().ask(&args).unwrap().is_some()
         }
+    }
+
+    /// What the person accepts to lose.
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
     }
 
     fn listed(conflicts: &[Conflict]) -> Vec<(&str, ConflictKind)> {
@@ -1225,7 +1258,7 @@ mod tests {
     #[test]
     fn an_update_with_nothing_left_to_choose_is_not_the_same_as_none() {
         let fix = Fix::new();
-        assert!(conflicts(&fix.git()).unwrap().is_none());
+        assert!(conflicts(&fix.git(), &fix.task()).unwrap().is_none());
         let (_, theirs) = fix.diverge();
         fix.update();
         assert_eq!(fix.left().len(), 1);
@@ -1234,7 +1267,7 @@ mod tests {
         fix.git().run(&["add", "page.txt"]).unwrap();
         assert!(fix.left().is_empty());
         assert!(fix.update().is_empty());
-        assert!(conflicts(&fix.git()).unwrap().is_none());
+        assert!(conflicts(&fix.git(), &fix.task()).unwrap().is_none());
         assert!(fix.contains(&theirs));
     }
 
@@ -1315,7 +1348,7 @@ mod tests {
         let settled = settle(&fix.git(), &fix.task()).unwrap();
         assert_eq!(listed(&settled), [("page.txt", ConflictKind::Text)]);
         assert_eq!(fix.head(), ours);
-        assert!(choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, false).is_err());
+        assert!(choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, &[]).is_err());
         // Nor when somebody else staged it.
         fix.git().run(&["add", "page.txt"]).unwrap();
         let settled = settle(&fix.git(), &fix.task()).unwrap();
@@ -1323,10 +1356,10 @@ mod tests {
         assert_eq!(fix.head(), ours);
         // Half resolved.
         write(&fix.copy, "page.txt", "ours\n=======\ntheirs\n");
-        assert!(choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, false).is_err());
+        assert!(choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, &[]).is_err());
 
         write(&fix.copy, "page.txt", "both\n");
-        choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, false).unwrap();
+        choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, &[]).unwrap();
         assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
         assert_eq!(fix.read("page.txt"), "both\n");
         assert!(!merging(&fix.git()).unwrap() && fix.contains(&ours));
@@ -1349,11 +1382,17 @@ mod tests {
         fix.update();
         for path in ["gone.txt", "../page.txt", "."] {
             assert!(
-                choose(&fix.git(), &fix.task(), path, Side::Base, false).is_err(),
+                choose(&fix.git(), &fix.task(), path, Side::Base, &[]).is_err(),
                 "{path}"
             );
         }
         assert_eq!(fix.read("gone.txt"), "gone\n");
+    }
+
+    /// The first layer and the size of the two versions of `A.fig`.
+    fn shown(fix: &Fix) -> [(String, usize); 2] {
+        let (task, base) = fig_versions(&fix.git(), &fix.task(), "A.fig").unwrap();
+        [task, base].map(|(doc, size)| (doc.unwrap().pages[0].children[0].name.clone(), size))
     }
 
     #[test]
@@ -1372,13 +1411,13 @@ mod tests {
                 ]
             );
             assert_eq!(settle(&fix.git(), &fix.task()).unwrap().len(), 2);
-            let ((task, size), (base, _)) = fig_versions(&fix.git(), "A.fig").unwrap();
-            assert_eq!(size, mine.len());
-            assert_eq!(task.pages[0].children[0].name, "mine");
-            assert_eq!(base.pages[0].children[0].name, "theirs");
-            assert!(fig_versions(&fix.git(), "gone.txt").is_err());
+            assert_eq!(
+                shown(&fix),
+                [("mine".into(), mine.len()), ("theirs".into(), theirs.len())]
+            );
+            assert!(fig_versions(&fix.git(), &fix.task(), "gone.txt").is_err());
             for path in ["A.fig", "gone.txt"] {
-                choose(&fix.git(), &fix.task(), path, side, false).unwrap();
+                choose(&fix.git(), &fix.task(), path, side, &[]).unwrap();
             }
             assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
             let chosen = fs::read(fix.copy.join("A.fig")).unwrap();
@@ -1395,6 +1434,65 @@ mod tests {
     }
 
     #[test]
+    fn the_version_of_the_task_that_is_shown_is_the_one_that_stays() {
+        let fix = Fix::new();
+        fix.in_copy(&[("A.fig", Some(&fig("mine")))]);
+        fix.in_base(&[("A.fig", Some(&fig("theirs")))]);
+        fix.update();
+        // What the agent, or the person in Designer, wrote during the update.
+        let edited = fig("edited during the update");
+        write(&fix.copy, "A.fig", &edited);
+        let [task, (base, _)] = shown(&fix);
+        assert_eq!(task, ("edited during the update".into(), edited.len()));
+        assert_eq!(base, "theirs");
+        let lost = choose(&fix.git(), &fix.task(), "A.fig", Side::Task, &[]).unwrap();
+        assert!(lost.is_empty());
+        assert_eq!(fs::read(fix.copy.join("A.fig")).unwrap(), edited);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_is_never_read_through_a_link() {
+        let fix = Fix::new();
+        fix.in_copy(&[("A.fig", Some(&fig("mine")))]);
+        fix.in_base(&[("A.fig", Some(&fig("theirs")))]);
+        fix.update();
+        let outside = fix.project.home.join("private.fig");
+        fs::write(&outside, fig("private")).unwrap();
+        fs::remove_file(fix.copy.join("A.fig")).unwrap();
+        std::os::unix::fs::symlink(&outside, fix.copy.join("A.fig")).unwrap();
+        let (task, base) = fig_versions(&fix.git(), &fix.task(), "A.fig").unwrap();
+        assert!(task.0.is_none() && base.0.is_some());
+        assert_eq!(task.1, outside.as_os_str().len());
+    }
+
+    #[test]
+    fn a_version_that_cannot_be_opened_still_has_a_size() {
+        let fix = Fix::new();
+        fix.in_copy(&[("A.fig", Some(&fig("mine")))]);
+        fix.in_base(&[("A.fig", Some(b"\0broken"))]);
+        fix.update();
+        let (task, base) = fig_versions(&fix.git(), &fix.task(), "A.fig").unwrap();
+        assert!(task.0.is_some());
+        assert!(base.0.is_none() && base.1 == 7);
+    }
+
+    #[test]
+    fn markers_are_the_ones_that_the_agent_is_told_about() {
+        let fix = Fix::new();
+        let git = fix.project.open().unwrap();
+        git.run(&["config", "merge.conflictStyle", "diff3"])
+            .unwrap();
+        fix.diverge();
+        fix.update();
+        let text = fix.read("page.txt");
+        assert!(
+            text.contains("<<<<<<<") && !text.contains("|||||||"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_picture_that_both_versions_have_is_sent_once() {
         let fix = Fix::new();
         let design = include_bytes!("../../../tests/fixtures/figma/laranjapay.fig");
@@ -1403,8 +1501,9 @@ mod tests {
         fix.in_copy(&[("A.fig", Some(&edited(1)))]);
         fix.in_base(&[("A.fig", Some(&edited(2)))]);
         fix.update();
-        let ((task, _), (base, _)) = fig_versions(&fix.git(), "A.fig").unwrap();
-        assert_eq!((task.images.len(), base.images.len()), (1, 0));
+        let (task, base) = fig_versions(&fix.git(), &fix.task(), "A.fig").unwrap();
+        let images = |version: FigVersion| version.0.unwrap().images.len();
+        assert_eq!((images(task), images(base)), (1, 0));
     }
 
     #[test]
@@ -1418,7 +1517,8 @@ mod tests {
         // Changed while the update was open: a merged file and a conflicted one.
         write(&fix.copy, "theirs", "edited");
         write(&fix.copy, "page.txt", "edited");
-        assert!(cancel_update(&fix.git(), &fix.task(), true)
+        let accepted = names(&["page.txt", "theirs"]);
+        assert!(cancel_update(&fix.git(), &fix.task(), &accepted)
             .unwrap()
             .is_empty());
         assert_eq!(fix.head(), ours);
@@ -1427,7 +1527,7 @@ mod tests {
         assert_eq!(fix.read("key.pem"), "mine\n");
         assert_eq!(fix.read(LOCAL), "SECRET=1\n");
         assert_eq!(fix.task().base.unwrap().commit, base);
-        assert!(cancel_update(&fix.git(), &fix.task(), false).is_err());
+        assert!(cancel_update(&fix.git(), &fix.task(), &[]).is_err());
     }
 
     #[test]
@@ -1580,8 +1680,11 @@ mod tests {
 
     /// Takes `side` of every conflict and ends the update.
     fn take(fix: &Fix, side: Side) {
-        for conflict in conflicts(&fix.git()).unwrap().unwrap_or_default() {
-            let lost = choose(&fix.git(), &fix.task(), &conflict.path, side, false).unwrap();
+        for conflict in conflicts(&fix.git(), &fix.task())
+            .unwrap()
+            .unwrap_or_default()
+        {
+            let lost = choose(&fix.git(), &fix.task(), &conflict.path, side, &[]).unwrap();
             assert!(lost.is_empty(), "{lost:?}");
         }
         assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
@@ -1627,7 +1730,7 @@ mod tests {
         ]);
         assert_eq!(fix.update().len(), 1);
         // The inner markers are not something that the side of the task had.
-        assert!(choose(&fix.git(), &fix.task(), "new.txt", Side::Edited, false).is_err());
+        assert!(choose(&fix.git(), &fix.task(), "new.txt", Side::Edited, &[]).is_err());
         take(&fix, Side::Task);
         assert_eq!(fix.read("new.txt"), page("ours"));
         assert_no_markers(&fix);
@@ -1642,10 +1745,10 @@ mod tests {
         let waits = [("moved.txt", ConflictKind::Text)];
         assert_eq!(listed(&settle(&fix.git(), &fix.task()).unwrap()), waits);
         assert_eq!(listed(&fix.left()), waits);
-        let edited = || choose(&fix.git(), &fix.task(), "moved.txt", Side::Edited, false);
+        let edited = || choose(&fix.git(), &fix.task(), "moved.txt", Side::Edited, &[]);
         assert_refused(edited(), "marcas");
         // No side has it: taking one deletes what is there.
-        let lost = choose(&fix.git(), &fix.task(), "moved.txt", Side::Base, false).unwrap();
+        let lost = choose(&fix.git(), &fix.task(), "moved.txt", Side::Base, &[]).unwrap();
         assert_eq!(lost, ["moved.txt"]);
         assert_eq!(fix.head(), ours);
         write(&fix.copy, "moved.txt", "both\n");
@@ -1671,15 +1774,20 @@ mod tests {
             ("page.txt", Side::Base),
             ("page.txt", Side::Task),
         ] {
-            let lost = choose(&fix.git(), &fix.task(), path, side, false).unwrap();
+            let lost = choose(&fix.git(), &fix.task(), path, side, &[]).unwrap();
             assert_eq!(lost, [path]);
             assert_eq!(snapshot(&fix), before);
         }
         // The version of the task of a `.fig` is the one on disk.
-        let lost = choose(&fix.git(), &fix.task(), "A.fig", Side::Task, false).unwrap();
+        let lost = choose(&fix.git(), &fix.task(), "A.fig", Side::Task, &[]).unwrap();
         assert!(lost.is_empty());
         assert_eq!(fs::read(fix.copy.join("A.fig")).unwrap(), edited);
-        let lost = choose(&fix.git(), &fix.task(), "page.txt", Side::Base, true).unwrap();
+        // Accepted for another file.
+        let other = names(&["A.fig"]);
+        let lost = choose(&fix.git(), &fix.task(), "page.txt", Side::Base, &other).unwrap();
+        assert_eq!(lost, ["page.txt"]);
+        assert_eq!(fix.read("page.txt"), "half\n=======\ntheirs\n");
+        let lost = choose(&fix.git(), &fix.task(), "page.txt", Side::Base, &lost).unwrap();
         assert!(lost.is_empty());
         assert_eq!(fix.read("page.txt"), "theirs\n");
     }
@@ -1700,10 +1808,15 @@ mod tests {
         write(&fix.copy, "new.pem", "edited");
         write(&fix.copy, "gone.txt", "new");
         let before = snapshot(&fix);
-        let lost = cancel_update(&fix.git(), &fix.task(), false).unwrap();
+        let lost = cancel_update(&fix.git(), &fix.task(), &[]).unwrap();
         assert_eq!(lost, ["gone.txt", "new.pem", "page.txt", "theirs"]);
         assert_eq!(snapshot(&fix), before);
-        let lost = cancel_update(&fix.git(), &fix.task(), true).unwrap();
+        // Some of them were not named when the person accepted.
+        let some = names(&["gone.txt", "page.txt", "another"]);
+        let again = cancel_update(&fix.git(), &fix.task(), &some).unwrap();
+        assert_eq!(again, lost);
+        assert_eq!(snapshot(&fix), before);
+        let lost = cancel_update(&fix.git(), &fix.task(), &lost).unwrap();
         assert!(lost.is_empty());
         assert_eq!(fix.head(), ours);
         assert_eq!(fix.read("gone.txt"), "gone\n");
@@ -1722,9 +1835,9 @@ mod tests {
             ]);
             fix.update();
             for path in ["page.txt", "gone.txt"] {
-                choose(&fix.git(), &fix.task(), path, side, false).unwrap();
+                choose(&fix.git(), &fix.task(), path, side, &[]).unwrap();
             }
-            let lost = cancel_update(&fix.git(), &fix.task(), false).unwrap();
+            let lost = cancel_update(&fix.git(), &fix.task(), &[]).unwrap();
             assert!(lost.is_empty(), "{lost:?}");
             assert_eq!(fix.head(), ours);
             assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
@@ -1773,8 +1886,9 @@ mod tests {
         fs::remove_file(fix.copy.join("page.txt")).unwrap();
         write(&fix.copy, "page.txt/.env.mine", "mine");
         let before = snapshot(&fix);
+        let accepted = names(&["page.txt"]);
         for side in [Side::Task, Side::Base, Side::Edited] {
-            let error = choose(&fix.git(), &fix.task(), "page.txt", side, true);
+            let error = choose(&fix.git(), &fix.task(), "page.txt", side, &accepted);
             let error = error.err().unwrap().to_string();
             assert!(
                 error.contains("page.txt") && error.contains("pasta"),
@@ -1783,7 +1897,8 @@ mod tests {
         }
         let left = settle(&fix.git(), &fix.task()).unwrap();
         assert_eq!(listed(&left), [("page.txt", ConflictKind::Text)]);
-        let error = cancel_update(&fix.git(), &fix.task(), true).err().unwrap();
+        let error = cancel_update(&fix.git(), &fix.task(), &accepted);
+        let error = error.err().unwrap();
         assert!(error.to_string().contains("page.txt/.env.mine"), "{error}");
         assert_eq!(snapshot(&fix), before);
     }
@@ -1811,12 +1926,14 @@ mod tests {
         fix.in_copy(&[("page.txt", Some(b"ours\n"))]);
         assert!(fix.git().run(&["merge", "other"]).is_err());
         let before = snapshot(&fix);
-        let (git, task) = (fix.git(), fix.task());
+        let (git, task, all) = (fix.git(), fix.task(), names(&["page.txt"]));
         let refusals = [
-            cancel_update(&git, &task, true).err(),
+            conflicts(&git, &task).err(),
+            fig_versions(&git, &task, "page.txt").err(),
+            cancel_update(&git, &task, &all).err(),
             update(&git, &task).err(),
             settle(&git, &task).err(),
-            choose(&git, &task, "page.txt", Side::Base, true).err(),
+            choose(&git, &task, "page.txt", Side::Base, &all).err(),
         ];
         for refusal in refusals {
             let refusal = refusal.unwrap().to_string();
@@ -1881,8 +1998,8 @@ mod tests {
             fs::remove_file(fix.copy.join(path)).unwrap();
             write(&fix.copy, &format!("{path}/mine"), "mine");
             let before = snapshot(&fix);
-            for discard in [false, true] {
-                let error = cancel_update(&fix.git(), &fix.task(), discard);
+            for accepted in [names(&[]), names(&[path])] {
+                let error = cancel_update(&fix.git(), &fix.task(), &accepted);
                 let error = error.err().unwrap().to_string();
                 assert!(error.contains(&format!("{path}/mine")), "{error}");
                 assert_eq!(snapshot(&fix), before);
@@ -1909,7 +2026,8 @@ mod tests {
                     write(&fix.copy, &format!("{path}/mine"), "mine");
                     fix.git().run(&["add", "-A"]).unwrap();
                 }
-                let lost = cancel_update(&fix.git(), &fix.task(), true).unwrap();
+                let inside = names(&[&format!("{path}/mine")]);
+                let lost = cancel_update(&fix.git(), &fix.task(), &inside).unwrap();
                 assert!(lost.is_empty());
                 assert_eq!(fix.head(), ours);
                 assert!(!fix.copy.join(path).exists());
@@ -1956,7 +2074,7 @@ mod tests {
                         .unwrap();
                 }
                 if cancel {
-                    assert!(cancel_update(&fix.git(), &fix.task(), false)
+                    assert!(cancel_update(&fix.git(), &fix.task(), &[])
                         .unwrap()
                         .is_empty());
                     assert_eq!(fix.head(), ours);
@@ -1990,7 +2108,7 @@ mod tests {
         rename(&fix.project.root, "m.txt", "theirs");
         fix.in_base(&[]);
         fix.update();
-        let edited = |path: &str| choose(&fix.git(), &fix.task(), path, Side::Edited, false);
+        let edited = |path: &str| choose(&fix.git(), &fix.task(), path, Side::Edited, &[]);
         assert!(edited("t.txt").is_err());
         write(&fix.copy, "t.txt", page("both"));
         fs::remove_file(fix.copy.join("m.txt")).unwrap();
@@ -2007,7 +2125,7 @@ mod tests {
     fn cancels_back(fix: &Fix) {
         let before = snapshot(fix);
         assert!(!fix.update().is_empty());
-        let lost = cancel_update(&fix.git(), &fix.task(), false).unwrap();
+        let lost = cancel_update(&fix.git(), &fix.task(), &[]).unwrap();
         assert!(lost.is_empty(), "{lost:?}");
         assert_eq!(snapshot(fix), before);
         assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
@@ -2060,7 +2178,7 @@ mod tests {
             fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
         };
         writable(0o500);
-        let result = cancel_update(&fix.git(), &fix.task(), false);
+        let result = cancel_update(&fix.git(), &fix.task(), &[]);
         writable(0o700);
         let error = result.unwrap_err().to_string();
         assert!(
@@ -2126,7 +2244,7 @@ mod tests {
             fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
         };
         writable(0o500);
-        let result = cancel_update(&fix.git(), &fix.task(), false);
+        let result = cancel_update(&fix.git(), &fix.task(), &[]);
         writable(0o700);
         let error = result.unwrap_err().to_string();
         assert!(
@@ -2146,7 +2264,8 @@ mod tests {
         fix.diverge();
         fix.update();
         fs::rename(fix.copy.join("page.txt"), fix.copy.join("moved.txt")).unwrap();
-        assert!(cancel_update(&fix.git(), &fix.task(), true)
+        let accepted = names(&["page.txt"]);
+        assert!(cancel_update(&fix.git(), &fix.task(), &accepted)
             .unwrap()
             .is_empty());
         keeps_markers_out(&fix, "moved.txt");
@@ -2167,10 +2286,12 @@ mod tests {
             [("m.txt", ConflictKind::Text), ("t.txt", ConflictKind::Text)]
         );
         // The task has no such file: taking its side deletes this one.
-        let task = |discard| choose(&fix.git(), &fix.task(), "m.txt", Side::Task, discard);
-        assert_eq!(task(false).unwrap(), ["m.txt"]);
+        let task =
+            |names: &[String]| choose(&fix.git(), &fix.task(), "m.txt", Side::Task, names).unwrap();
+        let lost = task(&[]);
+        assert_eq!(lost, ["m.txt"]);
         assert!(fix.copy.join("m.txt").exists());
-        assert!(task(true).unwrap().is_empty());
+        assert!(task(&lost).is_empty());
         assert!(!fix.copy.join("m.txt").exists());
         take(&fix, Side::Task);
         assert_eq!(fix.read("t.txt"), page("ours"));
@@ -2238,7 +2359,7 @@ mod tests {
             // The older one goes away, and the one of this update stays.
             let left = format!("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> {theirs}\n");
             write(&fix.copy, "page.txt", left);
-            let edited = || choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, false);
+            let edited = || choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, &[]);
             assert_refused(edited(), "marcas");
             assert_refused(changes::commit(&fix.git(), "x"), "conflito");
             fix.git().run(&["add", "page.txt"]).unwrap();
@@ -2259,7 +2380,7 @@ mod tests {
         let fix = Fix::new();
         let (_, theirs) = fix.diverge();
         fix.update();
-        cancel_update(&fix.git(), &fix.task(), false).unwrap();
+        cancel_update(&fix.git(), &fix.task(), &[]).unwrap();
         let old = format!("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> {theirs}\n");
         write(&fix.copy, "page.txt", &old);
         let git = fix.git();
@@ -2285,7 +2406,7 @@ mod tests {
             fs::set_permissions(&fix.copy, fs::Permissions::from_mode(mode)).unwrap();
         };
         writable(0o500);
-        let result = cancel_update(&fix.git(), &fix.task(), false);
+        let result = cancel_update(&fix.git(), &fix.task(), &[]);
         writable(0o700);
         assert_refused(result, "page.txt");
         let state = app(&fix);
@@ -2306,7 +2427,7 @@ mod tests {
             };
             let lock = fix.git().git_path(&name).unwrap();
             fs::write(&lock, "").unwrap();
-            let result = cancel_update(&fix.git(), &fix.task(), false);
+            let result = cancel_update(&fix.git(), &fix.task(), &[]);
             fs::remove_file(&lock).unwrap();
             assert!(result.unwrap().is_empty());
             assert!(!merging(&fix.git()).unwrap());
@@ -2343,7 +2464,7 @@ mod tests {
             fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
         };
         writable(0o500);
-        let base = |path: &str| choose(&fix.git(), &fix.task(), path, Side::Base, false);
+        let base = |path: &str| choose(&fix.git(), &fix.task(), path, Side::Base, &[]);
         let results = waits.map(|(path, _)| base(path));
         writable(0o700);
         assert!(results.iter().all(Result::is_err), "{results:?}");
@@ -2364,18 +2485,19 @@ mod tests {
         fix.in_copy(&[("A.fig", Some(&mine))]);
         fix.in_base(&[("A.fig", Some(&theirs))]);
         fix.update();
-        let take = |side, discard| choose(&fix.git(), &fix.task(), "A.fig", side, discard);
+        let take = |side, names: &[String]| choose(&fix.git(), &fix.task(), "A.fig", side, names);
         let on_disk = || fs::read(fix.copy.join("A.fig")).unwrap();
         // The file is written, and the index is not.
         let lock = fix.git().git_path("index.lock").unwrap();
         fs::write(&lock, "").unwrap();
-        assert!(take(Side::Base, false).is_err());
+        assert!(take(Side::Base, &[]).is_err());
         fs::remove_file(&lock).unwrap();
         assert!(on_disk() == theirs);
-        assert_eq!(take(Side::Task, false).unwrap(), ["A.fig"]);
+        assert_eq!(shown(&fix)[0].0, "mine");
+        assert_eq!(take(Side::Task, &[]).unwrap(), ["A.fig"]);
         assert!(on_disk() == theirs);
         assert_eq!(fix.left().len(), 1);
-        assert!(take(Side::Task, true).unwrap().is_empty());
+        assert!(take(Side::Task, &names(&["A.fig"])).unwrap().is_empty());
         assert!(on_disk() == mine);
         assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
         let saved = fix.git().run(&["cat-file", "blob", "HEAD:A.fig"]).unwrap();
@@ -2456,7 +2578,7 @@ mod tests {
         ]);
         assert_eq!(fix.update().len(), 5);
         // Settled before the request: it stays so.
-        choose(&fix.git(), &fix.task(), "chosen", Side::Base, false).unwrap();
+        choose(&fix.git(), &fix.task(), "chosen", Side::Base, &[]).unwrap();
         let head = fix.head();
         let state = app(&fix);
         let before = turn::begin(&state).unwrap().unwrap();
@@ -2480,11 +2602,10 @@ mod tests {
         assert_eq!(fs::read(fix.copy.join("A.fig")).unwrap(), edited);
         assert_eq!(fix.read("gone.txt"), "mine\n");
 
-        let base = |path: &str, discard| {
-            choose(&fix.git(), &fix.task(), path, Side::Base, discard).unwrap()
-        };
-        assert_eq!(base("A.fig", false), ["A.fig"]);
-        assert!(base("A.fig", true).is_empty());
+        let base =
+            |names: &[String]| choose(&fix.git(), &fix.task(), "A.fig", Side::Base, names).unwrap();
+        assert_eq!(base(&[]), ["A.fig"]);
+        assert!(base(&names(&["A.fig"])).is_empty());
         take(&fix, Side::Base);
         assert!(fix.contains(&tip) && !merging(&fix.git()).unwrap());
         assert_eq!(fs::read(fix.copy.join("A.fig")).unwrap(), theirs);
@@ -2546,12 +2667,12 @@ mod tests {
         let before = snapshot(&fix);
         let lock = fix.git().git_path("index.lock").unwrap();
         fs::write(&lock, "").unwrap();
-        let error = cancel_update(&fix.git(), &fix.task(), false);
+        let error = cancel_update(&fix.git(), &fix.task(), &[]);
         fs::remove_file(&lock).unwrap();
         let error = error.unwrap_err().to_string();
         assert!(!error.contains("permiss"), "{error}");
         assert_eq!(snapshot(&fix), before);
-        assert!(cancel_update(&fix.git(), &fix.task(), false)
+        assert!(cancel_update(&fix.git(), &fix.task(), &[])
             .unwrap()
             .is_empty());
         assert_eq!(fix.head(), ours);
