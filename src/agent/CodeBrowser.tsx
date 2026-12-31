@@ -66,6 +66,8 @@ interface Props {
   projectPath: string | null;
   /** Braid created this project in the opening that is on screen. */
   created: boolean;
+  /** Another folder opened since the project was entered. */
+  folderChanged: boolean;
   config: AcpHarnessConfig;
   session: AcpSessionInfo;
   node: FigNode | null;
@@ -95,6 +97,7 @@ export function CodeBrowser({
   active,
   projectPath,
   created,
+  folderChanged,
   config,
   session,
   node,
@@ -342,7 +345,8 @@ export function CodeBrowser({
     entry.current = null;
     if (!active || browser) return;
     if (closed) focusBar();
-    else entry.current = { from: document.activeElement };
+    // The person who changed folder is in the panel, and stays there.
+    else if (!folderChanged) entry.current = { from: document.activeElement };
   }, [active, browser?.id]);
   useEffect(() => {
     const entered = entry.current;

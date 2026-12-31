@@ -51,7 +51,13 @@ export function CheckpointCard({ point }: { point: CodeCheckpoint }) {
   );
 }
 
-export function CodeExperiment({ active, busy, onSwitch }: { active: boolean; busy: boolean; onSwitch: (snap: WorkspaceSnapshot, warning: string | null) => void }) {
+export function CodeExperiment({ active, busy, onSwitch, onActive }: {
+  active: boolean;
+  busy: boolean;
+  onSwitch: (snap: WorkspaceSnapshot, warning: string | null) => void;
+  /** The open folder is the copy of one. */
+  onActive: () => void;
+}) {
   const [status, setStatus] = useState<ExperimentStatus | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -64,7 +70,9 @@ export function CodeExperiment({ active, busy, onSwitch }: { active: boolean; bu
     if (!active) return;
     let current = true;
     void api.codeExperimentStatus(false).then((next) => {
-      if (current) setStatus(next);
+      if (!current) return;
+      setStatus(next);
+      if (next.active) onActive();
     }).catch((err) => { if (current) setError(String(err)); });
     return () => { current = false; };
   }, [active]);

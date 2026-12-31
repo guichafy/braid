@@ -26,11 +26,13 @@ interface Props {
   runner: RunController;
   /** Braid created this project in the opening that is on screen. */
   created: boolean;
+  /** A task, or the folder of the project again, opened since the project was entered. */
+  folderChanged: boolean;
   docId: string | null;
   selection: FigNode | null;
   attached: boolean;
-  /** A request left for the conversation without passing through it. */
-  onRequestSent: () => void;
+  /** Sends a request to the conversation without passing through its field. */
+  onSendRequest: (request: string) => void;
   visible: boolean;
   busyElsewhere: boolean;
   page: CodePage;
@@ -42,6 +44,8 @@ interface Props {
   onPrepare: (request: string) => void;
   onSelectRepo: () => void;
   onSwitchRepository: (snap: WorkspaceSnapshot, warning: string | null) => void;
+  /** The open folder is the copy of an experiment. */
+  onExperiment: () => void;
   onCapture: (result: { workspace: WorkspaceSnapshot; docId: string; frameId: string; truncated: boolean }) => void;
   onInspectSite: (element?: InspectedElement | null) => void;
   inspectRequestNonce?: number;
@@ -74,10 +78,11 @@ function CodeContent({
   devServer,
   runner,
   created,
+  folderChanged,
   docId,
   selection,
   attached,
-  onRequestSent,
+  onSendRequest,
   visible,
   busyElsewhere,
   page,
@@ -88,6 +93,7 @@ function CodeContent({
   onSelectRepo,
   onCapture,
   onSwitchRepository,
+  onExperiment,
   onInspectSite,
   inspectRequestNonce,
   onReportIssue,
@@ -140,7 +146,7 @@ function CodeContent({
       )}
       {children}
       {workspace.targetRepoPath && (
-        <CodeExperiment active={visible && (page === "files" || page === "browser")} busy={locked || devServer.pending} onSwitch={onSwitchRepository} />
+        <CodeExperiment active={visible && (page === "files" || page === "browser")} busy={locked || devServer.pending} onSwitch={onSwitchRepository} onActive={onExperiment} />
       )}
       <div className={!visible || page !== "files" && page !== "browser" ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
         <div className="flex min-h-0 min-w-0 flex-1">
@@ -163,6 +169,7 @@ function CodeContent({
             active={visible && page === "browser"}
             projectPath={projectPathOf(workspace)}
             created={created}
+            folderChanged={folderChanged}
             config={workspace.acpConfig}
             session={session}
             busy={locked}
@@ -176,11 +183,7 @@ function CodeContent({
             onShared={onShared}
             inspectRequestNonce={inspectRequestNonce}
             routesRevision={`${lastTurn}/${configRevision}`}
-            onSendDiagnostics={(request) => {
-              const mock = session.connected ? session.isMock : workspace.acpConfig.useMockAgent;
-              void agent.send(request, null, mock);
-              onRequestSent();
-            }}
+            onSendDiagnostics={onSendRequest}
             onCapture={onCapture}
             onInspect={onInspectSite}
             onIssue={onReportIssue}
