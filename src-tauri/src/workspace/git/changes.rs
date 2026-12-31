@@ -97,6 +97,36 @@ pub(crate) fn between(git: &Git, from: &str, to: &str) -> AppResult<Vec<Change>>
     Ok(changes)
 }
 
+/// The files that differ between two commits and that a commit of Braid leaves out: of each one,
+/// the mode and the object in `from`, as `update-index --index-info` takes them.
+pub(crate) fn withheld_between(
+    git: &Git,
+    from: &str,
+    to: &str,
+) -> AppResult<BTreeMap<String, String>> {
+    let output = git.run(&["diff-tree", "-r", "-z", "--no-renames", from, to, "--"])?;
+    let mut fields = output.split(|byte| *byte == 0);
+    let mut found = BTreeMap::new();
+    while let (Some(info), Some(path)) = (fields.next(), fields.next()) {
+        let (info, path) = (utf8(info)?, utf8(path)?);
+        let info: Vec<&str> = info.trim_start_matches(':').split(' ').collect();
+        let [from_mode, mode, from_object, object, status] = info[..] else {
+            return Err(super::failed());
+        };
+        // What was committed, and not what is on disk now.
+        let withheld = mode == "160000"
+            || git.keep_out.contains(path)
+            || is_withheld(path)
+            || (is_npmrc(path)
+                && status != "D"
+                && credential_in(&git.run(&["cat-file", "blob", object])?));
+        if withheld {
+            found.insert(path.to_owned(), format!("{from_mode} {from_object}"));
+        }
+    }
+    Ok(found)
+}
+
 pub(crate) fn is_withheld(path: &str) -> bool {
     let path = path.to_lowercase();
     let name = path.rsplit('/').next().unwrap_or(&path);
@@ -374,12 +404,13 @@ fn merged(git: &Git) -> AppResult<Vec<HashSet<Vec<u8>>>> {
 }
 
 pub(crate) fn withheld(root: &Path, path: &str) -> bool {
-    is_withheld(path)
-        || (path
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case(".npmrc"))
-            && has_credential(root, path))
+    is_withheld(path) || (is_npmrc(path) && has_credential(root, path))
+}
+
+fn is_npmrc(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case(".npmrc"))
 }
 
 /// Whatever cannot be read counts as a credential.
@@ -390,8 +421,13 @@ fn has_credential(root: &Path, path: &str) -> bool {
     let mut bytes = Vec::new();
     match File::open(file).and_then(|file| file.take(NPMRC_LIMIT + 1).read_to_end(&mut bytes)) {
         Err(error) => error.kind() != io::ErrorKind::NotFound,
-        Ok(_) if bytes.len() as u64 > NPMRC_LIMIT => true,
-        Ok(_) => std::str::from_utf8(&bytes).map_or(true, |text| {
+        Ok(_) => credential_in(&bytes),
+    }
+}
+
+fn credential_in(npmrc: &[u8]) -> bool {
+    npmrc.len() as u64 > NPMRC_LIMIT
+        || std::str::from_utf8(npmrc).map_or(true, |text| {
             text.lines().any(|line| {
                 let line = line.trim_start();
                 !line.starts_with(['#', ';'])
@@ -399,8 +435,7 @@ fn has_credential(root: &Path, path: &str) -> bool {
                         .split_once('=')
                         .is_some_and(|(key, _)| key.contains("_auth") || key.contains("_password"))
             })
-        }),
-    }
+        })
 }
 
 /// The tree that `update` would leave, made on a copy of the index, which keeps what only it

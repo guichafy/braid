@@ -1,7 +1,9 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
 use super::{
-    finish::{merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting},
+    finish::{
+        keep_out, merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting,
+    },
     switch::save_documents,
     Request, Store, Task,
 };
@@ -10,7 +12,7 @@ use crate::{
     error::{AppError, AppResult},
     workspace::{
         git::{
-            changes::{self, between, Change},
+            changes::{self, between, listed, Change},
             Git,
         },
         save_document, WorkspaceState,
@@ -21,7 +23,7 @@ use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -148,6 +150,20 @@ pub(crate) fn finish(
         withheld: Vec::new(),
         warning: None,
     };
+    // Asked before Braid commits: what is there now is what the agent committed by itself.
+    let branch = format!("refs/heads/{}", before.branch);
+    let committed = changes::withheld_between(&git, &before.commit, &branch).unwrap_or_else(|error| {
+        warnings.push(format!(
+            "Não foi possível conferir se o agente pôs em um commit arquivos que o Braid nunca põe, como .env e chaves. {error}"
+        ));
+        BTreeMap::new()
+    });
+    let stayed = (!committed.is_empty()).then(|| {
+        format!(
+            "O branch da tarefa ficou com arquivos que o Braid nunca põe em commit: {}. Confira cada um antes de concluir.",
+            listed(&committed.keys().collect::<Vec<_>>())
+        )
+    });
     let current = current_branch(&git)?;
     if current.as_ref() != Some(&before.branch) {
         let current = current.map_or("HEAD solto".into(), |name| format!("o branch “{name}”"));
@@ -155,9 +171,29 @@ pub(crate) fn finish(
             "A cópia está em {current}, e não no branch “{}” da tarefa. Nada foi salvo em um commit. Volte ao branch da tarefa e envie outro pedido.",
             before.branch
         ));
+        // They stay: on the way back to a branch without them, Git would delete them from disk.
+        warnings.extend(stayed);
     } else {
+        let kept_out = match stayed {
+            Some(stayed) => {
+                let update = before.update.as_ref();
+                keep_out(&git, &task, &before.commit, update, committed).unwrap_or_else(|error| {
+                    warnings.push(format!("{stayed} {error}"));
+                    Vec::new()
+                })
+            }
+            None => Vec::new(),
+        };
         // Only to tell the person: it does not stop the commit.
         finished.withheld = changes::withheld_names(&git).unwrap_or_default();
+        for path in kept_out {
+            // A repository inside is there as a folder.
+            if !finished.withheld.contains(&format!("{path}/")) {
+                finished.withheld.push(path);
+            }
+        }
+        finished.withheld.sort();
+        finished.withheld.dedup();
         // In an update, a file that still has a conflict is never committed.
         if let Some(waiting) = &before.update {
             if !put_back(&git, waiting)? && !waiting.paths.is_empty() {
