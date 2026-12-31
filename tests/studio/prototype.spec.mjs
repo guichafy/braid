@@ -566,6 +566,40 @@ test("presentation identifies a limited link next to a working one", async ({ pa
   await expect(heading(page, "Transferências")).toBeVisible();
 });
 
+test("compatibility warnings of an overlay follow the screens that are open under it", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    const sequence = (localID) => ({ action: "MULTIPLE", destinationId: null, source: { actions: [
+      { connectionType: "CLOSE" }, { connectionType: "INTERNAL_NODE", navigationType: "SCROLL_TO", transitionNodeID: { sessionID: 1, localID } },
+    ] } });
+    login.children.push({ ...login.children[0], id: "1:4", name: "Rodapé", y: 1500, interactions: [], children: [] });
+    login.height = 1600;
+    dashboard.children.push({ ...login.children[1], id: "1:9", name: "Detalhe", y: 300 });
+    dashboard.height = 400;
+    Object.assign(login.children[0].interactions[0], { action: "OVERLAY" });
+    Object.assign(dashboard.children[0].interactions[0], sequence(4));
+    Object.assign(dashboard.children[1].interactions[0], sequence(9));
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Escala").selectOption("actual");
+  const warnings = dialog.locator("details");
+  await expect(warnings).toHaveCount(0);
+  await dialog.getByRole("button", { name: /^Entrar\./ }).click();
+  const overlay = dialog.getByRole("dialog", { name: "Dashboard" });
+  await expect(overlay).toBeVisible();
+  await warnings.getByText("1 aviso de compatibilidade").click();
+  await expect(warnings.getByRole("listitem")).toHaveText("Ver extrato · Ligação 1. A camada de destino não foi encontrada na tela “Tela de Login”.");
+  await overlay.getByRole("button", { name: /^Ver extrato\./ }).click();
+  await expect(overlay).toBeVisible();
+  await overlay.getByRole("button", { name: /^Transferir\./ }).click();
+  await expect(overlay).toBeHidden();
+  await expect(warnings).toHaveCount(0);
+  await expect.poll(() => dialog.locator("[data-prototype-stage]").evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
 test("overlays stack, swap, dismiss and restore focus without navigating the base", async ({ page }) => {
   await page.evaluate(() => {
     const [login, dashboard, transfer, confirm] = window.prototypeDocument.pages[0].children;

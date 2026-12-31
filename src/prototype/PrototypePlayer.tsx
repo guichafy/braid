@@ -152,7 +152,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     if (!stage.current!.contains(document.activeElement)) stage.current!.focus({ preventScroll: true });
     setHidden(!shown);
   };
-  const warnings = useMemo(() => current ? prototypeWarnings(current, doc) : [], [current, doc]);
+  const warnings = useMemo(() => current ? prototypeWarnings(current, doc, state) : [], [current, doc, state]);
   const onlyFigmaActions = useMemo(
     () => !!current && !canPlay(current, doc) && linkedLayers(current).length > 0, [current, doc]);
 

@@ -248,6 +248,42 @@ test("diagnostics agree with playback after closing or swapping overlays", () =>
   assert.deepEqual(prototypeWarnings(screen, file), []);
 });
 
+test("diagnostics start from the screens and overlays that are already open", () => {
+  const file = structuredClone(doc);
+  const [screen, sheet] = file.pages[0].children;
+  const [button] = screen.children;
+  const go = (navigationType, id) => ({ ...navigate(id), navigationType });
+  const close = { connectionType: "CLOSE" };
+  const back = { connectionType: "BACK" };
+  sheet.children = [node(9)];
+  const click = (state, layer) => fireAt(state, file, layer.id, "ON_CLICK");
+  button.interactions = [{ ...newLink(sheet.id), action: "OVERLAY" }];
+  const opened = click(start(screen.id), button);
+  button.interactions = [newLink(sheet.id)];
+  const visited = click(start(screen.id), button);
+  for (const [state, actions, problem] of [
+    [opened, [close, go("SCROLL_TO", 4)]],
+    [opened, [close, go("SCROLL_TO", 9)], /camada de destino.*“N2”/],
+    [opened, [go("SWAP", 7), close, go("SCROLL_TO", 4)]],
+    [opened, [go("OVERLAY", 7), close, go("SCROLL_TO", 9)]],
+    [opened, [go("OVERLAY", 7), close, close, go("SCROLL_TO", 9)], /camada de destino.*“N2”/],
+    [visited, [back, go("SCROLL_TO", 4)]],
+    [visited, [back, go("SCROLL_TO", 9)], /camada de destino.*“N2”/],
+    [visited, [close, go("SCROLL_TO", 9)]],
+  ]) {
+    sheet.interactions = [link(increment, ...actions)];
+    const before = structuredClone([state, file]);
+    const warnings = prototypeWarnings(shownScreen(file, state), file, state);
+    assert.deepEqual([state, file], before);
+    assert.equal(click(state, sheet) === state, !!problem);
+    if (problem) assert.match(warnings[0], problem);
+    else assert.deepEqual(warnings, []);
+  }
+  // The inspector has no playback, so the overlay is its own base there.
+  sheet.interactions = [link(close, go("SCROLL_TO", 9))];
+  assert.deepEqual(prototypeWarnings(sheet, file), []);
+});
+
 test("invalid destinations cancel all changes in the selected branch", () => {
   for (const bad of [navigate(999), { ...navigate(6), navigationType: "SWAP_STATE" },
     { ...navigate(4), navigationType: "OVERLAY" }, { ...navigate(999), navigationType: "SWAP" },
