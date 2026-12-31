@@ -1583,6 +1583,10 @@ export function installTauri() {
         // As in the app: the name and the e-mail are only asked for what Git does not have.
         case "init_project_git": {
           if (!args.confirmed) break;
+          const git = window.projectGit;
+          if (git?.status === "missing" && git.files?.every((file) => git.lacksIgnore && file === ".gitignore")) {
+            throw "Invalid input: Não há arquivos para o primeiro commit. A pasta está vazia ou só tem arquivos que ficam fora do Git.";
+          }
           const identity = window.projectGit?.identity ?? { name: args.name?.trim(), email: args.email?.trim() };
           if (!identity.name || !identity.email?.includes("@")) {
             throw "Invalid input: Informe o nome e o e-mail dos commits: uma linha cada, sem “<” ou “>”, com até 200 caracteres, e o e-mail com “@”.";

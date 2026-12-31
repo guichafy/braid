@@ -143,9 +143,7 @@ pub(crate) async fn start_task(
         start::start(&store, task, choice)
     })
     .await?;
-    let warnings = enter(&app, &state, &task)
-        .await
-        .map_err(|error| invalid(&format!("A tarefa começou, mas não foi aberta. {error}")))?;
+    let warnings = enter(&app, &state, &task).await.map_err(not_opened)?;
     Ok(Opened {
         workspace: state.workspace.lock().to_update(),
         warning: joined(warnings),
@@ -527,6 +525,16 @@ fn check_asked(asked: &[Leftover], now: &[Leftover]) -> AppResult<()> {
     )))
 }
 
+/// The copy exists, and the folder could not be opened.
+fn not_opened(error: AppError) -> AppError {
+    // Without the English prefix, which would be in the middle of the sentence.
+    let reason = match error {
+        AppError::InvalidInput(reason) => reason,
+        other => other.to_string(),
+    };
+    invalid(&format!("A tarefa começou, mas não foi aberta. {reason}"))
+}
+
 fn joined(warnings: Vec<String>) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join(" "))
 }
@@ -550,6 +558,15 @@ fn invalid(message: &str) -> AppError {
 mod tests {
     use super::*;
     use crate::workspace::task::switch::tests::{edit, in_task, name_in};
+
+    #[test]
+    fn a_start_that_does_not_open_says_why_in_one_sentence() {
+        let said = not_opened(invalid("Salve o documento.")).to_string();
+        assert_eq!(
+            said,
+            "Invalid input: A tarefa começou, mas não foi aberta. Salve o documento."
+        );
+    }
 
     #[test]
     fn only_an_active_task_of_the_project_opens() {

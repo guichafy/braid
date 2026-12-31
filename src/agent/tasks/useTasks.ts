@@ -25,14 +25,14 @@ export function focusEntry(element: HTMLElement | null) {
   if (element && document.activeElement === document.body) element.focus();
 }
 
-export function useTasks({ workspace, mayLeave, onSwitch, onStart, onRefresh, notify }: {
+export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh, notify }: {
   workspace: WorkspaceSnapshot | null;
   /** Asks the person about what would be lost with a change of folder. */
   mayLeave: () => Promise<boolean>;
   /** The open folder is another one now. */
   onSwitch: (next: WorkspaceSnapshot, warning: string | null) => void;
-  /** After `onSwitch`, when the folder is the copy of a task that has just started. */
-  onStart: (description: string) => void;
+  /** After `onSwitch`, for the copy of a task that has no request and no conversation yet. */
+  onDescribe: (folder: string, description: string) => void;
   /** The same folder, read again after an opening that failed. */
   onRefresh: (next: WorkspaceSnapshot) => void;
   notify: (text: string) => void;
@@ -54,8 +54,8 @@ export function useTasks({ workspace, mayLeave, onSwitch, onStart, onRefresh, no
   // An answer may arrive after another project was opened, or after the person chose another screen.
   const shown = useRef(project);
   shown.current = project;
-  const live = useRef({ onSwitch, onStart, onRefresh });
-  live.current = { onSwitch, onStart, onRefresh };
+  const live = useRef({ onSwitch, onDescribe, onRefresh });
+  live.current = { onSwitch, onDescribe, onRefresh };
   const latest = useRef(written);
   latest.current = written;
 
@@ -72,6 +72,8 @@ export function useTasks({ workspace, mayLeave, onSwitch, onStart, onRefresh, no
       if (shown.current === project) setError(plainError(err));
     }
   }, [project]);
+  // A dialog of another project never comes back by itself.
+  useEffect(() => setStarting(null), [project]);
   const listed = panel.view === "list";
   useEffect(() => { if (listed) void refresh(); }, [refresh, listed]);
 
@@ -110,15 +112,21 @@ export function useTasks({ workspace, mayLeave, onSwitch, onStart, onRefresh, no
    * Goes to the folder that `request` opens. Answers `""` when it did, why it did not, or `null`
    * when the person stayed or is in another project.
    */
-  async function enter(id: string | null, request: () => ReturnType<typeof api.openTask>): Promise<string | null> {
+  async function enter(id: string | null, request: () => ReturnType<typeof api.openTask>, started?: Task): Promise<string | null> {
     if (working.current) return working.current;
     working.current = OPENING_FOLDER;
     try {
       if (!await mayLeave()) return null;
       setOpening({ id });
       const { workspace: next, warning } = await request();
+      // The description is what a task asks first. A started one shows its field even without it.
+      const task = next.task && (started ?? tasks?.find((item) => item.id === id));
+      const first = !!task && !task.requests.length && (!!started || !!task.description)
+        // Already of the copy. Without an answer, nothing is written.
+        && await api.listChatHistory("code").then((chats) => !chats.length, () => false);
       if (shown.current !== project) return null;
       live.current.onSwitch(next, warning);
+      if (first && next.targetRepoPath) live.current.onDescribe(next.targetRepoPath, task.description);
       // Who started to write a draft meanwhile stays in it.
       setPanel((current) => current.view === "form" ? current : { view: "conversation" });
       return "";
@@ -143,11 +151,14 @@ export function useTasks({ workspace, mayLeave, onSwitch, onStart, onRefresh, no
 
   /** Answers why the task did not start, to be shown in the dialog. */
   async function start(task: Task, choice: StartChoice): Promise<string | null> {
-    const problem = await enter(task.id, () => api.startTask(task.id, choice));
+    const problem = await enter(task.id, () => api.startTask(task.id, choice), task);
     if (problem === "") {
       setStarting(null);
       setPanel({ view: "conversation" });
-      live.current.onStart(task.description);
+      // Right before the list is read again.
+      setRead((current) => current && {
+        ...current, tasks: current.tasks.map((item) => (item.id === task.id ? { ...item, state: "active" } : item)),
+      });
     } else if (problem) {
       // The copy may exist with the opening failed: then the task is no longer a draft to start.
       const next = await api.listTasks().catch(() => null);
