@@ -225,8 +225,9 @@ pub fn serialize_document_to_fig_bytes_with_thumbnail(
             }
             // Copies are new to the archive, so their instances need their overrides as well.
             variants::update_saved_instances(doc, &mut out_changes, mutated_ids, &seen_guids, &raw.schema);
-            prototype::sync_root_overrides(&mut out_changes, |id| {
-                mutated_ids.contains(id) || !seen_guids.contains(id)
+            prototype::sync_root_overrides(&mut out_changes, &raw.schema, |id| {
+                (mutated_ids.contains(id) || !seen_guids.contains(id))
+                    && flat_map.get(id).is_some_and(|(node, ..)| prototype::fits(&node.interactions, &raw.schema))
             });
             if schema_message_has_field(&raw.schema, "NodeChange", "derivedTextData") {
                 let mut blobs = msg["blobs"].as_array_mut().map(std::mem::take).unwrap_or_default();
@@ -313,7 +314,7 @@ pub fn serialize_document_to_fig_bytes_with_thumbnail(
             let mut blobs = Vec::new();
             place_blobs(&mut out_changes, &mut blobs);
             let mut normalized = normalize_node_changes_for_real_figma(&out_changes);
-            prototype::sync_root_overrides(&mut normalized, |_| true);
+            prototype::sync_root_overrides(&mut normalized, &schema, |_| true);
             (
                 schema,
                 Some(FIGMA_SCHEMA_V101_DEFLATED.to_vec()),
@@ -921,7 +922,7 @@ fn has_geometry_changed(nc: &Value, node: &FigNode) -> bool {
         || (old_h - node.height).abs() > 0.05
 }
 
-fn schema_enum_supports(schema: &KiwiSchema, def_name: &str, variant: &str) -> bool {
+pub(super) fn schema_enum_supports(schema: &KiwiSchema, def_name: &str, variant: &str) -> bool {
     schema
         .definitions
         .iter()
@@ -930,7 +931,7 @@ fn schema_enum_supports(schema: &KiwiSchema, def_name: &str, variant: &str) -> b
         .unwrap_or(false)
 }
 
-fn schema_message_has_field(schema: &KiwiSchema, def_name: &str, field_name: &str) -> bool {
+pub(super) fn schema_message_has_field(schema: &KiwiSchema, def_name: &str, field_name: &str) -> bool {
     schema
         .definitions
         .iter()

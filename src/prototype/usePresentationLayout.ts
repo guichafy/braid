@@ -19,7 +19,7 @@ export function usePresentationLayout(screen: FigNode | null, device: Device | n
     const frame = requestAnimationFrame(() => {
       void api.layoutPresentation(request.layers).then((boxes) => {
         if (stale) return;
-        const screen = applyPresentationBoxes(request.screen, boxes, request.size);
+        const screen = applyPresentationBoxes(request.screen, boxes, request.size, request.viewport);
         setResult({ request, screen, error: null });
       }).catch(() => {
         if (!stale) setResult({ request, screen: request.screen, error: "Não foi possível recalcular o layout desta tela." });

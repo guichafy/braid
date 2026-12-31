@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { preparePresentation, applyPresentationBoxes } from "../src/prototype/presentationLayout.ts";
+import { applyPresentationBoxes, fileDevice, preparePresentation } from "../src/prototype/presentationLayout.ts";
 import { registerTypography } from "../src/lib/textLayout.ts";
 
 const frame = (fields = {}) => ({
@@ -39,8 +39,9 @@ test("a device fixes only the width of a long stack and leaves flow children to 
   assert.equal(layers[0].autoLayout.counterSizing, "FIXED");
   assert.equal(layers[0].autoLayout.primarySizing, "AUTO");
   assert.equal(screen.autoLayout.counterSizing, "AUTO");
-  const result = applyPresentationBoxes(shown, [[0, 0, 300, 500], [5, 10, 290, 500], [230, 0, 40, 20]], device);
-  assert.equal(result.height, 1500);
+  const result = applyPresentationBoxes(shown, [[0, 0, 300, 500], [5, 10, 290, 500], [230, 0, 40, 20]], device, false);
+  assert.equal(result.height, 800, "the content got shorter, so the frame only fills the device");
+  assert.equal(applyPresentationBoxes(shown, [[0, 0, 300, 1700], [5, 10, 290, 500], [230, 0, 40, 20]], device, false).height, 1700);
   assert.equal(result.children[0], hidden);
   assert.equal(result.children[1].x, 5);
   assert.equal(screen.children[1].x, 30);
@@ -67,7 +68,7 @@ test("absolute and free children follow the final width of a fill container", ()
   ] });
   const result = applyPresentationBoxes(screen, [
     [0, 0, 400, 600], [0, 0, 400, 600], [260, 0, 30, 600], [0, 0, 240, 600],
-  ], null);
+  ], null, false);
   assert.equal(result.children[0].children[0].x, 360);
   assert.equal(result.children[0].children[1].x, 0);
 });
@@ -87,4 +88,47 @@ test("over-budget trees stop before being sent for presentation layout", () => {
   const result = preparePresentation(screen, device, false);
   assert.equal(result.layers.length, 0);
   assert.ok(result.error);
+});
+
+test("a device shorter than the screen scrolls the content instead of stretching or squeezing it", () => {
+  const short = { width: 300, height: 400 };
+  const bar = { y: 540, height: 60, constraints: { vertical: "MAX" } };
+  const { screen } = preparePresentation(frame({ children: [frame(bar)] }), short, false);
+  assert.deepEqual([screen.width, screen.height, screen.children[0].y], [300, 600, 540], "the device scrolls this one");
+
+  // A screen that scrolls by itself is the viewport, so its bottom bar stays in sight.
+  const list = frame({ y: 0, height: 2000 });
+  for (const scrollDirection of ["VERTICAL", "BOTH"]) {
+    const own = preparePresentation(frame({ scrollDirection, children: [list, frame(bar)] }), short, false).screen;
+    assert.deepEqual([own.height, own.children[0].height, own.children[1].y], [400, 2000, 340]);
+  }
+  assert.equal(preparePresentation(frame({ scrollDirection: "HORIZONTAL", children: [list] }), short, false).screen.height, 600);
+  const page = preparePresentation(frame({ scrollDirection: "VERTICAL", children: [frame(bar)] }), short, false).screen;
+  assert.deepEqual([page.height, page.children[0].y], [600, 540], "nothing overflows, so the footer stays after the content");
+
+  const stack = frame({ scrollDirection: "VERTICAL", autoLayout: { mode: "VERTICAL", primarySizing: "AUTO", counterSizing: "AUTO" }, children: [list] });
+  const { screen: shown, layers, viewport } = preparePresentation(stack, short, false);
+  assert.deepEqual([layers[0].height, layers[0].autoLayout.primarySizing, layers[0].autoLayout.counterSizing], [400, "FIXED", "FIXED"]);
+  assert.equal(applyPresentationBoxes(shown, [[0, 0, 300, 400], [0, 0, 300, 2000]], short, viewport).height, 400);
+  assert.equal(preparePresentation(stack, null, false).screen, stack);
+
+  // A hugging screen that only outgrows itself at the width of the device is still not the viewport.
+  const text = { characters: "Three four", fontSize: 16, lineHeight: 20 };
+  registerTypography([{ text, width: 40 }], { families: [], layouts: [[{ width: 30, runs: [] }, { width: 30, runs: [] }]] });
+  const note = frame({ nodeType: "TEXT", text, y: 580, width: 140, height: 20, layoutPositioning: "ABSOLUTE", constraints: { horizontal: "STRETCH" } });
+  const hug = { ...stack, children: [frame({ y: 0, height: 580 }), note] };
+  const first = preparePresentation(hug, short, false);
+  assert.equal(applyPresentationBoxes(first.screen, [[0, 0, 300, 780], [0, 0, 300, 780], [0, 580, 40, 40]], short, first.viewport).height, 780);
+  const rounded = frame({ scrollDirection: "VERTICAL", children: [frame({ y: 0, height: 600.0001 }), frame(bar)] });
+  assert.deepEqual([preparePresentation(rounded, short, false).screen].map((s) => [s.height, s.children[1].y]), [[600, 540]]);
+});
+
+test("the device of the file is named after its Figma preset", () => {
+  const page = (device) => ({ presentation: { device } });
+  assert.deepEqual(fileDevice(page({ type: "PRESET", preset: "APPLE_IPHONE_11_PRO", width: 375, height: 812, rotation: "NONE" })),
+    { id: "file", label: "Do arquivo · Apple iPhone 11 Pro", width: 375, height: 812 });
+  assert.equal(fileDevice(page({ type: "CUSTOM", width: 320, height: 480 })).label, "Do arquivo · Personalizado");
+  assert.equal(fileDevice(page({ type: "PRESENTATION", width: 1920, height: 1080 })).label, "Do arquivo · Apresentação");
+  assert.equal(fileDevice({}), null);
+  assert.equal(fileDevice(undefined), null);
 });

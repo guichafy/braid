@@ -71,7 +71,7 @@ Em 21/12/2026 a leitura foi conferida com um carrossel público da comunidade do
 | Ligações próprias de uma instância ficam também na alteração da raiz do componente. As removidas ficam com `isDeleted` e as herdadas podem guardar só o campo alterado | Já tratado na fase 1 |
 | Nenhuma camada usa os campos antigos de ligação | Reduz a prioridade de convertê-los |
 
-**Campos antigos.** O `NodeChange` também tem uma forma anterior de guardar uma única ligação na própria camada: `transitionNodeID`, `transitionType`, `transitionDuration`, `easingType`, `interactionType`, `transitionTimeout` e `destinationIsOverlay`. O schema tem ainda `prototypeStartNodeID`. A fase 1 lê apenas `prototypeInteractions` e não interpreta esses campos.
+**Campos antigos.** O `NodeChange` também tem uma forma anterior de guardar uma única ligação na própria camada: `transitionNodeID`, `transitionType`, `transitionDuration`, `easingType`, `interactionType`, `transitionTimeout` e `destinationIsOverlay`. O schema tem ainda `prototypeStartNodeID`. A fase 1 lia apenas `prototypeInteractions`. Desde a issue #156, esses campos são lidos quando a camada não tem `prototypeInteractions`.
 
 A posição e o fundo do overlay ficam na **tela de destino**, e não na ligação. Mudar a posição afeta todas as ligações que abrem aquela tela, e o painel precisa dizer isso.
 
@@ -163,7 +163,7 @@ As linhas do subtítulo da tela **Preview** apareciam sobrepostas porque a altur
 
 - A troca parte sempre da instância original do documento, e as alterações são associadas pelo nome das camadas do componente e pela ordem entre nomes repetidos.
 - Passar o mouse e pressionar voltam à variante anterior ao terminar. As ações de tela com esses dois gatilhos não são reproduzidas nem oferecidas.
-- As variantes ficam como estavam ao voltar a uma tela. `transitionResetInteractiveComponents` ainda não é lido.
+- As variantes ficam como estavam ao voltar a uma tela. Uma ligação com `transitionResetInteractiveComponents` redefine as instâncias da tela que ela abre (#156). O botão **Voltar** não repete essa redefinição, porque a tela anterior não é o destino da ligação.
 - O intervalo mínimo é de 50 ms, para que variantes sem espera não travem o app. Sem valor no arquivo, usa 800 ms.
 - Uma variante de tamanho diferente cresce conforme a restrição da instância: centro, lado oposto ou, nos demais casos, a partir do canto superior esquerdo. **(deduzido; comparar com o Figma)**
 - O reprodutor recalcula o Auto Layout na cópia temporária.
@@ -211,7 +211,7 @@ Cada etapa pode ser entregue separadamente.
 ## Decisões em aberto
 
 1. **O agente deve conhecer a navegação?** Hoje a IR e o MCP não incluem as ligações, então o código gerado não traz as rotas. Recomendo tratar isso em uma entrega própria, logo após a fase 1, porque não depende de overlays.
-2. **Moldura de dispositivo.** O schema tem `prototypeDevice`. Recomendo deixar fora: não muda a validação do fluxo.
+2. **Moldura de dispositivo.** O schema tem `prototypeDevice`. Recomendo deixar fora: não muda a validação do fluxo. **Decidido na #156:** o tamanho salvo é oferecido em **Dispositivo**, sem moldura.
 
 ## Livre para quem implementar
 

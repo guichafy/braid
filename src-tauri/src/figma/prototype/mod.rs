@@ -7,11 +7,14 @@
 //!   component root makes them its own, so inherited links must never become an override. Links of
 //!   the layers of an instance only exist as overrides. An override entry may hold just the fields
 //!   that differ from the component, and `isDeleted` turns a link off.
+//! - Older files keep a single link in fields of the layer itself (`LEGACY_*`). It is read only when
+//!   the layer has no `prototypeInteractions`, has no ID, and stays in those fields until it is edited.
 
 use crate::editor::ops::find_node_mut;
 use crate::error::{AppError, AppResult};
-use crate::figma::kiwi::KiwiSchema;
+use crate::figma::kiwi::{DefKind, KiwiSchema};
 use crate::figma::parser::{find_node, is_instance_layer, FigNode, ParsedFigDocument, RgbaColor};
+use crate::figma::roundtrip::{schema_enum_supports, schema_message_has_field};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -72,6 +75,37 @@ pub struct PlaybackSettings {
     pub overlay_background_interaction: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overlay_background_appearance: Option<Box<OverlayBackgroundAppearance>>,
+    /// Only in pages. Not a Kiwi field, so saving leaves the original values alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<Box<Presentation>>,
+}
+
+/// How the file asks to present the screens of a page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Presentation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<PresentationDevice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<RgbaColor>,
+    /// Where files from before the flows start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_screen_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentationDevice {
+    /// Kiwi `PrototypeDeviceType`, never `NONE`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// Size as saved. The rotation is not applied to it.
+    pub width: f64,
+    pub height: f64,
+    /// Kiwi `DeviceRotation`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -111,8 +145,158 @@ fn guid_from_string(id: &str) -> Option<Value> {
 }
 
 pub fn read_links(change: &Value) -> Vec<PrototypeLink> {
-    let items = change["prototypeInteractions"].as_array();
-    items.into_iter().flatten().filter(|item| item["isDeleted"] != true).map(read_link).collect()
+    match change[KEY].as_array() {
+        Some(items) => items.iter().filter(|item| item["isDeleted"] != true).map(read_link).collect(),
+        None => read_legacy(change, &Value::Null).into_iter().collect(),
+    }
+}
+
+/// Fields of the older link, by the part of an interaction that has them now.
+const LEGACY_EVENT: [&str; 4] = ["interactionType", "interactionMaintained", "interactionDuration", "transitionTimeout"];
+const LEGACY_ACTION: [&str; 10] = [
+    "connectionType", "navigationType", "transitionNodeID", "connectionURL", "transitionType", "transitionDuration",
+    "transitionShouldSmartAnimate", "easingType", "transitionPreserveScroll", "overlayRelativePosition",
+];
+/// Replaced by `navigationType`, so an interaction has no place for it.
+const LEGACY_OVERLAY: &str = "destinationIsOverlay";
+
+fn legacy_keys() -> impl Iterator<Item = &'static str> {
+    LEGACY_EVENT.into_iter().chain(LEGACY_ACTION).chain([LEGACY_OVERLAY])
+}
+
+pub(super) fn is_link_field(key: &str) -> bool {
+    key == KEY || legacy_keys().any(|legacy| legacy == key)
+}
+
+fn link_fields(fields: &Map<String, Value>) -> Value {
+    fields.iter().filter(|(key, _)| is_link_field(key)).map(|(key, value)| (key.clone(), value.clone())).collect::<Map<_, _>>().into()
+}
+
+pub(super) fn has_legacy(fields: &Value) -> bool {
+    legacy_keys().any(|key| fields.get(key).is_some())
+}
+
+/// The older link in the shape of an interaction. `base` completes an override with the component.
+fn read_legacy(change: &Value, base: &Value) -> Option<PrototypeLink> {
+    let pick = |keys: &[&str]| -> Map<String, Value> {
+        keys.iter().filter_map(|key| Some((key.to_string(), change.get(key)?.clone()))).collect()
+    };
+    let mut action = pick(&LEGACY_ACTION);
+    if let Some(overlay) = change[LEGACY_OVERLAY].as_bool().filter(|_| !action.contains_key("navigationType")) {
+        action.insert("navigationType".into(), json!(if overlay { "OVERLAY" } else { "NAVIGATE" }));
+    }
+    let mut source = merge(base, &json!({ "event": pick(&LEGACY_EVENT), "actions": [action] }));
+    let action = source["actions"][0].as_object_mut()?;
+    let target = action.get("transitionNodeID").and_then(guid_to_string);
+    let connection = action.get("connectionType").and_then(Value::as_str).or(target.is_some().then_some("INTERNAL_NODE"))?;
+    match connection {
+        "NONE" => return None,
+        "INTERNAL_NODE" => {
+            target?;
+            action.insert("connectionType".into(), json!("INTERNAL_NODE"));
+            action.entry("navigationType").or_insert(json!("NAVIGATE"));
+        }
+        _ => {}
+    }
+    Some(read_link(&source))
+}
+
+/// The older fields of a layer whose only link was read from them and not edited.
+fn legacy_fields(links: &[PrototypeLink]) -> Option<Map<String, Value>> {
+    let [link] = links else { return None };
+    let (event, action) = (link.source["event"].as_object()?, link.source["actions"][0].as_object()?);
+    if !link.id.is_empty() || !event.keys().all(|key| LEGACY_EVENT.contains(&key.as_str()))
+        || !action.keys().all(|key| LEGACY_ACTION.contains(&key.as_str())) {
+        return None;
+    }
+    let mut fields: Map<String, Value> = event.iter().chain(action).map(|(key, value)| (key.clone(), value.clone())).collect();
+    if action.get("navigationType") == Some(&json!("OVERLAY")) {
+        fields.insert(LEGACY_OVERLAY.into(), json!(true));
+    }
+    Some(fields)
+}
+
+/// Clear the older fields, which hold no second version of an edited link. Returns whether `links`
+/// still belong there. An override also turns off what only the link of the `component` sets.
+fn write_legacy(fields: &mut Map<String, Value>, links: &[PrototypeLink], component: &[PrototypeLink]) -> bool {
+    legacy_keys().for_each(|key| { fields.remove(key); });
+    let Some(mut legacy) = legacy_fields(links) else { return false };
+    for (key, value) in legacy_fields(component).into_iter().flatten() {
+        if key == "transitionNodeID" {
+            legacy.entry(key).or_insert_with(nowhere);
+        } else if value == true {
+            legacy.entry(key).or_insert(json!(false));
+        }
+    }
+    fields.remove(KEY);
+    fields.extend(legacy);
+    true
+}
+
+fn nowhere() -> Value {
+    json!({ "sessionID": u32::MAX, "localID": u32::MAX })
+}
+
+/// Say in the older fields that there is no link.
+fn write_no_legacy(fields: &mut Map<String, Value>, schema: &KiwiSchema) {
+    fields.insert("transitionNodeID".into(), nowhere());
+    if schema_enum_supports(schema, "ConnectionType", "NONE") {
+        fields.insert("connectionType".into(), json!("NONE"));
+    }
+}
+
+fn supports(schema: &KiwiSchema, field: &str) -> bool {
+    schema_message_has_field(schema, "NodeChange", field)
+}
+
+/// `links` as the older fields of this schema can hold them. `None` when they do not fit.
+fn to_legacy(links: &[PrototypeLink], schema: &KiwiSchema) -> Option<Vec<PrototypeLink>> {
+    let links: Vec<_> = own(links).into_iter().map(|link| {
+        let mut source = link_value(&link);
+        source.as_object_mut().expect("an interaction is an object").remove("id");
+        PrototypeLink { id: String::new(), source, ..link }
+    }).collect();
+    let fields = schema.definitions.iter().find(|d| d.name == "NodeChange").map(|d| d.fields.as_slice()).unwrap_or_default();
+    let fits = |(key, value): (&String, &Value)| match fields.iter().find(|f| &f.name == key) {
+        Some(field) => {
+            let kind = usize::try_from(field.type_id).ok().and_then(|id| schema.definitions.get(id));
+            // A number is a value of the file that its own schema does not name.
+            value.is_number() || kind.is_none_or(|d| d.kind != DefKind::Enum || d.fields.iter().any(|variant| *value == variant.name))
+        }
+        // What the other fields already say in a schema from before these ones.
+        None => match key.as_str() {
+            "connectionType" => value == "INTERNAL_NODE",
+            "navigationType" => value == "NAVIGATE" || value == "OVERLAY" && supports(schema, LEGACY_OVERLAY),
+            key => key == LEGACY_OVERLAY,
+        },
+    };
+    (links.is_empty() || legacy_fields(&links).is_some_and(|legacy| legacy.iter().all(fits))).then_some(links)
+}
+
+/// Whether the file can keep `links`. Without interactions in its schema, it has one link per layer.
+pub(super) fn fits(links: &[PrototypeLink], schema: &KiwiSchema) -> bool {
+    supports(schema, KEY) || to_legacy(links, schema).is_some()
+}
+
+/// Whether saving with this schema leaves links of the document out.
+pub(crate) fn leaves_links_out(doc: &ParsedFigDocument, schema: &KiwiSchema) -> bool {
+    fn any(node: &FigNode, schema: &KiwiSchema) -> bool {
+        !fits(&node.interactions, schema) || node.children.iter().any(|child| any(child, schema))
+    }
+    !supports(schema, KEY) && doc.pages.iter().any(|page| any(page, schema))
+}
+
+/// An older link takes the ID of the one it replaces when the `component` is in the current format,
+/// where only links with the same ID replace each other.
+pub(super) fn adopt(links: &[PrototypeLink], component: &[PrototypeLink]) -> Vec<PrototypeLink> {
+    let mut links = links.to_vec();
+    if let ([link], Some(replaced)) = (links.as_mut_slice(), component.first().filter(|link| !link.id.is_empty())) {
+        if link.id.is_empty() && link.source.is_object() {
+            link.id.clone_from(&replaced.id);
+            link.source["id"] = guid_from_string(&link.id).unwrap_or_default();
+        }
+    }
+    links
 }
 
 /// Playback can choose any branch. Keep all reachable variants available without evaluating
@@ -197,6 +381,26 @@ pub fn read_flow(change: &Value) -> Option<FlowStart> {
     Some(FlowStart { name: text("name"), description: text("description"), position: text("position") })
 }
 
+/// Largest side of a device, the same limit of the images that the CLI exports.
+const MAX_DEVICE: f64 = 16_384.0;
+
+/// Presentation settings of a page. Each one is read alone, so a bad value does not hide the others.
+pub fn read_presentation(change: &Value) -> Option<Box<Presentation>> {
+    if change["type"] != "CANVAS" {
+        return None;
+    }
+    let saved = &change["prototypeDevice"];
+    let text = |key: &str| saved[key].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+    let side = |axis: &str| saved["size"][axis].as_f64().filter(|side| (1.0..=MAX_DEVICE).contains(side));
+    let device = text("type").filter(|kind| kind != "NONE").zip(side("x").zip(side("y"))).map(|(kind, (width, height))| {
+        PresentationDevice { kind, preset: text("presetIdentifier"), width, height, rotation: text("rotation") }
+    });
+    let background = RgbaColor::deserialize(&change["prototypeBackgroundColor"]).ok();
+    let start_screen_id = guid_to_string(&change["prototypeStartNodeID"]);
+    (device.is_some() || background.is_some() || start_screen_id.is_some())
+        .then(|| Box::new(Presentation { device, background, start_screen_id }))
+}
+
 /// Copies of a component's links, marked so that saving leaves them in the component.
 pub(crate) fn inherit(links: &[PrototypeLink]) -> Vec<PrototypeLink> {
     links.iter().cloned().map(|link| PrototypeLink { inherited: true, ..link }).collect()
@@ -237,8 +441,17 @@ fn merge(base: &Value, change: &Value) -> Value {
     }
 }
 
+/// Whether an override changes the links. Its older fields only count over an older component.
+pub(super) fn changes_links(component: &[PrototypeLink], edit: &Value) -> bool {
+    edit.get(KEY).is_some() || component.iter().all(|link| link.id.is_empty()) && has_legacy(edit)
+}
+
 /// Links of an override, completed with the fields it leaves to the component.
 pub(super) fn resolve(component: &[PrototypeLink], edit: &Value) -> Vec<PrototypeLink> {
+    if edit.get(KEY).is_none() {
+        let base = component.first().map_or(&Value::Null, |link| &link.source);
+        return read_legacy(edit, base).into_iter().collect();
+    }
     edit[KEY].as_array().into_iter().flatten().filter(|item| item["isDeleted"] != true).map(|item| {
         let base = component.iter().find(|link| link.source["id"] == item["id"]);
         read_link(&base.map_or_else(|| item.clone(), |link| merge(&link.source, item)))
@@ -261,33 +474,48 @@ fn root_override<'a>(instance: &'a Value, component: &Value) -> &'a Value {
 pub(super) fn read_instance_links(instance: &Value, component: &Value) -> Vec<PrototypeLink> {
     let base = read_links(component);
     let edit = root_override(instance, component);
-    match (edit.get(KEY), instance.get(KEY)) {
-        // The list on the instance is only a copy, and it may be older than the component.
-        (None, _) => inherit(&base),
-        (Some(_), None) => resolve(&base, edit),
-        (Some(_), Some(_)) => read_links(instance),
+    if !changes_links(&base, edit) {
+        // The list on the instance is only a copy, and it may be older than the component. An older
+        // link cannot be a copy when the component never had one.
+        let alone = base.is_empty() && component.get(KEY).is_none() && instance.get(KEY).is_none();
+        return if alone { read_links(instance) } else { inherit(&base) };
     }
+    if instance.get(KEY).is_some() { read_links(instance) } else { resolve(&base, edit) }
 }
 
 /// Bring the links of a layer into its override, leaving it alone when they already match.
-pub(super) fn write_override(edit: &mut Map<String, Value>, component: &[PrototypeLink], links: &[PrototypeLink]) {
-    let base = own(component);
+pub(super) fn write_override(edit: &mut Map<String, Value>, component: &[PrototypeLink], links: &[PrototypeLink], schema: &KiwiSchema) {
+    let lists = supports(schema, KEY);
+    let saved = |links: &[PrototypeLink]| if lists { Some(own(links)) } else { to_legacy(links, schema) };
+    let base = saved(component).unwrap_or_default();
     let follows = !links.is_empty() && links.iter().all(|link| link.inherited);
-    let next = if follows { base.clone() } else { own(links) };
-    let saved = edit.get(KEY).cloned().unwrap_or_default();
-    let current = if saved.is_array() { resolve(&base, &json!({ KEY: saved })) } else { base.clone() };
+    // Links that do not fit leave the saved ones as they are.
+    let Some(next) = (if follows { Some(base.clone()) } else { saved(links) }) else { return };
+    let entry = link_fields(edit);
+    let current = if changes_links(&base, &entry) { resolve(&base, &entry) } else { base.clone() };
     // Figma does not keep the same order in both places.
     let same = |a: &[PrototypeLink], b: &[PrototypeLink]| a.len() == b.len() && a.iter().all(|link| b.contains(link));
     if same(&current, &next) {
         return;
     }
-    if same(&next, &base) {
+    let follows = same(&next, &base);
+    // The older fields say nothing over a component that already has a list.
+    let older = !follows && base.iter().all(|link| link.id.is_empty());
+    if write_legacy(edit, if older { &next } else { &[] }, &base) {
+        return;
+    }
+    if follows {
         edit.remove(KEY);
         return;
     }
+    if !lists {
+        write_no_legacy(edit, schema);
+        return;
+    }
     let mut items: Vec<Value> = next.iter().map(link_value).collect();
-    let deleted = saved.as_array().into_iter().flatten().filter(|item| item["isDeleted"] == true).cloned();
-    let disabled = base.iter().map(link_value).map(|mut item| {
+    let deleted = entry[KEY].as_array().into_iter().flatten().filter(|item| item["isDeleted"] == true).cloned();
+    // An older link has no ID to turn off. The list alone already replaces it.
+    let disabled = base.iter().filter(|link| !link.id.is_empty()).map(link_value).map(|mut item| {
         item["isDeleted"] = json!(true);
         item
     });
@@ -300,22 +528,29 @@ pub(super) fn write_override(edit: &mut Map<String, Value>, component: &[Prototy
 }
 
 /// Repeat the own links of each instance in the override of its component root, which is where
-/// Figma resolves them from.
-pub(super) fn sync_root_overrides(changes: &mut [Value], includes: impl Fn(&str) -> bool) {
-    let components: HashMap<String, Value> = changes.iter().filter(|c| c["type"] == "SYMBOL")
-        .filter_map(|c| Some((guid_to_string(&c["guid"])?, json!({ "guid": override_key(c), KEY: c[KEY] })))).collect();
+/// Figma resolves them from. Include only instances with their current links already written.
+pub(super) fn sync_root_overrides(changes: &mut [Value], schema: &KiwiSchema, includes: impl Fn(&str) -> bool) {
+    let components: HashMap<String, (Value, Vec<PrototypeLink>)> = changes.iter().filter(|c| c["type"] == "SYMBOL")
+        .filter_map(|c| Some((guid_to_string(&c["guid"])?, (json!({ "guid": override_key(c) }), read_links(c))))).collect();
     for change in changes.iter_mut().filter(|c| c["type"] == "INSTANCE") {
         if !guid_to_string(&change["guid"]).is_some_and(|id| includes(&id)) {
             continue;
         }
-        let Some(component) = guid_to_string(&change["symbolData"]["symbolID"]).and_then(|id| components.get(&id)) else {
+        let Some((component, base)) = guid_to_string(&change["symbolData"]["symbolID"]).and_then(|id| components.get(&id)) else {
             continue;
         };
-        let base = read_links(component);
-        let links = if change.get(KEY).is_some() { read_links(change) } else { inherit(&base) };
-        let mut edit = root_override(change, component).as_object().cloned()
+        let edit = root_override(change, component);
+        let links = if change.get(KEY).is_some() || has_legacy(change) && (has_legacy(edit) || !base.is_empty()) {
+            read_links(change)
+        } else if has_legacy(edit) || edit.get(KEY).is_some() {
+            // Every edit repeats the links on the instance, so without them it has no link.
+            Vec::new()
+        } else {
+            inherit(base)
+        };
+        let mut edit = edit.as_object().cloned()
             .unwrap_or_else(|| Map::from_iter([("guidPath".into(), json!({ "guids": [component["guid"]] }))]));
-        write_override(&mut edit, &base, &links);
+        write_override(&mut edit, base, &links, schema);
         let data = &mut change["symbolData"];
         if !data["symbolOverrides"].is_array() {
             data["symbolOverrides"] = json!([]);
@@ -387,21 +622,16 @@ fn link_value(link: &PrototypeLink) -> Value {
 
 /// Bring the links and the flow of `node` into its `NodeChange`, leaving it alone when they match.
 pub(super) fn write(change: &mut Map<String, Value>, node: &FigNode, schema: &KiwiSchema) {
-    let supports = |field: &str| {
-        schema.definitions.iter().any(|d| d.name == "NodeChange" && d.fields.iter().any(|f| f.name == field))
-    };
     // The original values stay untouched. Copies and new archives have no NodeChange to inherit.
     if let Value::Object(fields) = json!(node.playback) {
         for (key, value) in fields {
-            if supports(&key) {
+            if supports(schema, &key) {
                 change.entry(key).or_insert(value);
             }
         }
     }
-    if supports("prototypeInteractions") {
-        write_links(change, &node.interactions);
-    }
-    if supports("prototypeStartingPoint") {
+    write_links(change, &node.interactions, schema);
+    if supports(schema, "prototypeStartingPoint") {
         let saved = change.get("prototypeStartingPoint").cloned().unwrap_or_default();
         match &node.flow_start {
             None => {
@@ -415,15 +645,21 @@ pub(super) fn write(change: &mut Map<String, Value>, node: &FigNode, schema: &Ki
     }
 }
 
-pub(super) fn write_links(change: &mut Map<String, Value>, links: &[PrototypeLink]) {
-    let own = own(links);
-    let saved = change.get(KEY).cloned().unwrap_or_default();
-    if read_links(&json!({ KEY: saved })) == own {
+/// Files whose schema has no interactions keep the saved link when the edited ones do not fit.
+pub(super) fn write_links(change: &mut Map<String, Value>, links: &[PrototypeLink], schema: &KiwiSchema) {
+    let lists = supports(schema, KEY);
+    let Some(own) = (if lists { Some(own(links)) } else { to_legacy(links, schema) }) else { return };
+    let saved = link_fields(change);
+    if read_links(&saved) == own || write_legacy(change, &own, &[]) {
+        return;
+    }
+    if !lists {
+        write_no_legacy(change, schema);
         return;
     }
     let mut items: Vec<Value> = own.iter().map(link_value).collect();
     // Deleted entries are Figma's own history. The editor never shows them.
-    items.extend(saved.as_array().into_iter().flatten().filter(|item| item["isDeleted"] == true).cloned());
+    items.extend(saved[KEY].as_array().into_iter().flatten().filter(|item| item["isDeleted"] == true).cloned());
     change.insert(KEY.into(), Value::Array(items));
 }
 
@@ -480,6 +716,9 @@ pub(super) fn keep_copied_destinations(changes: &mut [Value]) {
         }
     }
     let filter = |change: &mut Value| {
+        if guid_to_string(&change["transitionNodeID"]).is_some_and(|id| !copied.contains(&id)) {
+            write_legacy(change.as_object_mut().unwrap(), &[], &[]);
+        }
         let Some(items) = change.get_mut("prototypeInteractions").and_then(Value::as_array_mut) else { return };
         items.retain(|item| !leaves(item, &copied));
         if items.is_empty() {
@@ -543,7 +782,10 @@ pub(crate) fn update(
         }
         // A link that was already broken must not block edits to the others.
         for link in links.iter().filter(|link| !node.interactions.contains(link)) {
-            let known = node.interactions.iter().find(|old| !link.id.is_empty() && old.id == link.id);
+            // An older link has no ID, but its source tells it apart from a new one.
+            let known = node.interactions.iter().find(|old| {
+                old.id == link.id && (!link.id.is_empty() || old.source.is_object() && old.source == link.source)
+            });
             let same_target = known.is_some_and(|old| {
                 (&old.action, &old.destination_id, &old.source) == (&link.action, &link.destination_id, &link.source)
             });

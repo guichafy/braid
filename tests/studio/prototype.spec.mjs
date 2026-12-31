@@ -653,6 +653,52 @@ test("scroll to a layer honors offset in a device viewport and keeps the chosen 
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
 });
 
+test("offers the device of the file and shows its background without changing the document", async ({ page }) => {
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const plain = await dialog.evaluate((element) => getComputedStyle(element).backgroundColor);
+  await expect(dialog).toHaveCSS("background-image", "none");
+  await expect(dialog.getByLabel("Dispositivo").locator("option").nth(1)).toHaveText("Celular · 390 × 844");
+  await page.keyboard.press("Escape");
+
+  await page.evaluate(() => {
+    const [file] = window.prototypeDocument.pages;
+    file.presentation = {
+      device: { type: "PRESET", preset: "APPLE_IPHONE_8", width: 320, height: 500, rotation: "NONE" },
+      background: { r: 0.2, g: 0.4, b: 0.6, a: 0.5 },
+    };
+    const [login] = file.children;
+    const bar = { ...login.children[0], id: "bar", name: "Barra", y: 640, height: 60, children: [], interactions: [],
+      constraints: { horizontal: "STRETCH", vertical: "MAX" }, scrollBehavior: "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" };
+    const end = { ...bar, id: "end", name: "Fim", y: 1300, constraints: undefined, scrollBehavior: "SCROLLS" };
+    Object.assign(login, { scrollDirection: "VERTICAL", children: [...login.children, end, bar] });
+  });
+  // Any edit makes the app read the document again.
+  await button(page, "Remover fluxo").click();
+  await button(page, "Reproduzir").click();
+  await expect(dialog).toHaveCSS("background-image", "linear-gradient(rgba(51, 102, 153, 0.5), rgba(51, 102, 153, 0.5))");
+  await expect(dialog).toHaveCSS("background-color", plain);
+  const device = dialog.getByLabel("Dispositivo");
+  await expect(device).toHaveValue("");
+  await expect(device.locator("option").nth(1)).toHaveText("Do arquivo · Apple iPhone 8 (320×500)");
+  await expect(dialog.locator("[data-device-scroll]")).toHaveCount(0);
+  await device.selectOption("file");
+  await dialog.getByLabel("Escala").selectOption("actual");
+  const viewport = dialog.locator("[data-device-scroll]");
+  await expect(viewport).toHaveCSS("width", "320px");
+  await expect(viewport).toHaveCSS("height", "500px");
+  // The screen scrolls its own content, so the fixed bar stays at the bottom of the shorter device.
+  await expect(dialog.locator('[data-fig-layer="bar"]')).toBeInViewport({ ratio: 0.99 });
+  const scroll = dialog.locator('[data-prototype-scroll="login"]');
+  await scroll.evaluate((element) => element.scrollTo(0, 9999));
+  await expect(dialog.locator('[data-fig-layer="end"]')).toBeInViewport({ ratio: 0.5 });
+  expect(await viewport.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
+  await review(page, "file-device");
+  await button(dialog, "Fixar prévia").click();
+  await expect(preview(page)).toHaveCSS("background-image", /rgba\(51, 102, 153, 0\.5\)/);
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
+});
+
 test("scroll to reveals a layer inside an offscreen scrolling frame", async ({ page }) => {
   await page.evaluate(() => {
     const [screen] = window.prototypeDocument.pages[0].children;

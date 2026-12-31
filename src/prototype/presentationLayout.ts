@@ -2,6 +2,16 @@ import type { FigNode } from "../types";
 import { measureInBrowser, nativeLayout, savedTextLayout } from "../lib/textLayout.ts";
 
 export type Device = Pick<FigNode, "width" | "height">;
+
+/** Device saved in the page. Its name comes from the Figma preset, such as `APPLE_IPHONE_11_PRO`. */
+export function fileDevice(page: Pick<FigNode, "presentation"> | undefined) {
+  const device = page?.presentation?.device;
+  if (!device) return null;
+  const name = device.preset?.toLowerCase().split("_").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")
+    .replace(/\bIp(?=hone|ad)/, "iP") ?? (device.type === "PRESENTATION" ? "Apresentação" : "Personalizado");
+  return { id: "file", label: `Do arquivo · ${name}`, width: device.width, height: device.height };
+}
+
 export type PresentationBox = [x: number, y: number, width: number, height: number];
 export type PresentationLayer = Pick<FigNode, "x" | "y" | "width" | "height" | "autoLayout" | "grid"> & {
   depth: number;
@@ -21,7 +31,7 @@ function constrain(rule: string | undefined, start: number, size: number, before
 }
 
 /** Apply constraints both on device resize and when Taffy changes a parent (e.g. FILL). */
-function resizeScreen(screen: FigNode, device: Device | null, changed: boolean, boxes?: PresentationBox[]) {
+function resizeScreen(screen: FigNode, device: Device | null, changed: boolean, viewport: boolean, boxes?: PresentationBox[]) {
   const layers: PresentationLayer[] = [];
   let index = 0;
   let tooLarge = false;
@@ -37,10 +47,12 @@ function resizeScreen(screen: FigNode, device: Device | null, changed: boolean, 
     const absolute = node.layoutPositioning === "ABSOLUTE";
     if (!parent && device) {
       width = device.width;
-      height = Math.max(height, screen.height, device.height);
+      height = viewport ? device.height : Math.max(height, device.height);
       if (autoLayout) {
-        const axis = autoLayout.mode === "VERTICAL" ? "counterSizing" : "primarySizing";
-        autoLayout = { ...autoLayout, [axis]: "FIXED" };
+        const vertical = autoLayout.mode === "VERTICAL";
+        autoLayout = { ...autoLayout };
+        if (!vertical || viewport) autoLayout.primarySizing = "FIXED";
+        if (vertical || viewport) autoLayout.counterSizing = "FIXED";
       }
     } else if (parent && resized && (!parent.autoLayout || absolute)) {
       [x, width] = constrain(node.constraints?.horizontal, x, width, parent.width, resized.width);
@@ -67,11 +79,15 @@ function resizeScreen(screen: FigNode, device: Device | null, changed: boolean, 
 }
 
 export function preparePresentation(screen: FigNode, device: Device | null, changed: boolean) {
-  if (!device && !changed) return { screen, layers: [], error: null };
-  return resizeScreen(screen, device, changed);
+  // A screen that scrolls its own overflow is the viewport. The device scrolls any other taller one.
+  // Less than a pixel is only rounding.
+  const viewport = (screen.scrollDirection === "VERTICAL" || screen.scrollDirection === "BOTH")
+    && screen.children.some((child) => child.visible && child.y + child.height - screen.height >= 1);
+  if (!device && !changed) return { screen, layers: [], error: null, viewport };
+  return { ...resizeScreen(screen, device, changed, viewport), viewport };
 }
 
 /** The IPC returns boxes in the same visible preorder, including swapped instances. */
-export function applyPresentationBoxes(screen: FigNode, boxes: PresentationBox[], device: Device | null) {
-  return resizeScreen(screen, device, false, boxes).screen;
+export function applyPresentationBoxes(screen: FigNode, boxes: PresentationBox[], device: Device | null, viewport: boolean) {
+  return resizeScreen(screen, device, false, viewport, boxes).screen;
 }

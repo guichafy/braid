@@ -22,6 +22,8 @@ const TRIGGERS = [...TEMPORARY, KEY_DOWN, "ON_CLICK", "MOUSE_ENTER", "MOUSE_LEAV
 /** Figma waits 800 ms by default. The minimum keeps variants without a wait from freezing the app. */
 export const DEFAULT_WAIT = 800;
 const MINIMUM_WAIT = 50;
+/** `setTimeout` ends at once above this. */
+const MAXIMUM_WAIT = 2 ** 31 - 1;
 
 export function newLink(destinationId: string | null): PrototypeLink {
   return {
@@ -81,11 +83,21 @@ export function flowsOf(doc: Pages): Flow[] {
   );
 }
 
-/** The flow of the selected screen, then the first flow, then the selected screen itself. */
+/** The flows of the file. Older files have none and keep one starting screen in each page. */
+export function startsOf(doc: Pages): Flow[] {
+  const flows = flowsOf(doc);
+  if (flows.length) return flows;
+  return doc.pages.flatMap((page) => framesIn(page)
+    .filter((screen) => screen.id === page.presentation?.startScreenId)
+    .map((screen) => ({ screenId: screen.id, name: screen.name })));
+}
+
+/** The start of the selected screen, then the first start, then the selected screen itself. */
 export function startingScreen(doc: Pages, selectedId: string | null): string | null {
   const selected = selectedId ? screenOf(doc, selectedId) : null;
-  if (selected?.flowStart) return selected.id;
-  return flowsOf(doc)[0]?.screenId ?? selected?.id ?? screensOf(doc)[0]?.id ?? null;
+  const starts = startsOf(doc);
+  if (selected && starts.some((item) => item.screenId === selected.id)) return selected.id;
+  return starts[0]?.screenId ?? selected?.id ?? screensOf(doc)[0]?.id ?? null;
 }
 
 /** Links the editor can change and the player can run. The other Figma actions are only preserved. */
@@ -369,6 +381,18 @@ export function follow(state: Playback, link: PrototypeLink, layerId = state.ove
   };
 }
 
+/** A link can ask the instances of the screen it opens to go back to the variants of the document. */
+function resetVariants(doc: Components, before: Playback, after: Playback, link: PrototypeLink): Playback {
+  const source = link.source as { actions?: { transitionResetInteractiveComponents?: boolean }[] } | null | undefined;
+  // Closing an overlay opens no screen.
+  const opened = after.step !== before.step || after.overlayStep !== before.overlayStep;
+  if (!opened || source?.actions?.[0]?.transitionResetInteractiveComponents !== true) return after;
+  const screen = screensOf(doc).find((item) => item.id === (after.overlays.at(-1)?.screenId ?? after.current));
+  const ids = new Set(screen ? layerIds(screen) : []);
+  // The layers of a swapped variant are `<instance>/<layer>`.
+  return { ...after, variants: Object.fromEntries(Object.entries(after.variants).filter(([id]) => !ids.has(id.split("/")[0]))) };
+}
+
 /** A frame in the stack with the variants and local bindings chosen so far. */
 export function shownFrame(doc: Components, state: Playback, screenId: string): FigNode | null {
   const screen = screensOf(doc).find((item) => item.id === screenId);
@@ -415,7 +439,7 @@ function run(state: Playback, doc: Components, screen: FigNode, { layerId, link,
     }
     return next;
   }
-  if (!hostId) return follow(state, link, layerId);
+  if (!hostId) return resetVariants(doc, state, follow(state, link, layerId), link);
   const to = link.destinationId!;
   if (layerTrail(screen, hostId).at(-1)!.instanceRef?.symbolId === to) return state;
   const held = TEMPORARY.includes(link.trigger)
@@ -516,7 +540,7 @@ export function timersOf(state: Playback, doc: Components): Timer[] {
     return [{
       key: JSON.stringify([state.step, state.overlays.length ? state.overlayStep : 0, node.id, action.link, variant]),
       layerId: node.id,
-      delay: Math.max(action.link.timeoutMs ?? DEFAULT_WAIT, MINIMUM_WAIT),
+      delay: Math.min(Math.max(action.link.timeoutMs ?? DEFAULT_WAIT, MINIMUM_WAIT), MAXIMUM_WAIT),
     }];
   });
 }

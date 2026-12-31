@@ -419,6 +419,89 @@ fn copies_and_new_instances_keep_following_the_links_of_the_component() {
 }
 
 #[test]
+fn editing_the_older_link_of_a_component_keeps_the_one_of_every_level() {
+    let mut changes = nested();
+    // The card and its photo, the card and the photo inside the list, and both again from the screen.
+    for change in [0, 1] {
+        changes[change]["connectionType"] = json!("BACK");
+        changes[change]["transitionDuration"] = json!(0.25);
+    }
+    changes[5]["symbolData"]["symbolOverrides"] = json!([CARD, PHOTO].map(|id| json!({ "guidPath": { "guids": [key(id)] }, "transitionDuration": 0.5 })));
+    for edit in [0, 1] {
+        changes[6]["symbolData"]["symbolOverrides"][edit]["transitionDuration"] = json!(0.9);
+    }
+    let (mut doc, raw) = file(changes);
+    let durations = |doc: &ParsedFigDocument| {
+        [node(doc, CARD), &node(doc, LIST).children[1], &node(doc, USE).children[1]]
+            .map(|card| [card, &card.children[0]].map(|layer| layer.interactions[0].duration_ms))
+    };
+    let expected = [[250.0; 2], [500.0; 2], [900.0; 2]];
+    assert_eq!(durations(&doc), expected);
+    let ops = [CARD, PHOTO].map(|id| {
+        let mut links = node(&doc, id).interactions.clone();
+        links[0].trigger = "MOUSE_UP".into();
+        update(id, NodePatch { interactions: Some(links), ..Default::default() })
+    });
+    let edited = apply(&mut doc, ops.to_vec());
+    let (opened, _) = open(&save(&doc, &raw, &edited));
+    assert_eq!(node(&opened, PHOTO).interactions[0].trigger, "MOUSE_UP");
+    assert_eq!(durations(&opened), expected);
+}
+
+#[test]
+fn an_instance_nobody_edited_changes_only_the_older_links_that_its_component_outdated() {
+    let mut changes = nested();
+    for change in [0, 1] {
+        changes[change]["connectionType"] = json!("BACK");
+        changes[change]["transitionDuration"] = json!(0.25);
+    }
+    let link = |id: &str| json!({ "guidPath": { "guids": [key(id)] }, "transitionDuration": 0.5 });
+    let mut root = link(CARD);
+    root["styleIdForFill"] = json!({ "guid": key("90:1") });
+    let gone = json!({ "guidPath": { "guids": [key("90:2")] }, "size": { "x": 7.0, "y": 7.0 } });
+    changes[5]["symbolData"] = json!({ "symbolID": key(CARD), "symbolOverrides": [root, link(PHOTO)], "uniformScaleFactor": 2.0 });
+    changes[5]["derivedSymbolData"] = json!([gone]);
+    let (doc, raw) = file(changes);
+    let (doc, raw) = open(&save(&doc, &raw, &[]));
+    let was = raw_change(&raw, SECOND);
+    let saved = |ops: Vec<EditorOp>| {
+        let mut doc = doc.clone();
+        let edited = apply(&mut doc, ops);
+        open(&save(&doc, &raw, &edited))
+    };
+    let durations = |doc: &ParsedFigDocument| {
+        let card = &node(doc, LIST).children[1];
+        [card, &card.children[0]].map(|layer| layer.interactions[0].duration_ms)
+    };
+
+    let rename = || NodePatch { name: Some("Outro".into()), ..Default::default() };
+    for id in [CARD, PHOTO] {
+        assert_eq!(raw_change(&saved(vec![update(id, rename())]).1, SECOND), was, "{id}");
+    }
+
+    let relink = |id: &str| {
+        let mut links = node(&doc, id).interactions.clone();
+        links[0].trigger = "MOUSE_UP".into();
+        update(id, NodePatch { interactions: Some(links), ..Default::default() })
+    };
+    let (opened, after) = saved(vec![relink(CARD), relink(PHOTO)]);
+    assert_eq!(durations(&opened), [500.0; 2]);
+    let without_links = |change: &Value| {
+        let mut change = change.clone();
+        change.as_object_mut().unwrap().retain(|key, _| !prototype::is_link_field(key));
+        for edit in change["symbolData"]["symbolOverrides"].as_array_mut().unwrap() {
+            edit.as_object_mut().unwrap().retain(|key, _| !prototype::is_link_field(key));
+        }
+        change
+    };
+    assert_eq!(without_links(raw_change(&after, SECOND)), without_links(was));
+
+    // Editing the instance itself also keeps its scale.
+    let (_, after) = saved(vec![update(SECOND, rename())]);
+    assert_eq!(raw_change(&after, SECOND)["symbolData"]["uniformScaleFactor"], 2.0);
+}
+
+#[test]
 fn line_height_follows_the_unit_figma_saved() {
     let text = |id: &str, height: Value| change(id, "0:1", "TEXT", "Texto", json!({
         "fontSize": 18.0, "fontName": { "family": "Inter", "style": "Regular", "postscript": "Inter-Regular" },
