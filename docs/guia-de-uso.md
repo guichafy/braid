@@ -167,12 +167,24 @@ A aba **Designer → Protótipo** liga as telas de uma mesma página do arquivo 
 
 ### Apresentar telas
 
-Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da camada selecionada, inclusive quando outra tela inicia o fluxo. **Reiniciar** volta à origem escolhida. Em páginas sem ligações visíveis, use **Tela anterior**, **Próxima tela** ou as setas ← e → para percorrer as telas visíveis na ordem da página. O contador mostra a posição atual. Em páginas com interações, siga as ligações e use **Voltar** para rever a tela anterior.
+Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da camada selecionada, inclusive quando outra tela inicia o fluxo. **Reiniciar** volta à origem escolhida. Em páginas sem início de fluxo e sem ligações entre telas, use **Tela anterior**, **Próxima tela** ou as setas ← e → para percorrer as telas visíveis na ordem da página, sem contar conjuntos de variantes. O contador mostra a posição atual. Trocas de variante, rolagem e variáveis não mudam isso. Se uma tela visível inicia um fluxo, ou se uma ligação leva a outra tela ou a um overlay, mesmo dentro de uma condição, siga as ligações e use **Voltar** para rever a tela anterior.
 
 - Em **Escala**, escolha **Automática**, **100%**, **Ajustar à largura** ou **Caber na janela**. A opção automática mantém páginas longas roláveis.
 - Em **Dicas de clique**, escolha se as áreas clicáveis ficam destacadas sempre, ao clicar fora delas ou nunca. A navegação por teclado continua disponível.
 - Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
 - Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O inspetor e a prévia verificam se as variáveis, coleções e modos existem no documento ou nas bibliotecas abertas. Depois de uma condição, o diagnóstico verifica os destinos em cada tela possível, sem executar expressões. Se a sequência executada tiver uma referência inválida, a reprodução cancela toda a sequência.
+
+| Tecla | O que faz |
+| --- | --- |
+| **Backspace** | Volta |
+| **R** | Reinicia |
+| **F** | Entra na tela cheia ou sai dela |
+| **Z** | Passa para a próxima opção de **Escala** |
+| **H** | Passa para a próxima opção de **Dicas de clique** |
+| **⌘\\** ou **Ctrl+\\** | Oculta ou mostra os controles |
+| **Esc** | Mostra os controles, sai da tela cheia ou fecha, nessa ordem |
+
+Os atalhos não funcionam na prévia fixa, nem enquanto o foco está em um campo, em uma lista ou em um controle interativo.
 
 A reprodução não altera o documento. A opção de movimento reduzido do sistema desativa as transições.
 

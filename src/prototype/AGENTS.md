@@ -6,7 +6,7 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 
 - [PrototypePlayer.tsx](PrototypePlayer.tsx) — apresentação modal ou prévia fixa sobre [../canvas/DomSvgRenderer.tsx](../canvas/DomSvgRenderer.tsx): foco, `afterSwap`, variáveis em memória e `prefers-reduced-motion`.
 - [usePresentationFullscreen.ts](usePresentationFullscreen.ts) — alterna a janela pelo Tauri ou pela API do navegador e restaura o estado ao sair.
-- [presentation.ts](../lib/presentation.ts) — escala, sequência de telas visíveis em páginas sem ligações ativas e área comum às duas telas de uma transição.
+- [presentation.ts](../lib/presentation.ts) — escala, sequência de telas visíveis em páginas sem `flowStart` nem ligações entre telas e área comum às duas telas de uma transição.
 - [PlaybackOverlay.tsx](PlaybackOverlay.tsx) e [overlay.ts](overlay.ts) — pilha, posição e transições de overlays: o painel se move e o fundo só dissolve.
 - [PrototypeScroll.tsx](PrototypeScroll.tsx), [pinned.ts](pinned.ts) e [usePlaybackScroll.ts](usePlaybackScroll.ts) — rolagem por eixo, fixos e adesivos em qualquer profundidade até o próximo frame rolável, e histórico por visita.
 - [motion.ts](motion.ts) e [smartAnimate.ts](smartAnimate.ts) — curvas, transições de tela e interpolação de camadas com a Web Animations API. Na reprodução, `DomSvgRenderer` desenha uma borda vazia (`data-fig-stroke`) quando não há traço, para a animação ter de onde partir. Em camadas fixas e adesivas, o movimento é somado (`composite: "add"`) ao `translate` de `pinned.ts`.

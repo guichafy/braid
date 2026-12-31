@@ -37,6 +37,16 @@ function navigationOf(link: PrototypeLink, action: Kiwi): PrototypeLink {
     source: { ...object(link.source), actions: [action] } };
 }
 
+/** Every action a link can reach in any branch, without evaluating conditions. */
+export function reachableActions(link: PrototypeLink): PrototypeLink[] {
+  const visit = (items: unknown[], depth: number): PrototypeLink[] => (depth > 16 || items.length > 128 ? [] : items.flatMap((raw) => {
+    const action = object(raw);
+    if (action.connectionType !== "CONDITIONAL") return [navigationOf(link, action)];
+    return list(action.conditionalActions).flatMap((branch) => visit(list(object(branch).actions), depth + 1));
+  }));
+  return hasStateActions(link) ? visit(list(object(link.source).actions), 0) : [link];
+}
+
 function targetVariable(action: Kiwi) {
   return id(object(action.targetVariable).id) ?? id(action.targetVariableID);
 }

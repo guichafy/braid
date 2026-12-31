@@ -89,6 +89,12 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
   const restoreFocus = useRef<Drag | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
+  // The keyboard and the clock change the screen under a still pointer. If it comes back, its layers are new to the pointer.
+  // A drag that returns never left them. This effect needs `restoreFocus`, which the next one clears.
+  useLayoutEffect(() => {
+    if (!press.current?.drag && !restoreFocus.current) hovered.current = [];
+  }, [state.step]);
+
   useLayoutEffect(() => {
     const drag = restoreFocus.current;
     if (!drag) return;

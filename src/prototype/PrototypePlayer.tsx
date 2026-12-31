@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, Pin, RotateCcw, X } from "lucide-react";
 import { DomSvgRenderer } from "../canvas/DomSvgRenderer";
-import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
+import { afterSwap, back, canPlay, flowsOf, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, stepTo, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
 import { presentationScale, presentationScreens, transitionArea, type PresentationScale } from "../lib/presentation";
@@ -28,6 +28,12 @@ const devices = [
   { id: "tablet", label: "Tablet", width: 768, height: 1024 },
   { id: "desktop", label: "Desktop", width: 1440, height: 900 },
 ];
+
+const scales: [PresentationScale, string][] = [
+  ["auto", "Automática"], ["actual", "100%"], ["width", "Ajustar à largura"], ["fit", "Caber na janela"],
+];
+const hintModes: [string, string][] = [["click", "Dicas ao clicar"], ["always", "Sempre mostrar dicas"], ["never", "Sem dicas"]];
+const nextOf = <T,>(options: [T, string][], value: T) => options[(options.findIndex(([id]) => id === value) + 1) % options.length][0];
 
 const NO_HOTSPOTS: Map<string, Hotspot> = new Map();
 const headerButton = "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-body hover:bg-hover hover:text-ink disabled:hover:bg-transparent";
@@ -126,7 +132,17 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const index = sequence.findIndex((screen) => screen.id === state.current);
   const step = (delta: number) => {
     const next = sequence[index + delta];
-    if (next) apply((old) => ({ ...old, current: next.id, motion: null, step: old.step + 1 }));
+    if (next) apply((old) => stepTo(old, next.id));
+  };
+  const goBack = () => top || state.history.length ? apply(back) : step(-1);
+  const changeHints = (value: string) => {
+    setHints(value);
+    setReveal(false);
+  };
+  const showControls = (shown: boolean) => {
+    // The button that has the focus goes away, and the keyboard would stop working.
+    if (!stage.current!.contains(document.activeElement)) stage.current!.focus({ preventScroll: true });
+    setHidden(!shown);
   };
   const warnings = useMemo(() => current ? prototypeWarnings(current, doc) : [], [current, doc]);
   const onlyFigmaActions = useMemo(
@@ -149,6 +165,11 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     setOrigin(screenId);
     setValues({});
     apply((old) => ({ ...start(screenId), step: old.step + 1, swaps: old.swaps + 1 }));
+  };
+
+  const shortcuts: Record<string, () => void> = {
+    r: () => restart(origin), f: toggleFullscreen, backspace: goBack,
+    z: () => setPreferredScale(nextOf(scales, preferredScale)), h: () => changeHints(nextOf(hintModes, hints)),
   };
 
   useLayoutEffect(() => {
@@ -289,7 +310,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       onCancel={(event) => {
         if (!hidden) return onFullscreenCancel(event);
         event.preventDefault();
-        setHidden(false);
+        showControls(true);
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -298,12 +319,18 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
           closePreview();
           return;
         }
-        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.shiftKey ||
           (event.target as Element).closest("input, textarea, select, [data-live-control]")) return;
-        if (sequence.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        const command = event.ctrlKey || event.metaKey;
+        if (!command && sequence.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
           event.preventDefault();
           step(event.key === "ArrowLeft" ? -1 : 1);
+          return;
         }
+        const run = command ? event.key === "\\" && (() => showControls(hidden)) : shortcuts[event.key.toLowerCase()];
+        if (pinned || event.repeat || !run) return;
+        event.preventDefault();
+        run();
       }}
       className={pinned
         ? `fixed inset-auto bottom-18 m-0 flex h-[min(48vh,460px)] w-[clamp(232px,21vw,304px)] flex-col overflow-hidden rounded-xl border border-line bg-canvas p-0 text-ink shadow-popover outline-none ${besideInspector ? "right-[calc(clamp(280px,24vw,320px)+12px)]" : "right-3"}`
@@ -312,7 +339,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
         <header className="flex h-10 shrink-0 items-center border-b border-line bg-panel px-1">
           <button type="button" className={compactButton} aria-label="Voltar" title="Voltar"
             disabled={!top && !state.history.length && index <= 0}
-            onClick={() => top || state.history.length ? apply(back) : step(-1)}><ArrowLeft size={15} /></button>
+            onClick={goBack}><ArrowLeft size={15} /></button>
           <button type="button" className={compactButton} aria-label="Reiniciar" title="Reiniciar" disabled={!screens.length}
             onClick={() => restart(origin)}><RotateCcw size={14} /></button>
           <h2 aria-live="polite" className="min-w-0 flex-1 truncate px-1 text-center text-xs font-semibold">{current?.name ?? "Tela excluída"}</h2>
@@ -322,9 +349,9 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
             onClick={closePreview}><X size={16} /></button>
         </header>
       ) : hidden ? (
-        <button type="button" aria-label="Mostrar controles" title="Mostrar controles (Esc)"
+        <button type="button" aria-label="Mostrar controles" title="Mostrar controles (Esc, ⌘\ ou Ctrl+\)"
           className="absolute top-2 right-2 z-10 rounded-lg bg-panel p-2 text-ink opacity-0 hover:opacity-100 focus-visible:opacity-100"
-          onClick={() => setHidden(false)}>
+          onClick={() => showControls(true)}>
           <Eye size={16} aria-hidden="true" />
         </button>
       ) : <>
@@ -337,12 +364,12 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
               <button type="button" className={headerButton} aria-label="Próxima tela" title="Próxima tela (→)"
                 disabled={index === sequence.length - 1} onClick={() => step(1)}><ChevronRight size={16} /></button>
             </> : (
-              <button type="button" className={headerButton} disabled={!top && !state.history.length}
-                onClick={() => apply(back)}>
+              <button type="button" className={headerButton} title="Voltar (Backspace)" disabled={!top && !state.history.length}
+                onClick={goBack}>
                 <ArrowLeft size={15} aria-hidden="true" /> Voltar
               </button>
             )}
-            <button type="button" className={headerButton} disabled={!screens.length} onClick={() => restart(origin)}>
+            <button type="button" className={headerButton} title="Reiniciar (R)" disabled={!screens.length} onClick={() => restart(origin)}>
               <RotateCcw size={14} aria-hidden="true" /> Reiniciar
             </button>
           </div>
@@ -359,27 +386,22 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
               <option value="">Sem dispositivo</option>
               {devices.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.width} × {item.height}</option>)}
             </select>
-            <select aria-label="Escala" title="Escala" className={selectClass} value={mode}
+            <select aria-label="Escala" title="Escala (Z)" className={selectClass} value={mode}
               onChange={(event) => setPreferredScale(event.target.value as PresentationScale)}>
-              <option value="auto">Automática</option>
-              <option value="actual">100%</option>
-              <option value="width">Ajustar à largura</option>
-              <option value="fit">Caber na janela</option>
+              {scales.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
-            <select aria-label="Dicas de clique" title="Dicas de clique" className={selectClass} value={hints}
-              onChange={(event) => { setHints(event.target.value); setReveal(false); }}>
-              <option value="click">Dicas ao clicar</option>
-              <option value="always">Sempre mostrar dicas</option>
-              <option value="never">Sem dicas</option>
+            <select aria-label="Dicas de clique" title="Dicas de clique (H)" className={selectClass} value={hints}
+              onChange={(event) => changeHints(event.target.value)}>
+              {hintModes.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
             <button type="button" className={headerButton} aria-label="Fixar prévia" title="Fixar prévia"
               onClick={() => onPin(true)}><Pin size={16} /></button>
-            <button type="button" className={headerButton} aria-label="Ocultar controles" title="Ocultar controles (Esc para mostrar)"
-              onClick={() => { stage.current?.focus(); setHidden(true); }}>
+            <button type="button" className={headerButton} aria-label="Ocultar controles" title="Ocultar controles (⌘\ ou Ctrl+\)"
+              onClick={() => showControls(false)}>
               <EyeOff size={16} />
             </button>
             <button type="button" className={headerButton} aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"}
-              title={fullscreen ? "Sair da tela cheia" : "Tela cheia"} onClick={toggleFullscreen}>
+              title={fullscreen ? "Sair da tela cheia (F)" : "Tela cheia (F)"} onClick={toggleFullscreen}>
               {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
             </button>
             <button type="button" className={headerButton} aria-label="Fechar" title="Fechar (Esc)"
