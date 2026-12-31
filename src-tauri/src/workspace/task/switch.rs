@@ -871,6 +871,7 @@ mod tests {
         assert!(copy.join("A.fig").is_file());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_document_opened_through_a_link_is_not_opened_twice() {
         let (project, store, mut ws) = opened();
