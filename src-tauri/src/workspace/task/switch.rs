@@ -574,12 +574,12 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
         .is_none()
     {
         return Err(invalid(&format!(
-            "O branch “{branch}” desta tarefa não existe mais no repositório. Sem ele, não há como recriar a cópia."
+            "A branch “{branch}” desta tarefa não existe mais no repositório. Sem ela, não há como recriar a cópia."
         )));
     }
     if elsewhere {
         return Err(invalid(&format!(
-            "O branch “{branch}” está aberto em outra pasta. Troque de branch lá e tente de novo."
+            "A branch “{branch}” está aberta em outra pasta. Troque de branch lá e tente de novo."
         )));
     }
     private(&folder)?;
@@ -596,7 +596,7 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
         return Err(error);
     }
     let mut warning = String::from(
-        "A cópia desta tarefa tinha sido apagada e foi recriada a partir do branch. O que não estava em um commit se perdeu.",
+        "A cópia desta tarefa tinha sido apagada e foi recriada a partir da branch. O que não estava em um commit se perdeu.",
     );
     if !task.local_files.is_empty() {
         let names: Vec<&str> = task.local_files.keys().map(String::as_str).collect();

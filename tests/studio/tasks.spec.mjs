@@ -1661,7 +1661,7 @@ test("opening again the task that lost its copy makes it again", async ({ page }
   await row(page, "Conversa livre").click();
   await expect(page.locator("[aria-live=polite]")).toContainText("Abra a tarefa de novo para recriá-la");
   await row(page, "Corrigir login").click();
-  await expect(page.locator("[aria-live=polite]")).toContainText("foi recriada a partir do branch");
+  await expect(page.locator("[aria-live=polite]")).toContainText("foi recriada a partir da branch");
   await expect(heading(page, "Corrigir login")).toBeVisible();
   // Once is enough.
   await back(page).click();

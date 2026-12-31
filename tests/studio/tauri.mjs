@@ -1737,14 +1737,14 @@ export function installTauri() {
           if (restored) {
             // `window.branchGone`: there is nothing to make the copy from.
             if (window.branchGone) {
-              throw `Invalid input: O branch “${task.branch}” desta tarefa não existe mais no repositório. Sem ele, não há como recriar a cópia.`;
+              throw `Invalid input: A branch “${task.branch}” desta tarefa não existe mais no repositório. Sem ela, não há como recriar a cópia.`;
             }
             window.deletedCopies = window.deletedCopies.filter((id) => id !== args.id);
           }
           enterTask(task, restored);
           return {
             workspace: structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath }),
-            warning: restored ? "A cópia desta tarefa tinha sido apagada e foi recriada a partir do branch. O que não estava em um commit se perdeu."
+            warning: restored ? "A cópia desta tarefa tinha sido apagada e foi recriada a partir da branch. O que não estava em um commit se perdeu."
               : (command === "open_task" ? window.openTaskWarning : window.startTaskWarning) || null,
           };
         }
@@ -1763,7 +1763,7 @@ export function installTauri() {
           const snapshot = () => structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
           const update = updates()[id];
           const checkMerge = () => {
-            if (window.otherMerge) throw "Invalid input: O merge em andamento na cópia não é da atualização desta tarefa, porque não vem do branch “main”. Termine ou cancele esse merge no terminal.";
+            if (window.otherMerge) throw "Invalid input: O merge em andamento na cópia não é da atualização desta tarefa, porque não vem da branch “main”. Termine ou cancele esse merge no terminal.";
           };
           if (command === "task_conflicts") {
             await window.conflictsGate;

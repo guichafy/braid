@@ -129,7 +129,7 @@ export function AddDialog({ setup, blocked, download, locked, onSource, onClose,
           </>
         ) : kind !== "source" && (
           <>
-            {of("repository", "Repositório", "O Braid usa o commit de agora do branch principal e o deixa fixo.", { placeholder: "autor/repositório ou https://github.com/autor/repositório" })}
+            {of("repository", "Repositório", "O Braid usa o commit de agora da branch principal e o deixa fixo.", { placeholder: "autor/repositório ou https://github.com/autor/repositório" })}
             {of("path", "Pasta (opcional)", kind === "skill"
               ? "A que tem o SKILL.md. Sem ela, o Braid procura na raiz do repositório."
               : "A que tem o plugin.json ou a pasta .claude-plugin. Sem ela, o Braid procura na raiz do repositório.",

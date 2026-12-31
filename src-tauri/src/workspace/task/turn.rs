@@ -93,7 +93,7 @@ pub(crate) fn begin(state: &ManagedAppState) -> AppResult<Option<Before>> {
     };
     let (_, task, git) = open(state, &id)?;
     let branch = task.branch.clone();
-    let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
+    let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem uma branch."))?;
     // With markers left, the request is for the agent to solve them, and `finish` tells.
     if current_branch(&git)?.as_ref() == Some(&branch)
         && !unfinished(&git)?
@@ -106,7 +106,7 @@ pub(crate) fn begin(state: &ManagedAppState) -> AppResult<Option<Before>> {
     let commit = git.ask(&["rev-parse", "--verify", "--quiet", &tip])?;
     let commit = commit.ok_or_else(|| {
         invalid(&format!(
-            "O branch “{branch}” desta tarefa não existe mais no repositório."
+            "A branch “{branch}” desta tarefa não existe mais no repositório."
         ))
     })?;
     // Asked now: the agent can stage what waits for the person, or end it with its own commit.
@@ -167,9 +167,9 @@ pub(crate) fn finish(
     }
     let current = current_branch(&git)?;
     if current.as_ref() != Some(&before.branch) {
-        let current = current.map_or("HEAD solto".into(), |name| format!("o branch “{name}”"));
+        let current = current.map_or("HEAD solto".into(), |name| format!("a branch “{name}”"));
         warnings.push(format!(
-            "A cópia está em {current}, e não no branch “{}” da tarefa. Nada foi salvo em um commit. Volte ao branch da tarefa e envie outro pedido.",
+            "A cópia está em {current}, e não na branch “{}” da tarefa. Nada foi salvo em um commit. Volte à branch da tarefa e envie outro pedido.",
             before.branch
         ));
     } else {

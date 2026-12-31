@@ -99,7 +99,7 @@ pub(super) fn of_update(git: &Git, task: &Task) -> AppResult<Option<String>> {
     let (name, tip) = base_tip(git, task)?;
     if !is_ancestor(git, &theirs, &tip)? {
         return Err(invalid(&format!(
-            "O merge em andamento na cópia não é da atualização desta tarefa, porque não vem do branch “{name}”. Termine ou cancele esse merge no terminal."
+            "O merge em andamento na cópia não é da atualização desta tarefa, porque não vem da branch “{name}”. Termine ou cancele esse merge no terminal."
         )));
     }
     Ok(Some(theirs))
@@ -667,7 +667,7 @@ fn base_tip(git: &Git, task: &Task) -> AppResult<(String, String)> {
     let reference = format!("refs/heads/{}", base.branch);
     let tip = commit_of_reference(git, &reference)?.ok_or_else(|| {
         invalid(&format!(
-            "O branch “{}”, base desta tarefa, não existe mais no repositório. Nada foi alterado.",
+            "A branch “{}”, base desta tarefa, não existe mais no repositório. Nada foi alterado.",
             base.branch
         ))
     })?;
@@ -700,12 +700,12 @@ fn merge_message(task: &Task, base: &str) -> String {
 
 pub(super) fn on_branch(git: &Git, task: &Task) -> AppResult<()> {
     let branch = task.branch.as_deref();
-    let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
+    let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem uma branch."))?;
     let head = git.ask(&["symbolic-ref", "--quiet", "HEAD"])?;
     let expected = format!("refs/heads/{branch}\n");
     if head.as_deref() != Some(expected.as_bytes()) {
         return Err(invalid(&format!(
-            "A cópia não está no branch “{branch}” da tarefa. Volte para ele antes de continuar."
+            "A cópia não está na branch “{branch}” da tarefa. Volte para ela antes de continuar."
         )));
     }
     Ok(())

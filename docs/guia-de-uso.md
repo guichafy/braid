@@ -407,7 +407,7 @@ Use **Adicionar**, em **Instalados**, para o que não está em nenhuma fonte. O 
 
 | Opção | O que informar |
 | --- | --- |
-| **Plugin** ou **Skill** | Um repositório público do GitHub e, se for o caso, a pasta. O Braid usa o commit atual do branch principal e o deixa fixo |
+| **Plugin** ou **Skill** | Um repositório público do GitHub e, se for o caso, a pasta. O Braid usa o commit atual da branch principal e o deixa fixo |
 | **MCP → Pacote do npm** | O pacote, com ou sem a versão exata, os argumentos e os nomes das variáveis. Sem a versão, o Braid usa a mais recente e a deixa fixa. O comando é sempre `npx --yes <pacote>@<versão>` com os seus argumentos |
 | **MCP → Servidor remoto** | Um nome, o endereço e os nomes dos cabeçalhos que levam chave. O endereço começa com `https://` e não pode ter usuário, senha, `?` nem `#` |
 | **Fonte** | Nada aqui: o Braid abre **Adicionar fonte**, em **Explorar** |
