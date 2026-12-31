@@ -12,7 +12,7 @@ Configuração de ligações entre telas/variantes e reprodução interativa loc
 - [motion.ts](motion.ts) e [smartAnimate.ts](smartAnimate.ts) — curvas, transições de tela e interpolação de camadas com a Web Animations API.
 - [usePresentationLayout.ts](usePresentationLayout.ts) e [presentationLayout.ts](presentationLayout.ts) — simulação de dispositivo e recálculo do Auto Layout em cópia local.
 - [PrototypePanel.tsx](PrototypePanel.tsx) — página **Protótipo** (inspetor **Interações**): ligações, gatilhos, transições, `flowStart` (`clearFlowStart: true`), `liveControl`, **Nova tela** / **Duplicar tela**.
-- [usePrototypeInput.ts](usePrototypeInput.ts) — ponteiro (arraste 8 px, hover, press), `AFTER_TIMEOUT` e ativação (`Enter`/`Space`).
+- [usePrototypeInput.ts](usePrototypeInput.ts) — ponteiro (arraste 8 px com retorno antes da metade, salvo gesto rápido, hover, press), `AFTER_TIMEOUT` e ativação (`Enter`/`Space`).
 - [LiveControls.tsx](LiveControls.tsx) — controles HTML nativos (setas/`Home`/`End` em `tabs`) com estado temporário.
 
 ## Invariantes críticos

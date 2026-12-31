@@ -190,6 +190,20 @@ export function screenDisplacement(trail: FigNode[], destination: FigNode) {
   return { x: to.x - from.x, y: to.y - from.y };
 }
 
+/** Movement counts as a flick only within this window before the release, in milliseconds. */
+export const FLICK_WINDOW = 100;
+/** Pixels per millisecond toward the destination. */
+const FLICK_SPEED = 0.5;
+
+/** Whether releasing a drag goes on to its destination. `distance` is signed, like the pointer positions. */
+export function completesDrag(progress: number, distance: number, moves: { at: number; time: number }[], releasedAt: number): boolean {
+  if (progress >= 0.5) return true;
+  const recent = moves.filter((move) => releasedAt - move.time <= FLICK_WINDOW);
+  if (!recent.length) return false;
+  const travel = (recent.at(-1)!.at - recent[0].at) * Math.sign(distance);
+  return travel / Math.max(1, releasedAt - recent[0].time) >= FLICK_SPEED;
+}
+
 /** How far a layer of the instance moves when the instance changes to another variant. */
 export function displacement(screen: FigNode, hostId: string, layerId: string, destinationId: string, doc: Components): { x: number; y: number } {
   const next = counterpartTrail(screen, hostId, layerId, destinationId, doc);
