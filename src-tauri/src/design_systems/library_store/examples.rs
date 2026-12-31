@@ -1034,6 +1034,7 @@ mod tests {
         let mut store = Store {
             path: data.path().join("library.json"),
             origins: data.path().join("origins.json"),
+            inherited: None,
             config_revision: "first".into(),
             scope: "project-profile".into(),
             revisions: [("@one".into(), "a".into()), ("@two".into(), "a".into())].into(),

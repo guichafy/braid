@@ -138,6 +138,8 @@ pub struct LibraryState {
 struct Store {
     path: PathBuf,
     origins: PathBuf,
+    /// The project's origins, which a copy reads until it writes its own.
+    inherited: Option<PathBuf>,
     config_revision: String,
     revisions: BTreeMap<String, String>,
     scope: String,
@@ -227,11 +229,17 @@ impl Store {
             })?
             .canonicalize()
             .map_err(|_| storage_error())?;
-        // Only the preferences: what is read below is of the open folder.
+        // A copy shares the choices and the index of its project. The origins tell where each file
+        // on disk came from, so a copy has its own, next to its task.
         let of = task::project_of_in(&data.join(task::FOLDER), &repo);
         let project = digest(of.as_os_str().as_encoded_bytes());
         let scope = digest(format!("{project}:{}", ws.active_ds().id).as_bytes());
         let path = data.join("component-library-v1").join(project);
+        let shared = path.join("origins.json");
+        let (origins, inherited) = match repo.parent() {
+            Some(task) if *of != *repo => (task.join("origins.json"), Some(shared)),
+            _ => (shared, None),
+        };
         let mut revisions = BTreeMap::new();
         let mut config_revision = String::new();
         if let Some(mut config) =
@@ -251,7 +259,8 @@ impl Store {
             revisions,
             config_revision,
             path: path.join(format!("{scope}.json")),
-            origins: path.join("origins.json"),
+            origins,
+            inherited,
             scope,
         })
     }
@@ -351,7 +360,11 @@ impl Store {
         changed_paths: &BTreeSet<String>,
     ) -> AppResult<LibraryState> {
         let mut library = self.read()?;
-        let saved: BTreeMap<String, String> = match std::fs::read(&self.origins) {
+        let origins = match &self.inherited {
+            Some(shared) if matches!(self.origins.try_exists(), Ok(false)) => shared,
+            _ => &self.origins,
+        };
+        let saved: BTreeMap<String, String> = match std::fs::read(origins) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| storage_error())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(_) => return Err(storage_error()),
@@ -608,6 +621,54 @@ mod tests {
             (store.path, store.scope)
         };
         assert_eq!(open(&copy), open(&project));
+    }
+
+    #[test]
+    fn a_copy_keeps_its_own_origins() {
+        let temp = tempdir().unwrap();
+        let data = temp.path().canonicalize().unwrap();
+        let project = data.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let copy = crate::workspace::task::copy_of(&data, &project);
+        let path = "button.tsx";
+        let key = r#"["button.tsx","Button","named"]"#;
+        let code = "export function Button(){return <button/>}";
+        let open = |repo: &Path, source: &str| {
+            std::fs::write(repo.join(path), source).unwrap();
+            let mut ws = WorkspaceState::empty();
+            Repository::load(repo.into()).unwrap().apply(&mut ws);
+            (Store::open(&data, &ws).unwrap(), ws)
+        };
+        let installed = |item| Evidence {
+            item,
+            path,
+            origin: Origin::Installed,
+        };
+
+        let (of_project, ws) = open(&project, code);
+        of_project
+            .reconcile(&ws, &[installed("@shadcn/button")])
+            .unwrap();
+        let saved = std::fs::read(&of_project.origins).unwrap();
+
+        let (of_copy, ws) = open(&copy, code);
+        assert_eq!(of_copy.state(&ws).unwrap().installs[key], "@shadcn/button");
+
+        of_copy
+            .reconcile(&ws, &[installed("@team/button")])
+            .unwrap();
+        let (of_copy, ws) = open(&copy, "export function Switch(){return <button/>}");
+        of_copy.state(&ws).unwrap();
+        assert_eq!(std::fs::read(&of_project.origins).unwrap(), saved);
+
+        let own = std::fs::read(&of_copy.origins).unwrap();
+        assert_ne!(own, saved);
+        let (of_project, ws) = open(&project, code);
+        assert_eq!(
+            of_project.state(&ws).unwrap().installs[key],
+            "@shadcn/button"
+        );
+        assert_eq!(std::fs::read(&of_copy.origins).unwrap(), own);
     }
 
     #[test]
