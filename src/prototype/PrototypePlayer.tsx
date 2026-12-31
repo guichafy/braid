@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, PanelLeft, Pin, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Maximize, Minimize, PanelLeft, Pin, RotateCcw, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
 import { DomSvgRenderer, rgbaToCss } from "../canvas/DomSvgRenderer";
-import { afterSwap, back, canPlay, framesIn, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, shownFrame, shownScreen, start, startingScreen, startsOf, stepTo, transitionFrames, type Hotspot, type Playback } from "../lib/prototype";
+import { afterSwap, back, canPlay, framesIn, hotspotsOf, linkedLayers, prototypeWarnings, screenOf, screensOf, setVariable, shownFrame, shownScreen, start, startingScreen, startsOf, stepTo, transitionFrames, type Hotspot, type Playback, type PlaybackEntry } from "../lib/prototype";
+import { controlVariables } from "../lib/prototypeState";
 import type { FigNode, ParsedFigDocument } from "../types";
 import { addControls, type ControlValue, type PlayableLayer } from "./LiveControls";
 import { pageScreens, presentationScale, presentationScreens, transitionArea, type PresentationScale } from "../lib/presentation";
@@ -10,6 +11,7 @@ import { PlaybackOverlay } from "./PlaybackOverlay";
 import { LinkBanner } from "./LinkBanner";
 import { DeviceBar } from "./DeviceBar";
 import { PlayerDrawer } from "./PlayerDrawer";
+import { StatePanel } from "./StatePanel";
 import { usePlaybackScroll } from "./usePlaybackScroll";
 import { fileDevice, turned } from "./presentationLayout";
 import { usePresentationLayout } from "./usePresentationLayout";
@@ -39,6 +41,7 @@ const scales: [PresentationScale, string][] = [
 const hintModes: [string, string][] = [["click", "Dicas ao clicar"], ["always", "Sempre mostrar dicas"], ["never", "Sem dicas"]];
 const nextOf = <T,>(options: [T, string][], value: T) => options[(options.findIndex(([id]) => id === value) + 1) % options.length][0];
 
+const LOG_SIZE = 20;
 const NO_HOTSPOTS: Map<string, Hotspot> = new Map();
 const headerButton = "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-body hover:bg-hover hover:text-ink disabled:hover:bg-transparent";
 const compactButton = "grid size-8 shrink-0 place-items-center rounded-md text-body hover:bg-hover hover:text-ink disabled:hover:bg-transparent";
@@ -57,13 +60,20 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const fading = useRef<HTMLDivElement>(null);
   const focused = useRef<string | null>(null);
   const [origin, setOrigin] = useState(startId);
-  const [state, setState] = useState(() => start(startId));
+  const [log, setLog] = useState<PlaybackEntry[]>([]);
+  // A timer or a drag can repeat the same failure many times.
+  const record = (entry: PlaybackEntry) => setLog((old) => (
+    JSON.stringify(entry) === JSON.stringify(old.at(-1)) ? old : [...old, entry].slice(-LOG_SIZE)));
+  const [state, setState] = useState<Playback>(() => ({ ...start(startId), record }));
   const [deviceId, setDeviceId] = useState("");
   const [customSize, setCustomSize] = useState({ width: 390, height: 844 });
   const [onSide, setOnSide] = useState(false);
   const drawerId = useId();
   const drawerButton = useRef<HTMLButtonElement>(null);
   const [drawer, setDrawer] = useState(false);
+  const statePanelId = useId();
+  const stateButton = useRef<HTMLButtonElement>(null);
+  const [statePanel, setStatePanel] = useState(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [closing, setClosing] = useState<Playback["overlays"][number]>();
   /** Open overlays whose entrance has ended. One can cover another that is still coming in. */
@@ -113,6 +123,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const { fullscreen, fullscreenError, toggleFullscreen, onFullscreenCancel } = usePresentationFullscreen(!pinned);
   const [hidden, setHidden] = useState(false);
   const showDrawer = drawer && !pinned && !hidden;
+  const showState = statePanel && !pinned && !hidden;
   const [preferredScale, setPreferredScale] = useState<PresentationScale>("auto");
   const mode = pinned ? "auto" : preferredScale;
   const [hints, setHints] = useState("click");
@@ -143,10 +154,13 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const [values, setValues] = useState<Record<string, ControlValue>>({});
   const hotspotsFor = (screen: FigNode) => {
     const layers = new Map<string, PlayableLayer>(hotspotsOf(screen, screens, doc));
-    addControls(layers, screen, values, (id, value) => setValues((old) => ({ ...old, [id]: value })));
+    addControls(layers, screen, {
+      values, setValue: (id, value) => setValues((old) => ({ ...old, [id]: value })),
+      variableOf: controlVariables(doc, state.local), setVariable: (id, value) => apply((old) => setVariable(old, doc, id, value)),
+    });
     return layers;
   };
-  const baseHotspots = useMemo(() => layout ? hotspotsFor(layout) : NO_HOTSPOTS, [layout, screens, doc, values]);
+  const baseHotspots = useMemo(() => layout ? hotspotsFor(layout) : NO_HOTSPOTS, [layout, screens, doc, values, state.local]);
 
   const sequence = useMemo(() => presentationScreens(doc, state.current), [doc, state.current]);
   const index = sequence.findIndex((screen) => screen.id === state.current);
@@ -184,7 +198,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     }
     setOrigin(screenId);
     setValues({});
-    apply((old) => ({ ...start(screenId), step: old.step + 1, swaps: old.swaps + 1 }));
+    setLog([]);
+    apply((old) => ({ ...start(screenId), record, step: old.step + 1, swaps: old.swaps + 1 }));
   };
 
   const shortcuts: Record<string, () => void> = {
@@ -212,6 +227,13 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     setDrawer(false);
   };
 
+  const closeState = () => {
+    stateButton.current!.focus();
+    setStatePanel(false);
+  };
+
+  const closePanel = showDrawer ? closeDrawer : showState && closeState;
+
   const closePreview = () => {
     trigger.current?.focus({ preventScroll: true });
     onClose();
@@ -227,9 +249,11 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
 
   useLayoutEffect(() => {
     if (!state.step || settledStep === state.step || pending) return;
-    // The layer that had the focus is gone with its screen.
-    if (focusPlayer.current && (!dialog.current!.contains(document.activeElement)
-      || leaving.current?.contains(document.activeElement))) stage.current!.focus({ preventScroll: true });
+    // The layer that had the focus is gone with its screen, or the list of flows with its last choice.
+    const active = document.activeElement;
+    if (focusPlayer.current ? !dialog.current!.contains(active) || leaving.current?.contains(active) : dialog.current!.open && active === document.body) {
+      stage.current!.focus({ preventScroll: true });
+    }
     const frames = state.motion && !reducedMotion() ? transitionFrames(state.motion.link, state.motion.reverse) : null;
     if (!frames || !entering.current || !leaving.current) {
       setSettledStep(state.step);
@@ -341,14 +365,16 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       onClose={(event) => { if (!pinned && !event.currentTarget.open) onClose(); }}
       onPaste={(event) => event.stopPropagation()}
       onCancel={(event) => {
-        if (!hidden) return onFullscreenCancel(event);
+        if (!hidden && !closePanel) return onFullscreenCancel(event);
         event.preventDefault();
-        showControls(true);
+        // The key does not reach the player when the layer that had the focus is gone.
+        if (closePanel) closePanel();
+        else showControls(true);
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
         // Without its default, the key does not cancel the dialog.
-        const closeFirst = pinned ? closePreview : showDrawer && closeDrawer;
+        const closeFirst = pinned ? closePreview : closePanel;
         if (closeFirst && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
           closeFirst();
@@ -452,6 +478,9 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
               onChange={(event) => changeHints(event.target.value)}>
               {hintModes.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
+            <button ref={stateButton} type="button" className={headerButton} aria-label="Estado" title="Estado da reprodução"
+              aria-expanded={statePanel} aria-controls={statePanel ? statePanelId : undefined}
+              onClick={() => (statePanel ? closeState() : setStatePanel(true))}><SlidersHorizontal size={16} /></button>
             <button type="button" className={headerButton} aria-label="Fixar prévia" title="Fixar prévia"
               onClick={() => onPin(true)}><Pin size={16} /></button>
             <button type="button" className={headerButton} aria-label="Ocultar controles" title="Ocultar controles (⌘\ ou Ctrl+\)"
@@ -486,7 +515,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
       </>}
       {fullscreenError && <p role="alert" className="bg-panel p-2 text-center text-xs">{fullscreenError}</p>}
       {(layoutError || overlayLayout.error) && <p role="alert" className="bg-panel p-2 text-center text-xs">{overlayLayout.error ?? layoutError}</p>}
-      <div className={`relative min-h-0 flex-1 ${pinned ? "m-2" : hidden ? "" : showDrawer ? "m-6 ml-76" : "m-6"}`}>
+      <div className={`relative min-h-0 flex-1 ${pinned ? "m-2" : hidden ? "" : `m-6 ${showDrawer ? "ml-76" : ""} ${showState ? "mr-92" : ""}`}`}>
         {drawer && (
           <PlayerDrawer id={drawerId} hidden={!showDrawer} flows={flows} screens={page ? pageScreens(page) : []} origin={origin} current={state.current}
             onStart={restart} />
@@ -528,6 +557,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
           {state.overlays.map((entry, index) => overlay(entry, `${index}-${entry.screenId}`))}
           {closing && overlay(closing, "closing", true)}
         </div>
+        {statePanel && <StatePanel id={statePanelId} hidden={!showState} doc={doc} state={state} screen={current} log={log} apply={apply} />}
       </div>
       <LinkBanner link={state.url} onDismiss={() => {
         stage.current!.focus({ preventScroll: true });

@@ -239,7 +239,8 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
     const waiting = event.repeat || !!returning.current || !!press.current?.drag;
     let taken = false;
     apply((old) => {
-      const next = fireKey(old, doc, event);
+      // While it waits, the key only tells whether it is taken.
+      const next = fireKey(waiting ? { ...old, record: undefined } : old, doc, event);
       taken = !!next;
       return waiting ? old : next ?? old;
     });

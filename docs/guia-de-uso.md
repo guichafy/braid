@@ -174,7 +174,8 @@ Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da c
 - Abra **Fluxos e telas**, no início da barra, para ver os fluxos do arquivo, com a descrição que vem do Figma, e as telas visíveis da página, sem contar conjuntos de variantes. Escolher um fluxo ou uma tela recomeça a reprodução ali, com o histórico vazio, e **Reiniciar** passa a voltar para esse ponto. O painel começa fechado e reduz o palco em vez de cobri-lo.
 - Em **Escala**, escolha **Automática**, **100%**, **Ajustar à largura** ou **Caber na janela**. A opção automática mantém páginas longas roláveis.
 - Em **Dicas de clique**, escolha se as áreas clicáveis ficam destacadas sempre, ao clicar fora delas ou nunca. A navegação por teclado continua disponível.
-- Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois fecha **Fluxos e telas**, sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
+- Abra **Estado** para ver e mudar as variáveis e os modos durante a reprodução, com o motivo das ações canceladas. O documento não muda. Veja [como acompanhar o estado](grid-e-prototipos.md#acompanhar-o-estado-da-reprodução).
+- Use **Tela cheia** para ocupar o monitor e **Ocultar controles** para retirar a barra. **Esc** primeiro recupera os controles ocultos, depois fecha **Fluxos e telas** e **Estado**, sai da tela cheia e, por fim, fecha a reprodução. Ao fechar, a janela recupera o modo anterior.
 - Abra os **avisos de compatibilidade** para localizar camadas com destinos inválidos, ações sem suporte e transições aproximadas. O inspetor e a prévia verificam se as variáveis, coleções e modos existem no documento ou nas bibliotecas abertas. Depois de uma condição, o diagnóstico verifica os destinos em cada tela possível, sem executar expressões. O inspetor verifica cada tela como se a reprodução começasse nela. A prévia parte da tela, dos overlays e do histórico que já estão abertos, por isso o aviso de um overlay pode mudar conforme a tela que está embaixo dele. Se a sequência executada tiver uma referência inválida, a reprodução cancela toda a sequência.
 
 | Tecla | O que faz |
@@ -185,7 +186,7 @@ Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da c
 | **Z** | Passa para a próxima opção de **Escala** |
 | **H** | Passa para a próxima opção de **Dicas de clique** |
 | **⌘\\** ou **Ctrl+\\** | Oculta ou mostra os controles |
-| **Esc** | Mostra os controles, fecha **Fluxos e telas**, sai da tela cheia ou fecha a reprodução, nessa ordem |
+| **Esc** | Mostra os controles, fecha **Fluxos e telas**, fecha **Estado**, sai da tela cheia ou fecha a reprodução, nessa ordem |
 
 Os atalhos não funcionam na prévia fixa, nem enquanto o foco está em um campo, em uma lista ou em um controle interativo. Se uma ligação da tela ou do overlay aberto usa a mesma tecla, a ligação tem prioridade. **Esc** é sempre da reprodução.
 

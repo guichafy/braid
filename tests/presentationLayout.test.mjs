@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyPresentationBoxes, deviceSide, fileDevice, preparePresentation, turned } from "../src/prototype/presentationLayout.ts";
+import { applyPresentationBoxes, deviceSide, fileDevice, preparePresentation, sameLayers, turned } from "../src/prototype/presentationLayout.ts";
 import { registerTypography } from "../src/lib/textLayout.ts";
 
 const frame = (fields = {}) => ({
@@ -147,4 +147,13 @@ test("the rotation saved in the file only sets the starting orientation of its d
 test("a custom size accepts the same sides as the device of a file", () => {
   assert.deepEqual(["1", "390", " 412.5 ", "16384"].map(deviceSide), [1, 390, 412.5, 16384]);
   for (const text of ["", " ", "0", "0.5", "-390", "16385", "Infinity", "1e9", "abc"]) assert.equal(deviceSide(text), null, text);
+});
+
+test("boxes fit another copy of a screen only while it has the same visible layers", () => {
+  const screen = frame({ id: "a", children: [frame({ id: "b", children: [frame({ id: "c" })] }), frame({ id: "d", visible: false, children: [frame({ id: "e" })] })] });
+  const [box, hidden] = screen.children;
+  const copy = (...children) => ({ ...screen, children });
+  assert.equal(sameLayers(screen, { ...copy({ ...box, x: 9, opacity: 0.5 }, { ...hidden, children: [] }), width: 1 }), true);
+  for (const other of [{ ...screen, id: "z" }, copy(box), copy(box, { ...hidden, visible: true }), copy({ ...box, children: [] }, hidden),
+    copy({ ...box, children: [frame({ id: "b/c" })] }, hidden)]) assert.equal(sameLayers(screen, other), false);
 });

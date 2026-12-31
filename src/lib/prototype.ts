@@ -1,5 +1,5 @@
 import { supportsEasing, supportsTransition } from "../prototype/motion.ts";
-import { applyLocalState, boundVariants, executeActions, hasStateActions, stateWarnings, swapsBound, type Gestures, type LocalState } from "./prototypeState.ts";
+import { applyLocalState, boundVariants, executeActions, hasStateActions, stateWarnings, swapsBound, unmatchedVariants, withMode, withValue, type Gestures, type LocalState } from "./prototypeState.ts";
 import { displacement, layerTrail, materialize, successor, swapHost, type Components, type Variants } from "./interactive.ts";
 import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
 
@@ -319,9 +319,18 @@ interface Held {
   chose: boolean;
 }
 
+/** An action that ran, or the reason why it was cancelled. */
+export interface PlaybackEntry {
+  layer: string;
+  action: string;
+  reason?: string;
+}
+
 /** Playback lives only in memory. Reproducing a prototype never edits the document. */
 export interface Playback {
   local?: LocalState;
+  /** Hears about each action. It is not part of the result, because a cancelled action has to leave the playback as it was. */
+  record?: (entry: PlaybackEntry) => void;
   current: string;
   history: { screenId: string; link: PrototypeLink }[];
   overlays: { screenId: string; link: PrototypeLink; layerId: string }[];
@@ -334,6 +343,8 @@ export interface Playback {
   /** Changes on every navigation, even when a screen links to itself. */
   step: number;
   variants: Variants;
+  /** Instances in `variants` whose bound property was last chosen by a swap that stays, and not by their variables. */
+  chosen: string[];
   held: Held[];
   /** The variants on screen before the last swap, which fade out over the new ones. */
   fade: { variants: Variants; link: PrototypeLink; hostId: string } | null;
@@ -342,13 +353,18 @@ export interface Playback {
 }
 
 export function start(screenId: string): Playback {
-  return { current: screenId, history: [], overlays: [], overlayStep: 0, motion: null, step: 0, variants: {}, held: [], fade: null, swaps: 0 };
+  return { current: screenId, history: [], overlays: [], overlayStep: 0, motion: null, step: 0, variants: {}, chosen: [], held: [], fade: null, swaps: 0 };
 }
 
 /** Another screen comes in. The variants held by the pointer go back before the screen leaves. */
 function leave(state: Playback): Playback {
   const variants = { ...state.variants };
-  for (const held of [...state.held].reverse()) if (variants[held.hostId] === held.to) restore(variants, held);
+  for (const held of [...state.held].reverse()) {
+    if (variants[held.hostId] !== held.to) continue;
+    restore(variants, held);
+    // The layers of the variant that leaves are `<instance>/<layer>`.
+    for (const id of Object.keys(variants)) if (id.startsWith(held.hostId + "/")) delete variants[id];
+  }
   return { ...state, variants, held: [], fade: null, scrollTo: undefined, overlayExit: undefined };
 }
 
@@ -437,11 +453,8 @@ function show(state: Playback, doc: Components, before: FigNode, variants: Recor
   };
 }
 
-/**
- * The variables write in `variants` as a swap does, below the gestures that are still held, so the last one to write wins.
- * The layers that leave with a variant take their variants and their gestures with them.
- */
-function withLocal(state: Playback, doc: Components, local: LocalState): Playback {
+/** The variants under the gestures that are on screen, and what these gestures chose. */
+function beneath(state: Playback) {
   const variants = { ...state.variants };
   const gestures: Gestures = new Map();
   const active = new Set<Held>();
@@ -451,23 +464,47 @@ function withLocal(state: Playback, doc: Components, local: LocalState): Playbac
     gestures.set(item.hostId, { below: item.below, chose: item.chose || !!gestures.get(item.hostId)?.chose });
     active.add(item);
   }
+  // A swap is over when its variant leaves, and the variables can write in the same instance later.
+  const swapped = new Set(state.chosen.filter((id) => Object.hasOwn(variants, id)));
+  return { variants, gestures, active, swapped };
+}
+
+/** The variant that the document has in an instance of `shown`, inside the variants that are around it now. */
+function savedVariant(screen: FigNode, shown: FigNode, doc: Components, hostId: string): string | undefined {
+  const around = layerTrail(shown, hostId).slice(0, -1).flatMap(({ id, instanceRef }) => (instanceRef?.symbolId ? [[id, instanceRef.symbolId]] : []));
+  return layerTrail(materialize(screen, doc, Object.fromEntries(around)), hostId).at(-1)?.instanceRef?.symbolId ?? undefined;
+}
+
+/**
+ * The variables write in `variants` as a swap does, below the gestures that are still held, so the last one to write wins.
+ * When the person restores them, the variants that they wrote go away instead.
+ * The layers that leave with a variant take their variants and their gestures with them.
+ */
+function withLocal(state: Playback, doc: Components, local: LocalState, restoring = false): Playback {
+  const { variants, gestures, active, swapped } = beneath(state);
   // A screen that is not open only matters when it has a variant to update.
   const open = [state.current, ...state.overlays.map((item) => item.screenId)];
-  const swapped = new Set(Object.keys(variants).map((id) => id.split("/")[0]));
-  const screens = screensOf(doc).filter((screen) => open.includes(screen.id) || (swapped.size && layerIds(screen).some((id) => swapped.has(id))));
+  const changed = new Set(Object.keys(variants).map((id) => id.split("/")[0]));
+  const screens = screensOf(doc).filter((screen) => open.includes(screen.id) || (changed.size && layerIds(screen).some((id) => changed.has(id))));
   const frames = (playback: Playback) => screens.map((screen) => shownFrame(doc, playback, screen.id)!);
   const before = frames(state);
-  const bound = new Map(before.flatMap((frame) => boundVariants(frame, doc, state.local, local, gestures)).map((item) => [item.hostId, item]));
-  for (const item of bound.values()) if (item.next) variants[item.hostId] = item.next;
+  const bound = new Map(before.flatMap((frame, i) => boundVariants(frame, doc, state.local, local, gestures, restoring
+    ? (hostId) => (swapped.has(hostId) ? undefined : savedVariant(screens[i], frame, doc, hostId)) : undefined)).map((item) => [item.hostId, item]));
+  for (const { hostId, next, saved } of bound.values()) {
+    if (next && next === saved) delete variants[hostId];
+    else if (next) variants[hostId] = next;
+  }
   const chosen = new Set<string>();
-  const next: Playback = { ...state, local, variants, held: state.held.map((item) => {
+  const values = Object.keys({ ...local.values, ...local.modes }).length ? local : undefined;
+  const kept = [...swapped].filter((id) => !bound.get(id)?.next || !bound.get(id)!.found);
+  const next: Playback = { ...state, local: values, variants, chosen: kept, held: state.held.map((item) => {
     const change = bound.get(item.hostId);
     if (!active.has(item)) return change?.next ? { ...item, to: "" } : item;
     const from = variants[item.hostId];
     // A gesture also keeps what the ones below it chose.
     if (item.chose) chosen.add(item.hostId);
     const to = variants[item.hostId] = (!chosen.has(item.hostId) && change?.follow(item.to)) || item.to;
-    return { ...item, from, below: from ?? item.below, to };
+    return { ...item, from, below: from ?? change?.next ?? item.below, to };
   }) };
   const left = new Set(frames(next).flatMap(layerIds));
   const gone = new Set(before.flatMap(layerIds).filter((id) => !left.has(id)));
@@ -482,24 +519,81 @@ function withLocal(state: Playback, doc: Components, local: LocalState): Playbac
   };
 }
 
+function layersOf(node: FigNode): FigNode[] {
+  return [node, ...node.children.flatMap(layersOf)];
+}
+
 function layerIds(node: FigNode): string[] {
   return [node.id, ...node.children.flatMap(layerIds)];
 }
 
-function run(state: Playback, doc: Components, screen: FigNode, { layerId, link, hostId }: Action): Playback {
+/** What the person chose for a variable, or `undefined` to give it back its initial value. */
+export function setVariable(state: Playback, doc: Components, id: string, value: unknown): Playback {
+  const local = withValue(doc, state.local, id, value);
+  return local ? withLocal(state, doc, local, value === undefined) : state;
+}
+
+export function setMode(state: Playback, doc: Components, collection: string, mode: string): Playback {
+  const local = withMode(doc, state.local, collection, mode);
+  return local ? withLocal(state, doc, local) : state;
+}
+
+/** The variables and the modes go back to the ones of the document. The screens, the overlays and the swaps stay. */
+export function restoreValues(state: Playback, doc: Components): Playback {
+  return state.local ? withLocal(state, doc, { values: {}, modes: {} }, true) : state;
+}
+
+export interface InspectedVariant {
+  id: string;
+  name: string;
+  variant: string;
+  /** Why the variables do not lead to a variant. The instance then keeps this one. */
+  problem?: string;
+}
+
+/** Instances of the open screens that do not show the variant of the document, or that cannot follow their variables. */
+export function inspectVariants(doc: Components, state: Playback): InspectedVariant[] {
+  return [state.current, ...state.overlays.map((item) => item.screenId)].flatMap((screenId) => {
+    const authored = screensOf(doc).find((item) => item.id === screenId);
+    const shown = shownFrame(doc, state, screenId);
+    if (!authored || !shown) return [];
+    const saved = new Map(layersOf(authored).map((node) => [node.id, node.instanceRef?.symbolId]));
+    const problems = unmatchedVariants(shown, doc, state.local);
+    return layersOf(shown).flatMap((node) => {
+      const swapped = saved.has(node.id) ? saved.get(node.id) !== node.instanceRef?.symbolId : Object.hasOwn(state.variants, node.id);
+      return node.instanceRef && (swapped || problems.has(node.id))
+        ? [{ id: node.id, name: node.name, variant: node.instanceRef.componentName ?? "", problem: problems.get(node.id) }] : [];
+    });
+  });
+}
+
+function run(state: Playback, doc: Components, screen: FigNode, action: Action): Playback {
+  let reason: string | undefined;
+  const next = perform(state, doc, screen, action, (problem) => { reason = problem; });
+  if (reason || next !== state) state.record?.({ layer: layerTrail(screen, action.layerId).at(-1)!.name, action: actionName(action.link.action), reason });
+  return next;
+}
+
+function perform(state: Playback, doc: Components, screen: FigNode, { layerId, link, hostId }: Action, onCancel: (reason: string) => void): Playback {
   if (hasStateActions(link)) {
     const modes = Object.assign({}, ...layerTrail(screen, layerId).map((node) => node.activeModes));
-    const result = executeActions(doc, link, state.local, modes);
+    const result = executeActions(doc, link, state.local, modes, onCancel);
     if (!result) return state;
     let next = !result.state || result.state === state.local ? state : withLocal(state, doc, result.state);
     for (const nav of result.navigations) {
       const active = shownScreen(doc, next);
-      if (!active) return state;
+      if (!active) {
+        onCancel("A tela aberta pela sequência não foi encontrada.");
+        return state;
+      }
       // The variant that had the layer may be gone, and its instance answers in its place.
       const source = layerTrail(screen, layerId).reverse().find((layer) => contains(active, layer.id));
       const action = resolveAction(active, source?.id ?? layerId, nav, doc);
-      if (typeof action === "string") return state;
-      next = run(next, doc, active, action);
+      if (typeof action === "string") {
+        onCancel(action);
+        return state;
+      }
+      next = perform(next, doc, active, action, onCancel);
     }
     return next;
   }
@@ -508,9 +602,16 @@ function run(state: Playback, doc: Components, screen: FigNode, { layerId, link,
   const host = layerTrail(screen, hostId).at(-1)!;
   const below = host.instanceRef!.symbolId!;
   if (below === to) return state;
-  const held = TEMPORARY.includes(link.trigger)
-    ? [...state.held, { layerId, link, hostId, from: state.variants[hostId], below, to, chose: swapsBound(doc, host, below, to) }] : state.held;
-  return show(state, doc, screen, { ...state.variants, [hostId]: to }, held, hostId, link);
+  const chose = swapsBound(doc, host, below, to);
+  const variants = { ...state.variants, [hostId]: to };
+  if (TEMPORARY.includes(link.trigger)) {
+    return show(state, doc, screen, variants, [...state.held, { layerId, link, hostId, from: state.variants[hostId], below, to, chose }], hostId, link);
+  }
+  // What a gesture under it chose stays with the swap.
+  const { gestures, swapped } = beneath(state);
+  const others = state.chosen.filter((id) => id !== hostId);
+  return { ...show(state, doc, screen, variants, state.held, hostId, link),
+    chosen: chose || gestures.get(hostId)?.chose || swapped.has(hostId) ? [...others, hostId] : others };
 }
 
 /** After a swap, the layer that took the place of a replaced one, so that the keyboard focus can follow it. */

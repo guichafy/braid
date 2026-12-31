@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canPlay, fireAt, fireKey, hotspotsOf, newLink, prototypeWarnings, releaseHeld, shownFrame, shownScreen, start, timersOf } from "../src/lib/prototype.ts";
-import { executeActions } from "../src/lib/prototypeState.ts";
+import { canPlay, fireAt, fireKey, hotspotsOf, inspectVariants, newLink, prototypeWarnings, releaseHeld, restoreValues, setMode, setVariable, shownFrame, shownScreen, start, stepTo, timersOf } from "../src/lib/prototype.ts";
+import { controlVariables, executeActions, inspectState } from "../src/lib/prototypeState.ts";
 
 const guid = (localID) => ({ sessionID: 1, localID });
 const alias = (id) => ({ value: { alias: { guid: guid(id) } } });
@@ -590,9 +590,10 @@ function stateful(value = "Default", fields = {}) {
       ...["Default", "Hover", "Pressed", "Nope"].map((name, i) => node(60 + i, { name, interactions: [link(set(17, text(name)))] })),
       node(64, { interactions: [link(increment)] }), node(65, { interactions: [newLink("1:6")] }),
     ] }), node(6, { children: [host(51), node(66, { interactions: [{ ...newLink(null), action: "BACK" }] }),
-      node(67, { interactions: [link(set(17, text("Pressed")))] }), node(68, { interactions: [link(set(17, text("Nope")))] })] })] })] };
+      node(67, { interactions: [link(set(17, text("Pressed")))] }), node(68, { interactions: [link(set(17, text("Nope")))] }),
+      node(69, { interactions: [{ ...newLink("1:2"), source: { actions: [{ transitionResetInteractiveComponents: true }] } }] })] })] })] };
   const before = structuredClone(file);
-  const at = { Default: 60, Hover: 61, Pressed: 62, Nope: 63, unrelated: 64, leave: 65, back: 66, "Pressed elsewhere": 67, "Nope elsewhere": 68 };
+  const at = { Default: 60, Hover: 61, Pressed: 62, Nope: 63, unrelated: 64, leave: 65, back: 66, "Pressed elsewhere": 67, "Nope elsewhere": 68, "back with a reset": 69 };
   return {
     fire: (state, trigger, id = 50) => fireAt(state, file, "1:" + id, trigger),
     act: (state, ...names) => names.reduce((next, name) => {
@@ -670,11 +671,11 @@ test("a gesture that chose the bound property keeps winning after its variable h
 });
 
 /** An instance with `Checked` bound to a boolean variable. `Look` is free, and `swap` goes to any variant from any trigger. */
-function checkbox(bindings = { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value: alias(13) }] } } }) {
+function checkbox(bindings = { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value: alias(13) }] } } }, saved = "false/Rest") {
   const looks = ["Rest", "Hover", "Press"];
   const all = [false, true].flatMap((checked) => looks.map((look) => `${checked}/${look}`));
   const id = (variant) => 81 + all.indexOf(variant);
-  const host = node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:81" }, children: [node(150, { name: "Box" })],
+  const host = node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:" + id(saved) }, children: [node(150, { name: "Box" })],
     variableBindings: bindings });
   const file = { ...doc, variables: [...doc.variables.filter((item) => item.id !== "1:13"), variable(13, "checked", "BOOLEAN", false)],
     internalSets: [node(80, { isComponentSet: true, children: all.map((variant) => node(id(variant), { nodeType: "SYMBOL",
@@ -689,6 +690,8 @@ function checkbox(bindings = { VARIANT_PROPERTIES: { mapValue: { values: [{ key:
     },
     toggle: (state) => fireAt(state, file, "1:60", "ON_CLICK"),
     unrelated: (state) => fireAt(state, file, "1:61", "ON_CLICK"),
+    restore: (state) => restoreValues(state, file),
+    restoreOne: (state) => setVariable(state, file, "1:13", undefined),
     release: (state, trigger) => releaseHeld(state, file, trigger),
     shown: (state) => all[Number(shownScreen(file, state).children[0].instanceRef.symbolId.slice(2)) - 81],
   };
@@ -719,22 +722,41 @@ test("a gesture that ends under another one leaves nothing behind", () => {
 });
 
 test("in any order of gestures, lasting swaps and variable actions, the last one to write wins", () => {
-  const { all, swap, toggle, unrelated, release, shown } = checkbox();
   let seed = 158;
   const random = (count) => (seed = (seed * 48271) % 2147483647) % count;
   const checked = (variant, value) => `${value}/${variant.split("/")[1]}`;
-  for (let round = 0; round < 150; round++) {
+  // The variable starts as false, and the instance can be saved as checked anyway.
+  for (const saved of ["false/Rest", "true/Rest"]) for (let round = 0; round < 150; round++) {
+    const { all, swap, toggle, unrelated, restore, restoreOne, release, shown } = checkbox(undefined, saved);
     // `replaced` has the gestures that a lasting swap took off the screen before they ended.
-    let [state, value, rest, held, replaced] = [start("1:2"), false, all[0], [], []];
+    let [state, value, rest, held, replaced] = [start("1:2"), false, saved, [], []];
+    // Whether a lasting swap, and not the variable, was the last one to choose the bound property.
+    let swapped = false;
+    let [changed, others] = [false, false];
     const steps = [];
     for (let step = 0; step < 14; step++) {
-      const trigger = ["ON_HOVER", "ON_PRESS", "ON_CLICK", "toggle", "unrelated"][random(5)];
+      const trigger = ["ON_HOVER", "ON_PRESS", "ON_CLICK", "toggle", "unrelated", "restore", "restoreOne"][random(7)];
       const now = held.at(-1)?.to ?? rest;
       const to = all[random(all.length)];
-      if (trigger === "unrelated") state = unrelated(state);
-      else if (trigger === "toggle") {
+      if (trigger === "unrelated") {
+        state = unrelated(state);
+        others = true;
+      } else if (trigger.startsWith("restore")) {
+        const next = trigger === "restore" ? restore(state) : restoreOne(state);
+        const nothing = !changed && !(trigger === "restore" && others);
+        assert.equal(next === state, nothing, steps.join(", "));
+        if (nothing) continue;
+        [state, value, changed] = [next, false, false];
+        if (trigger === "restore") others = false;
+        if (!swapped) {
+          const initial = saved.split("/")[0];
+          rest = checked(rest, initial);
+          held.forEach((item, i) => { if (!held.slice(0, i + 1).some((other) => other.chose)) item.to = checked(item.to, initial); });
+        }
+      } else if (trigger === "toggle") {
         state = toggle(state);
         value = !value;
+        [swapped, changed] = [false, true];
         rest = checked(rest, value);
         held.forEach((item, i) => { if (!held.slice(0, i + 1).some((other) => other.chose)) item.to = checked(item.to, value); });
         replaced.forEach((item) => { item.to = null; });
@@ -744,8 +766,12 @@ test("in any order of gestures, lasting swaps and variable actions, the last one
       } else if (to === now || [...held, ...replaced].some((item) => item.to === to)) continue;
       else {
         state = swap(state, trigger, to);
-        if (trigger !== "ON_CLICK") held.push({ trigger, to, chose: checked(to, now.split("/")[0]) !== to });
-        else [rest, held, replaced] = [to, [], [...replaced, ...held]];
+        const chose = checked(to, now.split("/")[0]) !== to;
+        if (trigger !== "ON_CLICK") held.push({ trigger, to, chose });
+        else {
+          swapped ||= chose || held.some((item) => item.chose);
+          [rest, held, replaced] = [to, [], [...replaced, ...held]];
+        }
       }
       steps.push(trigger.startsWith("ON_") ? `${trigger} ${to}` : trigger);
       assert.equal(shown(state), held.at(-1)?.to ?? rest, steps.join(", "));
@@ -847,6 +873,192 @@ test("a screen opens with the variant of its variable, and one left behind follo
   assert.equal(odd.shown(odd.act(start("1:2"), "Hover", "Pressed")), "Pressed");
 });
 
+test("restoring brings back the saved variant, and keeps the ones that a gesture or a swap chose", () => {
+  // The instance is saved as Default, and its variable starts as Pressed.
+  const { fire, act, release, shown, file } = stateful("Pressed");
+  const set = (state, value) => setVariable(state, file, "1:17", value);
+  const one = (state) => set(state, undefined);
+  const all = (state) => restoreValues(state, file);
+  const swapped = (state) => inspectVariants(file, state).filter((item) => item.id === "1:50");
+  for (const back of [one, all]) {
+    for (const values of [["Default"], ["Hover"], ["Default", "Pressed"], ["Hover", "Pressed"], ["Hover", "Nope"]]) {
+      const state = back(values.reduce(set, start("1:2")));
+      assert.equal(shown(state), "Default", values.join(", "));
+      assert.deepEqual([swapped(state), state.variants, state.local], [[], {}, undefined]);
+    }
+    // A screen that opened after the change has no variant of its own to give up.
+    const opened = back(act(set(start("1:2"), "Hover"), "leave"));
+    assert.equal(shown(opened), "Default");
+    assert.equal(shown(act(opened, "back")), "Default");
+
+    // The hover stays while it lasts, and ends on the saved variant.
+    const hovering = back(set(fire(start("1:2"), "ON_HOVER"), "Hover"));
+    assert.equal(shown(hovering), "Hover");
+    assert.equal(shown(release(hovering, "ON_HOVER")), "Default");
+    // Later changes still write below it.
+    assert.equal(shown(release(set(hovering, "Hover"), "ON_HOVER")), "Hover");
+
+    // A swap that lasts stays, also when no variant fits the variable after it. A variable after it takes its place.
+    const clicked = fire(set(start("1:2"), "Hover"), "ON_CLICK");
+    assert.deepEqual([shown(clicked), shown(back(clicked)), shown(back(set(clicked, "Nope")))], ["Pressed", "Pressed", "Pressed"]);
+    assert.equal(shown(back(set(clicked, "Default"))), "Default");
+    assert.equal(shown(back(set(set(clicked, "Default"), "Pressed"))), "Default");
+  }
+  // Another variable stays as the person left it.
+  const both = setVariable(set(start("1:2"), "Hover"), file, "1:10", 3);
+  assert.deepEqual([shown(one(both)), one(both).local], ["Default", { values: { "1:10": 3 }, modes: {} }]);
+});
+
+test("restoring reaches an instance inside another one that keeps its variant", () => {
+  const checked = (value) => ({ VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value }] } } });
+  const box = (id) => node(id, { nodeType: "INSTANCE", name: "Check", instanceRef: { symbolId: "1:32" }, variableBindings: checked(alias(13)),
+    children: [node(42, { name: "Box" })] });
+  const cards = node(70, { isComponentSet: true, children: [["False", 71], ["True", 72]].map(([Checked, id]) =>
+    node(id, { nodeType: "SYMBOL", variantProperties: { Checked }, children: [box(id + 2)] })) });
+  // Both are saved as checked, and the variable starts as false.
+  const file = { ...doc, internalSets: [toggles, cards], pages: [node(1, { children: [node(2, { children: [
+    node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:72" }, variableBindings: checked(alias(13)), children: [box(74)] })] })] })] };
+  const shown = (state) => {
+    const [card] = shownScreen(file, state).children;
+    return [card.instanceRef.symbolId, card.children[0].instanceRef.symbolId];
+  };
+  const on = setVariable(start("1:2"), file, "1:13", true);
+  assert.deepEqual(shown(on), ["1:72", "1:32"]);
+  const off = setVariable(on, file, "1:13", false);
+  assert.equal(shown(off)[0], "1:71");
+  for (const state of [on, off, setVariable(off, file, "1:13", true)]) {
+    assert.deepEqual(shown(restoreValues(state, file)), ["1:72", "1:32"]);
+    assert.deepEqual(shown(setVariable(state, file, "1:13", undefined)), ["1:72", "1:32"]);
+  }
+});
+
+/**
+ * On two screens, a card with `Look` bound to a text variable and a check inside it with `Checked` bound to a boolean one.
+ * A hover changes `Held` in the card and `State` in the check, which no variable chooses. `saved` has the variants of the document.
+ */
+function nested(saved = [71, 31]) {
+  const swap = (trigger, id) => ({ ...newLink("1:" + id), trigger, action: "SWAP_STATE" });
+  const bound = (key, id) => ({ VARIANT_PROPERTIES: { mapValue: { values: [{ key, value: alias(id) }] } } });
+  const check = (id) => node(id, { nodeType: "INSTANCE", name: "Check", instanceRef: { symbolId: "1:" + saved[1] }, variableBindings: bound("Checked", 13),
+    interactions: [swap("ON_HOVER", 33), swap("MOUSE_UP", 33)], children: [node(saved[1] + 10, { name: "Box" })] });
+  const cards = node(70, { isComponentSet: true, children: [["Default", "No"], ["Open", "No"], ["Default", "Yes"], ["Open", "Yes"]].map(([Look, Held], i) =>
+    node(71 + i, { nodeType: "SYMBOL", variantProperties: { Look, Held }, children: [check(75 + i)] })) });
+  const card = (id) => node(id, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:" + saved[0] }, variableBindings: bound("Look", 17),
+    interactions: [swap("ON_HOVER", 73)], children: [check(id + 1)] });
+  const file = { ...doc, internalSets: [toggles, cards], variables: [...doc.variables, variable(17, "look", "STRING", "Default", { "1:21": "Default", "1:22": "Open" })],
+    pages: [node(1, { children: [node(2, { children: [card(50)] }), node(6, { children: [card(52)] })] })] };
+  const layers = (state) => {
+    const [outer] = shownScreen(file, state).children;
+    return [outer, outer.children[0]];
+  };
+  return {
+    file, layers,
+    set: (state, name, value) => setVariable(state, file, name === "look" ? "1:17" : "1:13", value),
+    /** 0 is the card, and 1 is the check. */
+    fire: (state, at, trigger) => fireAt(state, file, layers(state)[at].id, trigger),
+    release: (state, ...keep) => releaseHeld(state, file, "ON_HOVER", keep.map((at) => layers(state)[at].id)),
+    shown: (state) => layers(state).map((layer) => Number(layer.instanceRef.symbolId.slice(2))),
+  };
+}
+
+test("restoring finds the saved variant inside the variant that is around it", () => {
+  const { file, set, fire, release, shown } = nested();
+  const all = (state) => restoreValues(state, file);
+  const one = (state) => set(state, "checked", undefined);
+  // The variable opens the card of the second screen, which no gesture and no change has touched.
+  const opened = stepTo(set(start("1:2"), "look", "Open"), "1:6");
+  assert.deepEqual([shown(opened), opened.variants["1:52"]], [[72, 31], undefined]);
+  const ticked = set(opened, "checked", true);
+  assert.deepEqual(shown(ticked), [72, 32]);
+  assert.deepEqual([shown(one(ticked)), shown(all(ticked))], [[72, 31], [71, 31]]);
+  assert.deepEqual(inspectVariants(file, one(ticked)).map((item) => item.name), ["N52"]);
+
+  // The card is there only while the hover lasts.
+  const hovered = set(fire(start("1:2"), 0, "ON_HOVER"), "checked", true);
+  assert.deepEqual(shown(hovered), [73, 32]);
+  for (const back of [one, all]) assert.deepEqual([shown(back(hovered)), shown(release(back(hovered)))], [[73, 31], [71, 31]]);
+
+  // Restoring another variable does not change what is under a hover, which the card keeps when no variant fits.
+  const over = one(set(fire(opened, 0, "ON_HOVER"), "checked", true));
+  assert.deepEqual([shown(over), shown(release(set(over, "look", "Nope")))], [[73, 31], [72, 31]]);
+
+  // Leaving the screen ends the hover, and what was inside it does not wait for the next one.
+  const away = stepTo(hovered, "1:6");
+  for (const next of [one(away), all(away), set(away, "checked", false)]) {
+    assert.deepEqual(shown(fire(stepTo(next, "1:2"), 0, "ON_HOVER")), [73, 31]);
+  }
+  assert.deepEqual(shown(fire(stepTo(away, "1:2"), 0, "ON_HOVER")), [73, 32]);
+
+  // A swap that lasts still stays in both.
+  for (const state of [opened, fire(start("1:2"), 0, "ON_HOVER")]) {
+    const swapped = fire(set(state, "checked", true), 1, "MOUSE_UP");
+    assert.equal(shown(swapped)[1], 33);
+    assert.equal(shown(one(swapped))[1], 33);
+  }
+});
+
+test("restoring one variable leaves alone an instance that follows another one", () => {
+  // The card is saved as open, and its variable starts as closed.
+  const { file, set, shown } = nested([72, 32]);
+  const modes = (state, ...ids) => ids.reduce((old, id) => setMode(old, file, "1:20", id), state);
+  for (const closed of [set(set(start("1:2"), "look", "Open"), "look", "Default"), modes(start("1:2"), "1:22", "1:21")]) {
+    const ticked = set(closed, "checked", true);
+    assert.deepEqual([shown(closed), shown(ticked)], [[71, 32], [71, 32]]);
+    assert.deepEqual(shown(set(ticked, "checked", undefined)), [71, 32]);
+    assert.deepEqual(shown(restoreValues(ticked, file)), [72, 32]);
+  }
+});
+
+test("after a restore, the screen is the same as if the variable had never changed", () => {
+  let seed = 162;
+  const random = (count) => (seed = (seed * 48271) % 2147483647) % count;
+  for (let round = 0; round < 90; round++) {
+    // A swap goes away with the card around it, and goes to the same variant as the hover. It runs without both, to be the same in the two playbacks.
+    const swaps = round % 3 === 0;
+    // The saved variants are not the ones that the initial values ask for. Without a change, a screen or a card opens with the saved one,
+    // so there only the restores that leave the card and the screen in place have a single answer.
+    const odd = round % 3 === 1;
+    const { file, layers, set, fire, release, shown } = nested(odd ? [72, 32] : undefined);
+    // The pointer only enters a layer again after it leaves.
+    const hover = (state, at) => (state.held.some((item) => item.layerId === layers(state)[at].id) ? state : fire(state, at, "ON_HOVER"));
+    const events = {
+      hoverCard: (state) => hover(state, 0), leave: (state) => release(state),
+      tick: (state) => set(state, "checked", true), untick: (state) => set(state, "checked", false), "restore checked": (state) => set(state, "checked", undefined),
+      ...(swaps ? { swap: (state) => fire(state, 1, "MOUSE_UP") } : {
+        hoverCheck: (state) => hover(state, 1), leaveCheck: (state) => release(state, 0),
+        open: (state) => set(state, "look", "Open"), close: (state) => set(state, "look", "Default"),
+      }),
+      ...(!swaps && !odd && { "restore look": (state) => set(state, "look", undefined) }),
+      ...(!odd && { go: (state) => stepTo(state, state.current === "1:2" ? "1:6" : "1:2") }),
+      restore: (state) => restoreValues(state, file),
+    };
+    const names = Object.keys(events);
+    const play = (list) => list.reduce((state, name) => events[name](state), start("1:2"));
+    const steps = [];
+    for (let step = 0; step < 12; step++) {
+      steps.push(names[random(names.length)]);
+      const last = (...options) => Math.max(...options.map((name) => steps.lastIndexOf(name)));
+      const [checked, look] = [last("restore checked", "restore"), last("restore look", "restore")];
+      const never = steps.filter((name, i) => !name.startsWith("restore")
+        && !(["tick", "untick"].includes(name) && i < checked) && !(["open", "close"].includes(name) && i < look));
+      const [state, expected] = [play(steps), play(never)];
+      // The value of a variable can decide what a gesture chooses, and whether it has anything to change.
+      const chosen = (playback) => String(playback.held.map((item) => item.chose));
+      if (chosen(state) === chosen(expected)) assert.deepEqual(shown(state), shown(expected), steps.join(", "));
+      assert.deepEqual(shown(release(state)), shown(release(expected)), steps.join(", ") + ", leave");
+    }
+  }
+});
+
+test("a restore forgets a swap that a screen reset undid", () => {
+  const { fire, act, shown, file } = stateful();
+  const swapped = fire(act(start("1:2"), "Hover"), "ON_CLICK");
+  assert.equal(shown(restoreValues(swapped, file)), "Pressed");
+  const again = act(swapped, "leave", "back with a reset");
+  assert.equal(shown(again), "Hover");
+  assert.equal(shown(restoreValues(act(again, "Nope"), file)), "Default");
+});
+
 test("a swapped layer takes the name and the ID of each binding from the same place", () => {
   const paint = (boundVariable) => [{ paintType: "SOLID", visible: true, opacity: 1, boundVariable }];
   const symbol = (id, field) => node(id, { nodeType: "SYMBOL", opacity: 1, boundVariables: { opacity: field.name }, fills: paint(field.name),
@@ -876,4 +1088,128 @@ test("a name from the file that every object has does not break a screen", () =>
   variableCollections: [{ id: "1:20", defaultModeId: "1:21", modes: [{ modeId: "1:21", name: "valueOf" }, { modeId: "1:22", name: "x" }] }] };
   const [, shown] = shownScreen(file, fireAt(start("1:2"), file, "1:3", "ON_CLICK")).children;
   assert.deepEqual([shown.instanceRef.symbolId, shown.opacity], ["1:31", 0.5]);
+});
+
+test("the inspector shows each variable with its value, its initial value and the mode of its collection", () => {
+  const file = { ...doc, id: "file", variables: [
+    { ...variable(30, "brand", "COLOR", "#112233"), docId: "library", collectionId: "1:40", collectionName: "Tokens" },
+    ...doc.variables.map((item) => ({ ...item, docId: "file" })), variable(14, "cycle", "FLOAT", { alias: { guid: guid(14) } }),
+  ], variableCollections: [{ ...doc.variableCollections[0], name: "Estado" }] };
+  const before = structuredClone(file);
+  const [own, library] = inspectState(file, undefined);
+  assert.deepEqual([own.id, own.name, own.mode, own.modes.length, own.local], ["1:20", "Estado", "1:21", 2, true]);
+  assert.deepEqual([library.name, library.mode, library.modes, library.local], ["Tokens", undefined, [], false]);
+  assert.deepEqual(own.variables[1], { id: "1:11", name: "color", type: "COLOR", value: "#000000", initial: "#000000", changed: false });
+  assert.deepEqual([own.variables[4].name, own.variables[4].value], ["cycle", undefined]);
+
+  // The mode of the screen counts until the playback chooses another one.
+  assert.deepEqual(inspectState(file, undefined, { "1:20": "1:22" })[0].variables[2].value, "#00FF00");
+  // A layer can name the collection and the mode instead of using their IDs, and so can the values.
+  const named = { ...file, variables: [{ ...variable(11, "color", "COLOR", "#000000", { Claro: "#000000", Escuro: "#00FF00" }), collectionName: "Estado" }],
+    variableCollections: [{ ...file.variableCollections[0], modes: [{ modeId: "1:21", name: "Claro" }, { modeId: "1:22", name: "Escuro" }] }] };
+  const [byName] = inspectState(named, undefined, { Estado: "Escuro" });
+  assert.deepEqual([byName.mode, byName.variables[0].value], ["1:22", "#00FF00"]);
+  const state = setMode(setVariable(start("1:2"), file, "1:10", 7), file, "1:20", "1:22");
+  const [now] = inspectState(file, state.local);
+  assert.equal(now.mode, "1:22");
+  assert.deepEqual(now.variables[0], { id: "1:10", name: "count", type: "FLOAT", value: 7, initial: 0, changed: true });
+  assert.deepEqual([now.variables[2].value, now.variables[2].initial, now.variables[2].changed], ["#00FF00", "#000000", false]);
+  assert.deepEqual(file, before);
+});
+
+test("a value chosen in the player takes the branches of a condition, fits its type and never changes the document", () => {
+  const file = { ...doc, variables: [...doc.variables, variable(14, "name", "STRING", "")] };
+  const before = structuredClone(file);
+  const state = start("1:2");
+  const click = (old) => fireAt(old, file, "1:5", "ON_CLICK").current;
+  assert.equal(click(setVariable(state, file, "1:10", 1)), "1:7");
+  const five = setVariable(state, file, "1:10", 5);
+  assert.equal(click(five), "1:8");
+  assert.equal(shownScreen(file, five).children[1].text.characters, "5");
+  for (const [id, value] of [["1:10", NaN], ["1:10", Infinity], ["1:10", "5"], ["1:11", "red"], ["1:11", "#12345"], ["1:13", "true"],
+    ["1:14", 1], ["1:14", "x".repeat(16385)], ["1:99", 1]]) assert.equal(setVariable(state, file, id, value), state, `${id} ${String(value).slice(0, 9)}`);
+  for (const [id, value] of [["1:11", "#12345678"], ["1:13", true], ["1:14", "Ana"]]) assert.equal(setVariable(state, file, id, value).local.values[id], value);
+  assert.equal(setMode(state, file, "1:20", "1:99"), state);
+  assert.equal(setMode(state, file, "1:99", "1:21"), state);
+
+  // One variable goes back alone, and all of them together leave the playback as it began.
+  const both = setMode(setVariable(five, file, "1:13", true), file, "1:20", "1:22");
+  assert.deepEqual(setVariable(both, file, "1:10", undefined).local, { values: { "1:13": true }, modes: { "1:20": "1:22" } });
+  assert.equal(restoreValues(both, file).local, undefined);
+  assert.equal(setVariable(five, file, "1:10", undefined).local, undefined, "nothing is left to restore");
+  assert.deepEqual(shownScreen(file, restoreValues(both, file)), shownScreen(file, state));
+  assert.equal(restoreValues(state, file), state);
+  assert.deepEqual(file, before);
+});
+
+test("variables chosen in the player change bound variants, and a missing combination shows in the inspector", () => {
+  const { file } = stateful("Default", { instanceRef: { symbolId: "1:81", componentName: "State=Default" } });
+  const bound = (state) => inspectVariants(file, state).find((item) => item.id === "1:50");
+  assert.equal(bound(start("1:2")), undefined);
+  const pressed = setVariable(start("1:2"), file, "1:17", "Pressed");
+  assert.deepEqual(bound(pressed), { id: "1:50", name: "N50", variant: "State=Pressed", problem: undefined });
+  const missing = setVariable(pressed, file, "1:17", "Nope");
+  assert.deepEqual(bound(missing), { id: "1:50", name: "N50", variant: "State=Pressed", problem: "Nenhuma variante tem a combinação pedida." });
+  assert.equal(bound(restoreValues(missing, file)), undefined);
+  const never = setVariable(start("1:2"), file, "1:17", "Nope");
+  assert.deepEqual(bound(never), { id: "1:50", name: "N50", variant: "State=Default", problem: "Nenhuma variante tem a combinação pedida." });
+  const orphan = { ...file, variables: file.variables.filter((item) => item.id !== "1:17") };
+  assert.equal(inspectVariants(orphan, start("1:2"))[0].problem, "A variável não foi encontrada.");
+});
+
+test("the playback records what ran and why a sequence was cancelled", () => {
+  const entries = [];
+  const recorded = (bad, action = [increment, bad]) => {
+    const file = { ...doc, variables: [...doc.variables, variable(14, "loop", "FLOAT", { alias: { guid: guid(14) } })], pages: [node(1, { children: [
+      node(2, { children: [node(3, { interactions: [link(...action)] })] }), node(6)] })] };
+    entries.length = 0;
+    const state = { ...start("1:2"), record: (entry) => entries.push(entry) };
+    const next = fireAt(state, file, "1:3", "ON_CLICK");
+    return [entries.length, entries[0].layer, entries[0].reason, next === state];
+  };
+  assert.deepEqual(recorded(null, [increment, navigate(6)]), [1, "N3", undefined, false]);
+  assert.equal(entries[0].action, "Várias ações");
+  for (const [bad, reason] of [
+    [set(10, expr("DIVIDE", number(1), number(0))), "Divisão por zero."],
+    [set(99, number(1)), "A variável não foi encontrada."],
+    [set(10, alias(99)), "A variável não foi encontrada."],
+    [set(10, alias(14)), "O valor da variável “loop” não pôde ser lido."],
+    [set(10, { value: { textValue: "x" } }), "O valor não serve para a variável “count”."],
+    [set(10, lookup(10, { value: { textValue: "1:99" } })), "O modo não foi encontrado nesta coleção."],
+    [set(10, variantOf(99, {})), "Nenhuma variante tem a combinação pedida."],
+    [set(10, expr("UNKNOWN", number(1))), "Uma expressão usa uma função ou um tipo de valor sem suporte."],
+    [set(10, expr("MULTIPLY", number(1e200), number(1e200))), "O resultado de uma conta é grande demais."],
+    [set(10, { value: { textValue: "x".repeat(16385) } }), "Um texto passou do limite de 16.384 caracteres."],
+    [set(10, expr("ADDITION", { value: { textValue: "x".repeat(16384) } }, { value: { textValue: "x" } })), "Um texto passou do limite de 16.384 caracteres."],
+    [conditional({ condition: number(1), actions: [] }), "A condição não resultou em verdadeiro ou falso."],
+    [{ ...mode, targetVariableModeID: guid(999) }, "O modo não foi encontrado nesta coleção."],
+    [{ connectionType: "UPDATE_MEDIA_RUNTIME" }, "Uma das ações ainda não é reproduzida aqui."],
+    [{ connectionType: "INTERNAL_NODE", navigationType: "NAVIGATE" }, "O destino não foi encontrado."],
+    [navigate(999), "A tela de destino não foi encontrada nesta página."],
+  ]) assert.deepEqual(recorded(bad), [1, "N3", reason, true]);
+  assert.deepEqual(recorded(conditional({ actions: Array(129).fill(increment) })), [1, "N3", "A sequência passou do limite de etapas ou de níveis.", true]);
+  let deep = number(1);
+  for (let i = 0; i < 30; i++) deep = expr("NEGATE", deep);
+  assert.equal(recorded(set(10, deep))[2], "A sequência passou do limite de etapas ou de níveis.");
+});
+
+test("a native control finds the variable bound to its value, its variant or its text", () => {
+  const file = { ...doc, id: "file", internalSets: [toggles], variables: [
+    variable(13, "on", "BOOLEAN", false), variable(14, "name", "STRING", "Ana"), variable(15, "volume", "FLOAT", 30, { "1:21": 30, "1:22": 60 }),
+  ] };
+  const find = (layer, type, extra = {}, state) => controlVariables(file, state)(node(50, { nodeType: "INSTANCE", ...layer }), { type, modes: {}, ...extra });
+  const to = (field, name, ref) => ({ boundVariables: { [field]: name }, variableBindings: { [field]: ref } });
+  const checked = (value) => ({ instanceRef: { symbolId: "1:31" }, variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ guidKey: guid(35), value }] } } } });
+
+  assert.deepEqual(find(to("checked", "on", "1:13"), "BOOLEAN"), { id: "1:13", value: false, initial: false, by: "value" });
+  assert.deepEqual(find(checked(alias(13)), "BOOLEAN", { property: "Checked" }), { id: "1:13", value: false, initial: false, by: "variant" });
+  assert.deepEqual(find(to("value", "volume", "1:15"), "FLOAT", { modes: { "1:20": "1:22" } }), { id: "1:15", value: 60, initial: 60, by: "value" });
+  const label = node(51, { nodeType: "TEXT", ...to("TEXT_DATA", "name", "1:14") });
+  assert.deepEqual(find({}, "STRING", { label }, { values: { "1:14": "Bia" }, modes: {} }), { id: "1:14", value: "Bia", initial: "Ana", by: "text" });
+  assert.equal(find({ ...to("characters", "name", "1:14") }, "STRING").id, "1:14");
+
+  // Another type, an expression that cannot be written back and a missing variable leave the control on its own.
+  for (const found of [find(to("value", "name", "1:14"), "FLOAT"), find({}, "FLOAT", { label }), find({}, "STRING"),
+    find(checked(expr("NOT", alias(13))), "BOOLEAN", { property: "Checked" }), find(checked(alias(13)), "BOOLEAN", { property: "Disabled" }),
+    find(to("value", "gone", "1:99"), "STRING")]) assert.equal(found, undefined);
 });
