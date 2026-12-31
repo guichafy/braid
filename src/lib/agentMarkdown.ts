@@ -1,7 +1,7 @@
 import { TOKEN_PROPOSAL_FENCE } from "./tokenConfig.ts";
 
-/** The message of the commit of a task, which Braid reads in the backend, and the layers that the agent
- * suggests for its context, which `contextSuggestions` reads. */
+/** Read with `lastBlock`, or as it does: the message of the commit of a task, in the backend, and the layers that
+ * the agent suggests for its context, in `contextSuggestions`. */
 const TASK_FENCES = ["braid-commit", "braid-context"];
 const HIDDEN_FENCES = [TOKEN_PROPOSAL_FENCE, ...TASK_FENCES];
 
@@ -10,6 +10,32 @@ interface MarkdownNode {
   lang?: string | null;
   position?: { start: { offset?: number }; end: { offset?: number } };
   children?: MarkdownNode[];
+}
+
+/**
+ * The last closed block `fence` of an answer, and where it starts. As `commit_block` in `turn.rs`, it reads the
+ * fences from the start, so that a block quoted inside a longer one is not taken. The backend also takes one that is
+ * inside another because the start of the answer was cut, which does not happen here.
+ */
+export function lastBlock(answer: string, fence: string): { at: number; text: string } | null {
+  let open: { marks: string; at: number; content: number | null } | null = null;
+  let block: { at: number; text: string } | null = null;
+  let next = 0;
+  for (const line of answer.split("\n")) {
+    const start = next;
+    next += line.length + 1;
+    const [, marks, rest] = /^(`{3,}|~{3,})([^]*)$/.exec(line.trim()) ?? [];
+    // With another backtick in the line, it is inline code.
+    if (!marks || (marks[0] === "`" && rest.includes("`"))) continue;
+    const info = rest.trim();
+    if (!open) {
+      open = { marks, at: start + line.indexOf(marks), content: info === fence ? next : null };
+    } else if (!info && marks[0] === open.marks[0] && marks.length >= open.marks.length) {
+      if (open.content !== null) block = { at: open.at, text: answer.slice(open.content, start) };
+      open = null;
+    }
+  }
+  return block;
 }
 
 /**
@@ -24,7 +50,13 @@ interface MarkdownNode {
 export function agentFences({ streaming = false }: { streaming?: boolean } = {}) {
   return (tree: MarkdownNode, file: { value: unknown }) => {
     const source = String(file.value);
+    const read = TASK_FENCES.map((fence) => lastBlock(source, fence)?.at);
+    // More indented than a fence can be, a block that was read is another kind of code.
+    const startsRead = ({ position }: MarkdownNode) => read.some((at) =>
+      at !== undefined && position?.start.offset !== undefined && at >= position.start.offset
+      && !source.slice(position.start.offset, at).trim());
     const hidden = (node: MarkdownNode) => {
+      if (["code", "inlineCode"].includes(node.type) && startsRead(node)) return true;
       if (node.type !== "code") return false;
       const language = (node.lang ?? "").toLowerCase();
       if (HIDDEN_FENCES.includes(language)) return true;

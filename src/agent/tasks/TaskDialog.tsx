@@ -4,7 +4,7 @@ import { plainError } from "../runProject";
 export const box = "braid-scroll mt-1 max-h-32 overflow-y-auto rounded-lg border border-line px-3 py-1.5 font-mono text-[11px] break-all";
 
 export function Names({ label, names }: { label: string; names: string[] }) {
-  return <ul className={box} aria-label={label} tabIndex={0}>{names.map((name) => <li key={name}>{name}</li>)}</ul>;
+  return <ul className={box} aria-label={label} tabIndex={0}>{names.map((name, index) => <li key={index}>{name}</li>)}</ul>;
 }
 
 /** Why something was not done. It may name many files, so it scrolls in its own box. */

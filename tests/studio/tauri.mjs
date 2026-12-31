@@ -1807,10 +1807,12 @@ export function installTauri() {
           }
           if (command === "go_back_in_task") {
             if (update) throw "Invalid input: Há uma atualização em andamento. Termine ou cancele a atualização antes de voltar um pedido.";
-            if (!taskOf(id).requests.some((request) => request.id === args.request)) {
-              throw "Invalid input: Este pedido não é desta tarefa.";
-            }
+            const { requests } = taskOf(id);
+            const from = requests.findIndex((request) => request.id === args.request);
+            if (from < 0) throw "Invalid input: Este pedido não é desta tarefa.";
+            if (requests[from].undone) throw "Invalid input: Este pedido já saiu da tarefa.";
             if (window.goBackError) throw window.goBackError;
+            for (const request of requests.slice(from)) request.undone = true;
             (window.goneBack ??= []).push(args.request);
             return { workspace: snapshot(), warning: window.goBackWarning ?? null };
           }
@@ -3156,7 +3158,7 @@ export function installTauri() {
             const { title = task.title, files = [], withheld = [] } = window.commits?.shift() ?? {};
             committed = { request: files.length ? crypto.randomUUID() : null, title, files, withheld };
             if (committed.request) {
-              task.requests.push({ id: committed.request, area: mode, title, before: "0".repeat(40), after: "1".repeat(40) });
+              task.requests.push({ id: committed.request, area: mode, title, before: "0".repeat(40), after: "1".repeat(40), undone: false });
             }
           }
           return {

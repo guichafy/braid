@@ -451,9 +451,14 @@ pub(super) fn delete_file(root: &Path, path: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// A new commit with the files as they were before the request, and after it. Answers the commit
-/// of the branch, and the files that stay as they are on disk.
-pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(String, Vec<String>)> {
+/// A new commit with the files as they were before the request, and after it. Answers the files
+/// that stay as they are on disk, and why the task did not note which requests left.
+pub(crate) fn go_back(
+    store: &Store,
+    git: &Git,
+    task: &Task,
+    request: &str,
+) -> AppResult<(Vec<String>, Option<AppError>)> {
     on_branch(git, task)?;
     if unfinished(git)? {
         return Err(invalid(
@@ -465,6 +470,10 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
         .iter()
         .find(|entry| entry.id == request)
         .ok_or_else(|| invalid("Este pedido não é desta tarefa."))?;
+    // What is before it may have work that was undone, which would come back.
+    if request.undone {
+        return Err(invalid("Este pedido já saiu da tarefa."));
+    }
     // `task.json` is a file: nothing of it goes to Git unchecked.
     let before = commit_of(git, &request.before)?
         .ok_or_else(|| invalid("O commit anterior a este pedido não existe mais."))?;
@@ -528,7 +537,15 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
             changes::commit_index(git, &message)?;
         }
     }
-    Ok((git.text(&["rev-parse", "HEAD"])?, left))
+    // The files already went back, whatever happens here.
+    let noted = store.change(&task.id, |task| {
+        let requests = task.requests.iter_mut();
+        for entry in requests.skip_while(|entry| entry.id != request.id) {
+            entry.undone = true;
+        }
+        task.updated_at = Utc::now();
+    });
+    Ok((left, noted.err()))
 }
 
 /// What to restore from: `before`, with the base that an update brought after it. The second
@@ -1210,6 +1227,7 @@ mod tests {
                 title: "Request".into(),
                 before,
                 after,
+                undone: false,
             };
             self.store
                 .change(&self.id, |task| task.requests.push(request))
@@ -1230,7 +1248,9 @@ mod tests {
         }
 
         fn go_back(&self, request: &str) -> AppResult<String> {
-            go_back(&self.git(), &self.task(), request).map(|back| back.0)
+            let (_, unnoted) = go_back(&self.store, &self.git(), &self.task(), request)?;
+            assert!(unnoted.is_none(), "{unnoted:?}");
+            Ok(self.head())
         }
 
         fn contains(&self, commit: &str) -> bool {
@@ -1602,12 +1622,69 @@ mod tests {
         assert_eq!(fix.read("key.pem"), "mine\n");
         assert_eq!(fix.read(LOCAL), "SECRET=1\n");
 
-        // Again, and a later one that is already undone: nothing to commit.
-        assert_eq!(fix.go_back(&first).unwrap(), back);
-        assert!(fix.go_back("unknown").is_err());
-        // The later one brings back what was there before it.
-        fix.go_back(&second).unwrap();
-        assert_eq!(fix.read(".github/x.yml"), "a: 2\n");
+        // Again, and a later one that left with it: what was undone does not come back.
+        for (request, why) in [
+            (first.as_str(), "já saiu da tarefa"),
+            (&second, "já saiu da tarefa"),
+            ("unknown", "não é desta tarefa"),
+        ] {
+            let error = fix.go_back(request).err().unwrap().to_string();
+            assert!(error.contains(why), "{error}");
+        }
+        assert_eq!(fix.head(), back);
+        assert_eq!(fix.read(".github/x.yml"), "a: 1\n");
+    }
+
+    #[test]
+    fn what_left_with_an_undo_does_not_come_back_with_another() {
+        // What is asked (`+`) and undone (`-`) in order, each with the requests whose work is in
+        // the files after it. An undo with `!` is refused.
+        for order in [
+            "+1:1 +2:12 -1: !2:",
+            "+1:1 +2:12 +3:123 -2:1 +4:14 !3:14 -4:1",
+            "+1:1 +2:12 -1: +3:3 !2:3 -3:",
+            "+1:1 +2:12 +3:123 -2:1 -1:",
+        ] {
+            let fix = Fix::new();
+            let mut ids = BTreeMap::new();
+            for step in order.split(' ') {
+                let (step, left) = step.split_once(':').unwrap();
+                let (action, name) = step.split_at(1);
+                let head = fix.head();
+                match action {
+                    "+" => {
+                        ids.insert(fix.request(&[(name, Some(b"x"))]), name);
+                    }
+                    _ => {
+                        let id = ids.iter().find(|(_, of)| **of == name).unwrap().0;
+                        let back = fix.go_back(id);
+                        assert_eq!(back.is_err(), action == "!", "{order}, at {step}");
+                        assert_eq!(fix.head() == head, action == "!", "{order}, at {step}");
+                    }
+                }
+                let mut on_disk = vec!["1", "2", "3", "4"];
+                on_disk.retain(|name| fix.copy.join(name).exists());
+                assert_eq!(on_disk.concat(), left, "{order}, at {step}");
+                // The ones that the question of the next undo can name.
+                let requests = fix.task().requests;
+                let named = requests.iter().filter(|request| !request.undone);
+                let named: String = named.map(|request| ids[&request.id]).collect();
+                assert_eq!(named, left, "{order}, at {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn going_back_without_the_record_still_answers() {
+        let fix = Fix::new();
+        let request = fix.request(&[("mine", Some(b"x"))]);
+        let elsewhere = Store::at(fix.project.root.join("elsewhere"));
+        let (left, unnoted) = go_back(&elsewhere, &fix.git(), &fix.task(), &request).unwrap();
+        assert!(left.is_empty() && unnoted.is_some());
+        assert!(!fix.copy.join("mine").exists());
+        // Asked again, it is noted.
+        fix.go_back(&request).unwrap();
+        assert!(fix.task().requests[0].undone);
     }
 
     #[test]
@@ -1658,14 +1735,18 @@ mod tests {
             title: "Request".into(),
             before: before.clone(),
             after: before,
+            undone: false,
         };
         let task = store
             .change(&task.id, |task| task.requests.push(request))
             .unwrap();
         let original = name_in(&copy.join("A.fig"));
         edit(&mut ws, 0);
-        let read = reload(&mut ws, "voltar o pedido", || go_back(&git, &task, "r"));
-        let ((back, _), _) = read.unwrap();
+        reload(&mut ws, "voltar o pedido", || {
+            go_back(&store, &git, &task, "r")
+        })
+        .unwrap();
+        let back = git.text(&["rev-parse", "HEAD"]).unwrap();
         assert_eq!(name_in(&copy.join("A.fig")), original);
         // The open document is the one on disk again, and the edit stayed in the branch.
         assert_eq!(ws.documents[0].pages[0].children[0].name, original);
@@ -1988,7 +2069,7 @@ mod tests {
         let request = fix.request(&[("note", Some(b"x")), ("gone.txt", None)]);
         write(&fix.copy, "gone.txt", "mine");
         fs::write(fix.copy.join(".gitignore"), ".env*\ngone.txt\n").unwrap();
-        let (_, left) = go_back(&fix.git(), &fix.task(), &request).unwrap();
+        let (left, _) = go_back(&fix.store, &fix.git(), &fix.task(), &request).unwrap();
         assert_eq!(left, ["gone.txt"]);
         assert_eq!(fix.read("gone.txt"), "mine");
     }

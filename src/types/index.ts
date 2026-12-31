@@ -1935,7 +1935,8 @@ export interface Task {
   copy: string | null;
   carried: string | null;
   localFiles: Record<string, string>;
-  requests: { id: string; area: "design" | "code"; title: string; before: string; after: string }[];
+  /** `undone`: it left the files, with itself or with an earlier one. */
+  requests: { id: string; area: "design" | "code"; title: string; before: string; after: string; undone: boolean }[];
   result: string | null;
   /** What the `result` changed. */
   files: CodeChange[];

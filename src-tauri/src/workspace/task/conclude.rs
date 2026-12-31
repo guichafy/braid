@@ -1424,8 +1424,9 @@ mod tests {
         /// Undoes a request, and answers the files that it names.
         fn go_back(&self, request: turn::Finished) -> Vec<String> {
             let request = request.request.unwrap();
-            let back = finish::go_back(&self.in_copy(), &self.task(), &request);
-            back.unwrap().1
+            let git = self.in_copy();
+            let back = finish::go_back(&self.store, &git, &self.task(), &request);
+            back.unwrap().0
         }
 
         /// No commit of the base and no file of the folder has the secret.

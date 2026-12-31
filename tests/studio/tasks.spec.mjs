@@ -2333,7 +2333,9 @@ test("the screen of the person stays when an update reads the .fig files again",
   await expect(page.getByRole("button", { name: "Seleção enviada ao agente · Checkout" })).toBeVisible();
 });
 
-const goBack = (container) => button(container, "Voltar este pedido");
+/** In a card. The one of the question has no title, which is in its heading. */
+const goBack = (container) => container.getByRole("button", { name: /^Voltar este pedido: / });
+const goneText = "Este pedido já saiu da tarefa";
 const goingBack = (page) => page.getByRole("dialog", { name: "Voltar um pedido" });
 const leaving = (page) => goingBack(page).getByRole("list", { name: "Pedidos seguintes" });
 /** Sends a request in `container`, which is over when its answer is there. */
@@ -2369,6 +2371,9 @@ test("each request of a task shows its commit, its files and what stayed out", a
   await expect(second).not.toContainText("Commit");
   await expect(goBack(second)).toHaveCount(0);
   const third = turn(chat(page), "Apague o antigo");
+  await expect(goBack(chat(page))).toHaveCount(2);
+  await expect(goBack(first)).toHaveAccessibleName("Voltar este pedido: Add login form");
+  await expect(goBack(third)).toHaveAccessibleName("Voltar este pedido: Remove old form");
   await expect(third).toContainText("1 arquivo alterado neste pedido");
   await expect(third).not.toContainText("Ficam fora");
   expect(await fits(chat(page))).toBe(true);
@@ -2397,7 +2402,8 @@ test("going back says that later requests leave too", async ({ page }) => {
 
   // The last one takes nothing else.
   await goBack(turn(chat(page), "Crie os testes")).click();
-  await expect(goingBack(page)).toContainText("É o último pedido da tarefa.");
+  await expect(goingBack(page)).toContainText(
+    "Voltar ao que havia antes deste pedido? Nada é apagado do histórico: o Braid cria um commit novo.");
   await expect(leaving(page)).toHaveCount(0);
   await button(goingBack(page), "Cancelar").click();
 
@@ -2419,7 +2425,7 @@ test("going back says that later requests leave too", async ({ page }) => {
     window.goBackWarning = "Estes arquivos ficaram como estão no disco: .env.";
   });
   await undo.click();
-  const confirm = goBack(goingBack(page));
+  const confirm = button(goingBack(page), "Voltar este pedido");
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(goingBack(page).getByRole("alert")).toHaveText("Nada foi alterado: isto apagaria arquivos que só existem no seu disco: notas.txt.");
@@ -2428,10 +2434,81 @@ test("going back says that later requests leave too", async ({ page }) => {
   await confirm.click();
   await expect(goingBack(page)).toHaveCount(0);
   await expect(notice(page, "A tarefa voltou ao que era antes de “Add form”. Estes arquivos ficaram como estão no disco: .env.")).toBeVisible();
-  await expect(undo).toBeFocused();
+  // The button went away with the request.
+  await expect(undo).toHaveCount(0);
+  await expect(turn(chat(page), "Crie o login").getByText(goneText)).toBeFocused();
   await expect(prompt(page)).toHaveValue("Ainda não enviei");
   const [{ requests }] = await read(page, "tasks");
   expect(await read(page, "goneBack")).toEqual([requests[0].id]);
+});
+
+test("an undo after an undo names only what is still in the task", async ({ page }) => {
+  await page.evaluate(() => {
+    const files = [{ path: "src/Login.tsx", kind: "modified" }];
+    window.commits = ["Add form", "Fix form", "Add docs", "Add tests", "Add tests"].map((title) => ({ title, files }));
+  });
+  const undo = async (container) => {
+    await goBack(container).click();
+    await expect(button(goingBack(page), "Voltar este pedido")).toHaveAttribute("aria-disabled", "false");
+  };
+  const confirm = async () => {
+    await button(goingBack(page), "Voltar este pedido").click();
+    await expect(goingBack(page)).toHaveCount(0);
+  };
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await ask(chat(page), "Pedido um");
+  await ask(chat(page), "Pedido dois");
+  await openDesigner(page);
+  await ask(designer(page), "Pedido três");
+  await toTasks(page);
+  await undo(turn(chat(page), "Pedido dois"));
+  await expect(leaving(page).getByRole("listitem")).toHaveText(["Designer · Add docs"]);
+  await confirm();
+
+  // The card stays in both chats, and nothing that left can bring something back.
+  const second = turn(chat(page), "Pedido dois");
+  await expect(second).toContainText("Commit · Fix form");
+  await expect(second).toContainText(goneText);
+  await expect(turn(chat(page), "Pedido um")).not.toContainText(goneText);
+  await expect(goBack(chat(page))).toHaveCount(1);
+  await openDesigner(page);
+  await expect(turn(designer(page), "Pedido três")).toContainText(goneText);
+  await expect(goBack(designer(page))).toHaveCount(0);
+  await toTasks(page);
+
+  // Two with the same title are two.
+  await ask(chat(page), "Pedido quatro");
+  await ask(chat(page), "Pedido cinco");
+  await undo(turn(chat(page), "Pedido um"));
+  await expect(leaving(page).getByRole("listitem")).toHaveText(["Tarefas · Add tests", "Tarefas · Add tests"]);
+  await button(goingBack(page), "Cancelar").click();
+
+  // The conversation that opens again tells the same.
+  await button(chat(page), "Novo chat").click();
+  await expect(second).toHaveCount(0);
+  await chat(page).getByRole("button", { name: /^Pedido um/ }).click();
+  await expect(second).toContainText(goneText);
+  await expect(goBack(chat(page))).toHaveCount(3);
+
+  await undo(turn(chat(page), "Pedido um"));
+  await confirm();
+  await expect(chat(page).getByText(goneText)).toHaveCount(4);
+  await expect(goBack(chat(page))).toHaveCount(0);
+});
+
+test("a request that the task does not know has no way back", async ({ page }) => {
+  await page.evaluate(() => { window.commits = [{ title: "Add form", files: [{ path: "src/Login.tsx", kind: "modified" }] }]; });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await ask(chat(page), "Crie o login");
+  await expect(goBack(chat(page))).toBeEnabled();
+  await page.evaluate(() => { window.tasks[0].requests = []; });
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await expect(goBack(chat(page))).toHaveCount(0);
+  await expect(chat(page)).toContainText("Commit · Add form");
+  await expect(chat(page)).not.toContainText(goneText);
 });
 
 test("no request goes back while an agent works or an update is open", async ({ page }) => {

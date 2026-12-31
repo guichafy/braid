@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GitCommitHorizontal, Undo2 } from "lucide-react";
 import type { AgentResult } from "../../types";
@@ -6,7 +6,7 @@ import { describe } from "../CodeHistory";
 import { Names, Problem, TaskDialog, useAction } from "./TaskDialog";
 import type { TaskController } from "./useTasks";
 
-/** The commit that a request left in the open task, and the way back to before it. */
+/** The commit that a request left in the open task, and the way back to before it while it is there. */
 export function RequestCommitCard({ commit: { request, title, files, withheld }, tasks, wait }: {
   commit: NonNullable<AgentResult["task"]>;
   tasks: TaskController;
@@ -16,6 +16,14 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
   /** What leaves with this one, while the question is open. */
   const [later, setLater] = useState<string[] | null>(null);
   const { busy, problem, setProblem, run } = useAction();
+  const gone = useRef<HTMLParagraphElement>(null);
+  const wentBack = useRef(false);
+  // The button that had the focus went away with the request.
+  useEffect(() => {
+    if (later || !wentBack.current) return;
+    wentBack.current = false;
+    gone.current?.focus();
+  }, [later]);
   if (!request && !files.length) return null;
 
   const ask = (id: string) => run(async () => {
@@ -26,8 +34,12 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
   const goBack = (id: string) => run(async () => {
     const why = await tasks.goBack(id, title);
     if (why) setProblem(why);
-    else setLater(null);
+    else {
+      wentBack.current = true;
+      setLater(null);
+    }
   });
+  const known = tasks.current?.requests.find(({ id }) => id === request);
 
   return (
     <div className="my-2 space-y-1.5 rounded-lg border border-line bg-surface p-2 text-xs">
@@ -45,9 +57,11 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
         Ficam fora do resultado da tarefa:
         <Names label="Fora do resultado da tarefa" names={withheld} />
       </div>}
-      {request && tasks.current?.state === "active" && (
+      {known?.undone && <p ref={gone} tabIndex={-1} className="m-0! outline-hidden">Este pedido já saiu da tarefa</p>}
+      {known && !known.undone && tasks.current?.state === "active" && (
         // Not off while it reads, which would drop the focus.
-        <button type="button" disabled={!!wait} aria-disabled={busy} title={wait || undefined} onClick={() => void ask(request)}>
+        <button type="button" disabled={!!wait} aria-disabled={busy} aria-label={`Voltar este pedido: ${title}`}
+          title={wait || undefined} onClick={() => void ask(known.id)}>
           <Undo2 aria-hidden="true" /> Voltar este pedido
         </button>
       )}
@@ -57,13 +71,11 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
         <TaskDialog title="Voltar um pedido" about={title} busy={busy} problem={problem} answers close="Cancelar"
           action={{ label: "Voltar este pedido", running: "Voltando…" }}
           onSubmit={() => void goBack(request)} onClose={() => { setProblem(""); setLater(null); }}>
-          <p>Voltar ao que havia antes deste pedido? Os pedidos seguintes também saem. Nada é apagado do histórico: o Braid cria um commit novo.</p>
-          {later.length > 0
-            ? <div>
-              <p>Pedidos seguintes:</p>
-              <Names label="Pedidos seguintes" names={later} />
-            </div>
-            : <p>É o último pedido da tarefa.</p>}
+          <p>Voltar ao que havia antes deste pedido? {later.length > 0 && "Os pedidos seguintes também saem. "}Nada é apagado do histórico: o Braid cria um commit novo.</p>
+          {later.length > 0 && <div>
+            <p>Pedidos seguintes:</p>
+            <Names label="Pedidos seguintes" names={later} />
+          </div>}
           <p>O que você mudou à mão depois deste pedido também sai dos arquivos e fica no histórico.</p>
         </TaskDialog>,
         document.body,

@@ -214,6 +214,7 @@ pub(crate) fn finish(
                 title: finished.title.clone(),
                 before: before.commit,
                 after,
+                undone: false,
             };
             let id = request.id.clone();
             let noted = store.change(&before.id, |task| {

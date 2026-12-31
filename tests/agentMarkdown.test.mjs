@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { agentFences, safeMarkdownHref } from "../src/lib/agentMarkdown.ts";
+import { agentFences, lastBlock, safeMarkdownHref } from "../src/lib/agentMarkdown.ts";
 
 function render(content, streaming = false) {
   return renderToStaticMarkup(createElement(
@@ -75,6 +75,25 @@ test("hides the blocks of a task, also while they are arriving", () => {
   ]) {
     for (const streaming of [true, false]) assert.equal(render(content, streaming).trim(), "<p>Pronto!</p>", content);
   }
+});
+
+test("reads the last closed block as the backend does, and hides it", () => {
+  const block = "```braid-context\nLAYER\n```";
+  const indented = (by) => block.replaceAll(/^/gm, " ".repeat(by));
+  for (const content of [
+    block, block.replaceAll("\n", "\r\n"), block.replaceAll("```", "~~~"), block.replaceAll("```", "`````"), indented(2),
+    `1. Veja:\n${indented(3)}`, `Veja:\n\n${indented(4)}`, `Veja:\n${indented(4)}`, `\`\`\`ts\ncode\n\`\`\`\n${block}`,
+  ]) {
+    assert.equal(lastBlock(content, "braid-context")?.text.trim(), "LAYER", content);
+    assert.doesNotMatch(render(content), /LAYER/, content);
+  }
+  // An example, and not a block of the answer.
+  for (const content of [`\`\`\`\`md\n${block}\n\`\`\`\``, `~~~\n${block}\n~~~`, `\`\`\`\`\n${block}\n\`\`\`\``]) {
+    assert.equal(lastBlock(content, "braid-context"), null, content);
+    assert.match(render(content), /LAYER/, content);
+  }
+  assert.equal(lastBlock("```braid-context\nLAYER", "braid-context"), null);
+  assert.equal(lastBlock(`${block}\n\`\`\`braid-context\nNEW\n\`\`\`\n\`\`\`braid-context\nOPEN`, "braid-context").text, "NEW\n");
 });
 
 test("keeps the text after blocks opened in a list item or shown as an indented example", () => {
