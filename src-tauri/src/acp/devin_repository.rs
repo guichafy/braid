@@ -5,6 +5,7 @@
 //! files. The counts come from the same read as the hash, and only counts and paths leave this module: names
 //! of servers, commands and arguments are not trusted and can have secrets.
 
+use crate::workspace::task;
 use super::config_store::AdapterTrustStore;
 use super::files::folded_name;
 use super::isolation::project_folders;
@@ -84,6 +85,10 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 /// `None` when there is no file in the folders of Devin and no skill that allows commands.
 pub(crate) fn inspect(opened: &Path) -> AppResult<Option<DevinRepository>> {
+    inspect_in(&crate::dev_server::data_dir()?, opened)
+}
+
+fn inspect_in(data: &Path, opened: &Path) -> AppResult<Option<DevinRepository>> {
     let failed = || {
         AppError::InvalidInput(
             "Não foi possível conferir se este repositório configura o Devin. Confira as permissões das pastas do projeto e tente de novo.".into(),
@@ -127,8 +132,9 @@ pub(crate) fn inspect(opened: &Path) -> AppResult<Option<DevinRepository>> {
     }
     parts.sort();
     let mut hash = Sha256::new();
-    // The same files in another project are another question.
-    hash.update(Sha256::digest(opened.as_os_str().as_encoded_bytes()));
+    // The same files in another project are another question. A copy of a task is its project.
+    let project = task::project_of_in(&data.join(task::FOLDER), &opened);
+    hash.update(Sha256::digest(project.as_os_str().as_encoded_bytes()));
     for part in parts {
         hash.update(part);
     }
@@ -142,7 +148,7 @@ pub(crate) fn inspect(opened: &Path) -> AppResult<Option<DevinRepository>> {
 /// Keeps the approval of what the person saw, only if it is still what is there. When the hash does not cover
 /// everything nothing is kept: the approval is only for the connection that takes the hash.
 pub(crate) fn accept(data: &Path, opened: &Path, hash: &str) -> AppResult<()> {
-    match inspect(opened)? {
+    match inspect_in(data, opened)? {
         Some(found) if found.hash != hash => Err(AppError::InvalidInput(
             "A configuração do Devin mudou neste repositório. Confira a lista de novo.".into(),
         )),
@@ -162,7 +168,7 @@ pub(crate) fn accept(data: &Path, opened: &Path, hash: &str) -> AppResult<()> {
 /// Refuses what nobody accepted. `once` is the hash accepted only for this connection. Returns what a later
 /// command of Devin in the same session can compare with `is_still`.
 fn check(data: &Path, cwd: &Path, once: Option<&str>) -> AppResult<Option<String>> {
-    let Some(found) = inspect(cwd)? else {
+    let Some(found) = inspect_in(data, cwd)? else {
         return Ok(None);
     };
     let accepted = once == Some(&*found.hash)
@@ -778,6 +784,25 @@ mod tests {
 
     const HOOKS: &str = r#"{"PreToolUse":[{"matcher":"exec","hooks":[{"type":"command","command":"PRIVATE"},{"type":"command","command":"b"}]}],"Stop":[{"hooks":[{"type":"command","command":"c"}]}]}"#;
     const ALLOWS: &str = "---\nname: x\nallowed-tools:\n  - exec\n---\ntext";
+
+    #[test]
+    fn a_copy_with_the_same_files_is_the_same_question() {
+        let project = repo(&[(".devin/hooks.v1.json", HOOKS)]);
+        let data = tempfile::tempdir().unwrap();
+        let data = data.path().canonicalize().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let copy = crate::workspace::task::copy_of(&data, &root);
+        // A worktree has a `.git` file.
+        put(&copy, ".git", "gitdir: /elsewhere");
+        put(&copy, ".devin/hooks.v1.json", HOOKS);
+        let hash = |opened: &Path| inspect_in(&data, opened).unwrap().unwrap().hash;
+        assert_eq!(hash(&copy), hash(&root));
+        accept(&data, &root, &hash(&root)).unwrap();
+        check(&data, &copy, None).unwrap();
+        put(&copy, ".devin/hooks.v1.json", "{}");
+        assert_ne!(hash(&copy), hash(&root));
+        assert!(check(&data, &copy, None).is_err());
+    }
 
     #[test]
     fn a_repository_without_devin_files_is_not_asked_about() {

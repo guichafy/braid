@@ -30,6 +30,8 @@ pub(crate) use store::{
     is_executable, not_saved, read_tree, read_up_to, Approval, PluginStore,
     Scope, SetupScope,
 };
+#[cfg(test)]
+pub(crate) use store::ProjectState;
 
 use crate::error::{AppError, AppResult};
 use serde::Serialize;

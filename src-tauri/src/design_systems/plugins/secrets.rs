@@ -15,6 +15,7 @@ use super::{invalid, NamedServer};
 use crate::acp::config_store::APP_DATA_DIR;
 use crate::acp::protocol::AcpHarnessConfig;
 use crate::error::{AppError, AppResult};
+use crate::workspace::task;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -155,8 +156,9 @@ pub(super) struct KeyRef {
 }
 
 impl KeyRef {
-    pub fn id(&self) -> String {
-        key_id(&self.scope, &self.package, &self.digest, &self.server, &self.variable)
+    /// `tasks` is `PluginStore::tasks`.
+    pub fn id(&self, tasks: &Path) -> String {
+        key_id(tasks, &self.scope, &self.package, &self.digest, &self.server, &self.variable)
     }
 }
 
@@ -226,10 +228,11 @@ pub(crate) fn read_keys(
 }
 
 /// A list in JSON, because no text in it can take the place of another. The hash hides the path of the project.
-pub(super) fn key_id(scope: &KeyScope, package: &str, digest: &str, server: &str, variable: &str) -> String {
+pub(super) fn key_id(tasks: &Path, scope: &KeyScope, package: &str, digest: &str, server: &str, variable: &str) -> String {
     let scope = match scope {
         KeyScope::Project { repo, profile } => {
             // A path may not be text. The same bytes that name the state of the project.
+            let repo = task::project_of_in(tasks, repo);
             let repo = super::hex(repo.as_os_str().as_encoded_bytes());
             serde_json::json!(["project", repo, profile])
         }

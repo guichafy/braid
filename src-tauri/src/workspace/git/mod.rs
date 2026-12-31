@@ -489,14 +489,14 @@ pub(super) mod tests {
     use std::{fs, path::PathBuf, time::Instant};
 
     /// A repository and a HOME of its own, so the machine's Git configuration does not count.
-    pub(super) struct Project {
+    pub(in crate::workspace) struct Project {
         _temp: tempfile::TempDir,
-        pub(super) root: PathBuf,
+        pub(in crate::workspace) root: PathBuf,
         pub(super) home: PathBuf,
     }
 
     impl Project {
-        pub(super) fn new() -> Self {
+        pub(in crate::workspace) fn new() -> Self {
             let temp = tempfile::tempdir().unwrap();
             let base = temp.path().canonicalize().unwrap();
             let (root, home) = (base.join("project"), base.join("home"));
@@ -516,8 +516,12 @@ pub(super) mod tests {
             project
         }
 
-        pub(super) fn open(&self) -> AppResult<Git> {
-            Git::open_in(&self.root, Some(self.home.clone().into()), None)
+        pub(in crate::workspace) fn open(&self) -> AppResult<Git> {
+            self.open_at(&self.root)
+        }
+
+        pub(in crate::workspace) fn open_at(&self, root: &Path) -> AppResult<Git> {
+            Git::open_in(root, Some(self.home.clone().into()), None)
         }
 
         pub(super) fn configure(&self, text: &str) {
@@ -695,7 +699,7 @@ pub(super) mod tests {
     }
 
     /// A commit with the given files of the project, so that other tests have a history.
-    pub(super) fn commit(git: &Git, message: &str) {
+    pub(in crate::workspace) fn commit(git: &Git, message: &str) {
         git.run(&["add", "."]).unwrap();
         git.run(&["commit", "--quiet", "-m", message]).unwrap();
     }

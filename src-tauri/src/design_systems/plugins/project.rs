@@ -135,13 +135,14 @@ impl Current {
     /// `Selected::keys` of a package of this project.
     pub(super) fn vault_ids(
         &self,
+        tasks: &Path,
         state: &ProjectState,
         found: &Found,
     ) -> AppResult<BTreeMap<String, BTreeMap<String, String>>> {
         let scope = self.key_scope(state, &found.key)?;
         let mut ids: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
         for key in keys_of(&scope, found.approval.iter().map(|approval| (&found.key, approval))) {
-            let id = key.id();
+            let id = key.id(tasks);
             ids.entry(key.server).or_default().insert(key.variable, id);
         }
         Ok(ids)
@@ -918,9 +919,9 @@ impl Place<'_> {
             // Also when the files of the package were lost. The vault goes first: a key that it did not remove
             // still has its name here, and the person can try again.
             if is_saved {
-                vault.remove(&key.id())?;
+                vault.remove(&key.id(&self.store.tasks()))?;
                 // The one of macOS does not tell when it could not.
-                if vault.get(&key.id())?.is_some() {
+                if vault.get(&key.id(&self.store.tasks()))?.is_some() {
                     return Err(invalid("O cofre de senhas do sistema não removeu a chave. Tente de novo."));
                 }
                 self.store.note_key(&key, false)?;
@@ -938,7 +939,7 @@ impl Place<'_> {
         if !takes_value(spec, &asked.variable, value) {
             return Err(invalid(CITES));
         }
-        vault.set(&key.id(), value)?;
+        vault.set(&key.id(&self.store.tasks()), value)?;
         // Also when it had a name, because the package can be gone by now. Then nobody would find the value later.
         self.store.note_key(&key, true).inspect_err(|_| self.store.remove_unnamed(&key))
     }

@@ -2,7 +2,7 @@
 pub(crate) mod examples;
 use crate::error::{AppError, AppResult};
 use crate::storybook::Role;
-use crate::workspace::{web_app, WorkspaceState};
+use crate::workspace::{task, web_app, WorkspaceState};
 use crate::ManagedAppState;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -227,7 +227,9 @@ impl Store {
             })?
             .canonicalize()
             .map_err(|_| storage_error())?;
-        let project = digest(repo.as_os_str().as_encoded_bytes());
+        // Only the preferences: what is read below is of the open folder.
+        let of = task::project_of_in(&data.join(task::FOLDER), &repo);
+        let project = digest(of.as_os_str().as_encoded_bytes());
         let scope = digest(format!("{project}:{}", ws.active_ds().id).as_bytes());
         let path = data.join("component-library-v1").join(project);
         let mut revisions = BTreeMap::new();
@@ -590,6 +592,22 @@ mod tests {
         assert!(!validate_items("@other", std::slice::from_mut(&mut item)));
         item.kind = "block".into();
         assert!(!validate_items("@team", std::slice::from_mut(&mut item)));
+    }
+
+    #[test]
+    fn a_copy_uses_the_library_of_its_project() {
+        let temp = tempdir().unwrap();
+        let data = temp.path().canonicalize().unwrap();
+        let project = data.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let copy = crate::workspace::task::copy_of(&data, &project);
+        let open = |repo: &Path| {
+            let mut ws = WorkspaceState::empty();
+            Repository::load(repo.into()).unwrap().apply(&mut ws);
+            let store = Store::open(&data, &ws).unwrap();
+            (store.path, store.scope)
+        };
+        assert_eq!(open(&copy), open(&project));
     }
 
     #[test]

@@ -727,16 +727,31 @@ async fn a_value_is_saved_as_it_was_typed_or_refused() {
 fn the_id_of_a_key_is_of_one_place() {
     let project = |repo: &str, profile: &str| KeyScope::Project { repo: Path::new(repo).into(), profile: profile.into() };
     let ids = [
-        key_id(&project("/team", "a"), "plugin:b", "c", "mcp:d", "e"),
-        key_id(&project("/team", "ab"), "plugin:", "c", "mcp:d", "e"),
-        key_id(&project("/teama", ""), "plugin:b", "c", "mcp:d", "e"),
-        key_id(&project("/team", "a"), "plugin:b", "c", "mcp:", "de"),
-        key_id(&project("/team", "a"), "plugin:b", "cmcp:d", "", "e"),
-        key_id(&KeyScope::Default("/team".into()), "plugin:b", "c", "mcp:d", "e"),
-        key_id(&KeyScope::Default("a".into()), "plugin:b", "c", "mcp:d", "e"),
+        key_id(Path::new("/tasks"), &project("/team", "a"), "plugin:b", "c", "mcp:d", "e"),
+        key_id(Path::new("/tasks"), &project("/team", "ab"), "plugin:", "c", "mcp:d", "e"),
+        key_id(Path::new("/tasks"), &project("/teama", ""), "plugin:b", "c", "mcp:d", "e"),
+        key_id(Path::new("/tasks"), &project("/team", "a"), "plugin:b", "c", "mcp:", "de"),
+        key_id(Path::new("/tasks"), &project("/team", "a"), "plugin:b", "cmcp:d", "", "e"),
+        key_id(Path::new("/tasks"), &KeyScope::Default("/team".into()), "plugin:b", "c", "mcp:d", "e"),
+        key_id(Path::new("/tasks"), &KeyScope::Default("a".into()), "plugin:b", "c", "mcp:d", "e"),
     ];
     assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());
     assert!(ids.iter().all(|id| id.len() == 64 && id.bytes().all(|it| it.is_ascii_hexdigit())));
+}
+
+#[test]
+fn a_copy_names_the_same_key_as_its_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().canonicalize().unwrap();
+    let project = data.join("project");
+    let copy = crate::workspace::task::copy_of(&data, &project);
+    let tasks = data.join(crate::workspace::task::FOLDER);
+    let id = |repo: &Path| {
+        let scope = KeyScope::Project { repo: repo.into(), profile: "a".into() };
+        key_id(&tasks, &scope, "plugin:b", "c", "mcp:d", "e")
+    };
+    assert_eq!(id(&copy), id(&project));
+    assert_ne!(id(&data.join("other")), id(&project));
 }
 
 #[tokio::test]
@@ -756,7 +771,7 @@ async fn a_key_is_not_an_update_of_the_default() {
 /// Whether each key that the project names is in the vault.
 fn has_its_keys(screen: &Screen) -> bool {
     let keys = keys_of_project(&screen.repo, &screen.saved());
-    !keys.is_empty() && keys.iter().all(|key| screen.vault.values.lock().contains_key(&key.id()))
+    !keys.is_empty() && keys.iter().all(|key| screen.vault.values.lock().contains_key(&key.id(&screen.store.tasks())))
 }
 
 /// Two copies of the app write the same ids, and nothing makes one wait for the other.
@@ -788,11 +803,11 @@ async fn a_cleanup_leaves_what_another_window_saved_meanwhile() {
     let (mut before, repo) = (screen.saved(), screen.repo.clone());
     let script = keys_of_project(&repo, &before).into_iter().find(|key| key.server == "mcp:script").unwrap();
     before.packages.get_mut("shadcn-ui").unwrap().get_mut(TEAM).unwrap().keys.clear();
-    let other = screen.store.clone();
+    let (other, id) = (screen.store.clone(), script.id(&screen.store.tasks()));
     // While the first one is being removed, the person installs it again and gives the second one.
     *screen.vault.meanwhile.lock() = Some(Box::new(move || {
         other.update_project(&repo, |state| { *state = before; Ok(()) }).unwrap();
-        other.vault().set(&script.id(), VALUE).unwrap();
+        other.vault().set(&id, VALUE).unwrap();
         other.note_key(&script, true).unwrap();
     }));
     screen.change(|place, scope| place.remove(scope, TEAM)).await.unwrap();
