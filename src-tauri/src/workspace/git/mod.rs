@@ -1,7 +1,9 @@
 //! The only place where Braid runs Git in the person's repository. The open folder may be
 //! untrusted, so nothing its configuration names can run; the person's global one still counts.
 
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod changes;
+pub(crate) mod setup;
 
 use crate::{
     dev_server::runner::{resolve_binary_outside_repo, signal_process_group},
@@ -59,6 +61,12 @@ const OVERRIDES: &[&str] = &[
     "core.askPass=",
 ];
 
+/// What a folder is to Git: the root of its repository, or without one; or part of another.
+pub(crate) enum Opened {
+    Root(Git),
+    Inside(PathBuf),
+}
+
 #[derive(Clone)]
 pub(crate) struct Git {
     root: PathBuf,
@@ -69,7 +77,9 @@ pub(crate) struct Git {
 }
 
 impl Git {
-    /// Refuses a repository whose own configuration would run a program.
+    /// Refuses a repository whose own configuration would run a program, and a folder that is
+    /// only part of a repository, so that nothing is committed from a subfolder.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn open(root: &Path) -> AppResult<Self> {
         Self::open_in(
             root,
@@ -83,6 +93,28 @@ impl Git {
         home: Option<OsString>,
         config_home: Option<OsString>,
     ) -> AppResult<Self> {
+        match Self::discover_in(root, home, config_home)? {
+            Opened::Root(git) => Ok(git),
+            Opened::Inside(_) => Err(invalid(
+                "Esta pasta faz parte de outro repositório. Abra a pasta principal dele.",
+            )),
+        }
+    }
+
+    /// `open` that also tells where the repository around the folder is.
+    fn discover(root: &Path) -> AppResult<Opened> {
+        Self::discover_in(
+            root,
+            std::env::var_os("HOME"),
+            std::env::var_os("XDG_CONFIG_HOME"),
+        )
+    }
+
+    fn discover_in(
+        root: &Path,
+        home: Option<OsString>,
+        config_home: Option<OsString>,
+    ) -> AppResult<Opened> {
         let root = root
             .canonicalize()
             .map_err(|_| invalid("Não encontrei a pasta do projeto."))?;
@@ -102,7 +134,26 @@ impl Git {
                 "A configuração deste repositório não é segura para o Braid ({option}). Remova a opção para usar o Git pelo Braid."
             )));
         }
-        Ok(git)
+        // Fails outside a work tree. The second line is empty at the root.
+        let (status, output) = git.execute(
+            &["rev-parse", "--show-toplevel", "--show-prefix"],
+            b"",
+            None,
+        )?;
+        if status.success() && !output.ends_with(b"\n\n") {
+            let top = String::from_utf8_lossy(&output);
+            let top = top.lines().next().unwrap_or_default();
+            return Ok(Opened::Inside(top.into()));
+        }
+        Ok(Opened::Root(git))
+    }
+
+    /// Where Git keeps `name`, also in a linked worktree.
+    fn git_path(&self, name: &str) -> AppResult<PathBuf> {
+        let output = self.run(&["rev-parse", "--git-path", name])?;
+        // Only the line break: the folder may end in a space.
+        let path = changes::utf8(output.strip_suffix(b"\n").unwrap_or(&output))?;
+        Ok(self.root.join(path))
     }
 
     pub(crate) fn run(&self, args: &[&str]) -> AppResult<Vec<u8>> {
@@ -597,9 +648,12 @@ pub(super) mod tests {
             root: project.root.join("nested"),
             home: project.home.clone(),
         };
-        fs::create_dir(&nested.root).unwrap();
+        project
+            .open()
+            .unwrap()
+            .run(&["init", "--quiet", "nested"])
+            .unwrap();
         let inner = nested.open().unwrap();
-        inner.run(&["init", "--quiet"]).unwrap();
         fs::write(nested.root.join("a"), "a\n").unwrap();
         commit(&inner, "inner");
         let git = project.open().unwrap();
@@ -819,6 +873,17 @@ pub(super) mod tests {
         // Without a message Git gives up, after filling the template.
         assert!(git.run(&["commit"]).is_err());
         assert!(!project.root.join("ran").exists());
+    }
+
+    #[test]
+    fn a_subfolder_of_a_repository_does_not_open() {
+        let project = Project::new();
+        let folder = project.root.join("app");
+        fs::create_dir(&folder).unwrap();
+        let error = Git::open_in(&folder, Some(project.home.clone().into()), None)
+            .err()
+            .expect("refused");
+        assert!(error.to_string().contains("outro repositório"));
     }
 
     #[test]

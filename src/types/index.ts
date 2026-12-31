@@ -1897,6 +1897,17 @@ export interface CodeCheckpoint {
   files: CodeChange[];
 }
 
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+export type ProjectGit =
+  | { status: "missing"; files: string[]; total: number; withheld: string[]; lacksIgnore: boolean; identity: GitIdentity | null }
+  | { status: "inside"; root: string }
+  | { status: "blocked"; reason: string }
+  | { status: "ready"; branch: string | null; identity: GitIdentity | null };
+
 export interface ExperimentStatus {
   available: boolean;
   active: boolean;

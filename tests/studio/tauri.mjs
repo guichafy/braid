@@ -1536,6 +1536,12 @@ export function installTauri() {
           }
           return structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath });
         }
+        case "project_git":
+          return window.projectGit ?? { status: "ready", branch: "main", identity: { name: "Ada", email: "ada@example.com" } };
+        case "init_project_git":
+          if (!args.confirmed) break;
+          window.projectGit = { status: "ready", branch: "main", identity: { name: args.name ?? "Ada", email: args.email ?? "ada@example.com" } };
+          return window.projectGit;
         case "code_experiment_status": {
           const reviewFailure = args.review && window.experimentReviewError
             ? { reason: window.experimentReviewError, discardToken: "discard-only" } : null;
