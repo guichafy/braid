@@ -200,6 +200,11 @@ export interface FigNode {
   isComponentSet: boolean;
   instanceRef: InstanceRef | null;
   boundVariables: Record<string, string>;
+  /**
+   * What the file binds to each field, or to a paint such as `fills/0`: the ID of a variable, or raw
+   * Kiwi data for a variant. `boundVariables` only has names, which repeat between collections.
+   */
+  variableBindings?: Record<string, unknown>;
   /** Shared color style followed by the fills. Editing the fills detaches it. */
   fillStyle?: SharedStyle;
   /** Shared color style followed by the strokes. Editing the strokes detaches it. */
@@ -320,6 +325,8 @@ export interface RawFigmaVariable {
   value: unknown;
   modeValues: Record<string, unknown>;
   aliasTarget?: string | null;
+  /** Mode ID -> ID of the variable that gives the value there. */
+  aliasIds?: Record<string, string>;
 }
 
 export interface RawFigmaStyle {

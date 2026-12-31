@@ -237,6 +237,7 @@ pub(crate) fn build_collections_and_variables(
             mode_values,
             color_formulas: Default::default(),
             alias_target: None,
+            alias_ids: Default::default(),
         });
     }
 
@@ -256,6 +257,7 @@ pub(crate) fn build_collections_and_variables(
             mode_values,
             color_formulas: Default::default(),
             alias_target: None,
+            alias_ids: Default::default(),
         });
     }
 
@@ -274,6 +276,7 @@ pub(crate) fn build_collections_and_variables(
         mode_values: font_modes,
         color_formulas: Default::default(),
         alias_target: None,
+        alias_ids: Default::default(),
     });
 
     (vec![theme_collection, style_collection], variables)

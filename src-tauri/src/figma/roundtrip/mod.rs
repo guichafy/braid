@@ -3019,6 +3019,7 @@ mod tests {
                 ]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
             RawFigmaVariable {
                 id: "10:201".into(),
@@ -3034,6 +3035,7 @@ mod tests {
                 ]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
         ];
         let frame = &mut doc.pages[0].children[0];

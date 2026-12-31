@@ -16,7 +16,7 @@ use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
 use std::path::Path;
 use uuid::Uuid;
@@ -583,6 +583,9 @@ pub struct RawFigmaVariable {
     /// Target variable name when this variable aliases another Figma variable.
     #[serde(default)]
     pub alias_target: Option<String>,
+    /// ID of the variable that each mode aliases. `default` is the one of `value`.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub alias_ids: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1361,6 +1364,7 @@ fn build_document_from_message(
                 color_formulas: get_braid_plugin_data(nc, "colorFormulas")
                     .and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             });
         }
     }
@@ -1652,6 +1656,15 @@ fn preserve_mode_alias(source: &RawFigmaVariable, target: &RawFigmaVariable) -> 
         && target.mode_values.len() > 1
 }
 
+/// Resolving an alias replaces it with a value, so keep its direct target before that.
+fn record_alias_ids(var: &mut RawFigmaVariable, known: impl Fn(&str) -> bool) {
+    let values = var.mode_values.iter().map(|(mode, value)| (mode.as_str(), value)).chain([("default", &var.value)]);
+    let found: Vec<_> = values.filter_map(|(mode, value)| {
+        extract_variable_alias_guid(value).filter(|id| known(id)).map(|id| (mode.to_string(), id))
+    }).collect();
+    var.alias_ids.extend(found);
+}
+
 fn resolve_variable_aliases(variables: &mut [RawFigmaVariable]) {
     let snapshot: HashMap<String, RawFigmaVariable> = variables
         .iter()
@@ -1685,6 +1698,7 @@ fn resolve_variable_aliases(variables: &mut [RawFigmaVariable]) {
     }
 
     for var in variables.iter_mut() {
+        record_alias_ids(var, |id| snapshot.contains_key(id));
         let mut visited = vec![var.id.clone()];
         let (resolved_primary, target_name) = follow(&var.value, None, &snapshot, &mut visited);
         if target_name.is_some() {
@@ -2022,6 +2036,7 @@ fn read_layer(
         .and_then(|(_, style)| style.and_then(|s| s.get("fillPaints")))
         .or_else(|| nc.get("fillPaints"));
     let mut fills = parse_paints(fill_paints);
+    let mut variable_bindings = BTreeMap::new();
     let braid_fill_token = get_braid_plugin_data(nc, "fillToken").map(|s| s.to_string());
     for (idx, fill) in fills.iter_mut().enumerate() {
         if fill.bound_variable.is_none() && idx == 0 {
@@ -2031,6 +2046,7 @@ fn read_layer(
         }
         if let Some(vid) = &fill.bound_variable {
             if let Some(vname) = var_name_by_id.get(vid) {
+                variable_bindings.insert(format!("fills/{idx}"), Value::from(vid.as_str()));
                 fill.bound_variable = Some(vname.clone());
             }
         }
@@ -2050,6 +2066,7 @@ fn read_layer(
         }
         if let Some(vid) = &stroke.bound_variable {
             if let Some(vname) = var_name_by_id.get(vid) {
+                variable_bindings.insert(format!("strokes/{idx}"), Value::from(vid.as_str()));
                 stroke.bound_variable = Some(vname.clone());
             }
         }
@@ -2134,15 +2151,18 @@ fn read_layer(
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown");
             let field = normalize_variable_field(raw_field);
-            let target = entry
-                .get("variableData")
-                .and_then(|vd| vd.get("value"))
-                .and_then(|v| v.get("alias"))
-                .and_then(|a| a.get("guid"))
-                .and_then(guid_to_string)
-                .and_then(|gid| var_name_by_id.get(&gid).cloned().or(Some(gid)));
-            if let Some(t) = target {
-                bound_variables.insert(field, t);
+            let value = &entry["variableData"]["value"];
+            if matches!(raw_field, "OVERRIDDEN_SYMBOL_ID" | "VARIANT_PROPERTIES") {
+                if let Some(binding) = variant_binding(value) {
+                    variable_bindings.insert(field.clone(), binding);
+                }
+            }
+            if let Some(weight) = guid_to_string(&value["fontStyleValue"]["asFloat"]["value"]["alias"]["guid"]) {
+                variable_bindings.insert("fontWeight".into(), weight.into());
+            }
+            if let Some(gid) = guid_to_string(&value["alias"]["guid"]) {
+                variable_bindings.insert(field.clone(), gid.as_str().into());
+                bound_variables.insert(field, var_name_by_id.get(&gid).cloned().unwrap_or(gid));
             }
         }
     }
@@ -2241,6 +2261,11 @@ fn read_layer(
             }
         }
         let component_prop_values = parse_component_prop_assignments(nc, &master_defs);
+        let bound_variants = bound_variant_properties(nc, &master_defs);
+        if !bound_variants.is_empty() {
+            variable_bindings.entry("VARIANT_PROPERTIES".into())
+                .or_insert_with(|| serde_json::json!({ "mapValue": { "values": bound_variants } }));
+        }
 
         Some(InstanceRef {
             symbol_id: sym_id.clone(),
@@ -2390,7 +2415,7 @@ fn read_layer(
         component_prop_refs,
         interactions,
         flow_start: read_flow(nc),
-        playback: PlaybackSettings { presentation: read_presentation(nc), ..PlaybackSettings::deserialize(nc).unwrap_or_default() },
+        playback: PlaybackSettings { variable_bindings, presentation: read_presentation(nc), ..PlaybackSettings::deserialize(nc).unwrap_or_default() },
         arc: parse_arc(nc),
         mirror,
         conversions: read_conversions(nc),
@@ -2537,6 +2562,41 @@ pub(crate) fn parse_component_prop_refs(nc: &Value) -> HashMap<String, String> {
         }
     }
     refs
+}
+
+fn follows_variable(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.contains_key("alias") || fields.values().any(follows_variable),
+        Value::Array(items) => items.iter().any(follows_variable),
+        _ => false,
+    }
+}
+
+/// What a variant takes from variables. A property with a fixed value is not bound, and gestures can change it.
+fn variant_binding(value: &Value) -> Option<Value> {
+    let only_bound = |value: &mut Value| {
+        if let Some(entries) = value.pointer_mut("/mapValue/values").and_then(Value::as_array_mut) {
+            entries.retain(|entry| follows_variable(&entry["value"]));
+        }
+    };
+    let mut out = value.clone();
+    only_bound(&mut out);
+    if out["expressionValue"]["expressionFunction"] == "RESOLVE_VARIANT" {
+        if let Some(args) = out.pointer_mut("/expressionValue/expressionArguments").and_then(Value::as_array_mut) {
+            args.iter_mut().filter_map(|arg| arg.get_mut("value")).for_each(only_bound);
+        }
+    }
+    follows_variable(&out).then_some(out)
+}
+
+/// Variant properties that follow a variable, in the shape of the `VARIANT_PROPERTIES` binding.
+fn bound_variant_properties(nc: &Value, defs: &[ComponentPropDef]) -> Vec<Value> {
+    nc["componentPropAssignments"].as_array().into_iter().flatten().filter_map(|entry| {
+        let id = guid_to_string(&entry["defID"])?;
+        let value = &entry["varValue"];
+        (follows_variable(value) && defs.iter().any(|d| d.id == id && d.prop_type == "VARIANT"))
+            .then(|| serde_json::json!({ "guidKey": entry["defID"], "value": value }))
+    }).collect()
 }
 
 pub(crate) fn parse_component_prop_assignments(
@@ -2850,6 +2910,7 @@ pub fn resolve_cross_file_references(documents: &mut [ParsedFigDocument]) {
     for (doc, local) in documents.iter_mut().zip(&snapshots) {
         let lookup = |id: &str| local.get(id).or_else(|| all_vars.get(id).copied());
         for var in &mut doc.variables {
+            record_alias_ids(var, |id| lookup(id).is_some());
             if let Some(target_id) = extract_variable_alias_guid(&var.value) {
                 if let Some(target) = lookup(&target_id) {
                     if extract_variable_alias_guid(&target.value).is_none() {
@@ -3045,6 +3106,7 @@ mod limit_tests {
                 mode_values: HashMap::from([("m1".into(), Value::String("#4F46E5".into()))]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
             RawFigmaVariable {
                 id: "1:11".into(),
@@ -3060,6 +3122,7 @@ mod limit_tests {
                 )]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
             RawFigmaVariable {
                 id: "1:12".into(),
@@ -3072,6 +3135,7 @@ mod limit_tests {
                 mode_values: HashMap::new(),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
         ];
         let mut independent = vars.clone();

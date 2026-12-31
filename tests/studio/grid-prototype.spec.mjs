@@ -427,3 +427,126 @@ test("library controls use keyboard and local state alongside Kiwi actions and r
   await expect(name).toHaveValue("");
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(1);
 });
+
+test("variables with the same name change spacing, variant and text by ID, and an invalid action changes nothing", async ({ page }) => {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const [screen] = doc.pages[0].children;
+    const guid = (localID) => ({ sessionID: 1, localID });
+    const alias = (localID) => ({ value: { alias: { guid: guid(localID) } } });
+    const set = (localID, targetVariableValue) => ({ connectionType: "SET_VARIABLE", targetVariableID: guid(localID), targetVariableValue });
+    const link = (id, ...actions) => ({ id, trigger: "ON_CLICK", action: actions.length > 1 ? "MULTIPLE" : "SET_VARIABLE", destinationId: null,
+      transition: "INSTANT_TRANSITION", durationMs: 300, easing: "OUT_CUBIC", source: { actions } });
+    const variable = (id, name, valueType, value, collection) => ({ id, docId: "app", name, valueType, value, modeValues: {},
+      collectionId: collection, collectionName: collection });
+    // The other collection comes last, so its variables used to take the name.
+    doc.variables.push(variable("1:72", "gap", "FLOAT", 12, "A"), variable("1:74", "ligado", "BOOLEAN", false, "A"),
+      variable("1:73", "gap", "FLOAT", 4, "B"), variable("1:75", "ligado", "BOOLEAN", true, "B"));
+
+    const label = screen.children.at(-1);
+    const text = (id, characters) => ({ ...label, id, name: "Estado", x: 0, y: 0, boundVariables: {}, interactions: [], text: { ...label.text, characters } });
+    const variant = (id, Ativo, child) => ({ ...label, id, name: `Ativo=${Ativo}`, nodeType: "SYMBOL", text: null, boundVariables: {}, interactions: [],
+      variantProperties: { Ativo }, children: [child] });
+    doc.pages[0].children.push({ ...screen, id: "1:50", name: "Chave", x: 900, isComponentSet: true, autoLayout: null, children: [
+      variant("1:51", "False", text("1:53", "Desligado")), variant("1:52", "True", text("1:54", "Ligado")),
+    ] });
+    Object.assign(screen, { boundVariables: { itemSpacing: "gap", paddingTop: "gap" }, variableBindings: { itemSpacing: "1:72", paddingTop: "1:72" } });
+    Object.assign(label.interactions[0].source, { actions: [
+      ...label.interactions[0].source.actions, set(72, { value: { floatValue: 40 } }),
+      set(74, { value: { expressionValue: { expressionFunction: "NOT", expressionArguments: [alias(74)] } } }),
+    ] });
+    screen.children.push(
+      { ...label, id: "1:90", name: "Chave", nodeType: "INSTANCE", y: 460, text: null, boundVariables: {}, interactions: [], children: [text("1:91", "Desligado")],
+        instanceRef: { symbolId: "1:51", componentName: "Ativo=False", overrides: {}, resolution: "local", componentKey: null, sourceDocId: "app" },
+        variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Ativo", value: alias(74) }] } } } },
+      { ...text("1:92", "Quebrar"), name: "Quebrar", y: 500, interactions: [link("1:93", set(72, { value: { floatValue: 99 } }), set(99, { value: { floatValue: 1 } }))] },
+    );
+    screen.height = 560;
+    // A name that looks like the missing ID must not stand for it.
+    doc.variables.push(variable("1:76", "1:99", "FLOAT", 0, "B"));
+    window.layouts = [];
+    window.mockPresentationLayout = (layers) => {
+      const { spacing, paddingTop } = layers[0].autoLayout;
+      window.layouts.push([spacing, paddingTop]);
+      return layers.map(({ x, y, width, height }) => [x, y, width, height]);
+    };
+    window.emitWorkspaceUpdate({ documents: [structuredClone(doc)] });
+  });
+  await layer(page, "Preferências").click();
+  await openDesigner(page, "prototype");
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  const state = dialog.locator('[data-fig-layer="1:90"]');
+  const counter = dialog.getByRole("button", { name: /^Contador/ });
+  const lastLayout = () => page.evaluate(() => window.layouts.at(-1));
+  await expect(state).toHaveText("Desligado");
+
+  await dialog.locator("details").getByText("1 aviso de compatibilidade").click();
+  await expect(dialog.locator("details").getByRole("listitem")).toHaveText("Quebrar · Ligação 1. A variável não foi encontrada.");
+  await dialog.getByRole("button", { name: /^Quebrar/ }).click();
+  await expect(state).toHaveText("Desligado");
+  expect(await page.evaluate(() => window.layouts.flat().includes(99))).toBe(false);
+
+  await counter.click();
+  await expect(counter).toHaveText("1");
+  await expect(state).toHaveText("Ligado");
+  await expect.poll(lastLayout).toEqual([40, 40]);
+  await counter.click();
+  await expect(state).toHaveText("Desligado");
+  await counter.click();
+  await expect(state).toHaveText("Ligado");
+  await button(dialog, "Reiniciar").click();
+  await expect(counter).toHaveText("0");
+  await expect(state).toHaveText("Desligado");
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(0);
+});
+
+test("hovering a bound variant keeps working after a variable action and gives way to its own variable", async ({ page }) => {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const [screen] = doc.pages[0].children;
+    const guid = (localID) => ({ sessionID: 1, localID });
+    doc.variables.push({ id: "1:74", docId: "app", name: "estado", valueType: "STRING", value: "Normal", modeValues: {}, collectionId: "1:71", collectionName: "Estado" });
+    const label = screen.children.at(-1);
+    const text = (id, characters) => ({ ...label, id, name: "Rótulo", x: 0, y: 0, boundVariables: {}, interactions: [], text: { ...label.text, characters } });
+    const link = { trigger: "ON_CLICK", destinationId: null, transition: "INSTANT_TRANSITION", durationMs: 300, easing: "OUT_CUBIC" };
+    const box = { ...label, text: null, boundVariables: {}, interactions: [] };
+    doc.pages[0].children.push({ ...screen, id: "1:50", name: "Botão", x: 900, isComponentSet: true, autoLayout: null,
+      children: ["Normal", "Destaque", "Pressionado"].map((Estado, i) => ({ ...box, id: "1:5" + (i + 1), name: `Estado=${Estado}`, nodeType: "SYMBOL",
+        variantProperties: { Estado }, children: [text("1:6" + (i + 1), Estado)] })) });
+    screen.children.push(
+      { ...box, id: "1:90", name: "Botão", nodeType: "INSTANCE", y: 460, children: [text("1:91", "Normal")],
+        instanceRef: { symbolId: "1:51", componentName: "Estado=Normal", overrides: {}, resolution: "local", componentKey: null, sourceDocId: "app" },
+        interactions: [{ ...link, id: "1:92", trigger: "ON_HOVER", action: "SWAP_STATE", destinationId: "1:52" }],
+        variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Estado", value: { value: { alias: { guid: guid(74) } } } }] } } } },
+      { ...text("1:93", "Pressionar"), name: "Pressionar", y: 500, interactions: [{ ...link, id: "1:94", action: "SET_VARIABLE",
+        source: { actions: [{ connectionType: "SET_VARIABLE", targetVariableID: guid(74), targetVariableValue: { value: { textValue: "Pressionado" } } }] } }] },
+    );
+    screen.height = 560;
+    window.emitWorkspaceUpdate({ documents: [structuredClone(doc)] });
+  });
+  await layer(page, "Preferências").click();
+  await openDesigner(page, "prototype");
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  // The variant that leaves is still there for a moment.
+  const bound = dialog.locator('[data-playing] [data-fig-layer="1:90"]');
+  const counter = dialog.getByRole("button", { name: /^Contador/ });
+  const hover = async (rest) => {
+    await expect(bound).toHaveText(rest);
+    await bound.hover();
+    await expect(bound).toHaveText("Destaque");
+    await counter.hover();
+    await expect(bound).toHaveText(rest);
+  };
+  await hover("Normal");
+  await counter.click();
+  await expect(counter).toHaveText("1");
+  await hover("Normal");
+  await dialog.getByRole("button", { name: /^Pressionar/ }).click();
+  await hover("Pressionado");
+  await button(dialog, "Reiniciar").click();
+  await expect(counter).toHaveText("0");
+  await hover("Normal");
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(0);
+});

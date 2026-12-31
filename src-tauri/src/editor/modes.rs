@@ -784,6 +784,7 @@ mod tests {
                 ]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
             RawFigmaVariable {
                 id: "10:102".into(),
@@ -799,6 +800,7 @@ mod tests {
                 ]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
             RawFigmaVariable {
                 id: "10:201".into(),
@@ -811,6 +813,7 @@ mod tests {
                 mode_values: HashMap::from([("vega".into(), json!(8.0)), ("lyra".into(), json!(0.0))]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
             RawFigmaVariable {
                 id: "10:202".into(),
@@ -823,6 +826,7 @@ mod tests {
                 mode_values: HashMap::from([("vega".into(), json!(16.0)), ("lyra".into(), json!(14.0))]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
             RawFigmaVariable {
                 id: "10:203".into(),
@@ -838,6 +842,7 @@ mod tests {
                 ]),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             },
         ];
 
@@ -939,6 +944,7 @@ mod tests {
             mode_values: HashMap::from([("default".into(), json!("#FAFAFA"))]),
             color_formulas: Default::default(),
             alias_target: None,
+            alias_ids: Default::default(),
         });
         doc.variables.push(RawFigmaVariable {
             id: "10:302".into(),
@@ -954,6 +960,7 @@ mod tests {
             )]),
             color_formulas: Default::default(),
             alias_target: Some("cycle/b".into()),
+            alias_ids: Default::default(),
         });
         doc.variables.push(RawFigmaVariable {
             id: "10:303".into(),
@@ -969,6 +976,7 @@ mod tests {
             )]),
             color_formulas: Default::default(),
             alias_target: Some("cycle/a".into()),
+            alias_ids: Default::default(),
         });
         // Re-point color/background light mode to alias primitive zinc/50
         doc.variables[0].mode_values.insert(

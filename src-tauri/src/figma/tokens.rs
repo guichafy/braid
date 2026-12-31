@@ -1231,6 +1231,7 @@ mod tests {
                 ]),
                 color_formulas: Default::default(),
                 alias_target: Some("palette/indigo-600".into()),
+                alias_ids: Default::default(),
             }],
             styles: vec![RawFigmaStyle {
                 id: "1:20".into(),

@@ -17,7 +17,7 @@ use crate::figma::parser::{find_node, is_instance_layer, FigNode, ParsedFigDocum
 use crate::figma::roundtrip::{schema_enum_supports, schema_message_has_field};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +78,10 @@ pub struct PlaybackSettings {
     /// Only in pages. Not a Kiwi field, so saving leaves the original values alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presentation: Option<Box<Presentation>>,
+    /// Variable ID, or the raw value, by layer field. `bound_variables` has names, which collections can repeat.
+    /// It is not a Kiwi field, so it is never saved.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variable_bindings: BTreeMap<String, Value>,
 }
 
 /// How the file asks to present the screens of a page.

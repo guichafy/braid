@@ -2009,6 +2009,7 @@ fn apply_document_variable_updates(
             }
             if resolved_modes.contains_key(&default_mode_id) {
                 var.alias_target = None;
+                var.alias_ids.remove("default");
             }
             for (mid, val) in resolved_modes {
                 super::color_formulas::assign(var, mid, val)?;
@@ -2043,6 +2044,7 @@ fn apply_document_variable_updates(
                 mode_values: HashMap::new(),
                 color_formulas: Default::default(),
                 alias_target: None,
+                alias_ids: Default::default(),
             });
             let var = doc.variables.last_mut().unwrap();
             for (mid, val) in resolved_modes {

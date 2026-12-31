@@ -413,6 +413,7 @@ mod tests {
             ]),
             color_formulas: Default::default(),
             alias_target: None,
+            alias_ids: Default::default(),
         });
         lib_doc.variables.push(RawFigmaVariable {
             id: "10:902".into(),
@@ -425,6 +426,7 @@ mod tests {
             mode_values: HashMap::from([(default_mode.clone(), json!("Inter"))]),
             color_formulas: Default::default(),
             alias_target: None,
+            alias_ids: Default::default(),
         });
         lib_doc.variables.push(RawFigmaVariable {
             id: "10:903".into(),
@@ -437,6 +439,7 @@ mod tests {
             mode_values: HashMap::from([(default_mode.clone(), json!(false))]),
             color_formulas: Default::default(),
             alias_target: None,
+            alias_ids: Default::default(),
         });
         lib_doc.variables.push(RawFigmaVariable {
             id: "10:904".into(),
@@ -449,6 +452,7 @@ mod tests {
             mode_values: HashMap::from([(default_mode.clone(), json!("#4F46E5"))]),
             color_formulas: Default::default(),
             alias_target: Some("palette/indigo-600".into()),
+            alias_ids: Default::default(),
         });
         ws.documents[LIBRARY] = lib_doc;
         resolve_cross_file_references(&mut ws.documents);

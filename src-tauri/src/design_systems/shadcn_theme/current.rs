@@ -854,6 +854,7 @@ mod tests {
                 ("two".into(), json!("#0000FF")),
             ]),
             alias_target: None,
+            alias_ids: Default::default(),
             color_formulas: HashMap::new(),
         };
         let alias = RawFigmaVariable {

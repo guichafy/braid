@@ -1,5 +1,5 @@
-import type { FigNode, Paint, PrototypeLink, RawFigmaVariable, RgbaColor } from "../types";
-import type { Components } from "./interactive.ts";
+import type { FigNode, Paint, PrototypeLink, RawFigmaVariable, RgbaColor, TextStyle } from "../types";
+import { materialize, own, variantProperty, variantsDiffer, variantWith, type Components, type Variants } from "./interactive.ts";
 import type { Playback } from "./prototype.ts";
 
 type Scalar = string | number | boolean;
@@ -55,15 +55,29 @@ function targetVariable(action: Kiwi) {
 export function stateWarnings(doc: Components, link: PrototypeLink, from: Playback,
   follow: (state: Playback, link: PrototypeLink) => Playback, inspect: (action: PrototypeLink, state: Playback) => string): string {
   const warnings = new Set<string>();
-  let refs: ReturnType<typeof environment> | undefined;
-  const references = () => refs ??= environment(doc, { values: {}, modes: {} });
+  let refs: Environment | undefined;
+  const references = () => refs ??= environment(doc, UNTOUCHED);
   let budget = 512;
   function checkValue(raw: unknown, path: string, depth = 0): boolean {
     if (--budget < 0 || depth > 24) return false;
     const data = object(object(raw).value ?? raw);
-    if (data.alias && !references().variables.has(id(data.alias) ?? "")) warnings.add(path + "A variável não foi encontrada.");
-    const args = list(object(data.expressionValue).expressionArguments);
-    return args.length <= 3 && args.every((arg) => checkValue(arg, path, depth + 1));
+    if (data.alias && !references().find(id(data.alias))) warnings.add(path + NO_VARIABLE);
+    const { expressionFunction: op, expressionArguments } = object(data.expressionValue);
+    let args = list(expressionArguments);
+    if (args.length > 3) return false;
+    if (op === "VAR_MODE_LOOKUP") {
+      const found = references().valueInMode(args);
+      if (typeof found === "string") warnings.add(path + found);
+      return true;
+    }
+    if (op === "RESOLVE_VARIANT") {
+      const { symbol, properties } = variantQuery(args);
+      if (!variantWith(doc, symbol, [])) warnings.add(path + "A variante não foi encontrada.");
+      else if (properties.some(([key]) => !variantProperty(doc, symbol, key))) warnings.add(path + "A propriedade da variante não foi encontrada.");
+      if (properties.length > 128) return false;
+      args = properties.map(([, value]) => value);
+    }
+    return args.every((arg) => checkValue(arg, path, depth + 1));
   }
   // Only Back reads the history. Otherwise, paths that reach the same screens are one, or a few conditions use up the budget.
   const goesBack = JSON.stringify(link.source ?? null).includes('"connectionType":"BACK"');
@@ -93,7 +107,7 @@ export function stateWarnings(doc: Components, link: PrototypeLink, from: Playba
         }
         states = [...exits.values()];
       } else if (kind === "SET_VARIABLE") {
-        if (!references().variables.has(targetVariable(action) ?? "")) warnings.add(path + "A variável não foi encontrada.");
+        if (!references().find(targetVariable(action))) warnings.add(path + NO_VARIABLE);
         if (!checkValue(action.targetVariableData ?? action.targetVariableValue, path)) return;
       } else if (kind === "SET_VARIABLE_MODE") {
         const mode = references().targetMode(action);
@@ -131,29 +145,110 @@ function matches(variable: RawFigmaVariable, value: Scalar) {
   }
 }
 
+const UNTOUCHED: LocalState = { values: {}, modes: {} };
+type Environment = ReturnType<typeof environment>;
+const NO_VARIABLE = "A variável não foi encontrada.";
+const GUID = /^\d+:\d+$/;
+
+/** `RESOLVE_VARIANT`: a variant of the set and the properties to change. The schema does not say the order of the arguments. */
+function variantQuery(args: unknown[]) {
+  const values = args.map((arg) => object(object(arg).value ?? arg));
+  return {
+    symbol: values.map((value) => id(value.symbolIdValue)).find((symbol) => symbol),
+    properties: values.flatMap((value) => list(object(value.mapValue).values)).map((entry) => {
+      const { key, guidKey, value } = object(entry);
+      return [typeof key === "string" && key ? key : id(guidKey) ?? "", value] as const;
+    }),
+  };
+}
+
+/** What limits one evaluation: the modes of the layer, the steps left and, in a binding, the variant that the instance shows. */
+interface Scope {
+  modes: Record<string, string>;
+  steps: number;
+  symbol?: string;
+}
+
 /** Evaluate Kiwi data only. No code, paths, property access or URL actions from the file. */
 function environment(doc: Components, state: LocalState) {
-  const variables = new Map<string, RawFigmaVariable>();
+  const variables = new Map((doc.variables ?? []).map((variable) => [variable.id, variable]));
   const collections = new Map((doc.variableCollections ?? []).map((c) => [c.id, c]));
+  const names = new Map<string, RawFigmaVariable[]>();
   for (const variable of doc.variables ?? []) {
-    variables.set(variable.id, variable);
-    variables.set(variable.name, variable);
+    const namesakes = names.get(variable.name);
+    if (namesakes) namesakes.push(variable);
+    else names.set(variable.name, [variable]);
   }
 
-  function read(ref: string | undefined, modes: Record<string, string>, depth = 0): Scalar | undefined {
-    if (!ref || depth > 24) return;
-    const variable = variables.get(ref);
-    if (!variable) return;
+  /** An ID never stands for a name. A name needs a single owner in this document or, without one here, in the open libraries. */
+  function find(ref: string | undefined): RawFigmaVariable | undefined {
+    if (!ref) return;
+    const known = variables.get(ref);
+    if (known || GUID.test(ref)) return known;
+    const all = names.get(ref) ?? [];
+    const own = all.filter((variable) => variable.docId === doc.id);
+    const [only, other] = own.length ? own : all;
+    return other ? undefined : only;
+  }
+
+  function read(ref: string | undefined, modes: Record<string, string>, depth = 0, fixed: Record<string, string> = {}): Scalar | undefined {
+    const variable = find(ref);
+    if (!variable || depth > 24) return;
     if (Object.hasOwn(state.values, variable.id)) return state.values[variable.id];
     const group = variable.collectionId ?? "";
     const collection = collections.get(group);
-    const mode = state.modes[group] ?? modes[group] ?? modes[variable.collectionName] ?? collection?.defaultModeId;
+    const mode = fixed[group] ?? state.modes[group] ?? modes[group] ?? own(modes, variable.collectionName) ?? collection?.defaultModeId;
     const name = collection?.modes.find((m) => m.modeId === mode)?.name;
-    const raw = (mode && variable.modeValues?.[mode]) ?? (name && variable.modeValues?.[name])
-      ?? variable.value;
-    const alias = id(object(raw).alias) ?? variable.aliasTarget;
-    if (alias) return read(alias, modes, depth + 1);
+    const key = [mode, name].find((item) => item && own(variable.modeValues, item) != null);
+    const raw = key ? variable.modeValues[key] : variable.value;
+    // The name of the target is all that older data has. With the IDs, a mode without one has its own value.
+    const alias = id(object(raw).alias) ?? (variable.aliasIds ? own(variable.aliasIds, key ?? "default") : variable.aliasTarget);
+    if (alias) return read(alias, modes, depth + 1, fixed);
     return scalar(raw) ? raw : undefined;
+  }
+
+  /** `VAR_MODE_LOOKUP`: a variable and one mode of its collection. The schema does not name the arguments, so nothing else is accepted. */
+  function valueInMode(args: unknown[]) {
+    const [target, wanted] = args.map((arg) => object(object(arg).value ?? arg));
+    const variable = find(id(target?.alias));
+    if (!variable) return NO_VARIABLE;
+    const group = variable.collectionId ?? "";
+    const mode = id(wanted?.alias) ?? wanted?.textValue;
+    const known = collections.get(group)?.modes.find((item) => item.modeId === mode);
+    return known ? { ref: variable.id, fixed: { [group]: known.modeId } } : "O modo não foi encontrado nesta coleção.";
+  }
+
+  function evaluate(raw: unknown, scope: Scope, depth = 0): Scalar | undefined {
+    if (--scope.steps < 0 || depth > 24) return;
+    const data = object(object(raw).value ?? raw);
+    if (data.alias) return read(id(data.alias), scope.modes);
+    if (data.colorValue) {
+      const { r, g, b, a = 1 } = object(data.colorValue);
+      const rgba = [r, g, b, a];
+      if (rgba.every(finite) && rgba.every((n) => n >= 0 && n <= 1))
+        return "#" + rgba.map((n) => Math.round(n * 255).toString(16).padStart(2, "0")).join("");
+      return;
+    }
+    for (const key of ["boolValue", "floatValue", "textValue"]) if (scalar(data[key])) return data[key];
+    const { expressionFunction: op, expressionArguments } = object(data.expressionValue);
+    const args = list(expressionArguments);
+    if (args.length < 1 || args.length > 3) return;
+    if (op === "VAR_MODE_LOOKUP") {
+      const found = valueInMode(args);
+      return typeof found === "string" ? undefined : read(found.ref, scope.modes, 0, found.fixed);
+    }
+    if (op === "RESOLVE_VARIANT") {
+      const { symbol, properties } = variantQuery(args);
+      if (properties.length > 128) return;
+      const wanted = properties.map(([key, value]) => [key, evaluate(value, scope, depth + 1)] as const);
+      return wanted.some(([, value]) => value === undefined) ? undefined : variantWith(doc, scope.symbol ?? symbol, wanted);
+    }
+    const a = evaluate(args[0], scope, depth + 1);
+    if (a === undefined) return;
+    if (op === "TERNARY") return typeof a === "boolean" ? evaluate(args[a ? 1 : 2], scope, depth + 1) : undefined;
+    if (op === "AND" && a === false || op === "OR" && a === true) return a;
+    const result = calculate(op, a, args.length === 2 ? evaluate(args[1], scope, depth + 1) : undefined);
+    return scalar(result) ? result : undefined;
   }
   function targetMode(action: Kiwi) {
     const group = id(action.targetVariableSetID);
@@ -163,7 +258,7 @@ function environment(doc: Components, state: LocalState) {
     if (!mode || !collection.modes.some((item) => item.modeId === mode)) return "O modo não foi encontrado nesta coleção.";
     return { group, mode };
   }
-  return { variables, targetMode, read };
+  return { find, targetMode, read, valueInMode, evaluate };
 }
 
 function calculate(op: unknown, a: Scalar, b?: Scalar): Scalar | undefined {
@@ -194,42 +289,19 @@ function calculate(op: unknown, a: Scalar, b?: Scalar): Scalar | undefined {
 export function executeActions(doc: Components, link: PrototypeLink, previous?: LocalState,
   inherited: Record<string, string> = {}) {
   const state = { values: { ...previous?.values }, modes: { ...previous?.modes } };
-  const { variables, targetMode, read } = environment(doc, state);
-  let budget = 512;
+  const { find, targetMode, evaluate } = environment(doc, state);
+  const scope: Scope = { modes: inherited, steps: 512 };
   let changed = false;
   const navigations: PrototypeLink[] = [];
-  function evaluate(raw: unknown, depth: number): Scalar | undefined {
-    if (--budget < 0 || depth > 24) return;
-    const data = object(object(raw).value ?? raw);
-    if (data.alias) return read(id(data.alias), inherited);
-    if (data.colorValue) {
-      const { r, g, b, a = 1 } = object(data.colorValue);
-      const rgba = [r, g, b, a];
-      if (rgba.every(finite) && rgba.every((n) => n >= 0 && n <= 1))
-        return "#" + rgba.map((n) => Math.round(n * 255).toString(16).padStart(2, "0")).join("");
-      return;
-    }
-    for (const key of ["boolValue", "floatValue", "textValue"]) if (scalar(data[key])) return data[key];
-    const { expressionFunction: op, expressionArguments } = object(data.expressionValue);
-    const args = list(expressionArguments);
-    if (args.length < 1 || args.length > 3) return;
-    const a = evaluate(args[0], depth + 1);
-    if (a === undefined) return;
-    if (op === "TERNARY") return typeof a === "boolean" ? evaluate(args[a ? 1 : 2], depth + 1) : undefined;
-    if (op === "AND" && a === false || op === "OR" && a === true) return a;
-    const result = calculate(op, a, args.length === 2 ? evaluate(args[1], depth + 1) : undefined);
-    return scalar(result) ? result : undefined;
-  }
   function run(items: unknown[], depth: number): boolean {
     if (depth > 16 || items.length > 128) return false;
     for (const raw of items) {
-      if (--budget < 0) return false;
+      if (--scope.steps < 0) return false;
       const action = object(raw);
       switch (action.connectionType) {
         case "SET_VARIABLE": {
-          const target = targetVariable(action);
-          const variable = target && variables.get(target);
-          const value = evaluate(action.targetVariableData ?? action.targetVariableValue, 0);
+          const variable = find(targetVariable(action));
+          const value = evaluate(action.targetVariableData ?? action.targetVariableValue, scope);
           if (!variable || value === undefined || !matches(variable, value)) return false;
           state.values[variable.id] = value;
           changed = true;
@@ -248,7 +320,7 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
           for (const [i, rawBranch] of branches.entries()) {
             const branch = object(rawBranch);
             const condition = branch.condition ?? list(action.conditions)[i];
-            const test = condition == null && i === branches.length - 1 ? true : evaluate(condition, 0);
+            const test = condition == null && i === branches.length - 1 ? true : evaluate(condition, scope);
             if (typeof test !== "boolean") return false;
             if (!test) continue;
             if (!run(list(branch.actions), depth + 1)) return false;
@@ -276,31 +348,156 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
   return { state: changed ? state : previous, navigations };
 }
 
-export function applyLocalState(root: FigNode, doc: Components, state?: LocalState): FigNode {
+/** Segments count Unicode characters. The ones that reached the end of the old text still do, and the others need to fit in the new one. */
+function segmentsFor(text: TextStyle, characters: string) {
+  const [before, after] = [text.characters, characters].map((item) => Array.from(item).length);
+  return (text.styledSegments ?? []).flatMap((part) => {
+    const end = part.end >= before ? after : part.end;
+    return part.start < end && end <= after ? [{ ...part, end }] : [];
+  });
+}
+
+/** The expression that chooses the variant of a bound instance. */
+function variantBinding({ variableBindings }: FigNode): unknown {
+  const { OVERRIDDEN_SYMBOL_ID: expression, VARIANT_PROPERTIES: properties } = variableBindings ?? {};
+  return expression ?? (properties && { expressionValue: { expressionFunction: "RESOLVE_VARIANT", expressionArguments: [properties] } });
+}
+
+/** The variant that the variables of a bound instance ask for, starting from `symbol`. Without one, the instance keeps what it has. */
+function variantAsked({ evaluate }: Environment, node: FigNode, modes: Record<string, string>, symbol?: string | null): string | undefined {
+  const query = variantBinding(node);
+  const variant = symbol && query ? evaluate(query, { modes, steps: 512, symbol }) : undefined;
+  return typeof variant === "string" ? variant : undefined;
+}
+
+/** Whether a swap changes what the variables of the instance choose: some properties or, without `RESOLVE_VARIANT`, the whole variant. */
+export function swapsBound(doc: Components, node: FigNode, from: string, to: string): boolean {
+  const keysOf = (raw: unknown, depth = 0): string[] => {
+    const { expressionFunction: op, expressionArguments } = object(object(object(raw).value ?? raw).expressionValue);
+    const args = list(expressionArguments);
+    if (op === "RESOLVE_VARIANT") return variantQuery(args).properties.map(([key]) => key);
+    return depth > 24 ? [] : args.flatMap((arg) => keysOf(arg, depth + 1));
+  };
+  const query = variantBinding(node);
+  const keys = keysOf(query);
+  return !!query && (!keys.length || variantsDiffer(doc, from, to, keys));
+}
+
+export interface BoundVariant {
+  hostId: string;
+  /** What the variables write below the gestures, when they ask for another variant than before. */
+  next?: string;
+  /** The same for the variant of a gesture. An instance keeps its variant if the variables ask for one that does not exist. */
+  follow: (variant?: string) => string | undefined;
+}
+
+/** The variant below the gestures of an instance, and whether one of them chose the bound property. */
+export type Gestures = Map<string, { below: string; chose: boolean }>;
+
+/** What changing the variables from `was` to `now` does to each bound instance on a screen. */
+export function boundVariants(root: FigNode, doc: Components, was: LocalState | undefined, now: LocalState, gestures: Gestures): BoundVariant[] {
+  const [before, after] = [was ?? UNTOUCHED, now].map((state) => environment(doc, state));
+  function visit(node: FigNode, inherited: Record<string, string>): BoundVariant[] {
+    const modes = node.activeModes ? { ...inherited, ...node.activeModes } : inherited;
+    const shown = node.instanceRef?.symbolId ?? undefined;
+    const gesture = gestures.get(node.id);
+    const follow = (variant?: string) => {
+      const asked = variantAsked(after, node, modes, variant);
+      return asked === variantAsked(before, node, modes, variant) ? undefined : asked ?? variant;
+    };
+    const stays = gesture?.chose || (follow(shown) ?? shown) === shown;
+    // The layers of a variant that leaves go with it.
+    const inside = stays ? node.children.flatMap((child) => visit(child, modes)) : [];
+    return node.variableBindings ? [{ hostId: node.id, next: follow(gesture?.below ?? shown), follow }, ...inside] : inside;
+  }
+  return visit(root, {});
+}
+
+/**
+ * A copy of the screen with the values and the variants that its variables ask for. An instance in `variants`
+ * already has the last one that a gesture or a variable gave it.
+ */
+export function applyLocalState(root: FigNode, doc: Components, state?: LocalState, variants: Variants = {}): FigNode {
   if (!state) return root;
-  const { read } = environment(doc, state);
-  function visit(node: FigNode, inherited: Record<string, string>): FigNode {
-    const modes = { ...inherited, ...node.activeModes };
-    const bindings = node.boundVariables ?? {};
-    const paint = (field: string) => (p: Paint) => {
-      const color = colorOf(read(p.boundVariable ?? bindings[field], modes));
+  const current = environment(doc, state);
+  const { find, read } = current;
+  let untouched: Environment | undefined;
+  /** The ID holds while the layer has the name that came with it, because the editor only changes the name. */
+  const refOf = (binding: unknown, name?: string | null) => {
+    if (!name || typeof binding !== "string") return name ?? undefined;
+    const known = find(binding);
+    return known && known.name !== name ? name : binding;
+  };
+  /** The saved variant stays until the variables ask for another one than they do in the file. */
+  function inBoundVariant(node: FigNode, modes: Record<string, string>): FigNode {
+    const variant = Object.hasOwn(variants, node.id) ? undefined : variantAsked(current, node, modes, node.instanceRef?.symbolId);
+    if (!variant || variant === variantAsked(untouched ??= environment(doc, UNTOUCHED), node, modes, node.instanceRef?.symbolId)) return node;
+    return materialize(node, doc, { ...variants, [node.id]: variant });
+  }
+  function visit(source: FigNode, inherited: Record<string, string>): FigNode {
+    const modes = source.activeModes ? { ...inherited, ...source.activeModes } : inherited;
+    const node = inBoundVariant(source, modes);
+    const children = node.children.map((child) => visit(child, modes));
+    const bindings = node.variableBindings ?? {};
+    const names = Object.entries(node.boundVariables ?? {});
+    // Most layers have no variables, and the ones that stay the same keep their measures.
+    if (!names.length && bindings.fontWeight === undefined && ![...node.fills ?? [], ...node.strokes ?? []].some((p) => p.boundVariable)) {
+      return children.every((child, i) => child === node.children[i]) ? node : { ...node, children };
+    }
+    const refs = new Map(names.map(([field, name]) => [field.replace(/_/g, "").toLowerCase(), refOf(bindings[field], name)]));
+    if (typeof bindings.fontWeight === "string") refs.set("fontweight", bindings.fontWeight);
+    const value = (field: string) => read(refs.get(field), modes);
+    const number = (field: string, min: number) => {
+      const found = value(field);
+      return finite(found) ? Math.max(min, found) : undefined;
+    };
+    const paint = (list: string, field: string) => (p: Paint, index: number) => {
+      const color = colorOf(read(refOf(bindings[`${list}/${index}`], p.boundVariable) ?? refs.get(field), modes));
       return color ? { ...p, color } : p;
     };
-    const next = { ...node, fills: (node.fills ?? []).map(paint("fill")), strokes: (node.strokes ?? []).map(paint("stroke")),
-      children: node.children.map((child) => visit(child, modes)) };
-    for (const [field, ref] of Object.entries(bindings)) {
-      const value = read(ref, modes);
-      if (value === undefined) continue;
-      switch (field.toLowerCase()) {
-        case "visible": if (typeof value === "boolean") next.visible = value; break;
-        case "opacity": if (finite(value)) next.opacity = Math.max(0, Math.min(1, value)); break;
-        case "width": if (finite(value)) next.width = Math.max(1, value); break;
-        case "height": if (finite(value)) next.height = Math.max(1, value); break;
-        case "cornerradius": if (finite(value)) { next.cornerRadii = null; next.cornerRadius = Math.max(0, value); } break;
-        case "text_data": case "characters": case "text":
-          if (next.text) next.text = { ...next.text, characters: String(value), styledSegments: [] };
-          break;
+    const next = { ...node, fills: (node.fills ?? []).map(paint("fills", "fill")), strokes: (node.strokes ?? []).map(paint("strokes", "stroke")), children };
+    const visible = value("visible");
+    if (typeof visible === "boolean") next.visible = visible;
+    const opacity = number("opacity", 0);
+    if (opacity !== undefined) next.opacity = Math.min(1, opacity);
+    next.width = number("width", 1) ?? next.width;
+    next.height = number("height", 1) ?? next.height;
+    next.strokeWeight = number("strokeweight", 0) ?? next.strokeWeight;
+    const radius = number("cornerradius", 0);
+    if (radius !== undefined) Object.assign(next, { cornerRadius: radius, cornerRadii: null });
+    const corners = ["topleft", "topright", "bottomright", "bottomleft"].map((corner) => number(`rectangle${corner}cornerradius`, 0));
+    if (corners.some((corner) => corner !== undefined)) {
+      next.cornerRadii = corners.map((corner, i) => corner ?? next.cornerRadii?.[i] ?? next.cornerRadius) as FigNode["cornerRadii"];
+    }
+    const layout = next.autoLayout;
+    if (layout) {
+      next.autoLayout = {
+        ...layout, spacing: number("itemspacing", 0) ?? layout.spacing,
+        paddingTop: number("paddingtop", 0) ?? layout.paddingTop, paddingRight: number("paddingright", 0) ?? layout.paddingRight,
+        paddingBottom: number("paddingbottom", 0) ?? layout.paddingBottom, paddingLeft: number("paddingleft", 0) ?? layout.paddingLeft,
+      };
+    }
+    const text = next.text;
+    if (text) {
+      // The measured lines belong to the text object, so it only changes with its content.
+      const edits: Partial<TextStyle> = {};
+      const characters = value("textdata") ?? value("characters") ?? value("text");
+      if (characters !== undefined && String(characters) !== text.characters) {
+        Object.assign(edits, { characters: String(characters), styledSegments: segmentsFor(text, String(characters)) });
       }
+      const fontSize = number("fontsize", 1);
+      if (fontSize !== undefined) {
+        edits.fontSize = fontSize;
+        if (text.lineHeightRatio != null) edits.lineHeight = Math.round(text.lineHeightRatio * fontSize * 100) / 100;
+        if (text.letterSpacingRatio != null) edits.letterSpacing = Math.round(text.letterSpacingRatio * fontSize * 100) / 100;
+      }
+      const fontWeight = number("fontweight", 1);
+      if (fontWeight !== undefined) edits.fontWeight = Math.min(1000, fontWeight);
+      const lineHeight = number("lineheight", 0);
+      if (lineHeight !== undefined) Object.assign(edits, { lineHeight, lineHeightRatio: undefined });
+      const letterSpacing = value("letterspacing");
+      if (finite(letterSpacing)) Object.assign(edits, { letterSpacing, letterSpacingRatio: undefined });
+      if (Object.keys(edits).length) next.text = { ...text, ...edits };
     }
     return next;
   }

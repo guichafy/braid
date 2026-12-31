@@ -36,9 +36,14 @@ pub(super) fn assign(var: &mut RawFigmaVariable, mode: String, value: Value) -> 
             return Err(invalid());
         }
         let formula = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+        match &formula {
+            ColorFormula::Alias { base } => var.alias_ids.insert(mode.clone(), base.clone()),
+            _ => var.alias_ids.remove(&mode),
+        };
         var.color_formulas.insert(mode, formula);
     } else {
         var.color_formulas.remove(&mode);
+        var.alias_ids.remove(&mode);
         var.mode_values.insert(mode, value);
     }
     Ok(())
@@ -210,6 +215,15 @@ mod tests {
         assert_eq!(doc.variables[2].mode_values["10:11"], "#40404080");
         assert_eq!(doc.variables[2].mode_values["10:12"], original_dark);
         let previous = doc.variables.clone();
+        let alias = request(vec![update(
+            1,
+            json!({"formula":{"kind":"alias","base":ids[0]}}),
+        )]);
+        execute_transaction(&mut doc, &mut history, &alias).unwrap();
+        assert_eq!(doc.variables[1].alias_ids["10:11"], ids[0]);
+        let plain = request(vec![update(1, json!("#FFFFFF"))]);
+        execute_transaction(&mut doc, &mut history, &plain).unwrap();
+        assert!(doc.variables[1].alias_ids.is_empty());
         let cycle = request(vec![update(
             0,
             json!({"formula":{"kind":"alias","base":ids[2]}}),
