@@ -67,13 +67,13 @@ function installComponents() {
   };
 }
 
-async function open(page, interval, setup) {
+async function open(page, interval, setup, value) {
   await serveApp(page);
   await page.addInitScript((value) => { window.interval = value; }, interval);
   await page.addInitScript(installTauri);
   await page.addInitScript(installComponents);
   await page.goto(origin);
-  if (setup) await page.evaluate(setup);
+  if (setup) await page.evaluate(setup, value);
   await button(page, "Abrir projeto").click();
   await button(page, "Criar tela em branco").click();
   await openDesigner(page, "prototype");
@@ -506,6 +506,82 @@ test("a destination timer starts after its incoming animation finishes", async (
   await expect(player(page).locator('[data-fig-layer="home"]')).toHaveCount(0);
   await page.clock.fastForward(2500);
   await expect(played(page, "home")).toBeVisible();
+});
+
+for (const action of ["OVERLAY", "SWAP"]) {
+  test(`an overlay timer waits for its entrance and the backdrop does not shorten it (${action})`, async ({ page }) => {
+    await page.clock.install();
+    await open(page, undefined, (action) => {
+      const [home, end] = window.prototypeDocument.pages[0].children;
+      const exit = home.children.find((node) => node.id === "exit");
+      const link = exit.interactions[0];
+      const enter = { ...link, action, transition: "DISSOLVE", durationMs: 10000 };
+      // A swap needs an overlay already open, with the button that replaces it.
+      const first = { ...end, id: "first", name: "Primeiro", x: 1000, children: [{ ...exit, id: "swap", interactions: [enter] }] };
+      window.prototypeDocument.pages[0].children.push(first);
+      exit.interactions = [action === "SWAP" ? { ...link, action: "OVERLAY", destinationId: "first" } : enter];
+      end.interactions = [{ ...link, trigger: "AFTER_TIMEOUT", timeoutMs: 2000, action: "CLOSE", destinationId: null }];
+      end.overlayBackgroundAppearance = { backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.4 } };
+    }, action);
+    await button(page, "Reproduzir").click();
+    const backdrop = player(page).locator("[data-overlay-backdrop]").last();
+    const finish = () => backdrop.evaluate((el) => el.getAnimations({ subtree: true }).forEach((animation) => animation.finish()));
+    const enter = async () => {
+      await played(page, "exit").click();
+      if (action === "SWAP") await played(page, "swap").click();
+      await expect(played(page, "end")).toBeVisible();
+      expect(await backdrop.evaluate((el) => {
+        const animations = el.getAnimations({ subtree: true });
+        animations.forEach((animation) => animation.pause());
+        return animations.length;
+      })).toBe(2);
+    };
+    await enter();
+    await page.clock.fastForward(3000);
+    await twoFrames(page);
+    await expect(played(page, "end")).toBeVisible();
+    // Leaving during the entrance drops its wait, and opening again starts a new one.
+    await button(player(page), "Voltar").click();
+    await finish();
+    await expect(player(page).locator('[data-fig-layer="end"]')).toHaveCount(0);
+    await enter();
+    // The backdrop ends first. Only the dialog tells that the overlay arrived.
+    await backdrop.evaluate((el) => el.getAnimations()[0].finish());
+    await twoFrames(page);
+    await page.clock.fastForward(3000);
+    await twoFrames(page);
+    await expect(played(page, "end")).toBeVisible();
+    await finish();
+    await twoFrames(page);
+    await page.clock.fastForward(1000);
+    await twoFrames(page);
+    await expect(played(page, "end")).toBeVisible();
+    await page.clock.fastForward(1000);
+    await expect(player(page).locator('[data-fig-layer="end"]')).toHaveCount(0);
+  });
+}
+
+test("an overlay timer starts at once with reduced motion and again when the overlay above it closes", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.install();
+  await open(page, undefined, () => {
+    const [home, end] = window.prototypeDocument.pages[0].children;
+    const exit = home.children.find((node) => node.id === "exit");
+    const link = exit.interactions[0];
+    Object.assign(link, { action: "OVERLAY", transition: "DISSOLVE", durationMs: 10000 });
+    end.interactions = [{ ...link, trigger: "AFTER_TIMEOUT", timeoutMs: 2000, action: "CLOSE", destinationId: null }];
+    end.children = [{ ...exit, id: "more", interactions: [{ ...link, destinationId: "above" }] }];
+    window.prototypeDocument.pages[0].children.push({ ...end, id: "above", name: "Acima", x: 1000, interactions: [],
+      children: [{ ...exit, id: "less", interactions: [{ ...link, action: "CLOSE", destinationId: null }] }] });
+  });
+  await button(page, "Reproduzir").click();
+  await played(page, "exit").click();
+  await played(page, "more").click();
+  await page.clock.fastForward(3000);
+  await played(page, "less").click();
+  await expect(played(page, "end")).toBeVisible();
+  await page.clock.fastForward(2000);
+  await expect(player(page).locator('[data-fig-layer="end"]')).toHaveCount(0);
 });
 
 for (const throughIcon of [false, true]) {

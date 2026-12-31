@@ -195,7 +195,7 @@ Ao duplicar uma tela, a cópia mantém as ligações, mas não o início de flux
 | Ao clicar | Também responde a **Tab** e **Enter** |
 | Ao arrastar | Após 8 px, a transição de tela, variante ou overlay acompanha o ponteiro. Solte a partir da metade do percurso, ou com um movimento rápido na direção do destino, para concluir. Antes disso, a transição volta e recupera a tela, o foco e a rolagem. Cancelar o gesto recupera o estado e a rolagem anteriores. Com mais de um destino, escolhe a variante em que a camada arrastada mais se move na direção do gesto |
 | Ao passar o mouse e Ao pressionar | Só trocam variantes, e a variante anterior volta quando o gesto termina |
-| Após um intervalo | A contagem começa ao terminar a animação de entrada da tela ou variante. O intervalo é cancelado ao trocar de variante, sair da tela, reiniciar ou fechar |
+| Após um intervalo | A contagem começa ao terminar a animação de entrada da tela, variante ou overlay. O intervalo é cancelado ao trocar de variante, sair da tela, reiniciar ou fechar |
 
 Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no Figma, também são reproduzidos. As trocas de variante e ações de estado podem alterar o tamanho de uma instância. O reprodutor usa uma cópia para recalcular o Auto Layout sem gerar operações no histórico de edição.
 

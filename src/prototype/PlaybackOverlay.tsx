@@ -6,7 +6,7 @@ import { overlayFrames, overlayPosition } from "./overlay";
 
 type Overlay = Playback["overlays"][number];
 
-export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismiss, children, closing, bindDragAnimations }: {
+export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismiss, children, closing, entered, bindDragAnimations }: {
   entry: Overlay;
   screen: FigNode;
   viewport: { width: number; height: number };
@@ -15,6 +15,8 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
   dismiss: () => void;
   children: ReactNode;
   closing?: () => void;
+  /** Runs once per entrance, when the dialog stops. The backdrop does not count. */
+  entered: () => void;
   bindDragAnimations: (animations: Animation[]) => void;
 }) {
   const backdrop = useRef<HTMLDivElement>(null);
@@ -42,7 +44,7 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
     const motion = overlayFrames(entry.link, !!done.current,
       { width: viewport.width * scale, height: viewport.height * scale });
     if (!motion || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      done.current?.();
+      (done.current ?? entered)();
       return;
     }
     const timing: KeyframeAnimationOptions = {
@@ -54,7 +56,7 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
       const colors = ["transparent", background];
       animations.push(backdrop.current!.animate({ backgroundColor: done.current ? colors.reverse() : colors }, timing));
     }
-    animations[0].onfinish = () => done.current?.();
+    animations[0].onfinish = () => (done.current ?? entered)();
     bindDragAnimations(animations);
     return () => animations.forEach((animation) => animation.cancel());
   }, [entry, !!closing]);
