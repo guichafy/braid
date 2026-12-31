@@ -8,11 +8,15 @@ function movesOn(node: FigNode): boolean {
     || node.children.some(movesOn));
 }
 
+/** The visible screens of a page, in order. A component set is a sheet of variants, not a screen. */
+export function pageScreens(page: FigNode): FigNode[] {
+  return framesIn(page, true).filter((screen) => !screen.isComponentSet);
+}
+
 /** Stepping through every frame of a guided page could bypass a condition or reveal a draft. */
 export function presentationScreens(doc: Pick<ParsedFigDocument, "pages">, currentId: string): FigNode[] {
   for (const page of doc.pages) {
-    // A component set is a sheet of variants, not a screen.
-    const screens = framesIn(page, true).filter((screen) => !screen.isComponentSet);
+    const screens = pageScreens(page);
     if (screens.some((screen) => screen.id === currentId)) return screens.some((screen) => screen.flowStart || movesOn(screen)) ? [] : screens;
   }
   return [];

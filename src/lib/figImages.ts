@@ -12,7 +12,7 @@ export function imagesOf(root: FigNode, found = new Set<string>()): Set<string> 
 
 const isEmbedded = (url: string) => url.startsWith("data:");
 
-async function embed(url: string): Promise<string> {
+export async function embed(url: string): Promise<string> {
   if (isEmbedded(url)) return url;
   const response = await fetch(url);
   if (!response.ok) throw new Error("A imagem não está mais no arquivo aberto.");

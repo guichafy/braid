@@ -258,7 +258,7 @@ function actionsAt(screen: FigNode, node: FigNode, trigger: string, doc: Compone
   });
 }
 
-function visibleLayers(node: FigNode): FigNode[] {
+export function visibleLayers(node: FigNode): FigNode[] {
   return node.visible ? [node, ...node.children.flatMap(visibleLayers)] : [];
 }
 

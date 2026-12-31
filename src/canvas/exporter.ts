@@ -37,8 +37,13 @@ export function layerBounds(node: FigNode): [x: number, y: number, width: number
 export function exportNodeToSvg(
   root: FigNode,
   images?: Record<string, string>,
-  measure: MeasureText = measureInBrowser
+  measure: MeasureText = measureInBrowser,
+  /** For a picture inside a page with others: the start of its ids. The names of the layers and what has no opacity then stay out. */
+  inPage?: string,
+  /** Hears each gradient and picture that a shape shows. */
+  onPaint?: (layer: FigNode, paint: Paint) => void
 ): string {
+  const prefix = inPage ?? "braid";
   const defs: string[] = [];
   const defsMap = new Map<string, string>();
   let defSeq = 1;
@@ -53,7 +58,7 @@ export function exportNodeToSvg(
     const existing = defsMap.get(key);
     if (existing) return existing;
 
-    const id = `braid-grad-${defSeq++}`;
+    const id = `${prefix}-grad-${defSeq++}`;
     const stopsXml = p.gradientStops
       .map(
         (s) =>
@@ -79,18 +84,20 @@ export function exportNodeToSvg(
     const split = splitAtMask(children);
     const below = (split?.below ?? children).map((c) => renderNode(c, false)).join("");
     if (!split) return below;
-    const id = `braid-mask-${defSeq++}`;
+    const shape = renderNode(split.mask, false);
+    if (!shape) return below;
+    const id = `${prefix}-mask-${defSeq++}`;
     const [x, y, w, h] = layerBounds(split.mask);
     // Most Figma masks use the transparency of the layer. SVG would use its brightness.
     const type = split.mask.maskType === "LUMINANCE" ? "luminance" : "alpha";
     defs.push(
-      `<mask id="${id}" style="mask-type:${type}" maskUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}">${renderNode(split.mask, false)}</mask>`
+      `<mask id="${id}" style="mask-type:${type}" maskUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}">${shape}</mask>`
     );
     return `${below}<g mask="url(#${id})">${renderChildren(split.above)}</g>`;
   };
 
   const renderNode = (node: FigNode, isRoot: boolean): string => {
-    if (!node.visible) return "";
+    if (!node.visible || (inPage && node.opacity <= 0)) return "";
     node = paintStrokeOutline(node);
     const x = isRoot ? 0 : node.x;
     const y = isRoot ? 0 : node.y;
@@ -112,11 +119,12 @@ export function exportNodeToSvg(
     const strokeColor = flattenSolids(node.strokes);
     const fillOf = (paint: Paint): string | null => {
       if (isSolid(paint)) return rgbaToCss(paint.color!, paint.opacity);
+      onPaint?.(node, paint);
       if (paint.paintType !== "IMAGE") return `url(#${registerGradient(paint, w, h)})`;
       const url = images?.[paint.imageHash!];
       if (!url) return null;
       // A pattern follows the actual shape, including ellipse avatars and rounded corners.
-      const id = `braid-image-${defSeq++}`;
+      const id = `${prefix}-image-${defSeq++}`;
       const fit = paint.imageScaleMode === "FIT" ? "meet" : "slice";
       defs.push(
         `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${h}">` +
@@ -128,7 +136,10 @@ export function exportNodeToSvg(
     // SVG has one fill for each element, so a layer repeats its shape for each paint.
     const paints = visiblePaints(node.fills);
     const text = node.nodeType === "TEXT" && paints.every(isSolid) ? flattenSolids(paints) : null;
-    const fills = text ? [rgbaToCss(text)] : paints.map(fillOf).filter((fill): fill is string => !!fill);
+    const paths = layerPaths(node, w, h);
+    // A line takes one color below, and open paths only have a stroke.
+    const unfilled = node.nodeType === "LINE" || paths?.every((path) => path.isStroke);
+    const fills = text ? [rgbaToCss(text)] : unfilled ? [] : paints.map(fillOf).filter((fill): fill is string => !!fill);
 
     const strokeAttr =
       strokeColor && node.strokeWeight > 0
@@ -143,13 +154,12 @@ export function exportNodeToSvg(
       const layers = onlyStroke || !fills.length ? ["none"] : fills;
       return layers.map((fill, i) => element(fill, i === layers.length - 1 ? strokeAttr : "")).join("");
     };
-    const paths = layerPaths(node, w, h);
     let body = "";
     if (node.nodeType === "LINE") {
       const col =
         strokeColor
           ? rgbaToCss(strokeColor)
-          : fills.at(-1) ?? "#94A3B8";
+          : paints.reduceRight<string | null>((fill, paint) => fill ?? fillOf(paint), null) ?? "#94A3B8";
       body += `<line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="${col}" stroke-width="${Math.max(
         node.strokeWeight,
         2
@@ -158,7 +168,7 @@ export function exportNodeToSvg(
       for (const vp of paths) {
         const lineStyle = strokeAttr ? ` stroke-linecap="${strokeCap(vp)}" stroke-linejoin="${strokeJoin(vp)}"` : "";
         body += shape((fill, stroke) =>
-          `<path d="${escapeXml(vp.data)}" fill-rule="${vp.windingRule}" fill="${fill}"${stroke}${stroke && lineStyle} />`, vp.isStroke);
+          `<path d="${escapeXml(vp.data)}" fill-rule="${escapeXml(vp.windingRule)}" fill="${fill}"${stroke}${stroke && lineStyle} />`, vp.isStroke);
       }
     } else if (node.nodeType === "TEXT" && node.text) {
       const ts = node.text;
@@ -208,7 +218,7 @@ export function exportNodeToSvg(
 
     let clipAttr = "";
     if (node.clipsContent && node.children.length > 0) {
-      const clipId = `braid-clip-${defSeq++}`;
+      const clipId = `${prefix}-clip-${defSeq++}`;
       const rx = Math.min(node.cornerRadius || 0, Math.min(w, h) / 2);
       defs.push(`<clipPath id="${clipId}"><rect width="${w}" height="${h}" rx="${rx}" /></clipPath>`);
       clipAttr = ` clip-path="url(#${clipId})"`;
@@ -221,9 +231,8 @@ export function exportNodeToSvg(
         : childrenXml
       : "";
 
-    return `<g data-id="${escapeXml(node.id)}" data-name="${escapeXml(
-      node.name
-    )}"${tfAttr}${opAttr}${blendAttr}>${body}${wrappedChildren}</g>`;
+    const names = inPage ? "" : ` data-id="${escapeXml(node.id)}" data-name="${escapeXml(node.name)}"`;
+    return `<g${names}${tfAttr}${opAttr}${blendAttr}>${body}${wrappedChildren}</g>`;
   };
 
   const w = Math.max(Math.round(root.width), 1);
