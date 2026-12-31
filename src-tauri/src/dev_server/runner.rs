@@ -393,12 +393,22 @@ pub(crate) fn signal_process_group(pid: u32, _force: bool) {
     if pid <= 1 {
         return;
     }
-    let _ = std::process::Command::new("taskkill")
+    let mut command = std::process::Command::new("taskkill");
+    #[cfg(windows)]
+    without_console(&mut command);
+    let _ = command
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// A console program that a windowed app starts would otherwise open a window of its own.
+#[cfg(windows)]
+pub(crate) fn without_console(command: &mut std::process::Command) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
 }
 
 /// A cancelled request otherwise drops only the program, such as npx, leaving its subprocesses alive.
