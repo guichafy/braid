@@ -93,7 +93,7 @@ test.afterEach(async ({ page }) => {
 test("the list takes the place of the chat and the app stays beside it", async ({ page }) => {
   await toTasks(page);
   await expect(heading(page, "Tarefas")).toBeVisible();
-  await expect(list(page).getByRole("button")).toHaveText([/^Corrigir login/, /^Filtro de datas/, /^Nova página/, /^Conversa livre/]);
+  await expect(list(page).getByRole("button", { name: /^(?!Descartar)/ })).toHaveText([/^Corrigir login/, /^Filtro de datas/, /^Nova página/, /^Conversa livre/]);
   await expect(row(page, "Corrigir login")).toHaveAccessibleName("Corrigir login Em andamento");
   await expect(row(page, "Nova página")).toHaveAccessibleName("Nova página Rascunho");
   await expect(row(page, "Conversa livre")).toHaveAccessibleName(/Aberta$/);
@@ -1124,7 +1124,7 @@ for (const held of ["open_task", "list_chat_history"]) {
   });
 }
 
-const ending = (page) => page.getByRole("dialog", { name: /^(Concluir a tarefa|Não é possível concluir agora|Descartar a tarefa|Terminar a limpeza)$/ });
+const ending = (page) => page.getByRole("dialog", { name: /^(Concluir a tarefa|Não é possível concluir agora|Descartar a tarefa|Terminar a limpeza|A cópia foi apagada)$/ });
 const finishedTasks = (page) => panel(page).getByRole("button", { name: /^Concluídas e descartadas/ });
 const stateOf = async (page, id) => (await read(page, "tasks")).find((task) => task.id === id).state;
 /** From the list to the dialog that ends the open task “Corrigir login”. */
@@ -1172,7 +1172,8 @@ for (const [name, blocker, texts] of [
   ["changes of the folder", { kind: "folderChanges", files: ["src/App.tsx"], missing: ["src/old.ts"] },
     ["src/App.tsx", "Guarde ou desfaça", "src/old.ts", "git restore"]],
   ["only missing files", { kind: "folderChanges", files: [], missing: ["src/old.ts"] }, ["src/old.ts", "git restore"]],
-  ["a base that is gone", { kind: "baseGone" }, ["“main”", "não existe mais", "Crie essa branch de novo"]],
+  // Also when it has no commit in common with the task.
+  ["a base that is gone", { kind: "baseGone" }, ["“main”", "não existe mais no repositório ou não tem um commit em comum", "Traga de volta a branch"]],
 ]) {
   test(`each blocker says what to do: ${name}`, async ({ page }) => {
     await endLogin(page, "Concluir", { blocker, leftovers: [{ path: "notas.txt", replaces: false }] });
@@ -1226,14 +1227,13 @@ test("a review that got old is read again", async ({ page }) => {
   await page.evaluate((leftovers) => {
     window.taskReview = { files: [{ path: "b.ts", kind: "added" }], leftovers, revision: "changed" };
   }, [left("b.txt"), left("c.txt")]);
-  // The box that has the focus goes away.
-  await box(/^a\.txt/).press("Enter");
+  await button(ending(page), "Concluir").click();
   await expect(ending(page).getByRole("alert")).toContainText("mudou depois que você conferiu. Confira de novo.");
   await expect(ending(page).getByRole("list", { name: "Arquivos da tarefa" })).toHaveText("Criado · b.ts");
   await expect(box(/./)).toHaveCount(2);
   await expect(box(/^b\.txt/)).toBeChecked();
   await expect(box(/^c\.txt/)).not.toBeChecked();
-  await expect(ending(page).getByRole("heading", { name: "Concluir a tarefa" })).toBeFocused();
+  await expect(button(ending(page), "Concluir")).toBeFocused();
   expect(await read(page, "endedTasks")).toBeUndefined();
   await button(ending(page), "Concluir").click();
   await expect(ending(page)).toHaveCount(0);
@@ -1446,10 +1446,11 @@ test("nothing closes the dialog while the task ends", async ({ page }) => {
   await endLogin(page, "Concluir", { leftovers: [{ path: "notas.txt", replaces: false }] });
   const box = ending(page).getByRole("checkbox");
   const concluding = await holdAnswer(page, "conclude_task");
-  await box.press("Enter");
+  await button(ending(page), "Concluir").click();
   await concluding.held();
   for (let times = 0; times < 3; times += 1) await page.keyboard.press("Escape");
   await expect(ending(page)).toBeVisible();
+  await expect(button(ending(page), "Concluindo…")).toBeFocused();
   await box.click({ force: true });
   await expect(box).not.toBeChecked();
   await expect(box).toBeFocused();
@@ -1497,4 +1498,246 @@ test("a review of 512 KiB keeps its question and its button on screen", async ({
   await expect(button(ending(page), "Concluir")).toBeInViewport({ ratio: 1 });
   const { scrollWidth, clientWidth } = await ending(page).evaluate((el) => el);
   expect(scrollWidth).toBe(clientWidth);
+});
+
+const left = (path, replaces = false) => ({ path, replaces });
+const boxOf = (page, name) => ending(page).getByRole("checkbox", { name });
+const onlyInCopy = (page) => ending(page).getByRole("list", { name: "Arquivos que só estão na cópia" }).getByRole("listitem");
+
+test("a second click or a held Enter never confirms a review that was not on screen", async ({ page }) => {
+  await page.clock.install();
+  await endLogin(page, "Concluir", { leftovers: [left("a.txt")] });
+  const confirm = button(ending(page), "Concluir");
+  await expect(confirm).toBeVisible();
+  // From here on, time only passes in `runFor`, however slow this computer is.
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  // `locator.click` would wait for the button.
+  const click = async (clickCount) => {
+    const { x, y, width, height } = await confirm.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+    await page.clock.runFor(50);
+  };
+  await page.evaluate((leftovers) => { window.taskReview = { leftovers, revision: "changed" }; }, [left("a.txt"), left("segredo.txt")]);
+  await click(1);
+  await expect(boxOf(page, /^segredo\.txt/)).toBeVisible();
+  await click(1);
+  await confirm.focus();
+  await page.keyboard.down("Enter");
+  await page.clock.runFor(50);
+  expect(await read(page, "endedTasks")).toBeUndefined();
+
+  // Still held, and the second half of a double click, once the button works again.
+  await page.clock.runFor(1_000);
+  await expect(confirm).toBeEnabled();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await click(2);
+  expect(await read(page, "endedTasks")).toBeUndefined();
+  await click(1);
+  await expect(ending(page)).toHaveCount(0);
+  expect(await read(page, "endedTasks")).toEqual([{ command: "conclude_task", id: "login", revision: "changed", keep: [] }]);
+});
+
+test("a tick goes away when the file of the folder came after it", async ({ page }) => {
+  await endLogin(page, "Concluir", { leftovers: [left("a.txt"), left("b.txt"), left("c.txt", true)] });
+  for (const name of [/^a/, /^b/, /^c/]) await boxOf(page, name).check();
+  await page.evaluate((leftovers) => { window.taskReview = { leftovers, revision: "changed" }; },
+    [left("a.txt", true), left("b.txt"), left("c.txt", true)]);
+  await button(ending(page), "Concluir").click();
+  await expect(boxOf(page, /^a/)).toHaveAccessibleName(/Será apagado\. Marcado, substitui/);
+  await expect(boxOf(page, /^a/)).not.toBeChecked();
+  await expect(boxOf(page, /^b/)).toBeChecked();
+  await expect(boxOf(page, /^c/)).toBeChecked();
+});
+
+test("a task that is not open is discarded from its row, also with nothing left of it", async ({ page }) => {
+  await toTasks(page);
+  const discard = (title) => button(list(page), `Descartar ${title}`);
+  await expect(list(page).getByRole("button", { name: /^Descartar/ })).toHaveCount(2);
+  await discard("Filtro de datas").click();
+  await expect(ending(page).getByRole("heading", { name: "Descartar a tarefa" })).toBeFocused();
+  await expect(ending(page)).toContainText("Nada para listar: a tarefa não mudou nada, ou a cópia e a branch dela não existem mais.");
+  await expect(ending(page)).not.toContainText("abaixo");
+  await button(ending(page), "Cancelar").click();
+  await expect(discard("Filtro de datas")).toBeFocused();
+  await discard("Filtro de datas").click();
+  await button(ending(page), "Descartar").click();
+  await expect(notice(page, "Tarefa descartada.")).toBeVisible();
+  await expect(row(page, "Filtro de datas")).toHaveCount(0);
+  await expect(heading(page, "Tarefas")).toBeFocused();
+  await expect(row(page, "Conversa livre")).toHaveAccessibleName(/Aberta$/);
+  expect(await read(page, "endedTasks")).toEqual([{ command: "discard_task", id: "dates", revision: "reviewed" }]);
+  expect(await read(page, "openTaskRequests")).toBeUndefined();
+
+  // The open one has the button in its conversation.
+  await row(page, "Corrigir login").click();
+  await back(page).click();
+  await expect(discard("Corrigir login")).toHaveCount(0);
+  const { scrollWidth, clientWidth } = await panel(page).evaluate((el) => el);
+  expect(scrollWidth).toBe(clientWidth);
+});
+
+test("the open task that lost its copy gets it back in the dialog", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await page.evaluate(() => {
+    window.deletedCopies = ["login"];
+    window.branchGone = true;
+    window.taskReview = { files: [{ path: "src/Login.tsx", kind: "modified" }] };
+  });
+  await button(panel(page), "Descartar").click();
+  await expect(ending(page).getByRole("heading", { name: "A cópia foi apagada" })).toBeFocused();
+  await expect(ending(page).getByRole("alert")).toHaveCount(0);
+  await expect(ending(page).getByRole("button")).toHaveText(["Fechar", "Recriar a cópia"]);
+  // Without the branch either, only the list can remove it.
+  await button(ending(page), "Recriar a cópia").click();
+  await expect(ending(page).getByRole("alert")).toContainText("não existe mais no repositório");
+  await expect(ending(page)).toContainText("descarte a tarefa na lista");
+
+  await page.evaluate(() => { window.branchGone = false; });
+  await button(ending(page), "Recriar a cópia").click();
+  await expect(ending(page).getByRole("heading", { name: "Descartar a tarefa" })).toBeFocused();
+  await expect(ending(page)).toContainText("O que não estava em um commit se perdeu.");
+  await expect(ending(page).getByRole("list", { name: "Arquivos da tarefa" })).toHaveText("Alterado · src/Login.tsx");
+  expect(await read(page, "openTaskRequests")).toEqual(["login", "login", "login"]);
+  await button(ending(page), "Descartar").click();
+  await expect(notice(page, "Tarefa descartada.")).toBeVisible();
+});
+
+test("opening again the task that lost its copy makes it again", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await page.evaluate(() => { window.deletedCopies = ["login"]; });
+  await back(page).click();
+  await row(page, "Conversa livre").click();
+  await expect(page.locator("[aria-live=polite]")).toContainText("Abra a tarefa de novo para recriá-la");
+  await row(page, "Corrigir login").click();
+  await expect(page.locator("[aria-live=polite]")).toContainText("foi recriada a partir do branch");
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  // Once is enough.
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await expect(chat(page)).toBeVisible();
+  expect(await read(page, "openTaskRequests")).toEqual(["login", null, "login"]);
+});
+
+test("text not sent in the chats of the task is said to be lost", async ({ page }) => {
+  const lost = "O texto ainda não enviado na conversa desta tarefa também se perde.";
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  const says = async (action, said) => {
+    await button(panel(page), action).click();
+    await expect(button(ending(page), action)).toBeVisible();
+    await expect(ending(page).getByText(lost)).toHaveCount(said ? 1 : 0);
+    await button(ending(page), "Cancelar").click();
+  };
+  await says("Concluir", false);
+  await prompt(page).fill("Um pedido longo.");
+  await says("Concluir", true);
+  await says("Descartar", true);
+  await prompt(page).fill(" ");
+  await says("Descartar", false);
+  await openDesigner(page);
+  await designer(page).getByRole("textbox", { name: "Pedido ao agente" }).fill("Outra cor.");
+  await toTasks(page);
+  await says("Descartar", true);
+  // It is kept for the folder, whatever is open.
+  await back(page).click();
+  await row(page, "Conversa livre").click();
+  await back(page).click();
+  await button(list(page), "Descartar Corrigir login").click();
+  await expect(ending(page).getByText(lost)).toBeVisible();
+});
+
+test("Enter on a leftover does not end the task", async ({ page }) => {
+  await endLogin(page, "Concluir", { leftovers: [left("a.txt")] });
+  await boxOf(page, /^a/).press("Enter");
+  await twoFrames(page);
+  await expect(button(ending(page), "Concluir")).toBeVisible();
+  expect(await read(page, "endedTasks")).toBeUndefined();
+});
+
+test("Descartar names the files of Braid, and a file never twice", async ({ page }) => {
+  const review = { ofBraid: [".braid/baselines/a.json"], withheld: [".env", "key.pem"], leftovers: [left(".env")] };
+  await endLogin(page, "Descartar", review);
+  await expect(onlyInCopy(page)).toHaveText([".env", ".braid/baselines/a.json"]);
+  await expect(ending(page).getByRole("list", { name: "Fora do resultado" }).getByRole("listitem")).toHaveText(["key.pem"]);
+  await button(ending(page), "Cancelar").click();
+  // They go to the folder without a question.
+  await button(panel(page), "Concluir").click();
+  await expect(boxOf(page, /./)).toHaveCount(1);
+  await expect(ending(page).getByRole("list", { name: "Fora do resultado" }).getByRole("listitem")).toHaveText(["key.pem"]);
+  await expect(ending(page)).not.toContainText(".braid/");
+  await button(ending(page), "Cancelar").click();
+
+  await page.evaluate(() => { window.taskReview = { ofBraid: [".braid/baselines/a.json"] }; });
+  await button(panel(page), "Descartar").click();
+  await expect(onlyInCopy(page)).toHaveText([".braid/baselines/a.json"]);
+  await expect(ending(page)).not.toContainText("Nada para listar");
+});
+
+test("the dialog says when a review arrives, and when nothing changed", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await page.evaluate(() => { window.taskReview = { blocker: { kind: "unfinished" } }; });
+  const reviewing = await holdAnswer(page, "review_task");
+  await button(panel(page), "Concluir").click();
+  await reviewing.held();
+  const status = ending(page).getByRole("status");
+  await expect(status).toHaveText("Lendo as alterações da tarefa…");
+  await status.evaluate((el) => { el.dataset.mounted = "first"; });
+  await reviewing.release();
+  await expect(status).toHaveText("As alterações da tarefa foram lidas.");
+  await button(ending(page), "Conferir de novo").click();
+  await expect(status).toHaveText("Nada mudou desde a última conferência.");
+  await expect(status).toBeInViewport();
+  // A region that comes with its text is not read.
+  await expect(status).toHaveAttribute("data-mounted", "first");
+});
+
+test("the dialog says that the diff was cut only when it was", async ({ page }) => {
+  await endLogin(page, "Concluir", { files: [{ path: ".env", kind: "added" }], diff });
+  await expect(ending(page).getByRole("region", { name: "Diferença" })).toBeVisible();
+  await expect(ending(page)).not.toContainText("512 KB");
+  // The agent may have committed one by itself, and the list of files shows it.
+  await expect(ending(page)).not.toContainText("nunca põe em commit");
+  await button(ending(page), "Cancelar").click();
+  await page.evaluate(() => { window.taskReview = { ...window.taskReview, diffCut: true }; });
+  await button(panel(page), "Concluir").click();
+  await expect(ending(page)).toContainText("Cortada em 512 KB.");
+});
+
+test("a late answer to the discard of a draft stays out of another form", async ({ page }) => {
+  await page.evaluate(() => { window.confirmAnswer = true; });
+  await toTasks(page);
+  await row(page, "Nova página").click();
+  const discarding = await holdAnswer(page, "discard_task");
+  await button(panel(page), "Descartar").click();
+  await discarding.held();
+  await back(page).click();
+  await button(panel(page), "Nova tarefa").click();
+  await panel(page).getByLabel("Título").fill("Outra");
+  await discarding.release();
+  await expect(notice(page, "Rascunho descartado.")).toBeVisible();
+  await expect(panel(page).getByLabel("Título")).toHaveValue("Outra");
+  await back(page).click();
+  await expect(row(page, "Nova página")).toHaveCount(0);
+});
+
+test("a list that fails after a start does not take the actions of the task", async ({ page }) => {
+  await startDraft(page);
+  await expect(confirmStart(page)).toBeVisible();
+  await page.evaluate(() => {
+    const { invoke } = window.__TAURI_INTERNALS__;
+    window.__TAURI_INTERNALS__.invoke = (command, ...args) =>
+      command === "list_tasks" ? Promise.reject("I/O error: O disco falhou.") : invoke(command, ...args);
+    window.taskReview = { files: [{ path: "a.ts", kind: "added" }] };
+  });
+  await confirmStart(page).click();
+  await expect(heading(page, "Nova página")).toBeVisible();
+  await button(panel(page), "Concluir").click();
+  await expect(ending(page)).toContainText("um commit na branch main");
 });

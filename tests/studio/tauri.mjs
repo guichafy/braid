@@ -105,10 +105,16 @@ export function installTauri() {
   const offerNow = () => window.startOffer ?? { base: "main", changes: [], withheld: [], localFiles: [], revision: "offered" };
   // Each folder has conversations of its own.
   const chatsOfFolders = new Map();
+  // A spec deletes copies with `window.deletedCopies`, by id. Only the ones of the open task stop something.
+  const checkCopy = () => {
+    if (workspace.task && window.deletedCopies?.includes(workspace.task.id)) {
+      throw "Invalid input: A cópia desta tarefa foi apagada. Abra a tarefa de novo para recriá-la antes de salvar ou sair.";
+    }
+  };
   // `null` opens the folder of the project.
-  const enterTask = (task) => {
+  const enterTask = (task, again = false) => {
     const next = task ? task.copy : projectOfTasks();
-    if (next !== repoPath) {
+    if (next !== repoPath || again) {
       chatsOfFolders.set(repoPath, chatThreads);
       chatThreads = chatsOfFolders.get(next) ?? { design: new Map(), code: new Map() };
       // The `.fig` files of the folder are read again from the other one, as other documents.
@@ -1682,6 +1688,7 @@ export function installTauri() {
             throw window.openTaskError;
           }
           const task = args.id === null ? null : taskOf(args.id);
+          if (task?.id !== workspace.task?.id) checkCopy();
           if (command === "start_task") {
             const dirty = !workspace.task && workspace.documents.find((doc) =>
               doc.filePath?.startsWith(`${repoPath}/`) && workspace.history[doc.id]?.dirty);
@@ -1703,10 +1710,19 @@ export function installTauri() {
           } else if (task && task.state !== "active") {
             throw "Só uma tarefa em andamento pode ser aberta.";
           }
-          enterTask(task);
+          const restored = command === "open_task" && !!window.deletedCopies?.includes(args.id);
+          if (restored) {
+            // `window.branchGone`: there is nothing to make the copy from.
+            if (window.branchGone) {
+              throw `Invalid input: O branch “${task.branch}” desta tarefa não existe mais no repositório. Sem ele, não há como recriar a cópia.`;
+            }
+            window.deletedCopies = window.deletedCopies.filter((id) => id !== args.id);
+          }
+          enterTask(task, restored);
           return {
             workspace: structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath }),
-            warning: (command === "open_task" ? window.openTaskWarning : window.startTaskWarning) || null,
+            warning: restored ? "A cópia desta tarefa tinha sido apagada e foi recriada a partir do branch. O que não estava em um commit se perdeu."
+              : (command === "open_task" ? window.openTaskWarning : window.startTaskWarning) || null,
           };
         }
         // A spec lists what an update conflicts with in `window.updateConflicts`, and what a choice or
@@ -1758,12 +1774,13 @@ export function installTauri() {
           const open = workspace.task?.id === task.id;
           const conclude = command === "conclude_task";
           const saveCopy = () => {
+            if (open) checkCopy();
             for (const doc of open ? workspace.documents : []) {
               if (doc.filePath?.startsWith(`${repoPath}/`) && workspace.history[doc.id]) workspace.history[doc.id].dirty = false;
             }
           };
           const { leftovers = [], generated = [], revision = "reviewed", ...compared } = window.taskReview ?? {};
-          const review = { files: [], pending: [], withheld: [], diff: "", baseAdvanced: false, blocker: null,
+          const review = { files: [], pending: [], withheld: [], diff: "", diffCut: false, baseAdvanced: false, blocker: null, ofBraid: [],
             // The rest of a finished task is in the project already.
             ...(task.state === "done" ? {} : compared), leftovers, generated, revision };
           if (command === "review_task") {

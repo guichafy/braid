@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { OPENING_FOLDER, projectPathOf } from "../../lib/tasks";
+import { isCopyGone, OPENING_FOLDER, projectPathOf } from "../../lib/tasks";
 import { api } from "../../lib/tauri";
 import type { ContextRef, StartChoice, Task, TaskReview, WorkspaceSnapshot } from "../../types";
 import { plainError } from "../runProject";
@@ -19,6 +19,8 @@ const EMPTY: TaskFields = { title: "", description: "", context: [] };
 /** The rows of the list that are not a saved task. */
 export const FREE = "free";
 export const NEW = "new";
+/** The row that the person left is not there any more. */
+const GONE = "gone";
 
 /** Where the keyboard goes when a view takes the place of another one, unless the person is elsewhere. */
 export function focusEntry(element: HTMLElement | null) {
@@ -53,6 +55,8 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   const [ending, setEnding] = useState<{ task: Task; discard: boolean } | null>(null);
   /** Why nothing else can start. */
   const working = useRef("");
+  /** The copy of the open task was deleted, which only a refusal tells. Opening the task makes it again. */
+  const copyGone = useRef(false);
   // An answer may arrive after another project was opened, or after the person chose another screen.
   const shown = useRef(project);
   shown.current = project;
@@ -78,6 +82,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   useEffect(() => {
     setStarting(null);
     setEnding(null);
+    copyGone.current = false;
   }, [project]);
   const listed = panel.view === "list";
   useEffect(() => { if (listed) void refresh(); }, [refresh, listed]);
@@ -115,20 +120,21 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
 
   /**
    * Goes to the folder that `request` opens: the one of the task `id`, which may be where it already
-   * is. Answers `""` when it did, why it did not, or `null` when the person stayed or is in another
-   * project.
+   * is. With `again`, its files are read again there. Answers `""` when it did, why it did not, or
+   * `null` when the person stayed or is in another project.
    */
-  async function enter(id: string | null, request: () => ReturnType<typeof api.openTask>, started?: Task): Promise<string | null> {
+  async function enter(
+    id: string | null, request: () => ReturnType<typeof api.openTask>, { started, again }: { started?: Task; again?: boolean } = {},
+  ): Promise<string | null> {
     if (working.current) return working.current;
     working.current = OPENING_FOLDER;
     try {
-      if (id !== openId) {
-        if (!await mayLeave()) return null;
-        setOpening({ id });
-      }
+      if (id !== openId && !await mayLeave()) return null;
+      if (id !== openId || again) setOpening({ id });
       const { workspace: next, warning } = await request();
+      if (again) copyGone.current = false;
       // Also when a task ended and its copy could not be left.
-      if (shown.current === project && (next.task?.id ?? null) === openId) {
+      if (!again && shown.current === project && (next.task?.id ?? null) === openId) {
         live.current.onRefresh(next);
         if (warning) notify(warning);
         return "";
@@ -143,6 +149,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
       if (first && next.targetRepoPath) live.current.onDescribe(next.targetRepoPath, task.description, !!started);
       return "";
     } catch (err) {
+      copyGone.current ||= isCopyGone(err);
       // The backend may have seen that the documents are not as they are on disk.
       const next = await api.getWorkspaceState().catch(() => null);
       if (next && shown.current === project) live.current.onRefresh(next);
@@ -155,25 +162,31 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
 
   /** `null` is the folder of the project. */
   async function open(id: string | null) {
-    if (id === openId) return setPanel({ view: "conversation" });
+    const again = id === openId && copyGone.current;
+    if (id === openId && !again) return setPanel({ view: "conversation" });
     if (opening) return;
-    const problem = await enter(id, () => api.openTask(id));
+    const problem = await enter(id, () => api.openTask(id), { again });
     if (problem) notify(problem);
     // Who started to write a draft meanwhile stays in it.
     if (problem === "") setPanel((current) => current.view === "form" ? current : { view: "conversation" });
   }
 
-  /** Answers why the task did not start, to be shown in the dialog. */
-  async function start(task: Task, choice: StartChoice): Promise<string | null> {
-    const problem = await enter(task.id, () => api.startTask(task.id, choice), task);
+  /** Answers why the task did not start, to be shown in the dialog. `base` is the branch it starts from. */
+  async function start(task: Task, choice: StartChoice, base: string): Promise<string | null> {
+    let copy: string | null = null;
+    const problem = await enter(task.id, async () => {
+      const opened = await api.startTask(task.id, choice);
+      copy = opened.workspace.targetRepoPath;
+      return opened;
+    }, { started: task });
     if (problem === "") {
       setStarting(null);
       setPanel({ view: "conversation" });
-      // Right before the list is read again.
+      // What the list and the end of the task need, also when the list cannot be read again.
       setRead((current) => current && {
-        ...current, tasks: current.tasks.map((item) => (item.id === task.id ? { ...item, state: "active" } : item)),
+        ...current, tasks: current.tasks.map((item) =>
+          (item.id === task.id ? { ...item, state: "active", copy, base: { branch: base, commit: "" } } : item)),
       });
-      // With the base and the copy, which the end of the task needs.
       void refresh();
     } else if (problem) {
       // The copy may exist with the opening failed: then the task is no longer a draft to start.
@@ -190,11 +203,26 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
   async function review(task: Task): Promise<TaskReview> {
     try {
       return await api.reviewTask(task.id);
+    } catch (err) {
+      copyGone.current ||= isCopyGone(err);
+      throw err;
     } finally {
       // It saves the `.fig` files of the open copy, also when it fails later.
       const next = task.id === openId ? await api.getWorkspaceState().catch(() => null) : null;
       if (next && shown.current === project) live.current.onRefresh(next);
     }
+  }
+
+  /** Makes the deleted copy of the open task again. Answers why it did not, and else what was lost. */
+  async function recreate(task: Task) {
+    let lost = "";
+    const problem = await enter(task.id, async () => {
+      const opened = await api.openTask(task.id);
+      lost = opened.warning ?? "";
+      // Said in the dialog, which is over the notices.
+      return { ...opened, warning: null };
+    }, { again: true });
+    return { problem, lost };
   }
 
   /** Also removes what is left of a task that is over. Answers why it did not, as `enter`. */
@@ -211,9 +239,10 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     if (problem === "") {
       await refresh();
       // The row of a cleanup stays, without the button that had the focus.
-      setLeft(over ? task.id : "");
+      setLeft(over ? task.id : GONE);
       setEnding(null);
-      setPanel({ view: "list" });
+      // The answer to the discard of a draft may find the person in another form.
+      setPanel((current) => task.state === "draft" && !(current.view === "form" && current.id === task.id) ? current : { view: "list" });
     } else if (problem && open && !discard) {
       // The base came in and stopped halfway: the next step is in the conversation.
       const conflicts = await api.taskConflicts().catch(() => []);
@@ -266,6 +295,7 @@ export function useTasks({ workspace, mayLeave, onSwitch, onDescribe, onRefresh,
     },
     cancelEnd: () => setEnding(null),
     review,
+    recreate,
     end,
     discardDraft,
   };

@@ -47,10 +47,14 @@ pub(crate) struct Review {
     pub withheld: Vec<String>,
     /// Up to 512 KiB, cut at a line. Binary and withheld files only by name.
     pub diff: String,
+    pub diff_cut: bool,
     pub base_advanced: bool,
     /// Why the task cannot be concluded now.
     pub blocker: Option<Blocker>,
     pub leftovers: Vec<Leftover>,
+    /// Files of Braid outside Git that only the copy has like this. A conclusion takes them to the
+    /// folder without a question, and a discard loses them.
+    pub of_braid: Vec<String>,
     /// Folders of dependencies and builds that go away with the copy, by name.
     pub generated: BTreeSet<String>,
     pub revision: String,
@@ -92,7 +96,7 @@ impl Blocker {
             }
             Self::FolderChanges { files, missing } => folder_changed(files, missing),
             Self::BaseGone => {
-                format!("O branch “{base}”, base desta tarefa, não existe mais no repositório.")
+                format!("O branch “{base}”, base desta tarefa, não existe mais no repositório ou não tem um commit em comum com a tarefa.")
             }
         })
     }
@@ -238,6 +242,9 @@ fn review_in(places: &Places, task: &Task) -> AppResult<Review> {
         let changes = changes::pending(copy)?;
         let lost = local_files::left(copy, &changes, folder.root(), task.state)?;
         review.generated = lost.generated;
+        let returning = lost.files.iter().filter(|left| left.returns);
+        review.of_braid = returning.map(|left| left.path.clone()).collect();
+        seen.extend(review.of_braid.iter().cloned());
         review.leftovers = named(&shown(lost.files));
         // Not what is in them: a log that grows is still the same one.
         let leftovers = review.leftovers.iter();
@@ -305,7 +312,7 @@ fn compare(
         (known.unwrap_or_else(|| content.into()), content.to_owned())
     };
     review.files = between(git, &from, &to)?;
-    review.diff = diff(places, task, &from, &to, &review.files)?;
+    (review.diff, review.diff_cut) = diff(places, task, &from, &to, &review.files)?;
     Ok(())
 }
 
@@ -329,7 +336,14 @@ fn blocker(git: &Git, base: &str) -> AppResult<Option<Blocker>> {
     Ok(half_done(git)?.then_some(Blocker::Unfinished))
 }
 
-fn diff(places: &Places, task: &Task, from: &str, to: &str, files: &[Change]) -> AppResult<String> {
+/// The second answer is whether it was cut.
+fn diff(
+    places: &Places,
+    task: &Task,
+    from: &str,
+    to: &str,
+    files: &[Change],
+) -> AppResult<(String, bool)> {
     // An agent may have committed one of them by itself.
     let root = places.copy.as_ref().unwrap_or(&places.folder).root();
     let hidden: Vec<String> = files
@@ -347,12 +361,13 @@ fn diff(places: &Places, task: &Task, from: &str, to: &str, files: &[Change]) ->
     args.extend(["--", "."]);
     args.extend(hidden.iter().map(String::as_str));
     let mut diff = String::from_utf8_lossy(&places.folder.run(&args)?).into_owned();
-    if diff.len() > DIFF_LIMIT {
+    let cut = diff.len() > DIFF_LIMIT;
+    if cut {
         let kept = &diff.as_bytes()[..DIFF_LIMIT];
         let end = kept.iter().rposition(|byte| *byte == b'\n');
         diff.truncate(end.map_or(0, |end| end + 1));
     }
-    Ok(diff)
+    Ok((diff, cut))
 }
 
 /// A file that the result changes or that is in its way, with its versions: `None` is no file.
@@ -1557,6 +1572,20 @@ mod tests {
     }
 
     #[test]
+    fn a_base_without_a_common_commit_stops_with_a_reason_that_is_true() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        let base = fix.task().base.unwrap().branch;
+        let git = fix.folder();
+        let tree = git.text(&["rev-parse", "HEAD^{tree}"]).unwrap();
+        let other = git.text(&["commit-tree", &tree, "-m", "other"]).unwrap();
+        git.run(&["update-ref", &format!("refs/heads/{base}"), &other])
+            .unwrap();
+        assert_eq!(fix.review().blocker, Some(Blocker::BaseGone));
+        fix.refused(&[&base, "ou não tem um commit em comum com a tarefa"]);
+    }
+
+    #[test]
     fn an_unfinished_merge_in_the_folder_stops() {
         for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
             let fix = Fix::new();
@@ -1967,12 +1996,15 @@ mod tests {
         let diff = &review.diff;
         assert!(diff.contains("+text") && diff.contains("Página.txt"));
         assert!(diff.contains("image.bin") && !diff.contains("binary\n"));
+        assert!(!review.diff_cut);
         assert!(
             !diff.contains("TOKEN") && !diff.contains("SECRET"),
             "{diff}"
         );
         write(&fix.copy, "z.txt", &"0123456789\n".repeat(100_000));
-        let diff = fix.review().diff;
+        let review = fix.review();
+        let diff = &review.diff;
+        assert!(review.diff_cut);
         assert!(diff.len() <= 512 * 1024 && diff.len() > 500 * 1024);
         assert!(diff.ends_with("0123456789\n"));
     }
@@ -2204,6 +2236,31 @@ mod tests {
             fix.clean_up(keep).unwrap();
             assert_eq!(read(fix.root(), MARK), result);
         }
+    }
+
+    #[test]
+    fn the_files_of_braid_that_a_discard_loses_are_named() {
+        let (new, other) = (".braid/baselines/new.json", ".braid/baselines/b.json");
+        let fix = Fix::with(false, |root| write(root, other, "start"));
+        let earlier = fix.review();
+        assert!(earlier.of_braid.is_empty());
+        // Changed only here, made here, and changed only in the folder.
+        write(&fix.copy, MARK, "task");
+        write(&fix.copy, new, "task");
+        write(fix.root(), other, "folder");
+        let review = fix.review();
+        assert_eq!(review.of_braid, [MARK, new]);
+        assert_eq!(left(&review), []);
+        let places = fix.places().unwrap();
+        assert!(discard_in(&places, &fix.store, fix.task(), &earlier.revision).is_err());
+        // Changed in both, it is asked about, and named once.
+        write(fix.root(), MARK, "folder");
+        let review = fix.review();
+        assert_eq!(review.of_braid, [new]);
+        assert_eq!(left(&review), [(MARK, true)]);
+        fix.discard().unwrap();
+        // Until the copy is removed.
+        assert_eq!(fix.review().of_braid, [new]);
     }
 
     #[test]

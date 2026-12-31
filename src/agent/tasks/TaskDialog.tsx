@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { plainError } from "../runProject";
 
 export const box = "braid-scroll mt-1 max-h-32 overflow-y-auto rounded-lg border border-line px-3 py-1.5 font-mono text-[11px] break-all";
@@ -25,6 +25,9 @@ export function useAction() {
   return { busy, problem, setProblem, run };
 }
 
+/** Time in which nobody has read what an action left on screen, and a second click may still come. */
+const UNREAD_MS = 600;
+
 /** What a person confirms about a task, in steps. The title names the step, and the dialog with it. */
 export function TaskDialog({ title, about, busy, problem, note, close, action, onSubmit, onClose, children }: {
   title: string;
@@ -44,7 +47,16 @@ export function TaskDialog({ title, about, busy, problem, note, close, action, o
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const id = useId();
+  const ran = useRef(false);
+  const [unread, setUnread] = useState(false);
 
+  useLayoutEffect(() => {
+    if (busy) ran.current = true;
+    if (busy || !ran.current) return;
+    setUnread(true);
+    const timer = setTimeout(() => setUnread(false), UNREAD_MS);
+    return () => clearTimeout(timer);
+  }, [busy]);
   useEffect(() => {
     const before = document.activeElement;
     dialog.current?.showModal();
@@ -65,6 +77,8 @@ export function TaskDialog({ title, about, busy, problem, note, close, action, o
       aria-labelledby={id}
       // Kept from closing while something runs: a second Escape would not ask `cancel`.
       onKeyDown={(event) => {
+        // Held down, it would confirm the next step too.
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
         if (event.key !== "Escape") return;
         event.preventDefault();
         if (!busy) onClose();
@@ -78,7 +92,7 @@ export function TaskDialog({ title, about, busy, problem, note, close, action, o
     >
       <form className="flex min-h-0 flex-col" onSubmit={(event) => {
         event.preventDefault();
-        if (action && !action.off) onSubmit();
+        if (action && !action.off && !unread) onSubmit();
       }} noValidate>
         <header className="shrink-0 border-b border-line px-6 py-4">
           <h2 key={title} ref={heading} id={id} tabIndex={-1} className="text-base font-semibold text-ink outline-hidden">{title}</h2>
@@ -96,7 +110,8 @@ export function TaskDialog({ title, about, busy, problem, note, close, action, o
             </button>
             {/* Not off while it runs, which would drop the focus. */}
             {action && (
-              <button type="submit" disabled={action.off} aria-disabled={busy} aria-describedby={note ? `${id}-note` : undefined}
+              <button type="submit" disabled={action.off} aria-disabled={busy || unread}
+                onClick={(event) => { if (event.detail > 1) event.preventDefault(); }} aria-describedby={note ? `${id}-note` : undefined}
                 className={`rounded-lg px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50 ${action.danger
                   ? "border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20" : "bg-action text-white hover:bg-action-hover"}`}>
                 {busy ? action.running : action.label}

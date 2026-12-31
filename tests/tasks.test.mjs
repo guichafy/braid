@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { diffRuns, fileIn, fileInProject, nextAction, projectPathOf, taskNotice, visibleTasks } from "../src/lib/tasks.ts";
+import { COPY_GONE, diffRuns, fileIn, fileInProject, isCopyGone, nextAction, projectPathOf, taskNotice, visibleTasks } from "../src/lib/tasks.ts";
 
 const task = (id, state) => ({ id, state });
 const inTask = { targetRepoPath: "/tasks/1/Loja", task: { id: "1", title: "Login", projectPath: "/projects/Loja" } };
@@ -59,4 +60,12 @@ test("a diff is cut in runs of the same kind, and nothing of it is lost", () => 
   assert.equal(runs[4].text, "+++c\n+d\n");
   assert.equal(runs.map(({ text }) => text).join(""), diff);
   assert.deepEqual(diffRuns(""), []);
+});
+
+test("the refusal of a deleted copy is recognized by the text of the backend", () => {
+  const refusal = readFileSync(new URL("../src-tauri/src/workspace/task/switch.rs", import.meta.url), "utf8")
+    .match(/fn check_copy[\s\S]*?invalid\(\s*"([^"]+)"/)?.[1];
+  assert.ok(refusal.startsWith(COPY_GONE), refusal);
+  assert.ok(isCopyGone(`Invalid input: ${refusal}`));
+  assert.ok(!isCopyGone("A cópia desta tarefa tinha sido apagada e foi recriada a partir do branch."));
 });

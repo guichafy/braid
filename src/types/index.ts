@@ -1983,11 +1983,14 @@ export interface TaskReview {
   pending: CodeChange[];
   withheld: string[];
   diff: string;
+  diffCut: boolean;
   baseAdvanced: boolean;
   blocker: TaskBlocker | null;
   /** Not in Git, and lost with the copy. A `path` that ends in `/` is a folder, chosen as a whole.
    * `replaces`: the folder of the project has another one in the place of it, or of a file in it. */
   leftovers: { path: string; replaces: boolean }[];
+  /** Files of Braid outside Git, which a conclusion takes to the folder by itself and a discard loses. */
+  ofBraid: string[];
   /** Folders of dependencies and builds that go away with the copy, without a question. */
   generated: string[];
   revision: string;
