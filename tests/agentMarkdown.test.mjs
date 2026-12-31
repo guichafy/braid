@@ -83,6 +83,8 @@ test("reads the last closed block as the backend does, and hides it", () => {
   for (const content of [
     block, block.replaceAll("\n", "\r\n"), block.replaceAll("```", "~~~"), block.replaceAll("```", "`````"), indented(2),
     `1. Veja:\n${indented(3)}`, `Veja:\n\n${indented(4)}`, `Veja:\n${indented(4)}`, `\`\`\`ts\ncode\n\`\`\`\n${block}`,
+    // The closing fence of a block that opens on the line of the item.
+    `- \`\`\`ts\n  code\n  \`\`\`\n\n${block}`,
   ]) {
     assert.equal(lastBlock(content, "braid-context")?.text.trim(), "LAYER", content);
     assert.doesNotMatch(render(content), /LAYER/, content);

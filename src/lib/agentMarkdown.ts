@@ -14,11 +14,10 @@ interface MarkdownNode {
 
 /**
  * The last closed block `fence` of an answer, and where it starts. As `commit_block` in `turn.rs`, it reads the
- * fences from the start, so that a block quoted inside a longer one is not taken. The backend also takes one that is
- * inside another because the start of the answer was cut, which does not happen here.
+ * fences from the start, so that a block quoted inside a longer one is not taken.
  */
 export function lastBlock(answer: string, fence: string): { at: number; text: string } | null {
-  let open: { marks: string; at: number; content: number | null } | null = null;
+  let open: { marks: string; at: number; bare: boolean; content: number | null } | null = null;
   let block: { at: number; text: string } | null = null;
   let next = 0;
   for (const line of answer.split("\n")) {
@@ -29,10 +28,13 @@ export function lastBlock(answer: string, fence: string): { at: number; text: st
     if (!marks || (marks[0] === "`" && rest.includes("`"))) continue;
     const info = rest.trim();
     if (!open) {
-      open = { marks, at: start + line.indexOf(marks), content: info === fence ? next : null };
+      open = { marks, at: start + line.indexOf(marks), bare: !info, content: info === fence ? next : null };
     } else if (!info && marks[0] === open.marks[0] && marks.length >= open.marks.length) {
       if (open.content !== null) block = { at: open.at, text: answer.slice(open.content, start) };
       open = null;
+    } else if (open.bare && info === fence && marks[0] === open.marks[0] && marks.length >= open.marks.length) {
+      // What looked like an opening closes a block that starts on the line of a list item, which is not read as one.
+      open = { marks, at: start + line.indexOf(marks), bare: false, content: next };
     }
   }
   return block;
