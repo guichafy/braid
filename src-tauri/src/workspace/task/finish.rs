@@ -6,7 +6,7 @@ use crate::{
     figma::parser::{parse_fig_bytes_with_archive, ParsedFigDocument},
     workspace::{
         git::{
-            changes::{self, between, nul, utf8, Kind},
+            changes::{self, between, nul, utf8, Changes, Entry, Kind},
             Git,
         },
         project::role_of,
@@ -43,9 +43,6 @@ pub(crate) enum Side {
     /// As the file is on disk now, also deleted.
     Edited,
 }
-
-/// Mode and object of a file.
-type Entry = (String, String);
 
 /// A path that the merge could not do by itself: what each side has of it.
 #[derive(Default)]
@@ -123,7 +120,11 @@ pub(crate) fn update(git: &Git, task: &Task) -> AppResult<Vec<Conflict>> {
 
 /// The commit that saving what is pending would make, without moving or staging anything.
 fn draft(git: &Git) -> AppResult<String> {
-    let tree = changes::working_tree(git, &changes::pending(git)?)?;
+    draft_of(git, &changes::pending(git)?)
+}
+
+pub(super) fn draft_of(git: &Git, changes: &Changes) -> AppResult<String> {
+    let tree = changes::working_tree(git, changes)?;
     git.text(&["commit-tree", &tree, "-p", "HEAD", "-m", "draft"])
 }
 
@@ -387,26 +388,29 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
     )))
 }
 
-/// Deletes the file or link at `path`, and the folders that this leaves empty. Never a folder
-/// with something in it, and nothing through a link.
-fn delete_file(root: &Path, path: &str) -> AppResult<()> {
-    let above: Vec<&str> = path
-        .match_indices('/')
-        .map(|(end, _)| &path[..end])
-        .collect();
-    let is_folder = |at: &&str| {
+/// The folders that `path` is in, from the root.
+pub(super) fn above(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/').map(|(end, _)| &path[..end])
+}
+
+/// What is at `path` itself. Nothing is looked for through a link.
+pub(super) fn found_at(root: &Path, path: &str) -> Option<fs::Metadata> {
+    let is_folder = |at: &str| {
         let found = root.join(at).symlink_metadata();
         found.is_ok_and(|found| found.is_dir())
     };
-    // Otherwise nothing of this path is there.
-    if !above.iter().all(is_folder) {
-        return Ok(());
-    }
-    let file = root.join(path);
-    match file.symlink_metadata() {
-        Ok(found) if !found.is_dir() => fs::remove_file(file)?,
+    let reached = above(path).all(is_folder);
+    reached.then(|| root.join(path).symlink_metadata().ok())?
+}
+
+/// Deletes the file or link at `path`, and the folders that this leaves empty. Never a folder
+/// with something in it, and nothing through a link.
+pub(super) fn delete_file(root: &Path, path: &str) -> AppResult<()> {
+    match found_at(root, path) {
+        Some(found) if !found.is_dir() => fs::remove_file(root.join(path))?,
         _ => return Ok(()),
     }
+    let above: Vec<&str> = above(path).collect();
     for folder in above.iter().rev() {
         // One that is not empty stays, and so do the ones above it.
         if fs::remove_dir(root.join(folder)).is_err() {
@@ -598,21 +602,21 @@ fn base_tip(git: &Git, task: &Task) -> AppResult<(String, String)> {
     Ok((base.branch.clone(), tip))
 }
 
-fn commit_of_reference(git: &Git, reference: &str) -> AppResult<Option<String>> {
+pub(super) fn commit_of_reference(git: &Git, reference: &str) -> AppResult<Option<String>> {
     let spec = format!("{reference}^{{commit}}");
     let found = git.ask(&["rev-parse", "--verify", "--quiet", &spec])?;
     Ok(found.map(|found| String::from_utf8_lossy(&found).trim_end().to_owned()))
 }
 
 /// `None` also for a value that is not a commit id.
-fn commit_of(git: &Git, id: &str) -> AppResult<Option<String>> {
+pub(super) fn commit_of(git: &Git, id: &str) -> AppResult<Option<String>> {
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Ok(None);
     }
     commit_of_reference(git, id)
 }
 
-fn is_ancestor(git: &Git, commit: &str, of: &str) -> AppResult<bool> {
+pub(super) fn is_ancestor(git: &Git, commit: &str, of: &str) -> AppResult<bool> {
     let args = ["merge-base", "--is-ancestor", commit, of];
     Ok(git.ask(&args)?.is_some())
 }
@@ -622,7 +626,7 @@ fn merge_message(task: &Task, base: &str) -> String {
     format!("Merge branch '{base}' into {branch}")
 }
 
-fn on_branch(git: &Git, task: &Task) -> AppResult<()> {
+pub(super) fn on_branch(git: &Git, task: &Task) -> AppResult<()> {
     let branch = task.branch.as_deref();
     let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
     let head = git.ask(&["symbolic-ref", "--quiet", "HEAD"])?;
@@ -673,26 +677,22 @@ fn withheld(git: &Git) -> AppResult<HashSet<String>> {
 
 /// Whether there is a file at `path` that is not in `tracked`.
 fn only_on_disk(git: &Git, tracked: &HashSet<String>, path: &str) -> bool {
-    let found = git.root().join(path).symlink_metadata();
-    found.is_ok_and(|found| !found.is_dir()) && !tracked.contains(path)
+    found_at(git.root(), path).is_some_and(|found| !found.is_dir()) && !tracked.contains(path)
 }
 
 /// What writing a file at `path` would delete besides it: a file that is only on disk where a
 /// folder has to be, or what only the folder in its place has.
-fn beneath(
+pub(super) fn beneath(
     git: &Git,
     tracked: &HashSet<String>,
     withheld: &HashSet<String>,
     path: &str,
 ) -> AppResult<Vec<String>> {
-    let mut found: Vec<String> = path
-        .match_indices('/')
-        .map(|(end, _)| &path[..end])
+    let mut found: Vec<String> = above(path)
         .filter(|above| only_on_disk(git, tracked, above))
         .map(str::to_owned)
         .collect();
-    let folder = git.root().join(path).symlink_metadata();
-    if folder.is_ok_and(|folder| folder.is_dir()) {
+    if found_at(git.root(), path).is_some_and(|folder| folder.is_dir()) {
         let inside = format!("{path}/");
         // Without exclude rules: also the ignored ones.
         let others = [
@@ -718,7 +718,7 @@ fn beneath(
 
 fn disk(git: &Git, path: &str) -> AppResult<Disk> {
     let file = git.root().join(path);
-    let Ok(found) = file.symlink_metadata() else {
+    let Some(found) = found_at(git.root(), path) else {
         return Ok(Disk::Missing);
     };
     if found.is_dir() {
@@ -800,7 +800,7 @@ fn remove<'a>(git: &Git, files: impl Iterator<Item = &'a String>) -> AppResult<(
 }
 
 /// Puts `files` as in `source`, or as in the index.
-fn restore<'a>(
+pub(super) fn restore<'a>(
     git: &Git,
     source: Option<&str>,
     files: impl Iterator<Item = &'a String>,

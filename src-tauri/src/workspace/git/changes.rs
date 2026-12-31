@@ -29,6 +29,9 @@ pub(crate) struct Change {
     pub kind: Kind,
 }
 
+/// Mode and object of a file.
+pub(crate) type Entry = (String, String);
+
 pub(crate) struct Changes {
     pub files: Vec<Change>,
     pub withheld: Vec<String>,
@@ -370,7 +373,7 @@ fn merged(git: &Git) -> AppResult<Vec<HashSet<Vec<u8>>>> {
     Ok(merged)
 }
 
-pub(super) fn withheld(root: &Path, path: &str) -> bool {
+pub(crate) fn withheld(root: &Path, path: &str) -> bool {
     is_withheld(path)
         || (path
             .rsplit('/')
@@ -479,6 +482,54 @@ fn stage<'a>(
         git.run_with(&args, &input, index)?;
     }
     Ok(())
+}
+
+/// The files of the index.
+pub(crate) fn staged(git: &Git) -> AppResult<BTreeMap<String, Entry>> {
+    entries(&git.run(&["ls-files", "-s", "-z"])?)
+}
+
+/// The files of a commit or tree.
+pub(crate) fn files_of(git: &Git, tree: &str) -> AppResult<BTreeMap<String, Entry>> {
+    entries(&git.run(&["ls-tree", "-r", "-z", tree])?)
+}
+
+/// `files`, which have to exist, as Git would take them now. It stores nothing: one of them may
+/// be a file that Git ignores.
+pub(crate) fn on_disk(git: &Git, files: &BTreeSet<String>) -> AppResult<BTreeMap<String, Entry>> {
+    let folder = tempfile::tempdir()?;
+    let index = folder.path().join("index");
+    // On a copy of the index, which knows modes and line ends that the disk does not tell.
+    copy_index(git, &index, true)?;
+    let args = [
+        "update-index",
+        "--info-only",
+        "--add",
+        "--remove",
+        "--replace",
+        "-z",
+        "--stdin",
+    ];
+    git.run_with(&args, &nul(files.iter()), Some(&index))?;
+    let mut found = entries(&git.run_with(&["ls-files", "-s", "-z"], b"", Some(&index))?)?;
+    found.retain(|path, _| files.contains(path));
+    Ok(found)
+}
+
+/// From `<mode> <object> <stage>` or `<mode> <type> <object>`, a tab and the path.
+fn entries(listed: &[u8]) -> AppResult<BTreeMap<String, Entry>> {
+    let mut found = BTreeMap::new();
+    for line in listed.split(|byte| *byte == 0).filter(|l| !l.is_empty()) {
+        let (info, path) = utf8(line)?.split_once('\t').ok_or_else(super::failed)?;
+        let fields: Vec<&str> = info.split(' ').collect();
+        let object = match fields[..] {
+            [_, "commit", _] => continue,
+            [_, "blob", object] | [_, object, _] => object,
+            _ => return Err(super::failed()),
+        };
+        found.insert(path.to_owned(), (fields[0].to_owned(), object.to_owned()));
+    }
+    Ok(found)
 }
 
 pub(crate) fn nul<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<u8> {

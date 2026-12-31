@@ -1,0 +1,1917 @@
+//! Ends a task: one commit in its base, in the folder of the project, or nothing at all, and then
+//! its copy and its branch go away.
+
+use super::{
+    finish::{
+        above, beneath, commit_of, commit_of_reference, delete_file, draft_of, found_at,
+        is_ancestor, note_base, on_branch, restore, unfinished, update,
+    },
+    local_files::{self, Left},
+    start::undo,
+    switch,
+    turn::current_branch,
+    Store, Task, TaskState,
+};
+use crate::{
+    design_systems::library_store,
+    error::{AppError, AppResult},
+    fs_atomic::replace_file,
+    workspace::{
+        git::{
+            changes::{self, between, files_of, Change, Changes, Entry},
+            setup::half_done,
+            Git,
+        },
+        WorkspaceState,
+    },
+};
+use chrono::Utc;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+const DIFF_LIMIT: usize = 512 * 1024;
+
+/// What the person confirms before a task ends.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Review {
+    pub files: Vec<Change>,
+    /// Those of the files that are in no commit yet.
+    pub pending: Vec<Change>,
+    /// Changed in the copy, and never in a commit.
+    pub withheld: Vec<String>,
+    /// Up to 512 KiB, cut at a line. Binary and withheld files only by name.
+    pub diff: String,
+    pub base_advanced: bool,
+    /// Why the task cannot be concluded now.
+    pub blocker: Option<Blocker>,
+    pub leftovers: Vec<Leftover>,
+    pub revision: String,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum Blocker {
+    /// `None`: a detached `HEAD`.
+    OtherBranch {
+        current: Option<String>,
+    },
+    OtherWorktree {
+        path: String,
+    },
+    Unfinished,
+    FolderChanges {
+        files: Vec<String>,
+    },
+    BaseGone,
+}
+
+impl Blocker {
+    fn refusal(&self, base: &str) -> AppError {
+        invalid(&match self {
+            Self::OtherBranch { current } => {
+                let current = current.as_ref().map_or("com HEAD solto".into(), |name| {
+                    format!("no branch “{name}”")
+                });
+                format!("A pasta do projeto está {current}. Volte para “{base}”, a base desta tarefa, e tente de novo.")
+            }
+            Self::OtherWorktree { path } => {
+                format!("“{base}”, a base desta tarefa, está aberta em outra pasta: {path}. Troque de branch lá e tente de novo.")
+            }
+            Self::Unfinished => {
+                "Há uma operação do Git pela metade na pasta do projeto. Termine ou cancele antes de concluir.".into()
+            }
+            Self::FolderChanges { files } => folder_changed(files),
+            Self::BaseGone => {
+                format!("O branch “{base}”, base desta tarefa, não existe mais no repositório.")
+            }
+        })
+    }
+}
+
+fn folder_changed(files: &[String]) -> String {
+    format!(
+        "Nada mudou na pasta do projeto. A tarefa trocaria ou apagaria estes arquivos, e só essa pasta tem a versão deles que está lá: {}. Guarde ou desfaça essas alterações e tente de novo.",
+        files.join(", ")
+    )
+}
+
+/// A file that is not in Git, and that the folder does not have equal.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Leftover {
+    pub path: String,
+    /// The folder has another one in its place.
+    pub replaces: bool,
+}
+
+/// Git in the folder of the project and, while it is there, in the copy.
+struct Places {
+    folder: Git,
+    copy: Option<Git>,
+}
+
+impl Places {
+    fn open(project: &Path, task: &Task) -> AppResult<Self> {
+        Self::with(task, Git::open(project)?, Task::open_copy)
+    }
+
+    /// Refuses a folder that is not, or is no longer, a copy of this repository: what is in it is
+    /// not known.
+    fn with(
+        task: &Task,
+        folder: Git,
+        open: impl FnOnce(&Task) -> AppResult<Git>,
+    ) -> AppResult<Self> {
+        let path = task.copy_path()?;
+        let copy = match path.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            found => {
+                let listed = || AppResult::Ok(worktrees(&folder)?.iter().any(|w| w.path == path));
+                if !found?.is_dir() || !path.join(".git").is_file() || !listed()? {
+                    return Err(invalid(&format!(
+                        "A pasta da cópia não é mais uma cópia do repositório: {}. Guarde o que quiser em outro lugar, apague a pasta e tente de novo.",
+                        path.display()
+                    )));
+                }
+                Some(open(task)?)
+            }
+        };
+        Ok(Self { folder, copy })
+    }
+}
+
+#[derive(Default)]
+struct Worktree {
+    path: PathBuf,
+    head: String,
+    /// The whole reference.
+    branch: String,
+    /// Its folder was deleted.
+    gone: bool,
+}
+
+fn worktrees(git: &Git) -> AppResult<Vec<Worktree>> {
+    let listed = git.run(&["worktree", "list", "--porcelain", "-z"])?;
+    let mut found: Vec<Worktree> = Vec::new();
+    for line in String::from_utf8_lossy(&listed).split('\0') {
+        let (name, value) = line.split_once(' ').unwrap_or((line, ""));
+        match (name, found.last_mut()) {
+            ("worktree", _) => found.push(Worktree {
+                path: Path::new(value)
+                    .canonicalize()
+                    .unwrap_or_else(|_| value.into()),
+                ..Default::default()
+            }),
+            ("HEAD", Some(at)) => at.head = value.into(),
+            ("branch", Some(at)) => at.branch = value.into(),
+            ("prunable", Some(at)) => at.gone = true,
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn review(project: &Path, task: &Task) -> AppResult<Review> {
+    review_in(&Places::open(project, task)?, task)
+}
+
+/// Changes nothing.
+fn review_in(places: &Places, task: &Task) -> AppResult<Review> {
+    let Places { folder, copy } = places;
+    let mut review = Review::default();
+    // Everything that the person sees and that the action uses.
+    let mut seen = vec![format!("{}", task.state as u8)];
+    let mut content = commit_of_reference(folder, &reference_of(task)?)?;
+    seen.push(format!("{content:?}"));
+    if let Some(copy) = copy {
+        let changes = changes::pending(copy)?;
+        for left in local_files::left(copy, &changes, folder.root(), task.state)? {
+            seen.push(format!("{}\0{}", left.path, left.stamp));
+            if !left.returns {
+                review.leftovers.push(leftover(left));
+            }
+        }
+        // Of a finished task, only what is not in Git can be lost.
+        if task.state != TaskState::Done {
+            on_branch(copy, task)?;
+            seen.push(format!("{}", unfinished(copy)?));
+            content = Some(draft_of(copy, &changes)?);
+            let Changes { files, withheld } = changes;
+            (review.pending, review.withheld) = (files, withheld);
+        }
+    }
+    if task.state != TaskState::Done {
+        if let Some(content) = content {
+            compare(places, task, &content, &mut review, &mut seen)?;
+        }
+    }
+    seen.extend(review.withheld.iter().cloned());
+    seen.push(format!("{:?}", review.blocker));
+    review.revision = Sha256::digest(seen.join("\0\0"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(review)
+}
+
+fn leftover(left: Left) -> Leftover {
+    Leftover {
+        path: left.path,
+        replaces: left.replaces,
+    }
+}
+
+/// What the commit `content` of the task changes in its base, and what stops it from going there.
+fn compare(
+    places: &Places,
+    task: &Task,
+    content: &str,
+    review: &mut Review,
+    seen: &mut Vec<String>,
+) -> AppResult<()> {
+    let git = &places.folder;
+    let base = task.base.as_ref();
+    let base = base.ok_or_else(|| invalid("Esta tarefa não tem uma base."))?;
+    let tip = commit_of_reference(git, &format!("refs/heads/{}", base.branch))?;
+    seen.push(format!("{tip:?} {}", tree_of(git, content)?));
+    let fork = match &tip {
+        // Without a common commit, the branch only has the name of the base.
+        Some(tip) => git.ask(&["merge-base", tip, content])?,
+        None => None,
+    };
+    let (from, to) = if let (Some(tip), Some(fork)) = (&tip, fork) {
+        let (clean, merged) = git.merge_tree(content, tip)?;
+        review.base_advanced =
+            !is_ancestor(git, tip, content)? && tree_of(git, tip)? != tree_of(git, content)?;
+        review.blocker = blocker(git, &base.branch)?;
+        if review.blocker.is_none() {
+            let plan = Plan::new(git, task, tip, &merged)?;
+            seen.push(plan.stamp());
+            if !plan.blocked.is_empty() {
+                let files = plan.blocked.into_iter().collect();
+                review.blocker = Some(Blocker::FolderChanges { files });
+            }
+        }
+        if clean {
+            (tip.clone(), merged)
+        } else {
+            let fork = String::from_utf8_lossy(&fork).trim_end().to_owned();
+            (fork, content.to_owned())
+        }
+    } else {
+        review.blocker = Some(Blocker::BaseGone);
+        let known = commit_of(git, &base.commit)?;
+        (known.unwrap_or_else(|| content.into()), content.to_owned())
+    };
+    review.files = between(git, &from, &to)?;
+    review.diff = diff(places, task, &from, &to, &review.files)?;
+    Ok(())
+}
+
+fn tree_of(git: &Git, commit: &str) -> AppResult<String> {
+    git.text(&["rev-parse", &format!("{commit}^{{tree}}")])
+}
+
+fn blocker(git: &Git, base: &str) -> AppResult<Option<Blocker>> {
+    let reference = format!("refs/heads/{base}");
+    let elsewhere = worktrees(git)?
+        .into_iter()
+        .find(|at| at.branch == reference && at.path != git.root() && !at.gone);
+    if let Some(at) = elsewhere {
+        let path = at.path.display().to_string();
+        return Ok(Some(Blocker::OtherWorktree { path }));
+    }
+    let current = current_branch(git)?;
+    if current.as_deref() != Some(base) {
+        return Ok(Some(Blocker::OtherBranch { current }));
+    }
+    Ok(half_done(git)?.then_some(Blocker::Unfinished))
+}
+
+fn diff(places: &Places, task: &Task, from: &str, to: &str, files: &[Change]) -> AppResult<String> {
+    // An agent may have committed one of them by itself.
+    let root = places.copy.as_ref().unwrap_or(&places.folder).root();
+    let hidden: Vec<String> = files
+        .iter()
+        .map(|change| &change.path)
+        .filter(|path| changes::withheld(root, path) || task.local_files.contains_key(*path))
+        .map(|path| format!(":(exclude,literal){path}"))
+        .collect();
+    let mut args = vec!["-c", "core.quotePath=false", "diff", "--no-color", from, to];
+    args.extend(["--", "."]);
+    args.extend(hidden.iter().map(String::as_str));
+    let mut diff = String::from_utf8_lossy(&places.folder.run(&args)?).into_owned();
+    if diff.len() > DIFF_LIMIT {
+        let kept = &diff.as_bytes()[..DIFF_LIMIT];
+        let end = kept.iter().rposition(|byte| *byte == b'\n');
+        diff.truncate(end.map_or(0, |end| end + 1));
+    }
+    Ok(diff)
+}
+
+/// A file that the result changes or that is in its way, with its versions: `None` is no file.
+struct File {
+    base: Option<Entry>,
+    result: Option<Entry>,
+    /// On disk and in the index of the folder.
+    now: Option<Entry>,
+    staged: Option<Entry>,
+}
+
+impl File {
+    fn as_in_base(&self) -> bool {
+        self.now == self.base && self.staged == self.base
+    }
+
+    /// The line of `update-index --index-info` that leaves `wanted` in the index.
+    fn line(&self, path: &str, wanted: &Option<Entry>) -> String {
+        match wanted {
+            Some((mode, object)) => format!("{mode} {object}\t{path}\0"),
+            // Mode 0 takes the path out. Git wants an object there too.
+            None => {
+                let any = self.base.as_ref().or(self.result.as_ref());
+                let any = any.or(self.now.as_ref()).or(self.staged.as_ref());
+                let object = any.map_or("", |(_, object)| object);
+                format!("0 {object}\t{path}\0")
+            }
+        }
+    }
+}
+
+/// What the folder has in place of the files that the result changes.
+struct Plan {
+    files: BTreeMap<String, File>,
+    /// The ones that Git would write over or delete, and that only the folder has.
+    blocked: BTreeSet<String>,
+}
+
+impl Plan {
+    fn new(git: &Git, task: &Task, base: &str, result: &str) -> AppResult<Self> {
+        let paths: HashSet<String> = between(git, base, result)?
+            .into_iter()
+            .map(|change| change.path)
+            .collect();
+        let index = changes::staged(git)?;
+        // Only on disk, and only in the index: in a folder that becomes a file, or the reverse.
+        let mut in_the_way = BTreeSet::new();
+        for path in &paths {
+            in_the_way.extend(beneath(git, &paths, &HashSet::new(), path)?);
+            let inside = format!("{path}/");
+            let staged = index.range(inside.clone()..).map(|(staged, _)| staged);
+            in_the_way.extend(staged.take_while(|at| at.starts_with(&inside)).cloned());
+            let above = above(path).filter(|at| index.contains_key(*at));
+            in_the_way.extend(above.map(str::to_owned));
+        }
+        // The others are compared by themselves.
+        in_the_way.retain(|path| !paths.contains(path));
+        let mut now = on_disk(git, paths.iter().chain(&in_the_way))?;
+        let (mut base, mut result) = (files_of(git, base)?, files_of(git, result)?);
+        // `task.json` is a file: nothing of it goes to Git unchecked.
+        let carried = match &task.carried {
+            Some(carried) => commit_of(git, carried)?,
+            None => None,
+        };
+        let carried = carried.map(|commit| files_of(git, &commit)).transpose()?;
+        // What `git add -N` puts in the index: there is nothing in it to lose.
+        let empty = git.text(&["hash-object", "-t", "blob", "--stdin"])?;
+        let (mut files, mut blocked) = (BTreeMap::new(), BTreeSet::new());
+        for path in paths.iter().chain(&in_the_way) {
+            let file = File {
+                base: base.remove(path),
+                result: result.remove(path),
+                now: now.remove(path),
+                staged: index.get(path).cloned(),
+            };
+            // `None` in it: the person had deleted the file.
+            let carried = carried.as_ref().map(|files| files.get(path));
+            let known = |version: &Option<Entry>| {
+                *version == file.base
+                    || *version == file.result
+                    || carried.is_some_and(|carried| carried == version.as_ref())
+            };
+            let nothing = matches!(&file.staged, Some((_, object)) if *object == empty);
+            // Such as the folder of another repository, which is no file.
+            let other = in_the_way.contains(path) && carried.flatten().is_none();
+            if other || !known(&file.now) || !(known(&file.staged) || nothing) {
+                blocked.insert(path.clone());
+            }
+            files.insert(path.clone(), file);
+        }
+        Ok(Self { files, blocked })
+    }
+
+    fn stamp(&self) -> String {
+        let files = self.files.iter();
+        let files = files.map(|(path, file)| format!("{path} {:?} {:?}", file.now, file.staged));
+        files.collect::<Vec<_>>().join("\0")
+    }
+
+    /// Advances the branch of the folder to `commit`. A failure leaves the folder as it was, or
+    /// names what is not.
+    fn apply(&self, git: &Git, commit: &str, base: &str, branch: &str) -> AppResult<()> {
+        let aside = || self.files.iter().filter(|(_, file)| !file.as_in_base());
+        // All of it is read before anything changes.
+        let mut kept = BTreeMap::new();
+        for (path, _) in aside().filter(|(_, file)| file.now.is_some()) {
+            kept.insert(path, Kept::read(&git.root().join(path))?);
+        }
+        let advance = || {
+            // Git refuses to write over these. As in the base, which a crash can leave behind.
+            set_index(git, aside().map(|(path, file)| file.line(path, &file.base)))?;
+            for (path, _) in aside().filter(|(_, file)| file.base.is_none()) {
+                delete_file(git.root(), path)?;
+            }
+            let in_base = aside().filter(|(_, file)| file.base.is_some());
+            restore(git, None, in_base.map(|(path, _)| path))?;
+            let args = [
+                "merge",
+                "--quiet",
+                "--ff-only",
+                "--no-overwrite-ignore",
+                commit,
+            ];
+            git.run(&args)
+        };
+        // Git moves the branch last.
+        if advance().is_ok() || head(git).is_ok_and(|head| head == commit) {
+            return Ok(());
+        }
+        let left = self.put_back(git, &kept);
+        Err(invalid(&if left.is_empty() {
+            format!("O Git não conseguiu avançar o branch “{base}”. Nada mudou na pasta do projeto. Feche outros programas que usem o Git nela e tente de novo.")
+        } else {
+            format!(
+                "O Git não conseguiu avançar o branch “{base}”, e estes arquivos da pasta do projeto não ficaram como estavam: {}. A versão da tarefa está no branch “{branch}”. Confira os arquivos antes de concluir de novo.",
+                left.join(", ")
+            )
+        }))
+    }
+
+    /// Answers the files that are not as they were.
+    fn put_back(&self, git: &Git, kept: &BTreeMap<&String, Kept>) -> Vec<String> {
+        let now = on_disk(git, self.files.keys()).unwrap_or_default();
+        // Anything but what this or Git left there was written meanwhile, and stays.
+        let moved: Vec<(&String, &File)> = self
+            .files
+            .iter()
+            .filter(|(path, file)| {
+                let now = now.get(*path).cloned();
+                now != file.now && (now.is_none() || now == file.base || now == file.result)
+            })
+            .collect();
+        for (path, _) in moved.iter().filter(|(_, file)| file.now.is_none()) {
+            let _ = delete_file(git.root(), path);
+        }
+        let staged = self.files.iter();
+        let _ = set_index(
+            git,
+            staged.map(|(path, file)| file.line(path, &file.staged)),
+        );
+        let mut in_base = Vec::new();
+        for (path, _) in moved.iter().filter(|(_, file)| file.now.is_some()) {
+            match kept.get(path) {
+                Some(kept) => drop(kept.write(git.root(), path)),
+                None => in_base.push(*path),
+            }
+        }
+        let _ = restore(git, None, in_base.into_iter());
+        let (now, index) = (on_disk(git, self.files.keys()), changes::staged(git));
+        let (Ok(now), Ok(index)) = (now, index) else {
+            return self.files.keys().cloned().collect();
+        };
+        self.files
+            .iter()
+            .filter(|(path, file)| {
+                now.get(*path) != file.now.as_ref() || index.get(*path) != file.staged.as_ref()
+            })
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+}
+
+/// What is a file now, among `paths`.
+fn on_disk<'a>(
+    git: &Git,
+    paths: impl Iterator<Item = &'a String>,
+) -> AppResult<BTreeMap<String, Entry>> {
+    let there = |path: &&String| found_at(git.root(), path).is_some_and(|at| !at.is_dir());
+    changes::on_disk(git, &paths.filter(there).cloned().collect())
+}
+
+fn set_index(git: &Git, lines: impl Iterator<Item = String>) -> AppResult<()> {
+    let lines: String = lines.collect();
+    let args = ["update-index", "-z", "--index-info"];
+    git.run_with(&args, lines.as_bytes(), None).map(drop)
+}
+
+/// A file of the folder, in memory.
+enum Kept {
+    File(Vec<u8>, fs::Permissions),
+    Link(PathBuf),
+}
+
+impl Kept {
+    fn read(file: &Path) -> AppResult<Self> {
+        let found = file.symlink_metadata()?;
+        Ok(if found.is_symlink() {
+            Self::Link(fs::read_link(file)?)
+        } else {
+            Self::File(fs::read(file)?, found.permissions())
+        })
+    }
+
+    fn write(&self, root: &Path, path: &str) -> AppResult<()> {
+        let file = root.join(path);
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        match self {
+            Self::File(content, permissions) => {
+                replace_file(&file, content)?;
+                fs::set_permissions(&file, permissions.clone())?;
+            }
+            Self::Link(target) => {
+                delete_file(root, path)?;
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(target, file)?;
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_file(target, file)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One commit in the base, in the folder of the project. The copy stays for `clean_up`. Again on a
+/// task that is done, it only checks the review.
+pub(crate) fn conclude(store: &Store, task: Task, revision: &str) -> AppResult<Task> {
+    if task.state == TaskState::Done && task.copy.is_none() {
+        return Ok(task);
+    }
+    conclude_in(&Places::open(&task.project, &task)?, store, task, revision)
+}
+
+fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> AppResult<Task> {
+    let (_, branch) = own(store, &task)?;
+    if !matches!(task.state, TaskState::Active | TaskState::Done) {
+        return Err(invalid("Só uma tarefa em andamento pode ser concluída."));
+    }
+    let review = review_in(places, &task)?;
+    check(&review, revision)?;
+    if task.state == TaskState::Done {
+        return Ok(task);
+    }
+    let folder = &places.folder;
+    let copy = places.copy.as_ref().ok_or_else(|| {
+        invalid("A cópia desta tarefa foi apagada. Abra a tarefa de novo para recriá-la antes de concluir.")
+    })?;
+    if unfinished(copy)? {
+        return Err(invalid(
+            "Há uma atualização em andamento. Resolva os conflitos ou cancele a atualização antes de concluir.",
+        ));
+    }
+    let base = task.base.as_ref().map_or("", |base| &base.branch);
+    if let Some(blocker) = &review.blocker {
+        return Err(blocker.refusal(base));
+    }
+    if review.base_advanced {
+        let since = head(copy)?;
+        let left = update(copy, &task)?;
+        note_base(store, copy, &task.id, &since)?;
+        if !left.is_empty() {
+            let names: Vec<&str> = left.iter().map(|conflict| conflict.path.as_str()).collect();
+            return Err(invalid(&format!(
+                "“{base}” mudou, e estes arquivos ficaram em conflito com a tarefa: {}. Resolva os conflitos e conclua de novo.",
+                names.join(", ")
+            )));
+        }
+    } else {
+        changes::commit(copy, "Save manual edits")?;
+    }
+    let tip = head(copy)?;
+    let tree = tree_of(folder, &tip)?;
+    let parent = commit_of_reference(folder, &format!("refs/heads/{base}"))?;
+    let parent = parent.ok_or_else(|| Blocker::BaseGone.refusal(base))?;
+    // Nothing to bring, or a conclusion that stopped right after its commit.
+    let result = if tree_of(folder, &parent)? == tree {
+        parent
+    } else {
+        // Again, with what the branch has now: the update may have taken a while.
+        if let Some(blocker) = blocker(folder, base)? {
+            return Err(blocker.refusal(base));
+        }
+        if !is_ancestor(folder, &parent, &tip)? {
+            return Err(invalid(&format!(
+                "“{base}” mudou de novo enquanto a tarefa era atualizada. Conclua de novo."
+            )));
+        }
+        let plan = Plan::new(folder, &task, &parent, &tree)?;
+        if !plan.blocked.is_empty() {
+            return Err(invalid(&folder_changed(&Vec::from_iter(plan.blocked))));
+        }
+        let args = ["commit-tree", &tree, "-p", &parent, "-m", &task.title];
+        let commit = folder.text(&args)?;
+        plan.apply(folder, &commit, base, branch)?;
+        commit
+    };
+    let done = store.change(&task.id, |task| {
+        task.state = TaskState::Done;
+        task.result = Some(result);
+        task.tip = Some(tip);
+        task.updated_at = Utc::now();
+    });
+    done.map_err(|error| {
+        invalid(&format!(
+            "O resultado já está em “{base}”, mas a tarefa não foi marcada como concluída. Conclua de novo. {error}"
+        ))
+    })
+}
+
+/// Marks the task as discarded. A draft goes away with whatever a crash left of its start; of the
+/// others, the copy stays for `clean_up`. Only a draft goes without the `revision` of a review.
+pub(crate) fn discard(store: &Store, task: Task, revision: &str) -> AppResult<Task> {
+    match task.state {
+        TaskState::Draft => discard_draft(store, &task, || Git::open(&task.project)),
+        TaskState::Discarded if task.copy.is_none() => Ok(task),
+        _ => discard_in(&Places::open(&task.project, &task)?, store, task, revision),
+    }
+}
+
+fn discard_in(places: &Places, store: &Store, task: Task, revision: &str) -> AppResult<Task> {
+    own(store, &task)?;
+    if !matches!(task.state, TaskState::Active | TaskState::Discarded) {
+        return Err(invalid("Só uma tarefa em andamento pode ser descartada."));
+    }
+    check(&review_in(places, &task)?, revision)?;
+    let tip = commit_of_reference(&places.folder, &reference_of(&task)?)?;
+    store.change(&task.id, |task| {
+        task.state = TaskState::Discarded;
+        task.tip = tip;
+        task.updated_at = Utc::now();
+    })
+}
+
+fn discard_draft(
+    store: &Store,
+    task: &Task,
+    open: impl FnOnce() -> AppResult<Git>,
+) -> AppResult<Task> {
+    let mut left = Vec::new();
+    for entry in fs::read_dir(store.folder(&task.id)?)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            left.push(entry.path());
+        }
+    }
+    let git = if left.is_empty() { None } else { open().ok() };
+    let listed = git.as_ref().map(worktrees).transpose()?.unwrap_or_default();
+    for path in left {
+        let of_this = |at: &&Worktree| at.path == path && is_own(&task.id, &at.branch);
+        match (&git, listed.iter().find(of_this)) {
+            (Some(git), Some(at)) => undo(git, &path, &at.branch, &at.head),
+            _ => fs::remove_dir_all(&path)?,
+        }
+        if path.symlink_metadata().is_ok() {
+            return Err(invalid(&format!(
+                "Não foi possível apagar o que ficou desta tarefa em {}.",
+                path.display()
+            )));
+        }
+    }
+    store.change(&task.id, |task| {
+        task.state = TaskState::Discarded;
+        task.updated_at = Utc::now();
+    })
+}
+
+/// Takes to the project the origins of the components that a concluded task installed.
+pub(crate) fn take_origins(store: &Store, task: &Task) -> AppResult<()> {
+    match store.base.parent() {
+        Some(data) if task.state == TaskState::Done => {
+            library_store::merge_origins(data, &task.project, &store.folder(&task.id)?)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// What goes away with the copy and is not in the folder, by name. Refuses a `keep` that is not
+/// part of it, or that cannot be copied.
+pub(crate) fn leftovers(task: &Task, keep: &[String]) -> AppResult<Vec<String>> {
+    if task.copy.is_none() {
+        return Ok(Vec::new());
+    }
+    leftovers_in(&Places::open(&task.project, task)?, task, keep)
+}
+
+fn leftovers_in(places: &Places, task: &Task, keep: &[String]) -> AppResult<Vec<String>> {
+    let Places { folder, copy } = places;
+    let left = match copy {
+        Some(copy) => local_files::left(copy, &changes::pending(copy)?, folder.root(), task.state)?,
+        None => Vec::new(),
+    };
+    let asked = left.into_iter().filter(|left| !left.returns);
+    let names: Vec<String> = asked.map(|left| left.path).collect();
+    if !keep.iter().all(|path| names.contains(path)) {
+        return Err(old());
+    }
+    if let Some(copy) = copy {
+        local_files::check_back(copy.root(), folder.root(), keep)?;
+    }
+    Ok(names)
+}
+
+/// Runs `conclude` with the documents of the open folder saved, and reads them again: the result
+/// changes files of the project, and the update files of the copy. After the conclusion, a failure
+/// to read is the second answer.
+pub(crate) fn with_documents(
+    ws: &mut WorkspaceState,
+    task: &Task,
+    conclude: impl FnOnce() -> AppResult<Task>,
+) -> AppResult<(Task, Option<AppError>)> {
+    // Also those that were opened by hand while a task is open.
+    switch::check_saved(ws, &task.project)?;
+    if ws.task.as_ref().is_some_and(|open| open.id != task.id) {
+        return Ok((conclude()?, None));
+    }
+    let mut done = None;
+    let read = switch::reload(ws, "concluir a tarefa", || {
+        done = Some(conclude()?);
+        Ok(())
+    });
+    match (done, read) {
+        (Some(done), read) => Ok((done, read.err())),
+        (None, Err(error)) => Err(error),
+        (None, Ok(())) => unreachable!("`reload` runs `conclude` or fails"),
+    }
+}
+
+/// Takes `keep` to the folder, and of a concluded task also the files of Braid, and then removes
+/// the copy and the branch. Only for a finished task that is not open.
+pub(crate) fn clean_up(store: &Store, task: Task, keep: &[String]) -> AppResult<Task> {
+    if task.copy.is_none() {
+        return Ok(task);
+    }
+    clean_up_in(&Places::open(&task.project, &task)?, store, task, keep)
+}
+
+fn clean_up_in(places: &Places, store: &Store, task: Task, keep: &[String]) -> AppResult<Task> {
+    let (path, branch) = own(store, &task)?;
+    if !matches!(task.state, TaskState::Done | TaskState::Discarded) {
+        return Err(invalid(
+            "Só a cópia de uma tarefa que terminou pode ser removida.",
+        ));
+    }
+    let folder = &places.folder;
+    if let Some(copy) = &places.copy {
+        let mut taken = keep.to_vec();
+        if task.state == TaskState::Done {
+            let changes = changes::pending(copy)?;
+            let left = local_files::left(copy, &changes, folder.root(), task.state)?;
+            let returning = left.into_iter().filter(|left| left.returns);
+            taken.extend(returning.map(|left| left.path));
+        }
+        local_files::bring_back(copy.root(), folder.root(), &taken)?;
+    } else if !keep.is_empty() {
+        return Err(invalid(
+            "A cópia desta tarefa não existe mais, e nada pode ser copiado dela.",
+        ));
+    }
+    let listed = || AppResult::Ok(worktrees(folder)?.iter().any(|at| at.path == path));
+    if listed()? {
+        let text = path.to_str().unwrap_or_default();
+        let removed = folder.run(&["worktree", "remove", "--force", text]);
+        if removed.is_err() && listed()? {
+            return Err(invalid(&format!(
+                "O Git não removeu a cópia desta tarefa. Se ela estiver travada com “git worktree lock”, destrave e tente de novo: {text}"
+            )));
+        }
+        // A file created meanwhile stops Git halfway, when it already forgot the copy.
+        if path.exists() {
+            fs::remove_dir_all(path)?;
+        }
+    }
+    let reference = format!("refs/heads/{branch}");
+    let used = worktrees(folder)?
+        .iter()
+        .any(|at| at.branch == reference && !at.gone);
+    let kept = match commit_of_reference(folder, &reference)? {
+        None => false,
+        // Only where it was when the person confirmed.
+        Some(now) if !used && task.tip.as_ref() == Some(&now) => {
+            folder.run(&["update-ref", "-d", &reference, &now]).is_err()
+        }
+        Some(_) => true,
+    };
+    let clean = store.change(&task.id, |task| {
+        task.copy = None;
+        task.updated_at = Utc::now();
+    })?;
+    if kept {
+        return Err(invalid(&format!(
+            "A cópia foi removida, mas o branch “{branch}” ficou no repositório: ele mudou depois que a tarefa terminou, ou está em uso."
+        )));
+    }
+    Ok(clean)
+}
+
+/// The copy and the branch of a task, which get deleted: `task.json` is a file, and nothing of it
+/// is used for that unchecked.
+fn own<'a>(store: &Store, task: &'a Task) -> AppResult<(&'a Path, &'a str)> {
+    let copy = task.copy_path()?;
+    let branch = task.branch.as_deref().unwrap_or_default();
+    let folder = store.folder(&task.id)?;
+    let inside = copy.parent() == Some(folder.as_path()) && copy.file_name().is_some();
+    if !inside || !is_own(&task.id, &format!("refs/heads/{branch}")) {
+        return Err(invalid("O registro desta tarefa não é válido."));
+    }
+    Ok((copy, branch))
+}
+
+/// Whether `start` made the branch for this task.
+fn is_own(id: &str, reference: &str) -> bool {
+    let id = id.get(..8).unwrap_or(id);
+    reference.starts_with("refs/heads/braid/") && reference.ends_with(&format!("-{id}"))
+}
+
+fn reference_of(task: &Task) -> AppResult<String> {
+    let branch = task.branch.as_deref();
+    let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
+    Ok(format!("refs/heads/{branch}"))
+}
+
+fn head(git: &Git) -> AppResult<String> {
+    git.text(&["rev-parse", "HEAD"])
+}
+
+fn check(review: &Review, revision: &str) -> AppResult<()> {
+    if review.revision == revision {
+        return Ok(());
+    }
+    Err(old())
+}
+
+fn old() -> AppError {
+    invalid("Nada foi feito: a tarefa ou a pasta do projeto mudou depois que você conferiu. Confira de novo.")
+}
+
+fn invalid(message: &str) -> AppError {
+    AppError::InvalidInput(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        design_systems::library_store,
+        workspace::{
+            git::{
+                changes,
+                tests::{commit, Project},
+            },
+            task::{finish, start, FOLDER},
+        },
+    };
+    use std::{collections::BTreeMap, fs, path::PathBuf};
+
+    const PAGE: &str = "one\n\ntwo\n\nthree\n";
+    const MARK: &str = ".braid/baselines/a.json";
+
+    fn write(folder: &Path, name: &str, content: &str) {
+        let path = folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn read(folder: &Path, name: &str) -> String {
+        fs::read_to_string(folder.join(name)).unwrap()
+    }
+
+    /// HEAD, index, branches, what Git says of the files, and the files themselves.
+    type Snapshot = (String, String, String, String, BTreeMap<String, Vec<u8>>);
+
+    /// A project on a branch, and a started task.
+    struct Fix {
+        project: Project,
+        store: Store,
+        id: String,
+        copy: PathBuf,
+    }
+
+    impl Fix {
+        fn new() -> Self {
+            Self::with(false, |_| {})
+        }
+
+        /// `edit` changes the folder after its first commit and before the task starts.
+        fn with(carry: bool, edit: impl FnOnce(&Path)) -> Self {
+            let project = Project::new();
+            let root = &project.root;
+            write(root, "page.txt", PAGE);
+            write(root, "gone.txt", "gone\n");
+            write(root, "other.txt", "other\n");
+            write(root, "key.pem", "key\n");
+            write(root, "lib/a.txt", "a\n");
+            let ignored = "*.local\n*.log\nnotes/\nnode_modules/\n.vscode/\n.braid/baselines/\n";
+            write(root, ".gitignore", ignored);
+            commit(&project.open().unwrap(), "first");
+            write(root, ".env.local", "SECRET=1\n");
+            write(root, MARK, "start");
+            edit(root);
+            let data = root.parent().unwrap().join("data");
+            fs::create_dir_all(&data).unwrap();
+            let store = Store::at(data.join(FOLDER));
+            let task = Task::draft(root.clone(), "Login".into(), String::new(), vec![]);
+            store.save(&task).unwrap();
+            let git = project.open().unwrap();
+            let choice = start::Choice {
+                carry,
+                local_files: vec![".env.local".into()],
+                revision: start::offer_in(&git).unwrap().revision,
+            };
+            let task = start::start_in(&git, &store, task, choice).unwrap();
+            Self {
+                id: task.id.clone(),
+                copy: task.copy.unwrap(),
+                project,
+                store,
+            }
+        }
+
+        fn root(&self) -> &Path {
+            &self.project.root
+        }
+
+        fn task(&self) -> Task {
+            self.store.load(&self.id).unwrap()
+        }
+
+        fn folder(&self) -> Git {
+            self.project.open().unwrap()
+        }
+
+        fn in_copy(&self) -> Git {
+            self.task().open_copy_with_home(&self.project.home).unwrap()
+        }
+
+        fn places(&self) -> AppResult<Places> {
+            Places::with(&self.task(), self.folder(), |task| {
+                task.open_copy_with_home(&self.project.home)
+            })
+        }
+
+        fn review(&self) -> Review {
+            review_in(&self.places().unwrap(), &self.task()).unwrap()
+        }
+
+        fn conclude_at(&self, revision: &str) -> AppResult<Task> {
+            conclude_in(&self.places()?, &self.store, self.task(), revision)
+        }
+
+        fn conclude(&self) -> AppResult<Task> {
+            self.conclude_at(&self.review().revision)
+        }
+
+        fn discard(&self) -> AppResult<Task> {
+            let revision = self.review().revision;
+            discard_in(&self.places()?, &self.store, self.task(), &revision)
+        }
+
+        fn clean_up(&self, keep: &[&str]) -> AppResult<Task> {
+            let keep: Vec<String> = keep.iter().map(|path| (*path).into()).collect();
+            clean_up_in(&self.places()?, &self.store, self.task(), &keep)
+        }
+
+        fn head(&self) -> String {
+            self.folder().text(&["rev-parse", "HEAD"]).unwrap()
+        }
+
+        fn commits(&self) -> usize {
+            let count = self.folder().text(&["rev-list", "--count", "HEAD"]);
+            count.unwrap().parse().unwrap()
+        }
+
+        /// A commit in the base, made in the folder.
+        fn in_base(&self, name: &str, content: &str) {
+            write(self.root(), name, content);
+            let git = self.folder();
+            git.run(&["add", name]).unwrap();
+            git.run(&["commit", "--quiet", "-m", "base", "--", name])
+                .unwrap();
+        }
+
+        fn has_branch(&self) -> bool {
+            let reference = format!("refs/heads/{}", self.task().branch.unwrap());
+            let args = ["rev-parse", "--verify", "--quiet", &reference];
+            self.folder().ask(&args).unwrap().is_some()
+        }
+
+        fn state(&self, folder: &Path) -> Snapshot {
+            let mut files = BTreeMap::new();
+            let walk = walkdir::WalkDir::new(folder).into_iter();
+            for entry in walk.filter_entry(|entry| entry.file_name() != ".git") {
+                let entry = entry.unwrap();
+                let name = entry.path().display().to_string();
+                if entry.file_type().is_file() {
+                    files.insert(name, fs::read(entry.path()).unwrap());
+                } else if entry.path_is_symlink() {
+                    let target = fs::read_link(entry.path()).unwrap();
+                    files.insert(name, target.as_os_str().as_encoded_bytes().to_vec());
+                }
+            }
+            let git = self.project.open_at(folder).unwrap();
+            (
+                git.text(&["rev-parse", "HEAD"]).unwrap(),
+                git.text(&["ls-files", "-s"]).unwrap(),
+                git.text(&["for-each-ref"]).unwrap(),
+                git.text(&["status", "--porcelain", "--ignored"]).unwrap(),
+                files,
+            )
+        }
+
+        /// The folder and the copy.
+        fn both(&self) -> (Snapshot, Snapshot) {
+            (self.state(self.root()), self.state(&self.copy))
+        }
+
+        /// The conclusion is refused with `names` in the message, and nothing changes.
+        fn refused(&self, names: &[&str]) -> String {
+            let before = self.both();
+            let error = self.conclude().err().expect("it should refuse").to_string();
+            for name in names {
+                assert!(error.contains(name), "{name}: {error}");
+            }
+            assert!(self.both() == before, "it changed something: {error}");
+            assert!(self.task().state == TaskState::Active);
+            error
+        }
+
+        fn blocked_by(&self, files: &[&str]) {
+            let files: Vec<String> = files.iter().map(|file| (*file).into()).collect();
+            let blocker = self.review().blocker;
+            assert_eq!(blocker, Some(Blocker::FolderChanges { files }));
+        }
+    }
+
+    fn names(changes: &[Change]) -> Vec<&str> {
+        changes.iter().map(|change| change.path.as_str()).collect()
+    }
+
+    fn left(review: &Review) -> Vec<(&str, bool)> {
+        let leftovers = review.leftovers.iter();
+        leftovers.map(|l| (l.path.as_str(), l.replaces)).collect()
+    }
+
+    #[test]
+    fn concluding_makes_one_commit_with_the_title_in_the_base() {
+        let fix = Fix::new();
+        let base = fix.head();
+        write(&fix.copy, "page.txt", "task\n");
+        changes::commit(&fix.in_copy(), "request").unwrap();
+        write(&fix.copy, "src/new.txt", "new\n");
+        fs::remove_file(fix.copy.join("gone.txt")).unwrap();
+        let review = fix.review();
+        assert_eq!(
+            names(&review.files),
+            ["gone.txt", "page.txt", "src/new.txt"]
+        );
+        assert_eq!(names(&review.pending), ["gone.txt", "src/new.txt"]);
+        assert!(review.diff.contains("+task") && review.diff.contains("-gone"));
+        assert!(!review.base_advanced && review.blocker.is_none());
+        let task = fix.conclude().unwrap();
+        let git = fix.folder();
+        let log = git.text(&["log", "-1", "--format=%P %an %s"]).unwrap();
+        assert_eq!(log, format!("{base} Ada Login"));
+        let tree = |git: &Git| git.text(&["rev-parse", "HEAD^{tree}"]).unwrap();
+        assert_eq!(tree(&git), tree(&fix.in_copy()));
+        assert_eq!(git.text(&["status", "--porcelain"]).unwrap(), "");
+        assert_eq!(read(fix.root(), "src/new.txt"), "new\n");
+        assert!(!fix.root().join("gone.txt").exists());
+        assert!(task.state == TaskState::Done);
+        assert_eq!(task.result, Some(fix.head()));
+    }
+
+    #[test]
+    fn other_changes_of_the_folder_stay_equal() {
+        let fix = Fix::new();
+        let root = fix.root();
+        write(root, "other.txt", "edited\n");
+        write(root, "lib/a.txt", "staged\n");
+        fix.folder().run(&["add", "lib/a.txt"]).unwrap();
+        write(root, "lib/a.txt", "and edited again\n");
+        write(root, "untracked.txt", "mine\n");
+        write(root, "x.log", "ignored\n");
+        let before = fix.state(root);
+        write(&fix.copy, "page.txt", "task\n");
+        fix.conclude().unwrap();
+        let after = fix.state(root);
+        assert_eq!(read(root, "page.txt"), "task\n");
+        assert_eq!(after.3, before.3);
+        for (name, content) in &before.4 {
+            if !name.ends_with("page.txt") {
+                assert_eq!(after.4.get(name), Some(content), "{name}");
+            }
+        }
+        let staged = |state: &Snapshot| {
+            let mut lines = state.1.lines();
+            let line = lines.find(|line| line.ends_with("lib/a.txt"));
+            line.map(str::to_owned)
+        };
+        assert_eq!(staged(&after), staged(&before));
+    }
+
+    #[test]
+    fn a_carried_file_that_did_not_change_is_replaced() {
+        let fix = Fix::with(true, |root| {
+            write(root, "page.txt", "carried\n");
+            write(root, "new.txt", "carried\n");
+            fs::remove_file(root.join("gone.txt")).unwrap();
+            write(root, "same.txt", "carried\n");
+        });
+        write(&fix.copy, "page.txt", "result\n");
+        write(&fix.copy, "new.txt", "result\n");
+        write(&fix.copy, "gone.txt", "back\n");
+        fix.conclude().unwrap();
+        for (name, content) in [
+            ("page.txt", "result\n"),
+            ("new.txt", "result\n"),
+            ("gone.txt", "back\n"),
+            ("same.txt", "carried\n"),
+        ] {
+            assert_eq!(read(fix.root(), name), content, "{name}");
+        }
+        let status = fix.folder().text(&["status", "--porcelain"]).unwrap();
+        assert_eq!(status, "");
+        assert_eq!(fix.commits(), 2);
+    }
+
+    #[test]
+    fn a_carried_file_edited_again_stops_and_is_named() {
+        let fix = Fix::with(true, |root| {
+            write(root, "page.txt", "carried\n");
+            write(root, "new.txt", "carried\n");
+        });
+        write(&fix.copy, "page.txt", "result\n");
+        write(&fix.copy, "new.txt", "result\n");
+        write(fix.root(), "new.txt", "and again\n");
+        fix.blocked_by(&["new.txt"]);
+        let error = fix.refused(&["new.txt"]);
+        assert!(!error.contains("page.txt"), "{error}");
+        fs::remove_file(fix.root().join("page.txt")).unwrap();
+        fix.blocked_by(&["new.txt", "page.txt"]);
+        fix.refused(&["new.txt", "page.txt"]);
+    }
+
+    #[test]
+    fn a_file_already_equal_to_the_result_does_not_stop() {
+        let fix = Fix::new();
+        for folder in [fix.root(), &fix.copy] {
+            write(folder, "page.txt", "result\n");
+            write(folder, "new.txt", "result\n");
+            write(folder, ".braid/design-systems.json", "{}");
+            fs::remove_file(folder.join("gone.txt")).unwrap();
+        }
+        fix.folder().run(&["add", "new.txt", "gone.txt"]).unwrap();
+        fix.conclude().unwrap();
+        let status = fix.folder().text(&["status", "--porcelain"]).unwrap();
+        assert_eq!(status, "");
+        assert_eq!(read(fix.root(), "new.txt"), "result\n");
+    }
+
+    #[test]
+    fn a_version_only_in_the_index_stops_and_is_named() {
+        let fix = Fix::with(true, |root| write(root, "page.txt", "carried\n"));
+        write(&fix.copy, "page.txt", "result\n");
+        write(fix.root(), "page.txt", "only staged\n");
+        fix.folder().run(&["add", "page.txt"]).unwrap();
+        write(fix.root(), "page.txt", "carried\n");
+        fix.blocked_by(&["page.txt"]);
+        fix.refused(&["page.txt"]);
+
+        // `git add -N` stages nothing that could be lost.
+        let fix = Fix::with(true, |root| write(root, "new.txt", "carried\n"));
+        write(&fix.copy, "new.txt", "result\n");
+        fix.folder().run(&["add", "-N", "new.txt"]).unwrap();
+        fix.conclude().unwrap();
+        assert_eq!(read(fix.root(), "new.txt"), "result\n");
+    }
+
+    #[test]
+    fn an_ignored_file_in_the_way_is_not_overwritten() {
+        let fix = Fix::new();
+        write(&fix.copy, ".gitignore", "");
+        write(&fix.copy, "x.log", "of the task\n");
+        write(&fix.copy, "notes", "a file\n");
+        write(fix.root(), "x.log", "SECRET\n");
+        write(fix.root(), "notes/mine.txt", "SECRET\n");
+        fix.blocked_by(&["notes/mine.txt", "x.log"]);
+        let error = fix.refused(&["x.log", "notes/mine.txt"]);
+        assert!(!error.contains("SECRET"), "{error}");
+    }
+
+    #[test]
+    fn a_folder_and_a_file_that_take_the_place_of_each_other_follow_the_same_rules() {
+        let swap = |root: &Path| {
+            fs::remove_dir_all(root.join("lib")).unwrap();
+            write(root, "lib", "a file\n");
+            fs::remove_file(root.join("page.txt")).unwrap();
+            write(root, "page.txt/index.txt", "a folder\n");
+        };
+        // Untouched, carried, and already as the result.
+        for (carry, in_folder) in [(false, false), (true, true), (false, true)] {
+            let fix = Fix::with(carry, |root| {
+                if in_folder {
+                    swap(root);
+                }
+            });
+            if !carry {
+                swap(&fix.copy);
+            }
+            fix.conclude().unwrap();
+            assert_eq!(read(fix.root(), "lib"), "a file\n");
+            assert_eq!(read(fix.root(), "page.txt/index.txt"), "a folder\n");
+            let status = fix.folder().text(&["status", "--porcelain"]).unwrap();
+            assert_eq!(status, "");
+        }
+        // Only on disk, and only in the index.
+        let fix = Fix::new();
+        swap(&fix.copy);
+        write(fix.root(), "lib/mine.txt", "mine\n");
+        write(fix.root(), "lib/staged.txt", "mine\n");
+        fix.folder().run(&["add", "lib/staged.txt"]).unwrap();
+        fs::remove_file(fix.root().join("lib/staged.txt")).unwrap();
+        fix.blocked_by(&["lib/mine.txt", "lib/staged.txt"]);
+        fix.refused(&["lib/mine.txt", "lib/staged.txt"]);
+        // The repository of someone else is no file, but there is work in it.
+        let fix = Fix::new();
+        swap(&fix.copy);
+        let other = fix.root().join("lib/other");
+        write(&other, "a.txt", "mine\n");
+        fix.folder()
+            .run(&["init", "--quiet", other.to_str().unwrap()])
+            .unwrap();
+        fix.blocked_by(&["lib/other/"]);
+        fix.refused(&["lib/other/"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_and_modes_follow_the_same_rules() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let executable = |path: PathBuf| {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        // Only the mode changed in the folder.
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        executable(fix.root().join("page.txt"));
+        fix.blocked_by(&["page.txt"]);
+        fix.refused(&["page.txt"]);
+
+        // A link where the result has a folder: nothing is written where it points.
+        let fix = Fix::new();
+        let outside = fix.root().with_file_name("outside");
+        write(&outside, "new.txt", "outside\n");
+        symlink(&outside, fix.root().join("dir")).unwrap();
+        write(&fix.copy, "dir/new.txt", "task\n");
+        fix.blocked_by(&["dir"]);
+        fix.refused(&["dir"]);
+        assert_eq!(read(&outside, "new.txt"), "outside\n");
+
+        // Carried and changed by the task: the link itself is replaced, and a mode arrives.
+        let fix = Fix::with(true, |root| {
+            symlink("page.txt", root.join("link")).unwrap();
+            executable(root.join("other.txt"));
+        });
+        fs::remove_file(fix.copy.join("link")).unwrap();
+        write(&fix.copy, "link/new.txt", "task\n");
+        write(&fix.copy, "other.txt", "task\n");
+        fix.conclude().unwrap();
+        assert_eq!(read(fix.root(), "link/new.txt"), "task\n");
+        assert_eq!(read(fix.root(), "page.txt"), PAGE);
+        let mode = fs::metadata(fix.root().join("other.txt")).unwrap();
+        assert_eq!(mode.permissions().mode() & 0o111, 0o111);
+        let status = fix.folder().text(&["status", "--porcelain"]).unwrap();
+        assert_eq!(status, "");
+    }
+
+    #[test]
+    fn folder_on_another_branch_and_base_in_another_worktree() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        let git = fix.folder();
+        let base = fix.task().base.unwrap().branch;
+        git.run(&["checkout", "--quiet", "-b", "side"]).unwrap();
+        let current = Some("side".to_owned());
+        assert_eq!(fix.review().blocker, Some(Blocker::OtherBranch { current }));
+        fix.refused(&["side", &base]);
+        git.run(&["checkout", "--quiet", "--detach"]).unwrap();
+        let current = None;
+        assert_eq!(fix.review().blocker, Some(Blocker::OtherBranch { current }));
+        fix.refused(&[&base]);
+        let other = fix.root().with_file_name("elsewhere");
+        let path = other.to_str().unwrap();
+        git.run(&["worktree", "add", "--quiet", path, &base])
+            .unwrap();
+        let blocker = Blocker::OtherWorktree { path: path.into() };
+        assert_eq!(fix.review().blocker, Some(blocker));
+        fix.refused(&[path, &base]);
+        // One that was deleted holds nothing.
+        fs::remove_dir_all(&other).unwrap();
+        git.run(&["symbolic-ref", "HEAD", &format!("refs/heads/{base}")])
+            .unwrap();
+        fix.conclude().unwrap();
+    }
+
+    #[test]
+    fn a_base_that_is_gone_stops() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        let base = fix.task().base.unwrap().branch;
+        let git = fix.folder();
+        git.run(&["checkout", "--quiet", "-b", "side"]).unwrap();
+        git.run(&["update-ref", "-d", &format!("refs/heads/{base}")])
+            .unwrap();
+        let review = fix.review();
+        assert_eq!(review.blocker, Some(Blocker::BaseGone));
+        assert_eq!(names(&review.files), ["page.txt"]);
+        fix.refused(&[&base]);
+        fix.discard().unwrap();
+    }
+
+    #[test]
+    fn an_unfinished_merge_in_the_folder_stops() {
+        for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+            let fix = Fix::new();
+            write(&fix.copy, "page.txt", "task\n");
+            write(fix.root(), &format!(".git/{name}"), &fix.head());
+            assert_eq!(fix.review().blocker, Some(Blocker::Unfinished));
+            fix.refused(&["pela metade"]);
+        }
+    }
+
+    #[test]
+    fn an_advanced_base_goes_to_the_copy_first() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        fix.in_base("other.txt", "base\n");
+        let base = fix.head();
+        let review = fix.review();
+        assert!(review.base_advanced);
+        assert_eq!(names(&review.files), ["page.txt"]);
+        fix.conclude().unwrap();
+        let parent = fix.folder().text(&["rev-parse", "HEAD^"]).unwrap();
+        assert_eq!((parent, fix.commits()), (base.clone(), 3));
+        assert_eq!(read(fix.root(), "other.txt"), "base\n");
+        assert_eq!(read(fix.root(), "page.txt"), "task\n");
+        assert_eq!(fix.task().base.unwrap().commit, base);
+
+        // With a conflict, the person has to choose first.
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        fix.in_base("page.txt", "base\n");
+        let before = fix.state(fix.root());
+        let error = fix.conclude().err().unwrap().to_string();
+        assert!(error.contains("page.txt"), "{error}");
+        let after = fix.state(fix.root());
+        assert_eq!((&after.0, &after.1), (&before.0, &before.1));
+        assert_eq!((&after.3, &after.4), (&before.3, &before.4));
+        assert!(fix.task().state == TaskState::Active);
+        assert_eq!(finish::conflicts(&fix.in_copy()).unwrap().len(), 1);
+        fix.refused(&["atualização em andamento"]);
+        write(&fix.copy, "page.txt", "both\n");
+        finish::settle(&fix.in_copy(), &fix.task()).unwrap();
+        fix.conclude().unwrap();
+        assert_eq!(read(fix.root(), "page.txt"), "both\n");
+    }
+
+    #[test]
+    fn changes_in_the_folder_stop_before_the_base_goes_to_the_copy() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        fix.in_base("other.txt", "base\n");
+        write(fix.root(), "page.txt", "mine\n");
+        fix.blocked_by(&["page.txt"]);
+        fix.refused(&["page.txt"]);
+    }
+
+    #[test]
+    fn a_failure_after_setting_files_aside_puts_them_back() {
+        // The first makes Git fail at the end, with the files of the result already in the folder.
+        for lock in ["branch", "index.lock"] {
+            let fix = Fix::with(true, |root| {
+                write(root, "page.txt", "carried\r\n");
+                write(root, "new/new.txt", "carried\n");
+                fs::remove_file(root.join("gone.txt")).unwrap();
+                fs::remove_dir_all(root.join("lib")).unwrap();
+                write(root, "lib", "a file\n");
+            });
+            let git = fix.folder();
+            git.run(&["add", "new/new.txt", "lib", "lib/a.txt"])
+                .unwrap();
+            for name in ["page.txt", "new/new.txt", "gone.txt", "lib", "other.txt"] {
+                write(&fix.copy, name, "result\n");
+            }
+            write(&fix.copy, "added.txt", "result\n");
+            let base = fix.task().base.unwrap().branch;
+            let lock = match lock {
+                "branch" => format!("refs/heads/{base}.lock"),
+                other => other.into(),
+            };
+            let lock = git.git_path(&lock).unwrap();
+            let review = fix.review();
+            let before = fix.state(fix.root());
+            fs::write(&lock, "").unwrap();
+            let error = fix.conclude_at(&review.revision).err().unwrap();
+            fs::remove_file(&lock).unwrap();
+            let after = fix.state(fix.root());
+            assert_eq!((&after.0, &after.1), (&before.0, &before.1), "{error}");
+            assert_eq!((&after.3, &after.4), (&before.3, &before.4), "{error}");
+            assert!(error.to_string().contains("Nada mudou"), "{error}");
+            assert!(fix.task().state == TaskState::Active);
+            fix.conclude().unwrap();
+            assert_eq!(fix.commits(), 2);
+            assert_eq!(read(fix.root(), "lib"), "result\n");
+        }
+    }
+
+    #[test]
+    fn concluding_again_after_a_crash_makes_no_second_commit() {
+        let edited = || {
+            let fix = Fix::with(true, |root| write(root, "new.txt", "carried\n"));
+            write(&fix.copy, "page.txt", "task\n");
+            fix
+        };
+        // After the commit, before `state: done`.
+        let fix = edited();
+        fix.conclude().unwrap();
+        let undone = |task: &mut Task| {
+            task.state = TaskState::Active;
+            (task.result, task.tip) = (None, None);
+        };
+        fix.store.change(&fix.id, undone).unwrap();
+        let head = fix.head();
+        let review = fix.review();
+        assert!(!review.base_advanced && review.files.is_empty());
+        let task = fix.conclude().unwrap();
+        assert_eq!((task.result, fix.head()), (Some(head.clone()), head));
+        // After `state: done`.
+        let task = fix.conclude().unwrap();
+        assert!(task.state == TaskState::Done && fix.commits() == 2);
+        assert!(fix.clean_up(&[]).unwrap().copy.is_none());
+        assert!(!fix.copy.exists() && !fix.has_branch());
+
+        // With the files set aside, and with the files of the result but not its commit.
+        let fix = edited();
+        fs::remove_file(fix.root().join("new.txt")).unwrap();
+        write(fix.root(), "page.txt", "task\n");
+        fix.folder().run(&["add", "page.txt"]).unwrap();
+        fix.conclude().unwrap();
+        assert_eq!(fix.commits(), 2);
+        assert_eq!(read(fix.root(), "new.txt"), "carried\n");
+    }
+
+    #[test]
+    fn a_review_that_got_old_does_nothing() {
+        type Edit = fn(&Fix);
+        let edits: [Edit; 6] = [
+            |fix| write(&fix.copy, "page.txt", "newer\n"),
+            |fix| drop(changes::commit(&fix.in_copy(), "agent").unwrap()),
+            |fix| write(fix.root(), "page.txt", "task\n"),
+            |fix| fix.in_base("other.txt", "base\n"),
+            |fix| write(&fix.copy, "x.log", "newer\n"),
+            |fix| write(fix.root(), "x.log", "newer\n"),
+        ];
+        for (at, edit) in edits.into_iter().enumerate() {
+            let fix = Fix::new();
+            write(&fix.copy, "page.txt", "task\n");
+            write(&fix.copy, "x.log", "a\n");
+            write(fix.root(), "x.log", "b\n");
+            let revision = fix.review().revision;
+            assert_eq!(fix.review().revision, revision);
+            edit(&fix);
+            let before = fix.both();
+            let discarded = discard_in(&fix.places().unwrap(), &fix.store, fix.task(), &revision);
+            for error in [fix.conclude_at(&revision).err(), discarded.err()] {
+                let error = error.unwrap_or_else(|| panic!("{at}")).to_string();
+                assert!(error.contains("mudou"), "{at}: {error}");
+            }
+            assert!(fix.both() == before, "{at}");
+            assert!(fix.task().state == TaskState::Active, "{at}");
+        }
+    }
+
+    #[test]
+    fn the_diff_has_no_secret_and_ends_at_a_line() {
+        let fix = Fix::new();
+        write(&fix.copy, "Página.txt", "text\n");
+        write(&fix.copy, "image.bin", "\0binary");
+        write(&fix.copy, ".env", "TOKEN=1\n");
+        write(&fix.copy, "key.pem", "SECRET\n");
+        // As an agent could do by itself, against what it is told.
+        let git = fix.project.open_at(&fix.copy).unwrap();
+        git.run(&["add", "--force", ".env"]).unwrap();
+        git.run(&["commit", "--quiet", "-m", "agent"]).unwrap();
+        let review = fix.review();
+        assert_eq!(names(&review.files), [".env", "Página.txt", "image.bin"]);
+        assert_eq!(review.withheld, ["key.pem"]);
+        let diff = &review.diff;
+        assert!(diff.contains("+text") && diff.contains("Página.txt"));
+        assert!(diff.contains("image.bin") && !diff.contains("binary\n"));
+        assert!(
+            !diff.contains("TOKEN") && !diff.contains("SECRET"),
+            "{diff}"
+        );
+        write(&fix.copy, "z.txt", &"0123456789\n".repeat(100_000));
+        let diff = fix.review().diff;
+        assert!(diff.len() <= 512 * 1024 && diff.len() > 500 * 1024);
+        assert!(diff.ends_with("0123456789\n"));
+    }
+
+    #[test]
+    fn leftovers_are_named_and_only_the_chosen_ones_go_to_the_folder() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        // In Git, and changed out of its commits.
+        write(&fix.copy, "key.pem", "of the task\n");
+        write(&fix.copy, "x.log", "a\n");
+        write(&fix.copy, "notes/one.txt", "1\n");
+        write(&fix.copy, "notes/two.txt", "2\n");
+        write(&fix.copy, "node_modules/lib/index.js", "");
+        write(&fix.copy, "Só aqui.local", "a\n");
+        write(fix.root(), "x.log", "b\n");
+        write(fix.root(), "notes/two.txt", "2\n");
+        let review = fix.review();
+        assert_eq!(
+            left(&review),
+            [
+                ("Só aqui.local", false),
+                ("key.pem", true),
+                ("notes/one.txt", false),
+                ("x.log", true)
+            ]
+        );
+        let asked = |keep: &str| {
+            let keep = [keep.to_owned()];
+            leftovers_in(&fix.places().unwrap(), &fix.task(), &keep)
+        };
+        assert_eq!(asked("x.log").unwrap().len(), 4);
+        for other in ["page.txt", "notes/two.txt", "../x.log"] {
+            assert!(asked(other).is_err());
+        }
+        fix.conclude().unwrap();
+        assert_eq!(left(&fix.review()), left(&review));
+        fix.clean_up(&["key.pem", "notes/one.txt"]).unwrap();
+        assert_eq!(read(fix.root(), "key.pem"), "of the task\n");
+        assert_eq!(read(fix.root(), "notes/one.txt"), "1\n");
+        assert_eq!(read(fix.root(), "x.log"), "b\n");
+        assert!(!fix.root().join("Só aqui.local").exists());
+        assert!(!fix.root().join("node_modules").exists());
+        assert!(!fix.copy.exists());
+    }
+
+    #[test]
+    fn a_local_file_that_the_task_took_is_named_only_when_it_differs() {
+        let fix = Fix::new();
+        assert_eq!(left(&fix.review()), []);
+        write(&fix.copy, ".env.local", "SECRET=2\n");
+        assert_eq!(left(&fix.review()), [(".env.local", true)]);
+        fs::remove_file(fix.root().join(".env.local")).unwrap();
+        assert_eq!(left(&fix.review()), [(".env.local", false)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_braid_cannot_copy_is_named_and_stays_with_the_copy() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        write(&fix.copy, ".vscode/settings.json", "{}");
+        write(&fix.copy, "nested/a.txt", "a\n");
+        let nested = fix.copy.join("nested");
+        let git = fix.project.open().unwrap();
+        git.run(&["init", "--quiet", nested.to_str().unwrap()])
+            .unwrap();
+        std::os::unix::fs::symlink("page.txt", fix.copy.join("a.log")).unwrap();
+        let paths = [".vscode/settings.json", "a.log", "nested/"];
+        assert_eq!(left(&fix.review()), paths.map(|path| (path, false)));
+        fix.conclude().unwrap();
+        for path in paths {
+            let error = fix.clean_up(&["page.txt", path]).err().unwrap().to_string();
+            assert!(error.contains(path), "{error}");
+            // The same answer, before the conclusion.
+            let keep = [path.to_owned()];
+            let error = leftovers_in(&fix.places().unwrap(), &fix.task(), &keep);
+            assert!(error.err().unwrap().to_string().contains(path));
+            assert!(fix.copy.join(path).symlink_metadata().is_ok());
+            assert!(fix.task().copy.is_some());
+        }
+        fix.clean_up(&[]).unwrap();
+        assert!(!fix.copy.exists());
+    }
+
+    #[test]
+    fn baselines_return_without_a_question() {
+        let other = ".braid/baselines/b.json";
+        let fix = Fix::with(false, |root| write(root, other, "start"));
+        write(&fix.copy, "page.txt", "task\n");
+        // Changed only here, made here, and changed only in the folder.
+        write(&fix.copy, MARK, "task");
+        write(&fix.copy, ".braid/baselines/new.json", "task");
+        write(fix.root(), other, "folder");
+        assert_eq!(left(&fix.review()), []);
+        fix.conclude().unwrap();
+        fix.clean_up(&[]).unwrap();
+        assert_eq!(read(fix.root(), MARK), "task");
+        assert_eq!(read(fix.root(), ".braid/baselines/new.json"), "task");
+        assert_eq!(read(fix.root(), other), "folder");
+
+        // Changed in both.
+        for (keep, result) in [(&[][..], "folder"), (&[MARK][..], "task")] {
+            let fix = Fix::new();
+            write(&fix.copy, MARK, "task");
+            write(fix.root(), MARK, "folder");
+            assert_eq!(left(&fix.review()), [(MARK, true)]);
+            fix.conclude().unwrap();
+            fix.clean_up(keep).unwrap();
+            assert_eq!(read(fix.root(), MARK), result);
+        }
+    }
+
+    #[test]
+    fn what_was_edited_after_the_end_is_named_and_a_branch_that_moved_stays() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        fix.conclude().unwrap();
+        write(&fix.copy, "page.txt", "later\n");
+        write(&fix.copy, "later.txt", "later\n");
+        let review = fix.review();
+        assert_eq!(left(&review), [("later.txt", false), ("page.txt", true)]);
+        assert!(review.files.is_empty() && review.pending.is_empty());
+        changes::commit(&fix.in_copy(), "later").unwrap();
+        assert_eq!(left(&fix.review()), []);
+        let branch = fix.task().branch.unwrap();
+        let error = fix.clean_up(&[]).err().unwrap().to_string();
+        assert!(error.contains(&branch), "{error}");
+        assert!(fix.task().copy.is_none() && !fix.copy.exists());
+        assert!(fix.has_branch());
+    }
+
+    #[test]
+    fn only_branches_of_braid_are_deleted() {
+        let fix = Fix::new();
+        let base = fix.task().base.unwrap().branch;
+        let git = fix.folder();
+        git.run(&["branch", "braid/other-00000000"]).unwrap();
+        write(&fix.copy, "page.txt", "task\n");
+        let good = fix.task();
+        let outside = fix.root().with_file_name("outside");
+        write(&outside, "a.txt", "a\n");
+        for (branch, copy) in [
+            (base.as_str(), &fix.copy),
+            ("braid/other-00000000", &fix.copy),
+            (good.branch.as_deref().unwrap(), &outside),
+        ] {
+            let edit = |task: &mut Task| {
+                (task.branch, task.copy) = (Some(branch.into()), Some(copy.clone()));
+            };
+            let places = fix.places().unwrap();
+            let revision = fix.review().revision;
+            fix.store.change(&fix.id, edit).unwrap();
+            for state in [TaskState::Active, TaskState::Done, TaskState::Discarded] {
+                fix.store
+                    .change(&fix.id, |task| task.state = state)
+                    .unwrap();
+                let before = fix.both();
+                let results = [
+                    conclude_in(&places, &fix.store, fix.task(), &revision),
+                    discard_in(&places, &fix.store, fix.task(), &revision),
+                    clean_up_in(&places, &fix.store, fix.task(), &[]),
+                ];
+                assert!(results.iter().all(Result::is_err), "{branch}");
+                assert!(fix.both() == before, "{branch}");
+            }
+            let back = |task: &mut Task| *task = good.clone();
+            fix.store.change(&fix.id, back).unwrap();
+        }
+        assert_eq!(read(&outside, "a.txt"), "a\n");
+        // One that is still in progress keeps everything.
+        assert!(fix.clean_up(&[]).is_err() && fix.copy.exists());
+    }
+
+    #[test]
+    fn a_folder_that_is_not_the_copy_is_never_removed() {
+        // Without its link to the repository, and no longer listed by it.
+        for forget in [false, true] {
+            let fix = Fix::new();
+            write(&fix.copy, "page.txt", "task\n");
+            fix.conclude().unwrap();
+            fs::remove_file(fix.copy.join(".git")).unwrap();
+            if forget {
+                let git = fix.folder();
+                let admin = git.git_path("worktrees").unwrap();
+                fs::remove_dir_all(admin).unwrap();
+                write(&fix.copy, ".git", "gitdir: /nowhere");
+            }
+            let error = fix.clean_up(&[]).err().unwrap().to_string();
+            assert!(error.contains(fix.copy.to_str().unwrap()), "{error}");
+            assert_eq!(read(&fix.copy, "page.txt"), "task\n");
+            // The way out that the message gives.
+            fs::remove_dir_all(&fix.copy).unwrap();
+            assert!(fix.clean_up(&[]).unwrap().copy.is_none());
+            assert!(!fix.has_branch());
+        }
+    }
+
+    #[test]
+    fn discarding_removes_copy_and_branch_and_leaves_the_folder() {
+        let fix = Fix::with(true, |root| write(root, "page.txt", "carried\n"));
+        write(&fix.copy, "page.txt", "task\n");
+        write(&fix.copy, "x.log", "a\n");
+        write(&fix.copy, MARK, "task");
+        let review = fix.review();
+        assert_eq!(names(&review.files), ["page.txt"]);
+        assert_eq!(left(&review), [("x.log", false)]);
+        let before = fix.state(fix.root());
+        let task = fix.discard().unwrap();
+        assert!(task.state == TaskState::Discarded && task.result.is_none());
+        let task = fix.clean_up(&[]).unwrap();
+        assert!(task.copy.is_none() && !fix.copy.exists() && !fix.has_branch());
+        let after = fix.state(fix.root());
+        assert_eq!((&after.0, &after.1), (&before.0, &before.1));
+        assert_eq!((&after.3, &after.4), (&before.3, &before.4));
+        assert_eq!(read(fix.root(), MARK), "start");
+        let listed = fix.folder().text(&["worktree", "list"]).unwrap();
+        assert_eq!(listed.lines().count(), 1);
+        // It cannot be concluded after that.
+        assert!(conclude(&fix.store, fix.task(), "").is_err());
+    }
+
+    #[test]
+    fn a_task_whose_copy_is_gone_can_be_discarded_and_cleaned() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "task\n");
+        changes::commit(&fix.in_copy(), "request").unwrap();
+        fs::remove_dir_all(&fix.copy).unwrap();
+        let review = fix.review();
+        assert_eq!(names(&review.files), ["page.txt"]);
+        let error = fix.conclude().err().unwrap().to_string();
+        assert!(error.contains("Abra a tarefa de novo"), "{error}");
+        fix.discard().unwrap();
+        assert!(fix.clean_up(&[]).unwrap().copy.is_none());
+        assert!(!fix.has_branch());
+        let listed = fix.folder().text(&["worktree", "list"]).unwrap();
+        assert_eq!(listed.lines().count(), 1);
+    }
+
+    #[test]
+    fn discarding_a_draft_touches_no_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path().join(FOLDER));
+        let project = temp.path().join("not a repository");
+        let task = Task::draft(project, "t".into(), String::new(), vec![]);
+        store.save(&task).unwrap();
+        let task = discard_draft(&store, &task, || panic!("Git was opened")).unwrap();
+        assert!(task.state == TaskState::Discarded);
+        assert!(store.load(&task.id).unwrap().state == TaskState::Discarded);
+    }
+
+    #[test]
+    fn discarding_a_draft_removes_what_a_crash_left() {
+        let fix = Fix::new();
+        // Before the record knew of the copy, which stays locked.
+        let started = fix.task();
+        let path = fix.copy.to_str().unwrap();
+        let git = fix.folder();
+        git.run(&["worktree", "lock", "--reason", "initializing", path])
+            .unwrap();
+        git.run(&["branch", "braid/other-00000000"]).unwrap();
+        let undone = |task: &mut Task| {
+            task.state = TaskState::Draft;
+            (task.branch, task.copy, task.base) = (None, None, None);
+        };
+        let draft = fix.store.change(&fix.id, undone).unwrap();
+        let before = fix.state(fix.root());
+        discard_draft(&fix.store, &draft, || fix.project.open()).unwrap();
+        assert!(!fix.copy.exists());
+        let after = fix.state(fix.root());
+        assert_eq!((&after.1, &after.4), (&before.1, &before.4));
+        let branches = git.text(&["branch", "--format=%(refname:short)"]).unwrap();
+        assert!(!branches.contains(&started.branch.unwrap()), "{branches}");
+        assert!(branches.contains("braid/other-00000000"), "{branches}");
+
+        // A folder that Git does not know, such as the one of a project that is gone.
+        let left = fix.store.folder(&fix.id).unwrap().join("project");
+        write(&left, ".env.local", "SECRET=1\n");
+        let reset = |task: &mut Task| task.state = TaskState::Draft;
+        let draft = fix.store.change(&fix.id, reset).unwrap();
+        discard_draft(&fix.store, &draft, || Err(invalid("gone"))).unwrap();
+        assert!(!left.exists());
+        assert!(fix.store.load(&fix.id).unwrap().state == TaskState::Discarded);
+    }
+
+    #[test]
+    fn concluding_takes_the_origins_of_the_components_to_the_project() {
+        let fix = Fix::new();
+        let data = fix.store.base.parent().unwrap().to_path_buf();
+        let own = fix.copy.with_file_name("origins.json");
+        let shared = library_store::origins_of(&data, fix.root());
+        write(
+            shared.parent().unwrap(),
+            "origins.json",
+            r#"{"a":"@x/a","b":"@x/b"}"#,
+        );
+        let saved = || -> BTreeMap<String, String> {
+            serde_json::from_slice(&fs::read(&shared).unwrap()).unwrap()
+        };
+        let before = saved();
+        // A copy that recorded nothing uses the ones of the project.
+        take_origins(&fix.store, &fix.task()).unwrap();
+        assert_eq!(saved(), before);
+        fs::write(&own, r#"{"b":"@y/b","c":"@y/c"}"#).unwrap();
+        fix.discard().unwrap();
+        take_origins(&fix.store, &fix.task()).unwrap();
+        assert_eq!(saved(), before);
+        let done = |task: &mut Task| task.state = TaskState::Done;
+        fix.store.change(&fix.id, done).unwrap();
+        take_origins(&fix.store, &fix.task()).unwrap();
+        let entries = [("a", "@x/a"), ("b", "@y/b"), ("c", "@y/c")];
+        let expected = entries.map(|(key, item)| (key.to_owned(), item.to_owned()));
+        assert_eq!(saved(), BTreeMap::from(expected));
+        // Only once: the project goes on from there.
+        fs::write(&shared, r#"{"b":"@z/b"}"#).unwrap();
+        take_origins(&fix.store, &fix.task()).unwrap();
+        assert_eq!(saved()["b"], "@z/b");
+    }
+
+    #[test]
+    fn the_open_documents_follow_the_conclusion() {
+        use crate::workspace::{
+            project::ProjectRequest,
+            task::switch::tests::{edit, in_task, name_in},
+        };
+        let (project, store, mut ws, task, copy) = in_task();
+        let places = || {
+            let open = |task: &Task| task.open_copy_with_home(&project.home);
+            Places::with(&task, project.open().unwrap(), open).unwrap()
+        };
+        let revision = || review_in(&places(), &task).unwrap().revision;
+        let conclude = |revision: &str| conclude_in(&places(), &store, task.clone(), revision);
+        let root = &project.root;
+        let open = || {
+            let path = root.clone();
+            ProjectRequest::Open { path }
+                .load(&Default::default())
+                .unwrap()
+        };
+
+        // Edited after the review: it is saved, and the review got old.
+        let old = revision();
+        edit(&mut ws, 0);
+        let error = with_documents(&mut ws, &task, || conclude(&old))
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("mudou"), "{error}");
+        assert_eq!(name_in(&copy.join("A.fig")), "Edited");
+        // Opened by hand from the folder of the project.
+        crate::workspace::project::load_document(
+            &mut ws,
+            &root.join("B.fig"),
+            crate::figma::parser::DocumentRole::Screen,
+        )
+        .unwrap();
+        let last = ws.documents.len() - 1;
+        edit(&mut ws, last);
+        let refused = |ws: &mut WorkspaceState| {
+            let error = with_documents(ws, &task, || panic!("it went on"));
+            let error = error.err().unwrap().to_string();
+            assert!(error.contains("B.fig"), "{error}");
+        };
+        refused(&mut ws);
+
+        // With the folder of the project open.
+        let mut ws = open();
+        edit(&mut ws, 1);
+        refused(&mut ws);
+        let mut ws = open();
+        let kept = ws.documents[1].id.clone();
+        assert_ne!(ws.documents[0].pages[0].children[0].name, "Edited");
+        let revision = revision();
+        let (done, warning) = with_documents(&mut ws, &task, || conclude(&revision)).unwrap();
+        assert!(done.state == TaskState::Done && warning.is_none());
+        assert_eq!(ws.documents[0].pages[0].children[0].name, "Edited");
+        assert_eq!(ws.documents[1].id, kept);
+        assert_eq!(ws.target_repo_path.as_ref(), Some(root));
+
+        // The conclusion counts even when the documents cannot be read.
+        let (_, warning) = with_documents(&mut ws, &task, || {
+            fs::write(root.join("A.fig"), "damaged").unwrap();
+            Ok(done)
+        })
+        .unwrap();
+        assert!(warning.is_some());
+    }
+}

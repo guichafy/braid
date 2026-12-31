@@ -1937,6 +1937,8 @@ export interface Task {
   localFiles: Record<string, string>;
   requests: { id: string; area: "design" | "code"; title: string; before: string; after: string }[];
   result: string | null;
+  /** Commit of the branch when the task ended. */
+  tip: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1961,6 +1963,28 @@ export interface TaskConflict {
   path: string;
   /** `choice`: binary, or deleted on one side. */
   kind: "text" | "fig" | "choice";
+}
+
+/** Why a task cannot be concluded now. */
+export type TaskBlocker =
+  /** `null`: a detached `HEAD`. */
+  | { kind: "otherBranch"; current: string | null }
+  | { kind: "otherWorktree"; path: string }
+  | { kind: "unfinished" }
+  | { kind: "folderChanges"; files: string[] }
+  | { kind: "baseGone" };
+
+export interface TaskReview {
+  files: CodeChange[];
+  /** Those of the files that are in no commit yet. */
+  pending: CodeChange[];
+  withheld: string[];
+  diff: string;
+  baseAdvanced: boolean;
+  blocker: TaskBlocker | null;
+  /** Not in Git, and lost with the copy. `replaces`: the folder has another one in its place. */
+  leftovers: { path: string; replaces: boolean }[];
+  revision: string;
 }
 
 export interface ExperimentStatus {

@@ -191,17 +191,7 @@ pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
             ))
         }
     };
-    let mut unfinished = !git.run(&["ls-files", "-u", "-z"])?.is_empty();
-    for name in [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-    ] {
-        unfinished |= git.git_path(name)?.symlink_metadata().is_ok();
-    }
-    if unfinished {
+    if half_done(git)? {
         return Err(invalid(
             "Há uma operação do Git pela metade na pasta. Termine ou cancele antes de começar.",
         ));
@@ -222,6 +212,21 @@ pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
         ));
     }
     Ok((branch, git.text(&["rev-parse", "HEAD"])?))
+}
+
+/// Whether a merge, a rebase, a cherry-pick or a revert waits for its end in the folder.
+pub(crate) fn half_done(git: &Git) -> AppResult<bool> {
+    let mut found = !git.run(&["ls-files", "-u", "-z"])?.is_empty();
+    for name in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+    ] {
+        found |= git.git_path(name)?.symlink_metadata().is_ok();
+    }
+    Ok(found)
 }
 
 /// Why Braid does not use Git here.

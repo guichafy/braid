@@ -219,6 +219,45 @@ pub(super) fn record_origins(
     Ok(library)
 }
 
+/// Where `data` keeps what is of a project.
+fn folder(data: &Path, project: &Path) -> PathBuf {
+    data.join("component-library-v1")
+        .join(digest(project.as_os_str().as_encoded_bytes()))
+}
+
+pub(crate) fn origins_of(data: &Path, project: &Path) -> PathBuf {
+    folder(data, project).join("origins.json")
+}
+
+/// `None` when nothing was recorded.
+fn read_origins(file: &Path) -> AppResult<Option<BTreeMap<String, String>>> {
+    match std::fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| storage_error()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(storage_error()),
+    }
+}
+
+fn write_origins(file: &Path, origins: &BTreeMap<String, String>) -> AppResult<()> {
+    std::fs::create_dir_all(file.parent().ok_or_else(storage_error)?)
+        .map_err(|_| storage_error())?;
+    crate::fs_atomic::write_atomic(file, &serde_json::to_vec(origins)?).map_err(|_| storage_error())
+}
+
+/// Takes to the project the origins that the copy next to `task` recorded, once its files are in
+/// the project. The ones of the copy win, and are taken only once.
+pub(crate) fn merge_origins(data: &Path, project: &Path, task: &Path) -> AppResult<()> {
+    let own = task.join("origins.json");
+    let Some(of_copy) = read_origins(&own)? else {
+        return Ok(());
+    };
+    let shared = origins_of(data, project);
+    let mut origins = read_origins(&shared)?.unwrap_or_default();
+    origins.extend(of_copy);
+    write_origins(&shared, &origins)?;
+    std::fs::remove_file(own).map_err(|_| storage_error())
+}
+
 impl Store {
     fn open(data: &Path, ws: &WorkspaceState) -> AppResult<Self> {
         let repo = ws
@@ -234,7 +273,7 @@ impl Store {
         let of = task::project_of_in(&data.join(task::FOLDER), &repo);
         let project = digest(of.as_os_str().as_encoded_bytes());
         let scope = digest(format!("{project}:{}", ws.active_ds().id).as_bytes());
-        let path = data.join("component-library-v1").join(project);
+        let path = folder(data, &of);
         let shared = path.join("origins.json");
         let (origins, inherited) = match repo.parent() {
             Some(task) if *of != *repo => (task.join("origins.json"), Some(shared)),
@@ -364,11 +403,7 @@ impl Store {
             Some(shared) if matches!(self.origins.try_exists(), Ok(false)) => shared,
             _ => &self.origins,
         };
-        let saved: BTreeMap<String, String> = match std::fs::read(origins) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| storage_error())?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(_) => return Err(storage_error()),
-        };
+        let saved = read_origins(origins)?.unwrap_or_default();
         let template = ws
             .detected_shadcn
             .as_ref()
@@ -447,10 +482,7 @@ impl Store {
             }
         }
         if next != saved {
-            std::fs::create_dir_all(self.origins.parent().ok_or_else(storage_error)?)
-                .map_err(|_| storage_error())?;
-            crate::fs_atomic::write_atomic(&self.origins, &serde_json::to_vec(&next)?)
-                .map_err(|_| storage_error())?;
+            write_origins(&self.origins, &next)?;
         }
         Ok(library)
     }

@@ -2,6 +2,7 @@
 //! `tasks-v1/<id>/task.json` in the app data, next to the copy.
 
 pub(crate) mod commands;
+pub(crate) mod conclude;
 pub(crate) mod finish;
 pub(crate) mod local_files;
 pub(crate) mod start;
@@ -99,6 +100,8 @@ pub(crate) struct Task {
     pub requests: Vec<Request>,
     /// Commit in the base.
     pub result: Option<String>,
+    /// Commit of the branch when the task ended. The branch is deleted only while it is there.
+    pub tip: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -125,6 +128,7 @@ impl Task {
             local_files: BTreeMap::new(),
             requests: Vec::new(),
             result: None,
+            tip: None,
             created_at: now,
             updated_at: now,
         }
