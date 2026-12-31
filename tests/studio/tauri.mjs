@@ -1749,33 +1749,59 @@ export function installTauri() {
           return { conflicts: structuredClone(window.pendingConflicts), lost, workspace: snapshot(), warning: null };
         }
         // A spec gives parts of the review in `window.taskReview`, and makes the removal of the copy
-        // stop with `window.endTaskWarning`.
+        // stop with `window.endTaskWarning`. `window.updateConflicts` also stops a conclusion, after
+        // the base came in.
         case "review_task":
         case "conclude_task":
         case "discard_task": {
           const task = taskOf(args.id);
-          const review = { files: [], pending: [], withheld: [], diff: "", baseAdvanced: false,
-            blocker: null, leftovers: [], generated: [], revision: "reviewed", ...window.taskReview };
-          const state = command === "conclude_task" ? "done" : "discarded";
+          const open = workspace.task?.id === task.id;
+          const conclude = command === "conclude_task";
+          const saveCopy = () => {
+            for (const doc of open ? workspace.documents : []) {
+              if (doc.filePath?.startsWith(`${repoPath}/`) && workspace.history[doc.id]) workspace.history[doc.id].dirty = false;
+            }
+          };
+          const { leftovers = [], generated = [], revision = "reviewed", ...compared } = window.taskReview ?? {};
+          const review = { files: [], pending: [], withheld: [], diff: "", baseAdvanced: false, blocker: null,
+            // The rest of a finished task is in the project already.
+            ...(task.state === "done" ? {} : compared), leftovers, generated, revision };
           if (command === "review_task") {
-            if (!task.copy) throw "Esta tarefa não tem uma cópia.";
+            if (!task.copy) throw "Invalid input: Esta tarefa não tem uma cópia.";
+            saveCopy();
             return structuredClone(review);
           }
-          if (task.state !== "draft" && args.revision === null) {
-            throw "Confira o que será perdido antes de descartar a tarefa.";
+          if (devServer.status === "installing") throw "Aguarde a instalação das dependências para enviar o pedido.";
+          const old = "Invalid input: Nada foi feito: a tarefa ou a pasta do projeto mudou depois que você conferiu. Confira de novo.";
+          if (task.copy && args.keep?.some((path) => !leftovers.some((left) => left.path === path))) throw old;
+          const unsaved = conclude && workspace.documents.find((doc) =>
+            doc.filePath?.startsWith(`${task.project}/`) && workspace.history[doc.id]?.dirty);
+          if (unsaved) throw `Invalid input: Salve “${unsaved.name}” antes: as alterações que não estão no arquivo ficariam de fora.`;
+          if (!conclude && args.revision === null && task.state !== "draft") {
+            throw "Invalid input: Confira o que será perdido antes de descartar a tarefa.";
           }
-          if (task.state !== "active" && task.state !== state && !(state === "discarded" && task.state === "draft")) {
-            throw `Só uma tarefa em andamento pode ser ${state === "done" ? "concluída" : "descartada"}.`;
+          saveCopy();
+          const over = conclude ? "done" : "discarded";
+          if (task.state !== "active" && task.state !== over && (conclude || task.state !== "draft")) {
+            throw `Invalid input: Só uma tarefa em andamento pode ser ${conclude ? "concluída" : "descartada"}.`;
           }
-          if (task.copy) {
-            if (args.revision !== review.revision || args.keep?.some((path) => !review.leftovers.some((left) => left.path === path))) {
-              throw "Nada foi feito: a tarefa ou a pasta do projeto mudou depois que você conferiu. Confira de novo.";
+          if (task.copy && args.revision !== revision) throw old;
+          if (conclude && task.state === "active") {
+            if (window.pendingConflicts?.length) {
+              throw "Invalid input: Há uma atualização em andamento. Resolva os conflitos ou cancele a atualização antes de concluir.";
             }
-            if (state === "done" && review.blocker) throw "A pasta do projeto não pode receber a tarefa agora.";
+            if (review.blocker) throw "Invalid input: A pasta do projeto não pode receber a tarefa agora.";
+            if (review.baseAdvanced && window.updateConflicts?.length) {
+              window.pendingConflicts = structuredClone(window.updateConflicts);
+              throw `Invalid input: “${task.base.branch}” mudou, e estes arquivos ficaram em conflito com a tarefa: ${
+                window.pendingConflicts.map(({ path }) => path).join(", ")}. Resolva os conflitos e conclua de novo.`;
+            }
+            Object.assign(task, { result: "1".repeat(40), files: review.files });
           }
           (window.endedTasks ??= []).push({ command, ...structuredClone(args) });
-          Object.assign(task, { state, ...(state === "done" && { result: "1".repeat(40), files: review.files }) });
-          if (workspace.task?.id === task.id) enterTask(null);
+          task.state = over;
+          // `window.stuckInTask`: the task ended, and the folder of the project did not open.
+          if (open && !window.stuckInTask) enterTask(null);
           if (!window.endTaskWarning) task.copy = null;
           return {
             workspace: structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath }),
@@ -3449,6 +3475,9 @@ export function installTauri() {
     set_active_design_system: "ACP protocol error: Aguarde a execução atual.",
     apply_shadcn_theme: "ACP protocol error: Aguarde a execução atual.",
     acp_send_prompt: "ACP protocol error: Já existe uma execução em andamento.",
+    review_task: "ACP protocol error: Aguarde a execução atual.",
+    conclude_task: "ACP protocol error: Aguarde a execução atual.",
+    discard_task: "ACP protocol error: Aguarde a execução atual.",
   };
   window.__TAURI_INTERNALS__.invoke = async (command, args) => {
     const free = command === "apply_shadcn_theme" && !args.input.syncToCode && !args.saveDocuments;

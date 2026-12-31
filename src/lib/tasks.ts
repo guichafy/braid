@@ -43,3 +43,25 @@ export function fileInProject({ task, targetRepoPath }: Folder, file: string): s
   return task && targetRepoPath && fileIn(targetRepoPath, file) !== null
     ? task.projectPath + file.slice(targetRepoPath.length) : file;
 }
+
+export interface DiffRun {
+  /** `file`: what comes before the first change of a file. `place`: where the next lines are. */
+  kind: "file" | "place" | "added" | "removed" | "same";
+  text: string;
+}
+
+/** The lines of a diff joined by kind, since an element for each one would make a long diff slow. */
+export function diffRuns(diff: string): DiffRun[] {
+  const runs: DiffRun[] = [];
+  let inFile = false;
+  for (const line of diff.match(/.*\n|.+$/g) ?? []) {
+    const place = line.startsWith("@@");
+    // `---` and `+++` name the file here. Further on, they are lines that start with `--` or `++`.
+    inFile = line.startsWith("diff --git ") || (inFile && !place);
+    const kind = inFile ? "file" : place ? "place" : line[0] === "+" ? "added" : line[0] === "-" ? "removed" : "same";
+    const last = runs.at(-1);
+    if (last?.kind === kind) last.text += line;
+    else runs.push({ kind, text: line });
+  }
+  return runs;
+}

@@ -12,6 +12,7 @@ import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
 import { TaskForm } from "./agent/tasks/TaskForm";
 import { TaskHeader } from "./agent/tasks/TaskHeader";
+import { ConcludeDialog } from "./agent/tasks/ConcludeDialog";
 import { StartTaskDialog } from "./agent/tasks/StartTaskDialog";
 import { TaskList } from "./agent/tasks/TaskList";
 import { useTasks } from "./agent/tasks/useTasks";
@@ -347,8 +348,9 @@ export default function App() {
     if (openingFolder.current) notify(OPENING_FOLDER);
     return openingFolder.current;
   }
-  const taskWait = agentBusy || screenQueue.queue?.status === "running" ? "Aguarde o agente para trocar de tarefa."
-    : installing ? "Aguarde a instalação para trocar de tarefa." : openingShared ? "Aguarde o app abrir para trocar de tarefa." : "";
+  const waitFor = agentBusy || screenQueue.queue?.status === "running" ? "Aguarde o agente"
+    : installing ? "Aguarde a instalação" : openingShared ? "Aguarde o app abrir" : "";
+  const taskWait = waitFor && `${waitFor} para trocar de tarefa.`;
   // Since the project was entered, whatever was on screen: choosing where it already is counts too.
   const [chosen, setChosen] = useState(false);
   const moved = showProjects || chosen;
@@ -1660,6 +1662,9 @@ export default function App() {
         <StartTaskDialog key={tasks.starting.id} task={tasks.starting} workspace={workspace}
           onSave={handleSaveFig} onStart={tasks.start} onClose={tasks.cancelStart} />
       )}
+      {tasks.ending && (
+        <ConcludeDialog {...tasks.ending} onReview={tasks.review} onEnd={tasks.end} onClose={tasks.cancelEnd} />
+      )}
       {showProjects ? (
         <ProjectHome
           workspace={workspace}
@@ -1826,7 +1831,10 @@ export default function App() {
                 )}
                 {/* Only hidden: the draft, the scroll and a running answer stay. */}
                 <div className={inChat ? "flex min-h-0 flex-1 flex-col [&>.agent-chat]:flex-1" : "hidden"}>
-                  {inChat && hasTasks && <TaskHeader key={workspace.task?.id} task={workspace.task} onBack={tasks.back} />}
+                  {inChat && hasTasks && (
+                    <TaskHeader key={workspace.task?.id} task={workspace.task} controller={tasks}
+                      wait={waitFor && `${waitFor} para terminar a tarefa.`} />
+                  )}
                   <ScreenQueueBar controller={screenQueue} />
                   <AgentPanel
                     key={projectScope}

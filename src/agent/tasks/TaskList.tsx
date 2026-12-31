@@ -47,13 +47,21 @@ function Row({ title, state, notice = null, open = false, opening = false, reaso
   );
 }
 
-function Outcome({ task }: { task: Task }) {
-  if (task.state === "discarded") {
-    return <p className="px-2.5 pb-2.5 text-[11px] text-muted">As alterações desta tarefa não foram para o projeto.</p>;
-  }
+function Outcome({ task, reason, onClean }: {
+  task: Task;
+  /** Why the rest of it cannot be removed now. */
+  reason: string;
+  onClean: () => void;
+}) {
   const files = describe(task.files);
   return (
     <div className="space-y-1 px-2.5 pb-2.5 text-[11px] text-body">
+      {task.state === "discarded" && <p className="text-muted">As alterações desta tarefa não foram para o projeto.</p>}
+      {task.copy && (
+        <button type="button" className="border border-line" disabled={!!reason} title={reason || undefined} onClick={onClean}>
+          Terminar a limpeza
+        </button>
+      )}
       {task.result && <p>Commit <code title={task.result}>{task.result.slice(0, 7)}</code>{task.base && ` em ${task.base.branch}`}</p>}
       {/* A task concluded before the list was kept has none, which does not mean that nothing changed. */}
       {files.length > 0 && <>
@@ -132,11 +140,12 @@ export function TaskList({ controller, openId, notice, wait, start }: {
       <ul className="braid-scroll min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pt-2" aria-label="Tarefas">
         {(finished ? over : active).map((task) => (
           <li key={task.id}>
-            <Row title={task.title} state={stateLabels[task.state]} returned={left === task.id}
+            <Row title={task.title} returned={left === task.id}
+              state={stateLabels[task.state] + (task.copy && task.state !== "active" ? " · a cópia continua no disco" : "")}
               {...(task.state === "active" ? folder(task.id)
                 : task.state === "draft" ? { onClick: () => controller.show({ view: "form", id: task.id }) }
                 : { expanded: expanded === task.id, onClick: () => setExpanded(expanded === task.id ? null : task.id) })}>
-              <Outcome task={task} />
+              <Outcome task={task} reason={reason} onClean={() => controller.askEnd(task, task.state === "discarded")} />
             </Row>
           </li>
         ))}
