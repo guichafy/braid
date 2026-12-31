@@ -37,6 +37,6 @@ O processo da CLI usa uma [ponte HTTP local](https://modelcontextprotocol.io/spe
 
 ## Ferramentas do agente
 
-Na CLI externa e em Designer, use `list_documents` e `list_frames` para escolher o documento. Em Desenvolvedor, `list_frames` já traz os documentos, as páginas e as telas. Envie o `docId` em cada chamada para evitar que clientes simultâneos mudem a seleção dos demais. `query_nodes`, que não faz parte de Desenvolvedor, recebe `docId`, `query`, `offset` e `limit`. Apenas os dois primeiros campos são obrigatórios.
+Na CLI externa e em Designer, use `list_documents` e `list_frames` para escolher o documento. Em Tarefas, `list_frames` já traz os documentos, as páginas e as telas. Envie o `docId` em cada chamada para evitar que clientes simultâneos mudem a seleção dos demais. `query_nodes`, que não faz parte de Tarefas, recebe `docId`, `query`, `offset` e `limit`. Apenas os dois primeiros campos são obrigatórios.
 
 No aplicativo, somente o agente de Designer em turno de design pode usar `batch`. Envie `docId` e uma lista `updates` de 1 a 128 itens com `nodeId` e os campos de `update_node`. Uma falha cancela o lote inteiro. Uma edição bem-sucedida gera uma única entrada em Desfazer.

@@ -117,7 +117,7 @@ test("the agent writes the screens one by one, after the install", async ({ page
   await page.evaluate(() => { window.installSteps = ["wait"]; });
   await importDesign(page);
   await implement(page).check();
-  await expect(dialog(page)).toContainText("São 3 pedidos ao agente em Desenvolvedor.");
+  await expect(dialog(page)).toContainText("São 3 pedidos ao agente em Tarefas.");
   await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.finishReply = resolve; }); });
   await button(dialog(page), "Aplicar ao app").click();
   await expect(queue(page).getByRole("status")).toHaveText("Aguardando a instalação · 1 de 3 · Dashboard");
@@ -128,7 +128,7 @@ test("the agent writes the screens one by one, after the install", async ({ page
   await expect.poll(() => requests(page)).toEqual([["9:1", "src/pages/Dashboard.tsx"]]);
   // With the queue above it, the conversation still ends at the bottom of its panel.
   const panel = await page.getByRole("complementary", { name: "Assistente de implementação" }).boundingBox();
-  const composer = await page.getByRole("region", { name: "Chat de Desenvolvedor" }).locator(".agent-compose").boundingBox();
+  const composer = await page.getByRole("region", { name: "Chat de Tarefas" }).locator(".agent-compose").boundingBox();
   expect(Math.round(panel.y + panel.height - composer.y - composer.height)).toBeLessThanOrEqual(1);
   await page.evaluate(() => { window.replyHold = null; window.finishReply(); });
   await expect(queue(page).getByRole("status")).toHaveText("3 telas enviadas ao agente");

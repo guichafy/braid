@@ -1,6 +1,6 @@
 # src-tauri/src/dev_server — Servidor Local, Dependências e Conflitos
 
-Detecta servidores Node/JS no repositório (incluindo workspaces) e gerencia instalação, execução, conflitos de porta e logs em **Desenvolvedor**.
+Detecta servidores Node/JS no repositório (incluindo workspaces) e gerencia instalação, execução, conflitos de porta e logs em **Tarefas**.
 
 ## Mapa do módulo
 

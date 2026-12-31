@@ -435,7 +435,7 @@ export function DesignSystemsDialog({
                 {guide.swatches.map((hex) => <span key={hex} title={hex} aria-label={hex} role="img"
                   className="h-5 flex-1 rounded border border-edge" style={{ backgroundColor: hex }} />)}
               </div>
-              <p className="mt-2 text-muted">Referência para os agentes de Designer e Desenvolvedor.</p>
+              <p className="mt-2 text-muted">Referência para os agentes de Designer e Tarefas.</p>
             </section>
           )}
           <ul aria-label="Design Systems disponíveis" className="braid-scroll flex-1 space-y-1.5 overflow-y-auto">
@@ -610,7 +610,7 @@ export function DesignSystemsDialog({
                   <li key={name} className="break-all rounded-md border border-line bg-workspace px-2 py-1 font-mono text-[11px]">{name}</li>
                 ))}
               </ul>
-              <p className="text-[11px] text-muted">Você pode combinar bibliotecas de vários registries em Desenvolvedor → Componentes → Registries.</p>
+              <p className="text-[11px] text-muted">Você pode combinar bibliotecas de vários registries em Tarefas → Componentes → Registries.</p>
             </div>
           )}
 
@@ -910,7 +910,7 @@ export function DesignSystemsDialog({
                 ))}
               </div>
 
-              <p className="text-[11px] text-muted">Vincule os componentes às camadas em Designer → Vínculos. Os arquivos React detectados no projeto aparecem em Desenvolvedor → Componentes → No projeto.</p>
+              <p className="text-[11px] text-muted">Vincule os componentes às camadas em Designer → Vínculos. Os arquivos React detectados no projeto aparecem em Tarefas → Componentes → No projeto.</p>
               {spec === "shadcn-registry" && (
                 <div className="flex gap-2 border-t border-line pt-2.5">
                   <input

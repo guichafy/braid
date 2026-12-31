@@ -1,4 +1,4 @@
-//! What the next session of Desenvolvedor receives. The connection and the screen get it from the same `plan`,
+//! What the next session of Tarefas receives. The connection and the screen get it from the same `plan`,
 //! so that the list the person sees is the one that is sent.
 //!
 //! A package that cannot be used, or a damaged file of the app data, stays out with a reason. It never stops

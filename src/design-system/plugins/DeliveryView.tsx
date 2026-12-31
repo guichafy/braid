@@ -14,7 +14,7 @@ interface Props {
   onReload: () => void;
 }
 
-/** What the next session of Desenvolvedor gets, and why the rest stays out. */
+/** What the next session of Tarefas gets, and why the rest stays out. */
 export function DeliveryView({ delivery, repository, error, loading, config, session, onReload }: Props) {
   const names = delivery && deliveryNames(delivery, repository);
   const reload = (
@@ -28,8 +28,8 @@ export function DeliveryView({ delivery, repository, error, loading, config, ses
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="min-w-0 flex-1">
           {delivery
-            ? <>Na próxima conexão de Desenvolvedor, o agente é: <strong className="text-ink">{delivery.agent}</strong>.</>
-            : "A próxima conexão de Desenvolvedor define o que o agente recebe."}
+            ? <>Na próxima conexão de Tarefas, o agente é: <strong className="text-ink">{delivery.agent}</strong>.</>
+            : "A próxima conexão de Tarefas define o que o agente recebe."}
         </p>
         {reload}
       </div>

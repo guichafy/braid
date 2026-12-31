@@ -1568,7 +1568,7 @@ pub(in crate::design_systems) mod tests {
         let (session, _) = screen.start(Mode::Code).await;
         assert!(session.mcp_attached && session.sent == [SENT_BRAID]);
         screen.ask(Mode::Code).await.unwrap();
-        // In Desenvolvedor the project decides, and Designer does not follow it.
+        // In Tarefas the project decides, and Designer does not follow it.
         let off = screen.change(|place, scope| place.set_braid(scope, false));
         off.await.unwrap();
         let (session, _) = screen.start(Mode::Code).await;

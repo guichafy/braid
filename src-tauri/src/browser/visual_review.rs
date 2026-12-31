@@ -269,7 +269,7 @@ impl Gate {
     }
     fn current(&self) -> Result<Arc<Review>, String> {
         self.active.lock().clone().ok_or_else(|| {
-            "Compare somente durante um pedido de Desenvolvedor com seleção anexada e Chrome compartilhado no tamanho da seleção.".into()
+            "Compare somente durante um pedido de Tarefas com seleção anexada e Chrome compartilhado no tamanho da seleção.".into()
         })
     }
     fn is_current(&self, run: &Arc<Review>) -> bool {

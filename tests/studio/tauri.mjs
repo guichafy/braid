@@ -1404,7 +1404,7 @@ export function installTauri() {
     const darkTokens = themeColors(input, "dark");
     const contrastPairs = [...themeContrast(lightTokens, "light"), ...themeContrast(darkTokens, "dark")];
     const library = workspace.documents.find((doc) => doc.role === "design_system");
-    // Desenvolvedor names no frame. Its theme reaches the open screens only through a library.
+    // Tarefas names no frame. Its theme reaches the open screens only through a library.
     const developer = input.scope === "library";
     const screen = developer ? workspace.documents.find((doc) => doc.role === "screen") : null;
     const target = developer ? { docId: screen?.id, frameId: screen?.pages[0].children[0].id } : input;

@@ -17,7 +17,7 @@ pub(super) fn schema() -> Value {
     described("Read before implementing a Figma selection. ")
 }
 
-/// Desenvolvedor decides when to read, so it gets no order.
+/// Tarefas decides when to read, so it gets no order.
 pub(super) fn code_schema() -> Value {
     described("")
 }

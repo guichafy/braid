@@ -1,8 +1,8 @@
-# Pontos de restauração, worktrees e prévias em Desenvolvedor
+# Pontos de restauração, worktrees e prévias em Tarefas
 
 ## Voltar ao estado anterior a um pedido
 
-Em uma pasta com `.git` na raiz, o Braid cria um ponto de restauração antes de enviar cada pedido de Desenvolvedor ao agente. O estado inicial inclui alterações locais ainda sem commit e arquivos novos. Ao fim do pedido, o chat indica quais arquivos foram criados, alterados ou excluídos. Abra a lista para revisar os caminhos. Um pedido cancelado ou interrompido também pode ter alterado arquivos.
+Em uma pasta com `.git` na raiz, o Braid cria um ponto de restauração antes de enviar cada pedido de Tarefas ao agente. O estado inicial inclui alterações locais ainda sem commit e arquivos novos. Ao fim do pedido, o chat indica quais arquivos foram criados, alterados ou excluídos. Abra a lista para revisar os caminhos. Um pedido cancelado ou interrompido também pode ter alterado arquivos.
 
 Clique em **Restaurar ponto anterior**, confira o resumo e confirme. A restauração repõe o conteúdo anterior, recria arquivos excluídos e remove os criados naquele turno. Outros arquivos ficam intactos. Se um dos arquivos do pedido tiver mudado depois, a operação será bloqueada antes de gravar. Resolva as alterações mais recentes primeiro. Evite editar os mesmos arquivos durante um pedido, pois a diferença inclui todas as gravações feitas no disco nesse intervalo.
 
@@ -10,7 +10,7 @@ Os 30 pontos mais recentes de cada pasta ficam nos dados locais do Braid em `dev
 
 ## Experimentar uma mudança em outra pasta
 
-1. Abra **Desenvolvedor → Arquivos** ou **Desenvolvedor → App** e clique em **Experimentar em worktree isolado**. Confira os limites abaixo e confirme. O Git deve estar instalado.
+1. Abra **Tarefas → Arquivos** ou **Tarefas → App** e clique em **Experimentar em worktree isolado**. Confira os limites abaixo e confirme. O Git deve estar instalado.
 2. Aguarde o indicador **Worktree isolado**. A troca encerra as sessões ACP, o Chrome integrado e o servidor gerenciado da pasta anterior. O agente e os comandos de projeto passam a usar a cópia, com o perfil de Design System salvo no projeto. Use **Rodar projeto** para preparar as dependências e iniciar o servidor ali, com as aprovações habituais.
 3. Teste as mudanças. Se fechar o projeto, abra a pasta original e escolha **Retomar experimento** para voltar à mesma cópia. A opção **Descartar worktree** ao lado também permite excluir a cópia sem reabri-la, mesmo quando um perfil inválido impede a retomada. A sessão e o servidor da pasta original continuam ativos.
 4. Para concluir, escolha **Aplicar no projeto original** ou **Descartar worktree**. Revise os caminhos e confirme. Se a diferença mudar durante a revisão, refaça a conferência. Ao aplicar, uma edição concorrente no mesmo arquivo da pasta original bloqueia a gravação. O Braid aplica a diferença nos arquivos locais, sem criar commit ou fazer stage. Ao descartar, a pasta original fica intacta. Ambas as ações removem o worktree e os pontos de restauração dele.
@@ -25,7 +25,7 @@ Ambos os recursos consideram arquivos regulares com caminhos UTF-8 válidos, inc
 
 O worktree inclui também `.braid/design-systems.json` após validar a configuração e o perfil ativo. Alterações nesse arquivo aparecem na revisão. Se ele também tiver mudado na origem, a aplicação inteira será bloqueada. Descartar mantém os perfis da origem. Os demais arquivos de `.braid/` ficam de fora, e os pontos de restauração por pedido continuam sem incluir essa pasta.
 
-O limite por leitura é de 50 mil entradas e 256 MiB de conteúdo elegível. Se a cópia inicial falhar, o pedido de Desenvolvedor ou a criação do worktree é interrompido. Se a leitura final falhar, o chat avisa que o ponto ficou indisponível. Confira o projeto antes de continuar.
+O limite por leitura é de 50 mil entradas e 256 MiB de conteúdo elegível. Se a cópia inicial falhar, o pedido de Tarefas ou a criação do worktree é interrompido. Se a leitura final falhar, o chat avisa que o ponto ficou indisponível. Confira o projeto antes de continuar.
 
 ## Conferir três larguras lado a lado
 

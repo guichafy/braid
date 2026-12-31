@@ -174,7 +174,7 @@ pub fn classify_unmapped_shadcn_instance(figma_name: &str) -> Option<UnmappedHin
         suggested_kind: "shadcn_registry_item".into(),
         suggested_item: Some(format!("@shadcn/{matched_slug}")),
         note: format!(
-            "Componente oficial shadcn ainda ausente no projeto. Instale `@shadcn/{matched_slug}` em Desenvolvedor."
+            "Componente oficial shadcn ainda ausente no projeto. Instale `@shadcn/{matched_slug}` em Tarefas."
         ),
     })
 }

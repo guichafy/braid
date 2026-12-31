@@ -1,5 +1,5 @@
 //! Creates `Biblioteca.ds.fig` for a project that never had a design, with the colors and the radius
-//! that its CSS already has, and the choices of Desenvolvedor that only its profile keeps. The code
+//! that its CSS already has, and the choices of Tarefas that only its profile keeps. The code
 //! of the project is only read.
 use super::current::{profile_style, style_values};
 use super::project_css::{read_project_theme, ProjectTheme};

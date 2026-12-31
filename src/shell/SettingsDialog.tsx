@@ -651,7 +651,7 @@ export function SettingsDialog({
                 </p>
                 <p>
                   {provider === "devin"
-                    ? "Vale em Designer e Desenvolvedor até fechar o Braid. A configuração global do Devin permanece igual."
+                    ? "Vale em Designer e Tarefas até fechar o Braid. A configuração global do Devin permanece igual."
                     : "Vale até fechar o Braid. No Designer, a escrita no repositório permanece bloqueada para isolar o design."}
                 </p>
                 {permissions.permissionMode === "bypass" && (
@@ -678,8 +678,8 @@ export function SettingsDialog({
               />
               <span>
                 {provider === "devin"
-                  ? "Confirmo o uso de Bypass em Designer e Desenvolvedor, inclusive para comandos e alterações de arquivos sem aprovação prévia."
-                  : "Confirmo o uso de Bypass em Desenvolvedor, inclusive para comandos e alterações de arquivos sem aprovação prévia."}
+                  ? "Confirmo o uso de Bypass em Designer e Tarefas, inclusive para comandos e alterações de arquivos sem aprovação prévia."
+                  : "Confirmo o uso de Bypass em Tarefas, inclusive para comandos e alterações de arquivos sem aprovação prévia."}
               </span>
               <ShieldAlert size={16} className="shrink-0" aria-hidden="true" />
             </label>

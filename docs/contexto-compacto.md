@@ -1,6 +1,6 @@
 # IR compacta e Design-JSX
 
-Em Designer e Desenvolvedor, use `get_implementation_context` com `docId`, `nodeId` e `compact: true`. Percorra `nextOffset` até `null`. Cada página contém até 64 camadas visíveis e seus próprios dicionários. O formato antigo continua disponível omitindo a opção. Em `get_frame_ir`, disponível em Designer e na CLI externa, o padrão continua sendo Markdown.
+Em Designer e Tarefas, use `get_implementation_context` com `docId`, `nodeId` e `compact: true`. Percorra `nextOffset` até `null`. Cada página contém até 64 camadas visíveis e seus próprios dicionários. O formato antigo continua disponível omitindo a opção. Em `get_frame_ir`, disponível em Designer e na CLI externa, o padrão continua sendo Markdown.
 
 A primeira página também traz `tokenDrift`, com os desvios de cor da seleção inteira, inclusive das camadas que vêm nas páginas seguintes. Cada item informa a camada, a cor usada e o token mais próximo. A lista tem até 64 itens, e `tokenDriftTotal` informa quantos existem. Para ver os demais, peça o contexto de uma camada menor.
 

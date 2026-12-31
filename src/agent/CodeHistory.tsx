@@ -113,7 +113,7 @@ export function CodeExperiment({ active, busy, onSwitch }: { active: boolean; bu
   if (!active || (!status?.available && !error)) return null;
   return (
     <div className="agent-root shrink-0 flex-col">
-      <div className="agent-bar flex-wrap text-xs" aria-label="Experimento de Desenvolvedor">
+      <div className="agent-bar flex-wrap text-xs" aria-label="Experimento de Tarefas">
         {pending ? <LoaderCircle className="animate-spin" /> : <GitBranch />}
         {status?.active ? (
           <>

@@ -57,7 +57,7 @@ export function CodeWorkspace({
 }: Props & { contentKey: string }) {
   return (
     <section
-      aria-label={props.visible ? "Desenvolvedor" : "Vínculos"}
+      aria-label={props.visible ? "Tarefas" : "Vínculos"}
       className="min-h-0 min-w-0 flex-1 flex-col"
       // Designer borrows this section for Code Connect alone, which stays one instance.
       style={{ display: props.visible || props.connectView ? "flex" : "none" }}

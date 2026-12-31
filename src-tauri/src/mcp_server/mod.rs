@@ -1208,7 +1208,7 @@ fn try_execute(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {
     ReadOnly,
-    /// Desenvolvedor: only `CODE_TOOLS`.
+    /// Tarefas: only `CODE_TOOLS`.
     Code,
     Canvas,
     Standalone,

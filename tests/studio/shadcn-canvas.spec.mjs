@@ -380,11 +380,11 @@ test("creates the base of the Design System in a repository without a .fig only 
   await button(page, createBase).click();
   await expect(page.getByText("Base criada com o tema do projeto.", { exact: true })).toBeVisible();
   expect(await attachCalls(page)).toHaveLength(1);
-  // Designer shows the library, and Desenvolvedor does not send it to the agent by itself.
+  // Designer shows the library, and Tarefas does not send it to the agent by itself.
   await expect(button(page, createBase)).toHaveCount(0);
   await expect(selection(page)).toContainText("search");
   await openDeveloper(page, "files");
-  await expect(page.getByRole("region", { name: "Chat de Desenvolvedor" }).getByRole("checkbox", { name: "Anexar" })).not.toBeChecked();
+  await expect(page.getByRole("region", { name: "Chat de Tarefas" }).getByRole("checkbox", { name: "Anexar" })).not.toBeChecked();
 });
 
 for (const [name, answer, notice] of [
@@ -688,7 +688,7 @@ test("browses library categories from Canvas and cancels without disturbing an i
 test("searches closed groups in Code, distinguishes icons and attaches only the chosen set", async ({ page }) => {
   await openContextProject(page);
   await openDeveloper(page);
-  const chat = page.getByRole("region", { name: "Chat de Desenvolvedor" });
+  const chat = page.getByRole("region", { name: "Chat de Tarefas" });
   const trigger = chat.getByRole("button", { name: /Seleção enviada ao agente/ });
   const search = page.getByRole("combobox", { name: "Buscar em todos os arquivos" });
   await trigger.click();
@@ -1796,7 +1796,7 @@ async function openDeveloperTheme(page) {
   return dialog;
 }
 
-test("opens and closes from the developer view without asking to discard", async ({ page }) => {
+test("opens and closes from the Tasks view without asking to discard", async ({ page }) => {
   const dialog = await openDeveloperTheme(page);
   await expect(dialog).toContainText("Tema atual · Biblioteca e código");
   await button(dialog, "Cancelar").click();

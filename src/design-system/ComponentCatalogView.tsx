@@ -6,7 +6,7 @@ import type { ComponentCatalog, DesignSystemProfile } from "../types";
 /** The React components of the project, which `CodeWorkspace` shows below the header. */
 export const projectSection = "No projeto";
 
-/** What the agent of Desenvolvedor receives. */
+/** What the agent of Tarefas receives. */
 export const pluginsSection = "Plugins";
 
 /** Without a choice, or when the chosen section stops being offered, the first one is shown. */

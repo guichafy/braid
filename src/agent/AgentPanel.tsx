@@ -78,7 +78,7 @@ interface Props {
   onSelectRepo: () => void;
   onImplement?: () => void;
   onMappings?: () => void;
-  /** Opens **Plugins**, maybe at what the repository has. Only the chat of Desenvolvedor has it. */
+  /** Opens **Plugins**, maybe at what the repository has. Only the chat of Tarefas has it. */
   onPlugins?: (toRepository: boolean) => void;
   usesShadcn?: boolean;
   onOpenTokens?: () => void;
@@ -633,7 +633,7 @@ export function AgentPanel({
       },
       {
         Icon: SwatchBook,
-        name: "Configurar tokens no repositório (em Desenvolvedor)",
+        name: "Configurar tokens no repositório (em Tarefas)",
         writes: true,
         text: `Configure os tokens do Figma nos arquivos reais de estilo/tema do repositório para o Design System ${dsName}, respeitando a stack e os modos do projeto. Preserve a compatibilidade do app e devolva a proposta estruturada atualizada ao final.`,
         attach: false,
@@ -643,7 +643,7 @@ export function AgentPanel({
     if (node && colorReview) {
       list.push({
         Icon: Layers,
-        name: "Revisar cores sem token no frame (em Desenvolvedor)",
+        name: "Revisar cores sem token no frame (em Tarefas)",
         writes: true,
         text: colorReview,
         attach: true,
@@ -658,7 +658,7 @@ export function AgentPanel({
   const screenTicked = ticked && !!target && !libraryDoc(docId);
   // Also the values of a new mount, which starts with nothing chosen.
   useEffect(() => onScreenAttached?.(screenAttached, screenTicked), [screenAttached, screenTicked, onScreenAttached]);
-  // Without a screen of the Canvas, Desenvolvedor starts from the app instead of the design.
+  // Without a screen of the Canvas, Tarefas starts from the app instead of the design.
   const fromApp = !design && !turns.length && !screenAttached;
   const choices = design
     ? node
@@ -760,13 +760,13 @@ export function AgentPanel({
     ? modelWithLevel(session) ?? "Modelo não informado"
     : requestedModel ? `Solicitado · ${requestedModel}` : null;
   const usage = contextWindow(session)?.percent;
-  const area = design ? "Designer" : "Desenvolvedor";
+  const area = design ? "Designer" : "Tarefas";
   const asksForAccount = agent.needsSignIn && asksForCodexAccount(config);
   const asksForDevin = agent.devinRefusals > 0 && runsDevinRepository(config);
   return (
     <section
       className="agent-root agent-chat"
-      aria-label={design ? "Chat de Designer" : "Chat de Desenvolvedor"}
+      aria-label={design ? "Chat de Designer" : "Chat de Tarefas"}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || tab === "chat" || event.defaultPrevented) return;
         event.stopPropagation();
@@ -1014,7 +1014,7 @@ export function AgentPanel({
                     <>
                       {agentName} analisa o repositório via ACP e sugere os vínculos dos tokens do Figma para{" "}
                       <strong>{ds?.name ?? "o Design System ativo"}</strong>. Para gravar no projeto, use{" "}
-                      <strong>Configurar tokens no repositório (em Desenvolvedor)</strong>, que leva o pedido ao chat de Desenvolvedor.
+                      <strong>Configurar tokens no repositório (em Tarefas)</strong>, que leva o pedido ao chat de Tarefas.
                     </>
                   ) : design ? (
                     mock ? (
@@ -1050,7 +1050,7 @@ export function AgentPanel({
                   <div className="chat-recent-box">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-muted">
-                        Conversas recentes ({design ? "Designer" : "Desenvolvedor"})
+                        Conversas recentes ({design ? "Designer" : "Tarefas"})
                       </span>
                       {history.length > 3 && (
                         <button
@@ -1251,7 +1251,7 @@ export function AgentPanel({
             )}
             {busyElsewhere && (
               <p className="mb-2 text-xs text-muted" role="status">
-                Aguarde a execução em {design ? "Desenvolvedor" : "Designer"} para enviar.
+                Aguarde a execução em {design ? "Tarefas" : "Designer"} para enviar.
               </p>
             )}
             {sendBlock && !busyElsewhere && <p className="mb-2 text-xs text-muted" role="status">{sendBlock}</p>}

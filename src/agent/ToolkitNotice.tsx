@@ -30,7 +30,7 @@ const primary = `${button} bg-action text-white not-aria-disabled:hover:bg-actio
 const secondary = `${button} border border-line bg-panel text-body not-aria-disabled:hover:bg-hover`;
 
 /**
- * What Desenvolvedor says about the items of the project: the offer of the default of shadcn/ui, its server that did
+ * What Tarefas says about the items of the project: the offer of the default of shadcn/ui, its server that did
  * not start, and what the repository has that is not included. The parent mounts it again for another project,
  * profile or agent.
  */

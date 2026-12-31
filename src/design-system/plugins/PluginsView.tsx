@@ -20,7 +20,7 @@ interface Props {
   /** Folder of the project on the screen. */
   project: string | null;
   config: AcpHarnessConfig;
-  /** The one of Desenvolvedor, which is the only one that receives these items. */
+  /** The one of Tarefas, which is the only one that receives these items. */
   agent: AgentController;
   /** An agent of any area is at work, and the backend refuses changes. */
   busy: boolean;

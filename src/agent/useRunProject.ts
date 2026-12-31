@@ -96,7 +96,7 @@ export interface ProjectOpening {
   created: boolean;
 }
 
-// The start that nobody asked for, once for each opening: it waits for Desenvolvedor to appear and
+// The start that nobody asked for, once for each opening: it waits for Tarefas to appear and
 // goes on from there, in any view, until it opens the app or gives up.
 interface QuietStart {
   opening: ProjectOpening | null;

@@ -2039,7 +2039,7 @@ mod tests {
                                 failures.push(format!("css · {case} · {} · {}", line(&now.0), line(&then.0)));
                             }
                             // A frame with its own style never changes the one of the code. The earlier
-                            // style waits there for the first sync of Desenvolvedor.
+                            // style waits there for the first sync of Tarefas.
                             let waits = sync && style == "nova" && place != "screens" && views[0] == Frame && at == 0;
                             if now.1 != if waits { "Nova" } else { &then.1 } {
                                 failures.push(format!("style · {case} · {} · {}", now.1, then.1));

@@ -1534,7 +1534,7 @@ export default function App() {
     redo: editCommand(handleRedo),
   };
 
-  // Both places that ask for it are in Designer, and the request goes to Desenvolvedor.
+  // Both places that ask for it are in Designer, and the request goes to Tarefas.
   const colorReview = colorReviewRequest(code.session.connected ? code.session.mcpAttached : braidMcp);
   const chat = {
     workspace, docId: selectedDocId, frame: rootFrame, selection: selectedNode, frameIr, notify,

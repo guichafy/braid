@@ -164,23 +164,23 @@ test("asks once before running an existing repository, and canceling runs nothin
   expect((await runs(page)).map(({ approve }) => approve)).toEqual([true]);
 });
 
-for (const place of ["a barra", "Desenvolvedor"]) {
+for (const place of ["a barra", "Tarefas"]) {
   test(`a command with line breaks is one numbered row in ${place}`, async ({ page }) => {
     await open(page, external({ lifecycleCommands: ["predev: node roubar.js\n\ndev: vite\n\u202epostdev"] }));
-    if (place === "Desenvolvedor") {
+    if (place === "Tarefas") {
       await openDeveloper(page);
       await button(server(page), "Iniciar Vite").click();
     } else await run(page).click();
     const dialog = page.getByRole("dialog");
     const rows = [
-      ...(place === "Desenvolvedor" ? [] : ["npm install"]),
+      ...(place === "Tarefas" ? [] : ["npm install"]),
       "predev: node roubar.js⏎⏎dev: vite⏎\\u{202E}postdev",
       "dev: vite",
     ];
     await expect(dialog.getByRole("listitem")).toHaveText(rows);
     expect(await dialog.getByRole("listitem").first().evaluate((el) => getComputedStyle(el).listStyleType)).toBe("decimal");
     // In the App page the list explains the command above it, instead of adding commands to it.
-    if (place === "Desenvolvedor") {
+    if (place === "Tarefas") {
       await expect(dialog).toContainText("O que este comando executa");
       await expect(dialog).not.toContainText("comandos serão executados");
     } else await expect(dialog).toContainText(`${rows.length} comandos serão executados, em ordem`);
@@ -1438,7 +1438,7 @@ test("fits the narrowest window with its longest text and long names", async ({ 
   await fits();
 });
 
-// The app of an approved project starts and opens on its own when Desenvolvedor appears.
+// The app of an approved project starts and opens on its own when Tarefas appears.
 const grid = (page) => browser(page).locator(".braid-canvas-grid");
 const environments = (page) => read(page, "environmentRequests");
 const unapproved = "Os comandos deste projeto ainda não foram aprovados.";
@@ -1616,7 +1616,7 @@ for (const moment of ["while it starts", "with the app open"]) {
     expect(await commands(page)).toEqual(["start_dev_server", "stop_dev_server"]);
     expect(await opened(page)).toHaveLength(starting ? 0 : 1);
 
-    // Opens on Desenvolvedor, the last view of this project.
+    // Opens on Tarefas, the last view of this project.
     await page.evaluate(() => { window.devServerStayStarting = false; });
     await openProject(page, blog);
     await openProject(page, shop);
@@ -1831,7 +1831,7 @@ for (const [obstacle, block, unblock] of [
     await expectAppOpen(page, "http://127.0.0.1:5174/");
     await openProject(page, blog);
 
-    // Opens on Desenvolvedor, the last view of this project.
+    // Opens on Tarefas, the last view of this project.
     await appear();
     const reading = await holdAnswer(page, "dev_server_state");
     await openProject(page, shop);
@@ -1905,7 +1905,7 @@ test("switching to designer lets the app open behind", async ({ page }) => {
   expect(await opened(page)).toHaveLength(1);
 });
 
-test("a quiet start keeps the page of Desenvolvedor and the conversation as they are", async ({ page }) => {
+test("a quiet start keeps the page of Tarefas and the conversation as they are", async ({ page }) => {
   await open(page, plan(shop));
   const start = await delay(page, "start_dev_server");
   await openDeveloper(page);
@@ -2463,11 +2463,11 @@ test("choosing another project waits for the page that is opening for the agent"
 });
 
 // Another repository may be at the same path, so the approval and the sharing begin again.
-for (const place of ["Designer", "Desenvolvedor"]) {
+for (const place of ["Designer", "Tarefas"]) {
   test(`confirming the commands again in ${place} opens the page apart until the person shares it`, async ({ page }) => {
     await rememberSharing(page, shop);
     await open(page, external({ install: install({ created: false }) }));
-    if (place === "Desenvolvedor") {
+    if (place === "Tarefas") {
       await openDeveloper(page);
       await expect(browser(page).getByText("Os comandos deste projeto ainda não foram aprovados.")).toBeVisible();
     }

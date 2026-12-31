@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/tauri";
 
 /**
- * Whether Desenvolvedor receives Braid's own server in the open project, for what is said before connecting.
+ * Whether Tarefas receives Braid's own server in the open project, for what is said before connecting.
  * `of` changes with the project and the profile, and `revision` with the defaults, which have the first value of a
  * project. While nobody knows, it is what a new project has.
  */

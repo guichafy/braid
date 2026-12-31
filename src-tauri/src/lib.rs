@@ -1541,7 +1541,7 @@ async fn connect(
         task: state.workspace.lock().task.is_some(),
         ..Default::default()
     };
-    // Designer only works through Braid's own server. In Desenvolvedor the project decides.
+    // Designer only works through Braid's own server. In Tarefas the project decides.
     let mut braid = true;
     if mode == Mode::Code {
         let (store, config, npx) = (state.plugins.clone(), config.clone(), servers.npx.clone());
@@ -1660,7 +1660,7 @@ async fn send_prompt(
         Some("tokens_suggest") => Some(TokenTaskKind::Suggest),
         Some("tokens_configure") if design => {
             return Err(AppError::InvalidInput(
-                "Configurar tokens grava arquivos. Envie o pedido pelo chat de Desenvolvedor.".into(),
+                "Configurar tokens grava arquivos. Envie o pedido pelo chat de Tarefas.".into(),
             ));
         }
         Some("tokens_configure") => Some(TokenTaskKind::Configure),
