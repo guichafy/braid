@@ -2387,6 +2387,42 @@ test("each request of a task shows its commit, its files and what stayed out", a
   await expect(leaving(page).getByRole("listitem")).toHaveText(["Tarefas · Remove old form"]);
 });
 
+test("the warnings of a request are lines of their own, and stay on screen when its card grows", async ({ page }) => {
+  await page.evaluate(() => {
+    window.mockAgentReply = "Feito.\n\n".repeat(40);
+    const files = [{ path: "src/Login.tsx", kind: "added" }];
+    window.commits = [{ files, warnings: ["O .env fica de fora.", "Nada foi enviado."] }, { files }];
+  });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(prompt(page)).toBeVisible();
+  // The WebKit of the app does not keep the place of what is on screen by itself.
+  const log = chat(page).getByRole("log");
+  await log.evaluate((el) => { el.style.overflowAnchor = "none"; });
+  const reading = await holdAnswer(page, "list_tasks");
+  await ask(chat(page), "Crie o login");
+  await reading.held();
+  const last = chat(page).getByText("Nada foi enviado.");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(last.locator("..")).toHaveText(/\nO \.env fica de fora\.\nNada foi enviado\.$/, { useInnerText: true });
+
+  // The button comes only with the list.
+  await expect(goBack(chat(page))).toHaveCount(0);
+  await reading.release();
+  await expect(goBack(chat(page))).toBeVisible();
+  await expect(last).toBeInViewport({ ratio: 1 });
+
+  // Who went up to read stays there.
+  const again = await holdAnswer(page, "list_tasks");
+  await ask(chat(page), "Crie os testes");
+  await again.held();
+  await log.evaluate((el) => { el.scrollTop = 100; });
+  await twoFrames(page);
+  await again.release();
+  await expect(goBack(chat(page))).toHaveCount(2);
+  await expect(log).toHaveJSProperty("scrollTop", 100);
+});
+
 test("going back says that later requests leave too", async ({ page }) => {
   await page.evaluate(() => {
     const files = [{ path: "src/Login.tsx", kind: "modified" }];
