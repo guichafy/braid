@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { ArrowLeft } from "lucide-react";
 import { nextAction, OPENING_FOLDER, UPDATING_TASK } from "../../lib/tasks";
 import type { OpenTask } from "../../types";
-import { useAction } from "./TaskDialog";
+import { Problem, useAction } from "./TaskDialog";
 import { stateLabels } from "./TaskList";
 import { focusEntry, type TaskController } from "./useTasks";
 
@@ -62,7 +62,7 @@ export function TaskHeader({ task, controller, wait }: {
               </button>)}
         </div>
       )}
-      {problem && !resolving && <p role="alert" className="px-4 pb-2 text-xs wrap-anywhere text-danger">{problem}</p>}
+      {problem && !resolving && <Problem text={problem} className="mb-2 px-4" />}
     </header>
   );
 }

@@ -1970,10 +1970,11 @@ export interface TaskConflict {
   inBase: boolean;
 }
 
-/** Both sides of a `.fig` in conflict, and their sizes in bytes. The images that both have are only in `task`. */
+/** What stays with each side of a `.fig` in conflict, `null` when it cannot be opened, and the sizes in bytes. The
+ * images that both have are only in `task`. */
 export interface TaskFigVersions {
-  task: ParsedFigDocument;
-  base: ParsedFigDocument;
+  task: ParsedFigDocument | null;
+  base: ParsedFigDocument | null;
   taskSize: number;
   baseSize: number;
 }

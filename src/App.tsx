@@ -1849,7 +1849,7 @@ export default function App() {
                     <TaskHeader key={workspace.task?.id} task={workspace.task} controller={tasks} wait={waitFor} />
                   )}
                   {inConflicts && (
-                    <ConflictPanel controller={tasks} wait={conflictsWait} editorLink={codeEditor.link} start={collapseButton}
+                    <ConflictPanel controller={tasks} wait={conflictsWait} visible={showCodeChat} editorLink={codeEditor.link} start={collapseButton}
                       onAsk={(text) => prepareCodePrompt(text, { page: codePage, attach: false, append: true })} />
                   )}
                   <div className={inChat ? column : "hidden"}>

@@ -30,7 +30,7 @@ export function focusEntry(element: HTMLElement | null) {
 export type ConflictSide = Parameters<typeof api.resolveTaskConflict>[1];
 
 /** `problem` is why it was not done, as in `enter`. With names in `lost`, nothing was done: they are work
- * that it would discard, and the person has to be asked. */
+ * that it would discard, and the person did not accept to lose all of them. */
 export interface UpdateAnswer {
   problem: string | null;
   lost: string[];
@@ -45,7 +45,7 @@ interface Changed {
 
 export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescribe, onRefresh, notify }: {
   workspace: WorkspaceSnapshot | null;
-  /** An agent has the files of the open folder, and nothing else can read them. */
+  /** An agent has the files of the open folder. What it did to an update is read when it ends. */
   agentWorking: boolean;
   /** Asks the person about what would be lost with a change of folder. */
   mayLeave: () => Promise<boolean>;
@@ -74,6 +74,8 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
   /** The update of a task from its base that is open, with what is left to choose. */
   const [update, setUpdate] = useState<{ id: string; conflicts: TaskConflict[] } | null>(null);
   const [updating, setUpdating] = useState(false);
+  /** The number of the last answer about an update that was asked for, and of the one in `update`. */
+  const answers = useRef({ last: 0, shown: 0 });
   /** Why nothing else can start. */
   const working = useRef("");
   /** The copy of the open task was deleted, which only a refusal tells. Opening the task makes it again. */
@@ -112,15 +114,19 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
 
   const conflicts = update?.id === openId ? update.conflicts : null;
   /** `null`: the update of the task `id` is over, or there was none. */
-  const showUpdate = useCallback((id: string, left: TaskConflict[] | null) => {
+  const showUpdate = useCallback((id: string, left: TaskConflict[] | null, answer: number) => {
     if (shownTask.current !== id) return;
+    answers.current.shown = answer;
     setUpdate(left && { id, conflicts: left });
     if (!left) setPanel((current) => current.view === "conflicts" ? { view: "conversation" } : current);
   }, []);
-  /** `undefined` when it could not be read: what is known stays. */
+  /** `undefined` when it could not be read, or something newer is known: what is on screen stays. */
   const readUpdate = useCallback(async () => {
-    const left = openId ? await api.taskConflicts().catch(() => undefined) : undefined;
-    if (openId && left !== undefined) showUpdate(openId, left);
+    if (!openId) return undefined;
+    const answer = ++answers.current.last;
+    const left = await api.taskConflicts().catch(() => undefined);
+    if (left === undefined || answer < answers.current.shown) return undefined;
+    showUpdate(openId, left, answer);
     return left;
   }, [openId, showUpdate]);
   useEffect(() => {
@@ -316,7 +322,8 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
       const { workspace: next, warning, conflicts: left = [] } = answer;
       lost = answer.lost ?? [];
       if (lost.length) return answer;
-      showUpdate(openId, left.length ? left : null);
+      // Newer than any reading that is still on its way.
+      showUpdate(openId, left.length ? left : null, ++answers.current.last);
       return { workspace: next, warning: left.length ? warning : [said(answer), warning].filter(Boolean).join(" ") };
     }, { wait: UPDATING_TASK });
     // The panel that shows it goes away with an update that ended and still failed.
@@ -332,10 +339,10 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
     return answer;
   }, ({ brought }) => brought ? `A tarefa recebeu o que estava em ${base}.` : `A tarefa já tem tudo o que está em ${base}.`);
 
-  const resolve = (path: string, side: ConflictSide, discard: boolean) =>
+  const resolve = (path: string, side: ConflictSide, discard: string[]) =>
     change(() => api.resolveTaskConflict(path, side, discard), () => `Conflitos resolvidos. A tarefa recebeu o que estava em ${base}.`);
 
-  const cancelUpdate = (discard: boolean) =>
+  const cancelUpdate = (discard: string[]) =>
     change(() => api.cancelTaskUpdate(discard), () => "Atualização cancelada. A tarefa voltou ao que era antes dela.");
 
   /** Without a review, since only the text is lost. Answers why it was not discarded. */

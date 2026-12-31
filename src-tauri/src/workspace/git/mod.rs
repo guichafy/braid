@@ -48,6 +48,8 @@ const OVERRIDES: &[&str] = &[
     "diff.submodule=short",
     "status.submoduleSummary=false",
     "merge.autoStash=false",
+    // What the agent is told about the markers of a conflict.
+    "merge.conflictStyle=merge",
     // Signing and verifying are also turned off by flags; these cover what flags do not reach.
     "gpg.program=false",
     "gpg.openpgp.program=false",

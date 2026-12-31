@@ -233,8 +233,9 @@ pub(crate) struct Cancelled {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FigVersions {
-    task: ParsedFigDocument,
-    base: ParsedFigDocument,
+    /// `None`: it cannot be opened.
+    task: Option<ParsedFigDocument>,
+    base: Option<ParsedFigDocument>,
     /// In bytes.
     task_size: usize,
     base_size: usize,
@@ -252,14 +253,20 @@ fn open_id(ws: &WorkspaceState) -> Option<String> {
     ws.task.as_ref().map(|task| task.id.clone())
 }
 
-/// What only reads the copy of the open task. The project stays free while Git runs.
+/// What only reads the copy of the open task. The agent and the project stay free while Git runs,
+/// so a change at the same time can make it fail.
 async fn read_copy<T: Send + 'static>(
     state: &ManagedAppState,
-    work: impl FnOnce(&Git) -> AppResult<T> + Send + 'static,
+    work: impl FnOnce(&Git, &Task) -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
-    let _turn = state.reserve_turn()?;
-    let id = open_id(&state.workspace.lock());
-    blocking(move || work(&open_copy_of(id)?.2)).await
+    let workspace = state.workspace.clone();
+    blocking(move || {
+        // Here and not outside: a change of the copy holds the project until it ends.
+        let id = open_id(&workspace.lock());
+        let (_, task, git) = open_copy_of(id)?;
+        work(&git, &task)
+    })
+    .await
 }
 
 /// The open task, its record and Git in its copy, with the turn and `node_modules` held.
@@ -314,14 +321,14 @@ pub(crate) async fn task_conflicts(
 pub(crate) async fn resolve_task_conflict(
     path: String,
     side: Side,
-    discard: bool,
+    discard: Vec<String>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Resolved> {
     let ((lost, conflicts), warning) = in_copy(&state, move |store, task, git, ws| {
         switch::reload(ws, "resolver o conflito", || {
-            let lost = finish::choose(git, task, &path, side, discard)?;
+            let lost = finish::choose(git, task, &path, side, &discard)?;
             if !lost.is_empty() {
-                return Ok((lost, finish::conflicts(git)?.unwrap_or_default()));
+                return Ok((lost, finish::conflicts(git, task)?.unwrap_or_default()));
             }
             let since = git.text(&["rev-parse", "HEAD"])?;
             let conflicts = finish::settle(git, task)?;
@@ -343,8 +350,8 @@ pub(crate) async fn task_fig_versions(
     path: String,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<FigVersions> {
-    read_copy(&state, move |git| {
-        let ((task, task_size), (base, base_size)) = finish::fig_versions(git, &path)?;
+    read_copy(&state, move |git, task| {
+        let ((task, task_size), (base, base_size)) = finish::fig_versions(git, task, &path)?;
         Ok(FigVersions {
             task,
             base,
@@ -357,12 +364,12 @@ pub(crate) async fn task_fig_versions(
 
 #[tauri::command]
 pub(crate) async fn cancel_task_update(
-    discard: bool,
+    discard: Vec<String>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Cancelled> {
     let (lost, warning) = in_copy(&state, move |_, task, git, ws| {
         switch::reload(ws, "cancelar a atualização", || {
-            finish::cancel_update(git, task, discard)
+            finish::cancel_update(git, task, &discard)
         })
     })
     .await?;
@@ -611,6 +618,15 @@ mod tests {
         assert_ne!(name_in(&copy.join("A.fig")), "Edited");
         save_open(&mut ws, &task, "conferir").unwrap();
         assert_eq!(name_in(&copy.join("A.fig")), "Edited");
+    }
+
+    #[tokio::test]
+    async fn reading_the_copy_does_not_wait_for_the_agent() {
+        let state = ManagedAppState::for_tests(WorkspaceState::empty(), None);
+        let _turn = state.reserve_turn().unwrap();
+        // Without an open task it gets as far as looking for one.
+        let error = read_copy(&state, |_, _| Ok(())).await.unwrap_err();
+        assert!(error.to_string().contains("Abra uma tarefa"), "{error}");
     }
 
     #[test]
