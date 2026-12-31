@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { findLayer, findNodeWithParent } from "../../lib/layerTree";
-import { fileIn } from "../../lib/tasks";
+import { fileIn, OPENING_FOLDER } from "../../lib/tasks";
 import type { FigNode, WorkspaceSnapshot } from "../../types";
 import { ContextPicker } from "../ContextPicker";
 import { BackToTasks } from "./TaskHeader";
@@ -11,13 +11,15 @@ const CONTEXT_LIMIT = 20;
 const field = "mt-1 w-full rounded-lg border border-edge bg-panel px-2.5 py-2 text-[13px] text-ink placeholder:text-muted";
 
 /** A draft: only text and what it is about, without a branch or a copy. `id` is `null` for a new one. */
-export function TaskForm({ id, controller, workspace, docId, frame, selection, start }: {
+export function TaskForm({ id, controller, workspace, docId, frame, selection, wait, start }: {
   id: string | null;
   controller: TaskController;
   workspace: WorkspaceSnapshot;
   docId: string | null;
   frame: FigNode | null;
   selection: FigNode | null;
+  /** Why another folder cannot be opened now. */
+  wait: string;
   start: ReactNode;
 }) {
   const { documents, targetRepoPath } = workspace;
@@ -45,14 +47,15 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, s
     write({ context: [...context, { file, nodeId, name: node.name }] });
   }
 
-  async function save() {
+  async function save(toStart = false) {
     setSaving(true);
-    setProblem(await controller.save(id));
+    setProblem(await controller.save(id, toStart));
     setSaving(false);
   }
 
   const full = context.length >= CONTEXT_LIMIT;
   const reason = title.trim() ? undefined : "Dê um título à tarefa.";
+  const notNow = reason ?? ((controller.opening ? OPENING_FOLDER : wait) || undefined);
   return (
     <form className="agent-root agent-chat" aria-labelledby="task-form-title" onSubmit={(event) => {
       event.preventDefault();
@@ -105,9 +108,15 @@ export function TaskForm({ id, controller, workspace, docId, frame, selection, s
       <footer className="shrink-0 border-t border-line px-4 py-3">
         {problem && <p role="alert" className="mb-2 text-xs wrap-anywhere text-danger">{problem}</p>}
         {/* Not off while it saves, which would drop the focus. */}
-        <button type="submit" className="primary" disabled={!!reason} aria-disabled={saving} title={reason}>
-          {saving ? "Salvando…" : "Salvar rascunho"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" className="border border-line" disabled={!!reason} aria-disabled={saving} title={reason}>
+            {saving ? "Salvando…" : "Salvar rascunho"}
+          </button>
+          <button type="button" className="primary" disabled={!!notNow} aria-disabled={saving} title={notNow}
+            onClick={() => { if (!saving) void save(true); }}>
+            Começar
+          </button>
+        </div>
       </footer>
     </form>
   );
