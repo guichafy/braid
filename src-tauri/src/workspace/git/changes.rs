@@ -69,6 +69,7 @@ pub(crate) fn between(git: &Git, from: &str, to: &str) -> AppResult<Vec<Change>>
         "--no-renames",
         from,
         to,
+        "--",
     ])?;
     let mut fields = output.split(|byte| *byte == 0);
     let mut changes = Vec::new();
@@ -237,7 +238,15 @@ fn scan(git: &Git) -> AppResult<Scan> {
 /// conflict. The latter needs Git 2.38; without it, only the two sides are accepted.
 fn merged(git: &Git) -> AppResult<Vec<HashSet<Vec<u8>>>> {
     let differs = |rev: &str| -> AppResult<HashSet<Vec<u8>>> {
-        let output = git.run(&["diff", "--cached", "--name-only", "--no-renames", "-z", rev])?;
+        let output = git.run(&[
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            rev,
+            "--",
+        ])?;
         Ok(output
             .split(|byte| *byte == 0)
             .map(<[u8]>::to_vec)
@@ -267,7 +276,7 @@ fn merged(git: &Git) -> AppResult<Vec<HashSet<Vec<u8>>>> {
     Ok(merged)
 }
 
-fn withheld(root: &Path, path: &str) -> bool {
+pub(super) fn withheld(root: &Path, path: &str) -> bool {
     is_withheld(path)
         || (path
             .rsplit('/')
@@ -314,10 +323,7 @@ fn tree<'a>(
 }
 
 fn copy_index(git: &Git, to: &Path, head: bool) -> AppResult<()> {
-    let output = git.run(&["rev-parse", "--git-path", "index"])?;
-    // Only the line break: the folder may end in a space.
-    let path = utf8(output.strip_suffix(b"\n").unwrap_or(&output))?;
-    match File::open(git.root.join(path)) {
+    match File::open(git.git_path("index")?) {
         Ok(mut from) => {
             let mut copy = File::create(to)?;
             io::copy(&mut from, &mut copy)?;
@@ -385,7 +391,7 @@ fn nul<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<u8> {
     paths.flat_map(|path| path.bytes().chain([0])).collect()
 }
 
-fn utf8(bytes: &[u8]) -> AppResult<&str> {
+pub(super) fn utf8(bytes: &[u8]) -> AppResult<&str> {
     std::str::from_utf8(bytes)
         .map_err(|_| invalid("Há um arquivo com o nome fora do padrão UTF-8. Renomeie-o."))
 }
@@ -686,15 +692,15 @@ mod tests {
     fn a_nested_repository_stays_out() {
         let project = Project::new();
         write(&project, "a", "x");
-        write(&project, "nested/b", "x");
         let git = project.open().unwrap();
+        git.run(&["init", "--quiet", "nested"]).unwrap();
+        write(&project, "nested/b", "x");
         let inner = Git::open_in(
             &project.root.join("nested"),
             Some(project.home.clone().into()),
             None,
         )
         .unwrap();
-        inner.run(&["init", "--quiet"]).unwrap();
         commit_all(&inner, "inner");
         let changes = pending(&git).unwrap();
         assert_eq!(changes.withheld, ["nested/"]);
@@ -916,5 +922,41 @@ mod tests {
         fs::write(project.root.join(".npmrc"), b"a=\xff\n").unwrap();
         let changes = pending(&project.open().unwrap()).unwrap();
         assert_eq!(changes.withheld, [".npmrc"]);
+    }
+
+    #[test]
+    fn a_file_named_like_a_revision_is_not_one() {
+        let project = Project::new();
+        write(&project, "a", "a");
+        let git = project.open().unwrap();
+        diverge(&project, &git, &[("b", "theirs")], &[("a", "mine")]);
+        write(&project, "HEAD", "x");
+        assert_eq!(
+            summary(&pending(&git).unwrap().files),
+            [("HEAD", Kind::Added)]
+        );
+        git.run(&["merge", "--no-commit", "side"]).unwrap();
+        write(&project, "MERGE_HEAD", "x");
+        assert_eq!(pending(&git).unwrap().files.len(), 3);
+    }
+
+    #[test]
+    fn a_file_rewritten_in_the_second_it_was_staged_is_read_again() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        let project = Project::new();
+        let git = project.open().unwrap();
+        let into_second = || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            Duration::from_nanos(now.subsec_nanos().into())
+        };
+        // Both writes and the index within one second, so that only the content differs.
+        std::thread::sleep(Duration::from_millis(1050) - into_second());
+        write(&project, "a", "one");
+        git.run(&["add", "a"]).unwrap();
+        write(&project, "a", "two");
+        std::thread::sleep(Duration::from_millis(1100));
+        let changes = pending(&git).unwrap();
+        let tree = working_tree(&git, &changes).unwrap();
+        assert_eq!(content(&git, &format!("{tree}:a")), "two");
     }
 }

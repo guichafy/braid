@@ -2221,6 +2221,8 @@ pub fn run() {
             workspace::iteration::restore_code_checkpoint,
             workspace::iteration::experiment::code_experiment_status,
             workspace::iteration::experiment::switch_code_experiment,
+            workspace::git::setup::project_git,
+            workspace::git::setup::init_project_git,
             fast_refresh::inspect_fast_refresh,
             fast_refresh::configure_fast_refresh,
             dev_server::dev_server_state,

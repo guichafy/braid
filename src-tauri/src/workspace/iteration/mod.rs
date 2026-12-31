@@ -48,7 +48,7 @@ fn private(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
-fn root(state: &ManagedAppState) -> AppResult<PathBuf> {
+pub(super) fn root(state: &ManagedAppState) -> AppResult<PathBuf> {
     state
         .workspace
         .lock()
@@ -194,7 +194,7 @@ fn restore(repo: &Path, storage: &Path, id: &str, confirmed: bool) -> AppResult<
     })
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     run: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
     tokio::task::spawn_blocking(run)
