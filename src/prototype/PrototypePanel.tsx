@@ -4,7 +4,7 @@ import { hasStateActions } from "../lib/prototypeState";
 import { supportsEasing, usesSmartAnimate } from "./motion";
 import { controlKind } from "./LiveControls";
 import { layerTrail, variantsFor } from "../lib/interactive";
-import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, linkWarning, isEditable, linkedLayers, newLink, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
+import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, linkedLayers, newLink, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
 
 interface PrototypePanelProps {
@@ -164,6 +164,7 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
             variants={variants.filter((item) => !inPlace.has(item.id) || item.id === link.destinationId)}
             triggers={triggersFor(link.action, node, screen?.id === node.id)}
             warning={screen ? linkWarning(screen, node, link, doc) : ""}
+            plays={!!screen && linkPlays(screen, node, link, doc)}
             onEdit={(change) => edit(index, change)}
             onRemove={inherited ? undefined : () => save("Remover ligação", links.filter((_, i) => i !== index))} />
         ))}
@@ -204,7 +205,7 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   );
 }
 
-function LinkEditor({ index, link, targets, scroll, variants, triggers, warning, onEdit, onRemove }: {
+function LinkEditor({ index, link, targets, scroll, variants, triggers, warning, plays, onEdit, onRemove }: {
   index: number;
   link: PrototypeLink;
   targets: FigNode[];
@@ -212,6 +213,7 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
   variants: FigNode[];
   triggers: string[];
   warning: string;
+  plays: boolean;
   onEdit: (change: Partial<PrototypeLink>) => void;
   onRemove?: () => void;
 }) {
@@ -253,9 +255,10 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
           </Labeled>
         ) : (
           <p className="leading-relaxed text-body">
-            {TRIGGERS[link.trigger] ?? "Outro gatilho"}: <strong className="font-semibold">{actionName(link.action)}</strong>
+            {link.trigger === "ON_KEY_DOWN" && keyName(link) ? `Ao pressionar ${keyName(link)}` : TRIGGERS[link.trigger] ?? "Outro gatilho"}: <strong className="font-semibold">{actionName(link.action)}</strong>
             <br />
-            <span className="text-muted">{hasStateActions(link) ? "Usa o estado local da reprodução. O arquivo original fica preservado." : "Criada no Figma. Fica preservada no arquivo."}</span>
+            <span className="text-muted">{hasStateActions(link) ? "Usa o estado local da reprodução. O arquivo original fica preservado."
+              : plays ? "Criada no Figma. Funciona na reprodução e fica preservada no arquivo." : "Criada no Figma. Fica preservada no arquivo."}</span>
           </p>
         )}
         {onRemove && (

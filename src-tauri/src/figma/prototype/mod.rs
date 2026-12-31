@@ -36,6 +36,9 @@ pub struct PrototypeLink {
     /// Wait of an `AFTER_TIMEOUT` link. `None` is the default of Figma.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<f64>,
+    /// JavaScript key codes of an `ON_KEY_DOWN` link, modifiers included. Always read from `source`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_codes: Vec<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inherited: bool,
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -94,6 +97,7 @@ const EDITABLE: [&str; 7] = ["NAVIGATE", "BACK", SWAP_STATE, "OVERLAY", "SWAP", 
 const TEMPORARY: [&str; 2] = ["ON_HOVER", "ON_PRESS"];
 const TRIGGERS: [&str; 6] = ["ON_CLICK", "DRAG", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP"];
 const TIMEOUT: &str = "AFTER_TIMEOUT";
+const KEY_DOWN: &str = "ON_KEY_DOWN";
 
 fn guid_to_string(value: &Value) -> Option<String> {
     let session = value["sessionID"].as_u64()?;
@@ -147,6 +151,16 @@ pub(crate) fn visit_swap_targets(link: &PrototypeLink, visit: &mut impl FnMut(&s
     }
 }
 
+/// Keys of a keyboard link. Codes that make no sense discard the list, or the rest would be another shortcut.
+fn read_key_codes(event: &Value) -> Vec<u32> {
+    let key = &event["keyTrigger"];
+    if event["interactionType"] != KEY_DOWN || key["triggerDevice"].as_str().is_some_and(|device| device != "KEYBOARD") {
+        return Vec::new();
+    }
+    let codes = key["keyCodes"].as_array().into_iter().flatten();
+    codes.map(|code| code.as_u64()?.try_into().ok()).collect::<Option<_>>().unwrap_or_default()
+}
+
 fn read_link(source: &Value) -> PrototypeLink {
     let actions = source["actions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let action = actions.first().unwrap_or(&Value::Null);
@@ -164,6 +178,7 @@ fn read_link(source: &Value) -> PrototypeLink {
         timeout_ms: source["event"]["transitionTimeout"].as_f64()
             .filter(|_| source["event"]["interactionType"] == TIMEOUT)
             .map(|seconds| (seconds * 1000.0).round()),
+        key_codes: read_key_codes(&source["event"]),
         trigger: text(&source["event"]["interactionType"], "ON_CLICK"),
         action: kind.to_owned(),
         destination_id: destination,
@@ -562,6 +577,7 @@ pub(crate) fn update(
         for link in &mut list {
             link.duration_ms = link.duration_ms.clamp(0.0, 10_000.0).round();
             link.timeout_ms = link.timeout_ms.filter(|_| link.trigger == TIMEOUT).map(|wait| wait.clamp(0.0, 60_000.0).round());
+            link.key_codes = if link.trigger == KEY_DOWN { read_key_codes(&link.source["event"]) } else { Vec::new() };
             if link.id.is_empty() {
                 link.id = format!("1:{next}");
                 next += 1;

@@ -12,10 +12,13 @@ export const OVERLAY = "OVERLAY";
 export const SWAP_OVERLAY = "SWAP";
 export const CLOSE = "CLOSE";
 export const SCROLL_TO = "SCROLL_TO";
+/** The player only shows the address. Opening it is up to the person. */
+const OPEN_URL = "URL";
 export const SCREEN_ACTIONS = [NAVIGATE, OVERLAY, SWAP_OVERLAY];
 /** Triggers that end with the gesture. Figma goes back when the pointer leaves or is released. */
 const TEMPORARY = ["ON_HOVER", "ON_PRESS"];
-const TRIGGERS = [...TEMPORARY, "ON_CLICK", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP", "DRAG", "AFTER_TIMEOUT"];
+const KEY_DOWN = "ON_KEY_DOWN";
+const TRIGGERS = [...TEMPORARY, KEY_DOWN, "ON_CLICK", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP", "DRAG", "AFTER_TIMEOUT"];
 /** Figma waits 800 ms by default. The minimum keeps variants without a wait from freezing the app. */
 export const DEFAULT_WAIT = 800;
 const MINIMUM_WAIT = 50;
@@ -87,6 +90,7 @@ export function startingScreen(doc: Pages, selectedId: string | null): string | 
 
 /** Links the editor can change and the player can run. The other Figma actions are only preserved. */
 export function isEditable(link: PrototypeLink): boolean {
+  if (link.trigger === KEY_DOWN) return false;
   if (link.action === SWAP) return TRIGGERS.includes(link.trigger);
   return [...SCREEN_ACTIONS, BACK, CLOSE, SCROLL_TO].includes(link.action) && TRIGGERS.includes(link.trigger) && !TEMPORARY.includes(link.trigger);
 }
@@ -135,20 +139,67 @@ function resolveAction(screen: FigNode, layerId: string, link: PrototypeLink, do
   } else if (action === SWAP) {
     hostId = swapHost(screen, layerId, destinationId ?? "", doc);
     if (!hostId) return "A variante de destino não está neste componente.";
-  } else if (action !== BACK && action !== CLOSE && !hasStateActions(link)) {
+  } else if (action !== BACK && action !== CLOSE && action !== OPEN_URL && !hasStateActions(link)) {
     return `A ação “${actionName(action)}” ainda não é reproduzida aqui.`;
   }
   return { layerId, link, hostId };
 }
 
+/** The file is not trusted, so only a plain web address is accepted. */
+export function addressOf({ source }: PrototypeLink): string | null {
+  const text = (source as { actions?: { connectionURL?: unknown }[] } | null)?.actions?.[0]?.connectionURL;
+  if (typeof text !== "string" || !/^\s*https?:\/\//i.test(text)) return null;
+  try {
+    const { href, username, password } = new URL(text);
+    return username || password ? null : href;
+  } catch {
+    return null;
+  }
+}
+
+/** Figma stores `KeyboardEvent.keyCode` values, with the modifiers in the same list. */
+const MODIFIERS = { 16: "shiftKey", 17: "ctrlKey", 18: "altKey", 91: "metaKey" } as const;
+const ESCAPE = 27;
+export type KeyPress = Record<typeof MODIFIERS[keyof typeof MODIFIERS], boolean> & { keyCode: number };
+
+const KEY_NAMES: Record<number, string> = {
+  8: "Backspace", 9: "Tab", 13: "Enter", 16: "Shift", 17: "Ctrl", 18: "Alt", [ESCAPE]: "Esc", 32: "Espaço", 33: "Page Up", 34: "Page Down",
+  35: "End", 36: "Home", 37: "←", 38: "↑", 39: "→", 40: "↓", 46: "Delete", 91: "⌘",
+};
+
+/** Other codes, such as punctuation, depend on the keyboard layout and stay as numbers. */
+export function keyName({ keyCodes = [] }: PrototypeLink): string {
+  const name = (code: number) => KEY_NAMES[code]
+    ?? (code >= 112 && code <= 123 ? `F${code - 111}` : /[0-9A-Z]/.test(String.fromCharCode(code)) ? String.fromCharCode(code) : `código ${code}`);
+  const first = [17, 18, 16, 91].filter((code) => keyCodes.includes(code));
+  return [...first, ...keyCodes.filter((code) => !first.includes(code))].map(name).join(" + ");
+}
+
+function keyWarning({ trigger, keyCodes = [] }: PrototypeLink): string {
+  if (trigger !== KEY_DOWN) return "";
+  if (keyCodes.includes(ESCAPE)) return "A tecla Esc fica reservada à reprodução e não aciona ligações.";
+  // Besides the modifiers, one event brings a single key. Game controllers bring none.
+  return keyCodes.length && keyCodes.filter((code) => !(code in MODIFIERS)).length <= 1
+    ? "" : "A tecla desta ligação não é reconhecida durante a reprodução.";
+}
+
+function answersTo(link: PrototypeLink, key: KeyPress): boolean {
+  if (link.trigger !== KEY_DOWN || keyWarning(link)) return false;
+  const pressed = new Set([key.keyCode, ...Object.entries(MODIFIERS).flatMap(([code, flag]) => (key[flag] ? [Number(code)] : []))]);
+  return pressed.size === new Set(link.keyCodes).size && link.keyCodes!.every((code) => pressed.has(code));
+}
+
 export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink, doc: Components): string {
   if (!TRIGGERS.includes(link.trigger) || (TEMPORARY.includes(link.trigger) && link.action !== SWAP))
     return "Este gatilho não funciona com a ação durante a reprodução.";
+  const unknownKey = keyWarning(link);
+  if (unknownKey) return unknownKey;
   const inspect = (item: PrototypeLink, screenId = screen.id) => {
     const active = screenId === screen.id ? screen : screensOf(doc).find((s) => s.id === screenId);
     const resolved = resolveAction(active ?? screen, layer.id, item, doc);
     if (typeof resolved === "string") return resolved;
     const { action, transition, durationMs } = item;
+    if (action === OPEN_URL) return addressOf(item) ? "" : "O endereço deste link não pode ser aberto. Use http ou https, sem usuário e senha.";
     if (action === BACK || action === SCROLL_TO) return "";
     if (transition === "INSTANT_TRANSITION" || durationMs <= 0) return "";
     if (!supportsTransition(item)) return "Esta transição usa Dissolver.";
@@ -177,7 +228,7 @@ interface Action {
 }
 
 function actionsAt(screen: FigNode, node: FigNode, trigger: string, doc: Components): Action[] {
-  return (node.interactions ?? []).filter((link) => link.trigger === trigger).flatMap((link): Action[] => {
+  return (node.interactions ?? []).filter((link) => link.trigger === trigger && !keyWarning(link)).flatMap((link): Action[] => {
     if (TEMPORARY.includes(trigger) && link.action !== SWAP) return [];
     const action = resolveAction(screen, node.id, link, doc);
     return typeof action === "string" ? [] : [action];
@@ -212,6 +263,12 @@ function nameOf(doc: Components, id: string): string {
   return roots.reduce((name, root) => name || (layerTrail(root, id).at(-1)?.name ?? ""), "");
 }
 
+/** Whether the player runs this link. It can run and still have a warning about its transition. */
+export function linkPlays(screen: FigNode, layer: FigNode, link: PrototypeLink, doc: Components): boolean {
+  return TRIGGERS.includes(link.trigger) && (link.action !== OPEN_URL || !!addressOf(link))
+    && actionsAt(screen, { ...layer, interactions: [link] }, link.trigger, doc).length > 0;
+}
+
 /** Whether the player can run any link of the screen. */
 export function canPlay(screen: FigNode, doc: Components): boolean {
   return visibleLayers(screen).some((node) =>
@@ -242,6 +299,8 @@ export interface Playback {
   overlayStep: number;
   overlayExit?: PrototypeLink;
   scrollTo?: { layerId: string; link: PrototypeLink };
+  /** Last "open link" action, until the person dismisses it or changes screens. */
+  url?: PrototypeLink;
   motion: Motion | null;
   /** Changes on every navigation, even when a screen links to itself. */
   step: number;
@@ -290,6 +349,7 @@ export function stepTo(state: Playback, screenId: string): Playback {
 export function follow(state: Playback, link: PrototypeLink, layerId = state.overlays.at(-1)?.screenId ?? state.current): Playback {
   if (link.action === BACK) return back(state);
   if (link.action === CLOSE) return state.overlays.length ? { ...back(state), overlayExit: link } : state;
+  if (link.action === OPEN_URL) return { ...state, url: link };
   if (!link.destinationId) return state;
   if (link.action === SCROLL_TO) return { ...state, scrollTo: { layerId: link.destinationId, link } };
   if (!SCREEN_ACTIONS.includes(link.action)) return state;
@@ -379,6 +439,16 @@ export function fireAt(state: Playback, doc: Components, layerId: string, trigge
   const node = screen && layerTrail(screen, layerId).at(-1);
   const action = node && actionsAt(screen, node, trigger, doc)[0];
   return action ? run(state, doc, screen, action) : state;
+}
+
+/** Runs the first link of the active screen that answers to the key, or returns null when the key is free. */
+export function fireKey(state: Playback, doc: Components, key: KeyPress): Playback | null {
+  const screen = shownScreen(doc, state);
+  const found = screen ? visibleLayers(screen).flatMap((node) =>
+    (node.interactions ?? []).filter((link) => answersTo(link, key)).map((link) => resolveAction(screen, node.id, link, doc))) : [];
+  if (!found.length) return null;
+  const action = found.find((item) => typeof item !== "string");
+  return action ? run(state, doc, screen!, action) : state;
 }
 
 /** Actions of the closest layer to the pointer that has the trigger. `path` goes from the screen to the layer. */
