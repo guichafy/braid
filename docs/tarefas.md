@@ -1,0 +1,96 @@
+# Tarefas
+
+Uma tarefa é uma mudança no projeto, com conversa, branch do Git e cópia do projeto próprias. Você trabalha na cópia enquanto a pasta do projeto fica como está. No fim, **Concluir** leva o resultado para o projeto em um commit, e **Descartar** joga tudo fora.
+
+As tarefas ficam no painel esquerdo de **Tarefas**. **Conversa livre**, no fim da lista, é a conversa na própria pasta do projeto.
+
+## Criar e começar
+
+1. **Nova tarefa** abre um rascunho com título, descrição e contexto (telas, camadas e componentes). **Salvar rascunho** não muda o projeto.
+2. **Começar** pede o que faltar:
+   - **Iniciar Git**, se o projeto ainda não tem um commit. A tela lista os arquivos do primeiro commit e o que fica de fora. Sem um `.gitignore`, o Braid cria um. Se faltarem o nome e o e-mail dos commits, ele grava os dois só neste repositório.
+   - **Salvar e continuar**, se há um `.fig` da pasta por salvar.
+   - As alterações sem commit: **Levar para a tarefa** ou **Começar sem elas**. Nos dois casos, a pasta não muda.
+   - **Arquivos locais para copiar**: arquivos que o Git ignora ou que o Braid não põe em commit, como um `.env.local`. Só vai o que você marcar, e a lista mostra até 100.
+3. O Braid cria a branch `braid/<título>-<id>` a partir da branch em que a pasta está, faz a cópia e abre a tarefa.
+
+A cópia ocupa espaço em disco e não vem com `node_modules`: ela instala as próprias dependências, em **Rodar projeto**. Ela usa os plugins, as chaves e as skills do projeto. Os arquivos de `.braid/` que estão fora do Git vão junto.
+
+## Trabalhar
+
+**App**, **Arquivos** e **Designer** passam a mostrar a cópia. O botão **Tarefas**, acima da conversa, volta à lista sem fechar a tarefa.
+
+- Cada pedido ao agente que muda algo vira um commit na branch da tarefa, também quando o pedido falha ou é interrompido. O que você mudou à mão antes dele vai para um commit separado. O Braid não roda hooks nem assina esses commits.
+- A mensagem vem da resposta do agente ou, sem ela, do título da tarefa.
+- Com outra branch aberta na cópia, nada é salvo em um commit, e o chat avisa.
+- O Braid atende um pedido por vez. Para trocar de tarefa, espere o agente terminar.
+
+O Braid pede ao agente que não rode `git push`, `commit`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `reset`, `worktree`, `stash`, `add`, `rm`, `pull`, `cherry-pick`, `revert` nem o `gh`. O Claude Code também recebe o bloqueio desses comandos. Codex, Devin e o agente Personalizado recebem só a instrução. Nenhum dos dois é um sandbox.
+
+### O que fica fora do commit
+
+Além do que o `.gitignore` já ignora, o Braid nunca põe em commit:
+
+- arquivos de ambiente: `.env`, `.env.*` (menos `.env.example`), `*.env` e `.envrc`;
+- chaves e certificados: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk`, `id_ed25519_sk`, `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.ppk`, `.jks`, `.keystore`, `.crt`, `.cer` e `.der`;
+- credenciais: `credentials`, `credentials.json`, `.netrc`, `.pypirc`, `.git-credentials` e um `.npmrc` com token ou senha;
+- `.braid/baselines/` e as capturas `.braid/preview-*.png`;
+- pastas que têm o próprio repositório Git;
+- os arquivos locais que você copiou.
+
+A regra vale mesmo que o arquivo já esteja no Git: a mudança nele não entra.
+
+## Atualizar e resolver conflitos
+
+**Atualizar tarefa** traz para a cópia o que entrou na branch de origem. Se os dois lados mudaram as mesmas coisas, **Resolver conflito** mostra os arquivos no lugar da conversa:
+
+- **Texto:** **Pedir ao agente** (o pedido vai para o campo de mensagem, e você envia), resolva no editor e use **Já resolvi**, ou fique com um lado.
+- **`.fig`, binário ou arquivo apagado em um dos lados:** só você escolhe a versão que fica. Um `.fig` mostra as duas lado a lado, e o arquivo inteiro fica como na escolhida.
+
+Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a atualização. **Cancelar atualização** volta a tarefa ao que era antes. Se uma escolha ou o cancelamento for apagar algo que você escreveu, o Braid mostra os nomes e só segue depois que você confirmar.
+
+## Concluir
+
+**Concluir** mostra os arquivos, a diferença e o que se perde. Se a branch de origem mudou, o Braid atualiza a tarefa antes. O resultado é um só commit nessa branch, na pasta do projeto, com o título da tarefa. Os commits intermediários não vão junto, e uma tarefa que não muda nenhum arquivo não gera commit.
+
+- A pasta precisa estar na branch de origem, sem merge, rebase, cherry-pick ou revert pela metade, e com os `.fig` dela salvos.
+- O que você mudou na pasta em outros arquivos continua lá. Se a tarefa for trocar um arquivo que tem outra versão só na pasta, nada muda, e o Braid cita o arquivo.
+- Em **Arquivos que só estão na cópia**, marque os que vão para a pasta. Os outros são apagados. Arquivos de `.braid/` fora do Git que só a tarefa mudou voltam sem pergunta.
+- Depois, a cópia e a branch são apagadas, junto com as pastas geradas (`node_modules`, `dist` e outras). A conversa da tarefa não abre mais.
+
+Se a limpeza parar no meio, a tarefa mostra **Terminar a limpeza** em **Concluídas e descartadas**.
+
+## Descartar
+
+**Descartar** mostra o que se perde e apaga a cópia e a branch. A pasta do projeto não muda, e não dá para desfazer. Na lista, o ícone de lixeira faz o mesmo para uma tarefa que não está aberta.
+
+## O que o Braid faz no Git
+
+Nas tarefas, o Braid só executa estes comandos:
+
+| Para quê | Comandos |
+| --- | --- |
+| Ler e comparar | `--version`, `config` (leitura), `rev-parse`, `symbolic-ref`, `status`, `diff`, `diff-tree`, `ls-files`, `ls-tree`, `cat-file`, `hash-object`, `check-ignore`, `merge-base`, `rev-list`, `merge-tree`, `worktree list`; `mktree`, `read-tree`, `update-index`, `write-tree` e `commit-tree`, sem mover branch |
+| Iniciar Git | `init`, `config --local` (nome e e-mail), `update-index`, `commit` |
+| Criar, consertar e apagar a cópia | `commit-tree` (alterações levadas), `worktree add`, `worktree repair`, `worktree remove --force`, `update-ref -d` |
+| Na branch da tarefa | `update-index`, `reset`, `commit`, `merge --no-ff`, `checkout-index`, `restore`, `rm` |
+| Concluir, na pasta do projeto | `commit-tree`, `update-index`, `checkout-index`, `merge --ff-only --no-overwrite-ignore` |
+
+Comparar pode gravar objetos soltos dentro de `.git`, sem mudar branch nem arquivo.
+
+O Braid **nunca** roda `push`, `fetch` ou `pull`, força ou reescreve uma branch, usa `stash` ou `worktree prune`, apaga uma branch sem o prefixo `braid/` ou muda a configuração global do Git. Nenhum comando dele acessa a internet. Isso vale para o Git do Braid: o agente, a instalação de dependências e os scripts do projeto são outros programas.
+
+## Onde os dados ficam
+
+Cada tarefa fica na pasta de dados do app, em `dev.braid.app/tasks-v1/<id>/`: o registro (`task.json`) e, enquanto a tarefa existe, a cópia. As conversas ficam em `dev.braid.app/chats-v1`. Se você mover a pasta do projeto, as tarefas acompanham, desde que alguma delas ainda tenha a cópia. Se apagar a cópia por fora, o Braid a recria a partir da branch ao abrir a tarefa, ou pelo botão **Recriar a cópia**. O que não estava em um commit se perde, inclusive os arquivos locais que você copiou.
+
+## Limites
+
+- É preciso o Git 2.38 ou mais novo.
+- Não há suporte a submódulos, sparse checkout ou repositório bare. A pasta aberta precisa ser a raiz do repositório e estar em uma branch.
+- Um repositório é recusado se a configuração dele define um filtro ou um driver de merge próprio, `includeIf`, `core.worktree` ou outra opção parecida. A tela diz qual remover. Hooks e `fsmonitor` são apenas desligados. A sua configuração global do Git continua valendo.
+- O Git LFS é aceito, mas um arquivo que não está neste computador fica como ponteiro.
+- Um arquivo salvo no exato instante em que o Git grava a pasta pode se perder, como em qualquer `git merge`.
+- Um cherry-pick ou um merge que você começou em um terminal precisa ser terminado lá.
+- Dentro de uma tarefa não há **Restaurar ponto anterior** nem experimento em worktree isolado.
+- Nada vai para o GitHub: o resultado fica na sua branch local.

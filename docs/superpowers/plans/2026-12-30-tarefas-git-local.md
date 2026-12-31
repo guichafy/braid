@@ -429,9 +429,9 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<String
 ```ts
 updateTask(): Promise<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>
 taskConflicts(): Promise<TaskConflict[]>
-resolveTaskConflict(path: string, side: "task" | "base" | "edited", discard: boolean): Promise<{ conflicts: TaskConflict[]; lost: string[]; workspace: WorkspaceSnapshot }>
+resolveTaskConflict(path: string, side: "task" | "base" | "edited", discard: string[]): Promise<{ conflicts: TaskConflict[]; lost: string[]; workspace: WorkspaceSnapshot }>
 taskFigVersions(path: string): Promise<{ task: ParsedFigDocument; base: ParsedFigDocument }>
-cancelTaskUpdate(discard: boolean): Promise<{ lost: string[]; workspace: WorkspaceSnapshot }>  // `lost` not empty: nothing was done yet
+cancelTaskUpdate(discard: string[]): Promise<{ lost: string[]; workspace: WorkspaceSnapshot }>  // `lost` not empty: nothing was done yet
 goBackInTask(request: string): Promise<{ workspace: WorkspaceSnapshot; warning: string | null }>
 ```
 

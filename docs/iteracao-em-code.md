@@ -2,7 +2,7 @@
 
 ## Voltar ao estado anterior a um pedido
 
-Em uma pasta com `.git` na raiz, o Braid cria um ponto de restauração antes de enviar cada pedido de Tarefas ao agente. O estado inicial inclui alterações locais ainda sem commit e arquivos novos. Ao fim do pedido, o chat indica quais arquivos foram criados, alterados ou excluídos. Abra a lista para revisar os caminhos. Um pedido cancelado ou interrompido também pode ter alterado arquivos.
+Em uma pasta com `.git` na raiz, o Braid cria um ponto de restauração antes de enviar cada pedido de Tarefas ao agente. Dentro de uma [tarefa](tarefas.md) não há pontos de restauração: cada pedido vira um commit. O estado inicial inclui alterações locais ainda sem commit e arquivos novos. Ao fim do pedido, o chat indica quais arquivos foram criados, alterados ou excluídos. Abra a lista para revisar os caminhos. Um pedido cancelado ou interrompido também pode ter alterado arquivos.
 
 Clique em **Restaurar ponto anterior**, confira o resumo e confirme. A restauração repõe o conteúdo anterior, recria arquivos excluídos e remove os criados naquele turno. Outros arquivos ficam intactos. Se um dos arquivos do pedido tiver mudado depois, a operação será bloqueada antes de gravar. Resolva as alterações mais recentes primeiro. Evite editar os mesmos arquivos durante um pedido, pois a diferença inclui todas as gravações feitas no disco nesse intervalo.
 

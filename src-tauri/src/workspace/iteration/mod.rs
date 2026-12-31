@@ -1,4 +1,4 @@
-//! Code-only local history. No Git command is ever run in a user's repository.
+//! Code-only restore points and experiments. Neither runs a Git command in the user's repository.
 pub(crate) mod experiment;
 mod snapshot;
 use crate::{
