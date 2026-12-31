@@ -644,12 +644,9 @@ pub(crate) fn fig_versions(
 /// parent of its merge, which tells it even when the base branch was rewritten or deleted.
 /// `false`: no update brought anything since then.
 pub(crate) fn note_base(store: &Store, git: &Git, id: &str, since: &str) -> AppResult<bool> {
-    let range = format!("{since}..HEAD");
-    let args = ["rev-list", "-1", "--merges", "--first-parent", &range];
-    let merge = git.text(&args)?;
-    if merge.is_empty() {
+    let Some(merge) = merge_since(git, since)? else {
         return Ok(false);
-    }
+    };
     let brought = git.text(&["rev-parse", &format!("{merge}^2")])?;
     store.change(id, |task| {
         if let Some(base) = &mut task.base {
@@ -658,6 +655,45 @@ pub(crate) fn note_base(store: &Store, git: &Git, id: &str, since: &str) -> AppR
         task.updated_at = Utc::now();
     })?;
     Ok(true)
+}
+
+/// For the person, after an update that brought something since `since`: the files that the task
+/// had changed and the base no longer has. Git follows a rename without a word, and it can take
+/// one file for another. A failure to look is not told, because the update is done.
+pub(super) fn left_behind(git: &Git, since: &str) -> Option<String> {
+    let names = || -> AppResult<Vec<String>> {
+        let Some(merge) = merge_since(git, since)? else {
+            return Ok(Vec::new());
+        };
+        let (ours, theirs) = (format!("{merge}^1"), format!("{merge}^2"));
+        let fork = git.text(&["merge-base", &ours, &theirs])?;
+        let of = |side: &str, kind: Kind| -> AppResult<BTreeSet<String>> {
+            let changes = between(git, &fork, side)?.into_iter();
+            let of_kind = changes.filter(|change| change.kind == kind);
+            Ok(of_kind.map(|change| change.path).collect())
+        };
+        let (changed, gone) = (of(&ours, Kind::Modified)?, of(&theirs, Kind::Deleted)?);
+        let mut names: Vec<String> = changed.intersection(&gone).cloned().collect();
+        if !names.is_empty() {
+            // The person chose what to do with these.
+            let (_, _, asked) = git.merge_tree(&ours, &theirs)?;
+            names.retain(|name| !asked.iter().any(|asked| asked == name.as_bytes()));
+        }
+        Ok(names)
+    };
+    let names = names().ok().filter(|names| !names.is_empty())?;
+    Some(format!(
+        "A base apagou ou renomeou arquivos que a tarefa mudou: {}. Confira se a mudança está no arquivo novo.",
+        changes::listed(&names)
+    ))
+}
+
+/// The commit that ended the last update since `since`.
+fn merge_since(git: &Git, since: &str) -> AppResult<Option<String>> {
+    let range = format!("{since}..HEAD");
+    let args = ["rev-list", "-1", "--merges", "--first-parent", &range];
+    let merge = git.text(&args)?;
+    Ok((!merge.is_empty()).then_some(merge))
 }
 
 /// The base branch and its commit.
@@ -1297,6 +1333,41 @@ mod tests {
         assert!(fix.update().is_empty());
         assert!(!brought(&head));
         assert_eq!(fix.head(), head);
+    }
+
+    #[test]
+    fn an_update_names_what_the_task_changed_and_the_base_moved() {
+        let edited = PAGE.replace("one", "of the task");
+        let moved = [("page.txt", None), ("new.txt", Some(PAGE.as_bytes()))];
+        let fix = Fix::new();
+        let since = fix.in_copy(&[("page.txt", Some(edited.as_bytes()))]);
+        // Nobody changed the other one.
+        fix.in_base(&[&moved[..], &[("gone.txt", None)]].concat());
+        assert!(fix.update().is_empty());
+        assert_eq!(fix.read("new.txt"), edited);
+        let said = left_behind(&fix.git(), &since).unwrap();
+        assert!(said.contains("a tarefa mudou: page.txt. Confira"), "{said}");
+        assert_eq!(left_behind(&fix.git(), &fix.head()), None);
+
+        // With a conflict elsewhere, and without a file that the person chose.
+        let fix = Fix::new();
+        let since = fix.in_copy(&[
+            ("page.txt", Some(edited.as_bytes())),
+            ("gone.txt", Some(b"ours\n")),
+            (".github/x.yml", Some(b"a: 2\n")),
+        ]);
+        let others: [(&str, Option<&[u8]>); 2] =
+            [("gone.txt", None), (".github/x.yml", Some(b"a: 3\n"))];
+        fix.in_base(&[&moved[..], &others].concat());
+        assert_eq!(fix.update().len(), 2);
+        for name in ["gone.txt", ".github/x.yml"] {
+            let accepted = names(&[name]);
+            let lost = choose(&fix.git(), &fix.task(), name, Side::Task, &accepted);
+            assert!(lost.unwrap().is_empty());
+        }
+        assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+        let said = left_behind(&fix.git(), &since).unwrap();
+        assert!(said.contains("a tarefa mudou: page.txt. Confira"), "{said}");
     }
 
     #[test]

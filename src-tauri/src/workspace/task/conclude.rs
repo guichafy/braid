@@ -4,7 +4,7 @@
 use super::{
     finish::{
         above, beneath, commit_of, commit_of_reference, delete_file, draft_of, draft_on, found_at,
-        is_ancestor, note_base, on_branch, unfinished, update,
+        is_ancestor, left_behind, note_base, on_branch, unfinished, update,
     },
     local_files::{self, is_equal, Left, Lost},
     start::undo,
@@ -897,15 +897,24 @@ impl Kept {
 }
 
 /// One commit in the base, in the folder of the project. The copy stays for `clean_up`. Again on a
-/// task that is done, it only checks the review.
-pub(crate) fn conclude(store: &Store, task: Task, revision: &str) -> AppResult<Task> {
+/// task that is done, it only checks the review. The second answer is the warning of the update.
+pub(crate) fn conclude(
+    store: &Store,
+    task: Task,
+    revision: &str,
+) -> AppResult<(Task, Option<String>)> {
     if task.state == TaskState::Done && task.copy.is_none() {
-        return Ok(task);
+        return Ok((task, None));
     }
     conclude_in(&Places::open(&task.project, &task)?, store, task, revision)
 }
 
-fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> AppResult<Task> {
+fn conclude_in(
+    places: &Places,
+    store: &Store,
+    task: Task,
+    revision: &str,
+) -> AppResult<(Task, Option<String>)> {
     let (_, branch) = own(store, &task)?;
     if !matches!(task.state, TaskState::Active | TaskState::Done) {
         return Err(invalid("Só uma tarefa em andamento pode ser concluída."));
@@ -913,7 +922,7 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
     let review = review_in(places, &task)?;
     check(&review, revision)?;
     if task.state == TaskState::Done {
-        return Ok(task);
+        return Ok((task, None));
     }
     let folder = &places.folder;
     let copy = places.copy.as_ref().ok_or_else(|| {
@@ -928,6 +937,7 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
     if let Some(blocker) = &review.blocker {
         return Err(blocker.refusal(base));
     }
+    let mut moved = None;
     if review.base_advanced {
         let since = copy.head()?;
         let left = update(copy, &task)?;
@@ -939,6 +949,7 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
                 listed(&names)
             )));
         }
+        moved = left_behind(copy, &since);
     } else {
         changes::commit(copy, "Save manual edits")?;
     }
@@ -975,11 +986,12 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
         task.tip = Some(tip);
         task.updated_at = Utc::now();
     });
-    done.map_err(|error| {
+    let done = done.map_err(|error| {
         invalid(&format!(
             "O resultado já está em “{base}”, mas a tarefa não foi marcada como concluída. Conclua de novo. {error}"
         ))
-    })
+    })?;
+    Ok((done, moved))
 }
 
 /// Marks the task as discarded. A draft goes away with whatever a crash left of its start; of the
@@ -1092,31 +1104,34 @@ fn chosen(shown: &BTreeMap<String, Vec<Left>>, keep: &[String]) -> Vec<String> {
 
 /// Runs `conclude` with the documents of the open folder saved, and reads them again: the result
 /// changes files of the project, and the update files of the copy. After the conclusion, a failure
-/// to read is only a warning, the second answer.
+/// to read is only a warning, in the second answer with the one of `conclude`.
 pub(crate) fn with_documents(
     ws: &mut WorkspaceState,
     task: &Task,
-    conclude: impl FnOnce() -> AppResult<Task>,
-) -> AppResult<(Task, Option<String>)> {
+    conclude: impl FnOnce() -> AppResult<(Task, Option<String>)>,
+) -> AppResult<(Task, Vec<String>)> {
     // Also those that were opened by hand while a task is open.
     switch::check_saved(ws, &task.project)?;
     if ws.task.as_ref().is_some_and(|open| open.id != task.id) {
-        return Ok((conclude()?, None));
+        let (done, warning) = conclude()?;
+        return Ok((done, Vec::from_iter(warning)));
     }
     let mut done = None;
     let read = switch::reload(ws, "concluir a tarefa", || {
         done = Some(conclude()?);
         Ok(())
     });
-    match (done, read) {
-        (Some(done), Ok(((), warning))) => Ok((done, warning)),
+    let Some((done, warning)) = done else {
+        return Err(read.expect_err("`reload` runs `conclude` or fails"));
+    };
+    let of_read = match read {
+        Ok(((), warning)) => warning,
         // With the task open, the folder of the project opens next, and all of it is read then.
-        (Some(done), Err(error)) => Ok((done, ws.task.is_none().then(|| {
+        Err(error) => ws.task.is_none().then(|| {
             format!("O resultado está na pasta do projeto, mas os documentos abertos não foram lidos de novo. {error}")
-        }))),
-        (None, Err(error)) => Err(error),
-        (None, Ok(_)) => unreachable!("`reload` runs `conclude` or fails"),
-    }
+        }),
+    };
+    Ok((done, warning.into_iter().chain(of_read).collect()))
 }
 
 /// Takes `keep` to the folder, and of a concluded task also the files of Braid, and then removes
@@ -1359,7 +1374,8 @@ mod tests {
         }
 
         fn conclude_at(&self, revision: &str) -> AppResult<Task> {
-            conclude_in(&self.places()?, &self.store, self.task(), revision)
+            let places = self.places()?;
+            Ok(conclude_in(&places, &self.store, self.task(), revision)?.0)
         }
 
         fn conclude(&self) -> AppResult<Task> {
@@ -1926,6 +1942,22 @@ mod tests {
         finish::settle(&fix.in_copy(), &fix.task()).unwrap();
         fix.conclude().unwrap();
         assert_eq!(read(fix.root(), "page.txt"), "both\n");
+    }
+
+    #[test]
+    fn a_conclusion_names_what_the_task_changed_and_the_base_moved() {
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", &PAGE.replace("one", "of the task"));
+        fix.moved("page.txt", "new.txt");
+        let revision = fix.review().revision;
+        let places = fix.places().unwrap();
+        let (_, moved) = conclude_in(&places, &fix.store, fix.task(), &revision).unwrap();
+        let moved = moved.unwrap();
+        assert!(
+            moved.contains("a tarefa mudou: page.txt. Confira"),
+            "{moved}"
+        );
+        assert!(read(fix.root(), "new.txt").contains("of the task"));
     }
 
     #[test]
@@ -3255,7 +3287,7 @@ mod tests {
                     .unwrap();
                 let before = fix.both();
                 let results = [
-                    conclude_in(&places, &fix.store, fix.task(), &revision),
+                    conclude_in(&places, &fix.store, fix.task(), &revision).map(|done| done.0),
                     discard_in(&places, &fix.store, fix.task(), &revision),
                     clean_up_in(&places, &fix.store, fix.task(), &[]),
                 ];
@@ -3468,18 +3500,18 @@ mod tests {
         let kept = ws.documents[1].id.clone();
         assert_ne!(ws.documents[0].pages[0].children[0].name, "Edited");
         let revision = revision();
-        let (done, warning) = with_documents(&mut ws, &task, || conclude(&revision)).unwrap();
-        assert!(done.state == TaskState::Done && warning.is_none());
+        let (done, warnings) = with_documents(&mut ws, &task, || conclude(&revision)).unwrap();
+        assert!(done.state == TaskState::Done && warnings.is_empty());
         assert_eq!(ws.documents[0].pages[0].children[0].name, "Edited");
         assert_eq!(ws.documents[1].id, kept);
         assert_eq!(ws.target_repo_path.as_ref(), Some(root));
 
         // The conclusion counts even when the documents cannot be read.
-        let (_, warning) = with_documents(&mut ws, &task, || {
+        let (_, warnings) = with_documents(&mut ws, &task, || {
             fs::write(root.join("A.fig"), "damaged").unwrap();
-            Ok(done)
+            Ok((done, Some("moved".into())))
         })
         .unwrap();
-        assert!(warning.is_some());
+        assert!(warnings.len() == 2 && warnings[0] == "moved");
     }
 }
