@@ -109,6 +109,9 @@ pub struct ManagedAppState {
     /// Finds the program that starts the servers that come from npm.
     pub(crate) npx: fn(Option<&std::path::Path>) -> Option<std::path::PathBuf>,
     pub(crate) adapters: AdapterInstaller,
+    /// Tests give their own folder of tasks and `HOME`, never the ones of the computer.
+    #[cfg(test)]
+    pub(crate) tasks: Option<(std::path::PathBuf, std::path::PathBuf)>,
 }
 
 impl ManagedAppState {
@@ -142,6 +145,7 @@ impl ManagedAppState {
             reviews: Default::default(),
             npx: |_| Some("/bin/npx".into()),
             adapters: Default::default(),
+            tasks: None,
         }
     }
 
@@ -1534,6 +1538,7 @@ async fn connect(
         read_only: mode == Mode::Code,
         npx: (state.npx)(Some(&cwd)),
         accepted_devin,
+        task: state.workspace.lock().task.is_some(),
         ..Default::default()
     };
     // Designer only works through Braid's own server. In Desenvolvedor the project decides.
@@ -1601,10 +1606,11 @@ async fn acp_send_prompt(
     app: AppHandle,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Value> {
+    let events = app.clone();
     let emitter: EventEmitter = Arc::new(move |evt: AcpUiEvent| {
-        let _ = app.emit(event_channel(mode), evt);
+        let _ = events.emit(event_channel(mode), evt);
     });
-    send_prompt(
+    let answer = send_prompt(
         &state,
         mode,
         prompt,
@@ -1615,7 +1621,13 @@ async fn acp_send_prompt(
         history_context,
         emitter,
     )
-    .await
+    .await;
+    // A request of a task saves the open documents.
+    let ws = state.workspace.lock();
+    if ws.task.is_some() {
+        let _ = app.emit("workspace:updated", ws.to_update());
+    }
+    answer
 }
 
 /// The whole request, apart from the window, so that tests can drive it with a scripted agent.
@@ -1864,7 +1876,18 @@ async fn send_prompt(
             }
         }
     }
-    let checkpoint = if design {
+    // Git and saving a `.fig` block, and this future runs in a worker of the runtime.
+    let in_task = state.workspace.lock().task.is_some();
+    let mut task = match in_task {
+        true => tokio::task::block_in_place(|| workspace::task::turn::begin(state))?,
+        false => None,
+    };
+    if let Some(task) = &mut task {
+        warnings.append(&mut task.warnings);
+        enriched_prompt.push_str(&task.prompt);
+    }
+    // A task has its commits in place of the restore point.
+    let checkpoint = if design || task.is_some() {
         None
     } else {
         workspace::iteration::Checkpoint::begin(repo_path.clone()).await?
@@ -1894,9 +1917,33 @@ async fn send_prompt(
         },
         None => None,
     };
+    let finished = task.and_then(|before| {
+        let answer = result.as_ref().ok().and_then(|r| r["braidAnswer"].as_str());
+        let answer = answer.unwrap_or_default();
+        let finished = tokio::task::block_in_place(|| {
+            workspace::task::turn::finish(state, before, mode, answer)
+        });
+        match finished {
+            Ok(finished) => {
+                warnings.extend(finished.warning.clone());
+                Some(finished)
+            }
+            Err(error) => {
+                warnings.push(format!(
+                    "Não foi possível salvar as alterações em um commit da tarefa. {error}"
+                ));
+                None
+            }
+        }
+    });
+    // With something to tell about the project, a failed request is still answered.
+    let told = checkpoint.is_some()
+        || finished
+            .as_ref()
+            .is_some_and(|f| f.request.is_some() || f.warning.is_some());
     let result = match result {
         Ok(result) => result,
-        Err(error) if checkpoint.is_some() => {
+        Err(error) if told => {
             warnings.push(error.to_string());
             serde_json::json!({"stopReason":"error","braid":{"completedTools":0,"failedTools":1,"filesWritten":[]}})
         }
@@ -1938,6 +1985,7 @@ async fn send_prompt(
         "stopReason": result["stopReason"],
         "activity": result["braid"],
         "checkpoint": checkpoint,
+        "task": finished,
         "model": session.details.model(),
         "thoughtLevel": session.details.thought_level(),
         "appliedSkills": applied_skills,
@@ -2051,6 +2099,8 @@ pub fn run() {
         reviews: Default::default(),
         npx: providers::find_npx,
         adapters: Default::default(),
+        #[cfg(test)]
+        tasks: None,
     };
 
     let images = workspace.clone();

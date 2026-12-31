@@ -1968,6 +1968,14 @@ export interface ExperimentStatus {
 
 export interface AgentResult {
   checkpoint?: CodeCheckpoint | null;
+  /** With a task open: the commit of this request. `request` is null when the branch did not move. */
+  task?: {
+    request: string | null;
+    title: string;
+    files: { path: string; kind: "added" | "modified" | "deleted" }[];
+    /** Changed files that stay out of commits, such as `.env`. */
+    withheld: string[];
+  } | null;
   comparison?: VisualComparison | null;
   model: string | null;
   /** The reasoning level, for agents that keep it apart from the model. */

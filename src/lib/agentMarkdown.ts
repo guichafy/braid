@@ -1,5 +1,9 @@
 import { TOKEN_PROPOSAL_FENCE } from "./tokenConfig.ts";
 
+/** The message of the commit of a task, which Braid reads in the backend. */
+const COMMIT_FENCE = "braid-commit";
+const HIDDEN_FENCES = [TOKEN_PROPOSAL_FENCE, COMMIT_FENCE];
+
 interface MarkdownNode {
   type: string;
   lang?: string | null;
@@ -9,7 +13,7 @@ interface MarkdownNode {
 
 /**
  * Remark plugin that hides what an ACP answer should not show:
- * - The internal `braid-token-proposal` blocks, even when the agent did not close them.
+ * - The internal `braid-token-proposal` and `braid-commit` blocks, even when the agent did not close them.
  * - While the answer is still arriving, a last block that was not closed yet, so that partial code
  *   does not flash. A finished answer shows it: hiding it would lose what the agent wrote.
  *
@@ -22,13 +26,13 @@ export function agentFences({ streaming = false }: { streaming?: boolean } = {})
     const hidden = (node: MarkdownNode) => {
       if (node.type !== "code") return false;
       const language = (node.lang ?? "").toLowerCase();
-      if (language === TOKEN_PROPOSAL_FENCE) return true;
+      if (HIDDEN_FENCES.includes(language)) return true;
       const end = node.position?.end.offset ?? source.length;
       if (source.slice(end).trim() || !isUnclosedFence(source.slice(node.position?.start.offset ?? 0, end))) {
         return false;
       }
       // The answer can end in the middle of the name of the internal block.
-      return streaming || (language.startsWith("braid-") && TOKEN_PROPOSAL_FENCE.startsWith(language));
+      return streaming || (language.startsWith("braid-") && HIDDEN_FENCES.some((fence) => fence.startsWith(language)));
     };
     const prune = (node: MarkdownNode) => {
       if (!node.children) return;

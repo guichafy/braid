@@ -5,6 +5,7 @@ pub(crate) mod commands;
 pub(crate) mod local_files;
 pub(crate) mod start;
 pub(crate) mod switch;
+pub(crate) mod turn;
 
 use super::{git::Git, iteration::private};
 use crate::{
@@ -130,12 +131,18 @@ impl Task {
 
     /// Git in the copy. Every operation in a copy goes through here: the local files that came
     /// from the folder stay out of its commits, whatever the ignore rules of the copy say.
-    #[cfg_attr(not(test), expect(dead_code))]
-    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn open_copy(&self) -> AppResult<Git> {
+        Ok(self.keep_local(Git::open(self.copy_path()?)?))
+    }
+
+    #[cfg(test)]
+    fn open_copy_with_home(&self, home: &Path) -> AppResult<Git> {
+        Ok(self.keep_local(Git::open_with_home(self.copy_path()?, home)?))
+    }
+
+    fn copy_path(&self) -> AppResult<&Path> {
         let copy = self.copy.as_deref();
-        let copy = copy.ok_or_else(|| invalid("Esta tarefa não tem uma cópia."))?;
-        Ok(self.keep_local(Git::open(copy)?))
+        copy.ok_or_else(|| invalid("Esta tarefa não tem uma cópia."))
     }
 
     fn keep_local(&self, git: Git) -> Git {

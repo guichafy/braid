@@ -20,6 +20,7 @@ use crate::design_systems::plugins::{
     PackageFile, PluginStore, SessionFolder, Setup, MAX_BYTES,
 };
 use crate::error::{AppError, AppResult};
+use crate::workspace::task::turn::BLOCKED;
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -344,6 +345,7 @@ pub(crate) fn session_params(
     provider: AgentProvider,
     area: Mode,
     permission: Option<PermissionMode>,
+    task: bool,
     setup: &Setup,
     params: &mut Value,
 ) {
@@ -361,8 +363,16 @@ pub(crate) fn session_params(
             if area == Mode::Design || permission != Some(PermissionMode::Bypass) {
                 options["allowDangerouslySkipPermissions"] = json!(false);
             }
+            let mut disallowed: Vec<String> = Vec::new();
             if area == Mode::Design {
-                options["disallowedTools"] = json!(["Bash", "Edit", "Write", "NotebookEdit"]);
+                disallowed.extend(["Bash", "Edit", "Write", "NotebookEdit"].map(Into::into));
+            }
+            // A help for the instruction of the task, not a sandbox.
+            if task {
+                disallowed.extend(BLOCKED.map(|command| format!("Bash({command}:*)")));
+            }
+            if !disallowed.is_empty() {
+                options["disallowedTools"] = json!(disallowed);
             }
             params["_meta"] = json!({"claudeCode": {"options": options}});
             if let Some(text) = instructions {
@@ -1153,7 +1163,7 @@ mod tests {
         setup: &Setup,
     ) -> Value {
         let mut params = json!({"cwd": "/repo", "mcpServers": []});
-        session_params(provider, area, permission, setup, &mut params);
+        session_params(provider, area, permission, false, setup, &mut params);
         params
     }
 
@@ -1244,6 +1254,26 @@ mod tests {
             );
             assert!(of(Mode::Code).is_null());
         }
+    }
+
+    #[test]
+    fn claude_refuses_the_blocked_commands_only_in_a_task() {
+        let setup = Setup::default();
+        let of = |area, task| {
+            let mut params = json!({});
+            let provider = AgentProvider::ClaudeCode;
+            session_params(provider, area, None, task, &setup, &mut params);
+            params["_meta"]["claudeCode"]["options"]["disallowedTools"].clone()
+        };
+        assert!(of(Mode::Code, false).is_null());
+        let code = of(Mode::Code, true);
+        assert_eq!(code.as_array().unwrap().len(), 11);
+        assert_eq!(code[0], "Bash(git push:*)");
+        assert_eq!(code[10], "Bash(gh:*)");
+        let design = of(Mode::Design, true);
+        assert_eq!(design.as_array().unwrap().len(), 15);
+        assert_eq!(design[0], "Bash");
+        assert_eq!(design[4], "Bash(git push:*)");
     }
 
     #[test]

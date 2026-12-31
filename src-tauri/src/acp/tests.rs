@@ -43,14 +43,17 @@ fn stdio_fixture() {
             lines.next();
             return;
         }
-        if let Ok(script @ ("refuse-prompt" | "answer-prompt" | "empty-prompt" | "wait-for-cancel")) =
-            std::env::var("BRAID_TEST_STDIO").as_deref()
+        if let Ok(
+            script @ ("refuse-prompt" | "answer-prompt" | "empty-prompt" | "wait-for-cancel"
+            | "write-and-fail" | "answer-with-commit-block"),
+        ) = std::env::var("BRAID_TEST_STDIO").as_deref()
         {
             let mut lines = std::io::stdin().lines();
             let mut next = || lines.next().map(|line| line.unwrap());
             next().unwrap();
             println!("{}", json!({"id":1,"result":{"protocolVersion":1}}));
-            next().unwrap();
+            let session: serde_json::Value = serde_json::from_str(&next().unwrap()).unwrap();
+            let cwd = std::path::PathBuf::from(session["params"]["cwd"].as_str().unwrap());
             println!("{}", json!({"id":2,"result":{"sessionId":"session"}}));
             // Every prompt gets the next id; keep serving until the client hangs up.
             let mut id = 3;
@@ -58,7 +61,15 @@ fn stdio_fixture() {
                 if !line.contains("session/prompt") {
                     continue;
                 }
-                if script == "refuse-prompt" {
+                if script == "write-and-fail" || script == "answer-with-commit-block" {
+                    std::fs::write(cwd.join("agent.txt"), script).unwrap();
+                }
+                if script == "answer-with-commit-block" {
+                    for text in ["Pronto.\n```braid-", "commit\nAdd agent file\n```\n"] {
+                        println!("{}", json!({"method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}}));
+                    }
+                    println!("{}", json!({"id":id,"result":{"stopReason":"end_turn"}}));
+                } else if script == "refuse-prompt" || script == "write-and-fail" {
                     println!("{}", json!({"id":id,"error":{"code":-32000,"message":"scripted failure"}}));
                 } else if script == "empty-prompt" {
                     let update = |update| println!("{}", json!({"method":"session/update","params":{"sessionId":"session","update":update}}));
