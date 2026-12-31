@@ -1891,6 +1891,8 @@ mod tests {
     #[test]
     fn markers_stop_the_conclusion_wherever_they_are() {
         let fix = Fix::new();
+        // Names would come with the codes of the colours.
+        fix.folder().run(&["config", "color.ui", "always"]).unwrap();
         let end = format!("x\r\n>>>>>>> {}:old\r\n", "a".repeat(64));
         write(&fix.copy, "lib/é a.txt", &end);
         fix.by_hand(&["lib"]);
