@@ -429,10 +429,10 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<String
 ```ts
 updateTask(): Promise<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>
 taskConflicts(): Promise<TaskConflict[]>
-resolveTaskConflict(path: string, side: "task" | "base" | "edited"): Promise<{ conflicts: TaskConflict[]; workspace: WorkspaceSnapshot }>
+resolveTaskConflict(path: string, side: "task" | "base" | "edited", discard: boolean): Promise<{ conflicts: TaskConflict[]; lost: string[]; workspace: WorkspaceSnapshot }>
 taskFigVersions(path: string): Promise<{ task: ParsedFigDocument; base: ParsedFigDocument }>
-cancelTaskUpdate(): Promise<WorkspaceSnapshot>
-goBackInTask(request: string): Promise<WorkspaceSnapshot>
+cancelTaskUpdate(discard: boolean): Promise<{ lost: string[]; workspace: WorkspaceSnapshot }>  // `lost` not empty: nothing was done yet
+goBackInTask(request: string): Promise<{ workspace: WorkspaceSnapshot; warning: string | null }>
 ```
 
 - [ ] **Passo 1: escrever os testes que falham**
@@ -625,6 +625,7 @@ test("a text conflict solved in the editor is confirmed by the person")    // J�
 test("a .fig conflict shows both versions side by side with their names")  // Versão da tarefa | Versão de main
 test("a deleted file asks which side stays")
 test("Cancelar atualização returns to the state before it")
+test("edits that a choice or the cancel would lose are named, and only a second click discards them")
 ```
 
 - [ ] **Passo 2:** Node e Studio `conflict`. Esperado: falham.
