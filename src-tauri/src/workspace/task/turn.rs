@@ -1,7 +1,7 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
 use super::{
-    finish::{merging, note_base, of_update, settle_as, unfinished},
+    finish::{merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting},
     switch::save_documents,
     Request, Store, Task,
 };
@@ -30,7 +30,7 @@ const MESSAGE_LIMIT: usize = 2_000;
 const FENCE: &str = "braid-commit";
 
 /// What the agent is told not to run, because only Braid moves the branch of a task.
-pub(crate) const BLOCKED: [&str; 11] = [
+pub(crate) const BLOCKED: [&str; 16] = [
     "git push",
     "git commit",
     "git checkout",
@@ -41,6 +41,11 @@ pub(crate) const BLOCKED: [&str; 11] = [
     "git reset",
     "git worktree",
     "git stash",
+    "git add",
+    "git rm",
+    "git pull",
+    "git cherry-pick",
+    "git revert",
     "gh",
 ];
 
@@ -49,8 +54,8 @@ pub(crate) struct Before {
     id: String,
     commit: String,
     branch: String,
-    /// An update was in progress.
-    updating: bool,
+    /// The update that was in progress.
+    update: Option<Waiting>,
     /// The documents that had no file, with where their history was.
     unfiled: HashMap<String, Mark>,
     /// What the request says about the task.
@@ -101,14 +106,18 @@ pub(crate) fn begin(state: &ManagedAppState) -> AppResult<Option<Before>> {
             "O branch “{branch}” desta tarefa não existe mais no repositório."
         ))
     })?;
-    // Asked now, because the agent can end it with a commit of its own.
-    let updating = of_update(&git, &task).is_ok_and(|theirs| theirs.is_some());
+    // Asked now: the agent can stage what waits for the person, or end it with its own commit.
+    let update = match of_update(&git, &task) {
+        Ok(Some(theirs)) => Some(waiting(&git, theirs)?),
+        // `finish` refuses a merge of something else.
+        _ => None,
+    };
     Ok(Some(Before {
         commit: String::from_utf8_lossy(&commit).trim_end().to_owned(),
         prompt: instructions(&task),
         id,
         branch,
-        updating,
+        update,
         unfiled,
         warnings,
     }))
@@ -150,7 +159,10 @@ pub(crate) fn finish(
         // Only to tell the person: it does not stop the commit.
         finished.withheld = changes::withheld_names(&git).unwrap_or_default();
         // In an update, a file that still has a conflict is never committed.
-        let updating = before.updating || merging(&git)?;
+        if let Some(waiting) = &before.update {
+            put_back(&git, waiting)?;
+        }
+        let updating = before.update.is_some() || merging(&git)?;
         let left = settle_as(&git, &task, &message)?;
         if left.is_empty() {
             changes::commit(&git, &message)?;

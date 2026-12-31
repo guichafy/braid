@@ -138,6 +138,45 @@ pub(crate) fn conflicts(git: &Git) -> AppResult<Vec<Conflict>> {
         .collect())
 }
 
+/// What only the person settles in an update: a `.fig`, a binary file, or one deleted on a side.
+pub(super) struct Waiting {
+    theirs: String,
+    /// For `update-index --index-info`.
+    entries: String,
+}
+
+/// What waits for the person in the update that brings `theirs`.
+pub(super) fn waiting(git: &Git, theirs: String) -> AppResult<Waiting> {
+    let left = unresolved(git, &theirs)?.into_iter();
+    let left = left.filter(|(conflict, _)| conflict.kind != ConflictKind::Text);
+    let left: HashSet<String> = left.map(|(conflict, _)| conflict.path).collect();
+    let (mut removals, mut entries) = (String::new(), String::new());
+    for line in utf8(&git.run(&["ls-files", "-u", "-z"])?)?.split_terminator('\0') {
+        let (info, path) = line.split_once('\t').ok_or_else(unreadable)?;
+        if left.contains(path) {
+            let object = info.split(' ').nth(1).ok_or_else(unreadable)?;
+            // Mode 0 takes out whatever is there. Git wants it before the versions of a conflict.
+            removals.push_str(&format!("0 {object}\t{path}\0"));
+            entries.push_str(&format!("{line}\0"));
+        }
+    }
+    Ok(Waiting {
+        theirs,
+        entries: removals + &entries,
+    })
+}
+
+/// Puts back in conflict what the agent staged of `waiting`. The files stay as they are. Not
+/// `--unresolve`: it needs what the index noted, which `read-tree` forgets, and it differs
+/// between versions of Git.
+pub(super) fn put_back(git: &Git, waiting: &Waiting) -> AppResult<()> {
+    if !waiting.entries.is_empty() && merge_head(git)?.as_ref() == Some(&waiting.theirs) {
+        let args = ["update-index", "-z", "--index-info"];
+        git.run_with(&args, waiting.entries.as_bytes(), None)?;
+    }
+    Ok(())
+}
+
 /// Resolves one path of `conflicts` with a side, or with what was written in it. A name in the
 /// answer is work that the choice would discard: nothing was done, and `discard` accepts the loss.
 pub(crate) fn choose(
@@ -210,8 +249,13 @@ pub(crate) fn choose(
     match target {
         Some((mode, object)) => {
             let info = format!("{mode},{object},{path}");
-            git.run(&["update-index", "--add", "--replace", "--cacheinfo", &info])?;
-            git.run(&["checkout-index", "-f", "--", path])?;
+            let add = ["update-index", "--add", "--replace", "--cacheinfo", &info];
+            // Written from another index: the path is in conflict until the file is there.
+            let folder = tempfile::tempdir()?;
+            let index = folder.path().join("index");
+            git.run_with(&add, b"", Some(&index))?;
+            git.run_with(&["checkout-index", "-f", "--", path], b"", Some(&index))?;
+            git.run(&add)?;
         }
         None => remove_path(git, path)?,
     }
@@ -726,14 +770,10 @@ fn remove_empty(folder: &Path) {
     let _ = fs::remove_dir(folder);
 }
 
-/// Takes the file out of the index and of the disk.
+/// Takes the file out of the disk, and then of the index: until then the path is in conflict.
 fn remove_path(git: &Git, path: &str) -> AppResult<()> {
-    // `rm` only deletes what is in the index.
-    if matches!(disk(git, path)?, Disk::File(_)) {
-        stage(git, path)?;
-    }
-    let args = ["rm", "-f", "--quiet", "--ignore-unmatch", "--", path];
-    git.run(&[&["--literal-pathspecs"], &args[..]].concat())?;
+    delete_file(git.root(), path)?;
+    git.run(&["update-index", "--force-remove", "--", path])?;
     Ok(())
 }
 
@@ -2171,6 +2211,108 @@ mod tests {
             assert_eq!(fix.head(), ours);
             assert_eq!(fix.read("page.txt"), "ours\n");
             assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_choice_that_cannot_write_leaves_the_conflict() {
+        use std::os::unix::fs::PermissionsExt;
+        let fix = Fix::new();
+        fix.in_base(&[
+            ("dir/A.fig", Some(&fig("first"))),
+            ("dir/gone", Some(b"x\n")),
+        ]);
+        fix.update();
+        let theirs = fig("theirs");
+        fix.in_copy(&[
+            ("dir/A.fig", Some(&fig("mine"))),
+            ("dir/gone", Some(b"mine\n")),
+        ]);
+        let tip = fix.in_base(&[("dir/A.fig", Some(&theirs)), ("dir/gone", None)]);
+        let waits = [
+            ("dir/A.fig", ConflictKind::Fig),
+            ("dir/gone", ConflictKind::Choice),
+        ];
+        assert_eq!(listed(&fix.update()), waits);
+        let before = snapshot(&fix);
+        let folder = fix.copy.join("dir");
+        let writable = |mode| {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        writable(0o500);
+        let base = |path: &str| choose(&fix.git(), &fix.task(), path, Side::Base, false);
+        let results = waits.map(|(path, _)| base(path));
+        writable(0o700);
+        assert!(results.iter().all(Result::is_err), "{results:?}");
+        assert!(snapshot(&fix) == before);
+        assert_eq!(listed(&conflicts(&fix.git()).unwrap()), waits);
+        assert_eq!(listed(&settle(&fix.git(), &fix.task()).unwrap()), waits);
+
+        take(&fix, Side::Base);
+        assert!(fix.contains(&tip));
+        assert_eq!(fs::read(folder.join("A.fig")).unwrap(), theirs);
+        assert!(!folder.join("gone").exists());
+    }
+
+    #[test]
+    fn what_only_the_person_settles_waits_after_a_request_that_staged_it() {
+        let fix = Fix::new();
+        let (edited, theirs) = (fig("edited"), fig("theirs"));
+        fix.in_base(&[("chosen", Some(b"x")), ("deleted", Some(b"x"))]);
+        fix.update();
+        fix.in_copy(&[
+            ("A.fig", Some(&fig("mine"))),
+            ("chosen", Some(b"mine")),
+            ("deleted", None),
+            ("gone.txt", Some(b"mine\n")),
+            ("page.txt", Some(b"ours\n")),
+        ]);
+        let tip = fix.in_base(&[
+            ("A.fig", Some(&theirs)),
+            ("chosen", None),
+            ("deleted", Some(b"changed")),
+            ("gone.txt", None),
+            ("page.txt", Some(b"theirs\n")),
+        ]);
+        assert_eq!(fix.update().len(), 5);
+        // Settled before the request: it stays so.
+        choose(&fix.git(), &fix.task(), "chosen", Side::Base, false).unwrap();
+        let head = fix.head();
+        let state = app(&fix);
+        let before = turn::begin(&state).unwrap().unwrap();
+        write(&fix.copy, "page.txt", "both\n");
+        write(&fix.copy, "A.fig", &edited);
+        fix.git().run(&["add", "-A"]).unwrap();
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        let warning = finished.warning.unwrap();
+        assert!(warning.contains("A.fig, deleted, gone.txt."), "{warning}");
+        assert!(finished.request.is_none());
+        assert_eq!(fix.head(), head);
+        assert_eq!(
+            listed(&conflicts(&fix.git()).unwrap()),
+            [
+                ("A.fig", ConflictKind::Fig),
+                ("deleted", ConflictKind::Choice),
+                ("gone.txt", ConflictKind::Choice)
+            ]
+        );
+        // The files stay as the agent left them.
+        assert_eq!(fs::read(fix.copy.join("A.fig")).unwrap(), edited);
+        assert_eq!(fix.read("gone.txt"), "mine\n");
+
+        let base = |path: &str, discard| {
+            choose(&fix.git(), &fix.task(), path, Side::Base, discard).unwrap()
+        };
+        assert_eq!(base("A.fig", false), ["A.fig"]);
+        assert!(base("A.fig", true).is_empty());
+        take(&fix, Side::Base);
+        assert!(fix.contains(&tip) && !merging(&fix.git()).unwrap());
+        assert_eq!(fs::read(fix.copy.join("A.fig")).unwrap(), theirs);
+        assert_eq!(fix.read("page.txt"), "both\n");
+        assert_eq!(fix.read("deleted"), "changed");
+        for path in ["chosen", "gone.txt"] {
+            assert!(!fix.copy.join(path).exists(), "{path}");
         }
     }
 

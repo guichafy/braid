@@ -1267,11 +1267,12 @@ mod tests {
         };
         assert!(of(Mode::Code, false).is_null());
         let code = of(Mode::Code, true);
-        assert_eq!(code.as_array().unwrap().len(), 11);
+        assert_eq!(code.as_array().unwrap().len(), 16);
         assert_eq!(code[0], "Bash(git push:*)");
-        assert_eq!(code[10], "Bash(gh:*)");
+        assert!(code.as_array().unwrap().contains(&json!("Bash(git add:*)")));
+        assert_eq!(code[15], "Bash(gh:*)");
         let design = of(Mode::Design, true);
-        assert_eq!(design.as_array().unwrap().len(), 15);
+        assert_eq!(design.as_array().unwrap().len(), 20);
         assert_eq!(design[0], "Bash");
         assert_eq!(design[4], "Bash(git push:*)");
     }

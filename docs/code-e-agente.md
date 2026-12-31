@@ -479,7 +479,7 @@ O isolamento do Devin é parcial. Estas leituras continuam:
 - Pastas sem uso há 7 dias são removidas quando o app abre.
 - `--config` e `--process-model` são retirados dos argumentos.
 
-**Em uma tarefa,** o Braid salva cada pedido em um commit do branch da tarefa, e só ele deve mover o branch. O pedido ao agente proíbe `git push`, `commit`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `reset`, `worktree`, `stash` e o `gh`. Nenhum dos bloqueios é um sandbox. O que protege a tarefa é a conferência do branch ao fim do pedido: com outro branch na cópia, nada é salvo em um commit.
+**Em uma tarefa,** o Braid salva cada pedido em um commit do branch da tarefa, e só ele deve mover o branch. O pedido ao agente proíbe `git push`, `commit`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `reset`, `worktree`, `stash`, `add`, `rm`, `pull`, `cherry-pick`, `revert` e o `gh`. Nenhum dos bloqueios é um sandbox. O que protege a tarefa é a conferência do branch ao fim do pedido: com outro branch na cópia, nada é salvo em um commit. Durante uma atualização, um `.fig`, um arquivo binário ou um apagado em um dos lados só é resolvido pela pessoa: se o agente o marcar como resolvido, ele volta para a lista de conflitos ao fim do pedido, e o arquivo fica como o agente o deixou.
 
 | Agente | O que impede esses comandos em uma tarefa |
 | --- | --- |
