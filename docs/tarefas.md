@@ -26,6 +26,10 @@ A cópia ocupa espaço em disco e não vem com `node_modules`: ela instala as pr
 
 **App**, **Arquivos** e **Designer** passam a mostrar a cópia. O botão **Tarefas**, acima da conversa, volta à lista sem fechar a tarefa.
 
+Abrir uma tarefa ou a **Conversa livre**, concluir e descartar param o app que está rodando. O da outra pasta não sobe sozinho, nem com as dependências já instaladas: use **Rodar projeto**.
+
+Ao abrir o projeto de novo, o Braid começa na **Conversa livre**. Clique na tarefa para voltar a ela. As conversas dela ficam em **Conversas recentes**, uma lista em **Tarefas** e outra em **Designer**.
+
 - Cada pedido ao agente que muda algo vira um commit na branch da tarefa, também quando o pedido falha ou é interrompido. O que você mudou à mão antes dele vai para um commit separado. O Braid não roda hooks nem assina esses commits.
 - Com um conflito aberto, ou com marcas de conflito em um arquivo, nada é salvo em um commit, e o chat avisa.
 - A mensagem vem da resposta do agente ou, sem ela, do título da tarefa.

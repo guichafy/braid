@@ -1,7 +1,7 @@
 # Fio completo: tarefas, Git local, GitHub e publicação
 
 - **Data:** 30/12/2026
-- **Situação:** aprovada em 30/12/2026. Nada foi implementado.
+- **Situação:** aprovada em 30/12/2026. A [etapa 1](#etapas) está pronta desde 31/12/2026, com [algumas diferenças](#o-que-mudou-na-etapa-1). As etapas 2 e 3 não começaram.
 - **Parte de:** [Objetivo do Braid](2026-12-30-objetivo-do-braid-design.md), do qual este é o projeto 1.
 - **Entrega:** [três etapas](#etapas), cada uma útil sozinha, com plano e PRs próprios.
 
@@ -203,6 +203,21 @@ A leitura do GitHub acontece com a visão aberta e ao clicar em **Atualizar**. S
 | **1. Tarefas com Git local** | Visão Tarefas, iniciar Git, cópia, commits, atualizar, conflitos, concluir e descartar | Uma mudança de design e código sai de um rascunho e chega à branch principal local, sem internet, e as alterações que já estavam na pasta continuam iguais |
 | **2. GitHub** | Os dois logins, criar ou ligar o repositório, issues, PR, CI e merge | Uma issue importada vira PR em rascunho, passa pela CI e é integrada pelo Braid. Um projeto local é enviado ao GitHub sem perder tarefas |
 | **3. Publicação** | Preparar o Pages, endereço da API, publicar, listar e voltar versão | O app criado pelo Braid abre no Pages, recebe uma segunda versão e volta à primeira |
+
+### O que mudou na etapa 1
+
+O critério de pronto foi conferido no app real, sem internet, com um agente roteirizado no lugar de um agente real. **Não foi testado** com Claude Code, Codex nem Devin, porque não havia um login que o teste pudesse usar.
+
+Onde o que foi feito difere deste documento, vale o que está em [tarefas.md](../../tarefas.md):
+
+- **Arquivos que ficam de fora:** a lista é maior e vale também para um arquivo que já está no Git. Se o agente puser um deles em um commit, o arquivo não chega à base, mas continua no histórico da branch da tarefa até ela ser apagada. **A etapa 2 não pode enviar essa branch como está.**
+- **Edições feitas à mão:** as de antes de um pedido entram em um commit próprio quando ele começa, e não só ao concluir.
+- **Voltar um pedido:** mantém o que **Atualizar tarefa** trouxe da base, não se refaz e é recusado quando a base mudou os mesmos trechos.
+- **Conflitos:** um arquivo binário ou apagado em um dos lados também espera a escolha da pessoa, como o `.fig`. Uma escolha ou um cancelamento que apagaria algo cita os nomes e espera outro clique.
+- **Sobras da cópia:** uma pasta ignorada com mais de 20 arquivos é uma pergunta só. As pastas geradas são apagadas sem pergunta, com o nome na tela.
+- **Aprovações:** a de um servidor MCP ou da configuração do Devin é uma por projeto. Aprovar outra versão na cópia faz a pasta perguntar de novo.
+- **Requisitos:** Git 2.38 ou mais novo. Sparse checkout e repositório bare são recusados, como os submódulos.
+- **Começar:** a descrição do rascunho vai para o campo de mensagem, e a pessoa envia.
 
 ## Como conferir
 
