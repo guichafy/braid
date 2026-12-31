@@ -102,6 +102,7 @@ export function installTauri() {
     if (!task) throw "Não foi possível ler esta tarefa.";
     return task;
   };
+  const offerNow = () => window.startOffer ?? { base: "main", changes: [], withheld: [], localFiles: [], revision: "offered" };
   // Each folder has conversations of its own.
   const chatsOfFolders = new Map();
   // `null` opens the folder of the project.
@@ -1579,10 +1580,17 @@ export function installTauri() {
         }
         case "project_git":
           return window.projectGit ?? { status: "ready", branch: "main", identity: { name: "Ada", email: "ada@example.com" } };
-        case "init_project_git":
+        // As in the app: the name and the e-mail are only asked for what Git does not have.
+        case "init_project_git": {
           if (!args.confirmed) break;
-          window.projectGit = { status: "ready", branch: "main", identity: { name: args.name ?? "Ada", email: args.email ?? "ada@example.com" } };
+          const identity = window.projectGit?.identity ?? { name: args.name?.trim(), email: args.email?.trim() };
+          if (!identity.name || !identity.email?.includes("@")) {
+            throw "Invalid input: Informe o nome e o e-mail dos commits: uma linha cada, sem “<” ou “>”, com até 200 caracteres, e o e-mail com “@”.";
+          }
+          window.gitInit = identity;
+          window.projectGit = { status: "ready", branch: "main", identity };
           return window.projectGit;
+        }
         case "code_experiment_status": {
           const reviewFailure = args.review && window.experimentReviewError
             ? { reason: window.experimentReviewError, discardToken: "discard-only" } : null;
@@ -1653,11 +1661,15 @@ export function installTauri() {
           if (workspace.task?.id === task.id) workspace.task.title = title;
           return structuredClone(task);
         }
-        case "task_start_offer":
+        case "task_start_offer": {
           taskOf(args.id);
-          return structuredClone(window.startOffer
-            ?? { base: "main", changes: [], withheld: [], localFiles: [], revision: "offered" });
+          const git = window.projectGit;
+          if (git && (git.status !== "ready" || !git.identity)) throw "Invalid input: O projeto ainda não tem um commit.";
+          window.offerRequests = (window.offerRequests ?? 0) + 1;
+          return structuredClone(offerNow());
+        }
         // `window.openTaskError` stops the opening after the backend saw that the files on disk changed.
+        // `window.startTaskError` stops a start before the copy, and `window.startOpenError` after it.
         case "start_task":
         case "open_task": {
           if (command === "open_task") (window.openTaskRequests ??= []).push(args.id);
@@ -1667,17 +1679,30 @@ export function installTauri() {
           }
           const task = args.id === null ? null : taskOf(args.id);
           if (command === "start_task") {
-            if (task.state !== "draft") throw "Esta tarefa já começou.";
+            const dirty = !workspace.task && workspace.documents.find((doc) =>
+              doc.filePath?.startsWith(`${repoPath}/`) && workspace.history[doc.id]?.dirty);
+            if (dirty) throw `Invalid input: Salve “${dirty.name}” antes: as alterações que não estão no arquivo ficariam de fora.`;
+            if (window.startTaskError) throw window.startTaskError;
+            if (task.state !== "draft") throw "Invalid input: Esta tarefa já começou.";
+            const offer = offerNow();
+            const { carry, localFiles, revision } = args.choice;
+            if (revision !== offer.revision) {
+              throw "Invalid input: A pasta do projeto mudou depois que você conferiu. Revise e comece de novo.";
+            }
+            const unknown = localFiles.find((name) => !offer.localFiles.includes(name));
+            if (unknown) throw `Invalid input: “${unknown}” não está entre os arquivos oferecidos.`;
+            (window.startChoices ??= []).push({ carry, localFiles, revision });
             const branch = `braid/tarefa-${task.id.slice(0, 8)}`;
             Object.assign(task, { state: "active", branch, copy: `/tasks/${task.id}/${task.project.split("/").pop()}`,
-              base: { branch: window.startOffer?.base ?? "main", commit: "0".repeat(40) } });
+              base: { branch: offer.base, commit: "0".repeat(40) } });
+            if (window.startOpenError) throw window.startOpenError;
           } else if (task && task.state !== "active") {
             throw "Só uma tarefa em andamento pode ser aberta.";
           }
           enterTask(task);
           return {
             workspace: structuredClone({ ...workspace, detectedAgents: currentDetectedAgents(), targetRepoPath: repoPath }),
-            warning: (command === "open_task" && window.openTaskWarning) || null,
+            warning: (command === "open_task" ? window.openTaskWarning : window.startTaskWarning) || null,
           };
         }
         // A spec lists what an update conflicts with in `window.updateConflicts`, and what a choice or

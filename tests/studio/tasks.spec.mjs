@@ -17,6 +17,16 @@ const back = (page) => button(panel(page), "Voltar às tarefas");
 const toTasks = (page) => viewSelect(page).selectOption("code");
 const read = (page, name) => page.evaluate((key) => window[key], name);
 const kept = (page, key) => page.evaluate((name) => JSON.parse(localStorage.getItem(name)), key);
+const dialog = (page) => page.getByRole("dialog", { name: "Começar a tarefa" });
+const begin = (page) => button(panel(page), "Começar");
+const confirmStart = (page) => button(dialog(page), "Começar");
+/** From the list to the dialog of the draft “Nova página”. */
+async function startDraft(page) {
+  await toTasks(page);
+  await row(page, "Nova página").click();
+  await begin(page).click();
+  await expect(dialog(page)).toBeVisible();
+}
 
 const shop = "/projects/Loja";
 const copy = "/tasks/login/Loja";
@@ -371,6 +381,10 @@ test("switching waits for the agent", async ({ page }) => {
   await expect(row(page, "Corrigir login")).toBeEnabled();
   await expect(row(page, "Nova página")).toBeEnabled();
   await expect(button(panel(page), "Nova tarefa")).toBeEnabled();
+  await row(page, "Nova página").click();
+  await expect(begin(page)).toBeDisabled();
+  await expect(begin(page)).toHaveAccessibleDescription(reason);
+  await back(page).click();
   await page.evaluate(() => window.reply());
   await expect(row(page, "Filtro de datas")).toBeEnabled();
   await expect(row(page, "Corrigir login")).toHaveAccessibleName("Corrigir login Em andamento Aberta");
@@ -744,4 +758,210 @@ test("without a code folder the view shows the conversation", async ({ page }) =
   await expect(chat(page)).toBeVisible();
   await expect(list(page)).toHaveCount(0);
   await expect(back(page)).toHaveCount(0);
+});
+
+test("Começar without Git shows the files and asks before creating the repository", async ({ page }) => {
+  await page.evaluate(() => {
+    window.projectGit = { status: "missing", files: [".gitignore", "index.html"], total: 230, withheld: [".env"],
+      lacksIgnore: true, identity: { name: "Ada", email: "ada@example.com" } };
+  });
+  await startDraft(page);
+  await expect(dialog(page)).toContainText("230 arquivos");
+  await expect(dialog(page)).toContainText("index.html");
+  await expect(dialog(page)).toContainText("E mais 228");
+  await expect(dialog(page)).toContainText(".env");
+  await expect(dialog(page)).toContainText("O Braid vai criar um .gitignore");
+  await expect(dialog(page).getByLabel("Nome")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(begin(page)).toBeFocused();
+  expect(await read(page, "gitInit")).toBeUndefined();
+
+  await page.evaluate(() => { window.projectGit.identity = null; });
+  await begin(page).click();
+  const init = button(dialog(page), "Iniciar Git");
+  await dialog(page).getByLabel("Nome").fill("Grace");
+  await dialog(page).getByLabel("E-mail").fill("sem-arroba");
+  await expect(dialog(page)).toContainText("só neste repositório");
+  await init.click();
+  await expect(dialog(page).getByRole("alert")).toContainText("Informe o nome e o e-mail");
+  await dialog(page).getByLabel("E-mail").fill("grace@example.com");
+  expect(await read(page, "offerRequests")).toBeUndefined();
+  await init.click();
+  await expect(dialog(page)).toContainText("A tarefa parte da branch main");
+  await expect(confirmStart(page)).toBeEnabled();
+  expect(await read(page, "gitInit")).toEqual({ name: "Grace", email: "grace@example.com" });
+});
+
+test("a folder inside another repository says which root to open", async ({ page }) => {
+  await page.evaluate(() => { window.projectGit = { status: "inside", root: "/projects/Grande" }; });
+  await startDraft(page);
+  await expect(dialog(page)).toContainText("/projects/Grande");
+  await expect(dialog(page).getByRole("button")).toHaveText(["Fechar"]);
+  await button(dialog(page), "Fechar").click();
+  await expect(begin(page)).toBeFocused();
+});
+
+test("a blocked repository names the option", async ({ page }) => {
+  const why = "Este repositório usa sparse checkout, que o Braid ainda não aceita. Desative com “git sparse-checkout disable”.";
+  await page.evaluate((reason) => { window.projectGit = { status: "blocked", reason }; }, why);
+  await startDraft(page);
+  await expect(dialog(page)).toContainText(why);
+  await expect(dialog(page).getByRole("button")).toHaveText(["Fechar"]);
+});
+
+test("Começar shows the base and asks what to do with local changes", async ({ page }) => {
+  await page.evaluate(() => {
+    window.startOffer = { base: "develop", withheld: [".env"], localFiles: [], revision: "offered",
+      changes: [{ path: "src/App.tsx", kind: "modified" }] };
+    window.startTaskWarning = "Um arquivo não foi copiado.";
+  });
+  await startDraft(page);
+  await expect(dialog(page)).toContainText("A tarefa parte da branch develop");
+  await expect(dialog(page)).toContainText("Alterado · src/App.tsx");
+  await expect(dialog(page)).toContainText(/nunca põe em commit.*\.env/);
+  const carry = dialog(page).getByRole("radio", { name: "Levar para a tarefa. A pasta do projeto não muda." });
+  const skip = dialog(page).getByRole("radio", { name: "Começar sem elas. A tarefa parte só do que está no Git." });
+  await expect(carry).not.toBeChecked();
+  await expect(skip).not.toBeChecked();
+  await expect(confirmStart(page)).toBeDisabled();
+  await expect(confirmStart(page)).toHaveAccessibleDescription("Escolha o que fazer com as alterações.");
+  await carry.check();
+  await confirmStart(page).click();
+
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(heading(page, "Nova página")).toBeVisible();
+  await expect(prompt(page)).toHaveValue("Uma página de ajuda.");
+  await expect(prompt(page)).toBeFocused();
+  await expect(page.getByText("Um arquivo não foi copiado.")).toBeVisible();
+  expect(await read(page, "startChoices")).toEqual([{ carry: true, localFiles: [], revision: "offered" }]);
+  expect(await read(page, "prompts")).toEqual([]);
+});
+
+test("a new draft is saved and starts with only the base", async ({ page }) => {
+  await toTasks(page);
+  await button(panel(page), "Nova tarefa").click();
+  await expect(begin(page)).toBeDisabled();
+  await panel(page).getByLabel("Título").fill("Só o título");
+  await button(panel(page), "Adicionar tela ou camada").click();
+  await page.getByRole("combobox", { name: "Buscar em todos os arquivos" }).fill("Login");
+  await page.keyboard.press("Enter");
+  await begin(page).click();
+  await expect(dialog(page)).toContainText("A tarefa parte da branch main");
+  await expect(dialog(page).getByRole("radio")).toHaveCount(0);
+  await expect(dialog(page).getByRole("checkbox")).toHaveCount(0);
+  expect((await read(page, "tasks"))[0]).toMatchObject({ title: "Só o título", state: "draft" });
+  await button(dialog(page), "Cancelar").click();
+  await expect(begin(page)).toBeFocused();
+  await begin(page).click();
+  await confirmStart(page).click();
+  await expect(heading(page, "Só o título")).toBeVisible();
+  await expect(prompt(page)).toHaveValue("");
+  await expect(prompt(page)).toBeFocused();
+  await expect(chat(page).getByRole("group", { name: "Contexto da tarefa" }).getByRole("button")).toHaveText(["Login"]);
+  expect((await read(page, "tasks")).filter(({ title }) => title === "Só o título")).toHaveLength(1);
+});
+
+test("an unsaved .fig is saved or the start stops", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.projectDocuments.history.telas = { dirty: true, canUndo: true };
+    window.diskFiles = { changed: ["/projects/Loja/design/Telas.fig"] };
+  });
+  await openProject(page);
+  await startDraft(page);
+  await expect(dialog(page)).toContainText("Telas.fig");
+  await expect(confirmStart(page)).toHaveCount(0);
+  const save = button(dialog(page), "Salvar e continuar");
+  await save.click();
+  await button(page.getByRole("dialog", { name: /mudou no disco/ }), "Cancelar").click();
+  await expect(dialog(page).getByRole("alert")).toHaveText("“Telas.fig” não foi salvo. A tarefa não começou.");
+  expect(await read(page, "offerRequests")).toBeUndefined();
+
+  await save.click();
+  await button(page.getByRole("dialog", { name: /mudou no disco/ }), "Substituir").click();
+  await expect(dialog(page)).toContainText("A tarefa parte da branch main");
+  await confirmStart(page).click();
+  await expect(heading(page, "Nova página")).toBeVisible();
+  expect(await read(page, "savedFiles")).toEqual([{ docId: "telas", path: "/projects/Loja/design/Telas.fig" }]);
+});
+
+test("local files show only names and start unticked", async ({ page }) => {
+  await page.evaluate(() => {
+    window.startOffer = { base: "main", changes: [], withheld: [], localFiles: [".env.local", "local/"], revision: "offered" };
+  });
+  await startDraft(page);
+  await expect(dialog(page)).toContainText("Ficam neste computador e nunca entram em commit.");
+  await expect(dialog(page)).not.toContainText("Podem existir outros");
+  const env = dialog(page).getByRole("checkbox", { name: ".env.local" });
+  await expect(env).not.toBeChecked();
+  await expect(dialog(page).getByRole("checkbox", { name: "local/" })).not.toBeChecked();
+  await env.check();
+  await confirmStart(page).click();
+  await expect(heading(page, "Nova página")).toBeVisible();
+  expect(await read(page, "startChoices")).toEqual([{ carry: false, localFiles: [".env.local"], revision: "offered" }]);
+});
+
+test("a long offer scrolls inside the dialog and keeps the button on screen", async ({ page }) => {
+  await page.evaluate(() => {
+    const names = Array.from({ length: 100 }, (_, index) => `local/arquivo-${index}.local`);
+    window.startOffer = { base: "main", withheld: names, localFiles: names, revision: "offered",
+      changes: names.map((path) => ({ path: `src/${path}`, kind: "added" })) };
+  });
+  await startDraft(page);
+  await expect(dialog(page)).toContainText("Podem existir outros: o Braid mostra até 100.");
+  await expect(confirmStart(page)).toBeInViewport({ ratio: 1 });
+  await dialog(page).getByRole("checkbox", { name: "local/arquivo-99.local" }).check();
+  await expect(confirmStart(page)).toBeInViewport({ ratio: 1 });
+  const { scrollWidth, clientWidth } = await dialog(page).evaluate((el) => el);
+  expect(scrollWidth).toBe(clientWidth);
+});
+
+test("a failure keeps the draft and what the person chose", async ({ page }) => {
+  await page.evaluate(() => {
+    window.startOffer = { base: "main", withheld: [], localFiles: ["a.local", "b.local"], revision: "offered",
+      changes: [{ path: "src/App.tsx", kind: "modified" }] };
+    window.startTaskError = "Git: não há espaço no disco.";
+  });
+  await startDraft(page);
+  const skip = dialog(page).getByRole("radio", { name: /^Começar sem elas/ });
+  const first = dialog(page).getByRole("checkbox", { name: "a.local" });
+  await skip.check();
+  await first.check();
+  await dialog(page).getByRole("checkbox", { name: "b.local" }).check();
+  // While it runs, nothing closes it.
+  const starting = await holdAnswer(page, "start_task");
+  await confirmStart(page).click();
+  await starting.held();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(button(dialog(page), "Cancelar")).toBeDisabled();
+  await expect(dialog(page)).toBeVisible();
+  await starting.release();
+  await expect(dialog(page).getByRole("alert")).toHaveText("Git: não há espaço no disco.");
+  await expect(skip).toBeChecked();
+  await expect(first).toBeChecked();
+  expect((await read(page, "tasks")).find(({ id }) => id === "page").state).toBe("draft");
+
+  // The folder changed: the offer is read again, and what still exists stays chosen.
+  await page.evaluate(() => {
+    delete window.startTaskError;
+    window.startOffer = { ...window.startOffer, localFiles: ["a.local"], revision: "changed" };
+  });
+  await confirmStart(page).click();
+  await expect(dialog(page).getByRole("alert")).toContainText("A pasta do projeto mudou");
+  await expect(dialog(page).getByRole("checkbox")).toHaveCount(1);
+  await expect(first).toBeChecked();
+  await expect(skip).toBeChecked();
+  await confirmStart(page).click();
+  await expect(heading(page, "Nova página")).toBeVisible();
+  expect((await read(page, "startChoices")).at(-1)).toEqual({ carry: false, localFiles: ["a.local"], revision: "changed" });
+});
+
+test("a task that started and did not open leaves the dialog for the list", async ({ page }) => {
+  await page.evaluate(() => { window.startOpenError = "Invalid input: A tarefa começou, mas não foi aberta."; });
+  await startDraft(page);
+  await confirmStart(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(notice(page, "A tarefa começou, mas não foi aberta.")).toBeVisible();
+  await expect(row(page, "Nova página")).toHaveAccessibleName("Nova página Em andamento");
 });

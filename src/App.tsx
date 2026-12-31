@@ -12,6 +12,7 @@ import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
 import { TaskForm } from "./agent/tasks/TaskForm";
 import { TaskHeader } from "./agent/tasks/TaskHeader";
+import { StartTaskDialog } from "./agent/tasks/StartTaskDialog";
 import { TaskList } from "./agent/tasks/TaskList";
 import { useTasks } from "./agent/tasks/useTasks";
 import { buildInspectPrompt, forgetSharing, opensShared, savedSharing, type InspectedElement } from "./agent/browser";
@@ -314,6 +315,11 @@ export default function App() {
   }
   const tasks = useTasks({
     workspace, notify, mayLeave: leaveQueue, onRefresh: setWorkspace,
+    // The description waits in the field, for the person to review and send.
+    onStart: (description) => {
+      setAgentPrefillPrompt(description);
+      setAgentPrefillOptions(null);
+    },
     onSwitch: (next, warning) => {
       enterFolder(next, warning);
       // The files of the folder were read again, as other documents. None of them is a new design.
@@ -1064,10 +1070,11 @@ export default function App() {
 
   const replaceFile = useReplaceFile();
   const askToReplace = replaceFile.ask;
-  const handleSaveFig = useCallback(async () => {
+  /** Answers whether the file is on disk now. */
+  const handleSaveFig = useCallback(async (docId = selectedDocId) => {
     // An agent can open another document while the person answers.
-    const currDoc = workspace?.documents.find((d) => d.id === selectedDocId);
-    if (!currDoc) return;
+    const currDoc = workspace?.documents.find((d) => d.id === docId);
+    if (!currDoc) return false;
     const choosePath = () => {
       const filename = currDoc.name.split(/[/\\]/).pop() || "Telas.fig";
       const folder = workspace?.task ? workspace.targetRepoPath : projectPath;
@@ -1075,7 +1082,7 @@ export default function App() {
     };
     try {
       let targetPath = currDoc.filePath || (await choosePath());
-      if (!targetPath) return;
+      if (!targetPath) return false;
       // Generate a real 400x240 rendered thumbnail.png to embed inside the .fig archive!
       let thumbB64: string | null = null;
       const thumbFrame = currDoc.pages.flatMap((p) => p.children)[0];
@@ -1104,16 +1111,17 @@ export default function App() {
               result.roundtripPreserved ? " · Round-Trip Kiwi + thumbnail.png" : " · thumbnail.png"
             })${warning ? ` · ${warning}` : ""}`
           );
-          return;
+          return true;
         }
         const answer = await askToReplace(pathName(targetPath));
-        if (answer === "cancel") return;
+        if (answer === "cancel") return false;
         if (answer === "saveAs") targetPath = await choosePath();
-        if (!targetPath) return;
+        if (!targetPath) return false;
         replaceChanged = answer === "replace";
       }
     } catch (err) {
       notify(`Erro ao salvar .fig: ${String(err)}`);
+      return false;
     }
   }, [projectPath, selectedDocId, workspace?.documents, workspace?.task, workspace?.targetRepoPath, notify, askToReplace]);
 
@@ -1621,7 +1629,7 @@ export default function App() {
     open: inProject && !agentBusy && (() => void handleOpenFig("screen")),
     library: inProject && !agentBusy && (() => void handleOpenFig("design_system")),
     paste: inProject && !agentBusy && (() => setClipboardOpen(true)),
-    save: editCommand(handleSaveFig),
+    save: editCommand(async () => { await handleSaveFig(); }),
     undo: editCommand(handleUndo),
     redo: editCommand(handleRedo),
   };
@@ -1644,6 +1652,10 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-workspace text-ink">
       <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} handlers={commands} />
+      {tasks.starting && workspace && (
+        <StartTaskDialog key={tasks.starting.id} task={tasks.starting} workspace={workspace}
+          onSave={handleSaveFig} onStart={tasks.start} onClose={tasks.cancelStart} />
+      )}
       {showProjects ? (
         <ProjectHome
           workspace={workspace}
@@ -1802,8 +1814,8 @@ export default function App() {
             {(collapseButton) => (
               <>
                 {inChat ? null : tasks.panel.view === "form" ? (
-                  <TaskForm key={tasks.panel.id} id={tasks.panel.id} controller={tasks} workspace={workspace}
-                    docId={selectedDocId} frame={rootFrame} selection={selectedNode} start={collapseButton} />
+                  <TaskForm key={tasks.panel.added ? null : tasks.panel.id} id={tasks.panel.id} controller={tasks} workspace={workspace}
+                    docId={selectedDocId} frame={rootFrame} selection={selectedNode} wait={taskWait} start={collapseButton} />
                 ) : (
                   <TaskList controller={tasks} openId={workspace.task?.id ?? null} wait={taskWait} start={collapseButton}
                     notice={taskNotice(true, agentBusy, code.permissions.length + Number(screenQueue.queue?.status === "stopped"))} />

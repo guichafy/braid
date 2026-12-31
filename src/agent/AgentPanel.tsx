@@ -540,7 +540,8 @@ export function AgentPanel({
     });
   }
   useEffect(() => {
-    if (prefill) {
+    // An empty text only takes the person to the field.
+    if (prefill != null) {
       // Without a choice of its own, a text follows what the person ticked.
       edit(prefill, prefillOptions?.taskKind ?? "general", undefined, prefillOptions?.attach);
       onClearPrefill?.();
