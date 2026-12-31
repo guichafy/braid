@@ -23,6 +23,9 @@ const NO_HOOKS: &str = "core.hooksPath=NUL";
 #[cfg(not(windows))]
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 
+/// Where Git LFS is told to download from, so that it never picks a server or `ssh`.
+const NO_LFS_SERVER: &str = "file:///dev/null";
+
 const OVERRIDES: &[&str] = &[
     NO_HOOKS,
     "core.fsmonitor=false",
@@ -44,9 +47,10 @@ const OVERRIDES: &[&str] = &[
     "gpg.openpgp.program=false",
     "gpg.x509.program=false",
     "gpg.ssh.program=false",
-    // Git LFS ignores `protocol.allow`: no object is fetched, and nothing of the repository
-    // runs to reach a server.
-    "lfs.fetchexclude=*",
+    // Git LFS ignores `protocol.allow`. Objects already here are used; the rest stay pointers.
+    // The address is `NO_LFS_SERVER`, and `blocked_option` refuses a rewrite of it.
+    "lfs.url=file:///dev/null",
+    "lfs.skipdownloaderrors=true",
     "core.sshCommand=false",
     "core.askPass=",
 ];
@@ -91,7 +95,7 @@ impl Git {
         let config = git.run(&["config", "--list", "-z", "--show-scope", "--includes"])?;
         if let Some(option) = blocked_option(&config) {
             return Err(invalid(&format!(
-                "A configuração deste repositório pode executar um programa ({option}). Remova a opção para usar o Git pelo Braid."
+                "A configuração deste repositório não é segura para o Braid ({option}). Remova a opção para usar o Git pelo Braid."
             )));
         }
         Ok(git)
@@ -328,6 +332,11 @@ fn blocked_option(config: &[u8]) -> Option<String> {
         let section = section.to_ascii_lowercase();
         let blocked = match (section.as_str(), name.to_ascii_lowercase().as_str()) {
             ("core", "worktree") => subsection.is_empty(),
+            // Git LFS applies these to `lfs.url` too, which would undo the override.
+            // Not echoed with its URL, which may carry a token.
+            ("url", "insteadof") if NO_LFS_SERVER.starts_with(value) => {
+                return Some("url.insteadOf".into())
+            }
             ("filter", "clean") => value != "git-lfs clean -- %f",
             ("filter", "smudge") => value != "git-lfs smudge -- %f",
             ("filter", "process") => value != "git-lfs filter-process",
@@ -743,16 +752,35 @@ mod tests {
     fn git_lfs_cannot_reach_the_network() {
         let project = Project::new();
         project.configure(
-            "[core]\n\tsshCommand = run-me\n\taskPass = run-me\n[lfs]\n\tfetchexclude = nothing",
+            "[core]\n\tsshCommand = run-me\n\taskPass = run-me\n[lfs]\n\turl = ssh://elsewhere\n\tskipDownloadErrors = false",
         );
         let git = project.open().unwrap();
         for (key, value) in [
             ("core.sshCommand", "false"),
             ("core.askPass", ""),
-            ("lfs.fetchexclude", "*"),
+            ("lfs.url", "file:///dev/null"),
+            ("lfs.skipdownloaderrors", "true"),
         ] {
             assert_eq!(git.text(&["config", "--get", key]).unwrap(), value, "{key}");
         }
+    }
+
+    #[test]
+    fn a_rewrite_of_the_address_git_lfs_is_given_is_refused() {
+        for prefix in ["file:///dev/null", "file:"] {
+            let project = Project::new();
+            project.configure(&format!(
+                "[url \"https://token@elsewhere/\"]\n\tinsteadOf = {prefix}"
+            ));
+            let error = project.refusal();
+            assert!(
+                error.contains("url.insteadOf") && !error.contains("token"),
+                "{error}"
+            );
+        }
+        let project = Project::new();
+        project.configure("[url \"git@host:\"]\n\tinsteadOf = https://host/");
+        project.open().unwrap();
     }
 
     #[cfg(unix)]
