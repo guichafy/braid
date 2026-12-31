@@ -9,7 +9,7 @@ use std::{
 };
 use tauri::AppHandle;
 
-fn base() -> AppResult<PathBuf> {
+pub(crate) fn base() -> AppResult<PathBuf> {
     let storage = crate::dev_server::data_dir()?.join("experiments-v1");
     private(&storage)?;
     Ok(storage.canonicalize()?)
@@ -330,8 +330,23 @@ pub(crate) struct Status {
     review_failure: Option<ReviewFailure>,
 }
 
+/// Whether `repo` is the copy of an experiment.
+fn is_experiment(storage: &Path, repo: &Path) -> bool {
+    repo.starts_with(storage)
+}
+
+/// Refuses the copy of an experiment: what is created there is lost with it.
+pub(crate) fn no_experiment(storage: &Path, repo: &Path) -> AppResult<()> {
+    if is_experiment(storage, repo) {
+        return Err(invalid(
+            "Há um experimento aberto. Aplique ou descarte o experimento antes de usar as tarefas.",
+        ));
+    }
+    Ok(())
+}
+
 fn status(storage: &Path, repo: &Path, review: bool) -> AppResult<Status> {
-    let active = repo.starts_with(storage);
+    let active = is_experiment(storage, repo);
     let available = is_git_root(repo);
     let resume = available && !active && location(storage, repo)?.join("origin.json").is_file();
     let mut status = Status {
@@ -485,6 +500,15 @@ mod tests {
         fs::create_dir_all(repo.join(".git")).unwrap();
         fs::write(repo.join("demo.tsx"), "original").unwrap();
         (temp, repo, base.join("experiments"))
+    }
+
+    #[test]
+    fn tasks_are_refused_in_the_copy_of_an_experiment() {
+        let (_temp, repo, storage) = project();
+        let work = Experiment::start(&storage, &repo).unwrap();
+        let error = no_experiment(&storage, &work.checkout).unwrap_err();
+        assert!(error.to_string().contains("descarte o experimento"), "{error}");
+        no_experiment(&storage, &repo).unwrap();
     }
 
     #[test]

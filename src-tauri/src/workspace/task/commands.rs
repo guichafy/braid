@@ -7,7 +7,14 @@ use super::{
 };
 use crate::{
     error::{AppError, AppResult},
-    workspace::{git::Git, iteration::blocking, sync::WorkspaceUpdate},
+    workspace::{
+        git::Git,
+        iteration::{
+            blocking,
+            experiment::{base, no_experiment},
+        },
+        sync::WorkspaceUpdate,
+    },
     ManagedAppState,
 };
 use serde::Serialize;
@@ -36,7 +43,13 @@ fn of_project(store: &Store, id: &str, project: &Path) -> AppResult<Task> {
 #[tauri::command]
 pub(crate) async fn list_tasks(state: State<'_, ManagedAppState>) -> AppResult<Vec<Task>> {
     let project = project(&state)?;
-    blocking(move || Store::local()?.list(&project)).await
+    blocking(move || {
+        if no_experiment(&base()?, &project).is_err() {
+            return Ok(Vec::new());
+        }
+        Store::local()?.list(&project)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -79,6 +92,7 @@ pub(crate) async fn task_start_offer(
 ) -> AppResult<Offer> {
     let project = project(&state)?;
     blocking(move || {
+        no_experiment(&base()?, &project)?;
         of_project(&Store::local()?, &id, &project)?;
         start::offer(&project)
     })
@@ -98,6 +112,7 @@ pub(crate) async fn start_task(
         .try_lock()
         .map_err(|_| AppError::InstallRunning)?;
     let project = project(&state)?;
+    no_experiment(&base()?, &project)?;
     {
         // Before the copy exists: a refusal to leave the open folder comes now too.
         let ws = state.workspace.lock();
@@ -142,6 +157,7 @@ pub(crate) async fn open_task(
     match id {
         Some(id) => {
             let (task, restored) = blocking(move || {
+                no_experiment(&base()?, &project)?;
                 let store = Store::local()?;
                 let task = of_project(&store, &id, &project)?;
                 if task.state != TaskState::Active {
