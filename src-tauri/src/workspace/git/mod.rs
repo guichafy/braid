@@ -183,6 +183,8 @@ impl Git {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_EDITOR", "true")
             .env("LC_ALL", "C")
+            // Keeps `status` from rewriting the index, and locking it, just to note new file times.
+            .env("GIT_OPTIONAL_LOCKS", "0")
             // Empty list: a repository cannot re-enable a transport, not even for a lazy fetch.
             .env("GIT_ALLOW_PROTOCOL", "");
         if let Some(home) = &self.home {
@@ -802,6 +804,21 @@ pub(super) mod tests {
         finish(child, Duration::from_millis(200)).unwrap_err();
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!late.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_verbose_commit_runs_no_textconv() {
+        let project = Project::new();
+        project.configure("[commit]\n\tverbose = true\n[diff \"x\"]\n\ttextconv = touch ran; cat");
+        fs::write(project.root.join(".gitattributes"), "* diff=x\n").unwrap();
+        let git = project.open().unwrap();
+        commit(&git, "first");
+        fs::write(project.root.join(".gitattributes"), "* diff=x\n\n").unwrap();
+        git.run(&["add", "."]).unwrap();
+        // Without a message Git gives up, after filling the template.
+        assert!(git.run(&["commit"]).is_err());
+        assert!(!project.root.join("ran").exists());
     }
 
     #[test]
