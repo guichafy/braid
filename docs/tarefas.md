@@ -77,7 +77,7 @@ Vale também para um commit da tarefa que o Braid não fez, seja do agente ou se
 **Atualizar tarefa** traz para a cópia o que entrou na branch de origem. Se os dois lados mudaram as mesmas coisas, **Resolver conflito** mostra os arquivos no lugar da conversa:
 
 - **Texto:** **Pedir ao agente** (o pedido vai para o campo de mensagem, e você envia), resolva no editor e use **Já resolvi**, ou fique com um lado.
-- **`.fig`, binário ou arquivo apagado em um dos lados:** só você escolhe a versão que fica. Um `.fig` mostra as duas lado a lado, e o arquivo inteiro fica como na escolhida.
+- **`.fig`, binário ou arquivo apagado em um dos lados:** só você escolhe a versão que fica. Um `.fig` cita as telas que são diferentes e mostra uma delas nas duas versões, lado a lado. O arquivo inteiro fica como na escolhida.
 
 O que a tarefa mudou em um arquivo que [fica fora do commit](#o-que-fica-fora-do-commit) não entra na atualização. Se isso está em um commit da tarefa, **Atualizar tarefa** faz antes outro commit, que devolve o arquivo à versão que veio da branch de origem. O arquivo na cópia não muda, e o histórico não é reescrito. A exceção é um arquivo que um commit da tarefa apagou e que a branch de origem renomeou: ele aparece como conflito, com o nome novo.
 

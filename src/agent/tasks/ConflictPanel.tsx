@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { renderNodeToDataUrl } from "../../canvas/exporter";
 import { fileSize } from "../../lib/projects";
-import { conflictRequest, differentLayers, differentScreens, layersOf, screensOf } from "../../lib/tasks";
+import { conflictRequest, differentLayers, differentScreens, layersOf, screensOf, type DifferentScreen } from "../../lib/tasks";
 import { api } from "../../lib/tauri";
 import { EditorButton, type EditorLink } from "../../shell/EditorDialog";
 import type { TaskConflict } from "../../types";
@@ -14,6 +14,7 @@ import { focusEntry, type ConflictSide, type TaskController, type UpdateAnswer }
 type Side = Exclude<ConflictSide, "edited">;
 const SIDES = ["task", "base"] as const;
 
+const ONLY_NAMES = "só com nomes diferentes";
 const amount = (n: number, one: string, many: string) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
 
 /** A side always has the name of the task or of the branch. */
@@ -41,8 +42,10 @@ interface Version {
 }
 
 interface Versions extends Record<Side, Version> {
-  /** How many screens are not the same. `null` when one of the versions cannot be opened. */
-  different: number | null;
+  /** `null` when one of the versions cannot be opened. */
+  different: DifferentScreen[] | null;
+  /** The one of them that the pictures show. */
+  shown?: DifferentScreen;
   /** How many layers of the screen are not the same, when both versions have it. */
   layers: number | null;
   /** Of the larger one, so that both have the same scale. */
@@ -50,14 +53,16 @@ interface Versions extends Record<Side, Version> {
   height: number;
 }
 
-/** The first screen that is not the same in the two versions of a `.fig`, one beside the other. */
-function FigVersions({ path, base, wait, visible, onOpen, choice }: {
+/** The first screen that does not look the same in the two versions of a `.fig`, one beside the other. */
+function FigVersions({ path, base, wait, visible, reads, onOpen, choice }: {
   path: string;
   base: string;
   /** Why nothing can be chosen now. The agent may be writing the file. */
   wait: string;
   /** Behind the Designer, the file can become another one. */
   visible: boolean;
+  /** Changes when the file may be another one. */
+  reads: number;
   onOpen: (picture: PreviewModalPayload) => void;
   choice: (side: Side, off: boolean) => ReactNode;
 }) {
@@ -80,8 +85,8 @@ function FigVersions({ path, base, wait, visible, onOpen, choice }: {
       const { task, base } = read;
       const found = { task: task && screensOf(task), base: base && screensOf(base) };
       const different = task && base && differentScreens(task, base);
-      const id = different?.[0];
-      const screenOf = (side: Side) => found[side]?.find((screen) => screen.id === id);
+      const shown = different?.find(({ looksSame }) => !looksSame) ?? different?.[0];
+      const screenOf = (side: Side) => found[side]?.find((screen) => screen.id === shown?.id);
       const both = { task: screenOf("task"), base: screenOf("base") };
       const version = (side: Side): Version => {
         const screen = both[side];
@@ -94,8 +99,7 @@ function FigVersions({ path, base, wait, visible, onOpen, choice }: {
       const larger = (measure: "width" | "height") => Math.max(both.task?.[measure] ?? 1, both.base?.[measure] ?? 1);
       const [width, height] = [larger("width"), larger("height")];
       setVersions({
-        task: version("task"), base: version("base"), width, height,
-        different: different && different.length,
+        task: version("task"), base: version("base"), width, height, different, shown,
         layers: both.task && both.base ? differentLayers(both.task, both.base) : null,
       });
       const images = { ...task?.images, ...base?.images };
@@ -111,10 +115,10 @@ function FigVersions({ path, base, wait, visible, onOpen, choice }: {
       }
     })().catch((err) => { if (active) setProblem(plainError(err)); });
     return () => { active = false; };
-  }, [path, wait, visible, attempt]);
+  }, [path, wait, visible, reads, attempt]);
 
-  const name = (versions?.task.screen ?? versions?.base.screen)?.name;
-  const only = versions && versions.layers === null && (versions.task.screen ? "task" : "base");
+  const { different, shown } = versions ?? {};
+  const others = different?.filter((screen) => screen !== shown) ?? [];
   return <>
     {problem && <p role="alert" className="text-danger">
       Não foi possível mostrar as duas versões: {problem}{" "}
@@ -122,13 +126,19 @@ function FigVersions({ path, base, wait, visible, onOpen, choice }: {
     </p>}
     {!versions && !problem && !wait && <p role="status">Lendo as duas versões…</p>}
     {versions && <p>
-      {versions.different === null ? "As telas só podem ser comparadas quando as duas versões abrem."
-        : versions.different === 0 ? "As telas são iguais nas duas versões. A diferença está em outra parte do arquivo."
+      {!different ? "As telas só podem ser comparadas quando as duas versões abrem."
+        : !shown ? "As telas são iguais nas duas versões. A diferença está em outra parte do arquivo."
         : <>
-          {versions.different === 1 ? "1 tela é diferente: " : `${versions.different.toLocaleString("pt-BR")} telas são diferentes. Esta é a primeira: `}
-          “{name}”, {only ? `que só existe na ${versionOf(only, base)}` : `com ${amount(versions.layers!, "camada diferente", "camadas diferentes")}`}.
+          {different.length === 1 ? "1 tela é diferente: " : `${different.length.toLocaleString("pt-BR")} telas são diferentes. Aqui está `}
+          “{shown.name}”, {shown.only ? `que só existe na ${versionOf(shown.only, base)}` : shown.looksSame ? ONLY_NAMES
+            : `com ${amount(versions.layers!, "camada diferente", "camadas diferentes")}`}.
         </>}
     </p>}
+    {others.length > 0 && <div>
+      <p>As outras:</p>
+      <Names label="Outras telas diferentes" names={others.map(({ name, only, looksSame }) =>
+        `${name}${only ? `, só na ${versionOf(only, base)}` : looksSame ? `, ${ONLY_NAMES}` : ""}`)} />
+    </div>}
     {/* A long screen scrolls with the other one, and the names and the choices stay. */}
     <div role="group" aria-label="Qual versão fica" tabIndex={0} className="braid-scroll grid max-h-[50vh] grid-cols-2 gap-x-2 overflow-y-auto rounded-lg border border-line px-2">
       {SIDES.map((side) => {
@@ -155,7 +165,7 @@ function FigVersions({ path, base, wait, visible, onOpen, choice }: {
                   </button>
                 : <p>{picture === "" ? "Não foi possível desenhar esta tela." : "Desenhando…"}</p>)}
               {version?.screens === null && <p>Não foi possível abrir esta versão.</p>}
-              {version && !screen && versions.different ? <p>Esta versão não tem a tela “{name}”.</p> : null}
+              {version && !screen && shown && <p>Esta versão não tem a tela “{shown.name}”.</p>}
             </div>
             <div className="sticky bottom-0 bg-panel py-2">{choice(side, !versions && !problem)}</div>
           </figure>
@@ -198,6 +208,7 @@ export function ConflictPanel({ controller, wait, visible, editorLink, start, on
   const [open, setOpen] = useState(conflicts.length === 1 ? conflicts[0].path : null);
   const [question, setQuestion] = useState<Question & { lost: string[] } | null>(null);
   const [picture, setPicture] = useState<PreviewModalPayload | null>(null);
+  const [reads, setReads] = useState(0);
   const { busy, problem, setProblem, run } = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   /** The file after the one that is resolved, or `""`. */
@@ -213,6 +224,8 @@ export function ConflictPanel({ controller, wait, visible, editorLink, start, on
   const attempt = (asked: Question, accepted: string[] = []) => run(async () => {
     const { problem, lost } = await asked.request(accepted);
     if (problem) return setProblem(problem);
+    // Before it answered, it saved the open documents.
+    if (lost.length) setReads((count) => count + 1);
     setQuestion(lost.length ? { ...asked, lost } : null);
     if (lost.length && accepted.length) setProblem("Nada foi descartado: a lista mudou. Confira os nomes de novo.");
     if (lost.length || !asked.path) return;
@@ -283,7 +296,7 @@ export function ConflictPanel({ controller, wait, visible, editorLink, start, on
               </p>
             </>}
             {kind === "fig"
-              ? <FigVersions path={path} base={base} wait={wait} visible={visible} onOpen={setPicture} choice={(side, off) =>
+              ? <FigVersions path={path} base={base} wait={wait} visible={visible} reads={reads} onOpen={setPicture} choice={(side, off) =>
                   button(choiceOf(side, conflict, base), () => choose(conflict, side), "w-full border border-line", off)} />
               : <>
                 {kind === "choice" && <p>

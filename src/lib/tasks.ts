@@ -49,14 +49,15 @@ Entre <<<<<<< e ======= está a versão da tarefa. Entre ======= e >>>>>>> está
 /** What each reading of the same file makes again. */
 const READING = ["docId", "sourceDocId"];
 
-function same(a: unknown, b: unknown, skip = READING): boolean {
+/** `skip` is for the two themselves, and `inside` for everything in them. */
+function same(a: unknown, b: unknown, skip = READING, inside = READING): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
   const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
   const keys = (value: object) => Object.keys(value).filter((key) => !skip.includes(key));
   const own = keys(left);
   // The keys of a map come in any order.
-  return own.length === keys(right).length && own.every((key) => key in right && same(left[key], right[key]));
+  return own.length === keys(right).length && own.every((key) => key in right && same(left[key], right[key], inside, inside));
 }
 
 /** Where a screen is in its page does not change how it looks. */
@@ -64,10 +65,24 @@ const PLACE = [...READING, "x", "y"];
 
 export const screensOf = (doc: ParsedFigDocument): FigNode[] => doc.pages.flatMap((page) => page.children);
 
-/** The ids of the screens that are not the same in both versions of a `.fig`, or are in only one. */
-export function differentScreens(task: ParsedFigDocument, base: ParsedFigDocument): string[] {
+export interface DifferentScreen {
+  id: string;
+  name: string;
+  /** The only version that has it. */
+  only: "task" | "base" | null;
+  /** Only names changed, which no picture shows. */
+  looksSame: boolean;
+}
+
+/** The screens that are not the same in both versions of a `.fig`, or are in only one. */
+export function differentScreens(task: ParsedFigDocument, base: ParsedFigDocument): DifferentScreen[] {
   const [ours, theirs] = [task, base].map((doc) => new Map(screensOf(doc).map((screen) => [screen.id, screen])));
-  return [...new Set([...ours.keys(), ...theirs.keys()])].filter((id) => !same(ours.get(id), theirs.get(id), PLACE));
+  return [...new Set([...ours.keys(), ...theirs.keys()])].flatMap((id) => {
+    const [mine, other] = [ours.get(id), theirs.get(id)];
+    if (same(mine, other, PLACE)) return [];
+    const only = !other ? "task" : !mine ? "base" : null;
+    return { id, name: (mine ?? other)!.name, only, looksSame: same(mine, other, [...PLACE, "name"], [...READING, "name"]) };
+  });
 }
 
 /** A screen and everything in it, by id. */
