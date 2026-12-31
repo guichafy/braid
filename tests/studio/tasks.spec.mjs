@@ -2577,6 +2577,57 @@ test("going back says that later requests leave too", async ({ page }) => {
   expect(await read(page, "goneBack")).toEqual([requests[0].id]);
 });
 
+test("an undo that says why it stopped leaves the focus in the card of a request that is gone", async ({ page }) => {
+  await page.evaluate(() => {
+    const files = [{ path: "src/Login.tsx", kind: "modified" }];
+    window.commits = ["Add form", "Add tests"].map((title) => ({ title, files }));
+  });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  for (const text of ["Crie o login", "Crie os testes"]) await ask(chat(page), text);
+  const undo = async (text, before, reason) => {
+    const card = turn(chat(page), text);
+    await goBack(card).click();
+    await expect(goingBack(page)).toBeVisible();
+    await page.evaluate(before);
+    await button(goingBack(page), "Voltar este pedido").click();
+    await expect(goingBack(page).getByRole("alert")).toHaveText(reason);
+    await page.keyboard.press("Escape");
+    await expect(goingBack(page)).toHaveCount(0);
+    await expect(card.getByText(goneText, { exact: true })).toBeFocused();
+  };
+  // It had left already.
+  await undo("Crie os testes", () => { window.tasks[0].requests[1].undone = true; }, "Este pedido já saiu da tarefa.");
+  // It left now, and the documents could not be read again.
+  await undo("Crie o login", () => { window.goBackReadError = "Figma parse error: Telas.fig está danificado."; }, "Telas.fig está danificado.");
+});
+
+test("a card says why it cannot look for its request, and tries again", async ({ page }) => {
+  await page.evaluate(() => {
+    window.commits = [{ title: "Add form", files: [{ path: "src/Login.tsx", kind: "modified" }] }];
+    const { invoke } = window.__TAURI_INTERNALS__;
+    window.__TAURI_INTERNALS__.invoke = (command, ...args) =>
+      command === window.failing ? Promise.reject("I/O error: O disco falhou.") : invoke(command, ...args);
+  });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await expect(prompt(page)).toBeVisible();
+  await page.evaluate(() => { window.failing = "list_tasks"; });
+  await ask(chat(page), "Crie o login");
+  const card = turn(chat(page), "Crie o login");
+  await expect(card.getByRole("alert")).toHaveText("Não foi possível ler esta tarefa de novo: O disco falhou.");
+  await expect(goBack(card)).toHaveCount(0);
+  const retry = button(card, "Tentar de novo");
+  await retry.press("Enter");
+  await expect(retry).toHaveAttribute("aria-disabled", "false");
+  await expect(retry).toBeFocused();
+  await page.evaluate(() => { window.failing = ""; });
+  await retry.press("Enter");
+  await expect(goBack(card)).toBeFocused();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  expect(await fits(chat(page))).toBe(true);
+});
+
 test("an undo after an undo names only what is still in the task", async ({ page }) => {
   await page.evaluate(() => {
     const files = [{ path: "src/Login.tsx", kind: "modified" }];

@@ -51,6 +51,7 @@ No fim de cada pedido que gerou um commit, o chat mostra um cartão com a mensag
 - Se voltar for apagar um arquivo que só existe no disco, nada muda, e o Braid cita o nome.
 - Durante uma atualização, termine ou cancele a atualização antes.
 - Se uma atualização feita depois do pedido mudou os mesmos trechos que ele, não dá para voltar, e nada muda.
+- Se o Braid não conseguir ler a tarefa no fim do pedido, o cartão diz por quê, e **Tentar de novo** traz o botão.
 - As mensagens continuam na conversa. No cartão de cada pedido que saiu, **Este pedido já saiu da tarefa** toma o lugar do botão.
 - Não há como refazer um pedido que saiu: o que ele mudou fica só no histórico da branch.
 

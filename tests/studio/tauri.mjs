@@ -1821,6 +1821,8 @@ export function installTauri() {
             if (window.goBackError) throw window.goBackError;
             for (const request of requests.slice(from)) request.undone = true;
             (window.goneBack ??= []).push(args.request);
+            // The files went back, and the documents could not be read again.
+            if (window.goBackReadError) throw window.goBackReadError;
             return { workspace: snapshot(), warning: window.goBackWarning ?? null };
           }
           const { path, side, discard } = args;

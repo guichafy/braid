@@ -17,12 +17,11 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
   const [later, setLater] = useState<string[] | null>(null);
   const { busy, problem, setProblem, run } = useAction();
   const gone = useRef<HTMLParagraphElement>(null);
-  const wentBack = useRef(false);
-  // The button that had the focus went away with the request.
+  const asked = useRef(false);
+  // The button that had the focus went away with the request, also when the undo was refused or its end failed.
   useEffect(() => {
-    if (later || !wentBack.current) return;
-    wentBack.current = false;
-    gone.current?.focus();
+    if (!later && asked.current) gone.current?.focus();
+    asked.current = !!later;
   }, [later]);
   if (!request && !files.length) return null;
 
@@ -34,12 +33,11 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
   const goBack = (id: string) => run(async () => {
     const why = await tasks.goBack(id, title);
     if (why) setProblem(why);
-    else {
-      wentBack.current = true;
-      setLater(null);
-    }
+    else setLater(null);
   });
   const known = tasks.current?.requests.find(({ id }) => id === request);
+  /** Why it is not known whether the request can go back. */
+  const unread = request && !known && tasks.error;
 
   return (
     <div className="my-2 space-y-1.5 rounded-lg border border-line bg-surface p-2 text-xs">
@@ -58,13 +56,16 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
         <Names label="Fora do resultado da tarefa" names={withheld} />
       </div>}
       {known?.undone && <p ref={gone} tabIndex={-1} className="m-0! outline-hidden">Este pedido já saiu da tarefa</p>}
-      {known && !known.undone && tasks.current?.state === "active" && (
-        // Not off while it reads, which would drop the focus.
-        <button type="button" disabled={!!wait} aria-disabled={busy} aria-label={`Voltar este pedido: ${title}`}
-          title={wait || undefined} onClick={() => void ask(known.id)}>
-          <Undo2 aria-hidden="true" /> Voltar este pedido
-        </button>
-      )}
+      {unread && <Problem text={`Não foi possível ler esta tarefa de novo: ${unread}`} className="mt-0! mb-1.5!" />}
+      {/* One button in the two cases, so that the focus stays in it. Not off while it reads, which would drop the focus. */}
+      {unread
+        ? <button type="button" aria-disabled={busy} onClick={() => void run(tasks.refresh)}>Tentar de novo</button>
+        : known && !known.undone && tasks.current?.state === "active" && (
+          <button type="button" disabled={!!wait} aria-disabled={busy} aria-label={`Voltar este pedido: ${title}`}
+            title={wait || undefined} onClick={() => void ask(known.id)}>
+            <Undo2 aria-hidden="true" /> Voltar este pedido
+          </button>
+        )}
       {problem && !later && <Problem text={problem} className="my-0!" />}
       {/* Out of the log of the chat, which reads aloud what enters it. */}
       {later && request && createPortal(
