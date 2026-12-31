@@ -1779,6 +1779,8 @@ export interface WorkspaceSnapshot {
   availableModes?: VariableMode[];
   variableCollections?: WorkspaceVariableCollection[];
   targetRepoPath: string | null;
+  /** The task whose copy is the open folder. */
+  task: OpenTask | null;
   isBraidApp?: boolean;
   activeDesignSystemId: string;
   designSystems: DesignSystemProfile[];
@@ -1907,6 +1909,53 @@ export type ProjectGit =
   | { status: "inside"; root: string }
   | { status: "blocked"; reason: string }
   | { status: "ready"; branch: string | null; identity: GitIdentity | null };
+
+export interface OpenTask {
+  id: string;
+  title: string;
+  projectPath: string;
+}
+
+export interface ContextRef {
+  /** Relative path of the `.fig`. */
+  file: string;
+  nodeId: string;
+  name: string;
+}
+
+export interface Task {
+  id: string;
+  project: string;
+  title: string;
+  description: string;
+  state: "draft" | "active" | "done" | "discarded";
+  context: ContextRef[];
+  base: { branch: string; commit: string } | null;
+  branch: string | null;
+  copy: string | null;
+  carried: string | null;
+  localFiles: Record<string, string>;
+  requests: { id: string; area: "design" | "code"; title: string; before: string; after: string }[];
+  result: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StartOffer {
+  /** Branch where the folder is. */
+  base: string;
+  changes: CodeChange[];
+  withheld: string[];
+  /** Ignored by Git, that the person may take. */
+  localFiles: string[];
+  revision: string;
+}
+
+export interface StartChoice {
+  carry: boolean;
+  localFiles: string[];
+  revision: string;
+}
 
 export interface ExperimentStatus {
   available: boolean;

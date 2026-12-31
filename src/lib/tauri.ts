@@ -24,6 +24,10 @@ import type {
   AgentSetup,
   ExperimentStatus,
   ProjectGit,
+  ContextRef,
+  StartChoice,
+  StartOffer,
+  Task,
   AgentTaskKind,
   ChatSummary,
   ChatThread,
@@ -461,6 +465,17 @@ export const api = {
   projectGit: () => invoke<ProjectGit>("project_git"),
   initProjectGit: (name: string | null, email: string | null) =>
     invoke<ProjectGit>("init_project_git", { name, email, confirmed: true }),
+  listTasks: () => invoke<Task[]>("list_tasks"),
+  saveTask: (task: { id: string | null; title: string; description: string; context: ContextRef[] }) =>
+    invoke<Task>("save_task", task),
+  taskStartOffer: (id: string) => invoke<StartOffer>("task_start_offer", { id }),
+  startTask: (id: string, choice: StartChoice) =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("start_task", { id, choice })),
+  /** `null` opens the folder of the project. */
+  openTask: (id: string | null) =>
+    afterSharedPage(() =>
+      invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("open_task", { id })),
   setTargetRepository: (repoPath: string) =>
     afterSharedPage(() => invokeWorkspace("set_target_repository", { repoPath })),
   inspectFastRefresh: () => invoke<FastRefreshPlan | null>("inspect_fast_refresh"),

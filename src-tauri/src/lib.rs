@@ -1211,6 +1211,7 @@ async fn set_target_repository(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<WorkspaceUpdate> {
     let _turn = state.reserve_turn()?;
+    workspace::task::switch::no_open_task(&state.workspace.lock())?;
     let dir = project::directory(std::path::Path::new(&repo_path))?;
     let next_repo = dir.clone();
     let repo = tokio::task::spawn_blocking(move || Repository::load(dir))
@@ -2223,6 +2224,11 @@ pub fn run() {
             workspace::iteration::experiment::switch_code_experiment,
             workspace::git::setup::project_git,
             workspace::git::setup::init_project_git,
+            workspace::task::commands::list_tasks,
+            workspace::task::commands::save_task,
+            workspace::task::commands::task_start_offer,
+            workspace::task::commands::start_task,
+            workspace::task::commands::open_task,
             fast_refresh::inspect_fast_refresh,
             fast_refresh::configure_fast_refresh,
             dev_server::dev_server_state,

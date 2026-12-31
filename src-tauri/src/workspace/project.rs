@@ -19,7 +19,7 @@ use crate::figma::{
     image_recovery::supply_from_opened_fig,
     parser::{
         parse_fig_bytes_with_archive, parse_fig_file_with_archive, resolve_cross_file_references,
-        DocumentRole,
+        DocumentRole, ParsedFigDocument, RawFigArchive,
     },
     roundtrip::serialize_document_to_fig_bytes,
     shadcn_kit::{
@@ -162,6 +162,15 @@ fn is_fig(path: &Path) -> bool {
 fn open(dir: &Path) -> AppResult<WorkspaceState> {
     let mut ws = WorkspaceState::empty();
     Repository::load(dir.to_owned())?.apply(&mut ws);
+    for path in root_figs(dir)? {
+        load_document(&mut ws, &path, role_of(&path))?;
+    }
+    resolve_cross_file_references(&mut ws.documents);
+    Ok(ws)
+}
+
+/// The `.fig` files of a project: the ones at its top level.
+pub(super) fn root_figs(dir: &Path) -> AppResult<Vec<PathBuf>> {
     let mut files = Vec::new();
     for item in fs::read_dir(dir)? {
         let item = item?;
@@ -173,28 +182,47 @@ fn open(dir: &Path) -> AppResult<WorkspaceState> {
         }
     }
     files.sort();
-    for path in files {
-        let filename = path.file_name().unwrap().to_string_lossy();
-        let role = if filename.to_ascii_lowercase().ends_with(".ds.fig") {
-            DocumentRole::DesignSystem
-        } else {
-            DocumentRole::Screen
-        };
-        let (mut doc, archive) = parse_fig_file_with_archive(&path, role).map_err(|err| {
-            invalid(format!(
-                "Não foi possível abrir {filename}. Confira o arquivo .fig. {err}"
-            ))
-        })?;
-        doc.name = filename.into_owned();
-        for other in &mut ws.documents {
-            supply_from_opened_fig(&mut doc, other);
-            supply_from_opened_fig(other, &doc);
-        }
-        ws.raw_archives.insert(doc.id.clone(), archive);
-        ws.documents.push(doc);
+    Ok(files)
+}
+
+pub(super) fn role_of(path: &Path) -> DocumentRole {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if name.to_ascii_lowercase().ends_with(".ds.fig") {
+        DocumentRole::DesignSystem
+    } else {
+        DocumentRole::Screen
     }
-    resolve_cross_file_references(&mut ws.documents);
-    Ok(ws)
+}
+
+/// Reads a `.fig` of the project into the workspace.
+pub(super) fn load_document(
+    ws: &mut WorkspaceState,
+    path: &Path,
+    role: DocumentRole,
+) -> AppResult<()> {
+    let filename = path.file_name().unwrap_or_default().to_string_lossy();
+    let (mut doc, archive) = parse_fig_file_with_archive(path, role).map_err(|err| {
+        invalid(format!(
+            "Não foi possível abrir {filename}. Confira o arquivo .fig. {err}"
+        ))
+    })?;
+    doc.name = filename.into_owned();
+    add_document(ws, doc, archive);
+    Ok(())
+}
+
+/// Adds a parsed document, sharing with it the images that the others have, and the opposite.
+pub(super) fn add_document(
+    ws: &mut WorkspaceState,
+    mut doc: ParsedFigDocument,
+    archive: RawFigArchive,
+) {
+    for other in &mut ws.documents {
+        supply_from_opened_fig(&mut doc, other);
+        supply_from_opened_fig(other, &doc);
+    }
+    ws.raw_archives.insert(doc.id.clone(), archive);
+    ws.documents.push(doc);
 }
 
 fn create(parent: &Path, name: &str, files: ProjectFiles, report: &dyn Fn(Step)) -> AppResult<WorkspaceState> {
