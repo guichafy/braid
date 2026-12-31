@@ -208,6 +208,8 @@ pub(crate) async fn open_task(
 #[derive(Serialize)]
 pub(crate) struct Updated {
     conflicts: Vec<Conflict>,
+    /// `false` without conflicts: the task already had all of the base.
+    brought: bool,
     workspace: WorkspaceUpdate,
     warning: Option<String>,
 }
@@ -229,9 +231,13 @@ pub(crate) struct Cancelled {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct FigVersions {
     task: ParsedFigDocument,
     base: ParsedFigDocument,
+    /// In bytes.
+    task_size: usize,
+    base_size: usize,
 }
 
 fn open_copy_of(id: Option<String>) -> AppResult<(Store, Task, Git)> {
@@ -278,25 +284,29 @@ async fn in_copy<T: Send + 'static>(
 
 #[tauri::command]
 pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<Updated> {
-    let (conflicts, warning) = in_copy(&state, |store, task, git, ws| {
+    let ((conflicts, brought), warning) = in_copy(&state, |store, task, git, ws| {
         switch::reload(ws, "atualizar a tarefa", || {
             let since = git.text(&["rev-parse", "HEAD"])?;
             let conflicts = finish::update(git, task)?;
             // Before the documents are read: a failure there must not lose what was brought.
-            finish::note_base(store, git, &task.id, &since)?;
-            Ok(conflicts)
+            let brought = finish::note_base(store, git, &task.id, &since)?;
+            Ok((conflicts, brought))
         })
     })
     .await?;
     Ok(Updated {
         conflicts,
+        brought,
         workspace: state.workspace.lock().to_update(),
         warning,
     })
 }
 
+/// `None` without an update in progress. Empty: nothing is left to choose, and `update_task` ends it.
 #[tauri::command]
-pub(crate) async fn task_conflicts(state: State<'_, ManagedAppState>) -> AppResult<Vec<Conflict>> {
+pub(crate) async fn task_conflicts(
+    state: State<'_, ManagedAppState>,
+) -> AppResult<Option<Vec<Conflict>>> {
     read_copy(&state, finish::conflicts).await
 }
 
@@ -311,7 +321,7 @@ pub(crate) async fn resolve_task_conflict(
         switch::reload(ws, "resolver o conflito", || {
             let lost = finish::choose(git, task, &path, side, discard)?;
             if !lost.is_empty() {
-                return Ok((lost, finish::conflicts(git)?));
+                return Ok((lost, finish::conflicts(git)?.unwrap_or_default()));
             }
             let since = git.text(&["rev-parse", "HEAD"])?;
             let conflicts = finish::settle(git, task)?;
@@ -334,8 +344,13 @@ pub(crate) async fn task_fig_versions(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<FigVersions> {
     read_copy(&state, move |git| {
-        let (task, base) = finish::fig_versions(git, &path)?;
-        Ok(FigVersions { task, base })
+        let ((task, task_size), (base, base_size)) = finish::fig_versions(git, &path)?;
+        Ok(FigVersions {
+            task,
+            base,
+            task_size,
+            base_size,
+        })
     })
     .await
 }

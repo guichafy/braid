@@ -1965,6 +1965,17 @@ export interface TaskConflict {
   path: string;
   /** `choice`: binary, or deleted on one side. */
   kind: "text" | "fig" | "choice";
+  /** Whether each side has the file. Choosing one that does not deletes it. */
+  inTask: boolean;
+  inBase: boolean;
+}
+
+/** Both sides of a `.fig` in conflict, and their sizes in bytes. The images that both have are only in `task`. */
+export interface TaskFigVersions {
+  task: ParsedFigDocument;
+  base: ParsedFigDocument;
+  taskSize: number;
+  baseSize: number;
 }
 
 /** Why a task cannot be concluded now. */

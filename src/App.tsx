@@ -11,6 +11,7 @@ import { ScreenQueueBar } from "./agent/ScreenQueueBar";
 import { useAgent } from "./agent/useAgent";
 import { useScreenQueue } from "./agent/useScreenQueue";
 import { TaskForm } from "./agent/tasks/TaskForm";
+import { ConflictPanel } from "./agent/tasks/ConflictPanel";
 import { TaskHeader } from "./agent/tasks/TaskHeader";
 import { ConcludeDialog } from "./agent/tasks/ConcludeDialog";
 import { StartTaskDialog } from "./agent/tasks/StartTaskDialog";
@@ -52,7 +53,7 @@ import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/proto
 import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
 import { libraryThemeNotice } from "./lib/shadcnTheme";
 import { lastScreen, pickInitialSelection, rememberScreen, startFrame } from "./lib/startScreen";
-import { fileInProject, IN_TASK, OPENING_FOLDER, projectPathOf, taskNotice } from "./lib/tasks";
+import { fileInProject, IN_TASK, OPENING_FOLDER, projectPathOf, taskNotice, UPDATING_TASK } from "./lib/tasks";
 import { DesignStart } from "./projects/DesignStart";
 import { ProjectHome } from "./projects/ProjectHome";
 import { PrototypePanel } from "./prototype/PrototypePanel";
@@ -314,8 +315,24 @@ export default function App() {
       `${left === 1 ? "Falta 1 tela" : `Faltam ${left} telas`} na sequência que parou nesta conversa. Ao sair desta pasta, a sequência acaba.`,
       "Encerrar e sair");
   }
+  /** The files of the folder were read again, maybe as other documents. None of them is a new design. */
+  function keepScreen(next: WorkspaceSnapshot) {
+    previousDocuments.current = next.documents;
+    if (next.documents.some((doc) => doc.id === selectedDocId)) return;
+    const screen = lastSelection(next);
+    setSelectedDocId(screen.docId);
+    setSelectedFrameId(screen.frameId);
+    setSelectedNodeId(screen.nodeId);
+  }
   const tasks = useTasks({
-    workspace, notify, mayLeave: leaveQueue, onRefresh: setWorkspace,
+    workspace, notify, mayLeave: leaveQueue,
+    agentWorking: agentBusy || screenQueue.queue?.status === "running",
+    onRefresh: (next) => {
+      keepScreen(next);
+      setWorkspace(next);
+      void refreshTokens();
+      window.dispatchEvent(new Event("braid:code-restored"));
+    },
     // The description waits in the field, for the person to review and send.
     onDescribe: (folder, description, started) => {
       // Text kept for the folder, also an erased one, is what the person wants there.
@@ -327,19 +344,12 @@ export default function App() {
     },
     onSwitch: (next, warning) => {
       enterFolder(next, warning);
-      // The files of the folder were read again, as other documents. None of them is a new design.
-      previousDocuments.current = next.documents;
-      if (!next.documents.some((doc) => doc.id === selectedDocId)) {
-        const screen = lastSelection(next);
-        setSelectedDocId(screen.docId);
-        setSelectedFrameId(screen.frameId);
-        setSelectedNodeId(screen.nodeId);
-      }
+      keepScreen(next);
       setLastTokenEditedDocId(null);
       setTokensPendingCodeSync(false);
     },
   });
-  const agentsBlocked = tasks.opening ? OPENING_FOLDER : "";
+  const agentsBlocked = tasks.opening ? OPENING_FOLDER : tasks.updating ? UPDATING_TASK : "";
   // Read when a request is ready, which may be long after the click.
   const openingFolder = useRef(false);
   openingFolder.current = !!tasks.opening;
@@ -351,6 +361,7 @@ export default function App() {
   const waitFor = agentBusy || screenQueue.queue?.status === "running" ? "Aguarde o agente"
     : installing ? "Aguarde a instalação" : openingShared ? "Aguarde o app abrir" : "";
   const taskWait = waitFor && `${waitFor} para trocar de tarefa.`;
+  const conflictsWait = code.permissions.length ? "O agente espera uma resposta sua na conversa." : waitFor && `${waitFor} para resolver os conflitos.`;
   // Since the project was entered, whatever was on screen: choosing where it already is counts too.
   const [chosen, setChosen] = useState(false);
   const moved = showProjects || chosen;
@@ -365,6 +376,8 @@ export default function App() {
   // The tasks are of the folder of a project. Without one, and in the copy of an experiment, there is only the conversation.
   const hasTasks = !!workspace?.targetRepoPath && workspace.targetRepoPath !== experiment;
   const inChat = !hasTasks || tasks.panel.view === "conversation" || !!agentPrefillPrompt;
+  const inConflicts = !inChat && tasks.panel.view === "conflicts";
+  const column = "flex min-h-0 flex-1 flex-col [&>.agent-chat]:flex-1";
   // Tokens belongs to Designer: its side panel is the Canvas chat, never the Code one.
   const showTokensChat = inTokens && tokensChatOpen;
   const [tokenFilter, setTokenFilter] = useState("");
@@ -423,10 +436,8 @@ export default function App() {
   }, [inTokens]);
   useEffect(() => {
     if (code.permissions.length) {
-      if (codePage === "components") {
-        setCodePage("browser");
-        tasks.show({ view: "conversation" });
-      }
+      if (codePage === "components") setCodePage("browser");
+      if (codePage === "components" || tasks.panel.view === "conflicts") tasks.show({ view: "conversation" });
       setChatCollapsed(false);
     }
   }, [code.permissions.length]);
@@ -1430,6 +1441,7 @@ export default function App() {
       page?: CodePage;
       attach?: boolean;
       taskKind?: AgentTaskKind;
+      append?: boolean;
     },
   ) => {
     if (refusesRequest()) return;
@@ -1437,6 +1449,7 @@ export default function App() {
     setAgentPrefillOptions({
       attach: options?.attach,
       taskKind: options?.taskKind ?? "general",
+      append: options?.append,
     });
     showView("developer", { codePage: options?.page ?? "browser" });
   };
@@ -1820,10 +1833,10 @@ export default function App() {
             creatingLibrary={isCreatingLibrary}
             onDispatchOps={handleDispatchOps}
           />
-          <CodeSidebar visible={showCodeChat} collapsed={codeChatCollapsed} onCollapsed={setChatCollapsed} content={inChat ? "conversa" : "tarefas"}>
+          <CodeSidebar visible={showCodeChat} collapsed={codeChatCollapsed} onCollapsed={setChatCollapsed} content={inChat ? "conversa" : inConflicts ? "conflitos" : "tarefas"}>
             {(collapseButton) => (
               <>
-                {inChat ? null : tasks.panel.view === "form" ? (
+                {inChat || inConflicts ? null : tasks.panel.view === "form" ? (
                   <TaskForm key={tasks.panel.added ? null : tasks.panel.id} id={tasks.panel.id} controller={tasks} workspace={workspace}
                     docId={selectedDocId} frame={rootFrame} selection={selectedNode} wait={taskWait} start={collapseButton} />
                 ) : (
@@ -1831,36 +1844,41 @@ export default function App() {
                     notice={taskNotice(true, agentBusy, code.permissions.length + Number(screenQueue.queue?.status === "stopped"))} />
                 )}
                 {/* Only hidden: the draft, the scroll and a running answer stay. */}
-                <div className={inChat ? "flex min-h-0 flex-1 flex-col [&>.agent-chat]:flex-1" : "hidden"}>
-                  {inChat && hasTasks && (
-                    <TaskHeader key={workspace.task?.id} task={workspace.task} controller={tasks}
-                      wait={waitFor && `${waitFor} para terminar a tarefa.`} />
+                <div className={inChat || inConflicts ? column : "hidden"}>
+                  {(inChat || inConflicts) && hasTasks && (
+                    <TaskHeader key={workspace.task?.id} task={workspace.task} controller={tasks} wait={waitFor} />
                   )}
-                  <ScreenQueueBar controller={screenQueue} />
-                  <AgentPanel
-                    key={projectScope}
-                    {...chat}
-                    agent={code}
-                    usesShadcn={devServer.selectedTarget?.usesShadcn ?? !!workspace.detectedShadcn}
-                    braidMcp={braidMcp}
-                    defaultsRevision={defaultsRevision}
-                    busyElsewhere={canvas.busy}
-                    blocked={agentsBlocked || codeBlocked}
-                    visible={showCodeChat && !codeChatCollapsed && inChat}
-                    headerStart={inChat && collapseButton}
-                    prefill={agentPrefillPrompt}
-                    prefillOptions={agentPrefillOptions}
-                    onClearPrefill={() => {
-                      setAgentPrefillPrompt(null);
-                      setAgentPrefillOptions(null);
-                    }}
-                    onScreenAttached={reportCodeScreen}
-                    onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
-                    browserOpen={codeBrowserShared}
-                    onMappings={openMappings}
-                    onPlugins={openPlugins}
-                    onOpenTokens={() => openTokens()}
-                  />
+                  {inConflicts && (
+                    <ConflictPanel controller={tasks} wait={conflictsWait} editorLink={codeEditor.link} start={collapseButton}
+                      onAsk={(text) => prepareCodePrompt(text, { page: codePage, attach: false, append: true })} />
+                  )}
+                  <div className={inChat ? column : "hidden"}>
+                    <ScreenQueueBar controller={screenQueue} />
+                    <AgentPanel
+                      key={projectScope}
+                      {...chat}
+                      agent={code}
+                      usesShadcn={devServer.selectedTarget?.usesShadcn ?? !!workspace.detectedShadcn}
+                      braidMcp={braidMcp}
+                      defaultsRevision={defaultsRevision}
+                      busyElsewhere={canvas.busy}
+                      blocked={agentsBlocked || codeBlocked}
+                      visible={showCodeChat && !codeChatCollapsed && inChat}
+                      headerStart={inChat && collapseButton}
+                      prefill={agentPrefillPrompt}
+                      prefillOptions={agentPrefillOptions}
+                      onClearPrefill={() => {
+                        setAgentPrefillPrompt(null);
+                        setAgentPrefillOptions(null);
+                      }}
+                      onScreenAttached={reportCodeScreen}
+                      onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
+                      browserOpen={codeBrowserShared}
+                      onMappings={openMappings}
+                      onPlugins={openPlugins}
+                      onOpenTokens={() => openTokens()}
+                    />
+                  </div>
                 </div>
               </>
             )}

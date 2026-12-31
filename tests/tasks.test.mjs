@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { COPY_GONE, diffRuns, fileIn, fileInProject, isCopyGone, nextAction, projectPathOf, taskNotice, visibleTasks } from "../src/lib/tasks.ts";
+import {
+  conflictRequest, COPY_GONE, differentLayers, differentScreens, diffRuns, fileIn, fileInProject, firstDifferentScreen, isCopyGone,
+  layersOf, nextAction, projectPathOf, taskNotice, visibleTasks,
+} from "../src/lib/tasks.ts";
 
 const task = (id, state) => ({ id, state });
 const inTask = { targetRepoPath: "/tasks/1/Loja", task: { id: "1", title: "Login", projectPath: "/projects/Loja" } };
@@ -21,11 +24,11 @@ test("only the open task has a notice, and a question comes before the work", ()
 });
 
 test("each state has one next step", () => {
-  assert.equal(nextAction(task("a", "draft"), 0), "start");
-  assert.equal(nextAction(task("a", "active"), 0), "conclude");
-  assert.equal(nextAction(task("a", "active"), 2), "resolve");
-  assert.equal(nextAction(task("a", "done"), 0), null);
-  assert.equal(nextAction(task("a", "discarded"), 2), null);
+  assert.equal(nextAction(task("a", "draft"), false), "start");
+  assert.equal(nextAction(task("a", "active"), false), "conclude");
+  assert.equal(nextAction(task("a", "active"), true), "resolve");
+  assert.equal(nextAction(task("a", "done"), false), null);
+  assert.equal(nextAction(task("a", "discarded"), true), null);
 });
 
 test("the copy of a task is never the project", () => {
@@ -68,4 +71,46 @@ test("the refusal of a deleted copy is recognized by the text of the backend", (
   assert.ok(refusal.startsWith(COPY_GONE), refusal);
   assert.ok(isCopyGone(`Invalid input: ${refusal}`));
   assert.ok(!isCopyGone("A cópia desta tarefa tinha sido apagada e foi recriada a partir do branch."));
+});
+
+/** A `.fig` as each reading gives it: with ids of its own for the document. */
+const version = (docId, pages) => {
+  const layer = ({ children = [], ...more }) => ({ docId, instanceRef: { sourceDocId: docId }, ...more, children: children.map(layer) });
+  return { id: docId, pages: pages.map((children) => layer({ id: "0:1", children })) };
+};
+const checkout = { id: "1:1", name: "Checkout", x: 0, y: 0, children: [{ id: "1:2", name: "Total", boundVariables: { a: "1", b: "2" } }, { id: "1:3", name: "Pagar" }] };
+const login = { id: "2:1", name: "Login", x: 500, y: 0 };
+
+test("the first different screen comes in the order of the pages, whatever each reading changes", () => {
+  const task = version("t", [[checkout], [login]]);
+  // The keys of a map come in another order each time, and a frame moved in the page looks the same.
+  const same = { ...checkout, x: 90, children: [{ ...checkout.children[0], boundVariables: { b: "2", a: "1" } }, checkout.children[1]] };
+  assert.equal(firstDifferentScreen(task, version("b", [[same], [login]])), null);
+  const inside = { ...checkout, children: [checkout.children[0], { ...checkout.children[1], name: "Comprar" }] };
+  const base = version("b", [[inside], [{ ...login, name: "Entrar" }]]);
+  assert.equal(firstDifferentScreen(task, base), "1:1");
+  assert.deepEqual(differentScreens(task, base), ["1:1", "2:1"]);
+  // A screen that only one of them has. The ones of the task come first.
+  assert.equal(firstDifferentScreen(task, version("b", [[checkout]])), "2:1");
+  assert.deepEqual(differentScreens(version("t", [[checkout]]), version("b", [[login]])), ["1:1", "2:1"]);
+  // A layer that moved inside the screen is a difference.
+  const moved = { ...checkout, children: [checkout.children[0], { ...checkout.children[1], x: 9 }] };
+  assert.equal(firstDifferentScreen(task, version("b", [[moved], [login]])), "1:1");
+});
+
+test("the layers that differ are counted once each", () => {
+  const frame = (id, screen) => version(id, [[screen]]).pages[0].children[0];
+  const task = frame("t", checkout);
+  assert.equal(layersOf(task).size, 3);
+  assert.equal(differentLayers(task, frame("b", checkout)), 0);
+  // One changed, one that left and one that arrived. The screen that has them did not change by itself.
+  const other = { ...checkout, x: 7, children: [{ ...checkout.children[0], name: "Soma" }, { id: "1:9", name: "Voltar" }] };
+  assert.equal(differentLayers(task, frame("b", other)), 3);
+});
+
+test("the request about the conflicts names the files, the branches and what to do with the markers", () => {
+  const text = conflictRequest(["src/Login.tsx", "src/App.tsx"], "main", "braid/login-1");
+  for (const part of ["- src/Login.tsx\n- src/App.tsx\n", "“main”", "“braid/login-1”", "<<<<<<<", "=======", ">>>>>>>", "git add"]) {
+    assert.ok(text.includes(part), part);
+  }
 });

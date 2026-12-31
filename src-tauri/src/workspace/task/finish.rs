@@ -30,9 +30,13 @@ pub(crate) enum ConflictKind {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Conflict {
     pub path: String,
     pub kind: ConflictKind,
+    /// Whether each side has the file. Choosing one that does not deletes it.
+    pub in_task: bool,
+    pub in_base: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -128,15 +132,13 @@ pub(super) fn draft_of(git: &Git, changes: &Changes) -> AppResult<String> {
     git.text(&["commit-tree", &tree, "-p", "HEAD", "-m", "draft"])
 }
 
-/// The paths that wait for the person or the agent. Empty without an update in progress.
-pub(crate) fn conflicts(git: &Git) -> AppResult<Vec<Conflict>> {
+/// The paths that wait for the person or the agent. `None` without an update in progress.
+pub(crate) fn conflicts(git: &Git) -> AppResult<Option<Vec<Conflict>>> {
     let Some(theirs) = merge_head(git)? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    Ok(unresolved(git, &theirs)?
-        .into_iter()
-        .map(|(conflict, _)| conflict)
-        .collect())
+    let left = unresolved(git, &theirs)?.into_iter();
+    Ok(Some(left.map(|(conflict, _)| conflict).collect()))
 }
 
 /// What only the person settles in an update: a `.fig`, a binary file, or one deleted on a side.
@@ -541,11 +543,11 @@ fn source_of(git: &Git, task: &Task, before: String) -> AppResult<String> {
     Ok(tree)
 }
 
-/// Both sides of a `.fig` in conflict, read in memory.
-pub(crate) fn fig_versions(
-    git: &Git,
-    path: &str,
-) -> AppResult<(ParsedFigDocument, ParsedFigDocument)> {
+/// A version of a `.fig`, and its size in bytes.
+type FigVersion = (ParsedFigDocument, usize);
+
+/// The version of the task and the one of the base of a `.fig` in conflict, read in memory.
+pub(crate) fn fig_versions(git: &Git, path: &str) -> AppResult<(FigVersion, FigVersion)> {
     let found = match merge_head(git)? {
         Some(theirs) => unresolved(git, &theirs)?,
         None => Vec::new(),
@@ -555,7 +557,7 @@ pub(crate) fn fig_versions(
     let Some((_, sides)) = found else {
         return Err(invalid("Este arquivo .fig não está em conflito."));
     };
-    let read = |entry: Option<Entry>| -> AppResult<ParsedFigDocument> {
+    let read = |entry: Option<Entry>| -> AppResult<FigVersion> {
         let (_, object) = entry.ok_or_else(|| invalid("Falta uma das versões do .fig."))?;
         // With the filters, as the file would be on disk.
         let filtered = format!("--path={path}");
@@ -564,19 +566,24 @@ pub(crate) fn fig_versions(
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let (doc, _) =
             parse_fig_bytes_with_archive(&bytes, None, name.into_owned(), role_of(file))?;
-        Ok(doc)
+        Ok((doc, bytes.len()))
     };
-    Ok((read(sides.task)?, read(sides.base)?))
+    let (task, mut base) = (read(sides.task)?, read(sides.base)?);
+    // Its name is the hash of its bytes, and a design can have many megabytes of them.
+    let known = &task.0.images;
+    base.0.images.retain(|hash, _| !known.contains_key(hash));
+    Ok((task, base))
 }
 
 /// Notes in the task the commit of the base that an update brought since `since`: the second
 /// parent of its merge, which tells it even when the base branch was rewritten or deleted.
-pub(crate) fn note_base(store: &Store, git: &Git, id: &str, since: &str) -> AppResult<()> {
+/// `false`: no update brought anything since then.
+pub(crate) fn note_base(store: &Store, git: &Git, id: &str, since: &str) -> AppResult<bool> {
     let range = format!("{since}..HEAD");
     let args = ["rev-list", "-1", "--merges", "--first-parent", &range];
     let merge = git.text(&args)?;
     if merge.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let brought = git.text(&["rev-parse", &format!("{merge}^2")])?;
     store.change(id, |task| {
@@ -585,7 +592,7 @@ pub(crate) fn note_base(store: &Store, git: &Git, id: &str, since: &str) -> AppR
         }
         task.updated_at = Utc::now();
     })?;
-    Ok(())
+    Ok(true)
 }
 
 /// The base branch and its commit.
@@ -905,7 +912,13 @@ fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
             || (kind == ConflictKind::Text
                 && (has_markers(git, &path, &sides)? || staged_markers(git, &path, &sides)?))
         {
-            found.push((Conflict { path, kind }, sides));
+            let conflict = Conflict {
+                path,
+                kind,
+                in_task: sides.task.is_some(),
+                in_base: sides.base.is_some(),
+            };
+            found.push((conflict, sides));
         }
     }
     Ok(found)
@@ -1159,6 +1172,11 @@ mod tests {
             left
         }
 
+        /// The conflicts of an update that is open.
+        fn left(&self) -> Vec<Conflict> {
+            conflicts(&self.git()).unwrap().unwrap()
+        }
+
         fn go_back(&self, request: &str) -> AppResult<String> {
             go_back(&self.git(), &self.task(), request).map(|back| back.0)
         }
@@ -1184,7 +1202,9 @@ mod tests {
         // Not in a commit yet.
         write(&fix.copy, "manual", "x");
         write(&fix.copy, "key.pem", "mine\n");
+        let brought = |since: &str| note_base(&fix.store, &fix.git(), &fix.id, since).unwrap();
         assert!(fix.update().is_empty());
+        assert!(brought(&ours));
         assert!(fix.contains(&ours) && fix.contains(&theirs));
         assert_eq!(fix.read("theirs"), "x");
         assert_eq!(fix.task().base.unwrap().commit, theirs);
@@ -1198,7 +1218,46 @@ mod tests {
         let head = fix.head();
         write(&fix.copy, "later", "x");
         assert!(fix.update().is_empty());
+        assert!(!brought(&head));
         assert_eq!(fix.head(), head);
+    }
+
+    #[test]
+    fn an_update_with_nothing_left_to_choose_is_not_the_same_as_none() {
+        let fix = Fix::new();
+        assert!(conflicts(&fix.git()).unwrap().is_none());
+        let (_, theirs) = fix.diverge();
+        fix.update();
+        assert_eq!(fix.left().len(), 1);
+        // Solved in a terminal, without the commit that ends the merge.
+        write(&fix.copy, "page.txt", "both\n");
+        fix.git().run(&["add", "page.txt"]).unwrap();
+        assert!(fix.left().is_empty());
+        assert!(fix.update().is_empty());
+        assert!(conflicts(&fix.git()).unwrap().is_none());
+        assert!(fix.contains(&theirs));
+    }
+
+    #[test]
+    fn a_conflict_tells_which_side_has_the_file() {
+        let fix = Fix::new();
+        fix.in_copy(&[("page.txt", Some(b"ours\n")), ("gone.txt", None)]);
+        fix.in_base(&[
+            ("page.txt", Some(b"theirs\n")),
+            ("gone.txt", Some(b"changed\n")),
+        ]);
+        let sides = |conflicts: Vec<Conflict>| -> Vec<(String, bool, bool)> {
+            let sides = conflicts.into_iter();
+            sides.map(|it| (it.path, it.in_task, it.in_base)).collect()
+        };
+        let update = [
+            ("gone.txt".into(), false, true),
+            ("page.txt".into(), true, true),
+        ];
+        assert_eq!(sides(fix.update()), update);
+        fs::rename(fix.copy.join("page.txt"), fix.copy.join("moved.txt")).unwrap();
+        fix.git().run(&["add", "page.txt"]).unwrap();
+        assert!(sides(fix.left()).contains(&("moved.txt".into(), false, false)));
     }
 
     #[test]
@@ -1313,7 +1372,8 @@ mod tests {
                 ]
             );
             assert_eq!(settle(&fix.git(), &fix.task()).unwrap().len(), 2);
-            let (task, base) = fig_versions(&fix.git(), "A.fig").unwrap();
+            let ((task, size), (base, _)) = fig_versions(&fix.git(), "A.fig").unwrap();
+            assert_eq!(size, mine.len());
             assert_eq!(task.pages[0].children[0].name, "mine");
             assert_eq!(base.pages[0].children[0].name, "theirs");
             assert!(fig_versions(&fix.git(), "gone.txt").is_err());
@@ -1332,6 +1392,19 @@ mod tests {
             assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
             assert_eq!(fix.read(LOCAL), "SECRET=1\n");
         }
+    }
+
+    #[test]
+    fn a_picture_that_both_versions_have_is_sent_once() {
+        let fix = Fix::new();
+        let design = include_bytes!("../../../tests/fixtures/figma/laranjapay.fig");
+        // What comes after the end of a ZIP is not read.
+        let edited = |end: u8| [design.as_slice(), &[end]].concat();
+        fix.in_copy(&[("A.fig", Some(&edited(1)))]);
+        fix.in_base(&[("A.fig", Some(&edited(2)))]);
+        fix.update();
+        let ((task, _), (base, _)) = fig_versions(&fix.git(), "A.fig").unwrap();
+        assert_eq!((task.images.len(), base.images.len()), (1, 0));
     }
 
     #[test]
@@ -1507,7 +1580,7 @@ mod tests {
 
     /// Takes `side` of every conflict and ends the update.
     fn take(fix: &Fix, side: Side) {
-        for conflict in conflicts(&fix.git()).unwrap() {
+        for conflict in conflicts(&fix.git()).unwrap().unwrap_or_default() {
             let lost = choose(&fix.git(), &fix.task(), &conflict.path, side, false).unwrap();
             assert!(lost.is_empty(), "{lost:?}");
         }
@@ -1568,7 +1641,7 @@ mod tests {
         fs::rename(fix.copy.join("page.txt"), fix.copy.join("moved.txt")).unwrap();
         let waits = [("moved.txt", ConflictKind::Text)];
         assert_eq!(listed(&settle(&fix.git(), &fix.task()).unwrap()), waits);
-        assert_eq!(listed(&conflicts(&fix.git()).unwrap()), waits);
+        assert_eq!(listed(&fix.left()), waits);
         let edited = || choose(&fix.git(), &fix.task(), "moved.txt", Side::Edited, false);
         assert_refused(edited(), "marcas");
         // No side has it: taking one deletes what is there.
@@ -1921,7 +1994,7 @@ mod tests {
         assert!(edited("t.txt").is_err());
         write(&fix.copy, "t.txt", page("both"));
         fs::remove_file(fix.copy.join("m.txt")).unwrap();
-        for conflict in conflicts(&fix.git()).unwrap() {
+        for conflict in fix.left() {
             edited(&conflict.path).unwrap();
         }
         assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
@@ -2275,7 +2348,7 @@ mod tests {
         writable(0o700);
         assert!(results.iter().all(Result::is_err), "{results:?}");
         assert!(snapshot(&fix) == before);
-        assert_eq!(listed(&conflicts(&fix.git()).unwrap()), waits);
+        assert_eq!(listed(&fix.left()), waits);
         assert_eq!(listed(&settle(&fix.git(), &fix.task()).unwrap()), waits);
 
         take(&fix, Side::Base);
@@ -2301,7 +2374,7 @@ mod tests {
         assert!(on_disk() == theirs);
         assert_eq!(take(Side::Task, false).unwrap(), ["A.fig"]);
         assert!(on_disk() == theirs);
-        assert_eq!(conflicts(&fix.git()).unwrap().len(), 1);
+        assert_eq!(fix.left().len(), 1);
         assert!(take(Side::Task, true).unwrap().is_empty());
         assert!(on_disk() == mine);
         assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
@@ -2324,7 +2397,7 @@ mod tests {
         let args = ["update-index", "--index-info"];
         git.run_with(&args, sides.concat().as_bytes(), None)
             .unwrap();
-        assert_eq!(conflicts(&fix.git()).unwrap().len(), 2);
+        assert_eq!(fix.left().len(), 2);
         // Also with what was changed during the update.
         write(&fix.copy, "A.fig", fig("edited"));
         take(&fix, Side::Task);
@@ -2396,7 +2469,7 @@ mod tests {
         assert!(finished.request.is_none());
         assert_eq!(fix.head(), head);
         assert_eq!(
-            listed(&conflicts(&fix.git()).unwrap()),
+            listed(&fix.left()),
             [
                 ("A.fig", ConflictKind::Fig),
                 ("deleted", ConflictKind::Choice),

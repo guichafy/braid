@@ -8,7 +8,7 @@ interface Props {
   collapsed: boolean;
   onCollapsed: (collapsed: boolean) => void;
   /** What is in it now, for the names of the buttons. */
-  content: "conversa" | "tarefas";
+  content: "conversa" | "conflitos" | "tarefas";
   /** Receives the button that collapses, to be shown in the header of what is in it. */
   children: (collapseButton: ReactNode) => ReactNode;
 }

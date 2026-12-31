@@ -57,6 +57,8 @@ import { ComparisonDetails, makeReference, selectionSize, visualChange } from ".
 export interface AgentPrefillOptions {
   attach?: boolean;
   taskKind?: AgentTaskKind;
+  /** Goes after the text that is in the field, which keeps what it asks for. */
+  append?: boolean;
 }
 
 interface Props {
@@ -526,11 +528,14 @@ export function AgentPanel({
     setAppAttach(attachment === undefined ? null : { attach: attachment, layer: layerKey });
     // The person asked for it with an action about this screen, such as **Implementar**.
     if (attachment && (!library || taskKind === "design_diff")) setChosenLayer(layerKey);
+    setPendingTaskKind(taskKind);
+    show(text, caret);
+  }
+  function show(text: string, caret?: "end") {
     setTab("chat");
     setPresets(false);
     setContext(false);
     setDraft(text);
-    setPendingTaskKind(taskKind);
     requestAnimationFrame(() => {
       input.current?.focus();
       if (caret === "end") {
@@ -543,8 +548,12 @@ export function AgentPanel({
   useEffect(() => {
     // An empty text only takes the person to the field.
     if (prefill != null) {
-      // Without a choice of its own, a text follows what the person ticked.
-      edit(prefill, prefillOptions?.taskKind ?? "general", undefined, prefillOptions?.attach);
+      if (prefillOptions?.append && draft.trim()) {
+        show(draft.includes(prefill) ? draft : `${draft.trimEnd()}\n\n${prefill}`, "end");
+      } else {
+        // Without a choice of its own, a text follows what the person ticked.
+        edit(prefill, prefillOptions?.taskKind ?? "general", undefined, prefillOptions?.attach);
+      }
       onClearPrefill?.();
     }
   }, [prefill, prefillOptions, onClearPrefill]);
