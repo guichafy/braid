@@ -278,9 +278,10 @@ async fn in_copy<T: Send + 'static>(
 pub(crate) async fn update_task(state: State<'_, ManagedAppState>) -> AppResult<Updated> {
     let conflicts = in_copy(&state, |store, task, git, ws| {
         switch::reload(ws, "atualizar a tarefa", || {
+            let since = git.text(&["rev-parse", "HEAD"])?;
             let conflicts = finish::update(git, task)?;
             // Before the documents are read: a failure there must not lose what was brought.
-            finish::note_base(store, git, &task.id)?;
+            finish::note_base(store, git, &task.id, &since)?;
             Ok(conflicts)
         })
     })
@@ -309,8 +310,9 @@ pub(crate) async fn resolve_task_conflict(
             if !lost.is_empty() {
                 return Ok((lost, finish::conflicts(git)?));
             }
+            let since = git.text(&["rev-parse", "HEAD"])?;
             let conflicts = finish::settle(git, task)?;
-            finish::note_base(store, git, &task.id)?;
+            finish::note_base(store, git, &task.id, &since)?;
             Ok((lost, conflicts))
         })
     })

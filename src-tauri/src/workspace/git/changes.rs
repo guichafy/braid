@@ -1,7 +1,10 @@
 //! What changed in the work tree, what of it never goes into a commit, and saving the rest.
 
 use super::{invalid, Git};
-use crate::{acp::files::scoped_entry, error::AppResult};
+use crate::{
+    acp::files::scoped_entry,
+    error::{AppError, AppResult},
+};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -144,6 +147,67 @@ pub(crate) fn working_tree(git: &Git, changes: &Changes) -> AppResult<String> {
     tree(git, &reset, paths, scan.head)
 }
 
+/// The files that `commit` would take with the conflict markers of a merge in them.
+pub(crate) fn with_markers(git: &Git) -> AppResult<Vec<String>> {
+    marked_in(git, &scan(git)?)
+}
+
+fn marked_in(git: &Git, scan: &Scan) -> AppResult<Vec<String>> {
+    // The first commit takes the files of the project as they are.
+    if !scan.head {
+        return Ok(Vec::new());
+    }
+    // In a merge, also what came with the base.
+    let had: &[&str] = if scan.merging {
+        &["HEAD", "MERGE_HEAD"]
+    } else {
+        &["HEAD"]
+    };
+    let mut found = Vec::new();
+    for (path, gone) in &scan.paths {
+        let file = git.root.join(path);
+        if *gone || !file.symlink_metadata().is_ok_and(|found| found.is_file()) {
+            continue;
+        }
+        if closes_conflict(&std::fs::read(file)?) && !any_closes_conflict(git, had, path)? {
+            found.push(path.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the file at `path` of one of these commits has such a line.
+pub(crate) fn any_closes_conflict(git: &Git, revs: &[&str], path: &str) -> AppResult<bool> {
+    for rev in revs {
+        let file = format!("{rev}:{path}");
+        let found = git.ask(&["rev-parse", "--verify", "--quiet", &file])?;
+        if found.is_some() && closes_conflict(&git.run(&["cat-file", "blob", &file])?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A line that closes a conflict: `>>>>>>> <commit>`, with `:<path>` after it in a rename.
+fn closes_conflict(content: &[u8]) -> bool {
+    content.split(|byte| *byte == b'\n').any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let marks = line.iter().take_while(|byte| **byte == b'>').count();
+        let Some(label) = line[marks..].strip_prefix(b" ").filter(|_| marks >= 7) else {
+            return false;
+        };
+        let id = label.iter().take_while(|byte| byte.is_ascii_hexdigit()).count();
+        matches!(id, 40 | 64) && matches!(label.get(id), None | Some(b':'))
+    })
+}
+
+pub(crate) fn marked_refusal(names: &[String]) -> AppError {
+    invalid(&format!(
+        "Nada foi salvo: estes arquivos ainda têm marcas de conflito de uma atualização: {}. Resolva as marcas, ou peça isso ao agente, e tente de novo.",
+        names.join(", ")
+    ))
+}
+
 /// `None` with nothing to save. Finishes a merge when there is one.
 pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>> {
     let scan = scan(git)?;
@@ -151,6 +215,10 @@ pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>> {
         return Err(invalid(
             "Há arquivos em conflito. Resolva o conflito antes de salvar.",
         ));
+    }
+    let marked = marked_in(git, &scan)?;
+    if !marked.is_empty() {
+        return Err(marked_refusal(&marked));
     }
     update(git, &scan.reset, scan.paths.iter(), None)?;
     if !scan.merging && git.ask(&["diff", "--cached", "--quiet"])?.is_some() {

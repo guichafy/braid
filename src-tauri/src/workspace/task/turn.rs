@@ -1,7 +1,7 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
 use super::{
-    finish::{merging, note_base, settle_as, unfinished},
+    finish::{note_base, settle_as, unfinished},
     switch::save_documents,
     Request, Store, Task,
 };
@@ -84,7 +84,11 @@ pub(crate) fn begin(state: &ManagedAppState) -> AppResult<Option<Before>> {
     let (_, task, git) = open(state, &id)?;
     let branch = task.branch.clone();
     let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem um branch."))?;
-    if current_branch(&git)?.as_ref() == Some(&branch) && !unfinished(&git)? {
+    // With markers left, the request is for the agent to solve them, and `finish` tells.
+    if current_branch(&git)?.as_ref() == Some(&branch)
+        && !unfinished(&git)?
+        && changes::with_markers(&git)?.is_empty()
+    {
         changes::commit(&git, "Save manual edits")?;
     }
     // Of the branch, whatever is checked out: what the request made starts there.
@@ -141,14 +145,11 @@ pub(crate) fn finish(
         // Only to tell the person: it does not stop the commit.
         finished.withheld = changes::withheld_names(&git).unwrap_or_default();
         // In an update, a file that still has a conflict is never committed.
-        let updating = merging(&git)?;
         let left = settle_as(&git, &task, &message)?;
         if left.is_empty() {
             changes::commit(&git, &message)?;
-            if updating {
-                if let Err(error) = note_base(&store, &git, &before.id) {
-                    warnings.push(format!("A tarefa não registrou a base trazida. {error}"));
-                }
+            if let Err(error) = note_base(&store, &git, &before.id, &before.commit) {
+                warnings.push(format!("A tarefa não registrou a base trazida. {error}"));
             }
         } else {
             let names: Vec<&str> = left.iter().map(|conflict| conflict.path.as_str()).collect();
