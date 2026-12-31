@@ -1,6 +1,8 @@
 //! The only place where Braid runs Git in the person's repository. The open folder may be
 //! untrusted, so nothing its configuration names can run; the person's global one still counts.
 
+pub(crate) mod changes;
+
 use crate::{
     dev_server::runner::{resolve_binary_outside_repo, signal_process_group},
     error::{AppError, AppResult},
@@ -30,6 +32,8 @@ const OVERRIDES: &[&str] = &[
     NO_HOOKS,
     "core.fsmonitor=false",
     "commit.gpgSign=false",
+    // `commit` would otherwise diff, and run a textconv of the repository, to fill the message.
+    "commit.verbose=false",
     // Both would otherwise run `gpg.program` in `merge` and `log`.
     "merge.verifySignatures=false",
     "log.showSignature=false",
@@ -365,19 +369,19 @@ fn failed() -> AppError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::{fs, path::PathBuf, time::Instant};
 
     /// A repository and a HOME of its own, so the machine's Git configuration does not count.
-    struct Project {
+    pub(super) struct Project {
         _temp: tempfile::TempDir,
-        root: PathBuf,
-        home: PathBuf,
+        pub(super) root: PathBuf,
+        pub(super) home: PathBuf,
     }
 
     impl Project {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let temp = tempfile::tempdir().unwrap();
             let base = temp.path().canonicalize().unwrap();
             let (root, home) = (base.join("project"), base.join("home"));
@@ -397,11 +401,11 @@ mod tests {
             project
         }
 
-        fn open(&self) -> AppResult<Git> {
+        pub(super) fn open(&self) -> AppResult<Git> {
             Git::open_in(&self.root, Some(self.home.clone().into()), None)
         }
 
-        fn configure(&self, text: &str) {
+        pub(super) fn configure(&self, text: &str) {
             let path = self.root.join(".git/config");
             let config = fs::read_to_string(&path).unwrap();
             fs::write(path, format!("{config}\n{text}\n")).unwrap();
@@ -576,7 +580,7 @@ mod tests {
     }
 
     /// A commit with the given files of the project, so that other tests have a history.
-    fn commit(git: &Git, message: &str) {
+    pub(super) fn commit(git: &Git, message: &str) {
         git.run(&["add", "."]).unwrap();
         git.run(&["commit", "--quiet", "-m", message]).unwrap();
     }
