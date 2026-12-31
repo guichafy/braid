@@ -166,6 +166,19 @@ pub(crate) fn profiles_saved(ws: &mut WorkspaceState) {
     });
 }
 
+/// Whether a choice of theme is only in memory. One that was undone is not.
+pub(crate) fn has_unsaved_theme(ws: &WorkspaceState) -> bool {
+    let coded = current::code_style(ws);
+    ws.pending_theme_references.iter().any(|((_, id), pending)| {
+        let profile = ws.design_systems.profiles.iter().find(|profile| profile.id == *id);
+        pending.style.as_ref().is_some_and(|style| *style != coded)
+            || profile.is_some_and(|profile| {
+                let tokens = &profile.reference_tokens;
+                pending.changes.iter().any(|edit| edit.before.as_ref() != reference_value(tokens, edit))
+            })
+    })
+}
+
 pub(super) fn pending_style(ws: &WorkspaceState) -> Option<&str> {
     let key = (ws.target_repo_path.clone(), ws.design_systems.active_id.clone());
     ws.pending_theme_references.get(&key)?.style.as_deref()

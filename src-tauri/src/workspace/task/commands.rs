@@ -493,19 +493,20 @@ async fn end(
     let project = project(state)?;
     let (folder, chosen) = (project.clone(), keep.clone());
     let workspace = state.workspace.clone();
-    let (task, asked, open, warning, mut failed) = blocking(move || {
+    let (task, asked, open, mut warnings, mut failed) = blocking(move || {
         // Held to the end, as in `in_copy`.
         let mut ws = workspace.lock();
         let store = Store::local()?;
         let task = of_project(&store, &id, &folder)?;
         let asked = conclude::leftovers(&task, &chosen)?;
         let (task, warning) = finish(&store, task, &mut ws)?;
+        let mut warnings = Vec::from_iter(warning);
+        warnings.extend(switch::forget_theme(&mut ws, &task));
         // Before the library reads the folder of the project.
         let failed = conclude::take_origins(&store, &task).err();
-        Ok((task, asked, open_id(&ws) == Some(id), warning, failed))
+        Ok((task, asked, open_id(&ws) == Some(id), warnings, failed))
     })
     .await?;
-    let mut warnings = Vec::from_iter(warning);
     if open {
         match open_folder(app, state, project, None).await {
             Ok(more) => warnings.extend(more),

@@ -87,7 +87,7 @@ Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a
 
 ## Concluir
 
-**Concluir** mostra os arquivos, a diferença e o que se perde. Se a branch de origem mudou, o Braid atualiza a tarefa antes. O resultado é um só commit nessa branch, na pasta do projeto, com o título da tarefa. Os commits intermediários não vão junto, nem as mudanças nos [arquivos que ficam fora do commit](#o-que-fica-fora-do-commit). Uma tarefa que não muda nenhum outro arquivo não gera commit.
+**Concluir** mostra os arquivos, a diferença e o que se perde. Se a branch de origem mudou, o Braid atualiza a tarefa antes. O resultado é um só commit nessa branch, na pasta do projeto, com o título da tarefa. Os commits intermediários não vão junto, nem as mudanças nos [arquivos que ficam fora do commit](#o-que-fica-fora-do-commit). Um tema que ainda não foi [sincronizado com o código](temas-e-formulas.md#sincronizar-com-o-código-do-projeto) da tarefa também fica de fora. Uma tarefa que não muda nenhum outro arquivo não gera commit.
 
 - A pasta precisa estar na branch de origem, sem merge, rebase, cherry-pick ou revert pela metade, e com os `.fig` dela salvos. Essa branch também não pode estar aberta em outro worktree.
 - O que você mudou na pasta em outros arquivos continua lá. Se a tarefa for trocar um arquivo que tem outra versão só na pasta, nada muda, e o Braid cita o arquivo.
