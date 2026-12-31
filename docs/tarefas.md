@@ -12,11 +12,11 @@ As tarefas ficam no painel esquerdo de **Tarefas**. **Conversa livre**, no fim d
    - **Salvar e continuar**, se há um `.fig` da pasta por salvar.
    - As alterações sem commit: **Levar para a tarefa** ou **Começar sem elas**. Nos dois casos, a pasta não muda.
    - **Arquivos locais para copiar**: arquivos que o Git ignora ou que o Braid não põe em commit, como um `.env.local`. Só vai o que você marcar. A lista só tem arquivos que não estão na branch: um `.env` que já está no Git vai na versão do último commit.
-3. O Braid cria a branch `braid/<título>-<id>` a partir da branch em que a pasta está, faz a cópia e abre a tarefa.
+3. O Braid cria a branch `braid/<título>-<id>` a partir da branch em que a pasta está, faz a cópia e abre a tarefa. Essa branch de origem é a **base** da tarefa, como as telas dizem.
 
 ### Levar o que a conversa livre mudou
 
-Depois de um pedido da **Conversa livre** que mudou arquivos, o chat mostra **Criar tarefa com estas alterações**. O botão abre um rascunho em branco, e **Começar** já vem com **Levar para a tarefa** marcado. Vai tudo o que está sem commit na pasta, e não só o que aquele pedido mudou. Se você salvar o rascunho para começar depois, a tela volta a perguntar.
+Depois de um pedido da **Conversa livre** que mudou arquivos, o chat mostra **Criar tarefa com estas alterações**. O botão abre um rascunho em branco, ou o de **Nova tarefa** que ainda tem texto por salvar, e **Começar** já vem com **Levar para a tarefa** marcado. Vai tudo o que está sem commit na pasta, e não só o que aquele pedido mudou. Se você salvar o rascunho para começar depois, a tela volta a perguntar.
 
 ### A cópia
 
@@ -26,7 +26,7 @@ A cópia ocupa espaço em disco e não vem com `node_modules`: ela instala as pr
 
 **App**, **Arquivos** e **Designer** passam a mostrar a cópia. O botão **Tarefas**, acima da conversa, volta à lista sem fechar a tarefa.
 
-Abrir uma tarefa ou a **Conversa livre**, concluir e descartar param o app que está rodando. O da outra pasta não sobe sozinho, nem com as dependências já instaladas: use **Rodar projeto**.
+Abrir uma tarefa ou a **Conversa livre** para o app que está rodando, e concluir ou descartar a tarefa aberta também. O da outra pasta não sobe sozinho, nem com as dependências já instaladas: use **Rodar projeto**.
 
 Ao abrir o projeto de novo, o Braid começa na **Conversa livre**. Clique na tarefa para voltar a ela. As conversas dela ficam em **Conversas recentes**, uma lista em **Tarefas** e outra em **Designer**.
 
