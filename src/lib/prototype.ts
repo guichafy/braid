@@ -147,7 +147,7 @@ function resolveAction(screen: FigNode, layerId: string, link: PrototypeLink, do
       return "A tela de destino não foi encontrada nesta página.";
   } else if (action === SCROLL_TO) {
     if (!destinationId || destinationId === screen.id || !contains(screen, destinationId))
-      return "A camada de destino não foi encontrada nesta tela.";
+      return `A camada de destino não foi encontrada na tela “${screen.name}”.`;
   } else if (action === SWAP) {
     hostId = swapHost(screen, layerId, destinationId ?? "", doc);
     if (!hostId) return "A variante de destino não está neste componente.";
@@ -201,14 +201,20 @@ function answersTo(link: PrototypeLink, key: KeyPress): boolean {
   return pressed.size === new Set(link.keyCodes).size && link.keyCodes!.every((code) => pressed.has(code));
 }
 
-export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink, doc: Components): string {
+/**
+ * The player gives its `playback`, because the screens and overlays already open decide where a sequence leads.
+ * `frames` keeps the screens found by the other links of the same analysis.
+ */
+export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink, doc: Components, playback = start(screen.id),
+  frames = new Map<string, FigNode | null>()): string {
   if (!TRIGGERS.includes(link.trigger) || (TEMPORARY.includes(link.trigger) && link.action !== SWAP))
     return "Este gatilho não funciona com a ação durante a reprodução.";
   const unknownKey = keyWarning(link);
   if (unknownKey) return unknownKey;
-  const inspect = (item: PrototypeLink, screenId = screen.id) => {
-    const active = screenId === screen.id ? screen : screensOf(doc).find((s) => s.id === screenId);
-    const resolved = resolveAction(active ?? screen, layer.id, item, doc);
+  const inspect = (item: PrototypeLink, state?: Playback) => {
+    const key = state && JSON.stringify([state.overlays.at(-1)?.screenId ?? state.current, state.variants]);
+    if (key && !frames.has(key)) frames.set(key, shownScreen(doc, state));
+    const resolved = resolveAction((key && frames.get(key)) || screen, layer.id, item, doc);
     if (typeof resolved === "string") return resolved;
     const { action, transition, durationMs } = item;
     if (action === OPEN_URL) return addressOf(item) ? "" : "O endereço deste link não pode ser aberto. Use http ou https, sem usuário e senha.";
@@ -217,12 +223,13 @@ export function linkWarning(screen: FigNode, layer: FigNode, link: PrototypeLink
     if (!supportsTransition(item)) return "Esta transição usa Dissolver.";
     return supportsEasing(item) ? "" : "Esta curva usa Desacelerar.";
   };
-  return hasStateActions(link) ? stateWarnings(doc, link, start(screen.id), follow, inspect) : inspect(link);
+  return hasStateActions(link) ? stateWarnings(doc, link, playback, follow, inspect) : inspect(link);
 }
 
-export function prototypeWarnings(screen: FigNode, doc: Components): string[] {
+export function prototypeWarnings(screen: FigNode, doc: Components, playback?: Playback): string[] {
+  const frames = new Map<string, FigNode | null>();
   return visibleLayers(screen).flatMap((layer) => (layer.interactions ?? []).flatMap((link, index) => {
-    const warning = linkWarning(screen, layer, link, doc);
+    const warning = linkWarning(screen, layer, link, doc, playback, frames);
     return warning ? [`${layer.name} · Ligação ${index + 1}. ${warning}`] : [];
   }));
 }

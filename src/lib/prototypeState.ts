@@ -53,7 +53,7 @@ function targetVariable(action: Kiwi) {
 
 /** Inspect every branch without evaluating it or changing which branch playback takes. `follow` moves as playback does. */
 export function stateWarnings(doc: Components, link: PrototypeLink, from: Playback,
-  follow: (state: Playback, link: PrototypeLink) => Playback, inspect: (action: PrototypeLink, screenId: string) => string): string {
+  follow: (state: Playback, link: PrototypeLink) => Playback, inspect: (action: PrototypeLink, state: Playback) => string): string {
   const warnings = new Set<string>();
   let refs: ReturnType<typeof environment> | undefined;
   const references = () => refs ??= environment(doc, { values: {}, modes: {} });
@@ -103,7 +103,7 @@ export function stateWarnings(doc: Components, link: PrototypeLink, from: Playba
         budget -= states.length - 1;
         if (budget < 0) return;
         for (const state of states) {
-          const issue = inspect(nav, state.overlays.at(-1)?.screenId ?? state.current);
+          const issue = inspect(nav, state);
           if (issue) warnings.add(path + issue);
         }
         states = states.map((state) => follow(state, nav));
