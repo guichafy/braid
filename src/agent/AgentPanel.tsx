@@ -382,7 +382,7 @@ function TurnMessage({
             <span className="block">Skills no pedido · {result.appliedSkills.join(", ")}</span>
           )}
           {result.warnings.map((w) => (
-            <span key={w} className="text-warning">
+            <span key={w} className="block text-warning">
               {w}
             </span>
           ))}
@@ -564,7 +564,8 @@ export function AgentPanel({
       const log = stream.current;
       log.scrollTop = !turns.length ? 0 : follow.current ? log.scrollHeight : scrollTop.current;
     }
-  }, [turns, tab, permissions, visible]);
+    // The card of a request grows when the task is read again.
+  }, [turns, tab, permissions, visible, tasks.current]);
 
   function edit(text: string, taskKind: AgentTaskKind = "general", caret?: "end", attachment?: boolean) {
     // Every new text replaces the draft, and with it what the previous one asked for.

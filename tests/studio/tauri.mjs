@@ -3154,9 +3154,11 @@ export function installTauri() {
           if (window.agentError) throw window.agentError;
           // `window.commits`: what each request of a task leaves, in order. Without one, it changed nothing.
           let committed = null;
+          let warnings = [];
           if (workspace.task) {
             const task = taskOf(workspace.task.id);
-            const { title = task.title, files = [], withheld = [] } = window.commits?.shift() ?? {};
+            const { title = task.title, files = [], withheld = [], ...left } = window.commits?.shift() ?? {};
+            warnings = left.warnings ?? warnings;
             committed = { request: files.length ? crypto.randomUUID() : null, title, files, withheld };
             if (committed.request) {
               task.requests.push({ id: committed.request, area: mode, title, before: "0".repeat(40), after: "1".repeat(40), undone: false });
@@ -3165,7 +3167,7 @@ export function installTauri() {
           return {
             // A task has its commits in place of the restore point.
             checkpoint: mode === "code" && !committed ? window.checkpoint : null, task: committed,
-            model: "modelo-" + mode, appliedSkills: [], stopReason: stopped ? "cancelled" : empty ? "empty_response" : "end_turn", warnings: [],
+            model: "modelo-" + mode, appliedSkills: [], stopReason: stopped ? "cancelled" : empty ? "empty_response" : "end_turn", warnings,
             tokenBaseline: String(args.taskKind).startsWith("tokens_") ? window.mockTokenBaseline ?? null : null,
             activity: { completedTools: 0, failedTools: 0, filesWritten: [] }, screenshot: null,
             ...(current.devtoolsAttached && window.saveCapture ? {
