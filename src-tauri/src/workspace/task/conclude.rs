@@ -3,7 +3,7 @@
 
 use super::{
     finish::{
-        above, beneath, commit_of, commit_of_reference, delete_file, draft_of, found_at,
+        above, beneath, commit_of, commit_of_reference, delete_file, draft_of, draft_on, found_at,
         is_ancestor, note_base, on_branch, unfinished, update,
     },
     local_files::{self, Left, Lost},
@@ -335,12 +335,17 @@ fn taken(git: &Git, task: &Task, content: String) -> AppResult<Taken> {
             withheld,
         });
     };
-    let (clean, merged) = git.merge_tree(&content, &tip)?;
-    let (merged, withheld) = keep_base(git, &tip, &merged)?;
+    let fork = String::from_utf8_lossy(&fork).trim_end().to_owned();
+    let (clean, merged, mut withheld) = merge_apart(git, &fork, &content, &tip)?;
+    // Not the ones that are now as in the base.
+    let differs = changes::withheld_between(git, &tip, &content)?;
+    withheld.retain(|path| differs.contains_key(path));
+    // Also what the base put in a withheld place, such as a file that it renamed.
+    let (merged, others) = keep_base(git, &tip, &merged)?;
+    withheld.extend(others);
     let (from, to) = if clean {
         (tip.clone(), merged.clone())
     } else {
-        let fork = String::from_utf8_lossy(&fork).trim_end().to_owned();
         let (to, _) = keep_base(git, &fork, &content)?;
         (fork, to)
     };
@@ -351,6 +356,25 @@ fn taken(git: &Git, task: &Task, content: String) -> AppResult<Taken> {
         to,
         withheld,
     })
+}
+
+/// Merges `tip`, of the base, into the commit `content` of a task, without what the task changed
+/// since `fork` in the files that Braid withholds: where the base renamed one, Git would take the
+/// change to the new name, which may be an ordinary one. Answers whether there is no conflict, the
+/// tree, and the names of those files.
+pub(super) fn merge_apart(
+    git: &Git,
+    fork: &str,
+    content: &str,
+    tip: &str,
+) -> AppResult<(bool, String, Vec<String>)> {
+    let (tree, apart) = keep_base(git, fork, content)?;
+    let (clean, merged) = if apart.is_empty() {
+        git.merge_tree(&[], content, tip)?
+    } else {
+        git.merge_tree(&[], &draft_on(git, &tree, content)?, tip)?
+    };
+    Ok((clean, merged, apart))
 }
 
 /// The tree that a conclusion of `result` makes in `base`, and the files that stay in it as in the
@@ -411,7 +435,6 @@ fn compare(
 ) -> AppResult<()> {
     let git = &places.folder;
     let Taken { content, .. } = taken;
-    // Not the tree of the two, whose conflicts have the id of a draft, another one each time.
     let tip = taken.merged.as_ref().map(|(tip, _)| tip);
     seen.push(format!("{tip:?} {}", tree_of(git, content)?));
     if let (Some((tip, merged)), Some(base)) = (&taken.merged, &task.base) {
@@ -1364,6 +1387,33 @@ mod tests {
             git.run(&["update-ref", "HEAD", &commit]).unwrap();
         }
 
+        /// A rename in the base, and nothing else.
+        fn moved(&self, from: &str, to: &str) {
+            let git = self.folder();
+            git.run(&["mv", from, to]).unwrap();
+            git.run(&["commit", "--quiet", "-m", "moved"]).unwrap();
+        }
+
+        /// Takes one side of the only file in conflict, and ends the update.
+        fn settle(&self, path: &str, side: finish::Side) {
+            let (git, task) = (self.in_copy(), self.task());
+            let left = finish::conflicts(&git, &task).unwrap().unwrap();
+            let left: Vec<&str> = left.iter().map(|left| left.path.as_str()).collect();
+            assert_eq!(left, [path]);
+            let lost = finish::choose(&git, &task, path, side, &[path.into()]).unwrap();
+            assert!(lost.is_empty(), "{lost:?}");
+            assert!(finish::settle(&git, &task).unwrap().is_empty());
+        }
+
+        /// No commit of the base and no file of the folder has the secret.
+        fn has_no(&self, secret: &str, files: &[&str]) {
+            let log = self.folder().text(&["log", "-p", "--format="]).unwrap();
+            assert!(!log.contains(secret), "{log}");
+            for file in files {
+                assert!(!read(self.root(), file).contains(secret), "{file}");
+            }
+        }
+
         /// A request in which the agent does `work`.
         fn request(&self, work: impl FnOnce(&Git)) -> turn::Finished {
             let mut ws = WorkspaceState::empty();
@@ -1780,10 +1830,7 @@ mod tests {
         write(&fix.copy, "page.txt", "task\n");
         fix.in_base("page.txt", "base\n");
         let before = fix.state(fix.root());
-        // The same review, although a draft of another second has another id.
-        let revision = fix.review().revision;
-        std::thread::sleep(std::time::Duration::from_millis(1_100));
-        let error = fix.conclude_at(&revision).err().unwrap().to_string();
+        let error = fix.conclude().err().unwrap().to_string();
         assert!(error.contains("page.txt"), "{error}");
         let after = fix.state(fix.root());
         assert_eq!((&after.0, &after.1), (&before.0, &before.1));
@@ -2537,6 +2584,169 @@ mod tests {
         assert_eq!(fix.conclusion(), ["page.txt"]);
         assert_eq!(read(fix.root(), "key.pem"), "newer\n");
         assert_eq!(read(fix.root(), "new.env"), "A=1\n");
+    }
+
+    #[test]
+    fn a_rename_in_the_base_never_takes_a_secret_to_an_ordinary_name() {
+        use finish::Side;
+        for (old, new) in [(".env", ".env.example"), ("key.pem", "key.txt")] {
+            for side in [Side::Task, Side::Base] {
+                let fix = Fix::new();
+                fix.in_base(old, "A=1\nB=2\nC=3\n");
+                finish::update(&fix.in_copy(), &fix.task()).unwrap();
+                fix.request(|_| {
+                    write(&fix.copy, old, "A=1\nB=2\nC=3\nTOKEN=x9\n");
+                    fix.by_hand(&[old]);
+                });
+                let second = fix.request(|_| write(&fix.copy, "page.txt", "task\n"));
+                fix.moved(old, new);
+                // The new name, as the base has it, and the other file.
+                let check = |withheld: &[&str]| {
+                    let review = fix.review();
+                    assert_eq!(names(&review.files), ["page.txt"]);
+                    assert_eq!(review.withheld, withheld);
+                    assert!(!review.diff.contains("x9"), "{}", review.diff);
+                    assert_eq!(left(&review).len(), withheld.len());
+                };
+                check(&[old]);
+                let error = fix.conclude().err().unwrap().to_string();
+                assert!(error.contains(&format!(": {old}.")), "{error}");
+                fix.settle(old, side);
+                assert_eq!(read(&fix.copy, new), "A=1\nB=2\nC=3\n");
+                let kept: &[&str] = if side == Side::Task { &[old] } else { &[] };
+                check(kept);
+
+                // Undoing a request puts together the files before it and the base.
+                let request = second.request.unwrap();
+                let (git, task) = (fix.in_copy(), fix.task());
+                let (_, stays) = finish::go_back(&git, &task, &request).unwrap();
+                assert!(stays.is_empty(), "{stays:?}");
+                assert_eq!(read(&fix.copy, new), "A=1\nB=2\nC=3\n");
+                assert_eq!(read(&fix.copy, "page.txt"), PAGE);
+                assert_eq!(fix.copy.join(old).exists(), side == Side::Task);
+
+                write(&fix.copy, "page.txt", "again\n");
+                assert_eq!(fix.conclusion(), ["page.txt"]);
+                fix.has_no("x9", &[new, "page.txt"]);
+                assert!(!fix.root().join(old).exists());
+            }
+        }
+
+        // Without one in the task, a rename is followed.
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "one\n\ntwo\n\nthree\ntask\n");
+        fix.moved("page.txt", "moved.txt");
+        assert_eq!(fix.conclusion(), ["moved.txt"]);
+        assert_eq!(read(fix.root(), "moved.txt"), "one\n\ntwo\n\nthree\ntask\n");
+
+        // Also to a name that is withheld, where the base keeps its own.
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "one\n\ntwo\n\nthree\ntask\n");
+        fix.moved("page.txt", "page.key");
+        let review = fix.review();
+        assert!(review.files.is_empty());
+        assert_eq!(review.withheld, ["page.key"]);
+        assert!(fix.conclusion().is_empty());
+        assert_eq!(read(fix.root(), "page.key"), PAGE);
+        assert_eq!(left(&fix.review()), [("page.key", true)]);
+    }
+
+    #[test]
+    fn undoing_a_request_leaves_a_credential_as_it_is() {
+        let fix = Fix::new();
+        fix.request(|_| {
+            write(&fix.copy, ".npmrc", "_auth=x9\n");
+            fix.by_hand(&[".npmrc"]);
+        });
+        let second = fix.request(|_| write(&fix.copy, "page.txt", "task\n"));
+        fix.in_base("other.txt", "base\n");
+        finish::update(&fix.in_copy(), &fix.task()).unwrap();
+        let (git, task) = (fix.in_copy(), fix.task());
+        let back = finish::go_back(&git, &task, &second.request.unwrap()).unwrap();
+        assert!(back.1.is_empty());
+        assert_eq!(read(&fix.copy, ".npmrc"), "_auth=x9\n");
+        assert_eq!(read(&fix.copy, "page.txt"), PAGE);
+        assert_eq!(read(&fix.copy, "other.txt"), "base\n");
+    }
+
+    #[test]
+    fn an_update_without_renames_never_writes_over_what_left_git() {
+        // Out of Git and still on disk, ignored, with a copy of it that looks like a rename.
+        let fix = Fix::new();
+        fix.in_base("data.txt", "a\nb\nc\n");
+        finish::update(&fix.in_copy(), &fix.task()).unwrap();
+        let ignored = read(&fix.copy, ".gitignore") + "data.txt\n";
+        write(&fix.copy, ".gitignore", &ignored);
+        write(&fix.copy, "example", "a\nb\nc\n");
+        let git = fix.in_copy();
+        git.run(&["rm", "--quiet", "--cached", "data.txt"]).unwrap();
+        write(&fix.copy, "new.key", "x\n");
+        fix.by_hand(&[".gitignore", "example", "new.key"]);
+        // One that the base does not change stops nothing.
+        write(&fix.copy, "new.key", "y\n");
+        fix.in_base("other.txt", "base\n");
+        assert!(finish::update(&git, &fix.task()).unwrap().is_empty());
+        assert_eq!(read(&fix.copy, "new.key"), "y\n");
+        write(&fix.copy, "data.txt", "mine\n");
+        fix.in_base("data.txt", "a\nb\nc\nd\n");
+        let error = finish::update(&git, &fix.task()).err().unwrap();
+        assert!(error.to_string().contains(": data.txt."), "{error}");
+        assert_eq!(read(&fix.copy, "data.txt"), "mine\n");
+    }
+
+    #[test]
+    fn a_review_names_a_withheld_file_as_the_copy_has_it() {
+        for (old, new) in [("long.pem", "moved.pem"), ("certs", "tls")] {
+            let own = if old == "certs" { "certs/new.key" } else { old };
+            for discard in [false, true] {
+                let fix = Fix::new();
+                for name in ["long.pem", "certs/1", "certs/2", "certs/3"] {
+                    fix.in_base(name, &format!("a\nb\nc\n{name}\n"));
+                }
+                finish::update(&fix.in_copy(), &fix.task()).unwrap();
+                write(&fix.copy, own, "a\nb\nc\nof the task\n");
+                fix.by_hand(&[own]);
+                fix.moved(old, new);
+                let check = || {
+                    let review = fix.review();
+                    let names: Vec<&str> = left(&review).iter().map(|left| left.0).collect();
+                    assert_eq!(names, [own]);
+                    review.withheld
+                };
+                assert_eq!(check(), [own]);
+                if discard {
+                    fix.discard().unwrap();
+                    assert_eq!(check(), [own]);
+                } else {
+                    assert!(fix.conclusion().is_empty());
+                    check();
+                }
+                fix.clean_up(&[own]).unwrap();
+                assert_eq!(read(fix.root(), own), "a\nb\nc\nof the task\n");
+            }
+        }
+    }
+
+    #[test]
+    fn a_review_of_a_file_that_is_a_folder_in_the_base_is_the_same_later() {
+        let fixes = [".env.x", "out"].map(|name| {
+            let fix = Fix::new();
+            write(&fix.copy, name, "task\n");
+            fix.by_hand(&[name]);
+            fix.in_base(&format!("{name}/a.txt"), "base\n");
+            let review = fix.review();
+            (fix, name, review)
+        });
+        // A draft of another second.
+        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        for (fix, name, review) in fixes {
+            let withheld: &[&str] = if name == "out" { &[] } else { &[name] };
+            assert_eq!(review.withheld, withheld);
+            assert_eq!(fix.review().revision, review.revision, "{name}");
+            let places = fix.places().unwrap();
+            discard_in(&places, &fix.store, fix.task(), &review.revision).unwrap();
+            fix.clean_up(&[]).unwrap();
+        }
     }
 
     #[test]

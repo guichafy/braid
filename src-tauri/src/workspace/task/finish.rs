@@ -1,6 +1,6 @@
 //! Brings the base branch into the branch of a task, settles the conflicts, and undoes a request.
 
-use super::{Request, Store, Task};
+use super::{conclude::merge_apart, Request, Store, Task};
 use crate::{
     error::{AppError, AppResult},
     figma::parser::{parse_fig_bytes_with_archive, ParsedFigDocument},
@@ -115,7 +115,14 @@ pub(crate) fn update(git: &Git, task: &Task) -> AppResult<Vec<Conflict>> {
     check_in_the_way(git, &draft(git)?, &tip)?;
     changes::commit(git, "Save manual edits")?;
     let message = merge_message(task, &name);
-    let merged = git.ask(&["merge", "--no-ff", "--no-edit", "-m", &message, &tip])?;
+    let merge = ["merge", "--no-ff", "--no-edit", "-m", &message];
+    let merged = if must_not_rename(git, "HEAD", &tip)? {
+        // Before Git 2.50 only this strategy obeys the option. Since then it is the default one.
+        let strategy = ["-s", "recursive", &tip];
+        git.ask(&[&NO_RENAMES[..], &merge, &strategy].concat())?
+    } else {
+        git.ask(&[&merge[..], &[&tip]].concat())?
+    };
     if merged.is_none() && !merging(git)? {
         return Err(invalid("O Git não conseguiu trazer a base para a tarefa."));
     }
@@ -128,8 +135,29 @@ fn draft(git: &Git) -> AppResult<String> {
 }
 
 pub(super) fn draft_of(git: &Git, changes: &Changes) -> AppResult<String> {
-    let tree = changes::working_tree(git, changes)?;
-    git.text(&["commit-tree", &tree, "-p", "HEAD", "-m", "draft"])
+    draft_on(git, &changes::working_tree(git, changes)?, "HEAD")
+}
+
+/// A commit for a merge that is only calculated. Always the same one for the same content, unlike
+/// with `commit-tree`: its id goes to the names and the markers of a conflict.
+pub(super) fn draft_on(git: &Git, tree: &str, parent: &str) -> AppResult<String> {
+    let parent = git.text(&["rev-list", "-1", "--timestamp", parent, "--"])?;
+    // An older date would make `merge-base` read the whole history.
+    let (date, parent) = parent.split_once(' ').ok_or_else(unreadable)?;
+    let by = format!("Braid <braid> {date} +0000");
+    let commit = format!("tree {tree}\nparent {parent}\nauthor {by}\ncommitter {by}\n\ndraft\n");
+    let args = ["hash-object", "-t", "commit", "-w", "--stdin"];
+    let id = git.run_with(&args, commit.as_bytes(), None)?;
+    Ok(String::from_utf8_lossy(&id).trim_end().to_owned())
+}
+
+const NO_RENAMES: [&str; 2] = ["-c", "merge.renames=false"];
+
+/// Whether `ours`, of a task, changed a file that Braid withholds. Where `theirs` renamed that
+/// file, Git would take the change to the new name, which may be an ordinary one.
+fn must_not_rename(git: &Git, ours: &str, theirs: &str) -> AppResult<bool> {
+    let fork = git.text(&["merge-base", ours, theirs])?;
+    Ok(!changes::withheld_between(git, &fork, ours)?.is_empty())
 }
 
 /// The paths that wait for the person or the agent. `None` without an update in progress.
@@ -446,13 +474,20 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
     // `task.json` is a file: nothing of it goes to Git unchecked.
     let before = commit_of(git, &request.before)?
         .ok_or_else(|| invalid("O commit anterior a este pedido não existe mais."))?;
-    let source = source_of(git, task, before)?;
+    let (source, apart) = source_of(git, task, &before)?;
     let current = draft(git)?;
     let tracked = paths(&git.run(&["ls-tree", "-r", "-z", "--name-only", &current])?)?;
     let withheld = withheld(git)?;
     let (mut changed, mut left, mut in_the_way) = (Vec::new(), Vec::new(), BTreeSet::new());
     for change in between(git, &source, &current)? {
         let path = &change.path;
+        // The source does not have these as they were before the request.
+        if apart.iter().any(|name| name.trim_end_matches('/') == path) {
+            if entry(git, &before, path)? != entry(git, &current, path)? {
+                left.push(change.path);
+            }
+            continue;
+        }
         // These stay as they are on disk, and so does whatever else is only there.
         if changes::is_withheld(path)
             || task.local_files.contains_key(path)
@@ -514,8 +549,9 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
     Ok((git.text(&["rev-parse", "HEAD"])?, left))
 }
 
-/// What to restore from: `before`, with the base that an update brought after it.
-fn source_of(git: &Git, task: &Task, before: String) -> AppResult<String> {
+/// What to restore from: `before`, with the base that an update brought after it. The second
+/// answer is what this leaves out of `before`.
+fn source_of(git: &Git, task: &Task, before: &str) -> AppResult<(String, Vec<String>)> {
     let recorded = match &task.base {
         Some(base) => commit_of(git, &base.commit)?,
         None => None,
@@ -536,18 +572,19 @@ fn source_of(git: &Git, task: &Task, before: String) -> AppResult<String> {
         Err(_) => recorded,
     };
     let Some(base) = base else {
-        return Ok(before);
+        return Ok((before.to_owned(), Vec::new()));
     };
-    if is_ancestor(git, &base, &before)? {
-        return Ok(before);
+    if is_ancestor(git, &base, before)? {
+        return Ok((before.to_owned(), Vec::new()));
     }
-    let (clean, tree) = git.merge_tree(&before, &base)?;
+    let fork = git.text(&["merge-base", before, &base])?;
+    let (clean, tree, apart) = merge_apart(git, &fork, before, &base)?;
     if !clean {
         return Err(invalid(
             "Não dá para voltar a antes deste pedido: a atualização da base mudou os mesmos trechos.",
         ));
     }
-    Ok(tree)
+    Ok((tree, apart))
 }
 
 /// A version of a `.fig`, `None` when it cannot be opened, and its size in bytes.
@@ -677,11 +714,21 @@ pub(super) fn on_branch(git: &Git, task: &Task) -> AppResult<()> {
 /// Refuses while the merge would write over a file that Git does not keep. `merge` does it
 /// without a word to an ignored one.
 fn check_in_the_way(git: &Git, ours: &str, tip: &str) -> AppResult<()> {
-    let (_, merged) = git.merge_tree(ours, tip)?;
+    let changes = if must_not_rename(git, ours, tip)? {
+        // Older versions of Git cannot calculate this merge, which takes the paths one by one.
+        let fork = git.text(&["merge-base", ours, tip])?;
+        let of_base = between(git, &fork, tip)?.into_iter();
+        let of_base: HashSet<String> = of_base.map(|change| change.path).collect();
+        let mut changes = between(git, ours, tip)?;
+        changes.retain(|change| of_base.contains(&change.path));
+        changes
+    } else {
+        between(git, ours, &git.merge_tree(&[], ours, tip)?.1)?
+    };
     let tracked = paths(&git.run(&["ls-tree", "-r", "-z", "--name-only", ours])?)?;
     let withheld = withheld(git)?;
     let mut blocked = BTreeSet::new();
-    for change in between(git, ours, &merged)? {
+    for change in changes {
         let path = &change.path;
         if withheld.contains(path) {
             blocked.insert(path.clone());
@@ -795,8 +842,14 @@ fn entry(git: &Git, tree: &str, path: &str) -> AppResult<Option<Entry>> {
 
 /// What Git merges by itself, markers included: what the merge left on disk.
 fn auto_tree(git: &Git, theirs: &str) -> AppResult<String> {
-    // By the commit, as `update` merges, so that the labels of the markers are the same.
-    Ok(git.merge_tree("HEAD", theirs)?.1)
+    // As `update` merges: by the commit, so that the labels of the markers are the same. Before
+    // Git 2.50 the option does nothing here, and a file may look written by the person.
+    let options: &[&str] = if must_not_rename(git, "HEAD", theirs)? {
+        &NO_RENAMES
+    } else {
+        &[]
+    };
+    Ok(git.merge_tree(options, "HEAD", theirs)?.1)
 }
 
 /// Removes `folder` and the folders in it, as far as they have no file.
@@ -2129,6 +2182,30 @@ mod tests {
         assert!(lost.is_empty(), "{lost:?}");
         assert_eq!(snapshot(fix), before);
         assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
+    }
+
+    #[test]
+    fn an_update_without_renames_knows_what_it_left_on_disk() {
+        let fix = Fix::new();
+        let git = fix.git();
+        write(&fix.copy, "new.key", "x");
+        git.run(&["add", "new.key"]).unwrap();
+        git.run(&["commit", "--quiet", "-m", "by the agent"])
+            .unwrap();
+        rename(&fix.copy, "moved.txt", "ours");
+        fix.in_copy(&[]);
+        fs::remove_file(fix.project.root.join("page.txt")).unwrap();
+        let theirs = PAGE.replacen("five", "theirs", 1);
+        let base = fix.in_base(&[("moved.txt", Some(theirs.as_bytes()))]);
+        let left = fix.update();
+        // Before Git 2.50 the calculated merge follows them, and Braid only asks more.
+        let calculated = |options: &[&str]| git.merge_tree(options, "HEAD", &base).unwrap();
+        if calculated(&[]) != calculated(&NO_RENAMES) {
+            assert_eq!(listed(&left), [("moved.txt", ConflictKind::Text)]);
+            let lost = cancel_update(&git, &fix.task(), &[]).unwrap();
+            assert!(lost.is_empty(), "{lost:?}");
+            assert_eq!(fix.read("moved.txt"), page("ours"));
+        }
     }
 
     #[test]

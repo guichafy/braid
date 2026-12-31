@@ -53,6 +53,8 @@ Vale também para um commit da tarefa que o Braid não fez, seja do agente ou se
 - **Texto:** **Pedir ao agente** (o pedido vai para o campo de mensagem, e você envia), resolva no editor e use **Já resolvi**, ou fique com um lado.
 - **`.fig`, binário ou arquivo apagado em um dos lados:** só você escolhe a versão que fica. Um `.fig` mostra as duas lado a lado, e o arquivo inteiro fica como na escolhida.
 
+Quando um commit da tarefa muda um arquivo que [fica fora do commit](#o-que-fica-fora-do-commit), a atualização não acompanha arquivos renomeados, para o conteúdo dele não ir parar em outro nome. Se um lado renomeou um arquivo que o outro mudou, o nome antigo aparece como conflito.
+
 Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a atualização. **Cancelar atualização** volta a tarefa ao que era antes. Se uma escolha ou o cancelamento for apagar algo que você escreveu, o Braid mostra os nomes e só segue depois que você confirmar.
 
 ## Concluir
@@ -76,7 +78,7 @@ Nas tarefas, o Braid só executa estes comandos:
 
 | Para quê | Comandos |
 | --- | --- |
-| Ler e comparar | `--version`, `config` (leitura), `rev-parse`, `symbolic-ref`, `status`, `diff`, `diff-tree`, `ls-files`, `ls-tree`, `cat-file`, `hash-object`, `check-ignore`, `merge-base`, `rev-list`, `merge-tree`, `worktree list`; `mktree`, `read-tree`, `update-index`, `write-tree` e `commit-tree`, sem mover branch; antes de **Iniciar Git**, `init --bare` em uma pasta temporária |
+| Ler e comparar | `--version`, `config` (leitura), `rev-parse`, `symbolic-ref`, `status`, `diff`, `diff-tree`, `ls-files`, `ls-tree`, `cat-file`, `hash-object`, `check-ignore`, `merge-base`, `rev-list`, `merge-tree`, `worktree list`; `mktree`, `read-tree`, `update-index` e `write-tree`, sem mover branch; antes de **Iniciar Git**, `init --bare` em uma pasta temporária |
 | Iniciar Git | `init`, `config --local` (nome e e-mail), `update-index`, `reset`, `commit` |
 | Criar, consertar e apagar a cópia | `commit-tree` (alterações levadas), `worktree add`, `worktree repair`, `worktree remove --force`, `update-ref -d` |
 | Na branch da tarefa | `update-index`, `reset`, `commit`, `merge --no-ff`, `checkout-index`, `restore`, `rm` |
