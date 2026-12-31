@@ -106,6 +106,8 @@ pub struct WorkspaceState {
     pub design_systems: DesignSystemStore,
     /// Theme reference edits live in this workspace until their profile has been saved.
     pub(crate) pending_theme_references: crate::design_systems::shadcn_theme::PendingThemeReferences,
+    /// The same for the folders of the open project that are not the open one.
+    pub(crate) waiting_themes: HashMap<PathBuf, task::switch::WaitingTheme>,
     pub(crate) session_themes: crate::design_systems::shadcn_theme::saved::SessionThemes,
     pub detected_shadcn: Option<DetectedShadcnConfig>,
     pub repo_scanned_components: Vec<ScannedComponent>,
@@ -168,6 +170,7 @@ impl Repository {
                 fresh.set_active("shadcn-base-ui").expect("built-in profile");
             }
             ws.pending_theme_references.clear();
+            ws.waiting_themes.clear();
             ws.session_themes = Default::default();
             ws.design_systems = fresh;
         }
@@ -351,6 +354,7 @@ impl WorkspaceState {
             task: None,
             design_systems: DesignSystemStore::with_builtin_presets(),
             pending_theme_references: Default::default(),
+            waiting_themes: Default::default(),
             session_themes: Default::default(),
             detected_shadcn: None,
             repo_scanned_components: vec![],

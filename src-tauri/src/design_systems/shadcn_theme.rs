@@ -39,7 +39,9 @@ pub(super) mod project_css;
 pub(crate) mod saved;
 mod studio;
 mod sync;
-pub(crate) use sync::{profiles_saved, reconcile_theme_history, PendingThemeReferences, ThemeStep};
+pub(crate) use sync::{
+    has_unsaved_theme, profiles_saved, reconcile_theme_history, PendingThemeReferences, ThemeStep,
+};
 use plan::{prepare_theme, ThemePlan};
 
 pub use current::{theme_context, theme_dialog_context, ThemeContext, ThemeDialogContext};

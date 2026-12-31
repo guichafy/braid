@@ -1,8 +1,11 @@
 //! Opens the copy of a task, or the project folder, in place of the open folder.
 
-use super::{local_files, OpenTask, Store, Task};
+use super::{local_files, OpenTask, Store, Task, TaskState};
 use crate::{
-    design_systems::{DesignSystemStore, PROFILES_FILE},
+    design_systems::{
+        shadcn_theme::{has_unsaved_theme, PendingThemeReferences},
+        DesignSystemStore, PROFILES_FILE,
+    },
     error::{AppError, AppResult},
     figma::parser::{resolve_cross_file_references, DocumentRole},
     storybook,
@@ -68,6 +71,31 @@ pub(crate) async fn open_folder(
         );
     }
     applied
+}
+
+const READ_AGAIN: &str = "Os perfis foram lidos de novo da pasta. Uma mudança neles que ainda não estava salva não ficou.";
+
+/// A theme that waits for the code in a folder that is not the open one.
+pub(crate) struct WaitingTheme {
+    /// As it was: another one wins.
+    file: Option<Vec<u8>>,
+    profiles: DesignSystemStore,
+    pending: PendingThemeReferences,
+}
+
+/// Forgets the theme that waits for the code of a task that is over, with a warning when the task
+/// was concluded.
+pub(super) fn forget_theme(ws: &mut WorkspaceState, task: &Task) -> Option<String> {
+    let waited = if ws.task.as_ref().is_some_and(|open| open.id == task.id) {
+        let waits = has_unsaved_theme(ws);
+        ws.pending_theme_references.clear();
+        waits
+    } else {
+        let copy = task.copy.as_ref();
+        copy.is_some_and(|copy| ws.waiting_themes.remove(copy).is_some())
+    };
+    (waited && task.state == TaskState::Done)
+        .then(|| "O tema que ainda não estava no código da tarefa não entrou no resultado.".into())
 }
 
 /// What the switch needs to know of the folder that is left.
@@ -213,7 +241,36 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
         add(ws, relative);
     }
     resolve_cross_file_references(&mut ws.documents);
+    // Out of the way of `apply`, which forgets them: the project is still the same.
+    let mut waiting = std::mem::take(&mut ws.waiting_themes);
+    if has_unsaved_theme(ws) {
+        // A copy that was made again is both folders.
+        if folder != next {
+            let place = match &ws.task {
+                Some(task) => format!("na tarefa “{}”", task.title),
+                None => "na pasta do projeto".into(),
+            };
+            warnings.push(format!(
+                "O tema que ainda não está no código ficou {place} e volta com ela."
+            ));
+        }
+        let theme = WaitingTheme {
+            file: profiles_file(&folder),
+            profiles: ws.design_systems.clone(),
+            pending: std::mem::take(&mut ws.pending_theme_references),
+        };
+        waiting.insert(folder, theme);
+    }
     repository.apply(ws);
+    if let Some(theme) = waiting.remove(&next) {
+        if theme.file == profiles_file(&next) {
+            ws.design_systems = theme.profiles;
+            ws.pending_theme_references = theme.pending;
+        } else {
+            warnings.push(READ_AGAIN.into());
+        }
+    }
+    ws.waiting_themes = waiting;
     ws.unsaved_by_request.clear();
     ws.task = task;
     Ok(warnings)
@@ -260,9 +317,7 @@ pub(super) fn reload<T>(
         && DesignSystemStore::load_from_path(&folder).is_ok();
     let unsaved = arrived && has_unsaved_profiles(ws, saved);
     let read = read_again(ws, &folder, &figs, arrived);
-    let warning = (unsaved && read.is_ok()).then(|| {
-        "Os perfis foram lidos de novo da pasta. Uma mudança neles que ainda não estava salva não ficou.".to_owned()
-    });
+    let warning = (unsaved && read.is_ok()).then(|| READ_AGAIN.to_owned());
     let changed = changed.map_err(|error| match (&warning, error) {
         (None, error) => error,
         (Some(warning), AppError::InvalidInput(text)) => invalid(&format!("{text} {warning}")),
@@ -604,6 +659,7 @@ pub(super) mod tests {
     use super::*;
     use crate::{
         code_connect::CodeConnectRegistry,
+        design_systems::shadcn_theme::{apply_theme_to_workspace, ShadcnThemeInput, ThemeScope},
         figma::{parser::DocumentRole, sample::generate_sample_screen_fig},
         workspace::{
             git::tests::{commit, Project},
@@ -1190,6 +1246,122 @@ pub(super) mod tests {
         mode(0o700);
         let warnings = warnings.unwrap();
         assert!(warnings[0].contains("denied"), "{warnings:?}");
+    }
+
+    /// A theme applied without the code.
+    fn choose_theme(ws: &mut WorkspaceState, color: &str) {
+        let input = ShadcnThemeInput {
+            scope: ThemeScope::Library,
+            style: Some("Nova".into()),
+            edits: vec!["css".into()],
+            css: Some(format!(":root {{ --primary: {color}; }}")),
+            ..Default::default()
+        };
+        apply_theme_to_workspace(ws, &input, false).unwrap();
+        assert!(has_unsaved_theme(ws));
+    }
+
+    fn primary(ws: &WorkspaceState) -> Option<&str> {
+        let tokens = &ws.active_ds().reference_tokens;
+        let token = tokens.iter().find(|token| token.css_var == "--primary")?;
+        token.mode_values.get("Light").map(String::as_str)
+    }
+
+    #[test]
+    fn a_theme_that_waits_for_the_code_stays_with_its_folder() {
+        let (project, _store, mut ws, task, copy) = in_task();
+        let root = &project.root;
+        let first = primary(&ws).map(str::to_owned);
+        assert!(switch(&mut ws, root, None).unwrap().is_empty());
+        choose_theme(&mut ws, "#112233");
+        let pending = ws.pending_theme_references.len();
+        // From the project to the task and back.
+        let warnings = switch(&mut ws, &copy, open_task(&task)).unwrap();
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("na pasta do projeto"),
+            "{warnings:?}"
+        );
+        assert_eq!(primary(&ws), first.as_deref());
+        assert!(!has_unsaved_theme(&ws));
+        assert!(switch(&mut ws, root, None).unwrap().is_empty());
+        assert_eq!(primary(&ws), Some("#112233"));
+        assert!(has_unsaved_theme(&ws));
+        assert_eq!(ws.pending_theme_references.len(), pending);
+        // From the task to the project and back, with a theme in each one.
+        switch(&mut ws, &copy, open_task(&task)).unwrap();
+        choose_theme(&mut ws, "#445566");
+        let warnings = switch(&mut ws, root, None).unwrap();
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("na tarefa “Login”"),
+            "{warnings:?}"
+        );
+        assert_eq!(primary(&ws), Some("#112233"));
+        switch(&mut ws, &copy, open_task(&task)).unwrap();
+        assert_eq!(primary(&ws), Some("#445566"));
+        // The copy that is made again is still the open folder.
+        assert!(switch(&mut ws, &copy, open_task(&task)).unwrap().is_empty());
+        assert_eq!(primary(&ws), Some("#445566"));
+        // Saved: from here on the file has it.
+        ws.design_systems.save_to_path(&copy).unwrap();
+        ws.pending_theme_references.clear();
+        let warnings = switch(&mut ws, root, None).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_profile_file_that_changed_meanwhile_wins_over_a_theme_that_waits() {
+        let (project, _store, mut ws, task, copy) = in_task();
+        choose_theme(&mut ws, "#112233");
+        switch(&mut ws, &project.root, None).unwrap();
+        let mut newer = DesignSystemStore::with_builtin_presets();
+        newer.active_mut().name = "Newer".into();
+        newer.save_to_path(&copy).unwrap();
+        let warnings = switch(&mut ws, &copy, open_task(&task)).unwrap();
+        assert_eq!(warnings, [READ_AGAIN]);
+        assert_eq!(ws.active_ds().name, "Newer");
+        assert!(ws.pending_theme_references.is_empty());
+        // Only once.
+        switch(&mut ws, &project.root, None).unwrap();
+        assert!(switch(&mut ws, &copy, open_task(&task)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_theme_that_waits_leaves_with_its_project() {
+        let (project, _store, mut ws, task, copy) = in_task();
+        choose_theme(&mut ws, "#112233");
+        switch(&mut ws, &project.root, None).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let open = |ws: &mut WorkspaceState, path: &Path| {
+            Repository::load(path.into()).unwrap().apply(ws);
+        };
+        open(&mut ws, other.path());
+        open(&mut ws, &project.root);
+        assert!(switch(&mut ws, &copy, open_task(&task)).unwrap().is_empty());
+        assert_ne!(primary(&ws), Some("#112233"));
+    }
+
+    #[test]
+    fn a_theme_that_waits_for_a_task_that_ended_is_forgotten() {
+        for state in [TaskState::Done, TaskState::Discarded] {
+            let (project, _store, mut ws, mut task, copy) = in_task();
+            let concluded = state == TaskState::Done;
+            task.state = state;
+            let forgets = |ws: &mut WorkspaceState| {
+                let warning = forget_theme(ws, &task);
+                assert_eq!(warning.is_some(), concluded, "{warning:?}");
+                assert!(forget_theme(ws, &task).is_none());
+            };
+            // With the task open, and with the folder of the project.
+            choose_theme(&mut ws, "#112233");
+            forgets(&mut ws);
+            assert!(switch(&mut ws, &project.root, None).unwrap().is_empty());
+            switch(&mut ws, &copy, open_task(&task)).unwrap();
+            choose_theme(&mut ws, "#112233");
+            switch(&mut ws, &project.root, None).unwrap();
+            choose_theme(&mut ws, "#445566");
+            forgets(&mut ws);
+            assert_eq!(primary(&ws), Some("#445566"));
+        }
     }
 
     #[test]
