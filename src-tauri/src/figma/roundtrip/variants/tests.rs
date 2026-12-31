@@ -1812,3 +1812,120 @@ fn a_set_tells_its_page_unless_it_is_in_the_hidden_library() {
     let places: Vec<_> = sets.iter().map(|set| (set.set_id.as_str(), set.page.as_deref())).collect();
     assert_eq!(places, [("5:0", Some(page.as_str())), ("9:1", None)]);
 }
+
+/// Two collections with the same names, a component set and layers bound to each variable.
+fn bound() -> Vec<Value> {
+    let alias = |id: &str| json!({ "dataType": "ALIAS", "value": { "alias": { "guid": key(id) } } });
+    let text = |value: &str| json!({ "dataType": "STRING", "value": { "textValue": value } });
+    let collection = |id: &str| change(id, "9:0", "VARIABLE_SET", id, json!({ "variableSetModes": [
+        { "id": key(&format!("{id}1")), "name": "A" }, { "id": key(&format!("{id}2")), "name": "B" }] }));
+    let variable = |id: &str, set: &str, name: &str, kind: &str, values: &[(&str, Value)]| {
+        let entries: Vec<_> = values.iter().map(|(mode, data)| json!({ "modeID": key(mode), "variableData": data })).collect();
+        change(id, "9:0", "VARIABLE", name, json!({ "variableSetID": { "guid": key(set) }, "variableResolvedType": kind,
+            "variableDataValues": { "entries": entries } }))
+    };
+    let bind = |field: &str, data: Value| json!({ "variableField": field, "variableData": data });
+    let paint = |id: &str| {
+        let mut paint = solid(1.0)[0].clone();
+        paint["colorVar"] = alias(id);
+        paint
+    };
+    let red = json!({ "dataType": "COLOR", "value": { "colorValue": { "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 } } });
+    let query = json!({ "dataType": "EXPRESSION", "value": { "expressionValue": { "expressionFunction": "RESOLVE_VARIANT",
+        "expressionArguments": [{ "value": { "mapValue": { "values": [{ "key": "State", "value": alias("1:41") }] } } }] } } });
+    let mut own = of("3:2", json!([]));
+    own["componentPropAssignments"] = json!([{ "defID": key("3:9"), "varValue": alias("1:41") }, { "defID": key("3:8"), "varValue": alias("1:40") },
+        { "defID": key("3:7"), "varValue": text("md") }]);
+    let mut asked = of("3:2", json!([]));
+    asked["variableConsumptionMap"] = json!({ "entries": [bind("OVERRIDDEN_SYMBOL_ID", query)] });
+    vec![
+        change("9:0", "0:0", "CANVAS", "Internal Only Canvas", json!({ "internalOnly": true })),
+        collection("1:10"), collection("1:20"),
+        variable("1:40", "1:10", "label", "STRING", &[("1:101", text("one")), ("1:102", text("dois"))]),
+        variable("1:41", "1:20", "label", "STRING", &[("1:201", alias("1:40")), ("1:202", text("own"))]),
+        variable("1:42", "1:10", "tone", "COLOR", &[("1:101", red)]),
+        variable("1:43", "1:20", "tone", "COLOR", &[("1:201", alias("1:42"))]),
+        change("2:1", "0:1", "FRAME", "Cartão", json!({ "fillPaints": [paint("1:43"), paint("1:42")], "variableConsumptionMap": { "entries": [
+            bind("RECTANGLE_TOP_LEFT_CORNER_RADIUS", alias("1:41")), bind("STACK_SPACING", alias("1:40")), bind("OPACITY", alias("9:9")),
+            bind("FONT_STYLE", json!({ "dataType": "FONT_STYLE", "value": { "fontStyleValue": { "asFloat": alias("1:40") } } })),
+        ] } })),
+        change("3:1", "0:1", "FRAME", "Botão", json!({ "isStateGroup": true, "componentPropDefs": [
+            { "id": key("3:9"), "name": "State", "type": "VARIANT" }, { "id": key("3:8"), "name": "Icon", "type": "BOOL" },
+            { "id": key("3:7"), "name": "Size", "type": "VARIANT" }] })),
+        change("3:2", "3:1", "SYMBOL", "State=one", json!({})), change("3:3", "3:1", "SYMBOL", "State=dois", json!({})),
+        change("4:1", "0:1", "INSTANCE", "Consulta", asked), change("4:2", "0:1", "INSTANCE", "Propriedade", own),
+    ]
+}
+
+#[test]
+fn bindings_and_aliases_keep_the_ids_that_names_cannot_tell_apart() {
+    let (mut doc, raw) = file(bound());
+    let sent = |doc: &ParsedFigDocument, id: &str| json!(node(doc, id).shell());
+    let layer = sent(&doc, "2:1");
+    // Code generation and the inspector keep the names.
+    assert_eq!(layer["boundVariables"], json!({ "RECTANGLE_TOP_LEFT_CORNER_RADIUS": "label", "itemSpacing": "label", "OPACITY": "9:9" }));
+    assert_eq!(layer["variableBindings"], json!({ "RECTANGLE_TOP_LEFT_CORNER_RADIUS": "1:41", "itemSpacing": "1:40", "OPACITY": "9:9",
+        "fontWeight": "1:40", "fills/0": "1:43", "fills/1": "1:42" }));
+    let query = &sent(&doc, "4:1")["variableBindings"]["OVERRIDDEN_SYMBOL_ID"]["expressionValue"];
+    assert_eq!(query["expressionFunction"], "RESOLVE_VARIANT");
+    assert_eq!(query["expressionArguments"][0]["value"]["mapValue"]["values"][0]["value"]["value"]["alias"]["guid"], key("1:41"));
+    // Only the variant property that follows a variable: a fixed one would undo the changes of a gesture.
+    let properties = &sent(&doc, "4:2")["variableBindings"]["VARIANT_PROPERTIES"]["mapValue"]["values"];
+    assert_eq!(properties.as_array().unwrap().len(), 1);
+    assert_eq!((&properties[0]["guidKey"], &properties[0]["value"]["value"]["alias"]["guid"]), (&key("3:9"), &key("1:41")));
+    assert!(sent(&doc, "3:2").get("variableBindings").is_none());
+    let aliases = |id: &str| json!(doc.variables.iter().find(|v| v.id == id).unwrap())["aliasIds"].clone();
+    assert_eq!(aliases("1:41"), json!({ "1:201": "1:40", "default": "1:40" }));
+    assert_eq!(aliases("1:43"), json!({ "1:201": "1:42", "default": "1:42" }));
+    assert!(aliases("1:40").is_null());
+
+    // The IDs never reach the file, and what came from Figma stays as it was.
+    let edited = apply(&mut doc, vec![update("2:1", NodePatch { name: Some("Outro".into()), ..Default::default() })]);
+    let (saved, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!(sent(&saved, "2:1")["variableBindings"]["itemSpacing"], "1:40");
+    for id in ["2:1", "4:1", "4:2"] {
+        let (before, after) = (raw_change(&raw, id), raw_change(&after, id));
+        for field in ["variableConsumptionMap", "componentPropAssignments"] {
+            assert_eq!(before[field], after[field], "{id} {field}");
+        }
+        assert!(after.get("variableBindings").is_none());
+    }
+}
+
+#[test]
+fn fixed_values_are_not_bindings_and_inherited_paints_keep_their_ids() {
+    let mut changes = bound();
+    let alias = json!({ "dataType": "ALIAS", "value": { "alias": { "guid": key("1:41") } } });
+    let text = json!({ "dataType": "STRING", "value": { "textValue": "md" } });
+    let map = |entries: Value| json!({ "dataType": "MAP", "value": { "mapValue": { "values": entries } } });
+    let resolve = |entries: Value| json!({ "dataType": "EXPRESSION", "value": { "expressionValue": {
+        "expressionFunction": "RESOLVE_VARIANT", "expressionArguments": [map(entries)] } } });
+    let mixed = json!([{ "key": "State", "value": alias }, { "key": "Size", "value": text }]);
+    let fixed = json!([{ "key": "Size", "value": text }]);
+    let mut use_of = |id: &str, field: &str, data: Value| {
+        let mut own = of("3:2", json!([]));
+        own["variableConsumptionMap"] = json!({ "entries": [{ "variableField": field, "variableData": data }] });
+        changes.push(change(id, "0:1", "INSTANCE", id, own));
+    };
+    use_of("4:3", "VARIANT_PROPERTIES", map(mixed.clone()));
+    use_of("4:4", "OVERRIDDEN_SYMBOL_ID", resolve(mixed));
+    use_of("4:5", "VARIANT_PROPERTIES", map(fixed.clone()));
+    use_of("4:6", "OVERRIDDEN_SYMBOL_ID", resolve(fixed));
+    use_of("4:7", "OVERRIDDEN_SYMBOL_ID", json!({ "dataType": "SYMBOL_ID", "value": { "symbolIdValue": { "guid": key("3:3") } } }));
+    let symbol = changes.iter_mut().find(|c| c["guid"] == key("3:3")).unwrap();
+    symbol["fillPaints"] = json!([{ "type": "SOLID", "visible": true, "opacity": 1.0, "color": { "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 },
+        "colorVar": { "dataType": "ALIAS", "value": { "alias": { "guid": key("1:43") } } } }]);
+    changes.push(change("4:8", "0:1", "INSTANCE", "Herdeira", of("3:3", json!([]))));
+    let (doc, _) = file(changes);
+    let bindings = |id: &str| node(&doc, id).playback.variable_bindings.clone();
+    let keys = |values: &Value| values.as_array().unwrap().iter().map(|entry| entry["key"].clone()).collect::<Vec<_>>();
+
+    assert_eq!(keys(&bindings("4:3")["VARIANT_PROPERTIES"]["mapValue"]["values"]), ["State"]);
+    let query = &bindings("4:4")["OVERRIDDEN_SYMBOL_ID"]["expressionValue"]["expressionArguments"][0]["value"];
+    assert_eq!(keys(&query["mapValue"]["values"]), ["State"]);
+    for id in ["4:5", "4:6", "4:7"] {
+        assert!(bindings(id).is_empty(), "{id}");
+    }
+    assert_eq!(node(&doc, "4:8").fills[0].bound_variable.as_deref(), Some("tone"));
+    assert_eq!(json!(bindings("4:8")), json!({ "fills/0": "1:43" }));
+}

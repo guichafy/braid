@@ -83,6 +83,8 @@ fn flatten(snap: Snapshot) -> AppResult<Rows> {
         }
         obj.remove("id");
         obj.remove("docId");
+        // The IDs behind `boundVariables`, which already tells the change by name.
+        obj.remove("variableBindings");
         obj.insert("parent".into(), parent);
         obj.insert("order".into(), json!(index));
         if let Some(inst) = obj.get_mut("instanceRef").and_then(Value::as_object_mut) {
@@ -371,7 +373,7 @@ mod tests {
             {"id":"b","name":"Body","children":[]},{"id":"gone","name":"gone","children":[]}
         ]}));
         let next = fake(json!({"id":"1","name":"Card","children":[
-            {"id":"b","name":"Body","children":[{"id":"txt","name":"Title","text":{"characters":"b","sharedStyle":{"id":"2","name":"Heading"}},"boundVariables":{"fill":"b"},"activeModes":{"c":"2"},"children":[]}]},
+            {"id":"b","name":"Body","children":[{"id":"txt","name":"Title","text":{"characters":"b","sharedStyle":{"id":"2","name":"Heading"}},"boundVariables":{"fill":"b"},"variableBindings":{"fill":"1:2"},"activeModes":{"c":"2"},"children":[]}]},
             {"id":"a","name":"Header","children":[]},{"id":"new","name":"New","children":[]}
         ]}));
         let report = compare(prev, next).unwrap();
@@ -380,6 +382,7 @@ mod tests {
         let delta = &report["changed"];
         assert_eq!(delta[0]["fields"][0]["field"], "order");
         assert_eq!(delta[2]["path"], "Card / Body / Title");
+        assert!(!report.to_string().contains("variableBindings"));
         for (field, old, new) in [
             ("parent", "a", "b"),
             ("activeModes.Theme", "Day", "Night"),

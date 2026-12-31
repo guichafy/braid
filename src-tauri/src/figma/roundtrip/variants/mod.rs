@@ -1078,6 +1078,12 @@ impl Expander<'_> {
         } else if change.get("strokePaints").is_none() && node.stroke_style.is_none() {
             node.strokes = master.strokes.clone();
         }
+        // Paints that came from the component bring the IDs of their variables.
+        for (paints, inherited) in [("fills/", node.fills == master.fills), ("strokes/", node.strokes == master.strokes)] {
+            for (field, id) in master.playback.variable_bindings.iter().filter(|(field, _)| inherited && field.starts_with(paints)) {
+                node.playback.variable_bindings.entry(field.clone()).or_insert_with(|| id.clone());
+            }
+        }
         if change.get("stackMode").is_none() && get_braid_plugin_data(change, "gridContainer") != Some("true") {
             node.auto_layout = master.auto_layout.clone();
         }

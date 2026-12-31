@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canPlay, fireAt, fireKey, hotspotsOf, newLink, prototypeWarnings, shownFrame, shownScreen, start } from "../src/lib/prototype.ts";
+import { canPlay, fireAt, fireKey, hotspotsOf, newLink, prototypeWarnings, releaseHeld, shownFrame, shownScreen, start, timersOf } from "../src/lib/prototype.ts";
 import { executeActions } from "../src/lib/prototypeState.ts";
 
 const guid = (localID) => ({ sessionID: 1, localID });
@@ -341,4 +341,539 @@ test("unknown expressions, cycles, invalid targets and over-budget actions fail 
     conditional({ condition: expr("UNKNOWN", number(1)), actions: [navigate(6)] }, { actions: [navigate(7)] }),
   ]) assert.equal(executeActions(doc, link(increment, bad)), undefined);
   assert.equal(executeActions(doc, link(...Array(129).fill(increment))), undefined);
+});
+
+test("an ID never resolves to a variable that is only named like it", () => {
+  const count = variable(10, "count", "FLOAT", 0);
+  const impostor = { ...variable(11, "1:10", "FLOAT", 0), collectionId: "1:30" };
+  const legacy = { connectionType: "SET_VARIABLE", targetVariableID: guid(10), targetVariableValue: { floatValue: 9 } };
+  for (const variables of [[count, impostor], [impostor, count]]) {
+    assert.deepEqual(executeActions({ ...doc, variables }, link(legacy)).state.values, { "1:10": 9 });
+  }
+  const file = { ...structuredClone(doc), variables: [impostor] };
+  const [screen] = file.pages[0].children;
+  for (const action of [legacy, set(11, alias(10)), conditional({ condition: expr("EQUALS", alias(10), number(0)), actions: [navigate(6)] })]) {
+    screen.children[0].interactions = [link(action)];
+    assert.equal(executeActions(file, link(action)), undefined);
+    assert.match(prototypeWarnings(screen, file)[0], /variável não foi encontrada/);
+  }
+});
+
+test("bindings follow the variable ID, and a name only when a single variable has it", () => {
+  const text = (id, extra) => node(id, { nodeType: "TEXT", text: { characters: "old" }, boundVariables: { TEXT_DATA: "size" }, ...extra });
+  const file = (variables, ...children) => ({ id: "app", variables, variableCollections: [], pages: [node(1, { children: [node(2, { children })] })] });
+  const shown = (project) => {
+    const before = structuredClone(project);
+    const state = { ...start("1:2"), local: { values: {}, modes: {} } };
+    const labels = shownScreen(project, state).children.map((layer) => layer.text.characters);
+    assert.deepEqual(project, before);
+    return labels;
+  };
+  const desktop = { ...variable(10, "size", "STRING", "desktop"), docId: "app" };
+  const mobile = { ...variable(11, "size", "STRING", "mobile"), docId: "app", collectionId: "1:30" };
+  const layers = [
+    text(3, { variableBindings: { TEXT_DATA: "1:10" } }), text(4, { variableBindings: { TEXT_DATA: "1:11" } }), text(5),
+    text(6, { variableBindings: { TEXT_DATA: "1:99" } }),
+    // Someone changed the binding in the editor, which only knows the name.
+    text(7, { boundVariables: { TEXT_DATA: "title" }, variableBindings: { TEXT_DATA: "1:10" } }),
+    text(8, { boundVariables: {}, variableBindings: { TEXT_DATA: "1:10" } }),
+  ];
+  const title = { ...variable(12, "title", "STRING", "title"), docId: "app" };
+  for (const variables of [[desktop, mobile, title], [title, mobile, desktop]]) {
+    assert.deepEqual(shown(file(variables, ...layers)), ["desktop", "mobile", "old", "old", "title", "old"]);
+  }
+  const library = { ...mobile, docId: "library" };
+  for (const variables of [[library, desktop], [desktop, library]]) assert.deepEqual(shown(file(variables, text(5))), ["desktop"]);
+  const other = { ...library, id: "1:12", docId: "other" };
+  for (const variables of [[library, other], [other, library]]) assert.deepEqual(shown(file(variables, text(5))), ["old"]);
+
+  // Two fills of a layer may use colors with the same name.
+  const color = (id, value) => ({ ...variable(id, "primary", "COLOR", value), docId: "app" });
+  const painted = file([color(10, "#FF0000"), color(11, "#0000FF")], node(3, {
+    fills: [{ boundVariable: "primary" }, { boundVariable: "primary" }], strokes: [{ boundVariable: "primary" }],
+    variableBindings: { "fills/0": "1:11", "fills/1": "1:10" },
+  }));
+  const [layer] = shownScreen(painted, { ...start("1:2"), local: { values: { "1:11": "#00FF00" }, modes: {} } }).children;
+  assert.deepEqual(layer.fills.map((paint) => paint.color), [{ r: 0, g: 1, b: 0, a: 1 }, { r: 1, g: 0, b: 0, a: 1 }]);
+  assert.equal(layer.strokes[0].color, undefined);
+});
+
+test("an alias follows the ID of each mode even when the target has the same name", () => {
+  const target = { ...variable(10, "label", "STRING", "one"), collectionId: "1:30" };
+  const twin = { ...variable(12, "label", "STRING", "wrong"), collectionId: "1:40" };
+  const source = { ...variable(11, "label", "STRING", "one", { "1:21": "one", "1:22": "own" }), aliasTarget: "label", aliasIds: { "1:21": "1:10" } };
+  const file = { ...doc, variables: [target, source, twin] };
+  const result = executeActions(file, link(set(10, { value: { textValue: "two" } }), set(12, alias(11)), mode, set(10, alias(11))));
+  assert.deepEqual(result.state.values, { "1:10": "own", "1:12": "two" });
+});
+
+test("a bound text keeps its style and the segments that still fit", () => {
+  const segment = (start, end, fontWeight) => ({ start, end, fontWeight, fontSize: null, fontFamily: null, color: null });
+  const styled = { characters: "Total: R$ 10 hoje", fontSize: 16, fontWeight: 400, styledSegments: [segment(0, 5, 700), segment(7, 12, 600), segment(13, 17, 500)] };
+  const show = (value, text = styled) => {
+    const screen = node(2, { children: [node(3, { nodeType: "TEXT", text, boundVariables: { TEXT_DATA: "label" } })] });
+    const file = { pages: [node(1, { children: [screen] })], variables: [variable(10, "label", "STRING", value)] };
+    return shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} } }).children[0].text;
+  };
+  const ranges = (text) => text.styledSegments.map((part) => [part.start, part.end, part.fontWeight]);
+  assert.deepEqual(show("Total: R$ 10 hoje"), styled);
+  assert.equal(show("Total: R$ 20 hoje").fontWeight, 400);
+  // The last segment reached the end of the text, so it still does.
+  assert.deepEqual(ranges(show("Total: R$ 20 amanhã")), [[0, 5, 700], [7, 12, 600], [13, 19, 500]]);
+  assert.deepEqual(ranges(show("Total: R$ 9")), [[0, 5, 700]]);
+  assert.deepEqual(ranges(show("Oi")), []);
+  // Figma counts Unicode characters.
+  assert.deepEqual(ranges(show("🙂🙂", { ...styled, characters: "ab", styledSegments: [segment(1, 2, 700)] })), [[1, 2, 700]]);
+});
+
+test("bindings change corners, spacing, strokes and typography in a copy", () => {
+  const autoLayout = { mode: "VERTICAL", spacing: 1, paddingTop: 1, paddingRight: 1, paddingBottom: 1, paddingLeft: 1 };
+  const text = { characters: "a", fontSize: 10, fontWeight: 400, lineHeight: 15, lineHeightRatio: 1.5, letterSpacing: 1, letterSpacingRatio: 0.1 };
+  const card = (names) => node(3, { cornerRadius: 2, cornerRadii: null, strokeWeight: 1, autoLayout, boundVariables: names });
+  const label = (names, extra) => node(4, { nodeType: "TEXT", text, boundVariables: names, ...extra });
+  const show = (...children) => {
+    const file = { pages: [node(1, { children: [node(2, { children })] })], variables: [variable(10, "n", "FLOAT", 0), variable(11, "s", "STRING", "x"), variable(12, "m", "FLOAT", 5)] };
+    const before = structuredClone(file);
+    const layers = shownScreen(file, { ...start("1:2"), local: { values: { "1:10": 20 }, modes: {} } }).children;
+    assert.deepEqual(file, before);
+    return layers;
+  };
+  const spacing = { mode: "VERTICAL", spacing: 20, paddingTop: 20, paddingRight: 20, paddingBottom: 20, paddingLeft: 20 };
+  const [layer] = show(card({ RECTANGLE_TOP_LEFT_CORNER_RADIUS: "n", RECTANGLE_BOTTOM_RIGHT_CORNER_RADIUS: "n", itemSpacing: "n",
+    paddingTop: "n", paddingRight: "n", paddingBottom: "n", paddingLeft: "n", strokeWeight: "n" }));
+  assert.deepEqual([layer.cornerRadii, layer.strokeWeight, layer.autoLayout], [[20, 2, 20, 2], 20, spacing]);
+  // A corner wins over the uniform radius, in any order of the fields.
+  for (const names of [{ cornerRadius: "n", RECTANGLE_TOP_RIGHT_CORNER_RADIUS: "m" }, { RECTANGLE_TOP_RIGHT_CORNER_RADIUS: "m", cornerRadius: "n" }]) {
+    assert.deepEqual(show(card(names))[0].cornerRadii, [20, 5, 20, 20]);
+  }
+  const [sized, spaced, weighted, wrong] = show(label({ FONT_SIZE: "n" }), label({ fontSize: "n", LINE_HEIGHT: "n", LETTER_SPACING: "n" }),
+    label({}, { variableBindings: { fontWeight: "1:10" } }), label({ FONT_SIZE: "s", LINE_HEIGHT: "s" }));
+  // Proportional measures follow the new size.
+  assert.deepEqual(sized.text, { ...text, fontSize: 20, lineHeight: 30, letterSpacing: 2 });
+  assert.equal(spaced.text.fontSize, 20);
+  assert.equal(spaced.text.lineHeight, 20);
+  assert.equal(spaced.text.letterSpacing, 20);
+  assert.equal(spaced.text.letterSpacingRatio, undefined);
+  assert.equal(weighted.text.fontWeight, 20);
+  assert.deepEqual(wrong.text, text);
+});
+
+const lookup = (id, value) => expr("VAR_MODE_LOOKUP", alias(id), value);
+const variantOf = (id, entries) => expr("RESOLVE_VARIANT", { value: { symbolIdValue: { guid: guid(id) } } },
+  { value: { mapValue: { values: Object.entries(entries).map(([key, value]) => ({ key, value })) } } });
+const toggle = (id, properties, child) => node(id, {
+  nodeType: "SYMBOL", variantProperties: properties, children: [node(child, { name: "Box" })],
+});
+const toggles = node(30, { isComponentSet: true, componentPropDefs: [{ id: "1:35", name: "Checked", propType: "VARIANT" }], children: [
+  toggle(31, { Checked: "False", State: "Default" }, 41), toggle(32, { Checked: "True", State: "Default" }, 42),
+  toggle(33, { Checked: "False", State: "Hover" }, 43), toggle(34, { Checked: "True", State: "Hover" }, 44),
+] });
+
+test("expressions read a variable in another mode and find a variant by its properties", () => {
+  const file = { ...doc, internalSets: [toggles], variables: [
+    ...doc.variables.slice(1), variable(10, "count", "FLOAT", 1, { "1:21": 1, "1:22": 2 }), variable(14, "name", "STRING", ""),
+    variable(15, "same", "FLOAT", 0, { "1:21": 5, "1:22": { alias: { guid: guid(10) } } }),
+  ] };
+  const run = (...actions) => executeActions(file, link(...actions))?.state.values;
+  const text = (textValue) => ({ value: { textValue } });
+  for (const second of [text("1:22"), alias(22)]) {
+    assert.deepEqual(run(set(10, lookup(10, second))), { "1:10": 2 });
+    assert.deepEqual(run(set(15, lookup(15, second))), { "1:15": 2 });
+  }
+  assert.deepEqual(run(mode, set(10, lookup(10, text("1:21")))), { "1:10": 1 });
+  assert.deepEqual(run(set(14, variantOf(31, { Checked: { value: { boolValue: true } } }))), { "1:14": "1:32" });
+  assert.deepEqual(run(set(14, variantOf(34, { State: text("Default") }))), { "1:14": "1:32" });
+
+  const [screen] = structuredClone(file.pages[0].children);
+  let deep = number(1);
+  for (let i = 0; i < 30; i++) deep = expr("NEGATE", deep);
+  const many = Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`p${i}`, text("x")]));
+  for (const [bad, problem] of [
+    [set(10, lookup(99, text("1:22"))), /variável não foi encontrada/],
+    [set(10, lookup(10, text("1:99"))), /modo não foi encontrado/],
+    [set(10, lookup(10, alias(99))), /modo não foi encontrado/],
+    [set(10, expr("VAR_MODE_LOOKUP", alias(10))), /modo não foi encontrado/],
+    [set(10, expr("VAR_MODE_LOOKUP", number(10), text("1:22"))), /variável não foi encontrada/],
+    [set(14, variantOf(99, { Checked: text("True") })), /variante não foi encontrada/],
+    [set(14, variantOf(31, { Checked: alias(99) })), /variável não foi encontrada/],
+    [set(14, variantOf(31, { Checked: deep })), /verificar toda a sequência/],
+    [set(14, variantOf(31, many)), /verificar toda a sequência/],
+    [set(14, expr("RESOLVE_VARIANT", number(1))), /variante não foi encontrada/],
+    [set(14, variantOf(31, { Nope: text("x") })), /propriedade da variante não foi encontrada/],
+    [set(14, expr("RESOLVE_VARIANT", { value: { symbolIdValue: { guid: guid(31) } } },
+      { value: { mapValue: { values: [{ guidKey: guid(99), value: text("x") }] } } })), /propriedade da variante não foi encontrada/],
+    // Every object has a member with this name, and it is not a property of the variant.
+    [set(14, variantOf(31, { toString: { value: { boolValue: true } } })), /propriedade da variante não foi encontrada/],
+  ]) {
+    assert.equal(run(increment, bad), undefined);
+    screen.children[0].interactions = [link(increment, bad)];
+    assert.match(prototypeWarnings(screen, file)[0] ?? "", problem);
+  }
+  // The value decides this one, and the diagnosis does not evaluate it.
+  assert.equal(run(increment, set(14, variantOf(31, { Checked: text("Maybe") }))), undefined);
+  screen.children[0].interactions = [link(set(10, lookup(10, text("1:22"))), set(14, variantOf(31, { Checked: alias(13) })))];
+  assert.deepEqual(prototypeWarnings(screen, file), []);
+});
+
+test("an instance shows the variant that its variables ask for, with its own changes", () => {
+  const swap = (trigger, id) => ({ ...newLink("1:" + id), trigger, action: "SWAP_STATE" });
+  const flip = link(set(13, expr("NOT", alias(13))));
+  const host = (extra) => node(50, {
+    nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" }, interactions: [flip, swap("ON_HOVER", 33)],
+    boundVariables: { opacity: "alpha" }, children: [node(41, { name: "Box" })], ...extra,
+  });
+  const checked = { value: { alias: { guid: guid(13) } } };
+  for (const variableBindings of [
+    { opacity: "1:16", VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value: checked }] } } },
+    { opacity: "1:16", VARIANT_PROPERTIES: { mapValue: { values: [{ guidKey: guid(35), value: checked }] } } },
+    { opacity: "1:16", OVERRIDDEN_SYMBOL_ID: variantOf(31, { Checked: checked }).value },
+  ]) {
+    const file = { ...doc, internalSets: [toggles], variables: [...doc.variables, variable(16, "alpha", "FLOAT", 0.5)],
+      pages: [node(1, { children: [node(2, { children: [host({ variableBindings })] }), node(6)] })] };
+    const before = structuredClone(file);
+    const shown = (state) => shownScreen(file, state).children[0];
+    const symbol = (state) => shown(state).instanceRef.symbolId;
+    const fire = (state, trigger = "ON_CLICK", id = "1:50") => fireAt(state, file, id, trigger);
+    const on = fire(start("1:2"));
+    assert.equal(symbol(on), "1:32");
+    assert.equal(shown(on).id, "1:50");
+    assert.equal(shown(on).opacity, 0.5);
+    assert.deepEqual(shown(on).children.map((child) => child.id), ["1:50/1:42"]);
+    assert.equal(symbol(fire(on)), "1:31");
+    // A hover that leaves the bound property as the variable wants still follows it.
+    const hover = fire(start("1:2"), "ON_HOVER");
+    assert.equal(symbol(hover), "1:33");
+    assert.equal(symbol(fire(hover)), "1:34");
+    assert.equal(symbol(releaseHeld(fire(hover), file, "ON_HOVER")), "1:32");
+    assert.deepEqual(file, before);
+  }
+});
+
+test("a variant changed by a variable takes the gestures of the layers it replaced", () => {
+  const swap = (trigger, id) => ({ ...newLink("1:" + id), trigger, action: "SWAP_STATE" });
+  const inner = { nodeType: "INSTANCE", name: "Icon", instanceRef: { symbolId: "1:31" }, interactions: [swap("ON_HOVER", 33)] };
+  const panels = node(60, { isComponentSet: true, children: [
+    node(61, { nodeType: "SYMBOL", variantProperties: { Open: "False" }, children: [node(71, inner)] }),
+    node(62, { nodeType: "SYMBOL", variantProperties: { Open: "True" }, children: [node(72, { name: "Text" })] }),
+  ] });
+  const file = { ...doc, internalSets: [toggles, panels], pages: [node(1, { children: [node(2, { children: [
+    node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:61" }, variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Open", value: alias(13) }] } } },
+      children: [node(71, { ...inner, interactions: [...inner.interactions, link(set(13, expr("NOT", alias(13))), navigate(6)),
+        { ...link(set(13, expr("NOT", alias(13)))), trigger: "MOUSE_DOWN" }] })] }),
+  ] }), node(6)] })] };
+  const hover = fireAt(start("1:2"), file, "1:71", "ON_HOVER");
+  assert.deepEqual(Object.keys(hover.variants), ["1:71"]);
+  const open = fireAt(hover, file, "1:71", "MOUSE_DOWN");
+  assert.deepEqual(shownScreen(file, open).children[0].children.map((child) => child.name), ["Text"]);
+  assert.deepEqual([open.variants, open.held, open.fade], [{ "1:50": "1:62" }, [], null]);
+  // The player moves the focus away from a layer that is gone.
+  assert.equal(open.swaps, hover.swaps + 1);
+  assert.equal(releaseHeld(open, file, "ON_HOVER"), open);
+  assert.equal(fireAt(hover, file, "1:71", "ON_CLICK").current, "1:6");
+});
+
+/** A button whose `State` follows the variable `state`, next to layers that change this variable, another one or nothing. */
+function stateful(value = "Default", fields = {}) {
+  const text = (textValue) => ({ value: { textValue } });
+  const states = ["Default", "Hover", "Pressed"].map((State, i) => node(81 + i, {
+    nodeType: "SYMBOL", name: `State=${State}`, variantProperties: { State }, children: [node(91 + i, { name: "Box" })],
+  }));
+  const swap = (trigger, id) => ({ ...newLink("1:" + id), trigger, action: "SWAP_STATE" });
+  const host = (id) => node(id, {
+    nodeType: "INSTANCE", instanceRef: { symbolId: "1:81" }, children: [node(id + 100, { name: "Box" })],
+    interactions: [swap("ON_HOVER", 82), swap("ON_PRESS", 83), swap("ON_CLICK", 83), swap("AFTER_TIMEOUT", 82)],
+    variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "State", value: alias(17) }] } } }, ...fields,
+  });
+  const file = { ...doc, internalSets: [node(80, { isComponentSet: true, children: states })],
+    variables: [...doc.variables, variable(17, "state", "STRING", value)],
+    pages: [node(1, { children: [node(2, { children: [host(50),
+      ...["Default", "Hover", "Pressed", "Nope"].map((name, i) => node(60 + i, { name, interactions: [link(set(17, text(name)))] })),
+      node(64, { interactions: [link(increment)] }), node(65, { interactions: [newLink("1:6")] }),
+    ] }), node(6, { children: [host(51), node(66, { interactions: [{ ...newLink(null), action: "BACK" }] }),
+      node(67, { interactions: [link(set(17, text("Pressed")))] }), node(68, { interactions: [link(set(17, text("Nope")))] })] })] })] };
+  const before = structuredClone(file);
+  const at = { Default: 60, Hover: 61, Pressed: 62, Nope: 63, unrelated: 64, leave: 65, back: 66, "Pressed elsewhere": 67, "Nope elsewhere": 68 };
+  return {
+    fire: (state, trigger, id = 50) => fireAt(state, file, "1:" + id, trigger),
+    act: (state, ...names) => names.reduce((next, name) => {
+      const after = fireAt(next, file, "1:" + at[name], "ON_CLICK");
+      assert.notEqual(after, next, `${name} did something`);
+      return after;
+    }, state),
+    release: (state, trigger) => releaseHeld(state, file, trigger),
+    shown: (state) => {
+      assert.deepEqual(file, before);
+      const id = shownScreen(file, state).children[0].instanceRef.symbolId;
+      return states.find((item) => item.id === id).variantProperties.State;
+    },
+    file,
+  };
+}
+
+test("a hover or a press on a bound property wins while it lasts, before and after variable actions", () => {
+  const { fire, act, release, shown } = stateful();
+  for (const [state, rest] of [
+    [start("1:2"), "Default"], [act(start("1:2"), "unrelated"), "Default"],
+    [act(start("1:2"), "Pressed"), "Pressed"], [act(start("1:2"), "Pressed", "unrelated"), "Pressed"],
+    [act(start("1:2"), "Hover", "Default"), "Default"],
+  ]) {
+    assert.equal(shown(state), rest);
+    for (const [trigger, held] of [["ON_HOVER", "Hover"], ["ON_PRESS", "Pressed"]]) {
+      if (held === rest) continue;
+      const once = fire(state, trigger);
+      const again = fire(fire(once, trigger), trigger);
+      assert.equal(shown(again), held);
+      assert.deepEqual([again.held.length, again.swaps], [1, state.swaps + 1], "repeating the gesture does nothing");
+      assert.equal(shown(act(again, "unrelated")), held);
+      assert.equal(shown(release(act(again, "unrelated"), trigger)), rest);
+      assert.equal(shown(release(again, trigger)), rest);
+    }
+  }
+  // The variable writes under the gesture, which goes back to the new variant.
+  const hovering = act(fire(start("1:2"), "ON_HOVER"), "Pressed");
+  assert.equal(shown(hovering), "Hover");
+  assert.equal(shown(release(hovering, "ON_HOVER")), "Pressed");
+  const both = act(fire(fire(start("1:2"), "ON_HOVER"), "ON_PRESS"), "Pressed", "Default", "Pressed");
+  assert.equal(shown(release(both, "ON_PRESS")), "Hover");
+  assert.equal(shown(release(release(both, "ON_PRESS"), "ON_HOVER")), "Pressed");
+  // The hover brings back the value that the variable had, and it is still the hover that chose it.
+  const same = act(fire(fire(act(start("1:2"), "Hover"), "ON_CLICK"), "ON_HOVER"), "Default");
+  assert.equal(shown(same), "Hover");
+  assert.equal(shown(release(same, "ON_HOVER")), "Default");
+  // A click over the hover is not undone by leaving the layer, and neither is the variable after it.
+  const over = act(fire(fire(start("1:2"), "ON_HOVER"), "ON_CLICK"), "Hover");
+  assert.equal(shown(release(over, "ON_HOVER")), "Hover");
+});
+
+test("a gesture that chose the bound property keeps winning after its variable had the same value", () => {
+  const text = (textValue) => ({ value: { textValue } });
+  const choose = (a, b) => ({ variableBindings: { OVERRIDDEN_SYMBOL_ID: expr("TERNARY", expr("EQUALS", alias(17), text("Hover")), a, b) } });
+  const forms = [{}, { variableBindings: { OVERRIDDEN_SYMBOL_ID: variantOf(81, { State: alias(17) }) } },
+    choose(variantOf(81, { State: text("Hover") }), variantOf(81, { State: text("Default") })), choose(text("1:82"), text("1:81"))];
+  for (const form of forms) {
+    const { fire, act, release, shown } = stateful("Default", form);
+    const hovering = act(fire(start("1:2"), "ON_HOVER"), "Hover", "Default");
+    assert.equal(shown(hovering), "Hover");
+    assert.equal(shown(act(hovering, "Hover", "Default")), "Hover");
+    assert.equal(shown(release(hovering, "ON_HOVER")), "Default");
+  }
+  const { fire, act, release, shown } = stateful();
+  // A press that a timer replaced does not come back when the variable reaches the variant that it showed.
+  const replaced = act(fire(fire(start("1:2"), "ON_PRESS"), "AFTER_TIMEOUT"), "Pressed", "Default");
+  assert.equal(shown(replaced), "Default");
+  assert.equal(shown(release(replaced, "ON_PRESS")), "Default");
+  // An unrelated action does not change where a gesture goes back to.
+  for (const names of [[], ["unrelated"]]) {
+    const clicked = act(fire(fire(start("1:2"), "ON_HOVER"), "ON_CLICK"), ...names);
+    assert.equal(shown(release(fire(clicked, "AFTER_TIMEOUT"), "ON_HOVER")), "Default");
+  }
+});
+
+/** An instance with `Checked` bound to a boolean variable. `Look` is free, and `swap` goes to any variant from any trigger. */
+function checkbox(bindings = { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value: alias(13) }] } } }) {
+  const looks = ["Rest", "Hover", "Press"];
+  const all = [false, true].flatMap((checked) => looks.map((look) => `${checked}/${look}`));
+  const id = (variant) => 81 + all.indexOf(variant);
+  const host = node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:81" }, children: [node(150, { name: "Box" })],
+    variableBindings: bindings });
+  const file = { ...doc, variables: [...doc.variables.filter((item) => item.id !== "1:13"), variable(13, "checked", "BOOLEAN", false)],
+    internalSets: [node(80, { isComponentSet: true, children: all.map((variant) => node(id(variant), { nodeType: "SYMBOL",
+      variantProperties: { Checked: variant.split("/")[0], Look: variant.split("/")[1] }, children: [node(id(variant) + 10, { name: "Box" })] })) })],
+    pages: [node(1, { children: [node(2, { children: [host, node(60, { interactions: [link(set(13, expr("NOT", alias(13))))] }),
+      node(61, { interactions: [link(increment)] })] })] })] };
+  return {
+    all,
+    swap: (state, trigger, to) => {
+      host.interactions = [{ ...newLink("1:" + id(to)), trigger, action: "SWAP_STATE" }];
+      return fireAt(state, file, "1:50", trigger);
+    },
+    toggle: (state) => fireAt(state, file, "1:60", "ON_CLICK"),
+    unrelated: (state) => fireAt(state, file, "1:61", "ON_CLICK"),
+    release: (state, trigger) => releaseHeld(state, file, trigger),
+    shown: (state) => all[Number(shownScreen(file, state).children[0].instanceRef.symbolId.slice(2)) - 81],
+  };
+}
+
+test("a gesture that ends under another one leaves nothing behind", () => {
+  const checked = (boolValue) => variantOf(81, { Checked: { value: { boolValue } } });
+  for (const bindings of [undefined, { OVERRIDDEN_SYMBOL_ID: expr("TERNARY", alias(13), checked(true), checked(false)) }]) {
+    const { swap, toggle, release, shown } = checkbox(bindings);
+    const both = swap(swap(start("1:2"), "ON_HOVER", "false/Hover"), "ON_PRESS", "false/Press");
+    const pressed = toggle(release(both, "ON_HOVER"));
+    assert.equal(shown(pressed), "true/Press");
+    assert.equal(shown(release(pressed, "ON_PRESS")), "true/Rest");
+  }
+  const { swap, toggle, release, shown } = checkbox();
+  // The hover follows the variable to the variant that the press chose, and the press still wins when the hover ends.
+  const same = toggle(swap(swap(toggle(start("1:2")), "ON_HOVER", "true/Hover"), "ON_PRESS", "false/Hover"));
+  assert.equal(shown(release(same, "ON_HOVER")), "false/Hover");
+  assert.equal(shown(release(release(same, "ON_HOVER"), "ON_PRESS")), "false/Rest");
+  // Only a later gesture can be over another one. This press started, and was replaced, before the second hover.
+  let state = swap(swap(swap(start("1:2"), "ON_CLICK", "true/Rest"), "ON_HOVER", "true/Hover"), "ON_PRESS", "true/Rest");
+  state = swap(release(swap(state, "AFTER_TIMEOUT", "false/Press"), "ON_HOVER"), "ON_HOVER", "true/Rest");
+  assert.equal(shown(release(state, "ON_HOVER")), "false/Press");
+  // A press on another property does not undo the property that the hover below it chose.
+  const over = toggle(toggle(swap(swap(start("1:2"), "ON_HOVER", "true/Hover"), "ON_PRESS", "true/Press")));
+  assert.equal(shown(over), "true/Press");
+  assert.equal(shown(release(over, "ON_PRESS")), "true/Hover");
+});
+
+test("in any order of gestures, lasting swaps and variable actions, the last one to write wins", () => {
+  const { all, swap, toggle, unrelated, release, shown } = checkbox();
+  let seed = 158;
+  const random = (count) => (seed = (seed * 48271) % 2147483647) % count;
+  const checked = (variant, value) => `${value}/${variant.split("/")[1]}`;
+  for (let round = 0; round < 150; round++) {
+    // `replaced` has the gestures that a lasting swap took off the screen before they ended.
+    let [state, value, rest, held, replaced] = [start("1:2"), false, all[0], [], []];
+    const steps = [];
+    for (let step = 0; step < 14; step++) {
+      const trigger = ["ON_HOVER", "ON_PRESS", "ON_CLICK", "toggle", "unrelated"][random(5)];
+      const now = held.at(-1)?.to ?? rest;
+      const to = all[random(all.length)];
+      if (trigger === "unrelated") state = unrelated(state);
+      else if (trigger === "toggle") {
+        state = toggle(state);
+        value = !value;
+        rest = checked(rest, value);
+        held.forEach((item, i) => { if (!held.slice(0, i + 1).some((other) => other.chose)) item.to = checked(item.to, value); });
+        replaced.forEach((item) => { item.to = null; });
+      } else if ([...held, ...replaced].some((item) => item.trigger === trigger)) {
+        state = release(state, trigger);
+        [held, replaced] = [held, replaced].map((items) => items.filter((item) => item.trigger !== trigger));
+      } else if (to === now || [...held, ...replaced].some((item) => item.to === to)) continue;
+      else {
+        state = swap(state, trigger, to);
+        if (trigger !== "ON_CLICK") held.push({ trigger, to, chose: checked(to, now.split("/")[0]) !== to });
+        else [rest, held, replaced] = [to, [], [...replaced, ...held]];
+      }
+      steps.push(trigger.startsWith("ON_") ? `${trigger} ${to}` : trigger);
+      assert.equal(shown(state), held.at(-1)?.to ?? rest, steps.join(", "));
+    }
+  }
+});
+
+test("a held layer inside another held one follows its own variable, and a variant that leaves takes the ones inside it", () => {
+  const swap = (trigger, id) => ({ ...newLink("1:" + id), trigger, action: "SWAP_STATE" });
+  const checked = { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value: alias(13) }] } } };
+  const flip = link(set(13, expr("NOT", alias(13))));
+  const box = (id) => node(id, { nodeType: "INSTANCE", name: "Check", instanceRef: { symbolId: "1:31" }, variableBindings: checked,
+    interactions: [swap("ON_HOVER", 33), flip, swap("MOUSE_UP", 33)], children: [node(41, { name: "Box" })] });
+  const cards = node(70, { isComponentSet: true, children: [["Default", 71], ["Hover", 72]].map(([Look, id]) =>
+    node(id, { nodeType: "SYMBOL", variantProperties: { Look }, children: [box(id + 2)] })) });
+  const card = { nodeType: "INSTANCE", instanceRef: { symbolId: "1:71" }, interactions: [swap("ON_HOVER", 72)] };
+  const look = { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Look", value: alias(17) }] } } };
+  const setLook = (textValue, boolValue) => link(set(17, { value: { textValue } }), set(13, { value: { boolValue } }));
+  const file = { ...doc, internalSets: [toggles, cards], variables: [...doc.variables, variable(17, "look", "STRING", "Default")],
+    pages: [node(1, { children: [
+      node(2, { children: [node(50, { ...card, children: [box(56)] })] }),
+      node(6, { children: [node(52, { ...card, variableBindings: look, children: [box(51)] }), node(53, { interactions: [{ ...newLink("1:7"), action: "OVERLAY" }] }),
+        node(57, { interactions: [setLook("Hover", false)] }), node(58, { interactions: [setLook("Default", true)] })] }),
+      node(7, { children: [node(54, { interactions: [setLook("Hover", false)] }), node(55, { interactions: [setLook("Default", true)] })] }),
+    ] })] };
+  const inside = (state) => shownFrame(file, state, state.current).children[0].children[0].instanceRef.symbolId;
+  const card1 = fireAt(start("1:2"), file, "1:50", "ON_HOVER");
+  const both = fireAt(card1, file, "1:50/1:74", "ON_HOVER");
+  assert.deepEqual([inside(card1), inside(both)], ["1:31", "1:33"]);
+  const ticked = fireAt(both, file, "1:50/1:74", "ON_CLICK");
+  assert.equal(inside(ticked), "1:34", "checked, and still hovered");
+  assert.equal(inside(releaseHeld(ticked, file, "ON_HOVER", ["1:50"])), "1:32");
+
+  // The hovered card stays when its variable changes, and the check inside it follows its own.
+  const hovered = fireAt(fireAt(start("1:6"), file, "1:52", "ON_HOVER"), file, "1:57", "ON_CLICK");
+  const released = fireAt(hovered, file, "1:52/1:74", "MOUSE_UP");
+  assert.deepEqual([inside(hovered), inside(released)], ["1:31", "1:33"]);
+  assert.equal(inside(fireAt(released, file, "1:58", "ON_CLICK")), "1:34");
+
+  // Under an overlay, the check loses its own variant when the card around it changes.
+  const lasting = fireAt(fireAt(start("1:6"), file, "1:51", "MOUSE_UP"), file, "1:53", "ON_CLICK");
+  assert.equal(inside(lasting), "1:33");
+  const changed = fireAt(lasting, file, "1:54", "ON_CLICK");
+  assert.equal(inside(changed), "1:31");
+  assert.equal(inside(fireAt(changed, file, "1:55", "ON_CLICK")), "1:32");
+});
+
+test("a click or a timer on a bound property stays until its variable changes", () => {
+  const { fire, act, shown } = stateful();
+  for (const [trigger, to] of [["ON_CLICK", "Pressed"], ["AFTER_TIMEOUT", "Hover"]]) {
+    for (const state of [start("1:2"), act(start("1:2"), "unrelated"), act(start("1:2"), "Hover", "Default")]) {
+      const changed = fire(state, trigger);
+      assert.equal(shown(changed), to);
+      assert.equal(shown(act(changed, "unrelated")), to);
+      assert.equal(shown(act(changed, "Default")), to, "the variable had this value already");
+      assert.equal(shown(act(changed, "Nope")), to, "no variant has this value");
+      const other = to === "Hover" ? "Pressed" : "Hover";
+      assert.equal(shown(act(changed, other)), other);
+      assert.equal(shown(act(changed, other, "Default")), "Default");
+      assert.equal(shown(act(changed, other, "Nope")), other, "the last variant stays");
+      assert.equal(shown(act(fire(act(changed, other), trigger), "unrelated")), to);
+    }
+  }
+});
+
+test("a timer between two variants of a bound property keeps running after a variable action", () => {
+  const { fire, act, shown, file } = stateful();
+  for (const [i, set] of file.internalSets[0].children.entries()) {
+    set.interactions = [{ ...newLink(i ? "1:81" : "1:82"), trigger: "AFTER_TIMEOUT", action: "SWAP_STATE", inherited: true }];
+  }
+  const [button] = file.pages[0].children[0].children;
+  button.interactions = structuredClone(file.internalSets[0].children[0].interactions);
+  let state = act(start("1:2"), "unrelated");
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const [timer] = timersOf(state, file);
+    seen.push(timer.key);
+    state = fireAt(state, file, timer.layerId, "AFTER_TIMEOUT");
+  }
+  assert.equal(new Set(seen).size, 2);
+  assert.deepEqual(seen.slice(0, 2), seen.slice(2));
+  assert.equal(state.swaps, 4);
+});
+
+test("a screen opens with the variant of its variable, and one left behind follows the last change", () => {
+  const { fire, act, shown } = stateful();
+  assert.equal(shown(act(start("1:2"), "Pressed", "leave")), "Pressed");
+  assert.equal(shown(act(start("1:2"), "unrelated", "leave")), "Default");
+  assert.equal(shown(act(start("1:2"), "Pressed", "leave", "Nope elsewhere")), "Pressed", "the variant that it opened with stays");
+  // Resetting the variants of a screen is the same as opening it for the first time.
+  assert.equal(shown({ ...act(start("1:2"), "Pressed"), variants: {} }), "Pressed");
+  // The click on the first screen lasts until the second one changes the variable.
+  const clicked = act(fire(start("1:2"), "AFTER_TIMEOUT"), "leave");
+  assert.equal(shown(act(clicked, "back")), "Hover");
+  assert.equal(shown(act(clicked, "Pressed elsewhere", "back")), "Pressed");
+  // The saved variant can differ from the value of the variable, and only a change of value gives it up.
+  const odd = stateful("Pressed");
+  assert.equal(odd.shown(odd.act(start("1:2"), "unrelated")), "Default");
+  assert.equal(odd.shown(odd.act(start("1:2"), "Hover", "Pressed")), "Pressed");
+});
+
+test("a swapped layer takes the name and the ID of each binding from the same place", () => {
+  const paint = (boundVariable) => [{ paintType: "SOLID", visible: true, opacity: 1, boundVariable }];
+  const symbol = (id, field) => node(id, { nodeType: "SYMBOL", opacity: 1, boundVariables: { opacity: field.name }, fills: paint(field.name),
+    variableBindings: { opacity: field.id, "fills/0": field.id } });
+  const own = { name: "count", id: "1:19" };
+  const file = { ...doc, id: "file", internalSets: [node(30, { isComponentSet: true, children: [
+    symbol(31, { name: "count", id: "1:18" }), symbol(32, { name: "size", id: "1:16" }),
+  ] })], variables: [variable(16, "size", "FLOAT", 0.9), variable(18, "count", "FLOAT", 0.1), variable(19, "count", "FLOAT", 0.5)],
+  pages: [node(1, { children: [node(2, { children: [{ ...symbol(50, own), nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" } }] })] })] };
+  const [shown] = shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} }, variants: { "1:50": "1:32" } }).children;
+  assert.equal(shown.opacity, 0.5);
+  assert.deepEqual([shown.boundVariables, shown.variableBindings], [{ opacity: "count" }, { opacity: "1:19", "fills/0": "1:19" }]);
+  assert.equal(shown.fills[0].boundVariable, "count");
+  // Without a change of its own, the instance follows the new variant.
+  Object.assign(file.pages[0].children[0].children[0], symbol(50, { name: "count", id: "1:18" }), { nodeType: "INSTANCE" });
+  const [follows] = shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} }, variants: { "1:50": "1:32" } }).children;
+  assert.deepEqual([follows.opacity, follows.variableBindings, follows.fills[0].boundVariable], [0.9, { opacity: "1:16", "fills/0": "1:16" }, "size"]);
+});
+
+test("a name from the file that every object has does not break a screen", () => {
+  const file = { ...doc, internalSets: [toggles], pages: [node(1, { children: [node(2, { children: [
+    node(3, { interactions: [link(increment)] }),
+    node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" }, boundVariables: { opacity: "odd", constructor: "odd" }, opacity: 1,
+      variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "toString", value: alias(13) }] } } } }),
+  ] })] })], variables: [...doc.variables, { ...variable(16, "odd", "FLOAT", 0.5), collectionName: "constructor", aliasIds: {} }],
+  // The mode and the collection have the names of members of `Object.prototype`.
+  variableCollections: [{ id: "1:20", defaultModeId: "1:21", modes: [{ modeId: "1:21", name: "valueOf" }, { modeId: "1:22", name: "x" }] }] };
+  const [, shown] = shownScreen(file, fireAt(start("1:2"), file, "1:3", "ON_CLICK")).children;
+  assert.deepEqual([shown.instanceRef.symbolId, shown.opacity], ["1:31", 0.5]);
 });

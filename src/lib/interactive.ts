@@ -5,7 +5,7 @@ import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
  * its history and the `.fig` never change. The layers of a swapped instance get the ID
  * `<instance>/<layer of the variant>`, so the same variant always produces the same IDs.
  */
-export type Components = Pick<ParsedFigDocument, "pages" | "internalSets"> & Partial<Pick<ParsedFigDocument, "variables" | "variableCollections">>;
+export type Components = Pick<ParsedFigDocument, "pages" | "internalSets"> & Partial<Pick<ParsedFigDocument, "id" | "variables" | "variableCollections">>;
 /** Instance ID -> ID of the variant on screen. */
 export type Variants = Readonly<Record<string, string>>;
 
@@ -55,6 +55,32 @@ function matching(from: FigNode, index: number, to: FigNode): number {
 
 const LOOK = ["visible", "opacity", "rotation", "blendMode", "cornerRadius", "cornerRadii", "fills", "strokes", "strokeWeight", "effects", "clipsContent", "arc", "mirror"] as const;
 
+/** A value by a name that comes from the file, which can be the name of a member that every object has. */
+export const own = <T>(values: Record<string, T> | undefined, name: string): T | undefined =>
+  (values && Object.hasOwn(values, name) ? values[name] : undefined);
+
+/** The IDs bound to a field: its own or, in `fills` and `strokes`, one for each paint. */
+const idsOf = ({ variableBindings = {} }: FigNode, field: string) =>
+  Object.fromEntries(Object.entries(variableBindings).filter(([key]) => key.split("/")[0] === field));
+
+/** Names repeat, so the name and the ID of a binding always come from the same layer. */
+function carryBindings(layer: FigNode, base: FigNode, next: FigNode, out: FigNode) {
+  out.boundVariables = { ...next.boundVariables };
+  out.variableBindings = { ...next.variableBindings };
+  const bound = [...Object.keys(layer.boundVariables ?? {}), ...Object.keys(layer.variableBindings ?? {}).map((key) => key.split("/")[0])];
+  for (const field of new Set(["fills", "strokes", ...bound])) {
+    const paints = field === "fills" || field === "strokes";
+    const [name, before] = [layer, base].map((node) => (paints ? node[field] : own(node.boundVariables, field)));
+    const ids = idsOf(layer, field);
+    // A layer without an ID may just not repeat the one of its component.
+    if (same(name, before) && (!Object.keys(ids).length || same(ids, idsOf(base, field)))) continue;
+    for (const key of Object.keys(idsOf(next, field))) delete out.variableBindings[key];
+    Object.assign(out.variableBindings, ids);
+    if (paints) out[field] = layer[field];
+    else if (typeof name === "string") out.boundVariables[field] = name;
+  }
+}
+
 /** `next` with what `layer` changed in relation to `base`, its layer in the component. */
 function withChanges(layer: FigNode, base: FigNode, next: FigNode): FigNode {
   const out: FigNode = { ...next };
@@ -71,6 +97,7 @@ function withChanges(layer: FigNode, base: FigNode, next: FigNode): FigNode {
   out.height = Math.max(0, next.height + layer.height - base.height);
   if (same(base.vectorPaths, next.vectorPaths)) out.vectorPaths = layer.vectorPaths;
   if (!same(linkKeys(layer.interactions), linkKeys(base.interactions))) out.interactions = layer.interactions;
+  carryBindings(layer, base, next, out);
   return out;
 }
 
@@ -127,6 +154,36 @@ export function materialize(screen: FigNode, doc: Components, variants: Variants
     return children.every((child, index) => child === shown.children[index]) ? shown : { ...shown, children };
   };
   return visit(screen);
+}
+
+/** Figma treats these pairs as a switch, which a boolean variable can control. */
+const SWITCH = { true: ["true", "yes", "on"], false: ["false", "no", "off"] };
+
+/** The name of a property that comes by name or by ID, when a variant of the set has it. */
+export function variantProperty(doc: Components, symbolId: string | undefined, key: string): string | undefined {
+  const set = mastersOf(doc).get(symbolId ?? "")?.set;
+  const name = set?.componentPropDefs?.find((def) => def.id === key)?.name ?? key;
+  return set?.children.some((variant) => own(variant.variantProperties, name) !== undefined) ? name : undefined;
+}
+
+/** Whether two variants of a set differ in one of the properties in `keys`. */
+export function variantsDiffer(doc: Components, from: string, to: string, keys: string[]): boolean {
+  const [before, after] = [from, to].map((id) => mastersOf(doc).get(id)?.node.variantProperties);
+  return keys.some((key) => {
+    const name = variantProperty(doc, from, key);
+    return name !== undefined && own(before, name) !== own(after, name);
+  });
+}
+
+/** The variant with the properties of `symbolId`, after changing the `wanted` ones. */
+export function variantWith(doc: Components, symbolId: string | undefined, wanted: (readonly [string, unknown])[]): string | undefined {
+  const { node, set } = mastersOf(doc).get(symbolId ?? "") ?? {};
+  const properties = new Map<string | undefined, unknown>(Object.entries(node?.variantProperties ?? {}));
+  for (const [key, value] of wanted) properties.set(variantProperty(doc, symbolId, key), value);
+  return set?.children.find((variant) => variant.nodeType === "SYMBOL" && [...properties].every(([name, value]) => {
+    const found = name === undefined ? name : own(variant.variantProperties, name);
+    return found !== undefined && (typeof value === "boolean" ? SWITCH[`${value}`].includes(found.toLowerCase()) : found === String(value));
+  }))?.id;
 }
 
 /** The instance a swap changes: the layer itself or the closest one around it that has the variant. */
