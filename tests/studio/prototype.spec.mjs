@@ -1121,6 +1121,128 @@ test("creates, edits and removes a link", async ({ page }) => {
   await expect(item).toHaveCount(0);
 });
 
+test("edits how a screen opens as an overlay, for every link that opens it", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard, , , , statement] = window.prototypeDocument.pages[0].children;
+    Object.assign(login.children[0].interactions[0], { action: "OVERLAY" });
+    dashboard.height = 300;
+    dashboard.overlayBackgroundAppearance = { backgroundType: "NONE", keep: 1 };
+    // The other link opens it inside a condition.
+    statement.children[1].interactions = [{ ...login.children[0].interactions[0], id: "nested", action: "CONDITIONAL", destinationId: null, source: {
+      actions: [{ connectionType: "CONDITIONAL", conditionalActions: [{ actions: [
+        { connectionType: "INTERNAL_NODE", navigationType: "OVERLAY", transitionNodeID: { sessionID: 1, localID: 2 } }] }] }] } }];
+    const rename = (node) => { if (node.id === "dashboard") node.id = "1:2"; };
+    [dashboard].forEach(rename);
+    login.children[0].interactions[0].destinationId = "1:2";
+  });
+  await button(page, "Remover fluxo").click();
+  await expect(page.getByRole("region", { name: "Overlay" })).toHaveCount(0);
+  await layer(page, "Dashboard").click();
+  const section = page.getByRole("region", { name: "Overlay" });
+  await expect(section).toContainText("A mudança vale para as 2 ligações que abrem esta tela");
+  await expect(section.getByRole("listitem")).toHaveText(["Entrar", "Ajuda"]);
+  await expect(section.getByLabel("Posição")).toHaveValue("CENTER");
+  await section.getByLabel("Posição").selectOption({ label: "Embaixo, no centro" });
+  expect((await lastPatch(page)).patch).toEqual({ overlayPositionType: "BOTTOM_CENTER" });
+  await section.getByLabel("Fechar ao clicar fora").check();
+  expect((await lastPatch(page)).patch).toEqual({ overlayBackgroundInteraction: "CLOSE_ON_CLICK_OUTSIDE" });
+  await expect(section.getByLabel("Cor do fundo")).toHaveCount(0);
+  await section.getByRole("combobox", { name: "Fundo", exact: true }).selectOption({ label: "Cor" });
+  expect((await lastPatch(page)).patch).toEqual({ overlayBackgroundAppearance: {
+    keep: 1, backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.25 } } });
+  await section.getByLabel("Cor do fundo").fill("#ff0000");
+  const opacity = section.getByLabel("Opacidade (%)");
+  await opacity.fill("150");
+  await opacity.press("Enter");
+  await expect(opacity).toHaveValue("100");
+  await opacity.fill("50");
+  await opacity.press("Enter");
+  expect((await lastPatch(page)).patch).toEqual({ overlayBackgroundAppearance: {
+    keep: 1, backgroundType: "SOLID_COLOR", backgroundColor: { r: 1, g: 0, b: 0, a: 0.5 } } });
+  await review(page, "overlay-settings");
+
+  await section.getByRole("button", { name: "Entrar" }).click();
+  await expect(section).toHaveCount(0);
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByRole("button", { name: /^Entrar\./ }).click();
+  const backdrop = dialog.locator("[data-overlay-backdrop]");
+  await expect(backdrop).toHaveCSS("background-color", "rgba(255, 0, 0, 0.5)");
+  const bottom = (locator) => locator.evaluate((element) => element.getBoundingClientRect().bottom);
+  await expect.poll(async () => await bottom(dialog.getByRole("dialog")) - await bottom(backdrop)).toBeCloseTo(0, 0);
+  await backdrop.click({ position: { x: 10, y: 10 } });
+  await expect(backdrop).toHaveCount(0);
+});
+
+test("edits how frames scroll and the options of each link", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    const [enter] = login.children;
+    login.children.push({ ...enter, id: "list", name: "Lista", y: 200, height: 200, interactions: [], children: [
+      { ...enter, id: "header", name: "Cabeçalho", x: 0, y: 0, height: 40, interactions: [], children: [] },
+      { ...enter, id: "end", name: "Fim", x: 0, y: 500, interactions: [], children: [] },
+    ] });
+    dashboard.overlayPositionType = "MANUAL";
+    dashboard.height = 300;
+    const source = { event: { interactionType: "ON_CLICK" }, custom: 1, actions: [{ connectionType: "INTERNAL_NODE", unknown: [1], transitionResetScrollPosition: false,
+      overlayRelativePosition: { x: 12.300000190734863, y: 0 } }] };
+    enter.interactions = [{ ...enter.interactions[0], source }];
+  });
+  await button(page, "Remover fluxo").click();
+  await button(page, "Expandir Tela de Login").click();
+  const section = page.getByRole("region", { name: "Rolagem" });
+  await expect(section.getByLabel("Ao rolar")).toHaveCount(0); // the screen itself
+  await layer(page, "Lista").click();
+  await section.getByLabel("Direção").selectOption({ label: "Vertical" });
+  expect(await lastPatch(page)).toMatchObject({ nodeId: "list", patch: { scrollDirection: "VERTICAL" } });
+  await button(page, "Expandir Lista").click();
+  await layer(page, "Cabeçalho").click();
+  await expect(section.getByLabel("Ao rolar")).toHaveValue("SCROLLS");
+  await section.getByLabel("Ao rolar").selectOption({ label: "Fica fixa" });
+  expect(await lastPatch(page)).toMatchObject({ nodeId: "header", patch: { scrollBehavior: "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" } });
+  await button(page, "Expandir Entrar").click();
+  await layer(page, "Texto").click();
+  await expect(section.getByLabel("Direção")).toHaveCount(0); // a text has no content to scroll
+
+  await layer(page, "Entrar").click();
+  const item = page.getByRole("group", { name: "Ligação 1" });
+  const first = async () => (await lastPatch(page)).patch.interactions[0];
+  const position = item.getByLabel("Rolagem da tela que abre");
+  await expect(position).toHaveValue("top");
+  await position.selectOption({ label: "Manter a posição desta tela" });
+  const kept = { event: { interactionType: "ON_CLICK" }, custom: 1 };
+  const action = { connectionType: "INTERNAL_NODE", unknown: [1], transitionResetScrollPosition: false, overlayRelativePosition: { x: 12.300000190734863, y: 0 } };
+  expect((await first()).source).toEqual({ ...kept, actions: [{ ...action, transitionPreserveScroll: true }] });
+  await position.selectOption({ label: "Começar no topo, também ao voltar" });
+  expect((await first()).source).toEqual({ ...kept, actions: [{ ...action, transitionPreserveScroll: false, transitionResetScrollPosition: true }] });
+
+  await item.getByRole("combobox", { name: "Ação", exact: true }).selectOption("OVERLAY");
+  await expect(position).toHaveCount(0);
+  await expect(item.getByLabel("Deslocamento X")).toHaveValue("12.3"); // the file has 32-bit numbers
+  await item.getByLabel("Deslocamento X").fill("12");
+  await item.getByLabel("Deslocamento X").press("Enter");
+  await item.getByLabel("Deslocamento Y").fill("-34");
+  await item.getByLabel("Deslocamento Y").press("Enter");
+  expect((await first()).source.actions[0]).toMatchObject({ unknown: [1], overlayRelativePosition: { x: 12, y: -34 } });
+  await review(page, "link-options");
+  const edits = await page.evaluate(() => window.editorRequests.length);
+  await button(page, "Reproduzir").click();
+  const dialog = player(page);
+  await dialog.getByLabel("Escala").selectOption("actual");
+  const enter = dialog.getByRole("button", { name: /^Entrar\./ });
+  await enter.click();
+  const box = (locator) => locator.evaluate((element) => { const { left, top } = element.getBoundingClientRect(); return { left, top }; });
+  const [source, overlay] = [await box(enter), await box(dialog.getByRole("dialog", { name: "Dashboard" }))];
+  expect([overlay.left - source.left, overlay.top - source.top].map(Math.round)).toEqual([12, -34]);
+  await button(dialog, "Fechar").click();
+
+  await item.getByRole("combobox", { name: "Ação", exact: true }).selectOption("SCROLL_TO");
+  await item.getByLabel("Deslocamento Y").fill("-20");
+  await item.getByLabel("Deslocamento Y").press("Enter");
+  expect((await first()).source.actions[0]).toMatchObject({ unknown: [1], extraScrollOffset: { x: 0, y: -20 } });
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(edits + 2);
+});
+
 test("names, starts and removes flows, and the player switches between them", async ({ page }) => {
   await layer(page, "Extrato").click();
   await button(page, "Iniciar fluxo aqui").click();

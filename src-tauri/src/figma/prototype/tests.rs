@@ -499,6 +499,9 @@ fn accepts_the_operations_sent_by_the_interface() {
     let copy = run(json!([{ "op": "duplicate_nodes", "nodeIds": [HOME], "offsetX": 900, "offsetY": 0 }]))
         .primary_selected_id.unwrap();
     run(json!([{ "op": "update_node", "nodeId": HOME, "patch": { "clearFlowStart": true } }]));
+    run(json!([{ "op": "update_node", "nodeId": created, "patch": { "overlayBackgroundAppearance": {
+        "backgroundType": "SOLID_COLOR", "backgroundColor": { "r": 0, "g": 0, "b": 0, "a": 0.25 }
+    } } }]));
 
     let ids: Vec<_> = screens(&doc).iter().map(|s| s.id.clone()).collect();
     assert!(ids.contains(&created) && ids.contains(&copy));
@@ -1374,4 +1377,258 @@ fn a_file_from_before_the_interactions_saves_the_edited_link_in_its_own_fields()
         // A second link has no place in this format, so the saved one stays.
         assert_eq!(edit(&|links| links.push(back())), link("NAVIGATE", 250.0));
     }
+}
+
+/// A patch in the format of the interface.
+fn patch(id: &str, fields: Value) -> EditorOp {
+    serde_json::from_value(json!({ "op": "update_node", "nodeId": id, "patch": fields })).unwrap()
+}
+
+#[test]
+fn overlay_and_scroll_settings_change_alone_and_survive_undo_saving_and_copying() {
+    let (mut doc, raw) = with_raw(HOME, json!({
+        "scrollOffset": { "x": 0.0, "y": 36.0 }, "overlayBackgroundInteraction": "CLOSE_ON_CLICK_OUTSIDE",
+        "overlayBackgroundAppearance": { "backgroundType": "SOLID_COLOR", "backgroundColor": { "r": 0.25, "g": 0.0, "b": 1.0, "a": 0.5 } },
+    }));
+    let mut history = EditorHistoryStore::default();
+    let request = TransactionRequest {
+        doc_id: doc.id.clone(), label: "Editar overlay".into(), source: "user".into(), coalesce_key: None,
+        ops: vec![patch(HOME, json!({ "overlayPositionType": "BOTTOM_CENTER", "scrollDirection": "VERTICAL" }))],
+    };
+    let before = json!(find_node(&doc, HOME).unwrap());
+    let edited = execute_transaction(&mut doc, &mut history, &request).unwrap().outcome.mutated_node_ids;
+    let shown = |doc: &ParsedFigDocument| {
+        let node = json!(find_node(doc, HOME).unwrap().shell());
+        ["overlayPositionType", "scrollDirection", "overlayBackgroundInteraction", "overlayBackgroundAppearance", "scrollOffset"]
+            .map(|key| node[key].clone())
+    };
+    let expected = shown(&doc);
+    assert_eq!(expected[..2], [json!("BOTTOM_CENTER"), json!("VERTICAL")]);
+
+    let (saved, mut after) = open(&save(&doc, Some(&raw), &edited));
+    assert_eq!(shown(&saved), expected);
+    let mut original = raw;
+    for key in ["overlayBackgroundInteraction", "overlayBackgroundAppearance", "scrollOffset"] {
+        assert_eq!(raw_node(&mut after, HOME)[key], raw_node(&mut original, HOME)[key], "{key}");
+    }
+    // Only what the person chose reaches the file.
+    assert!(raw_node(&mut after, HOME).get("scrollBehavior").is_none());
+    let html = export_nodes_to_figma_clipboard(&doc, &[HOME.into()], Some(&original)).unwrap().html;
+    assert_eq!(shown(&parse_figma_clipboard(&html, None).unwrap()), expected);
+
+    // A second edit replaces what the first one saved.
+    let mut saved = saved;
+    let appearance = json!({ "backgroundType": "SOLID_COLOR", "backgroundColor": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 0.75 } });
+    let edited = apply(&mut saved, vec![patch(HOME, json!({ "overlayPositionType": "MANUAL", "overlayBackgroundAppearance": appearance,
+        "overlayBackgroundInteraction": "NONE", "scrollDirection": "NONE" }))]).unwrap();
+    let (again, _) = open(&save(&saved, Some(&after), &edited));
+    assert_eq!(shown(&again), [json!("MANUAL"), json!("NONE"), json!("NONE"), appearance, json!({ "x": 0.0, "y": 36.0 })]);
+
+    undo_document(&mut doc, &mut history).unwrap();
+    assert_eq!(json!(find_node(&doc, HOME).unwrap()), before);
+}
+
+#[test]
+fn playback_settings_refuse_unknown_values_and_layers_that_cannot_have_them() {
+    let (mut doc, _) = sample();
+    let nested = child(&doc, HOME);
+    let text = {
+        fn find(node: &FigNode) -> Option<&FigNode> {
+            if node.node_type == "TEXT" { Some(node) } else { node.children.iter().find_map(find) }
+        }
+        find(find_node(&doc, HOME).unwrap()).unwrap().id.clone()
+    };
+    let before = json!(find_node(&doc, HOME).unwrap());
+    for (id, fields) in [
+        (HOME, json!({ "scrollDirection": "DIAGONAL" })), (HOME, json!({ "scrollBehavior": "FLOATS" })),
+        (HOME, json!({ "overlayPositionType": "MIDDLE" })), (HOME, json!({ "overlayBackgroundInteraction": "ESCAPE" })),
+        (HOME, json!({ "overlayBackgroundAppearance": { "backgroundType": "IMAGE" } })),
+        (text.as_str(), json!({ "scrollDirection": "VERTICAL" })), (nested.as_str(), json!({ "overlayPositionType": "CENTER" })),
+        (PAGE, json!({ "scrollBehavior": "STICKY_SCROLLS" })),
+    ] {
+        assert!(apply(&mut doc, vec![patch(id, fields.clone())]).is_err(), "{id} {fields}");
+    }
+    assert_eq!(json!(find_node(&doc, HOME).unwrap()), before);
+    apply(&mut doc, vec![patch(&text, json!({ "scrollBehavior": "STICKY_SCROLLS" }))]).unwrap();
+}
+
+#[test]
+fn an_instance_follows_the_settings_of_its_component_until_it_has_its_own() {
+    let (doc, mut raw) = native_with_set();
+    let (id, master, _, layer) = family(&doc, &raw);
+    raw_node(&mut raw, &master)["scrollDirection"] = json!("VERTICAL");
+    raw_node(&mut raw, &layer)["scrollBehavior"] = json!("STICKY_SCROLLS");
+    let (doc, mut raw) = open(&save(&doc, Some(&raw), &[]));
+    let (root, inner) = (override_key(&mut raw, &master), override_key(&mut raw, &layer));
+    let shown = |doc: &ParsedFigDocument| {
+        let node = instance(doc);
+        [&node.playback.scroll_direction, &node.children[0].playback.scroll_behavior].map(|value| value.clone().unwrap())
+    };
+    assert_eq!(shown(&doc), ["VERTICAL", "STICKY_SCROLLS"]);
+
+    // Another edit does not turn them into settings of the instance.
+    let mut faded = doc.clone();
+    let label = instance(&doc).children[0].id.clone();
+    let edited = apply(&mut faded, vec![fade(&id), fade(&label)]).unwrap();
+    let (faded, mut after) = open(&save(&faded, Some(&raw), &edited));
+    assert_eq!(shown(&faded), ["VERTICAL", "STICKY_SCROLLS"]);
+    assert!(raw_node(&mut after, &id).get("scrollDirection").is_none());
+    let edits = overrides(&mut after, &id);
+    assert!(at(&edits, &root).get("scrollDirection").is_none() && at(&edits, &inner).get("scrollBehavior").is_none());
+
+    // So the instance goes on following the component.
+    let mut followed = faded.clone();
+    let edited = apply(&mut followed, vec![
+        patch(&master, json!({ "scrollDirection": "BOTH" })), patch(&layer, json!({ "scrollBehavior": "SCROLLS" })),
+    ]).unwrap();
+    assert_eq!(shown(&followed), ["BOTH", "SCROLLS"]);
+    assert_eq!(shown(&open(&save(&followed, Some(&after), &edited)).0), ["BOTH", "SCROLLS"]);
+
+    // Its own settings go to the layer and to the override, where Figma reads them.
+    let mut own = doc;
+    let label = instance(&own).children[0].id.clone();
+    let edited = apply(&mut own, vec![
+        patch(&id, json!({ "scrollDirection": "HORIZONTAL" })),
+        patch(&label, json!({ "scrollBehavior": "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME" })),
+    ]).unwrap();
+    apply(&mut own, vec![patch(&master, json!({ "scrollDirection": "BOTH" }))]).unwrap();
+    assert_eq!(shown(&own), ["HORIZONTAL", "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME"]);
+    let (own, mut after) = open(&save(&own, Some(&raw), &edited));
+    assert_eq!(shown(&own), ["HORIZONTAL", "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME"]);
+    assert_eq!(raw_node(&mut after, &id)["scrollDirection"], "HORIZONTAL");
+    let edits = overrides(&mut after, &id);
+    assert_eq!(at(&edits, &root)["scrollDirection"], "HORIZONTAL");
+    assert_eq!(at(&edits, &inner)["scrollBehavior"], "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME");
+    let html = export_nodes_to_figma_clipboard(&own, &[HOME.into(), PIX.into()], Some(&after)).unwrap().html;
+    assert_eq!(shown(&parse_figma_clipboard(&html, None).unwrap()), ["HORIZONTAL", "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME"]);
+}
+
+/// A link as the interface sends it back, where whole numbers have no decimal part.
+fn with_action(link: &PrototypeLink, fields: Value) -> PrototypeLink {
+    let mut link = json!(link);
+    for (key, value) in fields.as_object().unwrap() {
+        link["source"]["actions"][0][key] = value.clone();
+    }
+    serde_json::from_value(link).unwrap()
+}
+
+#[test]
+fn the_options_of_one_link_change_only_the_edited_fields() {
+    let (mut doc, raw) = sample();
+    let (from, to) = (child(&doc, HOME), find_node(&doc, HOME).unwrap().children[1].id.clone());
+    let edited = apply(&mut doc, vec![links(&from, vec![
+        PrototypeLink { action: "OVERLAY".into(), ..navigate(PIX) }, PrototypeLink { action: "SCROLL_TO".into(), ..navigate(&to) }, navigate(PIX),
+    ])]).unwrap();
+    // A new link already comes back with its interaction, which is where these options are.
+    let next = find_node(&doc, &from).unwrap().interactions.clone();
+    assert!(next.iter().all(|link| link.source["id"] == guid(&link.id) && link.source["actions"][0]["connectionType"] == "INTERNAL_NODE"));
+    let (mut doc, raw) = open(&save(&doc, Some(&raw), &edited));
+    let saved = find_node(&doc, &from).unwrap().interactions.clone();
+    let next = vec![
+        with_action(&saved[0], json!({ "overlayRelativePosition": { "x": -8, "y": 5 } })),
+        with_action(&saved[1], json!({ "extraScrollOffset": { "x": 0, "y": -32 } })),
+        with_action(&saved[2], json!({ "transitionPreserveScroll": true })),
+    ];
+    let edited = apply(&mut doc, vec![links(&from, next.clone())]).unwrap();
+    let (mut doc, raw) = open(&save(&doc, Some(&raw), &edited));
+    let after = find_node(&doc, &from).unwrap().interactions.clone();
+    for (index, (key, value)) in [
+        ("overlayRelativePosition", json!({ "x": -8.0, "y": 5.0 })), ("extraScrollOffset", json!({ "x": 0.0, "y": -32.0 })),
+        ("transitionPreserveScroll", json!(true)),
+    ].into_iter().enumerate() {
+        let mut expected = saved[index].source.clone();
+        expected["actions"][0][key] = value;
+        assert_eq!(after[index].source, expected);
+    }
+
+    for bad in [
+        json!({ "overlayRelativePosition": { "x": "8", "y": 5 } }), json!({ "overlayRelativePosition": [8, 5] }),
+        json!({ "extraScrollOffset": { "x": 1e300, "y": 0 } }), json!({ "transitionPreserveScroll": "yes" }),
+        json!({ "transitionResetScrollPosition": 1 }),
+    ] {
+        let list = vec![with_action(&after[0], bad.clone()), after[1].clone(), after[2].clone()];
+        assert!(apply(&mut doc, vec![links(&from, list)]).is_err(), "{bad}");
+    }
+    assert_eq!(find_node(&doc, &from).unwrap().interactions, after);
+
+    // The deleted screen is reported elsewhere, and the link can still be adjusted.
+    apply(&mut doc, vec![EditorOp::DeleteNodes { node_ids: vec![PIX.into()] }]).unwrap();
+    let list = vec![with_action(&after[0], json!({ "overlayRelativePosition": { "x": 1, "y": 2 } })), after[1].clone(), after[2].clone()];
+    let edited = apply(&mut doc, vec![links(&from, list)]).unwrap();
+    let (doc, _) = open(&save(&doc, Some(&raw), &edited));
+    assert_eq!(find_node(&doc, &from).unwrap().interactions[0].source["actions"][0]["overlayRelativePosition"], json!({ "x": 1.0, "y": 2.0 }));
+}
+
+#[test]
+fn a_file_from_an_older_schema_still_saves_and_warns_about_the_options_it_has_no_place_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Fluxo.fig");
+    let saved = |definition: &str, without: &str, fields: Value| {
+        let (doc, mut raw) = sample();
+        raw.schema.definitions.iter_mut().find(|d| d.name == definition).unwrap().fields.retain(|f| f.name != without);
+        raw.raw_schema_deflated.clear();
+        let (doc, raw) = open(&save(&doc, Some(&raw), &[]));
+        let mut ws = crate::workspace::WorkspaceState::empty();
+        ws.raw_archives.insert(doc.id.clone(), raw);
+        ws.documents = vec![doc];
+        for op in [links(HOME, vec![navigate(PIX)]), patch(PIX, json!({ "name": "Pix", "scrollDirection": "BOTH" })), patch(PIX, fields)] {
+            let request = TransactionRequest {
+                doc_id: ws.documents[0].id.clone(), label: "Protótipo".into(), source: "user".into(), coalesce_key: None, ops: vec![op],
+            };
+            execute_transaction(&mut ws.documents[0], &mut ws.history, &request).unwrap();
+        }
+        let warning = crate::workspace::save_document(&mut ws, 0, &path, None).unwrap().warning;
+        let (doc, _) = open(&std::fs::read(&path).unwrap());
+        let screen = find_node(&doc, PIX).unwrap();
+        assert_eq!((screen.name.as_str(), screen.playback.scroll_direction.as_deref()), ("Pix", Some("BOTH")));
+        (warning, json!(screen.shell()))
+    };
+    let warning = "Este arquivo é de uma versão antiga do Figma. Algumas opções de protótipo não cabem nele e não foram salvas.";
+    let sticky = json!({ "scrollBehavior": "STICKY_SCROLLS" });
+    assert_eq!(saved("ScrollBehavior", "UNUSED", sticky.clone()).0, None);
+    for (definition, without) in [("ScrollBehavior", "STICKY_SCROLLS"), ("NodeChange", "scrollBehavior")] {
+        let (warned, screen) = saved(definition, without, sticky.clone());
+        assert_eq!(warned.as_deref(), Some(warning), "{definition}");
+        assert_eq!(screen.get("scrollBehavior"), None);
+    }
+    let link = json!({ "interactions": [{ "id": "", "trigger": "ON_CLICK", "action": "NAVIGATE", "destinationId": HOME,
+        "transition": "DISSOLVE", "durationMs": 300, "easing": "LINEAR", "source": {
+            "event": { "interactionType": "ON_CLICK" }, "actions": [{ "transitionPreserveScroll": true }] } }] });
+    let (warned, screen) = saved("PrototypeAction", "transitionPreserveScroll", link);
+    assert_eq!(warned.as_deref(), Some(warning));
+    assert_eq!(screen["interactions"][0]["destinationId"], HOME);
+}
+
+#[test]
+fn replacing_a_screen_with_a_new_capture_keeps_how_it_opens_and_scrolls() {
+    let (mut doc, _) = sample();
+    let page_id = doc.pages.iter().find(|p| p.children.iter().any(|c| c.id == HOME)).unwrap().id.clone();
+    apply(&mut doc, vec![patch(HOME, json!({ "overlayPositionType": "TOP_RIGHT", "scrollDirection": "VERTICAL" }))]).unwrap();
+    let frame = Box::new(create_blank_document("Captura".into(), DocumentRole::Screen, None).pages[0].children[0].clone());
+    apply(&mut doc, vec![EditorOp::ImportFrame { page_id, frame, replace_id: Some(HOME.into()) }]).unwrap();
+    let playback = &find_node(&doc, HOME).unwrap().playback;
+    assert_eq!([&playback.overlay_position_type, &playback.scroll_direction].map(|v| v.as_deref().unwrap()), ["TOP_RIGHT", "VERTICAL"]);
+}
+
+#[test]
+fn links_that_the_interface_sends_back_with_whole_numbers_are_still_the_same() {
+    fn whole(value: &mut Value) {
+        match value {
+            Value::Number(number) => if let Some(whole) = number.as_f64().filter(|n| n.fract() == 0.0) { *value = json!(whole as i64) },
+            Value::Array(items) => items.iter_mut().for_each(whole),
+            Value::Object(fields) => fields.values_mut().for_each(whole),
+            _ => {}
+        }
+    }
+    let (mut doc, raw) = with_raw(HOME, raw_link(json!({
+        "connectionType": "SET_VARIABLE", "targetVariable": { "id": { "guid": guid("7:100") } },
+        "targetVariableData": { "dataType": "FLOAT", "value": { "floatValue": 2.0 } },
+    })));
+    let before = find_node(&doc, HOME).unwrap().interactions[0].clone();
+    let mut sent = json!([before, back()]);
+    whole(&mut sent);
+    let edited = apply(&mut doc, vec![patch(HOME, json!({ "interactions": sent }))]).unwrap();
+    assert_eq!(find_node(&doc, HOME).unwrap().interactions[0], before);
+    let (saved, _) = open(&save(&doc, Some(&raw), &edited));
+    assert_eq!(find_node(&saved, HOME).unwrap().interactions[0], before);
 }

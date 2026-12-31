@@ -1,5 +1,5 @@
 import { supportsEasing, supportsTransition } from "../prototype/motion.ts";
-import { applyLocalState, boundVariants, executeActions, hasStateActions, stateWarnings, swapsBound, unmatchedVariants, withMode, withValue, type Gestures, type LocalState } from "./prototypeState.ts";
+import { applyLocalState, boundVariants, executeActions, hasStateActions, reachableActions, stateWarnings, swapsBound, unmatchedVariants, withMode, withValue, type Gestures, type LocalState } from "./prototypeState.ts";
 import { displacement, layerTrail, materialize, successor, swapHost, type Components, type Variants } from "./interactive.ts";
 import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
 
@@ -114,6 +114,32 @@ export function triggersFor(action: string, node: FigNode, isScreen: boolean): s
     "ON_CLICK", ...(action === SWAP ? TEMPORARY : []), "DRAG",
     ...(isScreen || node.nodeType === "SYMBOL" ? ["AFTER_TIMEOUT"] : []),
   ];
+}
+
+interface LinkOptions {
+  overlayRelativePosition?: { x: number; y: number };
+  extraScrollOffset?: { x: number; y: number };
+  transitionPreserveScroll?: boolean;
+  transitionResetScrollPosition?: boolean;
+}
+
+/** Options that a link only has in its Kiwi action. */
+export function optionsOf({ source }: PrototypeLink): LinkOptions {
+  return (source as { actions?: LinkOptions[] } | null | undefined)?.actions?.[0] ?? {};
+}
+
+/** Every other field stays. A flag that is off is only written over a saved one, because older files have no place for all of them. */
+export function withOptions(link: PrototypeLink, change: LinkOptions): Pick<PrototypeLink, "source"> {
+  const options = optionsOf(link);
+  const fields = Object.entries(change).filter(([key, value]) => value !== false || key in options);
+  return { source: { ...(link.source as object), actions: [{ ...options, ...Object.fromEntries(fields) }] } };
+}
+
+/** The layer of each link that opens a screen as an overlay, in any branch. All of them share the settings of the screen. */
+export function overlayOpeners(doc: Pages, screenId: string): FigNode[] {
+  const opens = ({ action, destinationId }: PrototypeLink) => (action === OVERLAY || action === SWAP_OVERLAY) && destinationId === screenId;
+  return screensOf(doc).flatMap(linkedLayers)
+    .flatMap((layer) => layer.interactions!.filter((link) => reachableActions(link).some(opens)).map(() => layer));
 }
 
 export function linkedLayers(node: FigNode): FigNode[] {

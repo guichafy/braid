@@ -12,7 +12,7 @@
 
 pub mod context;
 
-use crate::editor::ops::find_node_mut;
+use crate::editor::ops::{find_node_mut, NodePatch};
 use crate::error::{AppError, AppResult};
 use crate::figma::kiwi::{DefKind, KiwiSchema};
 use crate::figma::parser::{find_node, is_instance_layer, FigNode, ParsedFigDocument, RgbaColor};
@@ -61,7 +61,8 @@ pub struct FlowStart {
     pub position: String,
 }
 
-/// Read-only Kiwi settings, flattened into the layer sent to the player.
+/// Kiwi settings, flattened into the layer sent to the player. The panel edits how a layer scrolls and
+/// how a screen opens as an overlay. The others are read-only.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackSettings {
@@ -129,6 +130,53 @@ pub struct OverlayBackgroundAppearance {
     pub background_color: Option<RgbaColor>,
     #[serde(flatten)]
     extra: Map<String, Value>,
+}
+
+impl PlaybackSettings {
+    /// Take from the component what the file does not say about an instance.
+    pub(super) fn complete(&mut self, component: &Self) {
+        for (own, base) in [
+            (&mut self.scroll_direction, &component.scroll_direction), (&mut self.scroll_behavior, &component.scroll_behavior),
+            (&mut self.overlay_position_type, &component.overlay_position_type),
+            (&mut self.overlay_background_interaction, &component.overlay_background_interaction),
+        ] {
+            if own.is_none() {
+                own.clone_from(base);
+            }
+        }
+        self.scroll_offset = self.scroll_offset.take().or_else(|| component.scroll_offset.clone());
+        self.overlay_background_appearance = self.overlay_background_appearance.take()
+            .or_else(|| component.overlay_background_appearance.clone());
+    }
+}
+
+/// Validate the playback settings of a patch, which `ops.rs` applies. An unknown value would keep the file from being saved.
+pub(crate) fn check_settings(doc: &ParsedFigDocument, node_id: &str, patch: &NodePatch) -> AppResult<()> {
+    let overlay = patch.overlay_position_type.is_some() || patch.overlay_background_interaction.is_some()
+        || patch.overlay_background_appearance.is_some();
+    if !overlay && patch.scroll_direction.is_none() && patch.scroll_behavior.is_none() {
+        return Ok(());
+    }
+    let background = patch.overlay_background_appearance.as_ref().and_then(|appearance| appearance.background_type.as_deref());
+    let known = [
+        (patch.scroll_direction.as_deref(), &["NONE", "HORIZONTAL", "VERTICAL", "BOTH"][..]),
+        (patch.scroll_behavior.as_deref(), &["SCROLLS", "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME", "STICKY_SCROLLS"]),
+        (patch.overlay_position_type.as_deref(), &[
+            "CENTER", "TOP_LEFT", "TOP_CENTER", "TOP_RIGHT", "BOTTOM_LEFT", "BOTTOM_CENTER", "BOTTOM_RIGHT", "MANUAL",
+        ]),
+        (patch.overlay_background_interaction.as_deref(), &["NONE", "CLOSE_ON_CLICK_OUTSIDE"]),
+        (background, &["NONE", "SOLID_COLOR"]),
+    ].iter().all(|(value, values)| value.is_none_or(|value| values.contains(&value)));
+    let kind = find_node(doc, node_id).map(|node| node.node_type.as_str()).unwrap_or_default();
+    Err(AppError::InvalidInput(if !known {
+        "Escolha uma das opções de rolagem ou de overlay."
+    } else if kind == "CANVAS" || patch.scroll_direction.is_some() && !matches!(kind, "FRAME" | "SYMBOL" | "INSTANCE") {
+        "Só um frame pode rolar o próprio conteúdo."
+    } else if overlay && !screens(doc).iter().any(|screen| screen.id == node_id) {
+        "Só uma tela pode abrir como overlay."
+    } else {
+        return Ok(());
+    }.into()))
 }
 
 pub(crate) const SWAP_STATE: &str = "SWAP_STATE";
@@ -253,6 +301,39 @@ fn write_no_legacy(fields: &mut Map<String, Value>, schema: &KiwiSchema) {
 
 fn supports(schema: &KiwiSchema, field: &str) -> bool {
     schema_message_has_field(schema, "NodeChange", field)
+}
+
+/// Whether the schema has every field and value of `value`. Writing an unknown enum value would fail.
+fn holds(schema: &KiwiSchema, definition: usize, value: &Value) -> bool {
+    let definition = &schema.definitions[definition];
+    let nested = |type_id: i32, value: &Value| usize::try_from(type_id).map_or(true, |id| holds(schema, id, value));
+    match value {
+        Value::Object(fields) => fields.iter().all(|(key, value)| {
+            definition.fields.iter().find(|field| &field.name == key).is_some_and(|field| match value {
+                Value::Array(items) => items.iter().all(|item| nested(field.type_id, item)),
+                _ => nested(field.type_id, value),
+            })
+        }),
+        Value::String(name) => definition.kind != DefKind::Enum || definition.fields.iter().any(|variant| &variant.name == name),
+        _ => true,
+    }
+}
+
+fn holds_setting(schema: &KiwiSchema, key: &str, value: &Value) -> bool {
+    schema.find_definition_index("NodeChange").is_some_and(|definition| holds(schema, definition, &json!({ key: value })))
+}
+
+/// Whether saving with this schema leaves playback settings or options of the links out.
+pub(crate) fn leaves_options_out(doc: &ParsedFigDocument, schema: &KiwiSchema) -> bool {
+    fn any(node: &FigNode, schema: &KiwiSchema, interaction: Option<usize>) -> bool {
+        // The other settings are never saved.
+        let settings = PlaybackSettings { presentation: None, variable_bindings: BTreeMap::new(), ..node.playback.clone() };
+        json!(settings).as_object().into_iter().flatten().any(|(key, value)| !holds_setting(schema, key, value))
+            || interaction.is_some_and(|definition| node.interactions.iter().any(|link| !holds(schema, definition, &link.source)))
+            || node.children.iter().any(|child| any(child, schema, interaction))
+    }
+    let interaction = schema.find_definition_index("PrototypeInteraction").filter(|_| supports(schema, KEY));
+    doc.pages.iter().any(|page| any(page, schema, interaction))
 }
 
 /// `links` as the older fields of this schema can hold them. `None` when they do not fit.
@@ -628,14 +709,10 @@ fn link_value(link: &PrototypeLink) -> Value {
 
 /// Bring the links and the flow of `node` into its `NodeChange`, leaving it alone when they match.
 pub(super) fn write(change: &mut Map<String, Value>, node: &FigNode, schema: &KiwiSchema) {
-    // The original values stay untouched. Copies and new archives have no NodeChange to inherit.
-    if let Value::Object(fields) = json!(node.playback) {
-        for (key, value) in fields {
-            if supports(schema, &key) {
-                change.entry(key).or_insert(value);
-            }
-        }
-    }
+    // An instance takes from its component what its own change does not say. `bind` compares both.
+    let follows = change.get("type").is_some_and(|kind| kind == "INSTANCE")
+        && node.instance_ref.as_ref().is_some_and(|link| link.resolution == "local");
+    write_settings(change, follows.then_some(&node.playback), &node.playback, schema);
     write_links(change, &node.interactions, schema);
     if supports(schema, "prototypeStartingPoint") {
         let saved = change.get("prototypeStartingPoint").cloned().unwrap_or_default();
@@ -647,6 +724,16 @@ pub(super) fn write(change: &mut Map<String, Value>, node: &FigNode, schema: &Ki
                 change.insert("prototypeStartingPoint".into(), json!(flow));
             }
             Some(_) => {}
+        }
+    }
+}
+
+/// Bring the settings of a layer into its change or override, except the ones that `base` already gives it.
+pub(super) fn write_settings(change: &mut Map<String, Value>, base: Option<&PlaybackSettings>, own: &PlaybackSettings, schema: &KiwiSchema) {
+    let base = json!(base);
+    for (key, value) in json!(own).as_object().into_iter().flatten().filter(|(key, value)| holds_setting(schema, key, value)) {
+        if change.get(key).unwrap_or(&base[key]) != value {
+            change.insert(key.clone(), value.clone());
         }
     }
 }
@@ -759,6 +846,25 @@ fn page_screens(page: &FigNode) -> Vec<&FigNode> {
     out
 }
 
+/// Equal as data. The interface sends 1.0 back as 1.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
+        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(key, a)| b.get(key).is_some_and(|b| same(a, b))),
+        _ => a == b,
+    }
+}
+
+/// Options that the panel edits in the Kiwi action itself. One of another type would keep the file from being saved.
+fn has_valid_options(action: &Value) -> bool {
+    let number = |value: &Value| value.as_f64().is_some_and(|number| (number as f32).is_finite());
+    ["overlayRelativePosition", "extraScrollOffset"].iter()
+        .all(|key| action.get(key).is_none_or(|point| point.is_object() && number(&point["x"]) && number(&point["y"])))
+        && ["transitionPreserveScroll", "transitionResetScrollPosition"].iter()
+            .all(|key| action.get(key).is_none_or(Value::is_boolean))
+}
+
 /// Validate and store the links and the flow of one layer. Nothing changes on error.
 pub(crate) fn update(
     doc: &mut ParsedFigDocument,
@@ -786,14 +892,21 @@ pub(crate) fn update(
         if node.node_type == "CANVAS" {
             return Err(AppError::InvalidInput("Escolha uma camada para criar a ligação.".into()));
         }
+        let mut list = links.to_vec();
+        for link in &mut list {
+            if let Some(old) = node.interactions.iter().find(|old| old.id == link.id && same(&old.source, &link.source)) {
+                link.source.clone_from(&old.source);
+            }
+        }
         // A link that was already broken must not block edits to the others.
-        for link in links.iter().filter(|link| !node.interactions.contains(link)) {
+        for link in list.iter().filter(|link| !node.interactions.contains(link)) {
             // An older link has no ID, but its source tells it apart from a new one.
             let known = node.interactions.iter().find(|old| {
                 old.id == link.id && (!link.id.is_empty() || old.source.is_object() && old.source == link.source)
             });
+            let editable = EDITABLE.contains(&link.action.as_str());
             let same_target = known.is_some_and(|old| {
-                (&old.action, &old.destination_id, &old.source) == (&link.action, &link.destination_id, &link.source)
+                (&old.action, &old.destination_id) == (&link.action, &link.destination_id) && (editable || old.source == link.source)
             });
             let valid = same_target || match link.action.as_str() {
                 "NAVIGATE" | "OVERLAY" | "SWAP" => link.destination_id.as_deref().is_some_and(is_target),
@@ -811,6 +924,10 @@ pub(crate) fn update(
                     _ => "Escolha uma tela desta página como destino da ligação.",
                 }.into()));
             }
+            let actions = link.source["actions"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if editable && (actions.len() > 1 || !actions.iter().all(has_valid_options)) {
+                return Err(AppError::InvalidInput("As opções desta ligação não são válidas.".into()));
+            }
             let trigger = link.trigger.as_str();
             let valid = known.is_some_and(|old| old.trigger == link.trigger && old.action == link.action)
                 || TRIGGERS.contains(&trigger)
@@ -821,15 +938,17 @@ pub(crate) fn update(
             }
         }
         let mut next = crate::editor::ops::next_local_counter_pub(doc);
-        let mut list = links.to_vec();
         for link in &mut list {
-            link.duration_ms = link.duration_ms.clamp(0.0, 10_000.0).round();
-            link.timeout_ms = link.timeout_ms.filter(|_| link.trigger == TIMEOUT).map(|wait| wait.clamp(0.0, 60_000.0).round());
-            link.key_codes = if link.trigger == KEY_DOWN { read_key_codes(&link.source["event"]) } else { Vec::new() };
             if link.id.is_empty() {
                 link.id = format!("1:{next}");
                 next += 1;
+            } else if node.interactions.contains(link) {
+                continue;
             }
+            link.duration_ms = link.duration_ms.clamp(0.0, 10_000.0).round();
+            link.timeout_ms = link.timeout_ms.filter(|_| link.trigger == TIMEOUT).map(|wait| wait.clamp(0.0, 60_000.0).round());
+            // The player and the panel read the other options from the interaction, so it has to follow the edit.
+            *link = PrototypeLink { inherited: link.inherited, ..read_link(&link_value(link)) };
         }
         if list.is_empty() {
             list = component_links(doc, node);

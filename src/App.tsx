@@ -1936,7 +1936,11 @@ export default function App() {
             <InspectorPanel
               prototype={canvasPage === "prototype" && prototypeDoc && selectedNode && (
                 <PrototypePanel doc={prototypeDoc} node={selectedNode} onDispatchOps={handleDispatchOps}
-                  onSelectNode={pickNode} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
+                  onSelectNode={(nodeId) => {
+                    // The layer can be in another screen.
+                    setSelectedFrameId(findRootFrameForNode(prototypeDoc, nodeId)?.id ?? selectedFrameId);
+                    pickNode(nodeId);
+                  }} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
                   onPlay={() => playback ? setPlayback({ ...playback, pinned: false }) : play(startingScreen(prototypeDoc, selectedNode.id))} />
               )}
               onImportImages={handleImageFiles}

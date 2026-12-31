@@ -10,7 +10,7 @@ use crate::error::{AppError, AppResult};
 use crate::figma::parser::{
     is_instance_layer, AutoLayout, Effect, FigNode, InstanceRef, Paint, ParsedFigDocument, RgbaColor, TextStyle,
 };
-use crate::figma::prototype::{self, FlowStart, PrototypeLink};
+use crate::figma::prototype::{self, FlowStart, OverlayBackgroundAppearance, PrototypeLink};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -111,6 +111,12 @@ pub struct NodePatch {
     pub flow_start: Option<FlowStart>,
     #[serde(default)]
     pub clear_flow_start: bool,
+    pub scroll_direction: Option<String>,
+    pub scroll_behavior: Option<String>,
+    pub overlay_position_type: Option<String>,
+    pub overlay_background_interaction: Option<String>,
+    /// Replaces the whole background, so send back the fields that stay the same.
+    pub overlay_background_appearance: Option<Box<OverlayBackgroundAppearance>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,6 +417,7 @@ pub(super) fn apply_ops_with_libraries(
                     root.component_key = old.component_key.clone();
                     root.interactions = old.interactions.clone();
                     root.flow_start = old.flow_start.clone();
+                    root.playback = old.playback.clone();
                     for child in &root.children { ids(child, &mut outcome.created_node_ids); }
                     *old = root;
                 } else {
@@ -451,6 +458,7 @@ pub(super) fn apply_ops_with_libraries(
 
             EditorOp::UpdateNode { node_id, patch } => {
                 if let Some(grid) = &patch.grid { grid.validate()?; }
+                prototype::check_settings(doc, node_id, patch)?;
                 if patch.interactions.is_some() || patch.flow_start.is_some() {
                     prototype::update(doc, node_id, patch.interactions.as_deref(), patch.flow_start.as_ref())?;
                 }
@@ -1680,6 +1688,15 @@ fn apply_node_patch(node: &mut FigNode, patch: &NodePatch) {
     }
     if patch.clear_flow_start {
         node.flow_start = None;
+    }
+    if let Some(direction) = &patch.scroll_direction { node.playback.scroll_direction = Some(direction.clone()); }
+    if let Some(behavior) = &patch.scroll_behavior { node.playback.scroll_behavior = Some(behavior.clone()); }
+    if let Some(position) = &patch.overlay_position_type { node.playback.overlay_position_type = Some(position.clone()); }
+    if let Some(interaction) = &patch.overlay_background_interaction {
+        node.playback.overlay_background_interaction = Some(interaction.clone());
+    }
+    if let Some(appearance) = &patch.overlay_background_appearance {
+        node.playback.overlay_background_appearance = Some(appearance.clone());
     }
 }
 

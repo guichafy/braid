@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
 import { ArrowRight, Copy, Play, Plus, Trash2 } from "lucide-react";
 import { hasStateActions } from "../lib/prototypeState";
 import { supportsEasing, usesSmartAnimate } from "./motion";
 import { controlKind } from "./LiveControls";
 import { ExportPrototype } from "./ExportPrototype";
+import { DraftInput, Labeled, field, smallButton } from "./fields";
+import { OverlaySettings, ScrollSettings } from "./ScreenSettings";
 import { layerTrail, variantsFor } from "../lib/interactive";
-import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, linkedLayers, newLink, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
+import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, linkedLayers, newLink, optionsOf, overlayOpeners, screenOf, scrollTargets, targetsOf, triggersFor, withOptions } from "../lib/prototype";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
 
 interface PrototypePanelProps {
@@ -57,26 +58,6 @@ const TRIGGERS: Record<string, string> = {
   ON_KEY_DOWN: "Ao pressionar uma tecla",
 };
 
-const field = "w-full rounded-md border border-line bg-workspace px-2 py-1.5 text-xs text-ink";
-const smallButton = "flex items-center justify-center gap-1.5 rounded-md border border-line bg-workspace px-2 py-1.5 text-[11px] font-medium text-body hover:border-edge hover:text-ink disabled:hover:border-line";
-
-/** Text committed on Enter or blur, so typing does not fill the undo history. */
-function DraftInput({ value, onCommit, ...props }: {
-  value: string;
-  onCommit: (value: string) => void;
-} & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <input {...props} className={field} value={draft} onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        if (draft.trim() && draft !== value) onCommit(draft.trim());
-        else setDraft(value);
-      }}
-      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-  );
-}
-
 export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddScreen, onPlay }: PrototypePanelProps) {
   const screen = screenOf(doc, node.id);
   const targets = screen ? targetsOf(doc, screen.id) : [];
@@ -84,6 +65,7 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
   const links = node.interactions ?? [];
   const inherited = links.some((link) => link.inherited);
   const layers = screen ? linkedLayers(screen) : [];
+  const openers = screen?.id === node.id ? overlayOpeners(doc, node.id) : [];
   const variants = variantsFor(doc, node.id);
   // Swapping to the variant that is already there would do nothing.
   const inPlace = new Set((screen ? layerTrail(screen, node.id) : []).flatMap((item) => [item.id, item.instanceRef?.symbolId]));
@@ -153,6 +135,13 @@ export function PrototypePanel({ doc, node, onDispatchOps, onSelectNode, onAddSc
           )}
         </section>
       )}
+
+      {openers.length > 0 && (
+        <OverlaySettings node={node} openers={openers} onSelectNode={onSelectNode}
+          onEdit={(change, key) => patch("Editar overlay", change, key)} />
+      )}
+
+      {screen && <ScrollSettings node={node} screen={screen} onEdit={(change) => patch("Editar rolagem", change)} />}
 
       <section className="space-y-2.5 p-3.5" aria-label="Ligações da camada">
         <h3 className="text-[11px] font-semibold text-body">Ligações desta camada</h3>
@@ -242,6 +231,7 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
       ...(action !== SWAP && !isEditable({ ...link, action }) && { trigger: "ON_CLICK" }),
     });
   };
+  const options = optionsOf(link);
   const known = transitions.some(([id]) => id === link.transition);
   const knownEasing = EASINGS.some(([id]) => id === link.easing);
   return (
@@ -305,6 +295,25 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
           )}
         </>
       )}
+      {editable && link.action === NAVIGATE && (
+        <Labeled label="Rolagem da tela que abre">
+          <select className={field} onChange={(event) => onEdit(withOptions(link, {
+            transitionPreserveScroll: event.target.value === "keep", transitionResetScrollPosition: event.target.value === "reset",
+          }))} value={options.transitionResetScrollPosition ? "reset" : options.transitionPreserveScroll ? "keep" : "top"}>
+            <option value="top">Começar no topo</option>
+            <option value="reset">Começar no topo, também ao voltar</option>
+            <option value="keep">Manter a posição desta tela</option>
+          </select>
+        </Labeled>
+      )}
+      {editable && scrolls && (
+        <OffsetInput value={options.extraScrollOffset} onCommit={(extraScrollOffset) => onEdit(withOptions(link, { extraScrollOffset }))} />
+      )}
+      {editable && (link.action === OVERLAY || link.action === SWAP_OVERLAY)
+        && targets.find((item) => item.id === link.destinationId)?.overlayPositionType === "MANUAL" && (
+        <OffsetInput value={options.overlayRelativePosition} hint="A partir da camada que abre o overlay."
+          onCommit={(overlayRelativePosition) => onEdit(withOptions(link, { overlayRelativePosition }))} />
+      )}
       {editable && link.action !== BACK && !scrolls && (
         <>
           <Labeled label="Transição">
@@ -337,11 +346,26 @@ function LinkEditor({ index, link, targets, scroll, variants, triggers, warning,
   );
 }
 
-function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
+/** Far enough for any screen. */
+const MAX_OFFSET = 100_000;
+
+function OffsetInput({ value: { x, y } = { x: 0, y: 0 }, hint, onCommit }: {
+  value?: { x: number; y: number };
+  hint?: string;
+  onCommit: (value: { x: number; y: number }) => void;
+}) {
+  const input = (label: string, value: number, change: (value: number) => { x: number; y: number }) => (
+    <Labeled label={label}>
+      <DraftInput type="number" min={-MAX_OFFSET} max={MAX_OFFSET} value={String(value)} onCommit={(text) => onCommit(change(Number(text)))} />
+    </Labeled>
+  );
   return (
-    <label className="block min-w-0 flex-1">
-      <span className="mb-1 block text-[11px] text-muted">{label}</span>
-      {children}
-    </label>
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        {input("Deslocamento X", x, (x) => ({ x, y }))}
+        {input("Deslocamento Y", y, (y) => ({ x, y }))}
+      </div>
+      {hint && <p className="text-[11px] text-muted">{hint}</p>}
+    </>
   );
 }
