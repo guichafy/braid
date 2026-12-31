@@ -169,39 +169,54 @@ fn marked_in(git: &Git, scan: &Scan) -> AppResult<Vec<String>> {
         if *gone || !file.symlink_metadata().is_ok_and(|found| found.is_file()) {
             continue;
         }
-        if closes_conflict(&std::fs::read(file)?) && !any_closes_conflict(git, had, path)? {
+        if brings_markers(git, &std::fs::read(file)?, had, path)? {
             found.push(path.clone());
         }
     }
     Ok(found)
 }
 
-/// Whether the file at `path` of one of these commits has such a line.
-pub(crate) fn any_closes_conflict(git: &Git, revs: &[&str], path: &str) -> AppResult<bool> {
+/// Whether `content` has a line that closes a conflict, and that the file at `path` has in none
+/// of `revs`.
+pub(crate) fn brings_markers(
+    git: &Git,
+    content: &[u8],
+    revs: &[&str],
+    path: &str,
+) -> AppResult<bool> {
+    let mut closing: Vec<&[u8]> = closing_lines(content).collect();
     for rev in revs {
-        let file = format!("{rev}:{path}");
-        let found = git.ask(&["rev-parse", "--verify", "--quiet", &file])?;
-        if found.is_some() && closes_conflict(&git.run(&["cat-file", "blob", &file])?) {
-            return Ok(true);
+        if closing.is_empty() {
+            break;
         }
+        // It also fails where `rev` has a folder, or nothing: no line is known from there.
+        let file = format!("{rev}:{path}");
+        let (_, had) = git.execute(&["cat-file", "blob", &file], b"", None)?;
+        let had: HashSet<&[u8]> = closing_lines(&had).collect();
+        closing.retain(|line| !had.contains(line));
     }
-    Ok(false)
+    Ok(!closing.is_empty())
 }
 
-/// A line that closes a conflict: `>>>>>>> <commit>`, with `:<path>` after it in a rename.
-fn closes_conflict(content: &[u8]) -> bool {
-    content.split(|byte| *byte == b'\n').any(|line| {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let marks = line.iter().take_while(|byte| **byte == b'>').count();
-        let Some(label) = line[marks..].strip_prefix(b" ").filter(|_| marks >= 7) else {
-            return false;
-        };
-        let id = label.iter().take_while(|byte| byte.is_ascii_hexdigit()).count();
-        matches!(id, 40 | 64) && matches!(label.get(id), None | Some(b':'))
-    })
+/// The lines that close a conflict: `>>>>>>> <commit>`, with `:<path>` after it in a rename.
+fn closing_lines(content: &[u8]) -> impl Iterator<Item = &[u8]> {
+    content
+        .split(|byte| *byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .filter(|line| {
+            let marks = line.iter().take_while(|byte| **byte == b'>').count();
+            let Some(label) = line[marks..].strip_prefix(b" ").filter(|_| marks >= 7) else {
+                return false;
+            };
+            let id = label
+                .iter()
+                .take_while(|byte| byte.is_ascii_hexdigit())
+                .count();
+            matches!(id, 40 | 64) && matches!(label.get(id), None | Some(b':'))
+        })
 }
 
-pub(crate) fn marked_refusal(names: &[String]) -> AppError {
+fn marked_refusal(names: &[String]) -> AppError {
     invalid(&format!(
         "Nada foi salvo: estes arquivos ainda têm marcas de conflito de uma atualização: {}. Resolva as marcas, ou peça isso ao agente, e tente de novo.",
         names.join(", ")

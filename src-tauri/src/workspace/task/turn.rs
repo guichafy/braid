@@ -1,7 +1,7 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
 use super::{
-    finish::{note_base, settle_as, unfinished},
+    finish::{merging, note_base, of_update, settle_as, unfinished},
     switch::save_documents,
     Request, Store, Task,
 };
@@ -49,6 +49,8 @@ pub(crate) struct Before {
     id: String,
     commit: String,
     branch: String,
+    /// An update was in progress.
+    updating: bool,
     /// The documents that had no file, with where their history was.
     unfiled: HashMap<String, Mark>,
     /// What the request says about the task.
@@ -99,11 +101,14 @@ pub(crate) fn begin(state: &ManagedAppState) -> AppResult<Option<Before>> {
             "O branch “{branch}” desta tarefa não existe mais no repositório."
         ))
     })?;
+    // Asked now, because the agent can end it with a commit of its own.
+    let updating = of_update(&git, &task).is_ok_and(|theirs| theirs.is_some());
     Ok(Some(Before {
         commit: String::from_utf8_lossy(&commit).trim_end().to_owned(),
         prompt: instructions(&task),
         id,
         branch,
+        updating,
         unfiled,
         warnings,
     }))
@@ -145,11 +150,15 @@ pub(crate) fn finish(
         // Only to tell the person: it does not stop the commit.
         finished.withheld = changes::withheld_names(&git).unwrap_or_default();
         // In an update, a file that still has a conflict is never committed.
+        let updating = before.updating || merging(&git)?;
         let left = settle_as(&git, &task, &message)?;
         if left.is_empty() {
             changes::commit(&git, &message)?;
-            if let Err(error) = note_base(&store, &git, &before.id, &before.commit) {
-                warnings.push(format!("A tarefa não registrou a base trazida. {error}"));
+            // Without an update, a merge can be of any branch.
+            if updating {
+                if let Err(error) = note_base(&store, &git, &before.id, &before.commit) {
+                    warnings.push(format!("A tarefa não registrou a base trazida. {error}"));
+                }
             }
         } else {
             let names: Vec<&str> = left.iter().map(|conflict| conflict.path.as_str()).collect();

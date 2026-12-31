@@ -81,7 +81,7 @@ pub(super) fn unfinished(git: &Git) -> AppResult<bool> {
 }
 
 /// The commit that the update in progress brings. A merge of anything else is not touched.
-fn of_update(git: &Git, task: &Task) -> AppResult<Option<String>> {
+pub(super) fn of_update(git: &Git, task: &Task) -> AppResult<Option<String>> {
     let Some(theirs) = merge_head(git)? else {
         return Ok(None);
     };
@@ -149,10 +149,13 @@ pub(crate) fn choose(
 ) -> AppResult<Vec<String>> {
     let not_listed = || invalid("Este arquivo não está em conflito.");
     let theirs = of_update(git, task)?.ok_or_else(not_listed)?;
-    let (conflict, sides) = unresolved(git, &theirs)?
-        .into_iter()
-        .find(|(conflict, _)| conflict.path == path)
-        .ok_or_else(not_listed)?;
+    let waiting = unresolved(git, &theirs)?;
+    let found = waiting.into_iter().find(|(found, _)| found.path == path);
+    // A moved file leaves the list as soon as its markers are gone: nothing is left to do.
+    if found.is_none() && side == Side::Edited {
+        return Ok(Vec::new());
+    }
+    let (conflict, sides) = found.ok_or_else(not_listed)?;
     let tracked = paths(&git.run(&["ls-files", "-z"])?)?;
     let withheld = withheld(git)?;
     let on_disk = disk(git, path)?;
@@ -199,7 +202,9 @@ pub(crate) fn choose(
         }
     }
     let merged = entry(git, &auto_tree(git, &theirs)?, path)?;
-    if !discard && !is_one_of(&on_disk, &[&merged, &target]) {
+    // Text that this side does not have was moved there: taking the side only deletes it.
+    let deletes = conflict.kind == ConflictKind::Text && target.is_none();
+    if !discard && (deletes || !is_one_of(&on_disk, &[&merged, &target])) {
         return Ok(vec![path.to_owned()]);
     }
     match target {
@@ -298,7 +303,12 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
     }
     // Forgets the merge and takes the index back to `HEAD`, leaving the files. It takes the lock
     // of the index first: with another program holding it, nothing changes.
-    git.run(&["reset", "--quiet"])?;
+    if let Err(error) = git.run(&["reset", "--quiet"]) {
+        // With `HEAD` or the branch locked it fails after doing both, and the files still go back.
+        if merging(git)? {
+            return Err(error);
+        }
+    }
     // Every file is tried, so that as few as possible stay with what the merge left.
     let mut failed = false;
     for path in touched.iter().filter(|path| !in_head.contains(*path)) {
@@ -402,14 +412,16 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
     let mut marked = Vec::new();
     for change in changed.iter().filter(|change| change.kind != Kind::Added) {
         let path = &change.path;
-        if changes::any_closes_conflict(git, &[&source], path)?
-            && !changes::any_closes_conflict(git, &[&current], path)?
-        {
-            marked.push(path.clone());
+        let earlier = git.run(&["cat-file", "blob", &format!("{source}:{path}")])?;
+        if changes::brings_markers(git, &earlier, &[&current], path)? {
+            marked.push(path.as_str());
         }
     }
     if !marked.is_empty() {
-        return Err(changes::marked_refusal(&marked));
+        return Err(invalid(&format!(
+            "Nada foi alterado: a versão anterior destes arquivos tem marcas de conflito não resolvidas e não pode voltar: {}.",
+            marked.join(", ")
+        )));
     }
     changes::commit(git, "Save manual edits")?;
     if !changed.is_empty() {
@@ -803,12 +815,19 @@ fn stages(git: &Git) -> AppResult<BTreeMap<String, Sides>> {
     Ok(all)
 }
 
-/// The conflicts that are not resolved: the ones Git waits for, and text staged with its markers.
+/// The conflicts that are not resolved: the ones Git waits for, text staged with its markers, and
+/// whatever else `changes::commit` would refuse, such as a conflicted file that was moved.
 fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
     let merged = auto_tree(git, theirs)?;
     let fork = git.text(&["merge-base", "HEAD", theirs])?;
     let mut found = Vec::new();
-    for (path, mut sides) in stages(git)? {
+    let mut all = stages(git)?;
+    let refused = changes::with_markers(git)?;
+    for path in &refused {
+        all.entry(path.clone()).or_default();
+    }
+    for (path, mut sides) in all {
+        let refused = refused.contains(&path);
         // The file of each commit first: in a rename, a stage can carry markers of its own.
         let waiting = (sides.task.is_some(), sides.base.is_some());
         sides.task = entry(git, "HEAD", &path)?.or(sides.task);
@@ -816,7 +835,9 @@ fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
         if sides.ancestor.is_none() {
             sides.ancestor = entry(git, &fork, &path)?;
         }
-        let kind = if waiting != (true, true) {
+        let kind = if refused && !sides.unmerged {
+            ConflictKind::Text
+        } else if waiting != (true, true) {
             ConflictKind::Choice
         } else if path.to_ascii_lowercase().ends_with(".fig") {
             ConflictKind::Fig
@@ -835,6 +856,7 @@ fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
         };
         // Staged by somebody else: the markers may be in the index, in the file, or in both.
         if sides.unmerged
+            || refused
             || (kind == ConflictKind::Text
                 && (has_markers(git, &path, &sides)? || staged_markers(git, &path, &sides)?))
         {
@@ -859,7 +881,9 @@ fn has_markers(git: &Git, path: &str, sides: &Sides) -> AppResult<bool> {
     if !file.symlink_metadata().is_ok_and(|found| found.is_file()) {
         return Ok(false);
     }
-    marked(git, &fs::read(file)?, sides)
+    let content = fs::read(file)?;
+    Ok(marked(git, &content, sides)?
+        || changes::brings_markers(git, &content, &["HEAD", "MERGE_HEAD"], path)?)
 }
 
 /// Whether there are more conflict markers of some kind than the two sides bring: what one of
@@ -1498,11 +1522,20 @@ mod tests {
         let (ours, _) = fix.diverge();
         fix.update();
         fs::rename(fix.copy.join("page.txt"), fix.copy.join("moved.txt")).unwrap();
-        let error = settle(&fix.git(), &fix.task()).err().unwrap().to_string();
-        assert!(error.contains("moved.txt"), "{error}");
+        let waits = [("moved.txt", ConflictKind::Text)];
+        assert_eq!(listed(&settle(&fix.git(), &fix.task()).unwrap()), waits);
+        assert_eq!(listed(&conflicts(&fix.git()).unwrap()), waits);
+        let edited = || choose(&fix.git(), &fix.task(), "moved.txt", Side::Edited, false);
+        assert_refused(edited(), "marcas");
+        // No side has it: taking one deletes what is there.
+        let lost = choose(&fix.git(), &fix.task(), "moved.txt", Side::Base, false).unwrap();
+        assert_eq!(lost, ["moved.txt"]);
         assert_eq!(fix.head(), ours);
         write(&fix.copy, "moved.txt", "both\n");
+        assert!(edited().unwrap().is_empty());
         assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+        assert_eq!(fix.read("moved.txt"), "both\n");
+        assert!(!merging(&fix.git()).unwrap());
         assert_no_markers(&fix);
     }
 
@@ -2012,7 +2045,18 @@ mod tests {
         fix.update();
         // As an agent could do it.
         fix.git().run(&["add", "-A"]).unwrap();
-        assert_refused(settle(&fix.git(), &fix.task()), "t.txt");
+        assert_eq!(
+            listed(&settle(&fix.git(), &fix.task()).unwrap()),
+            [("m.txt", ConflictKind::Text), ("t.txt", ConflictKind::Text)]
+        );
+        // The task has no such file: taking its side deletes this one.
+        let task = |discard| choose(&fix.git(), &fix.task(), "m.txt", Side::Task, discard);
+        assert_eq!(task(false).unwrap(), ["m.txt"]);
+        assert!(fix.copy.join("m.txt").exists());
+        assert!(task(true).unwrap().is_empty());
+        assert!(!fix.copy.join("m.txt").exists());
+        take(&fix, Side::Task);
+        assert_eq!(fix.read("t.txt"), page("ours"));
         assert_no_markers(&fix);
     }
 
@@ -2030,12 +2074,147 @@ mod tests {
         // Anything else with such a line waits, and so does going back to it.
         write(&fix.copy, "other", &line);
         assert_refused(changes::commit(&fix.git(), "other"), "other");
+        // Also where the branch has a folder.
         fs::remove_file(fix.copy.join("other")).unwrap();
+        fix.in_copy(&[("folder/in", Some(b"x"))]);
+        fs::remove_dir_all(fix.copy.join("folder")).unwrap();
+        write(&fix.copy, "folder", &line);
+        assert_refused(changes::commit(&fix.git(), "folder"), "folder");
+        fs::remove_file(fix.copy.join("folder")).unwrap();
         let request = fix.request(&[("example", Some(b"gone\n"))]);
         let head = fix.head();
+        assert_refused(fix.go_back(&request), "versão anterior");
         assert_refused(fix.go_back(&request), "example");
         assert_eq!(fix.head(), head);
         assert_eq!(fix.read("example"), "gone\n");
+    }
+
+    /// `page.txt` with what somebody committed of an older conflict, in the task or in the base,
+    /// and an update that conflicts there.
+    fn with_leftover(in_task: bool) -> (Fix, String) {
+        let fix = Fix::new();
+        let old = "a".repeat(40);
+        let old = format!("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> {old}\nend\n");
+        if in_task {
+            write(&fix.copy, "page.txt", &old);
+            let git = fix.git();
+            git.run(&["commit", "--quiet", "-am", "old"]).unwrap();
+            fix.in_base(&[("page.txt", Some(b"theirs\n"))]);
+        } else {
+            fix.in_copy(&[("page.txt", Some(b"ours\n"))]);
+            fix.in_base(&[("page.txt", Some(old.as_bytes()))]);
+        }
+        assert_eq!(fix.update().len(), 1);
+        (fix, old)
+    }
+
+    #[test]
+    fn an_older_leftover_does_not_hide_the_markers_of_an_update() {
+        for in_task in [true, false] {
+            let (fix, old) = with_leftover(in_task);
+            let head = fix.head();
+            let theirs = merge_head(&fix.git()).unwrap().unwrap();
+            // The older one goes away, and the one of this update stays.
+            let left = format!("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> {theirs}\n");
+            write(&fix.copy, "page.txt", left);
+            let edited = || choose(&fix.git(), &fix.task(), "page.txt", Side::Edited, false);
+            assert_refused(edited(), "marcas");
+            assert_refused(changes::commit(&fix.git(), "x"), "conflito");
+            fix.git().run(&["add", "page.txt"]).unwrap();
+            assert_refused(changes::commit(&fix.git(), "x"), "page.txt");
+            let settled = settle(&fix.git(), &fix.task()).unwrap();
+            assert_eq!(listed(&settled), [("page.txt", ConflictKind::Text)]);
+            assert_eq!(fix.head(), head);
+            // The older one was there before.
+            write(&fix.copy, "page.txt", &old);
+            edited().unwrap();
+            assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+            assert_eq!(fix.read("page.txt"), old);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_leftover_does_not_hide_the_markers_that_a_cancel_left() {
+        use std::os::unix::fs::PermissionsExt;
+        let (fix, _) = with_leftover(true);
+        let head = fix.head();
+        let writable = |mode| {
+            fs::set_permissions(&fix.copy, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        writable(0o500);
+        let result = cancel_update(&fix.git(), &fix.task(), false);
+        writable(0o700);
+        assert_refused(result, "page.txt");
+        let state = app(&fix);
+        let before = turn::begin(&state).unwrap().unwrap();
+        assert_refused(turn::finish(&state, before, Mode::Code, ""), "page.txt");
+        assert_eq!(fix.head(), head);
+    }
+
+    #[test]
+    fn a_cancel_ends_while_the_branch_is_locked() {
+        for of_branch in [false, true] {
+            let (fix, _) = adding();
+            let ours = fix.head();
+            let name = if of_branch {
+                format!("refs/heads/{}.lock", fix.task().branch.unwrap())
+            } else {
+                "HEAD.lock".into()
+            };
+            let lock = fix.git().git_path(&name).unwrap();
+            fs::write(&lock, "").unwrap();
+            let result = cancel_update(&fix.git(), &fix.task(), false);
+            fs::remove_file(&lock).unwrap();
+            assert!(result.unwrap().is_empty());
+            assert!(!merging(&fix.git()).unwrap());
+            assert_eq!(fix.head(), ours);
+            assert_eq!(fix.read("page.txt"), "ours\n");
+            assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
+        }
+    }
+
+    #[test]
+    fn a_request_notes_only_what_an_update_brought() {
+        let fix = Fix::new();
+        let state = app(&fix);
+        let noted = || fix.task().base.unwrap().commit;
+        let base = noted();
+        let branch = fix.task().branch.unwrap();
+        let git = fix.git();
+        git.run(&["switch", "--quiet", "-c", "other"]).unwrap();
+        fix.in_copy(&[("page.txt", Some(b"other\n"))]);
+        git.run(&["switch", "--quiet", &branch]).unwrap();
+        // Another branch, merged in a terminal while the agent works.
+        let before = turn::begin(&state).unwrap().unwrap();
+        git.run(&["merge", "--quiet", "--no-ff", "-m", "other", "other"])
+            .unwrap();
+        let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
+        assert!(finished.request.is_some());
+        assert_eq!(noted(), base);
+
+        // The same, and the agent ends one that was already there.
+        git.run(&["switch", "--quiet", "other"]).unwrap();
+        fix.in_copy(&[("page.txt", Some(b"again\n"))]);
+        git.run(&["switch", "--quiet", &branch]).unwrap();
+        let ends = |theirs: &str| {
+            fix.in_copy(&[("page.txt", Some(b"ours\n"))]);
+            if theirs == "other" {
+                assert!(git.run(&["merge", "other"]).is_err());
+            } else {
+                assert_eq!(fix.update().len(), 1);
+            }
+            let before = turn::begin(&state).unwrap().unwrap();
+            write(&fix.copy, "page.txt", "both\n");
+            git.run(&["commit", "--quiet", "-a", "-m", "by the agent"])
+                .unwrap();
+            turn::finish(&state, before, Mode::Code, "").unwrap();
+        };
+        ends("other");
+        assert_eq!(noted(), base);
+        let theirs = fix.in_base(&[("page.txt", Some(b"theirs\n"))]);
+        ends("base");
+        assert_eq!(noted(), theirs);
     }
 
     #[test]
