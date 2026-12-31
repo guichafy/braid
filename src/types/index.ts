@@ -1957,6 +1957,12 @@ export interface StartChoice {
   revision: string;
 }
 
+export interface TaskConflict {
+  path: string;
+  /** `choice`: binary, or deleted on one side. */
+  kind: "text" | "fig" | "choice";
+}
+
 export interface ExperimentStatus {
   available: boolean;
   active: boolean;

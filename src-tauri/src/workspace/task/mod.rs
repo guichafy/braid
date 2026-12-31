@@ -2,6 +2,7 @@
 //! `tasks-v1/<id>/task.json` in the app data, next to the copy.
 
 pub(crate) mod commands;
+pub(crate) mod finish;
 pub(crate) mod local_files;
 pub(crate) mod start;
 pub(crate) mod switch;

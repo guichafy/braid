@@ -1882,6 +1882,7 @@ async fn send_prompt(
         true => tokio::task::block_in_place(|| workspace::task::turn::begin(state))?,
         false => None,
     };
+    let warned = task.as_ref().is_some_and(|task| !task.warnings.is_empty());
     if let Some(task) = &mut task {
         warnings.extend(task.warnings.iter().cloned());
         enriched_prompt.push_str(&task.prompt);
@@ -1940,6 +1941,7 @@ async fn send_prompt(
     });
     // With something to tell about the project, a failed request is still answered.
     let told = checkpoint.is_some()
+        || warned
         || not_committed
         || finished
             .as_ref()
@@ -2282,6 +2284,12 @@ pub fn run() {
             workspace::task::commands::task_start_offer,
             workspace::task::commands::start_task,
             workspace::task::commands::open_task,
+            workspace::task::commands::update_task,
+            workspace::task::commands::task_conflicts,
+            workspace::task::commands::resolve_task_conflict,
+            workspace::task::commands::task_fig_versions,
+            workspace::task::commands::cancel_task_update,
+            workspace::task::commands::go_back_in_task,
             fast_refresh::inspect_fast_refresh,
             fast_refresh::configure_fast_refresh,
             dev_server::dev_server_state,
