@@ -1683,6 +1683,12 @@ export function installTauri() {
         case "save_task": {
           if (window.experiment) throw "Invalid input: Há um experimento aberto. Aplique ou descarte o experimento antes de usar as tarefas.";
           const { id, title, description, context } = args;
+          // As `validate` of `task/mod.rs`.
+          if (!title.trim() || [...title].length > 120 || /\p{Cc}/u.test(title)) {
+            throw "Invalid input: O título precisa de 1 a 120 caracteres, em uma só linha.";
+          }
+          if ([...description].length > 20_000) throw "Invalid input: A descrição passa de 20.000 caracteres.";
+          if (context.length > 20) throw "Invalid input: A tarefa aceita até 20 itens de contexto.";
           const now = new Date().toISOString();
           let task = id && taskOf(id);
           if (!task) {
@@ -3568,8 +3574,9 @@ export function installTauri() {
     },
   };
 
-  // As in the backend, one thing at a time holds the turn: a request to an agent or Chrome while it
-  // opens a page that the agent sees. Everything that would change the project under it is refused.
+  // As in the backend, one thing at a time holds the turn: a request to an agent, an operation of a
+  // task, or Chrome while it opens a page that the agent sees. Everything that would change the
+  // project under it is refused.
   let turnHolder = null;
   const { invoke } = window.__TAURI_INTERNALS__;
   const refusals = {
@@ -3579,20 +3586,17 @@ export function installTauri() {
     apply_shadcn_theme: "ACP protocol error: Aguarde a execução atual.",
     acp_send_prompt: "ACP protocol error: Já existe uma execução em andamento.",
     acp_connect: "ACP protocol error: Aguarde a execução atual.",
-    review_task: "ACP protocol error: Aguarde a execução atual.",
-    conclude_task: "ACP protocol error: Aguarde a execução atual.",
-    discard_task: "ACP protocol error: Aguarde a execução atual.",
-    update_task: "ACP protocol error: Aguarde a execução atual.",
-    resolve_task_conflict: "ACP protocol error: Aguarde a execução atual.",
-    cancel_task_update: "ACP protocol error: Aguarde a execução atual.",
-    go_back_in_task: "ACP protocol error: Aguarde a execução atual.",
   };
+  // Each one holds the turn too.
+  const ofTasks = new Set(["init_project_git", "start_task", "open_task", "review_task", "conclude_task", "discard_task", "update_task",
+    "resolve_task_conflict", "cancel_task_update", "go_back_in_task"]);
+  for (const command of ofTasks) refusals[command] = "ACP protocol error: Aguarde a execução atual.";
   window.__TAURI_INTERNALS__.invoke = async (command, args) => {
     const free = command === "apply_shadcn_theme" && !args.input.syncToCode && !args.saveDocuments;
     if (turnHolder && refusals[command] && !free) {
       throw turnHolder === "page" ? "O app está abrindo no navegador. Aguarde e tente de novo." : refusals[command];
     }
-    const holds = command === "acp_send_prompt" ? "agent"
+    const holds = command === "acp_send_prompt" ? "agent" : ofTasks.has(command) ? "task"
       : command === "open_code_browser" && (args.share || browser?.share || sessions.get("code")?.devtoolsAttached) ? "page" : null;
     if (!holds) return invoke(command, args);
     turnHolder = holds;
