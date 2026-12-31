@@ -546,17 +546,12 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
     };
     let reference = format!("refs/heads/{branch}");
     // `-f` would also check the branch out a second time.
-    let listed = git.text(&["worktree", "list", "--porcelain"])?;
-    let used = format!("branch {reference}");
-    let (mut at, mut half_made, mut elsewhere) = (None, false, false);
-    for line in listed.lines() {
-        if let Some(worktree) = line.strip_prefix("worktree ") {
-            at = Some(Path::new(worktree));
-        } else if at == Some(copy.as_path()) {
-            // What a killed `worktree add` leaves: part of the files of the branch.
-            half_made |= line == "locked initializing";
+    let (mut half_made, mut elsewhere) = (false, false);
+    for at in git.worktrees()? {
+        if at.path == *copy {
+            half_made |= at.half_made;
         } else {
-            elsewhere |= line == used;
+            elsewhere |= at.branch == reference;
         }
     }
     let linked = copy.join(".git").is_file();

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { renderNodeToDataUrl } from "../../canvas/exporter";
 import { fileSize } from "../../lib/projects";
-import { conflictRequest, differentLayers, differentScreens, firstDifferentScreen, layersOf, screensOf } from "../../lib/tasks";
+import { conflictRequest, differentLayers, differentScreens, layersOf, screensOf } from "../../lib/tasks";
 import { api } from "../../lib/tauri";
 import { EditorButton, type EditorLink } from "../../shell/EditorDialog";
 import type { TaskConflict } from "../../types";
@@ -79,7 +79,8 @@ function FigVersions({ path, base, wait, visible, onOpen, choice }: {
       if (!active) return;
       const { task, base } = read;
       const found = { task: task && screensOf(task), base: base && screensOf(base) };
-      const id = task && base && firstDifferentScreen(task, base);
+      const different = task && base && differentScreens(task, base);
+      const id = different?.[0];
       const screenOf = (side: Side) => found[side]?.find((screen) => screen.id === id);
       const both = { task: screenOf("task"), base: screenOf("base") };
       const version = (side: Side): Version => {
@@ -94,7 +95,7 @@ function FigVersions({ path, base, wait, visible, onOpen, choice }: {
       const [width, height] = [larger("width"), larger("height")];
       setVersions({
         task: version("task"), base: version("base"), width, height,
-        different: task && base && (id ? differentScreens(task, base).length : 0),
+        different: different && different.length,
         layers: both.task && both.base ? differentLayers(both.task, both.base) : null,
       });
       const images = { ...task?.images, ...base?.images };

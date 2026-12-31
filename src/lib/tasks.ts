@@ -26,17 +26,15 @@ const finished = ({ state }: Task) => state === "done" || state === "discarded";
 export const visibleTasks = (tasks: Task[], filter: "active" | "finished"): Task[] =>
   tasks.filter((task) => finished(task) === (filter === "finished"));
 
-/** The agents work only in the open folder, so no other task has a notice. */
-export function taskNotice(open: boolean, busy: boolean, questions: number): TaskNotice {
-  if (!open) return null;
+/** Of the open task: the agents work only in the open folder. */
+export function taskNotice(busy: boolean, questions: number): TaskNotice {
   if (questions) return "waiting";
   return busy ? "working" : null;
 }
 
 /** `updating`: an update of the task from its base is open, maybe with nothing left to choose. */
-export function nextAction(task: Task, updating: boolean): "start" | "conclude" | "resolve" | null {
-  if (finished(task)) return null;
-  if (task.state === "draft") return "start";
+export function nextAction(task: Task, updating: boolean): "conclude" | "resolve" | null {
+  if (task.state !== "active") return null;
   return updating ? "resolve" : "conclude";
 }
 
@@ -66,23 +64,10 @@ const PLACE = [...READING, "x", "y"];
 
 export const screensOf = (doc: ParsedFigDocument): FigNode[] => doc.pages.flatMap((page) => page.children);
 
-/** The ids of the screens of both versions of a `.fig`, and whether one is not the same in the two, or is in only one. */
-function compareScreens(task: ParsedFigDocument, base: ParsedFigDocument) {
-  const [ours, theirs] = [task, base].map((doc) => new Map(screensOf(doc).map((screen) => [screen.id, screen])));
-  return {
-    ids: [...new Set([...ours.keys(), ...theirs.keys()])],
-    differs: (id: string) => !same(ours.get(id), theirs.get(id), PLACE),
-  };
-}
-
+/** The ids of the screens that are not the same in both versions of a `.fig`, or are in only one. */
 export function differentScreens(task: ParsedFigDocument, base: ParsedFigDocument): string[] {
-  const { ids, differs } = compareScreens(task, base);
-  return ids.filter(differs);
-}
-
-export function firstDifferentScreen(task: ParsedFigDocument, base: ParsedFigDocument): string | null {
-  const { ids, differs } = compareScreens(task, base);
-  return ids.find(differs) ?? null;
+  const [ours, theirs] = [task, base].map((doc) => new Map(screensOf(doc).map((screen) => [screen.id, screen])));
+  return [...new Set([...ours.keys(), ...theirs.keys()])].filter((id) => !same(ours.get(id), theirs.get(id), PLACE));
 }
 
 /** A screen and everything in it, by id. */

@@ -171,16 +171,6 @@ pub(crate) struct Store {
 
 /// The project of a copy, or `path` itself. The stores keyed by the path of the open folder use
 /// it, so that a task has the choices and keys of its project.
-#[cfg_attr(not(test), expect(dead_code))]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn project_of(path: &Path) -> Cow<'_, Path> {
-    match crate::dev_server::data_dir() {
-        Ok(data) => project_of_in(&data.join(FOLDER), path),
-        Err(_) => path.into(),
-    }
-}
-
-/// `project_of` for who was given another data folder.
 pub(crate) fn project_of_in<'a>(base: &Path, path: &'a Path) -> Cow<'a, Path> {
     let store = Store::at(base.into());
     store
@@ -231,23 +221,13 @@ impl Store {
     /// A moved project still lists the copies of its tasks as worktrees. What fails here is tried
     /// again by the next list.
     fn adopt(&self, git: &Git, project: &Path, tasks: &mut [Task]) {
-        // Without `-z`, which needs Git 2.36.
-        let Ok(listed) = git.run(&["worktree", "list", "--porcelain"]) else {
+        let Ok(copies) = git.worktrees() else {
             return;
         };
-        let copies: Vec<PathBuf> = listed
-            .split(|byte| *byte == b'\n')
-            .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"worktree ")?).ok())
-            .map(|path| {
-                Path::new(path)
-                    .canonicalize()
-                    .unwrap_or_else(|_| path.into())
-            })
-            .collect();
         let has_copy = |task: &Task| {
             copies
                 .iter()
-                .any(|copy| self.copy_id(copy) == Some(&task.id))
+                .any(|copy| self.copy_id(&copy.path) == Some(&task.id))
         };
         let moved: BTreeSet<PathBuf> = tasks
             .iter()

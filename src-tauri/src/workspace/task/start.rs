@@ -154,14 +154,10 @@ pub(super) fn undo(git: &Git, copy: &Path, reference: &str, tip: &str) {
         let _ = git.run(&["worktree", "remove", "--force", "--force", path]);
     }
     // Never the branch of a worktree that is still listed.
-    let used = format!("branch {reference}");
-    let Ok(listed) = git.run(&["worktree", "list", "--porcelain"]) else {
+    let Ok(listed) = git.worktrees() else {
         return;
     };
-    if !listed
-        .split(|byte| *byte == b'\n')
-        .any(|line| line == used.as_bytes())
-    {
+    if !listed.iter().any(|at| at.branch == reference) {
         // Only if it still points where this call put it.
         let _ = git.run(&["update-ref", "-d", reference, tip]);
     }

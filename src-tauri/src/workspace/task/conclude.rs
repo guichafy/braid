@@ -22,7 +22,7 @@ use crate::{
                 self, between, copy_with_time, files_of, listed, Change, Changes, Entry, Kind,
             },
             setup::half_done,
-            Git,
+            Git, Worktree,
         },
         WorkspaceState,
     },
@@ -184,7 +184,7 @@ impl Places {
         let copy = match path.symlink_metadata() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             found => {
-                let listed = || AppResult::Ok(worktrees(&folder)?.iter().any(|w| w.path == path));
+                let listed = || AppResult::Ok(folder.worktrees()?.iter().any(|w| w.path == path));
                 if !found?.is_dir() || !path.join(".git").is_file() || !listed()? {
                     return Err(invalid(&format!(
                         "A pasta da cópia não é mais uma cópia do repositório: {}. Guarde o que quiser em outro lugar, apague a pasta e tente de novo.",
@@ -198,37 +198,6 @@ impl Places {
         let folder = task.keep_local(folder);
         Ok(Self { folder, copy })
     }
-}
-
-#[derive(Default)]
-struct Worktree {
-    path: PathBuf,
-    head: String,
-    /// The whole reference.
-    branch: String,
-    /// Its folder was deleted.
-    gone: bool,
-}
-
-fn worktrees(git: &Git) -> AppResult<Vec<Worktree>> {
-    let listed = git.run(&["worktree", "list", "--porcelain", "-z"])?;
-    let mut found: Vec<Worktree> = Vec::new();
-    for line in String::from_utf8_lossy(&listed).split('\0') {
-        let (name, value) = line.split_once(' ').unwrap_or((line, ""));
-        match (name, found.last_mut()) {
-            ("worktree", _) => found.push(Worktree {
-                path: Path::new(value)
-                    .canonicalize()
-                    .unwrap_or_else(|_| value.into()),
-                ..Default::default()
-            }),
-            ("HEAD", Some(at)) => at.head = value.into(),
-            ("branch", Some(at)) => at.branch = value.into(),
-            ("prunable", Some(at)) => at.gone = true,
-            _ => {}
-        }
-    }
-    Ok(found)
 }
 
 pub(crate) fn review(project: &Path, task: &Task) -> AppResult<Review> {
@@ -337,7 +306,7 @@ fn taken(git: &Git, task: &Task, content: String) -> AppResult<Taken> {
     };
     let fork = String::from_utf8_lossy(&fork).trim_end().to_owned();
     let apart = set_apart(git, &fork, &content, &tip)?;
-    let (clean, merged) = git.merge_tree(&apart.commit, &tip)?;
+    let (clean, merged, _) = git.merge_tree(&apart.commit, &tip)?;
     let mut withheld: Vec<String> = apart.files.into_keys().collect();
     // Also what the base put in a withheld place, such as a file that it renamed.
     let (merged, others) = keep_base(git, &tip, &merged)?;
@@ -472,7 +441,8 @@ fn tree_of(git: &Git, commit: &str) -> AppResult<String> {
 
 fn blocker(git: &Git, base: &str) -> AppResult<Option<Blocker>> {
     let reference = format!("refs/heads/{base}");
-    let elsewhere = worktrees(git)?
+    let elsewhere = git
+        .worktrees()?
         .into_iter()
         .find(|at| at.branch == reference && at.path != git.root() && !at.gone);
     if let Some(at) = elsewhere {
@@ -658,7 +628,7 @@ impl Plan {
         let advanced = self
             .take_out(git, &kept)
             .and_then(|()| self.advance(git, commit));
-        if advanced.is_ok() || head(git).is_ok_and(|head| head == commit) {
+        if advanced.is_ok() || git.head().is_ok_and(|head| head == commit) {
             return Ok(());
         }
         let (left, index_back) = self.put_back(git, &at, &saved, &kept);
@@ -787,7 +757,7 @@ struct At<'a> {
 
 impl At<'_> {
     fn is_there(&self, git: &Git) -> AppResult<bool> {
-        Ok(current_branch(git)?.as_deref() == Some(self.branch) && head(git)? == self.commit)
+        Ok(current_branch(git)?.as_deref() == Some(self.branch) && git.head()? == self.commit)
     }
 
     /// Why the branch did not advance. `left` are the files that are not as they were.
@@ -920,7 +890,7 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
         return Err(blocker.refusal(base));
     }
     if review.base_advanced {
-        let since = head(copy)?;
+        let since = copy.head()?;
         let left = update(copy, &task)?;
         note_base(store, copy, &task.id, &since)?;
         if !left.is_empty() {
@@ -933,7 +903,7 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
     } else {
         changes::commit(copy, "Save manual edits")?;
     }
-    let tip = head(copy)?;
+    let tip = copy.head()?;
     let parent = commit_of_reference(folder, &format!("refs/heads/{base}"))?;
     let parent = parent.ok_or_else(|| Blocker::BaseGone.refusal(base))?;
     let (tree, _) = keep_base(folder, &parent, &tip)?;
@@ -1010,7 +980,11 @@ fn discard_draft(
         }
     }
     let git = if left.is_empty() { None } else { open().ok() };
-    let listed = git.as_ref().map(worktrees).transpose()?.unwrap_or_default();
+    let listed = git
+        .as_ref()
+        .map(Git::worktrees)
+        .transpose()?
+        .unwrap_or_default();
     for path in left {
         let of_this = |at: &&Worktree| at.path == path && is_own(&task.id, &at.branch);
         match (&git, listed.iter().find(of_this)) {
@@ -1143,7 +1117,7 @@ fn clean_up_in(places: &Places, store: &Store, task: Task, keep: &[String]) -> A
             "A cópia desta tarefa não existe mais, e nada pode ser copiado dela.",
         ));
     }
-    let listed = || AppResult::Ok(worktrees(folder)?.iter().any(|at| at.path == path));
+    let listed = || AppResult::Ok(folder.worktrees()?.iter().any(|at| at.path == path));
     if listed()? {
         let text = path.to_str().unwrap_or_default();
         let removed = folder.run(&["worktree", "remove", "--force", text]);
@@ -1160,7 +1134,8 @@ fn clean_up_in(places: &Places, store: &Store, task: Task, keep: &[String]) -> A
         }
     }
     let reference = format!("refs/heads/{branch}");
-    let used = worktrees(folder)?
+    let used = folder
+        .worktrees()?
         .iter()
         .any(|at| at.branch == reference && !at.gone);
     let kept = match commit_of_reference(folder, &reference)? {
@@ -1220,10 +1195,6 @@ fn reference_of(task: &Task) -> AppResult<String> {
     let branch = task.branch.as_deref();
     let branch = branch.ok_or_else(|| invalid("Esta tarefa não tem uma branch."))?;
     Ok(format!("refs/heads/{branch}"))
-}
-
-fn head(git: &Git) -> AppResult<String> {
-    git.text(&["rev-parse", "HEAD"])
 }
 
 fn check(review: &Review, revision: &str) -> AppResult<()> {

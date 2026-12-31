@@ -213,7 +213,7 @@ pub(crate) fn task_base(git: &Git) -> AppResult<(String, String)> {
             "O repositório já tem uma branch chamada “braid”, que impede as branches das tarefas. Renomeie-a e comece de novo.",
         ));
     }
-    Ok((branch, git.text(&["rev-parse", "HEAD"])?))
+    Ok((branch, git.head()?))
 }
 
 /// Whether a merge, a rebase, a cherry-pick or a revert waits for its end in the folder.

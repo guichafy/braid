@@ -43,7 +43,7 @@ export function TaskHeader({ task, controller, wait }: {
       {task && (
         <div className="flex items-center gap-0.5 pr-2 pb-2 pl-4 text-[11px] whitespace-nowrap text-muted">
           <span className="min-w-0 flex-1 truncate">{stateLabels[current?.state ?? "active"]}</span>
-          {(next === "conclude" || next === "resolve") && (
+          {next && (
             <button type="button" className="px-1! text-muted!" {...ending} onClick={() => controller.askEnd(current!, true)}>Descartar</button>
           )}
           {next === "conclude" && <>

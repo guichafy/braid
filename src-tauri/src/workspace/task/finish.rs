@@ -578,7 +578,7 @@ fn source_of(git: &Git, task: &Task, before: &str) -> AppResult<(String, Vec<Str
     }
     let fork = git.text(&["merge-base", before, &base])?;
     let apart = set_apart(git, &fork, before, &base)?;
-    let (clean, tree) = git.merge_tree(&apart.commit, &base)?;
+    let (clean, tree, _) = git.merge_tree(&apart.commit, &base)?;
     if !clean {
         return Err(invalid(
             "Não dá para voltar a antes deste pedido: a atualização da base mudou os mesmos trechos.",
@@ -714,7 +714,7 @@ pub(super) fn on_branch(git: &Git, task: &Task) -> AppResult<()> {
 /// Refuses while the merge would write over a file that Git does not keep. `merge` does it
 /// without a word to an ignored one.
 fn check_in_the_way(git: &Git, ours: &Apart, tip: &str) -> AppResult<()> {
-    let (_, merged) = git.merge_tree(&ours.commit, tip)?;
+    let (_, merged, _) = git.merge_tree(&ours.commit, tip)?;
     let tracked = ["ls-tree", "-r", "-z", "--name-only", &ours.commit];
     let tracked = paths(&git.run(&tracked)?)?;
     let mut withheld = withheld(git)?;
