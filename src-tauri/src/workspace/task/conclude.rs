@@ -18,7 +18,9 @@ use crate::{
     fs_atomic::create_file,
     workspace::{
         git::{
-            changes::{self, between, copy_with_time, files_of, listed, Change, Changes, Entry},
+            changes::{
+                self, between, copy_with_time, files_of, listed, Change, Changes, Entry, Kind,
+            },
             setup::half_done,
             Git,
         },
@@ -43,7 +45,8 @@ pub(crate) struct Review {
     pub files: Vec<Change>,
     /// Those of the files that are in no commit yet.
     pub pending: Vec<Change>,
-    /// Changed in the copy, and never in a commit.
+    /// Changed by the task, and never in its result: not in a commit, or in one that Braid did
+    /// not make. In none of the `files`.
     pub withheld: Vec<String>,
     /// Up to 512 KiB, cut at a line. Binary and withheld files only by name.
     pub diff: String,
@@ -191,6 +194,8 @@ impl Places {
                 Some(open(task)?)
             }
         };
+        // The two sides leave out the same files.
+        let folder = task.keep_local(folder);
         Ok(Self { folder, copy })
     }
 }
@@ -236,10 +241,10 @@ fn review_in(places: &Places, task: &Task) -> AppResult<Review> {
     let mut review = Review::default();
     // Everything that the person sees and that the action uses.
     let mut seen = vec![format!("{}", task.state as u8)];
-    let mut content = commit_of_reference(folder, &reference_of(task)?)?;
-    seen.push(format!("{content:?}"));
+    let branch = commit_of_reference(folder, &reference_of(task)?)?;
+    seen.push(format!("{branch:?}"));
+    let (changes, taken) = changes_of(places, task)?;
     if let Some(copy) = copy {
-        let changes = changes::pending(copy)?;
         let lost = local_files::left(copy, &changes, folder.root(), task.state)?;
         review.generated = lost.generated;
         let returning = lost.files.iter().filter(|left| left.returns);
@@ -253,14 +258,12 @@ fn review_in(places: &Places, task: &Task) -> AppResult<Review> {
         if task.state != TaskState::Done {
             on_branch(copy, task)?;
             seen.push(format!("{}", unfinished(copy)?));
-            content = Some(draft_of(copy, &changes)?);
-            let Changes { files, withheld } = changes;
-            (review.pending, review.withheld) = (files, withheld);
         }
     }
     if task.state != TaskState::Done {
-        if let Some(content) = content {
-            compare(places, task, &content, &mut review, &mut seen)?;
+        (review.pending, review.withheld) = (changes.files, changes.withheld);
+        if let Some(taken) = taken {
+            compare(places, task, &taken, &mut review, &mut seen)?;
         }
     }
     seen.extend(review.withheld.iter().cloned());
@@ -272,47 +275,162 @@ fn review_in(places: &Places, task: &Task) -> AppResult<Review> {
     Ok(review)
 }
 
-/// What the commit `content` of the task changes in its base, and what stops it from going there.
+/// What is pending in the copy, and what the task takes to its base. The files that it does not
+/// take are among the withheld ones also when they are in a commit, where Git shows nothing.
+fn changes_of(places: &Places, task: &Task) -> AppResult<(Changes, Option<Taken>)> {
+    let mut changes = Changes {
+        files: Vec::new(),
+        withheld: Vec::new(),
+    };
+    let content = if let Some(copy) = &places.copy {
+        changes = changes::pending(copy)?;
+        Some(draft_of(copy, &changes)?)
+    } else {
+        commit_of_reference(&places.folder, &reference_of(task)?)?
+    };
+    let taken = content.map(|content| taken(&places.folder, task, content));
+    let taken = taken.transpose()?;
+    if let Some(taken) = &taken {
+        let names: BTreeSet<String> = changes
+            .withheld
+            .into_iter()
+            // A repository that is in a commit has no `/` when it is pending again.
+            .filter(|path| !taken.withheld.contains(&format!("{path}/")))
+            .chain(taken.withheld.iter().cloned())
+            .collect();
+        changes.withheld = names.into_iter().collect();
+    }
+    Ok((changes, taken))
+}
+
+/// What the commit `content` of a task takes to its base: from the tree `from` to the tree `to`.
+struct Taken {
+    content: String,
+    /// The commit of the base, and the tree of the two. `None` when the base is gone.
+    merged: Option<(String, String)>,
+    from: String,
+    to: String,
+    /// What the task changes and does not take.
+    withheld: Vec<String>,
+}
+
+fn taken(git: &Git, task: &Task, content: String) -> AppResult<Taken> {
+    let base = task.base.as_ref();
+    let base = base.ok_or_else(|| invalid("Esta tarefa não tem uma base."))?;
+    let tip = commit_of_reference(git, &format!("refs/heads/{}", base.branch))?;
+    let fork = match &tip {
+        // Without a common commit, the branch only has the name of the base.
+        Some(tip) => git.ask(&["merge-base", tip, &content])?,
+        None => None,
+    };
+    let (Some(tip), Some(fork)) = (tip, fork) else {
+        let known = commit_of(git, &base.commit)?;
+        let from = known.unwrap_or_else(|| content.clone());
+        let (to, withheld) = keep_base(git, &from, &content)?;
+        return Ok(Taken {
+            content,
+            merged: None,
+            from,
+            to,
+            withheld,
+        });
+    };
+    let (clean, merged) = git.merge_tree(&content, &tip)?;
+    let (merged, withheld) = keep_base(git, &tip, &merged)?;
+    let (from, to) = if clean {
+        (tip.clone(), merged.clone())
+    } else {
+        let fork = String::from_utf8_lossy(&fork).trim_end().to_owned();
+        let (to, _) = keep_base(git, &fork, &content)?;
+        (fork, to)
+    };
+    Ok(Taken {
+        content,
+        merged: Some((tip, merged)),
+        from,
+        to,
+        withheld,
+    })
+}
+
+/// The tree that a conclusion of `result` makes in `base`, and the files that stay in it as in the
+/// base: those that Braid withholds, whoever committed them.
+fn keep_base(git: &Git, base: &str, result: &str) -> AppResult<(String, Vec<String>)> {
+    let mut kept = changes::withheld_between(git, base, result)?;
+    if kept.is_empty() {
+        return Ok((tree_of(git, result)?, Vec::new()));
+    }
+    let others: BTreeSet<String> = between(git, base, result)?
+        .into_iter()
+        .filter(|change| change.kind != Kind::Deleted)
+        .map(|change| change.path)
+        .filter(|path| !kept.contains_key(path) && !kept.contains_key(&format!("{path}/")))
+        .collect();
+    // Git would delete, without a word, a file of the task where one of these has to be.
+    kept.retain(|path, _| {
+        let inside = format!("{path}/");
+        let mut beneath = others.range(inside.clone()..);
+        !above(path).any(|at| others.contains(at))
+            && !beneath.next().is_some_and(|at| at.starts_with(&inside))
+    });
+    let folder = tempfile::tempdir()?;
+    let index = folder.path().join("index");
+    git.run_with(&["read-tree", result], b"", Some(&index))?;
+    let lines: String = kept
+        .iter()
+        .map(|(path, version)| format!("{version}\t{}\0", path.trim_end_matches('/')))
+        .collect();
+    let args = ["update-index", "-z", "--index-info"];
+    git.run_with(&args, lines.as_bytes(), Some(&index))?;
+    let tree = git.run_with(&["write-tree"], b"", Some(&index))?;
+    let tree = String::from_utf8_lossy(&tree).trim_end().to_owned();
+    Ok((tree, kept.into_keys().collect()))
+}
+
+/// The files that the branch of the task has in commits since `before`, and that its conclusion
+/// will leave out.
+pub(super) fn left_out(git: &Git, task: &Task, before: &str) -> AppResult<Vec<String>> {
+    let branch = reference_of(task)?;
+    let committed = changes::withheld_between(git, before, &branch)?;
+    if committed.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Without the versions that came from the base.
+    let mut names = taken(git, task, branch)?.withheld;
+    names.retain(|path| committed.contains_key(path));
+    Ok(names)
+}
+
+/// What the task changes in its base, and what stops it from going there.
 fn compare(
     places: &Places,
     task: &Task,
-    content: &str,
+    taken: &Taken,
     review: &mut Review,
     seen: &mut Vec<String>,
 ) -> AppResult<()> {
     let git = &places.folder;
-    let base = task.base.as_ref();
-    let base = base.ok_or_else(|| invalid("Esta tarefa não tem uma base."))?;
-    let tip = commit_of_reference(git, &format!("refs/heads/{}", base.branch))?;
+    let Taken { content, .. } = taken;
+    // Not the tree of the two, whose conflicts have the id of a draft, another one each time.
+    let tip = taken.merged.as_ref().map(|(tip, _)| tip);
     seen.push(format!("{tip:?} {}", tree_of(git, content)?));
-    let fork = match &tip {
-        // Without a common commit, the branch only has the name of the base.
-        Some(tip) => git.ask(&["merge-base", tip, content])?,
-        None => None,
-    };
-    let (from, to) = if let (Some(tip), Some(fork)) = (&tip, fork) {
-        let (clean, merged) = git.merge_tree(content, tip)?;
-        review.base_advanced =
-            !is_ancestor(git, tip, content)? && tree_of(git, tip)? != tree_of(git, content)?;
+    if let (Some((tip, merged)), Some(base)) = (&taken.merged, &task.base) {
+        review.base_advanced = !is_ancestor(git, tip, content)?
+            && tree_of(git, tip)? != keep_base(git, tip, content)?.0;
         review.blocker = blocker(git, &base.branch)?;
         if review.blocker.is_none() {
-            let plan = Plan::new(git, task, tip, &merged)?;
+            let plan = Plan::new(git, task, tip, merged)?;
             seen.push(plan.stamp());
             review.blocker = plan.blocker;
         }
-        if clean {
-            (tip.clone(), merged)
-        } else {
-            let fork = String::from_utf8_lossy(&fork).trim_end().to_owned();
-            (fork, content.to_owned())
-        }
     } else {
         review.blocker = Some(Blocker::BaseGone);
-        let known = commit_of(git, &base.commit)?;
-        (known.unwrap_or_else(|| content.into()), content.to_owned())
-    };
-    review.files = between(git, &from, &to)?;
-    (review.diff, review.diff_cut) = diff(places, task, &from, &to, &review.files)?;
+    }
+    review.files = between(git, &taken.from, &taken.to)?;
+    let files = &review.files;
+    let in_files = |path: &String| files.iter().any(|change| change.path == *path);
+    review.withheld.retain(|path| !in_files(path));
+    (review.diff, review.diff_cut) = diff(places, task, &taken.from, &taken.to, files)?;
     Ok(())
 }
 
@@ -344,7 +462,8 @@ fn diff(
     to: &str,
     files: &[Change],
 ) -> AppResult<(String, bool)> {
-    // An agent may have committed one of them by itself.
+    // One of them is in the result only when it gives its place to a file of the task, or is a
+    // `.npmrc` that no longer has a credential.
     let root = places.copy.as_ref().unwrap_or(&places.folder).root();
     let hidden: Vec<String> = files
         .iter()
@@ -783,9 +902,9 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
         changes::commit(copy, "Save manual edits")?;
     }
     let tip = head(copy)?;
-    let tree = tree_of(folder, &tip)?;
     let parent = commit_of_reference(folder, &format!("refs/heads/{base}"))?;
     let parent = parent.ok_or_else(|| Blocker::BaseGone.refusal(base))?;
+    let (tree, _) = keep_base(folder, &parent, &tip)?;
     // Nothing to bring, or a conclusion that stopped right after its commit.
     let result = if tree_of(folder, &parent)? == tree {
         parent
@@ -901,7 +1020,10 @@ pub(crate) fn leftovers(task: &Task, keep: &[String]) -> AppResult<Vec<Leftover>
 fn leftovers_in(places: &Places, task: &Task, keep: &[String]) -> AppResult<Vec<Leftover>> {
     let Places { folder, copy } = places;
     let lost = match copy {
-        Some(copy) => local_files::left(copy, &changes::pending(copy)?, folder.root(), task.state)?,
+        Some(copy) => {
+            let (changes, _) = changes_of(places, task)?;
+            local_files::left(copy, &changes, folder.root(), task.state)?
+        }
         None => Lost::default(),
     };
     let shown = shown(lost.files);
@@ -970,7 +1092,7 @@ fn clean_up_in(places: &Places, store: &Store, task: Task, keep: &[String]) -> A
     }
     let folder = &places.folder;
     if let Some(copy) = &places.copy {
-        let changes = changes::pending(copy)?;
+        let (changes, _) = changes_of(places, &task)?;
         let Lost { files, .. } = local_files::left(copy, &changes, folder.root(), task.state)?;
         let mut taken = Vec::new();
         if task.state == TaskState::Done {
@@ -1091,14 +1213,16 @@ fn invalid(message: &str) -> AppError {
 mod tests {
     use super::*;
     use crate::{
+        acp::turn::Mode,
         design_systems::library_store,
         workspace::{
             git::{
                 changes,
                 tests::{commit, Project},
             },
-            task::{finish, start, FOLDER},
+            task::{finish, start, turn, OpenTask, FOLDER},
         },
+        ManagedAppState,
     };
     use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -1226,6 +1350,45 @@ mod tests {
             git.run(&["add", name]).unwrap();
             git.run(&["commit", "--quiet", "-m", "base", "--", name])
                 .unwrap();
+        }
+
+        /// A commit in the copy that Braid did not make, also of what Git ignores.
+        fn by_hand(&self, files: &[&str]) {
+            let git = self.in_copy();
+            git.run(&[&["add", "-A", "-f", "--"], files].concat())
+                .unwrap();
+            // Not `commit`, which `Git` refuses with a repository inside.
+            let tree = git.text(&["write-tree"]).unwrap();
+            let args = ["commit-tree", &tree, "-p", "HEAD", "-m", "by hand"];
+            let commit = git.text(&args).unwrap();
+            git.run(&["update-ref", "HEAD", &commit]).unwrap();
+        }
+
+        /// A request in which the agent does `work`.
+        fn request(&self, work: impl FnOnce(&Git)) -> turn::Finished {
+            let mut ws = WorkspaceState::empty();
+            ws.target_repo_path = Some(self.copy.clone());
+            ws.task = Some(OpenTask {
+                id: self.id.clone(),
+                title: "Login".into(),
+                project_path: self.root().into(),
+            });
+            let mut state = ManagedAppState::for_tests(ws, None);
+            state.tasks = Some((self.store.base.clone(), self.project.home.clone()));
+            let before = turn::begin(&state).unwrap().unwrap();
+            work(&self.in_copy());
+            turn::finish(&state, before, Mode::Code, "").unwrap()
+        }
+
+        /// What the conclusion changed in the base, whose version of the files is the one on disk.
+        fn conclusion(&self) -> Vec<String> {
+            let before = self.head();
+            let task = self.conclude().unwrap();
+            let git = self.folder();
+            assert_eq!(git.text(&["status", "--porcelain"]).unwrap(), "");
+            let changed = between(&git, &before, "HEAD").unwrap();
+            assert_eq!(names(&changed), names(&task.files));
+            changed.into_iter().map(|change| change.path).collect()
         }
 
         fn has_branch(&self) -> bool {
@@ -1617,7 +1780,10 @@ mod tests {
         write(&fix.copy, "page.txt", "task\n");
         fix.in_base("page.txt", "base\n");
         let before = fix.state(fix.root());
-        let error = fix.conclude().err().unwrap().to_string();
+        // The same review, although a draft of another second has another id.
+        let revision = fix.review().revision;
+        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        let error = fix.conclude_at(&revision).err().unwrap().to_string();
         assert!(error.contains("page.txt"), "{error}");
         let after = fix.state(fix.root());
         assert_eq!((&after.0, &after.1), (&before.0, &before.1));
@@ -1942,6 +2108,20 @@ mod tests {
         assert!(fix.clean_up(&[]).unwrap().copy.is_none());
         assert!(!fix.copy.exists() && !fix.has_branch());
 
+        // With a file in the branch that the conclusion left out.
+        let fix = edited();
+        write(&fix.copy, "new.key", "x\n");
+        fix.by_hand(&["new.key"]);
+        fix.conclude().unwrap();
+        fix.store.change(&fix.id, undone).unwrap();
+        let tip = fix.in_copy().text(&["rev-parse", "HEAD"]).unwrap();
+        let review = fix.review();
+        assert!(!review.base_advanced && review.files.is_empty());
+        assert_eq!(review.withheld, ["new.key"]);
+        let task = fix.conclude().unwrap();
+        assert_eq!((task.result, task.tip), (Some(fix.head()), Some(tip)));
+        assert_eq!(fix.commits(), 2);
+
         // With the files set aside, and with the files of the result but not its commit.
         let fix = edited();
         fs::remove_file(fix.root().join("new.txt")).unwrap();
@@ -1997,8 +2177,8 @@ mod tests {
         git.run(&["add", "--force", ".env"]).unwrap();
         git.run(&["commit", "--quiet", "-m", "agent"]).unwrap();
         let review = fix.review();
-        assert_eq!(names(&review.files), [".env", "Página.txt", "image.bin"]);
-        assert_eq!(review.withheld, ["key.pem"]);
+        assert_eq!(names(&review.files), ["Página.txt", "image.bin"]);
+        assert_eq!(review.withheld, [".env", "key.pem"]);
         let diff = &review.diff;
         assert!(diff.contains("+text") && diff.contains("Página.txt"));
         assert!(diff.contains("image.bin") && !diff.contains("binary\n"));
@@ -2178,33 +2358,266 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_that_the_agent_committed_does_not_reach_the_base() {
+    fn a_conclusion_never_changes_a_file_that_braid_keeps_out() {
+        for discard in [false, true] {
+            let fix = Fix::new();
+            fix.in_base(".env", "A=1\n");
+            fix.in_base("old.key", "old\n");
+            finish::update(&fix.in_copy(), &fix.task()).unwrap();
+            // Only the choice of the person tells that this one is local.
+            let choose = |task: &mut Task| {
+                task.local_files.insert("mine.local".into(), String::new());
+            };
+            fix.store.change(&fix.id, choose).unwrap();
+            write(&fix.copy, "page.txt", "task\n");
+            let kept = [
+                (".env", "A=2\n"),
+                (".env.local", "SECRET=2\n"),
+                ("app/.npmrc", "_auth=x\n"),
+                ("key.pem", "of the task\n"),
+                ("mine.local", "mine\n"),
+                ("new.key", "new\n"),
+            ];
+            for (name, content) in kept {
+                write(&fix.copy, name, content);
+            }
+            fs::remove_file(fix.copy.join("old.key")).unwrap();
+            write(&fix.copy, "nested/a.txt", "a\n");
+            let nested = fix.copy.join("nested");
+            let path = nested.to_str().unwrap();
+            fix.in_copy().run(&["init", "--quiet", path]).unwrap();
+            commit(&fix.project.open_at(&nested).unwrap(), "inside");
+            // Of the agent or of the person: nothing tells them apart.
+            fix.by_hand(&[
+                ".env",
+                ".env.local",
+                "app",
+                "key.pem",
+                "mine.local",
+                "nested",
+                "new.key",
+                "old.key",
+                "page.txt",
+            ]);
+            write(&fix.copy, "nested/a.txt", "again\n");
+            commit(&fix.project.open_at(&nested).unwrap(), "inside, later");
+
+            let review = fix.review();
+            assert_eq!(names(&review.files), ["page.txt"]);
+            let withheld = [
+                ".env",
+                ".env.local",
+                "app/.npmrc",
+                "key.pem",
+                "mine.local",
+                "nested/",
+                "new.key",
+                "old.key",
+            ];
+            assert_eq!(review.withheld, withheld);
+            let on_disk = [
+                (".env", true),
+                (".env.local", true),
+                ("app/.npmrc", false),
+                ("key.pem", true),
+                ("mine.local", false),
+                ("nested/", false),
+                ("new.key", false),
+            ];
+            assert_eq!(left(&review), on_disk);
+            let asked = || {
+                let keep = [".env", "new.key"].map(String::from);
+                leftovers_in(&fix.places().unwrap(), &fix.task(), &keep).unwrap()
+            };
+            assert_eq!(asked(), review.leftovers);
+            if discard {
+                fix.discard().unwrap();
+            } else {
+                assert_eq!(fix.conclusion(), ["page.txt"]);
+            }
+            for (name, content) in kept {
+                assert_eq!(read(&fix.copy, name), content);
+            }
+            // Git no longer shows them as pending, and they are still there to choose.
+            assert_eq!(left(&fix.review()), on_disk);
+            assert_eq!(asked(), review.leftovers);
+            fix.clean_up(&[".env", "new.key"]).unwrap();
+            assert!(!fix.copy.exists() && !fix.has_branch());
+            for (name, content) in [
+                (".env", "A=2\n"),
+                (".env.local", "SECRET=1\n"),
+                ("key.pem", "key\n"),
+                ("new.key", "new\n"),
+                ("old.key", "old\n"),
+            ] {
+                assert_eq!(read(fix.root(), name), content);
+            }
+        }
+    }
+
+    #[test]
+    fn a_secret_stays_out_whatever_was_checked_out_when_its_request_ended() {
+        for away in [&["--detach"][..], &["-c", "other"]] {
+            let fix = Fix::new();
+            let branch = fix.task().branch.unwrap();
+            let finished = fix.request(|git| {
+                write(&fix.copy, "new.key", "x\n");
+                write(&fix.copy, "page.txt", "task\n");
+                fix.by_hand(&["new.key", "page.txt"]);
+                git.run(&[&["switch", "--quiet"], away].concat()).unwrap();
+            });
+            assert_eq!(finished.withheld, ["new.key"]);
+            assert!(finished.warning.unwrap().contains("new.key"));
+            // This one starts from a branch that already has it.
+            let finished = fix.request(|git| {
+                git.run(&["switch", "--quiet", &branch]).unwrap();
+                write(&fix.copy, "gone.txt", "task\n");
+            });
+            assert!(finished.warning.is_none() && finished.withheld.is_empty());
+            assert_eq!(fix.review().withheld, ["new.key"]);
+            assert_eq!(fix.conclusion(), ["gone.txt", "page.txt"]);
+            assert!(!fix.root().join("new.key").exists());
+        }
+    }
+
+    #[test]
+    fn what_the_base_has_is_never_undone_by_a_conclusion() {
+        let git_of = |fix: &Fix, args: &[&str]| drop(fix.folder().run(args).unwrap());
+        // Another branch, which the task merges and the base gets later.
         let fix = Fix::new();
-        let start = fix.in_copy().text(&["rev-parse", "HEAD"]).unwrap();
-        write(&fix.copy, "page.txt", "task\n");
-        write(&fix.copy, "key.pem", "of the agent\n");
-        write(&fix.copy, ".env", "A=1\n");
-        write(&fix.copy, ".env.local", "SECRET=2\n");
-        let git = fix.in_copy();
-        git.run(&["add", "-A", "-f", "--", ".env", ".env.local"])
-            .unwrap();
-        git.run(&["commit", "--quiet", "-am", "by the agent"])
-            .unwrap();
-        let committed = changes::withheld_between(&git, &start, "HEAD").unwrap();
-        finish::keep_out(&git, &fix.task(), &start, None, committed).unwrap();
-        let review = fix.review();
-        assert_eq!(names(&review.files), ["page.txt"]);
-        assert_eq!(review.withheld, [".env", "key.pem"]);
-        assert_eq!(
-            left(&review),
-            [(".env", false), (".env.local", true), ("key.pem", true)]
-        );
-        fix.conclude().unwrap();
-        let base = |path: &str| fix.folder().text(&["show", &format!("HEAD:{path}")]).ok();
-        assert_eq!(base("page.txt").unwrap(), "task");
-        assert_eq!(base("key.pem").unwrap(), "key");
-        assert!(base(".env").is_none() && base(".env.local").is_none());
-        assert_eq!(read(fix.root(), ".env.local"), "SECRET=1\n");
+        let base = fix.task().base.unwrap().branch;
+        fix.in_base(".env", "A=1\n");
+        finish::update(&fix.in_copy(), &fix.task()).unwrap();
+        git_of(&fix, &["switch", "--quiet", "-c", "feature"]);
+        fix.in_base(".env", "A=2\n");
+        fix.in_base("ca.crt", "cert\n");
+        git_of(&fix, &["switch", "--quiet", &base]);
+        let finished = fix.request(|git| {
+            write(&fix.copy, "page.txt", "task\n");
+            fix.by_hand(&["page.txt"]);
+            git.run(&["merge", "--quiet", "--no-edit", "feature"])
+                .unwrap();
+        });
+        assert_eq!(finished.withheld, [".env", "ca.crt"]);
+        assert_eq!(fix.review().withheld, [".env", "ca.crt"]);
+        git_of(&fix, &["merge", "--quiet", "--ff-only", "feature"]);
+        assert!(fix.review().withheld.is_empty());
+        assert_eq!(fix.conclusion(), ["page.txt"]);
+        assert_eq!(read(fix.root(), ".env"), "A=2\n");
+        assert_eq!(read(fix.root(), "ca.crt"), "cert\n");
+
+        // The version of the base alone, and then a merge that stops at another file.
+        let fix = Fix::new();
+        write(&fix.copy, "page.txt", "ours\n");
+        fix.by_hand(&["page.txt"]);
+        fix.in_base("key.pem", "newer\n");
+        fix.in_base("page.txt", "theirs\n");
+        fix.request(|git| {
+            git.run(&["checkout", &base, "--", "key.pem"]).unwrap();
+            fix.by_hand(&["key.pem"]);
+            assert!(git.run(&["merge", &base]).is_err());
+        });
+        assert!(fix.review().withheld.is_empty());
+        fix.request(|_| write(&fix.copy, "page.txt", "both\n"));
+        assert_eq!(fix.conclusion(), ["page.txt"]);
+        assert_eq!(read(fix.root(), "key.pem"), "newer\n");
+
+        // The files of the base without its commits, as `merge --squash` leaves them.
+        let fix = Fix::new();
+        fix.in_base("key.pem", "newer\n");
+        fix.in_base("new.env", "A=1\n");
+        let finished = fix.request(|git| {
+            let source = format!("--source={base}");
+            git.run(&["restore", &source, "--staged", "--worktree", "."])
+                .unwrap();
+            fix.by_hand(&["key.pem", "new.env"]);
+            write(&fix.copy, "page.txt", "task\n");
+        });
+        assert!(finished.withheld.is_empty() && finished.warning.is_none());
+        assert_eq!(fix.conclusion(), ["page.txt"]);
+        assert_eq!(read(fix.root(), "key.pem"), "newer\n");
+        assert_eq!(read(fix.root(), "new.env"), "A=1\n");
+    }
+
+    #[test]
+    fn a_kept_file_never_comes_back_over_one_of_the_task() {
+        for by_hand in [false, true] {
+            // A folder with a key becomes a file.
+            let fix = Fix::new();
+            fix.in_base("certs/a.pem", "a\n");
+            fix.in_base("certs/readme", "a\n");
+            finish::update(&fix.in_copy(), &fix.task()).unwrap();
+            fs::remove_dir_all(fix.copy.join("certs")).unwrap();
+            write(&fix.copy, "certs", "task\n");
+            if by_hand {
+                fix.by_hand(&["certs"]);
+            }
+            let review = fix.review();
+            let files = ["certs", "certs/a.pem", "certs/readme"];
+            assert_eq!(names(&review.files), files);
+            assert!(review.withheld.is_empty() && review.leftovers.is_empty());
+            assert_eq!(fix.conclusion(), files);
+            assert_eq!(read(fix.root(), "certs"), "task\n");
+
+            // A key becomes a folder: with a file of the task in it, and with only another key.
+            for more in [false, true] {
+                let fix = Fix::new();
+                fix.in_base("x.key", "x\n");
+                finish::update(&fix.in_copy(), &fix.task()).unwrap();
+                fs::remove_file(fix.copy.join("x.key")).unwrap();
+                write(&fix.copy, "x.key/b.pem", "b\n");
+                if more {
+                    write(&fix.copy, "x.key/a.txt", "task\n");
+                }
+                if by_hand {
+                    fix.by_hand(&["x.key"]);
+                }
+                let review = fix.review();
+                assert_eq!(left(&review), [("x.key/b.pem", true)]);
+                if more {
+                    assert_eq!(review.withheld, ["x.key/b.pem"]);
+                    assert_eq!(fix.conclusion(), ["x.key", "x.key/a.txt"]);
+                    assert_eq!(read(fix.root(), "x.key/a.txt"), "task\n");
+                    assert!(!fix.root().join("x.key/b.pem").exists());
+                } else {
+                    assert_eq!(review.withheld, ["x.key", "x.key/b.pem"]);
+                    assert!(fix.conclusion().is_empty());
+                    assert_eq!(read(fix.root(), "x.key"), "x\n");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_review_names_a_key_apart_also_when_the_task_cannot_end() {
+        let fix = Fix::new();
+        write(&fix.copy, "new.key", "x\n");
+        write(&fix.copy, "page.txt", "ours\n");
+        fix.by_hand(&["new.key", "page.txt"]);
+        let check = || {
+            let review = fix.review();
+            assert_eq!(names(&review.files), ["page.txt"]);
+            assert_eq!(review.withheld, ["new.key"]);
+            review.blocker
+        };
+        // In conflict with the base, and then without it.
+        fix.in_base("page.txt", "theirs\n");
+        assert_eq!(check(), None);
+        let args = ["branch", "--quiet", "-m", "another"];
+        fix.folder().run(&args).unwrap();
+        assert_eq!(check(), Some(Blocker::BaseGone));
+    }
+
+    #[test]
+    fn a_renamed_key_stays_and_the_new_name_arrives() {
+        let fix = Fix::new();
+        fs::rename(fix.copy.join("key.pem"), fix.copy.join("notes.txt")).unwrap();
+        fix.by_hand(&["key.pem", "notes.txt"]);
+        assert_eq!(fix.review().withheld, ["key.pem"]);
+        assert_eq!(fix.conclusion(), ["notes.txt"]);
+        assert_eq!(read(fix.root(), "key.pem"), "key\n");
+        assert!(fix.review().leftovers.is_empty());
+        fix.clean_up(&[]).unwrap();
     }
 
     #[test]

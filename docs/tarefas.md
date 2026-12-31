@@ -41,9 +41,10 @@ Além do que o `.gitignore` já ignora, o Braid nunca põe em commit:
 
 A regra vale mesmo que o arquivo já esteja no Git: a mudança nele não entra.
 
-Vale também quando o agente faz um commit por conta própria. No fim do pedido, um commit novo do Braid devolve esses arquivos à versão de antes do pedido, ou à que veio da branch de origem, e o arquivo na cópia continua como está. O commit do agente fica na branch da tarefa até ela ser apagada, e não vai para o projeto. Se o Braid não puder tirar um arquivo de lá, como quando a cópia está em outra branch, o chat diz quais ficaram.
+Vale também para um commit da tarefa que o Braid não fez, seja do agente ou seu, em um terminal. Ao concluir, cada um desses arquivos fica como está na branch de origem, e **Concluir** mostra os nomes. O commit continua na branch da tarefa até ela ser apagada, e o arquivo na cópia não muda. Quando é do agente, o chat também avisa no fim do pedido, se o Braid conseguir salvar esse pedido.
 
-Já o que você mesmo põe em um commit, em um terminal e entre um pedido e outro, entra no resultado, seja qual for o arquivo.
+- Para versionar um desses arquivos, faça o commit na branch de origem.
+- Se a tarefa puser um arquivo comum no lugar de um deles, como um arquivo `certs` onde havia a pasta `certs/`, o da tarefa fica. **Concluir** mostra o outro como excluído.
 
 ## Atualizar e resolver conflitos
 
@@ -56,7 +57,7 @@ Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a
 
 ## Concluir
 
-**Concluir** mostra os arquivos, a diferença e o que se perde. Se a branch de origem mudou, o Braid atualiza a tarefa antes. O resultado é um só commit nessa branch, na pasta do projeto, com o título da tarefa. Os commits intermediários não vão junto, e uma tarefa que não muda nenhum arquivo não gera commit.
+**Concluir** mostra os arquivos, a diferença e o que se perde. Se a branch de origem mudou, o Braid atualiza a tarefa antes. O resultado é um só commit nessa branch, na pasta do projeto, com o título da tarefa. Os commits intermediários não vão junto, nem as mudanças nos [arquivos que ficam fora do commit](#o-que-fica-fora-do-commit). Uma tarefa que não muda nenhum outro arquivo não gera commit.
 
 - A pasta precisa estar na branch de origem, sem merge, rebase, cherry-pick ou revert pela metade, e com os `.fig` dela salvos. Essa branch também não pode estar aberta em outro worktree.
 - O que você mudou na pasta em outros arquivos continua lá. Se a tarefa for trocar um arquivo que tem outra versão só na pasta, nada muda, e o Braid cita o arquivo.
@@ -78,8 +79,8 @@ Nas tarefas, o Braid só executa estes comandos:
 | Ler e comparar | `--version`, `config` (leitura), `rev-parse`, `symbolic-ref`, `status`, `diff`, `diff-tree`, `ls-files`, `ls-tree`, `cat-file`, `hash-object`, `check-ignore`, `merge-base`, `rev-list`, `merge-tree`, `worktree list`; `mktree`, `read-tree`, `update-index`, `write-tree` e `commit-tree`, sem mover branch; antes de **Iniciar Git**, `init --bare` em uma pasta temporária |
 | Iniciar Git | `init`, `config --local` (nome e e-mail), `update-index`, `reset`, `commit` |
 | Criar, consertar e apagar a cópia | `commit-tree` (alterações levadas), `worktree add`, `worktree repair`, `worktree remove --force`, `update-ref -d` |
-| Na branch da tarefa | `update-index`, `reset`, `commit`, `merge --no-ff`, `checkout-index`, `restore`, `rm`; `read-tree`, `write-tree`, `commit-tree` e `update-ref`, para o commit que tira [o que o agente pôs por conta própria](#o-que-fica-fora-do-commit) |
-| Concluir, na pasta do projeto | `commit-tree`, `update-index`, `checkout-index`, `merge --ff-only --no-overwrite-ignore` |
+| Na branch da tarefa | `update-index`, `reset`, `commit`, `merge --no-ff`, `checkout-index`, `restore`, `rm` |
+| Concluir, na pasta do projeto | `read-tree`, `write-tree`, `commit-tree`, `update-index`, `checkout-index`, `merge --ff-only --no-overwrite-ignore` |
 
 Comparar pode gravar objetos soltos dentro de `.git`, sem mudar branch nem arquivo.
 
@@ -98,6 +99,5 @@ Cada tarefa fica na pasta de dados do app, em `dev.braid.app/tasks-v1/<id>/`: o 
 - O Git LFS é aceito, mas um arquivo que não está neste computador fica como ponteiro.
 - Um arquivo salvo no exato instante em que o Git grava a pasta pode se perder, como em qualquer `git merge`.
 - Um cherry-pick ou um merge que você começou em um terminal precisa ser terminado lá.
-- Se o Braid fechar durante um pedido, os commits que o agente fez por conta própria não são conferidos. Veja a lista de arquivos em **Concluir**.
 - Dentro de uma tarefa não há **Restaurar ponto anterior** nem experimento em worktree isolado.
 - Nada vai para o GitHub: o resultado fica na sua branch local.

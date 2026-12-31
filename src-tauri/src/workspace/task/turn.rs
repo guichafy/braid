@@ -1,9 +1,8 @@
 //! While a task is open, each request to the agent ends in a commit of its branch, made here.
 
 use super::{
-    finish::{
-        keep_out, merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting,
-    },
+    conclude::left_out,
+    finish::{merging, note_base, of_update, put_back, settle_as, unfinished, waiting, Waiting},
     switch::save_documents,
     Request, Store, Task,
 };
@@ -23,7 +22,7 @@ use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
@@ -150,20 +149,20 @@ pub(crate) fn finish(
         withheld: Vec::new(),
         warning: None,
     };
-    // Asked before Braid commits: what is there now is what the agent committed by itself.
-    let branch = format!("refs/heads/{}", before.branch);
-    let committed = changes::withheld_between(&git, &before.commit, &branch).unwrap_or_else(|error| {
-        warnings.push(format!(
-            "Não foi possível conferir se o agente pôs em um commit arquivos que o Braid nunca põe, como .env e chaves. {error}"
-        ));
-        BTreeMap::new()
-    });
-    let stayed = (!committed.is_empty()).then(|| {
-        format!(
-            "O branch da tarefa ficou com arquivos que o Braid nunca põe em commit: {}. Confira cada um antes de concluir.",
-            listed(&committed.keys().collect::<Vec<_>>())
-        )
-    });
+    // Only to tell the person, and whatever is checked out: the conclusion sees to it.
+    match left_out(&git, &task, &before.commit) {
+        Ok(names) if names.is_empty() => {}
+        Ok(names) => {
+            warnings.push(format!(
+                "O agente pôs em um commit da tarefa arquivos que o Braid nunca leva para o projeto: {}. Eles ficam de fora quando você concluir.",
+                listed(&names)
+            ));
+            finished.withheld = names;
+        }
+        Err(error) => warnings.push(format!(
+            "Não foi possível conferir os commits do agente. Se houver neles arquivos como .env e chaves, eles ficam de fora quando você concluir. {error}"
+        )),
+    }
     let current = current_branch(&git)?;
     if current.as_ref() != Some(&before.branch) {
         let current = current.map_or("HEAD solto".into(), |name| format!("o branch “{name}”"));
@@ -171,27 +170,10 @@ pub(crate) fn finish(
             "A cópia está em {current}, e não no branch “{}” da tarefa. Nada foi salvo em um commit. Volte ao branch da tarefa e envie outro pedido.",
             before.branch
         ));
-        // They stay: on the way back to a branch without them, Git would delete them from disk.
-        warnings.extend(stayed);
     } else {
-        let kept_out = match stayed {
-            Some(stayed) => {
-                let update = before.update.as_ref();
-                keep_out(&git, &task, &before.commit, update, committed).unwrap_or_else(|error| {
-                    warnings.push(format!("{stayed} {error}"));
-                    Vec::new()
-                })
-            }
-            None => Vec::new(),
-        };
         // Only to tell the person: it does not stop the commit.
-        finished.withheld = changes::withheld_names(&git).unwrap_or_default();
-        for path in kept_out {
-            // A repository inside is there as a folder.
-            if !finished.withheld.contains(&format!("{path}/")) {
-                finished.withheld.push(path);
-            }
-        }
+        let pending = changes::withheld_names(&git).unwrap_or_default();
+        finished.withheld.extend(pending);
         finished.withheld.sort();
         finished.withheld.dedup();
         // In an update, a file that still has a conflict is never committed.
@@ -762,6 +744,51 @@ mod tests {
             (&requests[0].before, &requests[0].after),
             (&start, &open.head())
         );
+    }
+
+    #[test]
+    fn a_request_tells_what_it_committed_and_no_conclusion_takes() {
+        let open = Open::new();
+        // Of the person, before it.
+        open.write("own.key", "x");
+        commit(&open.git(), "by hand");
+        let before = open.begin();
+        open.write("a.pem", "x");
+        open.write("first", "x");
+        open.write("new.key", "x");
+        commit(&open.git(), "by the agent");
+        // Nothing of this needs the index.
+        let lock = open.git().git_path("index.lock").unwrap();
+        fs::write(&lock, "").unwrap();
+        let head = open.head();
+        let finished = open.finish(before, Mode::Code, "");
+        fs::remove_file(&lock).unwrap();
+        let warning = finished.warning.unwrap();
+        assert!(warning.contains(": a.pem, new.key. Eles ficam de fora"));
+        assert_eq!(finished.withheld, ["a.pem", "new.key"]);
+        assert_eq!((open.head(), open.requests().len()), (head, 1));
+        assert_eq!(fs::read(open.copy.join("a.pem")).unwrap(), b"x");
+
+        // Told once, and with what is only on disk.
+        let before = open.begin();
+        open.write("another.key", "x");
+        open.write("second", "x");
+        let finished = open.finish(before, Mode::Code, "");
+        assert!(finished.warning.is_none(), "{:?}", finished.warning);
+        assert_eq!(finished.withheld, ["another.key"]);
+        assert_eq!(open.subjects()[..2], ["Login", "by the agent"]);
+    }
+
+    #[test]
+    fn a_failure_to_look_at_the_commits_of_the_agent_is_only_told() {
+        let open = Open::new();
+        let branch = open.store.load(&open.id).unwrap().branch.unwrap();
+        let before = open.begin();
+        let git = open.git();
+        git.run(&["switch", "--quiet", "-c", "other"]).unwrap();
+        git.run(&["branch", "--quiet", "-D", &branch]).unwrap();
+        let finished = open.finish(before, Mode::Code, "");
+        assert!(finished.warning.unwrap().contains("conferir os commits"));
     }
 
     #[test]
