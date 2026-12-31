@@ -5,7 +5,7 @@ use crate::{
     acp::files::scoped_entry,
     error::{AppError, AppResult},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs::File,
@@ -15,7 +15,7 @@ use std::{
 
 const NPMRC_LIMIT: u64 = 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Kind {
     Added,
@@ -23,7 +23,7 @@ pub(crate) enum Kind {
     Deleted,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Change {
     pub path: String,
     pub kind: Kind,

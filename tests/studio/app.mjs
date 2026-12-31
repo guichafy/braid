@@ -89,6 +89,10 @@ async function openView(page, view, place) {
   const target = place && places[place];
   if (place && target?.view !== view) throw new Error(`Unknown ${view} place: ${place}`);
   await viewSelect(page).selectOption(views[view]);
+  // Tarefas starts on its list. The specs of the chat are about the conversation in the project folder.
+  // The passage does not move the focus, which some of them check.
+  const free = page.getByRole("list", { name: "Tarefas" }).getByRole("button", { name: /^Conversa livre/ });
+  if (view === "developer" && await free.isVisible()) await free.evaluate((element) => element.click());
   if (target) await page.getByRole("navigation", { name: target.bar }).getByRole("button", { name: target.name, exact: true }).click();
 }
 

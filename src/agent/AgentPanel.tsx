@@ -47,8 +47,10 @@ import { Elapsed } from "./Elapsed";
 import { artifacts, CONTINUE_REQUEST, NO_ANSWER, type Turn } from "./turn";
 import type { AgentController } from "./useAgent";
 import { api } from "../lib/tauri";
+import { findLayer } from "../lib/layerTree";
+import { fileIn, IN_TASK } from "../lib/tasks";
 import { extractTokenProposal } from "../lib/tokenConfig";
-import type { AgentTaskKind, DesignIRDocument, FigNode, ProjectSkill, WorkspaceSnapshot } from "../types";
+import type { AgentTaskKind, ContextRef, DesignIRDocument, FigNode, ProjectSkill, WorkspaceSnapshot } from "../types";
 import "./agent.css";
 import { ComparisonDetails, makeReference, selectionSize, visualChange } from "./visualReview";
 
@@ -89,6 +91,8 @@ interface Props {
   pickedLayer?: string | null;
   /** Whether a screen of the Canvas goes with the next request, and whether the person ticked it. */
   onScreenAttached?: (attached: boolean, ticked: boolean) => void;
+  /** What the open task is about. Each one goes with a request only after a click. */
+  taskContext?: ContextRef[];
   /** The switch of Braid's own server in the project. Designer always has it. */
   braidMcp?: boolean;
   /** Another number when the default of a Design System changed in Settings. */
@@ -374,6 +378,7 @@ export function AgentPanel({
   onBrowse,
   pickedLayer = null,
   onScreenAttached,
+  taskContext = [],
   braidMcp = true,
   defaultsRevision = 0,
   busyElsewhere,
@@ -410,14 +415,19 @@ export function AgentPanel({
   const agentName = agentDisplayName(config, session);
   const mcp = session.connected ? session.mcpAttached : braidMcp;
   const design = mode === "design";
-  const [draft, setDraft] = useState("");
+  // Without the attachment: a folder that opens again has its files as other documents.
+  const kept = agent.unsent.get(targetRepoPath ?? "");
+  const [draft, setDraft] = useState(kept?.text ?? "");
   // The layer that the person chose to send. The app always selects one by itself, which is not a choice.
   const [chosenLayer, setChosenLayer] = useState<string | null>(null);
   // In Designer, picking a layer on the Canvas is a choice too, until the person unticks one.
   const [detached, setDetached] = useState(false);
   // What a text prepared by the app asks for, until it is sent or its draft is discarded.
   const [appAttach, setAppAttach] = useState<{ attach: boolean; layer: string | null } | null>(null);
-  const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>("general");
+  const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>(kept?.taskKind ?? "general");
+  useEffect(() => {
+    if (targetRepoPath) agent.unsent.set(targetRepoPath, { text: draft, taskKind: pendingTaskKind });
+  }, [draft, pendingTaskKind]);
   // Reading the repository for tokens does not edit the Canvas, so it needs no live MCP.
   const lacksMcp = (kind: AgentTaskKind) =>
     design && kind !== "tokens_suggest" && (!mcp || (session.connected && !session.mcpLive));
@@ -1130,6 +1140,29 @@ export function AgentPanel({
           )}
           <div className="agent-compose">
             {presets && quickActions}
+            {!tokensContext && taskContext.length > 0 && (
+              <div role="group" aria-label="Contexto da tarefa" className="braid-scroll mb-1 flex max-h-15 flex-wrap gap-1 overflow-y-auto">
+                {taskContext.map((item) => {
+                  const doc = documents.find((doc) => doc.filePath && targetRepoPath && fileIn(targetRepoPath, doc.filePath) === item.file);
+                  const lost = !doc ? `${item.file} não está aberto.`
+                    : findLayer(documents, doc.id, item.nodeId) ? "" : `Esta camada não existe mais em ${item.file}.`;
+                  const reason = lost || (locked ? wait : pendingTaskKind === "design_diff" ? "Volte ao modo geral para trocar o contexto." : "");
+                  const chosen = attach && doc?.id === docId && node?.id === item.nodeId;
+                  return (
+                    <button key={`${item.file}/${item.nodeId}`} type="button" className="task-context" aria-pressed={chosen}
+                      disabled={!!reason}
+                      title={reason || `${chosen ? "Retirar do" : "Anexar ao"} próximo pedido · ${item.file}`}
+                      onClick={() => {
+                        if (!doc || chosen) return setAttach(false);
+                        if (doc.id !== docId || item.nodeId !== node?.id) onSelect(doc.id, item.nodeId);
+                        setAttach(true, doc.id, item.nodeId);
+                      }}>
+                      <span className="truncate">{item.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="agent-context">
               <ContextPicker
                 documents={documents}
@@ -1362,8 +1395,8 @@ export function AgentPanel({
               <button
                 className="agent-project min-w-0"
                 onClick={onSelectRepo}
-                disabled={locked}
-                title={targetRepoPath ?? "Escolher repositório"}
+                disabled={locked || !!workspace.task}
+                title={workspace.task ? IN_TASK : targetRepoPath ?? "Escolher repositório"}
               >
                 <FolderGit2 />
                 <span className="truncate">

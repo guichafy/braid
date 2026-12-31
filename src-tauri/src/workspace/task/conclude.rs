@@ -796,6 +796,7 @@ fn conclude_in(places: &Places, store: &Store, task: Task, revision: &str) -> Ap
     let done = store.change(&task.id, |task| {
         task.state = TaskState::Done;
         task.result = Some(result);
+        task.files = review.files;
         task.tip = Some(tip);
         task.updated_at = Utc::now();
     });
@@ -1302,6 +1303,7 @@ mod tests {
         assert!(!fix.root().join("gone.txt").exists());
         assert!(task.state == TaskState::Done);
         assert_eq!(task.result, Some(fix.head()));
+        assert_eq!(names(&fix.task().files), names(&review.files));
     }
 
     #[test]

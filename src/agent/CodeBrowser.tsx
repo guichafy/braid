@@ -63,7 +63,7 @@ const FRAME_RETRY_DELAYS = [500, 1000, 2000];
 
 interface Props {
   active: boolean;
-  repoPath: string | null;
+  projectPath: string | null;
   /** Braid created this project in the opening that is on screen. */
   created: boolean;
   config: AcpHarnessConfig;
@@ -93,7 +93,7 @@ const takesText = (element: Element | null) =>
 
 export function CodeBrowser({
   active,
-  repoPath,
+  projectPath,
   created,
   config,
   session,
@@ -119,11 +119,11 @@ export function CodeBrowser({
   const [grid, setGrid] = useState(false);
   const [widths, setWidths] = useState([390, 768, 1440]);
   const [viewport, setViewport] = useState("frame");
-  const [share, setShare] = useState(() => savedSharing(repoPath) ?? true);
+  const [share, setShare] = useState(() => savedSharing(projectPath) ?? true);
   const [approvals, setApprovals] = useState(devServer.approvals);
   if (approvals !== devServer.approvals) {
     setApprovals(devServer.approvals);
-    setShare(savedSharing(repoPath) ?? true);
+    setShare(savedSharing(projectPath) ?? true);
   }
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -224,7 +224,7 @@ export function CodeBrowser({
   // here, and the address does not tell which screen has it.
   const atHome = screen === "Página inicial" && !routes!.some(({ path }) => path === "/");
   // Without a repository there is no project to have the file.
-  const selectedSource = repoPath && selectedElement?.sourceLocation ? parseSourceLocation(selectedElement.sourceLocation) : null;
+  const selectedSource = projectPath && selectedElement?.sourceLocation ? parseSourceLocation(selectedElement.sourceLocation) : null;
 
   const readRoutes = useCallback(() => {
     const read = ++routeRead.current;
@@ -349,7 +349,8 @@ export function CodeBrowser({
     if (!entered || devServer.discovery === "pending") return;
     entry.current = null;
     const focused = document.activeElement;
-    const untouched = focused === document.body || (focused === entered.from && !takesText(focused));
+    // Only the app puts the focus on a heading, when the panel beside changes view.
+    const untouched = focused === document.body || focused?.tagName === "H2" || (focused === entered.from && !takesText(focused));
     if (!hasApp && untouched) field.current?.focus();
   }, [active, browser?.id, devServer.discovery, hasApp]);
 
@@ -582,7 +583,7 @@ export function CodeBrowser({
         interrupted.current = menu ? picker.current : document.activeElement;
       }
       const apart = quiet
-        ? !opensShared({ saved: savedSharing(repoPath), createdByBraid: created, localAgent, connected: session.connected })
+        ? !opensShared({ saved: savedSharing(projectPath), createdByBraid: created, localAgent, connected: session.connected })
         : session.connected;
       await open(url, { isolated: isolated || apart, keep, quiet });
     } else if (started) {
@@ -594,7 +595,7 @@ export function CodeBrowser({
 
   function chooseSharing(shared: boolean) {
     setShare(shared);
-    if (repoPath) rememberSharing(repoPath, shared);
+    if (projectPath) rememberSharing(projectPath, shared);
   }
 
   async function open(explicitUrl?: string, { isolated = false, keep = false, quiet = false } = {}) {

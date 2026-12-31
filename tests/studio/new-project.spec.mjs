@@ -1729,6 +1729,7 @@ test("an empty description still creates the project", async ({ page }) => {
   await createFromCode(page, "  \n ");
   expect((await read(page, "projectRequests")).at(-1).source).toEqual({ mode: "code" });
   await expect(viewSelect(page)).toHaveValue("code");
+  await openDeveloper(page);
   await expect(chat(page)).toHaveValue("");
 });
 
@@ -1767,6 +1768,7 @@ for (const shared of [true, false]) {
     }, [blog, approved]);
     await button(page, "Abrir projeto").click();
     await opening.held();
+    await openDeveloper(page);
     await chat(page).fill(wish);
     if (shared) await expectHeld(page);
     else await expectSends(page);
@@ -1791,6 +1793,7 @@ test("a project entered while another was still opening is not held by it", asyn
   await openFrom(page, blog);
   await reading.held();
   await expect(viewSelect(page)).toHaveValue("code");
+  await openDeveloper(page);
   await chat(page).fill(wish);
   await expectSends(page);
 });

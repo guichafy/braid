@@ -330,6 +330,7 @@ test("never opens by itself when the session is attached to another tab", async 
   await open(page, plan(shop));
   await run(page).click();
   await expectAppOpen(page);
+  await openDeveloper(page);
   await ask(page, "Confira a página");
   await expect(page.getByRole("log")).toContainText("Resposta de code");
   await switchProfile(page);
@@ -1432,6 +1433,7 @@ test("fits the narrowest window with its longest text and long names", async ({ 
   await fits();
   await button(failure(page), "Fechar aviso").click();
   // One agent works at a time, so one badge is the widest the areas get.
+  await openDeveloper(page);
   await ask(page, "Ajuste a tela");
   await expect(areas(page)).toContainText("· Permissão");
   await openDeveloper(page);
