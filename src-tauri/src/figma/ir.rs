@@ -94,6 +94,9 @@ pub struct DesignIRDocument {
     /// Parts to implement one at a time, only when the description is too long for one request.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<IrSection>,
+    /// Only filled for a request of Tarefas, in the reach that the person chose for it.
+    #[serde(skip)]
+    pub prototype: super::prototype::context::Prototype,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -242,6 +245,7 @@ pub fn build_design_ir_with_spec(
         fonts,
         llm_markdown,
         sections,
+        prototype: Default::default(),
     }
 }
 

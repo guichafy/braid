@@ -554,6 +554,7 @@ mod tests {
             None,
             None,
             None,
+            crate::prototype_context::Reach::default(),
             Arc::new(|_| {}),
         );
         tokio::time::timeout(Duration::from_secs(20), request)

@@ -170,6 +170,7 @@ async fn live_bridge_checks_auth_and_propagates_tool_errors() {
             &AtomicBool::new(false),
             &|_| panic!("unexpected mutation"),
             None,
+            &Gate::default(),
         )
         .await
     };
@@ -214,6 +215,7 @@ async fn comparison_requires_an_authenticated_code_bridge_and_no_arguments() {
             &AtomicBool::new(!code),
             &|_| panic!("comparison must not mutate"),
             code.then_some(&compare),
+            &Gate::default(),
         )
         .await
     };
@@ -246,6 +248,7 @@ async fn code_bridge_compares_the_live_page_without_allowing_canvas_writes() {
     let bridge = start_code_mcp_bridge(
         workspace.clone(),
         Arc::new(|| Box::pin(async { Ok(json!({"above16": 5}).to_string()) })),
+        Gate::default(),
     )
     .await
     .unwrap();
@@ -346,6 +349,7 @@ async fn design_gate_controls_each_request_and_never_allows_file_writes() {
             &gate,
             &|_| updates.set(updates.get() + 1),
             None,
+            &Gate::default(),
         )
         .await
     };
@@ -610,7 +614,8 @@ fn code_describes_its_tools_without_ordering_them() {
                 let mut shared = find(&schemas, name);
                 let text = shared["description"].as_str().unwrap().to_owned();
                 assert_eq!(text.contains(order), *name == "get_implementation_context", "{name}");
-                shared["description"] = json!(text.replace(order, ""));
+                let prototype = if live && *name == "get_implementation_context" { context::PROTOTYPE } else { "" };
+                shared["description"] = json!(text.replace(order, "") + prototype);
                 assert_eq!(find(&code, name), shared);
             }
         }
@@ -1537,7 +1542,7 @@ async fn grounding_is_only_available_on_code_and_never_writes() {
     let call = async |code: bool| {
         bridge_response(
             &workspace, "test", &json!({"token":"test","tool":tool,"args":{}}).to_string(),
-            &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare),
+            &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare), &Gate::default(),
         ).await
     };
     assert!(!call(false).await.ok);
@@ -1558,7 +1563,7 @@ async fn design_diff_is_read_only_and_requires_code_and_exact_selection() {
     let call = async |code: bool, args: Value| {
         bridge_response(
             &workspace, "test", &json!({"token":"test","tool":"design_diff","args":args}).to_string(),
-            &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare),
+            &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare), &Gate::default(),
         ).await
     };
     assert!(code_tool_names(true).iter().any(|name| name=="design_diff"));
@@ -1687,7 +1692,16 @@ async fn the_code_bridge_refuses_every_other_tool_by_name() {
         let line = json!({"token":"PRIVATE","tool":tool,"args":args}).to_string();
         let notify = |_: &WorkspaceState| assert!(!code, "{tool} changed the Canvas");
         let compare = code.then_some(&compare);
-        bridge_response(workspace, "PRIVATE", &line, &AtomicBool::new(gate), &notify, compare).await
+        bridge_response(
+            workspace,
+            "PRIVATE",
+            &line,
+            &AtomicBool::new(gate),
+            &notify,
+            compare,
+            &Gate::default(),
+        )
+        .await
     };
 
     let code = Mutex::new(workspace());
@@ -1734,7 +1748,8 @@ fn an_edit_that_waits_for_the_workspace_is_refused_after_the_gate_closes() {
     let gate = AtomicBool::new(true);
     let edit = || {
         let notify = |_: &WorkspaceState| {};
-        let answer = bridge_response(&workspace, "PRIVATE", &line, &gate, &notify, None);
+        let prototype = Gate::default();
+        let answer = bridge_response(&workspace, "PRIVATE", &line, &gate, &notify, None, &prototype);
         tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(answer)
     };
     let held = workspace.lock();
@@ -2059,4 +2074,226 @@ fn design_tokens_bring_the_modes_of_each_collection() {
     tokens.as_object_mut().unwrap().remove("collections");
     assert_eq!(tokens, json!(ws.design_tokens()));
     assert_eq!(read(&mut ws, Access::Canvas), bundle);
+}
+
+/// What the person chose for the turn decides, whatever the agent asks for.
+#[tokio::test]
+async fn the_prototype_only_reaches_code_inside_the_grant_of_the_turn() {
+    let mut ws = WorkspaceState::initialize_with_sample();
+    let (doc, screen) = prototype_context::link_sample(&mut ws.documents[1]);
+    let other = ws.documents[0].id.clone();
+    let workspace = Mutex::new(ws);
+    let gate = Gate::default();
+    let compare: CompareCallback = Arc::new(|| panic!("must not capture"));
+    let ask = async |code: bool, tool: &str, args: Value| -> Value {
+        let line = json!({"token":"test","tool":tool,"args":args}).to_string();
+        let answer = bridge_response(
+            &workspace,
+            "test",
+            &line,
+            &AtomicBool::new(!code),
+            &|_| panic!("read only"),
+            code.then_some(&compare),
+            &gate,
+        )
+        .await;
+        assert!(answer.ok, "{}", answer.text);
+        assert!(
+            !answer.text.contains("PRIVATE") && !answer.text.contains("interactions"),
+            "{}",
+            answer.text
+        );
+        serde_json::from_str(&answer.text).unwrap()
+    };
+    let context = async |code: bool, node: &str| {
+        // Nothing in the arguments widens the reach.
+        let args = json!({"docId":doc,"nodeId":node,"limit":64,"reach":"file","prototype":true,"prototypeReach":"file"});
+        ask(code, "get_implementation_context", args).await["prototype"].clone()
+    };
+    let listed = async |code: bool| {
+        let documents = ask(code, "list_frames", json!({"reach":"file"})).await;
+        let of = |id: &str| {
+            documents
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["docId"] == *id)
+                .unwrap()["prototype"]
+                .clone()
+        };
+        assert!(of(&other).is_null());
+        of(&doc)
+    };
+    let grant = |reach| {
+        Some(Grant {
+            doc_id: doc.clone(),
+            node_id: "2:18".into(),
+            reach,
+        })
+    };
+
+    // Between requests there is no grant.
+    assert!(context(true, "2:18").await.is_null() && listed(true).await.is_null());
+
+    *gate.lock() = grant(Reach::Selection);
+    let button = context(true, "2:18").await;
+    assert_eq!(
+        button["screens"][0]["links"][0]["actions"],
+        json!([{"action":"NAVIGATE","to":"9:1","toName":"Pix"}])
+    );
+    assert!(button.get("flows").is_none());
+    for outside in [screen.as_str(), "9:1"] {
+        assert!(context(true, outside).await.is_null(), "{outside}");
+    }
+    assert!(listed(true).await.is_null());
+
+    *gate.lock() = grant(Reach::File);
+    assert_eq!(
+        context(true, &screen).await["flows"][0]["name"],
+        "Pagamento"
+    );
+    assert_eq!(
+        context(true, "9:1").await["screens"][0]["links"][0]["actions"],
+        json!([{"action":"BACK"}])
+    );
+    let all = listed(true).await;
+    assert_eq!(
+        (
+            all["flows"].as_array().unwrap().len(),
+            all["screens"].as_array().unwrap().len()
+        ),
+        (1, 2)
+    );
+
+    // Designer never gets it, even with the gate of the other area open.
+    assert!(context(false, "2:18").await.is_null() && listed(false).await.is_null());
+
+    // A cancelled request closes it at once.
+    gate.lock().take();
+    assert!(context(true, "2:18").await.is_null() && listed(true).await.is_null());
+}
+
+/// Each page brings the links of its own layers, so none is left out or repeated.
+#[test]
+fn the_pages_of_a_screen_share_its_prototype() {
+    let mut ws = WorkspaceState::initialize_with_sample();
+    let (doc, screen) = prototype_context::link_sample(&mut ws.documents[1]);
+    let grant = Grant {
+        doc_id: doc.clone(),
+        node_id: screen.clone(),
+        reach: Reach::Selection,
+    };
+    let (mut offset, mut flows, mut links) = (json!(0), 0, 0);
+    while !offset.is_null() {
+        let args = json!({"docId":doc,"nodeId":screen,"offset":offset,"limit":3,"compact":true});
+        let (text, _) = dispatch_with(
+            &mut ws,
+            "get_implementation_context",
+            &args,
+            Access::Code,
+            Some(&grant),
+        )
+        .unwrap();
+        let page: Value = serde_json::from_str(&text).unwrap();
+        flows += page["prototype"]["flows"].as_array().map_or(0, Vec::len);
+        links += page["prototype"]["screens"][0]["links"]
+            .as_array()
+            .map_or(0, Vec::len);
+        offset = page["nextOffset"].clone();
+    }
+    assert_eq!((flows, links), (1, 1));
+}
+
+#[test]
+fn only_code_is_told_about_the_prototype_and_the_offline_copy_has_none() {
+    let text = |access, live| {
+        let tools = stdio_schemas(access, live);
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "get_implementation_context")
+            .unwrap()["description"]
+            .to_string()
+    };
+    assert!(text(Access::Code, true).contains("prototype"));
+    for (access, live) in [
+        (Access::Code, false),
+        (Access::Canvas, true),
+        (Access::ReadOnly, true),
+        (Access::Standalone, false),
+    ] {
+        assert!(!text(access, live).contains("prototype"));
+    }
+
+    let mut ws = WorkspaceState::initialize_with_sample();
+    let (doc, _) = prototype_context::link_sample(&mut ws.documents[1]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("context.json");
+    persist_read_only_snapshot(&ws, &path).unwrap();
+    let mut copy = Standalone::default();
+    for (tool, args) in [
+        ("list_frames", json!({})),
+        (
+            "get_implementation_context",
+            json!({"docId":doc,"nodeId":"2:18"}),
+        ),
+    ] {
+        assert!(
+            !copy
+                .call(&path, tool, &args, Access::Code)
+                .unwrap()
+                .contains("\"prototype\""),
+            "{tool}"
+        );
+    }
+}
+
+/// The agent can open this file, whatever the tools answer.
+#[test]
+fn the_offline_copy_has_no_flow_destination_or_address() {
+    let mut ws = WorkspaceState::initialize_with_sample();
+    let (doc, screen) = prototype_context::link_sample(&mut ws.documents[1]);
+    // A frame that only the click keeps from being reported as empty.
+    let pix = crate::editor::ops::find_node_mut(&mut ws.documents[1], "9:1").unwrap();
+    (pix.fills, pix.strokes, pix.effects) = Default::default();
+    // Where a file from before the flows starts.
+    ws.documents[1].pages[0].playback.presentation = Some(Box::new(
+        serde_json::from_value(json!({ "background": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 }, "startScreenId": "9:1" })).unwrap(),
+    ));
+    let before = ws.documents[1].pages.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("context.json");
+    persist_read_only_snapshot(&ws, &path).unwrap();
+
+    let written = std::fs::read_to_string(&path).unwrap();
+    for hidden in [
+        "PRIVATE",
+        "example.com",
+        "connectionURL",
+        "NAVIGATE",
+        "Pagamento",
+        "flowStart",
+        "startScreenId",
+        "\"source\":{",
+        "\"destinationId\":\"",
+    ] {
+        assert!(!written.contains(hidden), "{hidden}");
+    }
+    assert_eq!(
+        ws.documents[1].pages, before,
+        "the open document keeps its prototype"
+    );
+
+    // The review of a Designer session without the live bridge reads which layers answer a click.
+    let args = json!({ "docId": doc, "nodeId": screen, "preset": "strict" });
+    for args in [args, json!({ "docId": doc, "nodeId": "9:1" })] {
+        let live = dispatch(&mut ws, "lint_document", &args, Access::ReadOnly)
+            .unwrap()
+            .0;
+        let copy = Standalone::default()
+            .call(&path, "lint_document", &args, Access::ReadOnly)
+            .unwrap();
+        assert_eq!(copy, live);
+    }
 }

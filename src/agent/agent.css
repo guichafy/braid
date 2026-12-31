@@ -513,6 +513,19 @@
   font-size: 12px;
   color: var(--color-body);
 }
+/* On its own line, or the name of the selection would have no room. */
+.agent-reach {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 8px;
+}
+.agent-context .agent-reach label {
+  margin-left: 4px;
+}
+.agent-reach select:disabled {
+  opacity: 0.45;
+}
 .agent-root .agent-facts {
   font-size: 11px;
   color: var(--color-muted);

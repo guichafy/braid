@@ -1,5 +1,5 @@
 import { CheckpointCard } from "./CodeHistory";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -50,6 +50,7 @@ import { RequestCommitCard } from "./tasks/RequestCommitCard";
 import type { TaskController } from "./tasks/useTasks";
 import { artifacts, CONTINUE_REQUEST, NO_ANSWER, type Turn } from "./turn";
 import type { AgentController } from "./useAgent";
+import { hasPrototype } from "../lib/prototype";
 import { api } from "../lib/tauri";
 import { findLayer } from "../lib/layerTree";
 import { contextSuggestions, fileIn, IN_TASK } from "../lib/tasks";
@@ -483,6 +484,7 @@ export function AgentPanel({
   const [skillsError, setSkillsError] = useState("");
   const [childIr, setChildIr] = useState<DesignIRDocument | null>(null);
   const [presets, setPresets] = useState(false);
+  const reachHint = useId();
   const header = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const stream = useRef<HTMLDivElement>(null);
@@ -504,6 +506,10 @@ export function AgentPanel({
     setChosenLayer(value ? `${doc}/${layer}` : null);
     setDetached(!value);
   }
+  const prototyped = useMemo(
+    () => !design && documents.some((doc) => doc.id === docId && hasPrototype(doc)),
+    [design, documents, docId],
+  );
   const docImages = useMemo(
     () => documents.find((doc) => doc.id === docId)?.images,
     [documents, docId],
@@ -1229,7 +1235,7 @@ export function AgentPanel({
                 })}
               </div>
             )}
-            <div className="agent-context">
+            <div className={`agent-context ${prototyped ? "flex-wrap" : ""}`}>
               <ContextPicker
                 documents={documents}
                 sets={workspace.componentSets}
@@ -1261,6 +1267,23 @@ export function AgentPanel({
                 />
                 Anexar
               </label>
+              {prototyped && (
+                <div className="agent-reach">
+                  <label title="Fluxos e ligações do protótipo que o agente recebe e pode ler neste pedido">
+                    Protótipo
+                    <select
+                      disabled={!attach || !target || locked}
+                      aria-describedby={attach ? undefined : reachHint}
+                      value={agent.wholePrototype === docId ? "file" : "selection"}
+                      onChange={(e) => agent.setWholePrototype(e.target.value === "file" ? docId : null)}
+                    >
+                      <option value="selection">Só a seleção</option>
+                      <option value="file">Arquivo inteiro</option>
+                    </select>
+                  </label>
+                  {!attach && <small id={reachHint}>Anexe para escolher.</small>}
+                </div>
+              )}
             </div>
             {(!design || pendingTaskKind === "tokens_suggest") && pendingTaskKind !== "general" && pendingTaskKind !== "multi_pass" && (
               <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md bg-selected px-2.5 py-1 text-[11px] text-accent">
@@ -1310,7 +1333,8 @@ export function AgentPanel({
                   fixos
                 </p>
                 <p className="text-muted">
-                  {ir.sections?.length ? "No envio, a IR é resumida: as repetições são descritas uma vez." : "A IR vai inteira no envio."} Desmarcar Anexar retira a seleção do pedido e mantém o
+                  {ir.sections?.length ? "No envio, a IR é resumida: as repetições são descritas uma vez."
+                    : prototyped ? "A IR divide o limite do pedido com o protótipo e pode ir resumida." : "A IR vai inteira no envio."} Desmarcar Anexar retira a seleção do pedido e mantém o
                   MCP configurado.
                 </p>
                 {onMappings && (

@@ -165,6 +165,8 @@ A aba **Designer → Protótipo** liga as telas de uma mesma página do arquivo 
 3. Selecione a tela inicial e clique em **Iniciar fluxo aqui**. Um arquivo pode ter vários fluxos, cada um com seu nome.
 4. Clique em **Reproduzir**. A reprodução começa no fluxo da tela selecionada, no primeiro fluxo do arquivo ou, sem fluxos, na tela inicial que os arquivos antigos do Figma guardam na página. Sem nenhum desses inícios, começa na tela selecionada. Clicar fora de uma ligação destaca as áreas clicáveis. **Tab** e **Enter** também funcionam, e **Esc** fecha.
 
+Para implementar a navegação, anexe a tela no chat de **Tarefas** e [escolha quanto do protótipo o agente recebe](code-e-agente.md#escolher-quanto-do-protótipo-o-agente-recebe).
+
 ### Apresentar telas
 
 Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da camada selecionada, inclusive quando outra tela inicia o fluxo. **Reiniciar** volta à origem escolhida. Em páginas sem início de fluxo e sem ligações entre telas, use **Tela anterior**, **Próxima tela** ou as setas ← e → para percorrer as telas visíveis na ordem da página, sem contar conjuntos de variantes. O contador mostra a posição atual. Trocas de variante, rolagem e variáveis não mudam isso. Se uma tela visível inicia um fluxo, ou se uma ligação leva a outra tela ou a um overlay, mesmo dentro de uma condição, siga as ligações e use **Voltar** para rever a tela anterior.

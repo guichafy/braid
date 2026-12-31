@@ -36,6 +36,7 @@ use crate::figma::ir::build_design_ir_with_spec;
 use crate::figma::parser::{
     find_node, resolve_cross_file_references, AutoLayout, DocumentRole, Paint, ParsedFigDocument,
 };
+use crate::figma::prototype::context::{self as prototype_context, Gate, Grant, Reach};
 use crate::figma::roundtrip::{serialize_document_to_fig_bytes, SaveFigResult};
 use crate::figma::tokens::extract_design_tokens_with_config;
 use crate::storybook::ComponentCatalog;
@@ -119,6 +120,8 @@ pub(crate) const CODE_TOOLS: [&str; 8] = [
     "design_diff",
     COMPARE_PREVIEW,
 ];
+/// Bytes of the prototype of a whole document in `list_frames`. Each layer has the links that stay out.
+const MAX_PROTOTYPE: usize = 64_000;
 const OUTSIDE_CODE: &str = "Tool unavailable in Code. Use only the tools listed in this session.";
 
 pub type CompareCallback =
@@ -151,20 +154,29 @@ pub async fn start_guarded_mcp_bridge<F>(
 where
     F: Fn(&WorkspaceState) + Send + Sync + 'static,
 {
-    start_bridge(workspace, on_workspace_mutated, allow_design, None).await
+    start_bridge(
+        workspace,
+        on_workspace_mutated,
+        allow_design,
+        None,
+        Gate::default(),
+    )
+    .await
 }
 
 /// The callback uses the active Code turn's reference and shared browser.
-/// No bridge caller can select a page, frame, or path.
+/// No bridge caller can select a page, frame, or path. `prototype` has what the active turn may read.
 pub async fn start_code_mcp_bridge(
     workspace: Arc<Mutex<WorkspaceState>>,
     compare: CompareCallback,
+    prototype: Gate,
 ) -> io::Result<LiveBridgeEndpoint> {
     start_bridge(
         workspace,
         |_| {},
         Arc::new(AtomicBool::new(false)),
         Some(compare),
+        prototype,
     )
     .await
 }
@@ -174,6 +186,7 @@ async fn start_bridge<F>(
     on_workspace_mutated: F,
     allow_design: Arc<AtomicBool>,
     compare: Option<CompareCallback>,
+    prototype: Gate,
 ) -> io::Result<LiveBridgeEndpoint>
 where
     F: Fn(&WorkspaceState) + Send + Sync + 'static,
@@ -191,6 +204,7 @@ where
             let notify_cb = notify.clone();
             let gate = allow_design.clone();
             let compare = compare.clone();
+            let prototype = prototype.clone();
             tokio::spawn(async move {
                 let (read_half, mut write_half) = stream.into_split();
                 // This protocol uses a fresh connection per call. Bound the
@@ -204,7 +218,7 @@ where
                     return;
                 }
                 let resp =
-                    bridge_response(&ws_arc, &tok, &line, &gate, &*notify_cb, compare.as_ref())
+                    bridge_response(&ws_arc, &tok, &line, &gate, &*notify_cb, compare.as_ref(), &prototype)
                         .await;
                 if let Ok(encoded) = serde_json::to_string(&resp) {
                     let _ = write_half.write_all(encoded.as_bytes()).await;
@@ -229,6 +243,7 @@ async fn bridge_response(
     allow_design: &AtomicBool,
     notify: &impl Fn(&WorkspaceState),
     compare: Option<&CompareCallback>,
+    prototype: &Gate,
 ) -> BridgeResponse {
     let req = match serde_json::from_str::<BridgeRequest>(line) {
         Ok(req) if req.token == token => req,
@@ -281,7 +296,8 @@ async fn bridge_response(
             };
         }
     }
-    let output = dispatch(&mut ws, &req.tool, &req.args, access);
+    let grant = prototype.lock().clone().filter(|_| access == Access::Code);
+    let output = dispatch_with(&mut ws, &req.tool, &req.args, access, grant.as_ref());
     let source = if access == Access::Code { "code" } else { "canvas" };
     activity::record(&mut ws, source, &req.tool, &req.args, started, output.is_ok(), matches!(output, Ok((_, true))));
     match output {
@@ -599,6 +615,8 @@ fn image_file(folder: &Path, hash: &str) -> Option<PathBuf> {
 fn share_document(doc: &ParsedFigDocument, folder: &Path) -> io::Result<ParsedFigDocument> {
     let mut shared = doc.without_content();
     shared.pages = doc.pages.clone();
+    // The agent can open this file, and the person decides what it may read of the prototype.
+    shared.pages.iter_mut().for_each(prototype_context::conceal);
     shared.thumbnail_data_uri = None;
     if !doc.images.is_empty() {
         let mut builder = std::fs::DirBuilder::new();
@@ -719,7 +737,7 @@ fn stdio_schemas(access: Access, live_bridge: bool) -> Value {
     let mut tools = schemas_for(access);
     if access == Access::Code {
         let known = tools.as_array_mut().unwrap();
-        let context = context::code_schema();
+        let context = context::code_schema(live_bridge);
         let same = known.iter_mut().find(|tool| tool["name"] == context["name"]);
         *same.expect("get_implementation_context is a read tool") = context;
         known.extend(code_context::schemas());
@@ -1372,6 +1390,17 @@ fn dispatch(
     args: &Value,
     access: Access,
 ) -> Result<(String, bool), String> {
+    dispatch_with(ws, tool_name, args, access, None)
+}
+
+/// `grant` is what the person let this turn read of the prototype. Only the live bridge of Code has one.
+fn dispatch_with(
+    ws: &mut WorkspaceState,
+    tool_name: &str,
+    args: &Value,
+    access: Access,
+    grant: Option<&Grant>,
+) -> Result<(String, bool), String> {
     if access == Access::Code && !CODE_TOOLS.contains(&tool_name) {
         return Err(OUTSIDE_CODE.into());
     }
@@ -1432,13 +1461,21 @@ fn dispatch(
                             })
                         })
                         .collect();
-                    json!({
+                    let mut item = json!({
                         "docId": doc.id,
                         "name": doc.name,
                         "role": doc.role,
                         "pages": doc.pages.iter().map(|p|json!({"pageId":p.id,"name":p.name})).collect::<Vec<_>>(),
                         "frames": frames
-                    })
+                    });
+                    let whole = grant.filter(|grant| grant.reach == Reach::File && grant.doc_id == doc.id);
+                    if let Some(root) = whole.and_then(|grant| find_node(doc, &grant.node_id)) {
+                        let prototype = prototype_context::describe(doc, root, Reach::File, |_| true);
+                        if !prototype.is_empty() {
+                            item["prototype"] = json!(prototype.fit(MAX_PROTOTYPE));
+                        }
+                    }
+                    item
                 })
                 .collect();
             Value::Array(summary).to_string()
@@ -1461,7 +1498,7 @@ fn dispatch(
                 .ok_or_else(|| format!("Node '{node_id}' not found in document '{doc_id}'."))?;
             match tool_name {
                 "get_implementation_context" => {
-                    context::implementation_context(ws, doc, node, args)?
+                    context::implementation_context(ws, doc, node, args, grant)?
                 }
                 "get_image_asset" => {
                     let hash = args["imageHash"].as_str().ok_or("imageHash is required")?;

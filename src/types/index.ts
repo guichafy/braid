@@ -1839,6 +1839,9 @@ export type AgentMode = "design" | "code";
 
 export type AgentTaskKind = "general" | "design_diff" | "multi_pass" | "tokens_suggest" | "tokens_configure";
 
+/** What a request of Tarefas brings of the prototype: the attached layer or its whole file. */
+export type PrototypeReach = "selection" | "file";
+
 export interface ChatTarget {
   docId: string;
   nodeId: string;

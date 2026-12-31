@@ -3,10 +3,12 @@
 use crate::code_connect::component_identity;
 use crate::figma::{
     parser::{FigNode, Paint, ParsedFigDocument},
+    prototype::context::{describe, Grant, Reach},
     tokens::{detect_token_drift, extract_design_tokens_with_config, DesignToken},
 };
 use crate::workspace::WorkspaceState;
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 
 const DEFAULT_LIMIT: usize = 24;
 const MAX_LIMIT: usize = 64;
@@ -17,9 +19,17 @@ pub(super) fn schema() -> Value {
     described("Read before implementing a Figma selection. ")
 }
 
+/// Only a live session of Tarefas can have the prototype.
+pub(super) const PROTOTYPE: &str = " When the person allowed it for this turn, prototype has the flows and links of the layers of this page. No argument changes that reach.";
+
 /// Tarefas decides when to read, so it gets no order.
-pub(super) fn code_schema() -> Value {
-    described("")
+pub(super) fn code_schema(live: bool) -> Value {
+    let mut schema = described("");
+    if live {
+        let text = schema["description"].as_str().unwrap_or_default();
+        schema["description"] = json!(format!("{text}{PROTOTYPE}"));
+    }
+    schema
 }
 
 fn described(order: &str) -> Value {
@@ -56,6 +66,7 @@ pub(super) fn implementation_context(
     doc: &ParsedFigDocument,
     root: &FigNode,
     args: &Value,
+    grant: Option<&Grant>,
 ) -> Result<String, String> {
     if !root.visible {
         return Err("Selection is hidden. Select a visible layer.".into());
@@ -97,6 +108,13 @@ pub(super) fn implementation_context(
         ));
     }
     let end = offset + nodes.len();
+    let prototype = grant.filter(|grant| grant.covers(doc, &root.id)).map(|_| {
+        let page: HashSet<_> = nodes
+            .iter()
+            .filter_map(|node| node["id"].as_str())
+            .collect();
+        describe(doc, root, Reach::Selection, |id| page.contains(id))
+    });
     let target_active_modes = resolve_active_modes_map(ws, root);
     let mut target = json!({
         "docId": doc.id, "nodeId": root.id, "name": root.name,
@@ -133,6 +151,9 @@ pub(super) fn implementation_context(
     }
     let (compact, jsx) = options(args)?;
     if compact { crate::figma::compact::encode(&mut result,jsx); }
+    if let Some(prototype) = prototype.filter(|found| !found.is_empty()) {
+        result["prototype"] = json!(prototype);
+    }
     Ok(result.to_string())
 }
 
@@ -469,7 +490,7 @@ mod tests {
         let doc = &ws.documents[1];
         let node = find_node(doc, "2:18").unwrap();
         let page: Value =
-            serde_json::from_str(&implementation_context(&ws, doc, node, &json!({})).unwrap())
+            serde_json::from_str(&implementation_context(&ws, doc, node, &json!({}), None).unwrap())
                 .unwrap();
         assert!(!button.props.is_empty());
         assert_eq!(
@@ -509,7 +530,7 @@ mod tests {
         let ir = build_design_ir(&node, &ws.active_ds().code_connect, &[]);
         let cc = ir.root.code_connect.unwrap();
         let page: Value =
-            serde_json::from_str(&implementation_context(&ws, doc, &node, &json!({})).unwrap())
+            serde_json::from_str(&implementation_context(&ws, doc, &node, &json!({}), None).unwrap())
                 .unwrap();
         let binding = &page["nodes"][0]["codeConnect"];
         assert_eq!(binding["entryId"], cc.entry_id);
@@ -573,7 +594,7 @@ mod tests {
         assert_eq!(cc.resolved_props.get("disabled").map(String::as_str), Some("true"));
         assert!(cc.example_usage.contains("disabled={true}"));
         let page: Value =
-            serde_json::from_str(&implementation_context(&ws, doc, &node, &json!({})).unwrap())
+            serde_json::from_str(&implementation_context(&ws, doc, &node, &json!({}), None).unwrap())
                 .unwrap();
         assert_eq!(page["nodes"][0]["componentProps"]["disabled"], json!(true));
         assert_eq!(page["nodes"][0]["componentProps"]["leftIcon"], json!("shadcn:icon/plus"));

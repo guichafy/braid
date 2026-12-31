@@ -1664,3 +1664,111 @@ test("a file opens in the editor while the agent works", async ({ page }) => {
   await page.evaluate(() => window.finishReply());
   await expect(button(file, "Pedir ao agente")).toBeEnabled();
 });
+
+const reachChoice = (chat) => chat.getByRole("combobox", { name: "Protótipo" });
+
+/** Two files, and only one of them has a prototype. */
+async function openPrototypeProject(page) {
+  await page.goto(origin);
+  await page.evaluate(() => {
+    const file = (docId, name, screens) => {
+      const node = (id, nodeType, name, children = [], fields = {}) => ({
+        docId, id, nodeType, name, width: 400, height: 300, x: 0, y: 0, rotation: 0, opacity: 1, visible: true,
+        fills: [], strokes: [], effects: [], children, boundVariables: {}, variantProperties: {}, ...fields,
+      });
+      return {
+        id: docId, name, filePath: `/projects/Loja/${name}`, role: "screen",
+        images: {}, components: [], variableCollections: [], variables: [], nodeCount: 3,
+        pages: [node("1:0", "CANVAS", "Telas", screens(node))],
+      };
+    };
+    const link = {
+      id: "l", trigger: "ON_CLICK", action: "NAVIGATE", destinationId: "1:3",
+      transition: "INSTANT_TRANSITION", durationMs: 300, easing: "OUT_CUBIC",
+    };
+    window.projectDocuments = {
+      documents: [
+        file("app", "App.fig", (node) => [
+          node("1:1", "FRAME", "Entrada", [node("1:2", "FRAME", "Avançar", [], { interactions: [link] })]),
+          node("1:3", "FRAME", "Fim"),
+        ]),
+        file("site", "Site.fig", (node) => [node("1:1", "FRAME", "Capa")]),
+      ],
+    };
+  });
+  await button(page, "Abrir projeto").click();
+}
+
+test("the person chooses between the prototype of the selection and the one of the whole file", async ({ page }) => {
+  const ask = async () => {
+    await prompt(page).fill("Implemente");
+    return sendAndRead(page);
+  };
+  await openPrototypeProject(page);
+  await openDeveloper(page);
+  const choice = reachChoice(chat(page));
+  const pick = async (name) => {
+    await chat(page).getByRole("button", { name: /^Seleção enviada ao agente/ }).click();
+    await page.getByRole("combobox", { name: "Buscar em todos os arquivos" }).fill(name);
+    await page.getByRole("treeitem", { name }).first().click();
+  };
+  // Without an attached layer there is no document to read.
+  await expect(choice).toBeDisabled();
+  // A disabled field takes no focus, so the reason is a text of the page.
+  await expect(chat(page).getByText("Anexe para escolher.")).toBeVisible();
+  await expect(choice).toHaveAccessibleDescription("Anexe para escolher.");
+  await attachBox(page).check();
+  await expect(chat(page).getByText("Anexe para escolher.")).toHaveCount(0);
+  await expect(choice).toHaveValue("selection");
+  await expect(choice.locator("option")).toHaveText(["Só a seleção", "Arquivo inteiro"]);
+  expect((await ask()).prototypeReach).toBe("selection");
+
+  await choice.selectOption("Arquivo inteiro");
+  expect(await ask()).toMatchObject({ attachFrameDocId: "app", prototypeReach: "file" });
+  // It holds for the next requests, and for the other layers of this file.
+  await pick("Fim");
+  await expect(choice).toHaveValue("file");
+  expect(await ask()).toMatchObject({ attachFrameNodeId: "1:3", prototypeReach: "file" });
+
+  // Another file never receives a choice that the person did not make for it.
+  await pick("Capa");
+  await expect(choice).toHaveCount(0);
+  expect(await ask()).toMatchObject({ attachFrameDocId: "site", prototypeReach: "selection" });
+  await pick("Entrada");
+  await expect(choice).toHaveValue("file");
+
+  await attachBox(page).uncheck();
+  await expect(choice).toBeDisabled();
+  expect(await ask()).toMatchObject({ attachFrameDocId: null, prototypeReach: null });
+
+  // The files stay open in another project, which starts with the selection.
+  await attachBox(page).check();
+  await expect(choice).toHaveValue("file");
+  await page.evaluate(() => window.emitWorkspaceUpdate({ targetRepoPath: "/projects/Outro" }));
+  await expect(choice).toHaveValue("selection");
+});
+
+test("a request that continues follows the reach that the person has chosen now", async ({ page }) => {
+  const ask = async () => {
+    await prompt(page).fill("Implemente");
+    return sendAndRead(page);
+  };
+  await openPrototypeProject(page);
+  await openDeveloper(page);
+  await attachBox(page).check();
+  const choice = reachChoice(chat(page));
+  await choice.selectOption("Arquivo inteiro");
+  await page.evaluate(() => { window.emptyResponses = 1; });
+  await ask();
+  await choice.selectOption("Só a seleção");
+  await button(chat(page), "Continuar").click();
+  await expect.poll(() => page.evaluate(() => window.prompts.length)).toBe(2);
+  expect(await lastPrompt(page)).toMatchObject({ attachFrameNodeId: "1:1", prototypeReach: "selection" });
+});
+
+test("Designer has no reach to choose", async ({ page }) => {
+  await openPrototypeProject(page);
+  await openDesigner(page);
+  await expect(designAttach(page)).toBeEnabled();
+  await expect(reachChoice(designChat(page))).toHaveCount(0);
+});

@@ -6,7 +6,7 @@ Gerencia o workspace (`.fig`, `Biblioteca.ds.fig`, repositório, Design Systems,
 
 - [mod.rs](mod.rs) — `WorkspaceState`, `WorkspaceSnapshot`, `Repository::apply`, snapshot MCP, histórico/modos e gravação `.fig`.
 - [sync.rs](sync.rs), [project.rs](project.rs) e [origin.rs](origin.rs) — diferenças por revisão, abertura/criação (`Step`) e créditos em `README.md`.
-- [baseline.rs](baseline.rs), [design_start.rs](design_start.rs) e [fig_preview.rs](fig_preview.rs) — marcos por quadro, início por design importado e prévia rápida de `.fig`.
+- [baseline.rs](baseline.rs), [design_start.rs](design_start.rs) e [fig_preview.rs](fig_preview.rs) — marcos por quadro (o agente recebe `agent_diff`, sem ligações cruas), início por design importado e prévia rápida de `.fig`.
 - [web_app/mod.rs](web_app/mod.rs), [theme.rs](web_app/theme.rs), [scheme.rs](web_app/scheme.rs), [color.rs](web_app/color.rs) — base (`stack_for`/`primitives`), [templates/web/](../../templates/web) e cores/contraste.
 - [web_app/pages.rs](web_app/pages.rs), [design_colors.rs](web_app/design_colors.rs), [imports.rs](web_app/imports.rs), [export.rs](web_app/export.rs) — rotas (`screens`, `Source::Code`), cores do design, checagem de imports (**Design System ativo**) e CSS de **Tokens**.
 - [library.rs](library.rs) e [template_studio.rs](template_studio.rs) — templates pessoais isolados e construtor em sessão ACP/workspace próprios.

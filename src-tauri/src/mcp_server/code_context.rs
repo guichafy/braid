@@ -26,7 +26,7 @@ pub(super) fn read(
     match name {
         "design_diff" => Some(match (args["docId"].as_str(), args["nodeId"].as_str()) {
             (Some(doc), Some(node)) if args.as_object().is_some_and(|o| o.len() == 2) => {
-                crate::workspace::baseline::diff(ws, doc, node)
+                crate::workspace::baseline::agent_diff(ws, doc, node)
                     .map(|v| json!(v).to_string())
                     .map_err(|e| e.to_string())
             }

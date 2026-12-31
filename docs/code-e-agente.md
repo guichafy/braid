@@ -52,6 +52,21 @@ No chat de Designer ou de Tarefas, clique no nome ao lado de **Anexar**. A busca
 - Na busca por `check`, o ícone de nome exato vem primeiro. Confira o arquivo e a página na segunda linha para distinguir o ícone do componente **Checkbox**. Use **↑** e **↓** para navegar e **Enter** para escolher ou alternar um grupo. **Limpar busca** restaura a posição na lista.
 - **Atual** marca a seleção, inclusive uma camada interna escolhida no Canvas. **Esc** ou um clique fora fecha o painel sem mudar a seleção, o rascunho ou **Anexar**. Confirmar um item marca **Anexar** e mantém o pedido em edição. Uma camada da **Biblioteca.ds.fig** só é anexada assim ou marcando **Anexar** (veja [tela anexada](#painel-do-agente)).
 
+### Escolher quanto do protótipo o agente recebe
+
+Quando o arquivo aberto tem fluxos ou ligações, o chat de **Tarefas** mostra **Protótipo** abaixo da seleção. Com a tela anexada, escolha:
+
+- **Só a seleção** é o padrão. O agente recebe as ligações da camada anexada e das que estão dentro dela, e os fluxos que começam ali.
+- **Arquivo inteiro** inclui todos os fluxos e ligações do arquivo da seleção.
+
+Em um arquivo antigo do Figma, sem fluxos, a tela inicial de cada página conta como um fluxo.
+
+O agente recebe o gatilho, a ação, o ID e o nome do destino, as opções de overlay, a rolagem e um resumo das ações que mudam variáveis. Camadas ocultas e endereços ficam fora: de uma ação **Abrir link**, ele só sabe que ela abre um link. Um texto do arquivo em que o Braid reconhece um endereço chega como `[link]`. Ele reconhece `esquema://…`, `mailto:`, palavras que começam com `www.` ou `//`, e um domínio com a terminação em minúsculas seguido de barra, como `exemplo.com/…`. Um endereço escrito de outro jeito, como `exemplo.com` sem barra ou `Exemplo.Com/…`, chega como está no arquivo. Um nome parecido com um endereço, como `Node.js/React`, também vira `[link]`.
+
+A escolha vale para os próximos pedidos sobre o mesmo arquivo, enquanto o projeto estiver aberto. Outro arquivo começa em **Só a seleção**, e só um por vez fica em **Arquivo inteiro**: ao escolhê-lo em um segundo arquivo, o primeiro volta para **Só a seleção**. A fila de telas e **Continuar** seguem a mesma escolha. Durante o pedido, o agente pode reler pelo MCP só o que você escolheu, e não consegue ampliar o alcance. O acesso termina com o pedido, inclusive quando você o cancela. Em **Designer**, no MCP externo e sem a ponte ao vivo, o MCP não traz o protótipo.
+
+O protótipo divide o limite do pedido com a descrição da tela e pode usar um quarto dele, ou mais se a tela for pequena. Se faltar espaço, saem primeiro as ligações das outras telas, depois os fluxos, depois o resto da tela da seleção e, por último, a própria seleção. Dentro da mesma tela, a rolagem sai antes das ligações. O pedido conta as ligações, os fluxos e as camadas com rolagem que ficaram fora.
+
 ## Implementar e conferir em Tarefas
 
 Para uma segunda implementação, veja [Comparar alterações](comparar-alteracoes.md). Consulte os contratos de [IR compacta e Design-JSX](contexto-compacto.md) e de [correspondência de componentes, tokens e ícones](correspondencias-do-projeto.md).
@@ -217,8 +232,8 @@ O MCP do Braid oferece oito ferramentas, todas só de leitura:
 
 | Ferramenta | Para quê |
 | --- | --- |
-| `list_frames` | Ver os documentos abertos, as páginas e as telas |
-| `get_implementation_context` | Obter medidas, estilos, vínculos e pendências de uma tela, em páginas. Traz também os modos ativos (`activeModes`), as props das instâncias (`componentProps`), os ícones (`resolvedIcons`), a classificação das instâncias sem vínculo (`obra_custom` ou `@shadcn/<item>`) e os [desvios de cor](contexto-compacto.md) (`tokenDrift`) |
+| `list_frames` | Ver os documentos abertos, as páginas e as telas. Com [**Arquivo inteiro**](#escolher-quanto-do-protótipo-o-agente-recebe), traz os fluxos e as ligações do arquivo em `prototype` |
+| `get_implementation_context` | Obter medidas, estilos, vínculos e pendências de uma tela, em páginas. Traz também os modos ativos (`activeModes`), as props das instâncias (`componentProps`), os ícones (`resolvedIcons`), a classificação das instâncias sem vínculo (`obra_custom` ou `@shadcn/<item>`) e os [desvios de cor](contexto-compacto.md) (`tokenDrift`). Dentro do [alcance escolhido](#escolher-quanto-do-protótipo-o-agente-recebe), traz os fluxos e as ligações em `prototype` |
 | `get_image_asset` | Obter a imagem original de uma camada |
 | `render_frame_svg` | Ver os vetores em um SVG aproximado |
 | `get_design_tokens` | Obter os tokens e as variáveis do Figma, com os modos de cada coleção em `collections` |

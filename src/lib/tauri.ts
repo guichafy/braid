@@ -35,6 +35,7 @@ import type {
   ChatSummary,
   ChatThread,
   ProjectSkill,
+  PrototypeReach,
   VisualIssue,
   AcpSessionInfo,
   AcpUiEvent,
@@ -625,6 +626,7 @@ export const api = {
     visualReference?: VisualReference,
     taskKind?: AgentTaskKind,
     historyContext?: string | null,
+    prototypeReach?: PrototypeReach,
   ) =>
     invoke<AgentResult>("acp_send_prompt", {
       mode,
@@ -634,6 +636,7 @@ export const api = {
       visualReference: visualReference ?? null,
       taskKind: taskKind ?? null,
       historyContext: historyContext ?? null,
+      prototypeReach: prototypeReach ?? null,
     }),
   acpCancelTurn: (mode: AgentMode) => invoke<void>("acp_cancel_turn", { mode }),
   acpRespondPermission: (mode: AgentMode, requestId: string, optionId: string | null) =>

@@ -126,7 +126,16 @@ mod tests {
         for (tool, ok) in [("list_documents", false), ("list_frames", true), ("private text", false)] {
             let line = json!({"token":"t","tool":tool,"args":{}}).to_string();
             let gate = AtomicBool::new(false);
-            let answer = bridge_response(&workspace, "t", &line, &gate, &|_| {}, Some(&compare)).await;
+            let answer = bridge_response(
+                &workspace,
+                "t",
+                &line,
+                &gate,
+                &|_| {},
+                Some(&compare),
+                &Default::default(),
+            )
+            .await;
             assert_eq!(answer.ok, ok, "{tool}");
         }
         let calls = json!(workspace.lock().mcp.calls);
