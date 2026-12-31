@@ -96,12 +96,10 @@ O comportamento do Git em que o plano se apoia foi reproduzido no Git 2.53: índ
 - Entrega:
 
 ```rust
-pub(crate) struct Git { /* root, binary, path */ }
+pub(crate) struct Git { /* root, binary, path */ } // opened once per operation, and once for each worktree
 impl Git {
     /// Refuses a repository whose own configuration would run a program.
     pub(crate) fn open(root: &Path) -> AppResult<Self>;
-    /// The same repository seen from another worktree.
-    pub(crate) fn at(&self, root: &Path) -> Self;
     pub(crate) fn run(&self, args: &[&str]) -> AppResult<Vec<u8>>;
     pub(crate) fn run_with(&self, args: &[&str], stdin: &[u8], index: Option<&Path>) -> AppResult<Vec<u8>>;
     /// `None` when Git answers with status 1, which is how it says "no".
