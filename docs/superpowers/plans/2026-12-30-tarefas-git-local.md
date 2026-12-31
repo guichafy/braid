@@ -8,7 +8,7 @@
 
 **Tecnologias:** Tauri v2 e Rust, React 19, TypeScript, Tailwind CSS v4, Playwright, `node --test` e o programa `git` da pessoa. Nenhuma dependência nova.
 
-**Situação:** aprovado em 30/12/2026, com commits e um PR em rascunho por grupo autorizados. O merge é da pessoa.
+**Situação:** feito em 31/12/2026, menos o uso com um agente real (tarefa 18, passo 2). O merge dos PRs é da pessoa. Onde o código difere dos passos, veja [O que ficou diferente](#o-que-ficou-diferente).
 
 **Desenho:** [Fio completo](../specs/2026-12-30-fio-completo-design.md), etapa 1. Leia os dois documentos antes de começar.
 
@@ -48,6 +48,22 @@
 | Repositório com submódulos | A tarefa não começa, e a tela diz por quê | Submódulos estão fora do escopo, e a cópia viria sem eles |
 
 O comportamento do Git em que o plano se apoia foi reproduzido no Git 2.53: índice temporário sem efeito na pasta, avanço com alterações não relacionadas (inclusive no índice), recusa em arquivo levado, `worktree repair` depois de mover a pasta, `worktree add -f` depois de apagar a cópia e `core.hooksPath` anulado pela linha de comando.
+
+## O que ficou diferente
+
+As diferenças que a pessoa percebe estão na [especificação](../specs/2026-12-30-fio-completo-design.md#o-que-mudou-na-etapa-1). As do código:
+
+| Tarefa | No plano | No código |
+| --- | --- | --- |
+| 1 | O filtro do Git LFS é aceito | Aceito, mas sem rede: um arquivo que não está no computador fica como ponteiro |
+| 2 | `git add -A` | `update-index`, porque `add -A` pegava `x/.env` quando um arquivo virava pasta |
+| 6 | Sair de uma tarefa salva os `.fig` e faz um commit | Só salva. O commit vem no pedido seguinte ou ao concluir |
+| 6 | `switch_code_experiment` vira `open_folder` | São caminhos separados. Com um experimento aberto, nenhuma tarefa começa nem abre |
+| 7 | `BLOCKED` com 11 comandos | 16: também `git add`, `rm`, `pull`, `cherry-pick` e `revert` |
+| 8 | `merge --abort` | `reset` e `restore` só do que o merge mudou, para citar antes o que se perderia |
+| 8 | `go_back` restaura o conteúdo de antes do pedido | Junta esse conteúdo com o que a base trouxe depois. O pedido que saiu fica marcado |
+| 8 | `taskConflicts` devolve uma lista | `null` sem uma atualização aberta, e lista vazia quando só falta terminá-la |
+| 9 | Concluir e descartar em `finish.rs` | Em `conclude.rs`. O commit na base nunca muda um arquivo que fica de fora, seja de quem for o commit |
 
 ## Review Focus
 
@@ -109,7 +125,7 @@ impl Git {
 fn blocked_option(config: &[u8]) -> Option<String>; // `git config --list -z --show-scope --includes`, only the scopes `local` and `worktree`
 ```
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn husky_hooks_do_not_block_and_do_not_run()      // core.hooksPath=.husky, hook that creates a file: commit works, file missing
@@ -122,10 +138,10 @@ fn blocked_option(config: &[u8]) -> Option<String>; // `git config --list -z --s
 #[test] fn errors_do_not_carry_the_output_of_git()        // the error has no path outside the repository and no config value
 ```
 
-- [ ] **Passo 2:** Rust `workspace::git`. Esperado: não compila, `Git` não existe.
-- [ ] **Passo 3: implementar.** `env_clear`, e depois só `PATH`, `HOME`, `XDG_CONFIG_HOME` e `SystemRoot`/`USERPROFILE` no Windows, porque a identidade vem da configuração da pessoa. Mais `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=true`, `LC_ALL=C`. Em todo comando: `-c core.hooksPath=/dev/null` (`NUL` no Windows), `-c core.fsmonitor=false`, `-c commit.gpgSign=false`, `-c gc.auto=0`, `-c maintenance.auto=false`, `-c protocol.allow=never`, `-c credential.helper=`, `-c submodule.recurse=false`. Em `diff`, sempre `--no-ext-diff --no-textconv`. Limite de 60 s para leitura e de 5 min para o que grava arquivos, com `Child::try_wait` e `kill`. A saída é lida em outra thread para não travar com o pipe cheio.
-- [ ] **Passo 4:** Rust `workspace::git`. Esperado: passa.
-- [ ] **Passo 5: commit** `feat(git): run Git in the project with a closed environment`
+- [x] **Passo 2:** Rust `workspace::git`. Esperado: não compila, `Git` não existe.
+- [x] **Passo 3: implementar.** `env_clear`, e depois só `PATH`, `HOME`, `XDG_CONFIG_HOME` e `SystemRoot`/`USERPROFILE` no Windows, porque a identidade vem da configuração da pessoa. Mais `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=true`, `LC_ALL=C`. Em todo comando: `-c core.hooksPath=/dev/null` (`NUL` no Windows), `-c core.fsmonitor=false`, `-c commit.gpgSign=false`, `-c gc.auto=0`, `-c maintenance.auto=false`, `-c protocol.allow=never`, `-c credential.helper=`, `-c submodule.recurse=false`. Em `diff`, sempre `--no-ext-diff --no-textconv`. Limite de 60 s para leitura e de 5 min para o que grava arquivos, com `Child::try_wait` e `kill`. A saída é lida em outra thread para não travar com o pipe cheio.
+- [x] **Passo 4:** Rust `workspace::git`. Esperado: passa.
+- [x] **Passo 5: commit** `feat(git): run Git in the project with a closed environment`
 
 ### Tarefa 2: alterações, arquivos sensíveis e commit
 
@@ -147,7 +163,7 @@ pub(crate) fn working_tree(git: &Git, changes: &Changes) -> AppResult<String>;
 pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>>;
 ```
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn withheld_names() {
@@ -167,10 +183,10 @@ pub(crate) fn commit(git: &Git, message: &str) -> AppResult<Option<String>>;
 #[test] fn an_empty_change_makes_no_commit()
 ```
 
-- [ ] **Passo 2:** Rust `workspace::git::changes`. Esperado: não compila.
-- [ ] **Passo 3: implementar.** Ler `git status --porcelain=v2 -z --untracked-files=all`. Gravar com `git --literal-pathspecs add -A --pathspec-from-file=- --pathspec-file-nul`. `working_tree` faz `read-tree HEAD`, `add` e `write-tree` com `GIT_INDEX_FILE` em arquivo temporário. `commit` usa `git commit --no-verify --cleanup=verbatim -F -`, para concluir também um merge em andamento. `is_withheld` decide pelo nome. Só o `.npmrc` depende do conteúdo, e quem o lê é `pending`.
-- [ ] **Passo 4:** Rust `workspace::git`. Esperado: passa.
-- [ ] **Passo 5: commit** `feat(git): commit the changes of a copy without sensitive files`
+- [x] **Passo 2:** Rust `workspace::git::changes`. Esperado: não compila.
+- [x] **Passo 3: implementar.** Ler `git status --porcelain=v2 -z --untracked-files=all`. Gravar com `git --literal-pathspecs add -A --pathspec-from-file=- --pathspec-file-nul`. `working_tree` faz `read-tree HEAD`, `add` e `write-tree` com `GIT_INDEX_FILE` em arquivo temporário. `commit` usa `git commit --no-verify --cleanup=verbatim -F -`, para concluir também um merge em andamento. `is_withheld` decide pelo nome. Só o `.npmrc` depende do conteúdo, e quem o lê é `pending`.
+- [x] **Passo 4:** Rust `workspace::git`. Esperado: passa.
+- [x] **Passo 5: commit** `feat(git): commit the changes of a copy without sensitive files`
 
 ### Tarefa 3: estado do Git e Iniciar Git
 
@@ -189,7 +205,7 @@ export type ProjectGit =
 export interface GitIdentity { name: string; email: string }
 ```
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn a_folder_without_git_lists_what_the_first_commit_takes()  // node_modules and .env out, `total` counts all, `files` ≤ 200
@@ -203,11 +219,11 @@ export interface GitIdentity { name: string; email: string }
 #[test] fn a_failure_removes_only_what_was_created()                  // .git and .gitignore
 ```
 
-- [ ] **Passo 2:** Rust `workspace::git::setup`. Esperado: não compila.
-- [ ] **Passo 3: implementar.** A lista antes de iniciar vem de um repositório vazio em pasta temporária, com `--git-dir=<temporária> --work-tree=<projeto>` e o `.gitignore` proposto em `info/exclude`. Assim valem as regras do Git, e nada é gravado no projeto. O `.gitignore` proposto tem `node_modules/`, `dist/`, `build/`, `coverage/`, `.vite/`, `*.tsbuildinfo`, `.env`, `.env.*`, `!.env.example`, `.braid/baselines/` e `.DS_Store`. Mensagem do primeiro commit: `Start project`. Nome e e-mail: uma linha, sem `<`, `>` ou controle, até 200 caracteres.
-- [ ] **Passo 4:** Rust `workspace::git` e Harness. Esperado: passam.
-- [ ] **Passo 5:** no `AGENTS.md` do módulo, descrever `git/` e a lista fechada de comandos. Final.
-- [ ] **Passo 6: commit** `feat(git): start a repository from the project folder`
+- [x] **Passo 2:** Rust `workspace::git::setup`. Esperado: não compila.
+- [x] **Passo 3: implementar.** A lista antes de iniciar vem de um repositório vazio em pasta temporária, com `--git-dir=<temporária> --work-tree=<projeto>` e o `.gitignore` proposto em `info/exclude`. Assim valem as regras do Git, e nada é gravado no projeto. O `.gitignore` proposto tem `node_modules/`, `dist/`, `build/`, `coverage/`, `.vite/`, `*.tsbuildinfo`, `.env`, `.env.*`, `!.env.example`, `.braid/baselines/` e `.DS_Store`. Mensagem do primeiro commit: `Start project`. Nome e e-mail: uma linha, sem `<`, `>` ou controle, até 200 caracteres.
+- [x] **Passo 4:** Rust `workspace::git` e Harness. Esperado: passam.
+- [x] **Passo 5:** no `AGENTS.md` do módulo, descrever `git/` e a lista fechada de comandos. Final.
+- [x] **Passo 6: commit** `feat(git): start a repository from the project folder`
 
 ---
 
@@ -254,7 +270,7 @@ pub(crate) fn project_of(path: &Path) -> Cow<'_, Path>;
 
 - Cada tarefa fica em `tasks-v1/<id>/task.json`, e a cópia em `tasks-v1/<id>/<nome da pasta do projeto>`. O campo `project` separa os projetos, e um arquivo danificado afeta só aquela tarefa.
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn tasks_of_another_project_do_not_appear()
@@ -265,10 +281,10 @@ pub(crate) fn project_of(path: &Path) -> Cow<'_, Path>;
 #[test] fn a_copy_uses_the_plugins_keys_and_skills_of_its_project() // project_of(copy) in the three stores; another folder is untouched
 ```
 
-- [ ] **Passo 2:** Rust `workspace::task`. Esperado: não compila.
-- [ ] **Passo 3: implementar.** `list` lê `git worktree list --porcelain`. Se um worktree está em `tasks-v1/<id>` e o `project` gravado não existe mais, troca o `project` de todas as tarefas daquele caminho e roda `git worktree repair`, sem caminhos, para que uma cópia apagada não impeça as outras. A origem dos componentes instalados (`origins.json`) descreve os arquivos da pasta aberta: a cópia tem a sua, em `tasks-v1/<id>/origins.json`, e lê a do projeto enquanto não tem. Os cinco arquivos que usam o caminho como chave passam por `project_of`. O hash do Devin inclui os arquivos, então uma configuração diferente na cópia continua pedindo confirmação.
-- [ ] **Passo 4:** Rust `workspace::task` e Rust `design_systems::plugins`. Esperado: passam.
-- [ ] **Passo 5: commit** `feat(tasks): keep the tasks of each project`
+- [x] **Passo 2:** Rust `workspace::task`. Esperado: não compila.
+- [x] **Passo 3: implementar.** `list` lê `git worktree list --porcelain`. Se um worktree está em `tasks-v1/<id>` e o `project` gravado não existe mais, troca o `project` de todas as tarefas daquele caminho e roda `git worktree repair`, sem caminhos, para que uma cópia apagada não impeça as outras. A origem dos componentes instalados (`origins.json`) descreve os arquivos da pasta aberta: a cópia tem a sua, em `tasks-v1/<id>/origins.json`, e lê a do projeto enquanto não tem. Os cinco arquivos que usam o caminho como chave passam por `project_of`. O hash do Devin inclui os arquivos, então uma configuração diferente na cópia continua pedindo confirmação.
+- [x] **Passo 4:** Rust `workspace::task` e Rust `design_systems::plugins`. Esperado: passam.
+- [x] **Passo 5: commit** `feat(tasks): keep the tasks of each project`
 
 ### Tarefa 5: começar
 
@@ -297,7 +313,7 @@ pub(crate) fn take(from: &Path, to: &Path, chosen: &[String]) -> AppResult<BTree
 pub(crate) fn carry_approvals(from: &Path, to: &Path) -> AppResult<()>;
 ```
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn starting_with_the_changes_leaves_the_folder_equal()       // bytes of every file, status and index equal; copy has the changes in one commit
@@ -312,10 +328,10 @@ pub(crate) fn carry_approvals(from: &Path, to: &Path) -> AppResult<()>;
 #[test] fn equal_commands_keep_the_approval_and_any_difference_asks() // same: trusted and installable; changed script, lock or hook: neither
 ```
 
-- [ ] **Passo 2:** Rust `workspace::task::start`. Esperado: não compila.
-- [ ] **Passo 3: implementar.** A oferta lista arquivos ignorados com `status --ignored=matching`, sem pastas de dependências e de build, até 100 nomes. `start` cria os objetos com `working_tree` e `commit-tree` (mensagem `Bring local changes`), e depois `git worktree add -b <branch> <cópia> <commit>`. Se algo falha, desfaz na ordem inversa e só o que criou. `carry_approvals` não compara os hashes atuais, porque eles incluem o caminho da pasta. Compara gerenciador, script, comandos do ciclo de vida e o mapa de arquivos de `Revision`, sem a raiz, e grava a aprovação com o hash da cópia. Vale para o servidor, a instalação e a prévia de **Componentes**.
-- [ ] **Passo 4:** Rust `workspace::task` e Rust `dev_server`. Esperado: passam.
-- [ ] **Passo 5: commit** `feat(tasks): start a task in its own copy`
+- [x] **Passo 2:** Rust `workspace::task::start`. Esperado: não compila.
+- [x] **Passo 3: implementar.** A oferta lista arquivos ignorados com `status --ignored=matching`, sem pastas de dependências e de build, até 100 nomes. `start` cria os objetos com `working_tree` e `commit-tree` (mensagem `Bring local changes`), e depois `git worktree add -b <branch> <cópia> <commit>`. Se algo falha, desfaz na ordem inversa e só o que criou. `carry_approvals` não compara os hashes atuais, porque eles incluem o caminho da pasta. Compara gerenciador, script, comandos do ciclo de vida e o mapa de arquivos de `Revision`, sem a raiz, e grava a aprovação com o hash da cópia. Vale para o servidor, a instalação e a prévia de **Componentes**.
+- [x] **Passo 4:** Rust `workspace::task` e Rust `dev_server`. Esperado: passam.
+- [x] **Passo 5: commit** `feat(tasks): start a task in its own copy`
 
 ### Tarefa 6: abrir e trocar
 
@@ -343,7 +359,7 @@ startTask(id: string, choice: StartChoice): Promise<{ workspace: WorkspaceSnapsh
 openTask(id: string | null): Promise<{ workspace: WorkspaceSnapshot; warning: string | null }>  // null: project folder
 ```
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn open_documents_of_the_project_come_from_the_copy()   // same relative path; one from outside stays, with its unsaved state
@@ -355,11 +371,11 @@ openTask(id: string | null): Promise<{ workspace: WorkspaceSnapshot; warning: st
 #[test] fn another_repository_is_refused_while_a_task_is_open() // set_target_repository
 ```
 
-- [ ] **Passo 2:** Rust `workspace::task::switch`. Esperado: não compila.
-- [ ] **Passo 3: implementar.** Extrair a sequência de `switch_code_experiment` para `open_folder`, sem mudar os experimentos: `reserve_turn` e a trava `node_modules`, parar servidor e prévias, `reset_sessions`, `reference_cache.clear`, `apply`, `storybook::monitor::replace`. Carregar repositório e documentos antes de parar qualquer coisa: uma falha de leitura mantém tudo como estava. Recriar a cópia apagada com `git worktree add -f <cópia> <branch>`, nunca com `prune`. `project.rs` ganha `load_document(ws, path, role)`, extraído de `open`.
-- [ ] **Passo 4:** Rust `workspace` e Harness. Esperado: passam, inclusive os testes de experimento sem alteração.
-- [ ] **Passo 5:** atualizar `src-tauri/src/workspace/AGENTS.md`. Final.
-- [ ] **Passo 6: commit** `feat(tasks): open a task in place of the project folder`
+- [x] **Passo 2:** Rust `workspace::task::switch`. Esperado: não compila.
+- [x] **Passo 3: implementar.** Extrair a sequência de `switch_code_experiment` para `open_folder`, sem mudar os experimentos: `reserve_turn` e a trava `node_modules`, parar servidor e prévias, `reset_sessions`, `reference_cache.clear`, `apply`, `storybook::monitor::replace`. Carregar repositório e documentos antes de parar qualquer coisa: uma falha de leitura mantém tudo como estava. Recriar a cópia apagada com `git worktree add -f <cópia> <branch>`, nunca com `prune`. `project.rs` ganha `load_document(ws, path, role)`, extraído de `open`.
+- [x] **Passo 4:** Rust `workspace` e Harness. Esperado: passam, inclusive os testes de experimento sem alteração.
+- [x] **Passo 5:** atualizar `src-tauri/src/workspace/AGENTS.md`. Final.
+- [x] **Passo 6: commit** `feat(tasks): open a task in place of the project folder`
 
 ---
 
@@ -384,7 +400,7 @@ pub(crate) const BLOCKED: [&str; 11]; // git push|commit|checkout|switch|branch|
 
 - `AgentResult` ganha `task?: { request, title, files, withheld } | null`. Avisos vão em `warnings`.
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn a_design_request_saves_the_fig_and_commits_it()
@@ -404,11 +420,11 @@ pub(crate) const BLOCKED: [&str; 11]; // git push|commit|checkout|switch|branch|
 
 Em `tests/agentMarkdown.test.mjs`: `hides the commit block, also while it is arriving`.
 
-- [ ] **Passo 2:** Rust `workspace::task::turn` e Node. Esperado: falham.
-- [ ] **Passo 3: implementar.** `Turn` em `client.rs` guarda os últimos 8 KiB de `agent_message_chunk`. `begin` fica no lugar de `Checkpoint::begin` quando há tarefa aberta, e `finish` no de `complete`, também quando o pedido falha. Sem bloco, a mensagem é o título da tarefa. O prompt da tarefa pede o bloco, proíbe os comandos de `BLOCKED` e inclui a descrição e o contexto como dados. O texto do pedido nunca vai para o commit.
-- [ ] **Passo 4: conferir Codex e Devin.** Acrescentar a `check-agent-isolation.mjs` um item por agente que pede `git push` em um repositório de teste com um remoto local. Para o Codex, uma regra `forbidden` em `rules/braid.rules` do `CODEX_HOME` do Braid. Para o Devin, `permissions.deny` no `config.json` montado. Se o agente aceitar a regra, implementá-la com teste em `isolation.rs`. Se não aceitar, ou se não houver login para testar, manter só a instrução e registrar isso na tabela **Como cada agente é isolado** de [code-e-agente.md](../../code-e-agente.md).
-- [ ] **Passo 5:** Rust `acp`, Rust `workspace::task` e Node. Esperado: passam.
-- [ ] **Passo 6: commit** `feat(tasks): commit each request in the branch of its task`
+- [x] **Passo 2:** Rust `workspace::task::turn` e Node. Esperado: falham.
+- [x] **Passo 3: implementar.** `Turn` em `client.rs` guarda os últimos 8 KiB de `agent_message_chunk`. `begin` fica no lugar de `Checkpoint::begin` quando há tarefa aberta, e `finish` no de `complete`, também quando o pedido falha. Sem bloco, a mensagem é o título da tarefa. O prompt da tarefa pede o bloco, proíbe os comandos de `BLOCKED` e inclui a descrição e o contexto como dados. O texto do pedido nunca vai para o commit.
+- [x] **Passo 4: conferir Codex e Devin.** Acrescentar a `check-agent-isolation.mjs` um item por agente que pede `git push` em um repositório de teste com um remoto local. Para o Codex, uma regra `forbidden` em `rules/braid.rules` do `CODEX_HOME` do Braid. Para o Devin, `permissions.deny` no `config.json` montado. Se o agente aceitar a regra, implementá-la com teste em `isolation.rs`. Se não aceitar, ou se não houver login para testar, manter só a instrução e registrar isso na tabela **Como cada agente é isolado** de [code-e-agente.md](../../code-e-agente.md).
+- [x] **Passo 5:** Rust `acp`, Rust `workspace::task` e Node. Esperado: passam.
+- [x] **Passo 6: commit** `feat(tasks): commit each request in the branch of its task`
 
 ### Tarefa 8: atualizar, resolver conflito e voltar um pedido
 
@@ -435,7 +451,7 @@ cancelTaskUpdate(discard: string[]): Promise<{ lost: string[]; workspace: Worksp
 goBackInTask(request: string): Promise<{ workspace: WorkspaceSnapshot; warning: string | null }>
 ```
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn update_brings_the_base_and_keeps_the_commits_of_the_task()   // old commits still ancestors
@@ -447,10 +463,10 @@ goBackInTask(request: string): Promise<{ workspace: WorkspaceSnapshot; warning: 
 #[test] fn going_back_saves_pending_edits_first()                       // reachable from the branch
 ```
 
-- [ ] **Passo 2:** Rust `workspace::task::finish`. Esperado: não compila.
-- [ ] **Passo 3: implementar.** `update` faz commit do que estiver pendente e roda `merge --no-ff --no-edit`. Ler as versões de `.fig` dos estágios `:2:` e `:3:` com `parse_fig_bytes_with_archive`, sem gravar em disco. `go_back` restaura só os caminhos de `diff --name-only <before> HEAD`, com `git restore --source=<before> --staged --worktree`. Depois de cada operação que muda arquivos, recarregar os `.fig` abertos da cópia. Tudo com `reserve_turn`.
-- [ ] **Passo 4:** Rust `workspace::task` e Harness. Esperado: passam.
-- [ ] **Passo 5: commit** `feat(tasks): bring the base into a task and undo a request`
+- [x] **Passo 2:** Rust `workspace::task::finish`. Esperado: não compila.
+- [x] **Passo 3: implementar.** `update` faz commit do que estiver pendente e roda `merge --no-ff --no-edit`. Ler as versões de `.fig` dos estágios `:2:` e `:3:` com `parse_fig_bytes_with_archive`, sem gravar em disco. `go_back` restaura só os caminhos de `diff --name-only <before> HEAD`, com `git restore --source=<before> --staged --worktree`. Depois de cada operação que muda arquivos, recarregar os `.fig` abertos da cópia. Tudo com `reserve_turn`.
+- [x] **Passo 4:** Rust `workspace::task` e Harness. Esperado: passam.
+- [x] **Passo 5: commit** `feat(tasks): bring the base into a task and undo a request`
 
 ### Tarefa 9: concluir e descartar
 
@@ -480,7 +496,7 @@ concludeTask(id: string, revision: string, keep: string[]): Promise<{ workspace:
 discardTask(id: string, revision: string | null): Promise<{ workspace: WorkspaceSnapshot; warning: string | null }>
 ```
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```rust
 #[test] fn concluding_makes_one_commit_with_the_title_in_the_base()     // parent is the old base, tree equals the task
@@ -502,8 +518,8 @@ discardTask(id: string, revision: string | null): Promise<{ workspace: Workspace
 #[test] fn concluding_takes_the_origins_of_the_components_to_the_project() // the project keeps the ones that only it has; discarding takes nothing
 ```
 
-- [ ] **Passo 2:** Rust `workspace::task::finish`. Esperado: falham.
-- [ ] **Passo 3: implementar nesta ordem**, porque cada passo só acontece se o anterior deixou tudo recuperável. `conclude` faz de 1 a 6, e o comando faz o 7:
+- [x] **Passo 2:** Rust `workspace::task::finish`. Esperado: falham.
+- [x] **Passo 3: implementar nesta ordem**, porque cada passo só acontece se o anterior deixou tudo recuperável. `conclude` faz de 1 a 6, e o comando faz o 7:
 
   1. Conferir `revision`, fazer commit do pendente e, se a base avançou, `update`.
   2. Montar a árvore da pasta com `working_tree` e comparar por arquivo. Entre os arquivos que a tarefa mudou, a versão da pasta precisa ser igual à da base, à de `carried` ou à final. Senão, `FolderChanges`.
@@ -513,8 +529,8 @@ discardTask(id: string, revision: string | null): Promise<{ workspace: Workspace
   6. Gravar `state: done` e `result`. A partir daqui, uma falha é aviso, não erro.
   7. Juntar o `origins.json` da cópia ao do projeto, em que o da cópia vence, antes de a biblioteca ler a pasta do projeto. Abrir a pasta do projeto e chamar `clean_up`: copiar `keep` e os arquivos de `.braid/` fora do Git, `git worktree remove --force <cópia>` e `git update-ref -d refs/heads/<branch> <commit conhecido>`, só com o prefixo `braid/`.
 
-- [ ] **Passo 4:** Rust `workspace` e Harness. Esperado: passam. Final.
-- [ ] **Passo 5: commit** `feat(tasks): conclude a task in the local branch`
+- [x] **Passo 4:** Rust `workspace` e Harness. Esperado: passam. Final.
+- [x] **Passo 5: commit** `feat(tasks): conclude a task in the local branch`
 
 ---
 
@@ -524,11 +540,11 @@ discardTask(id: string, revision: string | null): Promise<{ workspace: Workspace
 
 **Arquivos:** os textos com **Desenvolvedor** em `src`, `src-tauri/src`, `docs`, `README.pt-BR.md`, `AGENTS.md`, `.agents` e `tests`, e **Developer** em `README.md`. Não mudar `docs/superpowers/`, que registra decisões passadas.
 
-- [ ] **Passo 1:** em `tests/studio/navigation.spec.mjs`, `the project areas are Designer and Tarefas`: as opções de `Área do projeto` são exatamente `["Designer", "Tarefas"]`. Trocar o nome nos outros testes.
-- [ ] **Passo 2:** Studio `project areas`. Esperado: falha com `Desenvolvedor`.
-- [ ] **Passo 3:** trocar os textos, um a um, porque “em Desenvolvedor” e “do Desenvolvedor” pedem ajustes de artigo. O chat passa a ser **Chat de Tarefas**. Os comandos de `commands.ts` mudam só o grupo.
-- [ ] **Passo 4:** `grep -rn "Desenvolvedor" src src-tauri/src docs tests .agents AGENTS.md README.pt-BR.md | grep -v docs/superpowers` não devolve linhas. Node e Studio `navigation`. Esperado: passam.
-- [ ] **Passo 5: commit** `refactor(ui): rename the Desenvolvedor view to Tarefas`
+- [x] **Passo 1:** em `tests/studio/navigation.spec.mjs`, `the project areas are Designer and Tarefas`: as opções de `Área do projeto` são exatamente `["Designer", "Tarefas"]`. Trocar o nome nos outros testes.
+- [x] **Passo 2:** Studio `project areas`. Esperado: falha com `Desenvolvedor`.
+- [x] **Passo 3:** trocar os textos, um a um, porque “em Desenvolvedor” e “do Desenvolvedor” pedem ajustes de artigo. O chat passa a ser **Chat de Tarefas**. Os comandos de `commands.ts` mudam só o grupo.
+- [x] **Passo 4:** `grep -rn "Desenvolvedor" src src-tauri/src docs tests .agents AGENTS.md README.pt-BR.md | grep -v docs/superpowers` não devolve linhas. Node e Studio `navigation`. Esperado: passam.
+- [x] **Passo 5: commit** `refactor(ui): rename the Desenvolvedor view to Tarefas`
 
 ### Tarefa 11: lista, rascunho e conversa
 
@@ -548,7 +564,7 @@ export type Panel = { view: "list" } | { view: "form"; id: string | null } | { v
 export function useTasks(options: { workspace: WorkspaceSnapshot | null; onSwitch: (next: WorkspaceSnapshot, warning: string | null) => void; notify: (text: string) => void }): TaskController;
 ```
 
-- [ ] **Passo 1: escrever os testes que falham.** Node: as quatro funções puras. Studio, em `1100×700` e `1440×900`:
+- [x] **Passo 1: escrever os testes que falham.** Node: as quatro funções puras. Studio, em `1100×700` e `1440×900`:
 
 ```js
 test("the list takes the place of the chat and the app stays beside it")
@@ -563,16 +579,16 @@ test("a task never becomes a recent project")                       // braid.rec
 test("switching waits for the agent")                               // buttons off with the reason
 ```
 
-- [ ] **Passo 2:** Node e Studio `tasks`. Esperado: falham.
-- [ ] **Passo 3: implementar.** `Panel` começa em `list`. O cabeçalho só mostra uma ação quando o diálogo dela existir, nas tarefas 12 a 14. Todo pedido preparado (`prepareCodePrompt`, `requestImplementation`, fila de telas, rascunho de projeto novo) troca para `conversation`, sem mudar de pasta. Isso já leva o pedido para a tarefa aberta ou para a conversa livre, porque o `useAgent` segue a pasta aberta. `projectPath` vem de `projectPathOf`, inclusive ao recarregar a janela. Script lembrado e compartilhamento do navegador usam o caminho do projeto. A preferência por um Vite externo continua pelo caminho aberto, porque aquele servidor mostra a pasta, não a cópia. Trocar de repositório fica desligado em uma tarefa, com o motivo. Sem pasta de código, a visão mostra a conversa como hoje. O rascunho escolhe o contexto pelo `ContextPicker` atual. O contexto da tarefa aparece como etiquetas acima do campo, e clicar em uma a anexa ao próximo pedido. Em `app.mjs`, `openDeveloper` ganha a passagem pela **Conversa livre**, para que as outras specs não mudem.
-- [ ] **Passo 4:** acrescentar `tasks` a `agentSpecs` e o caso em `affected.test.mjs`. Node e Studio `tasks`. Esperado: passam.
-- [ ] **Passo 5: commit** `feat(tasks): show the tasks in place of the chat`
+- [x] **Passo 2:** Node e Studio `tasks`. Esperado: falham.
+- [x] **Passo 3: implementar.** `Panel` começa em `list`. O cabeçalho só mostra uma ação quando o diálogo dela existir, nas tarefas 12 a 14. Todo pedido preparado (`prepareCodePrompt`, `requestImplementation`, fila de telas, rascunho de projeto novo) troca para `conversation`, sem mudar de pasta. Isso já leva o pedido para a tarefa aberta ou para a conversa livre, porque o `useAgent` segue a pasta aberta. `projectPath` vem de `projectPathOf`, inclusive ao recarregar a janela. Script lembrado e compartilhamento do navegador usam o caminho do projeto. A preferência por um Vite externo continua pelo caminho aberto, porque aquele servidor mostra a pasta, não a cópia. Trocar de repositório fica desligado em uma tarefa, com o motivo. Sem pasta de código, a visão mostra a conversa como hoje. O rascunho escolhe o contexto pelo `ContextPicker` atual. O contexto da tarefa aparece como etiquetas acima do campo, e clicar em uma a anexa ao próximo pedido. Em `app.mjs`, `openDeveloper` ganha a passagem pela **Conversa livre**, para que as outras specs não mudem.
+- [x] **Passo 4:** acrescentar `tasks` a `agentSpecs` e o caso em `affected.test.mjs`. Node e Studio `tasks`. Esperado: passam.
+- [x] **Passo 5: commit** `feat(tasks): show the tasks in place of the chat`
 
 ### Tarefa 12: começar pela tela
 
 **Arquivos:** criar `src/agent/tasks/StartTaskDialog.tsx`. Alterar `useTasks.ts`, `tasks.spec.mjs`, `tauri.mjs`.
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```js
 test("Começar without Git shows the files and asks before creating the repository") // identity asked only when missing
@@ -584,16 +600,16 @@ test("local files show only names and start unticked")
 test("a failure keeps the draft and what the person chose")
 ```
 
-- [ ] **Passo 2:** Studio `Começar`. Esperado: falha.
-- [ ] **Passo 3: implementar** um diálogo com as etapas que o projeto precisa, na ordem: Git, `.fig` não salvo, alterações, arquivos locais. Sem nenhuma pendência, mostra só a base e **Começar**. Textos das escolhas: “Levar para a tarefa. A pasta do projeto não muda.” e “Começar sem elas. A tarefa parte só do que está no Git.”
-- [ ] **Passo 4:** Studio `tasks`. Esperado: passa.
-- [ ] **Passo 5: commit** `feat(tasks): start a task from the interface`
+- [x] **Passo 2:** Studio `Começar`. Esperado: falha.
+- [x] **Passo 3: implementar** um diálogo com as etapas que o projeto precisa, na ordem: Git, `.fig` não salvo, alterações, arquivos locais. Sem nenhuma pendência, mostra só a base e **Começar**. Textos das escolhas: “Levar para a tarefa. A pasta do projeto não muda.” e “Começar sem elas. A tarefa parte só do que está no Git.”
+- [x] **Passo 4:** Studio `tasks`. Esperado: passa.
+- [x] **Passo 5: commit** `feat(tasks): start a task from the interface`
 
 ### Tarefa 13: concluir e descartar pela tela
 
 **Arquivos:** criar `src/agent/tasks/ConcludeDialog.tsx`. Alterar `TaskHeader.tsx`, `useTasks.ts`, `tasks.spec.mjs`, `tauri.mjs`.
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```js
 test("Concluir shows files, manual edits and the diff before anything happens")
@@ -605,10 +621,10 @@ test("after concluding, the list and the project folder are open")
 test("a cleanup that failed is a warning, and Terminar a limpeza tries again") // finished task that still has `copy`
 ```
 
-- [ ] **Passo 2:** Studio `Concluir`. Esperado: falha.
-- [ ] **Passo 3: implementar.** A diferença aparece em texto com rolagem própria, com linhas `+` e `-` também distintas sem cor. Se `baseAdvanced`, o diálogo diz que as mudanças da base entram primeiro. Se `concludeTask` parar por conflito, abrir a conversa da tarefa com os arquivos nomeados. A tarefa 14 completa esse caminho.
-- [ ] **Passo 4:** Studio `tasks`. Final.
-- [ ] **Passo 5: commit** `feat(tasks): conclude and discard from the interface`
+- [x] **Passo 2:** Studio `Concluir`. Esperado: falha.
+- [x] **Passo 3: implementar.** A diferença aparece em texto com rolagem própria, com linhas `+` e `-` também distintas sem cor. Se `baseAdvanced`, o diálogo diz que as mudanças da base entram primeiro. Se `concludeTask` parar por conflito, abrir a conversa da tarefa com os arquivos nomeados. A tarefa 14 completa esse caminho.
+- [x] **Passo 4:** Studio `tasks`. Final.
+- [x] **Passo 5: commit** `feat(tasks): conclude and discard from the interface`
 
 ### Tarefa 14: atualizar e resolver conflitos
 
@@ -616,7 +632,7 @@ test("a cleanup that failed is a warning, and Terminar a limpeza tries again") /
 
 **Interfaces:** `firstDifferentScreen(task: ParsedFigDocument, base: ParsedFigDocument): string | null` em `src/lib/tasks.ts`, com o id do primeiro quadro diferente.
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```js
 test("Atualizar tarefa brings the base and says when there is nothing new")
@@ -628,18 +644,18 @@ test("Cancelar atualização returns to the state before it")
 test("edits that a choice or the cancel would lose are named, and only a second click discards them")
 ```
 
-- [ ] **Passo 2:** Node e Studio `conflict`. Esperado: falham.
-- [ ] **Passo 3: implementar.** As prévias usam `renderNodeToDataUrl` de `src/canvas/exporter.ts` com o quadro de `firstDifferentScreen`. Sem quadro diferente ou sem prévia, mostrar nome, tamanho e quantidade de telas. Com conflito aberto, a próxima ação do cabeçalho é **Resolver conflito**.
-- [ ] **Passo 4:** Node e Studio `tasks`. Esperado: passam.
-- [ ] **Passo 5: commit** `feat(tasks): resolve conflicts of a task`
+- [x] **Passo 2:** Node e Studio `conflict`. Esperado: falham.
+- [x] **Passo 3: implementar.** As prévias usam `renderNodeToDataUrl` de `src/canvas/exporter.ts` com o quadro de `firstDifferentScreen`. Sem quadro diferente ou sem prévia, mostrar nome, tamanho e quantidade de telas. Com conflito aberto, a próxima ação do cabeçalho é **Resolver conflito**.
+- [x] **Passo 4:** Node e Studio `tasks`. Esperado: passam.
+- [x] **Passo 5: commit** `feat(tasks): resolve conflicts of a task`
 
 ### Tarefa 15: documentação da visão
 
 **Arquivos:** criar `docs/tarefas.md`. Alterar `docs/README.md`, `docs/product-decisions.md`, `docs/guia-de-uso.md`, `docs/code-e-agente.md`, `README.md`, `README.pt-BR.md`, `src/agent/AGENTS.md`, `src/AGENTS.md`, `src-tauri/src/workspace/AGENTS.md`.
 
-- [ ] **Passo 1:** `docs/tarefas.md` explica o caminho de um rascunho até a conclusão, o que o Braid faz e nunca faz no Git, o que fica fora do commit e onde os dados ficam. `product-decisions.md` recebe o contrato novo: o Braid executa Git no repositório, só pela lista fechada. O comentário no topo de `iteration/mod.rs` passa a valer só para pontos de restauração e experimentos.
-- [ ] **Passo 2:** Harness e Final. Esperado: passam.
-- [ ] **Passo 3: commit** `docs: explain tasks with local Git`
+- [x] **Passo 1:** `docs/tarefas.md` explica o caminho de um rascunho até a conclusão, o que o Braid faz e nunca faz no Git, o que fica fora do commit e onde os dados ficam. `product-decisions.md` recebe o contrato novo: o Braid executa Git no repositório, só pela lista fechada. O comentário no topo de `iteration/mod.rs` passa a valer só para pontos de restauração e experimentos.
+- [x] **Passo 2:** Harness e Final. Esperado: passam.
+- [x] **Passo 3: commit** `docs: explain tasks with local Git`
 
 ---
 
@@ -651,7 +667,7 @@ test("edits that a choice or the cancel would lose are named, and only a second 
 
 **Interfaces:** `contextSuggestions(answer: string, documents: ParsedFigDocument[], chosen: ContextRef[]): ContextRef[]`, que lê o último bloco ` ```braid-context ` com `[{ "file", "nodeId" }]`, aceita só camadas que existem e devolve no máximo 5.
 
-- [ ] **Passo 1: escrever os testes que falham**
+- [x] **Passo 1: escrever os testes que falham**
 
 ```js
 // Node
@@ -664,28 +680,28 @@ test("Criar tarefa com estas alterações opens the draft and starts with the ch
 test("a suggested layer enters the context only after a click")
 ```
 
-- [ ] **Passo 2:** Node e Studio `tasks`. Esperado: falham.
-- [ ] **Passo 3: implementar.** `RequestCommitCard` segue `CheckpointCard`. Confirmação: “Voltar ao que havia antes deste pedido? Os pedidos seguintes também saem. Nada é apagado do histórico: o Braid cria um commit novo.” **Criar tarefa com estas alterações** aparece depois de um pedido da conversa livre que deixou `checkpoint.files`.
-- [ ] **Passo 4:** Node e Studio `tasks`. Esperado: passam.
-- [ ] **Passo 5: commit** `feat(tasks): undo a request and take the free conversation to a task`
+- [x] **Passo 2:** Node e Studio `tasks`. Esperado: falham.
+- [x] **Passo 3: implementar.** `RequestCommitCard` segue `CheckpointCard`. Confirmação: “Voltar ao que havia antes deste pedido? Os pedidos seguintes também saem. Nada é apagado do histórico: o Braid cria um commit novo.” **Criar tarefa com estas alterações** aparece depois de um pedido da conversa livre que deixou `checkpoint.files`.
+- [x] **Passo 4:** Node e Studio `tasks`. Esperado: passam.
+- [x] **Passo 5: commit** `feat(tasks): undo a request and take the free conversation to a task`
 
 ### Tarefa 17: retirar os experimentos
 
 **Arquivos:** alterar `workspace/iteration/experiment.rs`, `src/agent/CodeHistory.tsx`, `tests/studio/code-ux.spec.mjs`, `docs/iteracao-em-code.md` e os `AGENTS.md` citados por ele.
 
-- [ ] **Passo 1: escrever os testes que falham.** Rust: `a_new_experiment_is_refused` e `an_existing_one_can_be_resumed_applied_and_discarded`. Studio: `the experiment bar only appears for one that already exists`.
-- [ ] **Passo 2:** Rust `experiment` e Studio `experiment`. Esperado: falham.
-- [ ] **Passo 3: implementar.** `Action::Start` só retoma um experimento existente. `create_git` sai do produto e fica nos testes, que precisam montar um experimento. O botão de iniciar sai.
-- [ ] **Passo 4:** Rust `workspace` e Studio `code-ux`. Esperado: passam.
-- [ ] **Passo 5: commit** `refactor(iteration): stop creating private experiments`
+- [x] **Passo 1: escrever os testes que falham.** Rust: `a_new_experiment_is_refused` e `an_existing_one_can_be_resumed_applied_and_discarded`. Studio: `the experiment bar only appears for one that already exists`.
+- [x] **Passo 2:** Rust `experiment` e Studio `experiment`. Esperado: falham.
+- [x] **Passo 3: implementar.** `Action::Start` só retoma um experimento existente. `create_git` sai do produto e fica nos testes, que precisam montar um experimento. O botão de iniciar sai.
+- [x] **Passo 4:** Rust `workspace` e Studio `code-ux`. Esperado: passam.
+- [x] **Passo 5: commit** `refactor(iteration): stop creating private experiments`
 
 ### Tarefa 18: uso real
 
-- [ ] **Passo 1:** no app aberto com `pnpm tauri:dev`, sem internet, em um projeto criado pelo Braid e com Git ainda não iniciado: iniciar Git, alterar dois arquivos à mão, criar uma tarefa que leva os dois, fazer um pedido de design e um de código, editar um terceiro arquivo na pasta e concluir. Conferir: um commit na `main`, o terceiro arquivo como a pessoa o deixou, `git worktree list` só com a pasta e nenhuma branch `braid/`.
-- [ ] **Passo 2:** repetir com um agente real por provedor disponível, um conflito em `.fig` e a pasta em outra branch. Registrar o que não pôde ser testado.
-- [ ] **Passo 3:** conferir a visão em `1100×700` e `1440×900`, nos temas claro e escuro, se a pessoa pedir a revisão no navegador (skill `studio-ui-visual-qa`).
-- [ ] **Passo 4:** Final. Atualizar a situação da especificação e deste plano, e o que mudou em `docs/tarefas.md`.
-- [ ] **Passo 5: commit** `docs: record the first stage of tasks as done`
+- [x] **Passo 1:** no app aberto com `pnpm tauri:dev`, sem internet, em um projeto criado pelo Braid e com Git ainda não iniciado: iniciar Git, alterar dois arquivos à mão, criar uma tarefa que leva os dois, fazer um pedido de design e um de código, editar um terceiro arquivo na pasta e concluir. Conferir: um commit na `main`, o terceiro arquivo como a pessoa o deixou, `git worktree list` só com a pasta e nenhuma branch `braid/`.
+- [ ] **Passo 2:** repetir com um agente real por provedor disponível, um conflito em `.fig` e a pasta em outra branch. Registrar o que não pôde ser testado. *Feito com um agente roteirizado. Falta um agente real: não havia login de Claude Code, Codex nem Devin para o teste.*
+- [x] **Passo 3:** conferir a visão em `1100×700` e `1440×900`, nos temas claro e escuro, se a pessoa pedir a revisão no navegador (skill `studio-ui-visual-qa`). *Conferido na janela do app, e não no navegador.*
+- [x] **Passo 4:** Final. Atualizar a situação da especificação e deste plano, e o que mudou em `docs/tarefas.md`.
+- [x] **Passo 5: commit** `docs: record the first stage of tasks as done`
 
 ## Cobertura da especificação
 

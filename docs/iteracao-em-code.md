@@ -10,9 +10,9 @@ Os 30 pontos mais recentes de cada pasta ficam nos dados locais do Braid em `dev
 
 ## Experimentos que você já tem
 
-As [tarefas](tarefas.md) substituíram os experimentos em worktree isolado, e o Braid não cria outros. Um experimento de uma versão anterior continua no computador até você aplicar ou descartar. Se o projeto tem um, a barra dele aparece em **Tarefas → App** e em **Tarefas → Arquivos**.
+As [tarefas](tarefas.md) substituíram os experimentos em worktree isolado, e o Braid não cria outros. Um experimento de uma versão anterior continua no computador até você aplicar ou descartar. Se o projeto tem um, a barra dele aparece em **App** e em **Arquivos**, só com a **Conversa livre** aberta ou sem nenhuma tarefa aberta.
 
-1. Abra a pasta original e clique em **Retomar experimento**. Aguarde o indicador **Worktree isolado**. A troca encerra as sessões ACP, o Chrome integrado e o servidor gerenciado da pasta anterior. O agente e os comandos de projeto passam a usar a cópia, com o perfil de Design System salvo nela. Use **Rodar projeto** para preparar as dependências e iniciar o servidor ali, com as aprovações habituais. Na cópia, a lista de tarefas não aparece.
+1. Abra a pasta original. Se houver uma tarefa aberta, abra a **Conversa livre**. Em **App** ou em **Arquivos**, clique em **Retomar experimento**. Aguarde o indicador **Worktree isolado**. A troca encerra as sessões ACP, o Chrome integrado e o servidor gerenciado da pasta anterior. O agente e os comandos de projeto passam a usar a cópia, com o perfil de Design System salvo nela. Use **Rodar projeto** para preparar as dependências e iniciar o servidor ali, com as aprovações habituais. Na cópia, a lista de tarefas não aparece.
 2. Escolha **Aplicar no projeto original** ou **Descartar worktree**. Revise os caminhos e confirme. Se a diferença mudar durante a revisão, refaça a conferência. Ao aplicar, uma edição concorrente no mesmo arquivo da pasta original bloqueia a gravação. O Braid aplica a diferença nos arquivos locais, sem criar commit ou fazer stage. Ao descartar, a pasta original fica intacta. Ambas as ações removem o worktree e os pontos de restauração dele.
 
 **Descartar worktree** também funciona na pasta original, sem retomar o experimento, mesmo quando um perfil inválido impede a retomada. A sessão e o servidor da pasta original continuam ativos.
