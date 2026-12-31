@@ -316,9 +316,11 @@ export default function App() {
   const tasks = useTasks({
     workspace, notify, mayLeave: leaveQueue, onRefresh: setWorkspace,
     // The description waits in the field, for the person to review and send.
-    onDescribe: (folder, description) => {
+    onDescribe: (folder, description, started) => {
       // Text kept for the folder, also an erased one, is what the person wants there.
       if (code.unsent.has(folder)) return;
+      // A prepared text takes the person to the field, who may be writing elsewhere while a task opens.
+      if (!started) return void code.unsent.set(folder, { text: description, taskKind: "general" });
       setAgentPrefillPrompt(description);
       setAgentPrefillOptions(null);
     },
