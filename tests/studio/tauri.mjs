@@ -1683,7 +1683,6 @@ export function installTauri() {
             return structuredClone(window.figVersions);
           }
           if (!conflict) throw "Este arquivo não está em conflito.";
-          if (args.side === "edited" && conflict.kind !== "text") throw "Escolha a versão da tarefa ou a da base.";
           if (!lost.length) window.pendingConflicts = pending.filter((item) => item !== conflict);
           return { conflicts: structuredClone(window.pendingConflicts), lost, workspace: snapshot() };
         }

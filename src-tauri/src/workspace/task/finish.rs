@@ -40,7 +40,7 @@ pub(crate) struct Conflict {
 pub(crate) enum Side {
     Task,
     Base,
-    /// The text, resolved by hand in the file.
+    /// As the file is on disk now, also deleted.
     Edited,
 }
 
@@ -52,6 +52,8 @@ type Entry = (String, String);
 struct Sides {
     task: Option<Entry>,
     base: Option<Entry>,
+    /// What the two sides started from.
+    ancestor: Option<Entry>,
     /// Git has both versions of it, and still waits.
     both: bool,
     unmerged: bool,
@@ -84,6 +86,12 @@ fn of_update(git: &Git, task: &Task) -> AppResult<Option<String>> {
         return Ok(None);
     };
     on_branch(git, task)?;
+    // The message that `update` wrote: the base may have been amended or deleted since.
+    let base = task.base.as_ref().map_or("", |base| &base.branch);
+    let message = fs::read(git.git_path("MERGE_MSG")?).unwrap_or_default();
+    if message.starts_with(merge_message(task, base).as_bytes()) {
+        return Ok(Some(theirs));
+    }
     let (name, tip) = base_tip(git, task)?;
     if !is_ancestor(git, &theirs, &tip)? {
         return Err(invalid(&format!(
@@ -159,9 +167,6 @@ pub(crate) fn choose(
         Side::Task => sides.task.clone(),
         Side::Base => sides.base.clone(),
         Side::Edited => {
-            if conflict.kind != ConflictKind::Text {
-                return Err(invalid("Escolha a versão da tarefa ou a da base."));
-            }
             if has_markers(git, path, &sides, &theirs)? {
                 return Err(invalid(&format!(
                     "“{path}” ainda tem marcas de conflito. Apague as marcas antes de continuar."
@@ -262,15 +267,17 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
     let withheld = withheld(git)?;
     // All of it is found out before anything changes.
     let (mut in_the_way, mut lost) = (BTreeSet::new(), Vec::new());
+    let mut folders = Vec::new();
     for path in &touched {
-        if in_head.contains(path) {
-            in_the_way.extend(beneath(git, &tracked, &withheld, path)?);
-        }
+        let inside = beneath(git, &tracked, &withheld, path)?;
         let on_disk = disk(git, path)?;
         // What is in a folder has paths of its own here, or is in the way.
         if matches!(on_disk, Disk::Folder) {
+            folders.push(path);
+            in_the_way.extend(inside);
             continue;
         }
+        in_the_way.extend(inside);
         let mut left = vec![
             entry(git, &merged, path)?,
             entry(git, "HEAD", path)?,
@@ -291,8 +298,14 @@ pub(crate) fn cancel_update(git: &Git, task: &Task, discard: bool) -> AppResult<
     }
     // Makes the files of the update as in `HEAD`, so that `--abort` has nothing to refuse. The
     // removals first: a file may be where `HEAD` has a folder.
-    for path in touched.iter().filter(|path| !in_head.contains(*path)) {
+    // Deepest first, so that a folder is empty when its own turn comes.
+    for path in touched.iter().rev().filter(|path| !in_head.contains(*path)) {
+        // Git does not remove a folder, even an empty one. On a file this does nothing.
+        remove_empty(&git.root().join(path));
         remove_path(git, path)?;
+    }
+    for path in folders {
+        remove_empty(&git.root().join(path));
     }
     let earlier = touched.iter().filter(|path| in_head.contains(*path));
     restore(git, Some("HEAD"), earlier)?;
@@ -372,13 +385,24 @@ pub(crate) fn go_back(git: &Git, task: &Task, request: &str) -> AppResult<(Strin
 
 /// What to restore from: `before`, with the base that an update brought after it.
 fn source_of(git: &Git, task: &Task, before: String) -> AppResult<String> {
-    // The branch of the base tells what is in the task; the record, only without it.
+    let recorded = match &task.base {
+        Some(base) => commit_of(git, &base.commit)?,
+        None => None,
+    };
+    // The later of the two: the record may be stale, and the branch may have been rewritten.
     let base = match base_tip(git, task) {
-        Ok((_, tip)) => Some(git.text(&["merge-base", "HEAD", &tip])?),
-        Err(_) => match &task.base {
-            Some(base) => commit_of(git, &base.commit)?,
-            None => None,
-        },
+        Ok((_, tip)) => {
+            let shared = git.text(&["merge-base", "HEAD", &tip])?;
+            match recorded {
+                Some(noted)
+                    if is_ancestor(git, &noted, "HEAD")? && is_ancestor(git, &shared, &noted)? =>
+                {
+                    Some(noted)
+                }
+                _ => Some(shared),
+            }
+        }
+        Err(_) => recorded,
     };
     let Some(base) = base else {
         return Ok(before);
@@ -633,6 +657,17 @@ fn auto_tree(git: &Git, theirs: &str) -> AppResult<String> {
     Ok(git.merge_tree("HEAD", theirs)?.1)
 }
 
+/// Removes `folder` and the folders in it, as far as they have no file.
+fn remove_empty(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_empty(&entry.path());
+        }
+    }
+    // A folder with a file stays.
+    let _ = fs::remove_dir(folder);
+}
+
 /// Takes the file out of the index and of the disk.
 fn remove_path(git: &Git, path: &str) -> AppResult<()> {
     // `rm` only deletes what is in the index.
@@ -709,6 +744,7 @@ fn stages(git: &Git) -> AppResult<BTreeMap<String, Sides>> {
             sides.unmerged |= unmerged;
             let entry = Some((mode.to_owned(), object.to_owned()));
             match stage {
+                "1" => sides.ancestor = entry,
                 "2" => sides.task = entry,
                 "3" => sides.base = entry,
                 _ => {}
@@ -725,12 +761,16 @@ fn stages(git: &Git) -> AppResult<BTreeMap<String, Sides>> {
 /// files where the markers of this merge went.
 fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
     let merged = auto_tree(git, theirs)?;
+    let fork = git.text(&["merge-base", "HEAD", theirs])?;
     let mut found = Vec::new();
     for (path, mut sides) in stages(git)? {
         // The file of each commit first: in a rename, a stage can carry markers of its own.
         let waiting = (sides.task.is_some(), sides.base.is_some());
         sides.task = entry(git, "HEAD", &path)?.or(sides.task);
         sides.base = entry(git, theirs, &path)?.or(sides.base);
+        if sides.ancestor.is_none() {
+            sides.ancestor = entry(git, &fork, &path)?;
+        }
         let kind = if waiting != (true, true) {
             ConflictKind::Choice
         } else if path.to_ascii_lowercase().ends_with(".fig") {
@@ -788,6 +828,7 @@ fn unresolved(git: &Git, theirs: &str) -> AppResult<Vec<(Conflict, Sides)>> {
             let sides = Sides {
                 task: entry(git, "HEAD", &path)?,
                 base: entry(git, theirs, &path)?,
+                ancestor: entry(git, &fork, &path)?,
                 ..Sides::default()
             };
             let kind = ConflictKind::Text;
@@ -821,19 +862,29 @@ fn has_markers(git: &Git, path: &str, sides: &Sides, theirs: &str) -> AppResult<
     marked(git, &fs::read(file)?, sides, theirs)
 }
 
-/// Whether there are more conflict markers of some kind than a side had by itself, or the one
-/// that closes a conflict of this merge, which no file has by itself.
+/// Whether there are more conflict markers of some kind than the two sides bring, or the one that
+/// closes a conflict of this merge, which no file has by itself. They bring what one of them had,
+/// or what each added to what they started from, such as two headings underlined with `=======`.
 fn marked(git: &Git, content: &[u8], sides: &Sides, theirs: &str) -> AppResult<bool> {
     if lines(content).any(|line| is_marker_of(line, theirs)) {
         return Ok(true);
     }
     let found = count_markers(content);
-    let mut had = [0; 4];
-    for (_, object) in [&sides.task, &sides.base].into_iter().flatten() {
-        let side = count_markers(&git.run(&["cat-file", "blob", object])?);
-        had = std::array::from_fn(|kind| had[kind].max(side[kind]));
+    if found == [0; 4] {
+        return Ok(false);
     }
-    Ok(found.iter().zip(had).any(|(found, had)| *found > had))
+    let count = |entry: &Option<Entry>| -> AppResult<[usize; 4]> {
+        match entry {
+            Some((_, object)) => Ok(count_markers(&git.run(&["cat-file", "blob", object])?)),
+            None => Ok([0; 4]),
+        }
+    };
+    let (task, base) = (count(&sides.task)?, count(&sides.base)?);
+    let ancestor = count(&sides.ancestor)?;
+    Ok((0..4).any(|kind| {
+        let both = (task[kind] + base[kind]).saturating_sub(ancestor[kind]);
+        found[kind] > task[kind].max(base[kind]).max(both)
+    }))
 }
 
 fn count_markers(content: &[u8]) -> [usize; 4] {
@@ -1205,7 +1256,6 @@ mod tests {
                 ]
             );
             assert_eq!(settle(&fix.git(), &fix.task()).unwrap().len(), 2);
-            assert!(choose(&fix.git(), &fix.task(), "A.fig", Side::Edited, false).is_err());
             let (task, base) = fig_versions(&fix.git(), "A.fig").unwrap();
             assert_eq!(task.pages[0].children[0].name, "mine");
             assert_eq!(base.pages[0].children[0].name, "theirs");
@@ -1648,6 +1698,9 @@ mod tests {
     #[test]
     fn markers_are_counted_and_diff3_ones_too() {
         let fix = Fix::new();
+        // Both started from a file that already had the heading.
+        fix.in_base(&[("page.txt", Some(b"Title\n=======\none\n"))]);
+        fix.update();
         fix.in_copy(&[("page.txt", Some(b"Title\n=======\nours\n"))]);
         fix.in_base(&[("page.txt", Some(b"Title\n=======\ntheirs\n"))]);
         fix.update();
@@ -1667,5 +1720,156 @@ mod tests {
         let (_, left) = go_back(&fix.git(), &fix.task(), &request).unwrap();
         assert_eq!(left, ["gone.txt"]);
         assert_eq!(fix.read("gone.txt"), "mine");
+    }
+
+    /// The base added `aaa` and `theirs`, and changed the same line as the task.
+    fn adding() -> (Fix, String) {
+        let fix = Fix::new();
+        fix.in_copy(&[("page.txt", Some(b"ours\n")), ("gone.txt", None)]);
+        let theirs = fix.in_base(&[
+            ("page.txt", Some(b"theirs\n")),
+            ("gone.txt", Some(b"changed\n")),
+            ("aaa", Some(b"x")),
+            ("theirs", Some(b"x")),
+        ]);
+        fix.update();
+        (fix, theirs)
+    }
+
+    fn settles_with_all_of_the_base(fix: &Fix, theirs: &str) {
+        take(fix, Side::Base);
+        assert!(fix.contains(theirs));
+        let diff = ["diff", "--name-only", theirs, "HEAD"];
+        assert_eq!(fix.git().text(&diff).unwrap(), "");
+    }
+
+    #[test]
+    fn a_folder_where_the_update_added_a_file_is_named_before_cancelling() {
+        // A file of the base, and a conflicted one that the task had deleted.
+        for path in ["theirs", "gone.txt"] {
+            let (fix, theirs) = adding();
+            fs::remove_file(fix.copy.join(path)).unwrap();
+            write(&fix.copy, &format!("{path}/mine"), "mine");
+            let before = snapshot(&fix);
+            for discard in [false, true] {
+                let error = cancel_update(&fix.git(), &fix.task(), discard);
+                let error = error.err().unwrap().to_string();
+                assert!(error.contains(&format!("{path}/mine")), "{error}");
+                assert_eq!(snapshot(&fix), before);
+            }
+            fs::remove_dir_all(fix.copy.join(path)).unwrap();
+            write(
+                &fix.copy,
+                path,
+                if path == "theirs" { "x" } else { "changed\n" },
+            );
+            settles_with_all_of_the_base(&fix, &theirs);
+        }
+    }
+
+    #[test]
+    fn an_empty_or_staged_folder_does_not_stop_a_cancel() {
+        for staged in [false, true] {
+            for path in ["theirs", "gone.txt"] {
+                let (fix, _) = adding();
+                let ours = fix.head();
+                fs::remove_file(fix.copy.join(path)).unwrap();
+                fs::create_dir_all(fix.copy.join(path).join("empty")).unwrap();
+                if staged {
+                    write(&fix.copy, &format!("{path}/mine"), "mine");
+                    fix.git().run(&["add", "-A"]).unwrap();
+                }
+                let lost = cancel_update(&fix.git(), &fix.task(), true).unwrap();
+                assert!(lost.is_empty());
+                assert_eq!(fix.head(), ours);
+                assert!(!fix.copy.join(path).exists());
+                assert_eq!(fix.git().text(&["status", "--porcelain"]).unwrap(), "");
+            }
+        }
+    }
+
+    #[test]
+    fn headings_that_both_sides_added_are_not_markers() {
+        let fix = Fix::new();
+        let before = "Install\n=======\na\n\nx\n\nmiddle\n\ny\n\nend\n";
+        fix.in_base(&[("doc.md", Some(before.as_bytes()))]);
+        fix.update();
+        let ours = before.replace("middle", "ours") + "\nLicense\n=======\n";
+        let theirs = format!("Feature\n=======\n\n{}", before.replace("middle", "theirs"));
+        fix.in_copy(&[("doc.md", Some(ours.as_bytes()))]);
+        fix.in_base(&[("doc.md", Some(theirs.as_bytes()))]);
+        assert_eq!(fix.update().len(), 1);
+        let both = format!(
+            "Feature\n=======\n\n{}\nLicense\n=======\n",
+            before.replace("middle", "both")
+        );
+        write(&fix.copy, "doc.md", format!("{both}=======\n"));
+        assert_eq!(settle(&fix.git(), &fix.task()).unwrap().len(), 1);
+        write(&fix.copy, "doc.md", both);
+        assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_update_ends_after_its_base_was_amended_or_deleted() {
+        for deleted in [false, true] {
+            for cancel in [false, true] {
+                let fix = Fix::new();
+                let (ours, theirs) = fix.diverge();
+                fix.update();
+                let git = fix.project.open().unwrap();
+                if deleted {
+                    let base = fix.task().base.unwrap().branch;
+                    git.run(&["switch", "--quiet", "-c", "other"]).unwrap();
+                    git.run(&["branch", "--quiet", "-D", &base]).unwrap();
+                } else {
+                    git.run(&["commit", "--quiet", "--amend", "-m", "amended"])
+                        .unwrap();
+                }
+                if cancel {
+                    assert!(cancel_update(&fix.git(), &fix.task(), false)
+                        .unwrap()
+                        .is_empty());
+                    assert_eq!(fix.head(), ours);
+                } else {
+                    take(&fix, Side::Base);
+                    assert!(fix.contains(&theirs));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn going_back_keeps_what_was_brought_from_a_base_that_was_rewritten() {
+        let fix = Fix::new();
+        let request = fix.request(&[("mine", Some(b"x"))]);
+        fix.in_base(&[("theirs", Some(b"x"))]);
+        fix.update();
+        let git = fix.project.open().unwrap();
+        git.run(&["commit", "--quiet", "--amend", "-m", "amended"])
+            .unwrap();
+        fix.go_back(&request).unwrap();
+        assert!(!fix.copy.join("mine").exists());
+        assert_eq!(fix.read("theirs"), "x");
+    }
+
+    #[test]
+    fn a_rename_on_both_sides_can_be_solved_by_hand() {
+        let fix = Fix::new();
+        rename(&fix.copy, "t.txt", "ours");
+        changes::commit(&fix.git(), "task").unwrap();
+        rename(&fix.project.root, "m.txt", "theirs");
+        fix.in_base(&[]);
+        fix.update();
+        let edited = |path: &str| choose(&fix.git(), &fix.task(), path, Side::Edited, false);
+        assert!(edited("t.txt").is_err());
+        write(&fix.copy, "t.txt", page("both"));
+        fs::remove_file(fix.copy.join("m.txt")).unwrap();
+        for conflict in conflicts(&fix.git()).unwrap() {
+            edited(&conflict.path).unwrap();
+        }
+        assert!(settle(&fix.git(), &fix.task()).unwrap().is_empty());
+        assert_eq!(fix.read("t.txt"), page("both"));
+        assert!(!fix.copy.join("m.txt").exists() && !fix.copy.join("page.txt").exists());
+        assert_no_markers(&fix);
     }
 }
