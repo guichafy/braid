@@ -13,7 +13,7 @@ mod trust;
 
 use crate::design_systems::DesignSystemProfile;
 use crate::error::{AppError, AppResult};
-use crate::storybook::preview::approve_root_preview;
+use crate::storybook::preview::{approve_root_preview, carry_preview_approval};
 use crate::workspace::web_app::unresolved_imports;
 use crate::ManagedAppState;
 use dependencies::DependencyState;
@@ -64,6 +64,37 @@ fn trust_created_project_in(root: &Path, data_dir: &Path) -> AppResult<()> {
     InstallStore::at(data_dir.join(install::LEDGER_FILE))
         .approve_created(&root, &target.install.revision)?;
     approve_root_preview(&root, data_dir)
+}
+
+/// Approvals of `from` that name the same commands and files in `to`, such as the copy of a task.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn carry_approvals(from: &Path, to: &Path) -> AppResult<()> {
+    carry_approvals_in(from, to, &data_dir()?)
+}
+
+fn carry_approvals_in(from: &Path, to: &Path, data_dir: &Path) -> AppResult<()> {
+    let (from, to) = (from.canonicalize()?, to.canonicalize()?);
+    let trust = TrustStore::at(data_dir.join(trust::LEDGER_FILE));
+    let installs = InstallStore::at(data_dir.join(install::LEDGER_FILE));
+    let targets = |root: &Path| {
+        let plan = detect::inspect_with_stores(root, Some(&trust), Some(&installs));
+        plan.map(|plan| plan.map_or_else(Vec::new, |plan| plan.targets))
+            .map_err(AppError::InvalidInput)
+    };
+    let copies = targets(&to)?;
+    for target in targets(&from)?.iter().filter(|target| target.trusted) {
+        // The script alone does not tell what it runs: the files of the install count too.
+        let same = copies.iter().find(|copy| {
+            copy.id == target.id
+                && copy.rootless == target.rootless
+                && copy.install.rootless == target.install.rootless
+        });
+        if let Some(copy) = same {
+            trust.record_trust(&to, &copy.id, &copy.trust_fingerprint)?;
+        }
+    }
+    installs.carry(&from, &to)?;
+    carry_preview_approval(&from, &to, data_dir)
 }
 
 /// Imports of `profile` that a project created by Braid lacks. Empty for any other project,

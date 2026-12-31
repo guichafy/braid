@@ -1,6 +1,10 @@
 //! A unit of work of the person and, later, its copy of the repository. Each one is in
 //! `tasks-v1/<id>/task.json` in the app data, next to the copy.
 
+pub(crate) mod local_files;
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod start;
+
 use super::{git::Git, iteration::private};
 use crate::{
     acp::{config_store::write_private_atomic, turn::Mode},

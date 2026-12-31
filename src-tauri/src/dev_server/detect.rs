@@ -149,6 +149,9 @@ pub(crate) struct DevServerTarget {
     pub install: InstallPlan,
     #[serde(skip)]
     pub trust_fingerprint: String,
+    /// `trust_fingerprint` without the root, to compare two folders.
+    #[serde(skip)]
+    pub rootless: String,
     #[serde(skip)]
     pub working_dir: PathBuf,
 }
@@ -830,6 +833,7 @@ fn extract_targets_for_manifest(
                 approved.extend([name.as_bytes(), command.as_bytes()]);
             }
             let trust_fingerprint = sha256_b64(&approved);
+            let rootless = sha256_b64(&approved[1..]);
             let revision = sha256_b64(&[
                 root_bytes,
                 id.as_bytes(),
@@ -866,6 +870,7 @@ fn extract_targets_for_manifest(
                 port_blocked,
                 install: install.clone(),
                 trust_fingerprint,
+                rootless,
                 working_dir: working_dir.clone(),
             }
         })

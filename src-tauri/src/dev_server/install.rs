@@ -37,6 +37,9 @@ pub(crate) struct InstallPlan {
     /// Braid created the project in this folder, on this computer.
     pub created: bool,
     pub revision: String,
+    /// `revision` without the root, to compare two folders.
+    #[serde(skip)]
+    pub rootless: String,
     /// Hash of every manifest and package manager configuration, without the locks.
     #[serde(skip)]
     pub manifests: String,
@@ -219,6 +222,17 @@ impl InstallStore {
     /// The install that the project asks for right now, wherever it runs from.
     fn current(&self, root: &Path) -> Option<InstallPlan> {
         Some(plan(root, "", package_manager(root)?, Some(self)))
+    }
+
+    /// Approves the install of `to` when the one of `from` is approved and reads the same files.
+    /// `to` is not marked as created.
+    pub(super) fn carry(&self, from: &Path, to: &Path) -> AppResult<()> {
+        match (self.current(from), self.current(to)) {
+            (Some(old), Some(new)) if old.trusted && old.rootless == new.rootless => {
+                self.approve(to, &new.revision)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// `None` when the install is already approved.
@@ -434,6 +448,7 @@ pub(super) fn plan_revision(
         trusted: revision.complete && entry.is_some_and(|e| e.fingerprint == revision.hash),
         created: original.is_some(),
         revision: revision.hash.clone(),
+        rootless: revision.rootless.clone(),
         manifests: revision.manifests.clone(),
         settings: revision.settings.clone(),
         manager,
@@ -480,7 +495,7 @@ fn finished_after(root: &Path, started: DateTime<Utc>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::detect::inspect_with_stores;
-    use super::super::{created_project_lacks_in, trust_created_project_in};
+    use super::super::{carry_approvals_in, created_project_lacks_in, trust_created_project_in};
     use super::*;
     use crate::design_systems::DesignSystemStore;
     use crate::storybook::preview::root_preview_trusted;
@@ -610,6 +625,58 @@ mod tests {
                 fs::copy(entry.path(), path).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn equal_commands_keep_the_approval_and_any_difference_asks() {
+        let project = Created::new();
+        let data = project.data.path();
+        put(&project.root, "package-lock.json", "{}");
+        edit_json(&project.root, "package.json", |manifest| {
+            manifest["scripts"]["predev"] = json!("echo ready");
+        });
+        let target = project.target();
+        let trust = TrustStore::at(data.join(super::super::trust::LEDGER_FILE));
+        let root = project.root.canonicalize().unwrap();
+        trust.record_trust(&root, &target.id, &target.trust_fingerprint).unwrap();
+        project.store().approve(&root, &target.install.revision).unwrap();
+        approve_root_preview(&root, data).unwrap();
+
+        let carried = |name: &str, change: &dyn Fn(&Path)| {
+            let copy = project.parent.path().join(name);
+            copy_dir(&project.root, &copy);
+            change(&copy);
+            carry_approvals_in(&project.root, &copy, data).unwrap();
+            let target = project.target_at(&copy);
+            let preview = root_preview_trusted(&copy.canonicalize().unwrap(), data);
+            assert!(!target.install.created);
+            (target.trusted, target.install.trusted, preview)
+        };
+        assert_eq!(carried("igual", &|_| {}), (true, true, true));
+        let script = |name: &str, copy: &Path| {
+            edit_json(copy, "package.json", |manifest| {
+                manifest["scripts"][name] = json!("echo other");
+            });
+        };
+        let (server, install, _) = carried("script", &|copy| script("dev", copy));
+        assert!(!server && !install);
+        let (server, install, _) = carried("gancho", &|copy| script("predev", copy));
+        assert!(!server && !install);
+        let (server, install, _) =
+            carried("lock", &|copy| put(copy, "package-lock.json", "{ }"));
+        assert!(!server && !install);
+        let vite = |copy: &Path| put(copy, "vite.config.ts", "export default {}");
+        assert_eq!(carried("vite", &vite), (true, true, false));
+    }
+
+    #[test]
+    fn approvals_that_the_folder_lacks_are_not_created() {
+        let project = Created::new();
+        let copy = project.parent.path().join("Cópia");
+        copy_dir(&project.root, &copy);
+        let data = tempfile::tempdir().unwrap();
+        carry_approvals_in(&project.root, &copy, data.path()).unwrap();
+        assert!(fs::read_dir(data.path()).unwrap().next().is_none());
     }
 
     #[test]
