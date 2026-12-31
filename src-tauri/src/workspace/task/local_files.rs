@@ -18,7 +18,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::Path,
-    time::UNIX_EPOCH,
 };
 
 /// Folders of dependencies and builds, which the copy makes again.
@@ -139,16 +138,33 @@ fn take_all(from: &Path, to: &Path, paths: &[String]) -> AppResult<BTreeMap<Stri
     take_within(from, to, paths, false, usize::MAX, u64::MAX)
 }
 
+/// The digest that each file of Braid had when it went to `copy`.
+pub(crate) fn taken_of_braid(copy: &Path) -> BTreeMap<String, String> {
+    let taken = fs::read(copy.with_file_name(OF_BRAID)).ok();
+    taken
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 /// A file of the copy that Git does not have, and the folder does not have equal.
 pub(crate) struct Left {
-    /// Ends in `/` for a folder with a repository of its own.
+    /// Ends in `/` for a folder that is not copied: it has a repository of its own, cannot be
+    /// read, or has a name in it that is not UTF-8.
     pub path: String,
+    /// The topmost folder that it is in and that Git ignores as a whole.
+    pub ignored: Option<String>,
     /// The folder has another one in its place.
     pub replaces: bool,
     /// A file of Braid that only the task changed: it goes back without a question.
     pub returns: bool,
-    /// Sizes and times, which tell whether it changed since it was shown.
-    pub stamp: String,
+}
+
+/// What goes away with a copy.
+#[derive(Default)]
+pub(crate) struct Lost {
+    pub files: Vec<Left>,
+    /// Folders of dependencies and builds, which nobody is asked about.
+    pub generated: BTreeSet<String>,
 }
 
 /// What would be lost with the copy where `git` runs. `changes` are its pending ones.
@@ -157,46 +173,60 @@ pub(crate) fn left(
     changes: &Changes,
     folder: &Path,
     state: TaskState,
-) -> AppResult<Vec<Left>> {
+) -> AppResult<Lost> {
     let root = git.root();
-    let mut paths = BTreeSet::new();
+    let mut lost = Lost::default();
+    // Each path, and the ignored folder that it is in.
+    let mut paths = BTreeMap::new();
     for path in &changes.withheld {
-        match found_at(root, path.trim_end_matches('/')) {
-            Some(found) if found.is_dir() => {
-                paths.insert(format!("{}/", path.trim_end_matches('/')))
-            }
-            Some(_) => paths.insert(path.clone()),
-            None => false,
-        };
+        let name = path.trim_end_matches('/');
+        if let Some(found) = found_at(root, name) {
+            let end = if found.is_dir() { "/" } else { "" };
+            paths.insert(format!("{name}{end}"), None);
+        }
     }
     if state == TaskState::Done {
         // Edited after the conclusion: no commit will take it.
         let edited = changes.files.iter().filter(|c| c.kind != Kind::Deleted);
-        paths.extend(edited.map(|change| change.path.clone()));
+        paths.extend(edited.map(|change| (change.path.clone(), None)));
     }
     for entry in status(git)?.split(|byte| *byte == 0) {
-        if let Some(ignored) = entry.strip_prefix(b"! ") {
-            let path = utf8(ignored)?.trim_end_matches('/');
-            if !above(path).any(|at| SKIPPED.contains(&name_of(at))) {
-                list_files(root, path, &mut paths)?;
-            }
+        let Some(ignored) = entry.strip_prefix(b"! ") else {
+            continue;
+        };
+        let Ok(path) = utf8(ignored) else {
+            // Only the folder around it has a name to show.
+            let valid = ignored
+                .utf8_chunks()
+                .next()
+                .map_or("", |chunk| chunk.valid());
+            let folder = valid.rsplit_once('/').map_or(".", |(folder, _)| folder);
+            paths.insert(format!("{folder}/"), None);
+            continue;
+        };
+        let name = path.trim_end_matches('/');
+        if let Some(folder) = above(name).find(|at| SKIPPED.contains(&name_of(at))) {
+            lost.generated.insert(format!("{folder}/"));
+            continue;
         }
+        let mut files = Vec::new();
+        list_files(root, name, &mut files, &mut lost.generated);
+        let ignored = path.ends_with('/').then(|| path.to_owned());
+        paths.extend(files.into_iter().map(|file| (file, ignored.clone())));
     }
-    let of_braid: BTreeMap<String, String> = fs::read(root.with_file_name(OF_BRAID))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let mut left = Vec::new();
-    for path in paths {
+    let of_braid = taken_of_braid(root);
+    for (path, ignored) in paths {
         let name = path.trim_end_matches('/');
         let Some(here) = found_at(root, name) else {
             continue;
         };
         let there = found_at(folder, name);
         let (from, to) = (root.join(name), folder.join(name));
+        // One that cannot be read is not known to be equal.
         let equal = match &there {
             Some(there) if here.is_file() && there.is_file() => {
-                here.len() == there.len() && digest(&from)? == digest(&to)?
+                let same = |digest: String| self::digest(&to).is_ok_and(|to| to == digest);
+                here.len() == there.len() && digest(&from).is_ok_and(same)
             }
             Some(there) if here.is_symlink() && there.is_symlink() => {
                 fs::read_link(&from)? == fs::read_link(&to)?
@@ -204,62 +234,65 @@ pub(crate) fn left(
             _ => false,
         };
         let start = of_braid.get(&path);
-        let as_at_start = |found: &fs::Metadata, file: &Path| -> AppResult<bool> {
-            Ok(match start {
-                Some(start) if found.is_file() => digest(file)? == *start,
-                _ => false,
-            })
+        let as_at_start = |found: &fs::Metadata, file: &Path| {
+            found.is_file() && start.is_some() && digest(file).ok().as_ref() == start
         };
         // The task did not change this file of Braid, and the folder has a newer one.
-        if equal || (there.is_some() && as_at_start(&here, &from)?) {
+        if equal || (there.is_some() && as_at_start(&here, &from)) {
             continue;
         }
         let blocked = |at: &str| found_at(folder, at).is_some_and(|found| !found.is_dir());
         let in_the_way = above(name).any(blocked);
         let only_here = match &there {
-            Some(there) => as_at_start(there, &to)?,
+            Some(there) => as_at_start(there, &to),
             None => !in_the_way,
         };
-        let stamp = |found: &fs::Metadata| {
-            let time = found.modified().ok();
-            let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-            format!("{}:{}", found.len(), time.unwrap_or_default().as_nanos())
-        };
-        left.push(Left {
+        lost.files.push(Left {
             replaces: there.is_some() || in_the_way,
             returns: path.starts_with(".braid/") && here.is_file() && only_here,
-            stamp: format!("{} {:?}", stamp(&here), there.as_ref().map(stamp)),
             path,
+            ignored,
         });
     }
-    Ok(left)
+    Ok(lost)
 }
 
-/// The files of an ignored path, without dependencies and builds.
-fn list_files(root: &Path, path: &str, files: &mut BTreeSet<String>) -> AppResult<()> {
+/// The files of an ignored path, and apart from them the folders of dependencies and builds.
+fn list_files(root: &Path, path: &str, files: &mut Vec<String>, generated: &mut BTreeSet<String>) {
     let name = name_of(path);
     let Some(found) = found_at(root, path) else {
-        return Ok(());
+        return;
     };
-    if found.is_file() && (name == ".DS_Store" || name.ends_with(".tsbuildinfo")) {
-        return Ok(());
+    if found.is_file() {
+        if name != ".DS_Store" && !name.ends_with(".tsbuildinfo") {
+            files.push(path.to_owned());
+        }
+        return;
     }
     // Also a link to one of them.
-    if !found.is_file() && SKIPPED.contains(&name) {
-        return Ok(());
+    if SKIPPED.contains(&name) {
+        generated.insert(format!("{path}/"));
+        return;
     }
     if !found.is_dir() {
-        files.insert(path.to_owned());
-    } else if root.join(path).join(".git").symlink_metadata().is_ok() {
-        files.insert(format!("{path}/"));
-    } else {
-        for entry in fs::read_dir(root.join(path))? {
-            let name = entry?.file_name();
-            let name = utf8(name.as_encoded_bytes())?;
-            list_files(root, &format!("{path}/{name}"), files)?;
-        }
+        files.push(path.to_owned());
+        return;
     }
-    Ok(())
+    let folder = root.join(path);
+    let names = || -> Option<Vec<String>> {
+        let entries = fs::read_dir(&folder).ok()?;
+        entries
+            .map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect()
+    };
+    match names().filter(|_| folder.join(".git").symlink_metadata().is_err()) {
+        Some(names) => {
+            for name in names {
+                list_files(root, &format!("{path}/{name}"), files, generated);
+            }
+        }
+        None => files.push(format!("{path}/")),
+    }
 }
 
 fn name_of(path: &str) -> &str {
@@ -352,7 +385,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn digest(file: &Path) -> AppResult<String> {
+pub(crate) fn digest(file: &Path) -> AppResult<String> {
     let mut file = File::open(file)?;
     let (mut hash, mut part) = (Sha256::new(), vec![0; 64 * 1024]);
     loop {

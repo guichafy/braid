@@ -1665,13 +1665,13 @@ export function installTauri() {
           if (command === "task_conflicts") return structuredClone(pending);
           if (command === "update_task") {
             if (!pending.length) window.pendingConflicts = structuredClone(window.updateConflicts ?? []);
-            return { conflicts: structuredClone(window.pendingConflicts), workspace: snapshot() };
+            return { conflicts: structuredClone(window.pendingConflicts), workspace: snapshot(), warning: null };
           }
           const lost = args.discard ? [] : [...(window.lostWork ?? [])];
           if (command === "cancel_task_update") {
             if (!pending.length) throw "Não há uma atualização em andamento.";
             if (!lost.length) window.pendingConflicts = [];
-            return { lost, workspace: snapshot() };
+            return { lost, workspace: snapshot(), warning: null };
           }
           if (command === "go_back_in_task") {
             if (pending.length) throw "Há uma atualização em andamento. Termine ou cancele a atualização antes de voltar um pedido.";
@@ -1688,7 +1688,7 @@ export function installTauri() {
           }
           if (!conflict) throw "Este arquivo não está em conflito.";
           if (!lost.length) window.pendingConflicts = pending.filter((item) => item !== conflict);
-          return { conflicts: structuredClone(window.pendingConflicts), lost, workspace: snapshot() };
+          return { conflicts: structuredClone(window.pendingConflicts), lost, workspace: snapshot(), warning: null };
         }
         // A spec gives parts of the review in `window.taskReview`, and makes the removal of the copy
         // stop with `window.endTaskWarning`.
@@ -1697,7 +1697,7 @@ export function installTauri() {
         case "discard_task": {
           const task = taskOf(args.id);
           const review = { files: [], pending: [], withheld: [], diff: "", baseAdvanced: false,
-            blocker: null, leftovers: [], revision: "reviewed", ...window.taskReview };
+            blocker: null, leftovers: [], generated: [], revision: "reviewed", ...window.taskReview };
           const state = command === "conclude_task" ? "done" : "discarded";
           if (command === "review_task") {
             if (!task.copy) throw "Esta tarefa não tem uma cópia.";

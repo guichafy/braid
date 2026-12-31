@@ -228,7 +228,7 @@ fn closing_lines(content: &[u8]) -> BTreeMap<&[u8], usize> {
 fn marked_refusal(names: &[String]) -> AppError {
     invalid(&format!(
         "Nada foi salvo: estes arquivos ainda têm marcas de conflito de uma atualização: {}. Resolva as marcas, ou peça isso ao agente, e tente de novo.",
-        names.join(", ")
+        listed(names)
     ))
 }
 
@@ -421,12 +421,7 @@ fn tree<'a>(
 
 fn copy_index(git: &Git, to: &Path, head: bool) -> AppResult<()> {
     match File::open(git.git_path("index")?) {
-        Ok(mut from) => {
-            let mut copy = File::create(to)?;
-            io::copy(&mut from, &mut copy)?;
-            // Git trusts a file time only when it is older than the index.
-            copy.set_modified(from.metadata()?.modified()?)?;
-        }
+        Ok(from) => copy_with_time(from, to)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             if head {
                 git.run_with(&["read-tree", "HEAD"], b"", Some(to))?;
@@ -435,6 +430,22 @@ fn copy_index(git: &Git, to: &Path, head: bool) -> AppResult<()> {
         Err(error) => return Err(error.into()),
     }
     Ok(())
+}
+
+/// For an index: Git trusts a file time only when it is older than the index.
+pub(crate) fn copy_with_time(mut from: File, to: &Path) -> io::Result<()> {
+    let mut copy = File::create(to)?;
+    io::copy(&mut from, &mut copy)?;
+    copy.set_modified(from.metadata()?.modified()?)
+}
+
+/// At most 20 names, for a message.
+pub(crate) fn listed(names: &[impl AsRef<str>]) -> String {
+    let shown: Vec<&str> = names.iter().take(20).map(AsRef::as_ref).collect();
+    match names.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} e mais {more}", shown.join(", ")),
+    }
 }
 
 /// Puts `reset` back as in `HEAD`, and takes `paths` from the work tree.
@@ -501,6 +512,16 @@ pub(crate) fn on_disk(git: &Git, files: &BTreeSet<String>) -> AppResult<BTreeMap
     let index = folder.path().join("index");
     // On a copy of the index, which knows modes and line ends that the disk does not tell.
     copy_index(git, &index, true)?;
+    // Made again, they lose the flags that tell Git not to look at the disk.
+    let staged = staged(git)?;
+    let known = files
+        .iter()
+        .filter_map(|path| Some((path, staged.get(path)?)));
+    let known: String = known
+        .map(|(path, (mode, object))| format!("{mode} {object}\t{path}\0"))
+        .collect();
+    let args = ["update-index", "-z", "--index-info"];
+    git.run_with(&args, known.as_bytes(), Some(&index))?;
     let args = [
         "update-index",
         "--info-only",
