@@ -83,6 +83,22 @@ const base = {
 };
 const update = (type, props) => ({ eventType: "session_update", update_type: type, ...props });
 
+test("separate messages of the agent are not glued", () => {
+  const chunk = (text, messageId) => update("agent_message_chunk", { text, raw: messageId ? { messageId } : {} });
+  const tool = update("tool_call", { tool_call_id: "a", tool_title: "read", tool_status: "completed" });
+  const done = update("tool_call_update", { tool_call_id: "a", tool_status: "completed" });
+  const answer = (...events) => events.reduce(applyUpdate, base).response;
+  assert.equal(answer(chunk("Do"), chunk("ne.")), "Done.");
+  assert.equal(answer(tool, chunk("A")), "A");
+  assert.equal(answer(chunk("A"), tool, chunk("B"), done, chunk("C")), "A\nBC");
+  assert.equal(answer(chunk("A\n"), tool, chunk("B")), "A\nB");
+  assert.equal(answer(chunk("A", "1"), tool, chunk("B", "1"), chunk("C", "2")), "AB\nC");
+  // A token proposal that opens its own message is found.
+  const proposal = answer(chunk("Vou propor."), tool, chunk('```braid-token-proposal\n{}\n```'));
+  assert.match(proposal, /^```braid-token-proposal$/m);
+  assert.equal(responseText(proposal), "Vou propor.");
+});
+
 test("updates modify one tool and streamed code is available only after the closing fence", () => {
   let turn = applyUpdate(
     base,

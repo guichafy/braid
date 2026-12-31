@@ -45,7 +45,8 @@ fn stdio_fixture() {
         }
         if let Ok(
             script @ ("refuse-prompt" | "answer-prompt" | "empty-prompt" | "wait-for-cancel"
-            | "write-and-fail" | "answer-with-commit-block"),
+            | "write-and-fail" | "answer-with-commit-block" | "break-and-answer"
+            | "break-and-fail"),
         ) = std::env::var("BRAID_TEST_STDIO").as_deref()
         {
             let mut lines = std::io::stdin().lines();
@@ -64,12 +65,17 @@ fn stdio_fixture() {
                 if script == "write-and-fail" || script == "answer-with-commit-block" {
                     std::fs::write(cwd.join("agent.txt"), script).unwrap();
                 }
+                if script.starts_with("break-and-") {
+                    // Git can no longer read the copy.
+                    std::fs::write(cwd.join(".git"), "gitdir: /nonexistent").unwrap();
+                }
                 if script == "answer-with-commit-block" {
+                    std::fs::write(cwd.join("key.pem"), "x").unwrap();
                     for text in ["Pronto.\n```braid-", "commit\nAdd agent file\n```\n"] {
                         println!("{}", json!({"method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}}));
                     }
                     println!("{}", json!({"id":id,"result":{"stopReason":"end_turn"}}));
-                } else if script == "refuse-prompt" || script == "write-and-fail" {
+                } else if matches!(script, "refuse-prompt" | "write-and-fail" | "break-and-fail") {
                     println!("{}", json!({"id":id,"error":{"code":-32000,"message":"scripted failure"}}));
                 } else if script == "empty-prompt" {
                     let update = |update| println!("{}", json!({"method":"session/update","params":{"sessionId":"session","update":update}}));
@@ -79,7 +85,7 @@ fn stdio_fixture() {
                     update(json!({"sessionUpdate":"tool_call","toolCallId":"read","title":"Read","kind":"read","status":"completed"}));
                     update(thought());
                     println!("{}", json!({"id":id,"error":{"code":-32021,"message":"The model ended its turn without a response. Send a message to continue."}}));
-                } else if script == "answer-prompt" {
+                } else if script == "answer-prompt" || script == "break-and-answer" {
                     println!("{}", json!({"id":id,"result":{"stopReason":"end_turn"}}));
                 } else {
                     while !next().unwrap().contains("session/cancel") {}

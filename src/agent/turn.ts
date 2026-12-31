@@ -18,6 +18,9 @@ export interface Turn {
   tools: { id: string; title: string; status: string }[];
   files: string[];
   plan: { content: string; status: string }[];
+  /** The message of the last text, and whether a tool was called since; only while it arrives. */
+  messageId?: string;
+  afterTool?: boolean;
   /** Orders turns across the two chats while the app is open; the history does not keep it. */
   sentAt?: number;
   result?: AgentResult;
@@ -49,8 +52,16 @@ export function applyUpdate(turn: Turn, event: AcpUiEvent): Turn {
   }
   if (event.eventType !== "session_update") return turn;
   switch (event.update_type) {
-    case "agent_message_chunk":
-      return { ...turn, response: turn.response + (event.text ?? "") };
+    case "agent_message_chunk": {
+      const text = event.text ?? "";
+      if (!text) return turn;
+      const id = event.raw?.messageId;
+      const messageId = typeof id === "string" ? id : undefined;
+      const newMessage = messageId && turn.messageId ? messageId !== turn.messageId : turn.afterTool;
+      // Glued to the last message, a fence that opens this one would not be one.
+      const gap = newMessage && turn.response && !turn.response.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
+      return { ...turn, response: turn.response + gap + text, messageId, afterTool: false };
+    }
     case "plan": {
       const entries = event.raw?.entries;
       if (!Array.isArray(entries)) return turn;
@@ -71,7 +82,7 @@ export function applyUpdate(turn: Turn, event: AcpUiEvent): Turn {
         title: event.tool_title || tools[i]?.title || id,
         status: event.tool_status || tools[i]?.status || "pending",
       };
-      return { ...turn, tools };
+      return { ...turn, tools, afterTool: turn.afterTool || event.update_type === "tool_call" };
     }
     default:
       return turn;

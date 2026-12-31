@@ -546,10 +546,13 @@ async function codexLogin(home) {
     const { stopReason } = await agent.rpc("session/prompt", { sessionId, prompt: [{ type: "text", text: "Responda apenas: ok" }] });
     const answered = stopReason === "end_turn" && agent.text.trim() !== "";
     report(answered ? "PASSOU" : "FALHOU", "Codex, login", answered ? "a sessão respondeu depois do login" : "a sessão não respondeu depois do login");
-    if (!answered) return;
+    return answered;
   } finally {
     agent.stop();
   }
+}
+
+async function checkCodexPush(home) {
   reportPush("Codex", await codexPush(home, false), await codexPush(home, true));
 }
 
@@ -611,7 +614,14 @@ async function main() {
   }
   adapters = join(prefix, "node_modules/@agentclientprotocol");
 
-  if (flag) return limited("Codex, login", LOGIN_LIMIT, () => codexLogin(resolve(folder)));
+  if (flag) {
+    const home = resolve(folder);
+    let answered = false;
+    await limited("Codex, login", LOGIN_LIMIT, async () => { answered = await codexLogin(home); });
+    // Its own time: the person may spend all of the other one signing in.
+    if (answered) await limited("Codex, git push", LOGIN_LIMIT, () => checkCodexPush(home));
+    return;
+  }
   const agents = [["Claude Code", "claude", checkClaude], ["Codex", "codex", checkCodex], ["Devin", "devin", checkDevin],
     // Two requests with a real model, one after the other.
     ["Devin, git push", "devin", checkDevinPush, LOGIN_LIMIT]];

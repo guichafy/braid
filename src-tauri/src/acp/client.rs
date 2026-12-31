@@ -368,13 +368,34 @@ struct Turn {
     tools: HashMap<String, ToolCall>,
     /// The end of the answer, for the commit of a task. Never logged or saved.
     answer: String,
+    /// The message of the last text, and whether a tool was called since, to tell messages apart.
+    message_id: Option<String>,
+    after_tool: bool,
 }
 
 impl Turn {
     fn record(&mut self, update: &Value) {
+        self.after_tool |= update["sessionUpdate"] == "tool_call";
         if update["sessionUpdate"] == "agent_message_chunk" {
-            self.answer
-                .push_str(update["content"]["text"].as_str().unwrap_or_default());
+            let text = update["content"]["text"].as_str().unwrap_or_default();
+            if text.is_empty() {
+                return;
+            }
+            let id = update["messageId"].as_str();
+            let new_message = match (self.message_id.as_deref(), id) {
+                (Some(last), Some(id)) => last != id,
+                _ => self.after_tool,
+            };
+            // Glued to the last message, a block that opens this one would not be read.
+            if new_message
+                && !self.answer.is_empty()
+                && !self.answer.ends_with('\n')
+                && !text.starts_with('\n')
+            {
+                self.answer.push('\n');
+            }
+            (self.message_id, self.after_tool) = (id.map(str::to_owned), false);
+            self.answer.push_str(text);
             let mut cut = self.answer.len().saturating_sub(ANSWER_TAIL);
             while !self.answer.is_char_boundary(cut) {
                 cut += 1;
@@ -1929,6 +1950,12 @@ fn handle_session_update(params: &Value, emitter: &EventEmitter) {
 
     let raw = if update_type == "plan" {
         json!({"entries": update["entries"]})
+    } else if let (true, Some(id)) = (
+        update_type == "agent_message_chunk",
+        update["messageId"].as_str(),
+    ) {
+        // The chat joins the chunks, and needs to know where another message starts.
+        json!({"messageId": id})
     } else {
         json!({})
     };
@@ -1947,6 +1974,65 @@ fn handle_session_update(params: &Value, emitter: &EventEmitter) {
 mod tests {
     use super::*;
     use crate::acp::protocol::PermissionMode;
+
+    fn chunk(text: &str, message: Option<&str>) -> Value {
+        let mut update =
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
+        if let Some(message) = message {
+            update["messageId"] = message.into();
+        }
+        update
+    }
+
+    #[test]
+    fn separate_messages_of_the_agent_are_not_glued() {
+        let tool = json!({"sessionUpdate": "tool_call", "toolCallId": "a"});
+        let done = json!({"sessionUpdate": "tool_call_update", "toolCallId": "a"});
+        let answer = |updates: &[Value]| {
+            let mut turn = Turn::default();
+            updates.iter().for_each(|update| turn.record(update));
+            turn.answer
+        };
+        // Without ids, what tells a new message is a tool call. Never inside one message.
+        assert_eq!(answer(&[chunk("Do", None), chunk("ne.", None)]), "Done.");
+        assert_eq!(answer(&[tool.clone(), chunk("A", None)]), "A");
+        assert_eq!(
+            answer(&[chunk("A", None), tool.clone(), chunk("B", None), done, chunk("C", None)]),
+            "A\nBC"
+        );
+        assert_eq!(answer(&[chunk("A\n", None), tool.clone(), chunk("B", None)]), "A\nB");
+        // With ids, only they tell.
+        assert_eq!(
+            answer(&[chunk("A", Some("1")), tool, chunk("B", Some("1")), chunk("C", Some("2"))]),
+            "AB\nC"
+        );
+    }
+
+    #[test]
+    fn only_the_end_of_the_answer_is_kept_and_cut_at_a_character() {
+        let mut turn = Turn::default();
+        // Three bytes each, so that the limit falls inside one.
+        turn.record(&chunk(&"€".repeat(ANSWER_TAIL), None));
+        turn.record(&chunk("end", None));
+        assert!(turn.answer.len() <= ANSWER_TAIL && turn.answer.len() > ANSWER_TAIL - 3);
+        assert!(turn.answer.starts_with('€') && turn.answer.ends_with("€end"));
+    }
+
+    #[test]
+    fn the_chat_is_told_which_message_a_chunk_belongs_to() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let events = seen.clone();
+        let emitter: EventEmitter = Arc::new(move |event| events.lock().push(event));
+        for update in [chunk("a", Some("m1")), chunk("b", None)] {
+            handle_session_update(&json!({"sessionId": "s", "update": update}), &emitter);
+        }
+        let raws: Vec<Value> = seen
+            .lock()
+            .iter()
+            .map(|event| serde_json::to_value(event).unwrap()["raw"].clone())
+            .collect();
+        assert_eq!(raws, [json!({"messageId": "m1"}), json!({})]);
+    }
 
     #[test]
     fn a_home_set_for_the_agent_is_the_one_that_is_isolated() {

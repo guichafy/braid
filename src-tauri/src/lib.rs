@@ -1883,7 +1883,7 @@ async fn send_prompt(
         false => None,
     };
     if let Some(task) = &mut task {
-        warnings.append(&mut task.warnings);
+        warnings.extend(task.warnings.iter().cloned());
         enriched_prompt.push_str(&task.prompt);
     }
     // A task has its commits in place of the restore point.
@@ -1917,6 +1917,7 @@ async fn send_prompt(
         },
         None => None,
     };
+    let mut not_committed = false;
     let finished = task.and_then(|before| {
         let answer = result.as_ref().ok().and_then(|r| r["braidAnswer"].as_str());
         let answer = answer.unwrap_or_default();
@@ -1929,6 +1930,7 @@ async fn send_prompt(
                 Some(finished)
             }
             Err(error) => {
+                not_committed = true;
                 warnings.push(format!(
                     "Não foi possível salvar as alterações em um commit da tarefa. {error}"
                 ));
@@ -1938,6 +1940,7 @@ async fn send_prompt(
     });
     // With something to tell about the project, a failed request is still answered.
     let told = checkpoint.is_some()
+        || not_committed
         || finished
             .as_ref()
             .is_some_and(|f| f.request.is_some() || f.warning.is_some());

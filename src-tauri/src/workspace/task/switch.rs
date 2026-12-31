@@ -217,6 +217,7 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     }
     resolve_cross_file_references(&mut ws.documents);
     repository.apply(ws);
+    ws.unsaved_by_request.clear();
     ws.task = task;
     Ok(warnings)
 }
