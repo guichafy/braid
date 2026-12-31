@@ -51,6 +51,7 @@ export function CheckpointCard({ point }: { point: CodeCheckpoint }) {
   );
 }
 
+/** The bar of an experiment that the person already has. Tasks took its place, and Braid makes no new ones. */
 export function CodeExperiment({ active, busy, onSwitch, onActive }: {
   active: boolean;
   busy: boolean;
@@ -92,11 +93,10 @@ export function CodeExperiment({ active, busy, onSwitch, onActive }: {
         setError("O worktree mudou. Confira o experimento novamente.");
         return;
       }
-      const start = status?.resume ? "Retomar experimento" : "Experimentar em worktree isolado";
       const fromOrigin = action === "discard" && review.resume;
-      const labels = { start, apply: "Aplicar no projeto original", discard: failure ? "Descartar sem revisão" : "Descartar worktree" };
+      const labels = { start: "Retomar experimento", apply: "Aplicar no projeto original", discard: failure ? "Descartar sem revisão" : "Descartar worktree" };
       const details = action === "start"
-        ? "Uma sessão separada usará uma cópia dos arquivos locais e dos perfis de Design System em um worktree privado. Dependências, arquivos de ambiente, links, arquivos .fig e saídas de compilação ficam de fora. Use Rodar projeto para preparar o servidor nesse ambiente."
+        ? "O Braid passa a usar a cópia do experimento, com as alterações que ela já tem. A pasta original fica como está. Use Rodar projeto para iniciar o servidor na cópia."
         : action === "apply"
           ? "Aplicar os arquivos abaixo na pasta original e excluir o worktree? Alterações posteriores nos mesmos arquivos bloqueiam a operação."
           : failure
@@ -118,29 +118,21 @@ export function CodeExperiment({ active, busy, onSwitch, onActive }: {
     finally { if (mounted.current) setPending(false); }
   }
 
-  if (!active || (!status?.available && !error)) return null;
+  const exists = status?.active || status?.resume;
+  if (!active || (!exists && !error)) return null;
   return (
     <div className="agent-root shrink-0 flex-col">
-      <div className="agent-bar flex-wrap text-xs" aria-label="Experimento de Tarefas">
-        {pending ? <LoaderCircle className="animate-spin" /> : <GitBranch />}
-        {status?.active ? (
-          <>
-            <strong className="text-accent">Worktree isolado</strong>
-            <button className="ml-auto" disabled={busy || pending} onClick={() => void change("apply")}>Aplicar no projeto original</button>
-            <button disabled={busy || pending} onClick={() => void change("discard")}>Descartar worktree</button>
-          </>
-        ) : status?.available ? (
-          <>
-            <span>Pontos de restauração ativos</span>
-            <button className="ml-auto" disabled={busy || pending} onClick={() => void change("start")}>
-              {status.resume ? "Retomar experimento" : "Experimentar em worktree isolado"}
-            </button>
-            {status.resume && (
-              <button disabled={busy || pending} onClick={() => void change("discard")}>Descartar worktree</button>
-            )}
-          </>
-        ) : null}
-      </div>
+      {exists && (
+        <div className="agent-bar flex-wrap text-xs" aria-label="Experimento de Tarefas">
+          {pending ? <LoaderCircle className="animate-spin" /> : <GitBranch />}
+          {status.active && <strong className="text-accent">Worktree isolado</strong>}
+          <span>As tarefas substituíram os experimentos.</span>
+          {status.active
+            ? <button className="ml-auto" disabled={busy || pending} onClick={() => void change("apply")}>Aplicar no projeto original</button>
+            : <button className="ml-auto" disabled={busy || pending} onClick={() => void change("start")}>Retomar experimento</button>}
+          <button disabled={busy || pending} onClick={() => void change("discard")}>Descartar worktree</button>
+        </div>
+      )}
       {error && <p role="alert" className="p-2 text-xs text-warning">{error}</p>}
     </div>
   );

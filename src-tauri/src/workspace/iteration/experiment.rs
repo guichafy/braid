@@ -1,12 +1,7 @@
-//! Create a real detached linked worktree from the eligible working files.
-//! We own its bare repository and index. The source's .git file, config, hooks,
-//! attributes, remotes, refs and object store are never consulted by Git.
+//! What a person can still do with the private worktree that an older Braid made: resume it, apply
+//! it and discard it. Tasks took its place, so nothing here makes a new one, and nothing here runs Git.
 use super::*;
 use crate::workspace::{sync::WorkspaceUpdate, task::switch::no_open_task, Repository};
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
 use tauri::AppHandle;
 
 pub(crate) fn base() -> AppResult<PathBuf> {
@@ -15,7 +10,7 @@ pub(crate) fn base() -> AppResult<PathBuf> {
     Ok(storage.canonicalize()?)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct Origin {
     id: String,
     repo: PathBuf,
@@ -29,114 +24,20 @@ struct Experiment {
     identity: String,
 }
 
-fn git_failed() -> AppError {
-    invalid("Não foi possível criar o worktree privado. Confira a instalação local do Git.")
-}
-
-fn create_git(root: &Path, dir: &Path, id: &str) -> AppResult<Snapshot> {
-    let (binary, path) = crate::dev_server::runner::resolve_binary_outside_repo("git", root)
-        .map_err(|_| git_failed())?;
-    let git = |args: &[&str]| {
-        let mut cmd = Command::new(&binary);
-        cmd.current_dir(dir)
-            .env_clear()
-            .env("PATH", &path)
-            .env("HOME", dir)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", dir.join("no-config"))
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_ATTR_NOSYSTEM", "1")
-            .args([
-                "-c",
-                "core.hooksPath=disabled-hooks",
-                "-c",
-                "core.fsmonitor=false",
-                "-c",
-                "gc.auto=0",
-                "-c",
-                "maintenance.auto=false",
-                "-c",
-                "protocol.allow=never",
-            ])
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        if let Some(system) = std::env::var_os("SystemRoot") {
-            cmd.env("SystemRoot", system);
-        }
-        cmd
-    };
-    let run = |args: &[&str]| -> AppResult<()> {
-        if !git(args).status().map_err(|_| git_failed())?.success() {
-            return Err(git_failed());
-        }
-        Ok(())
-    };
-    run(&[
-        "init",
-        "--bare",
-        "--template=",
-        "--initial-branch=source",
-        "mirror",
-    ])?;
-    let mut child = git(&["--git-dir=mirror", "fast-import", "--quiet", "--done"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|_| git_failed())?;
-    let result = (|| -> AppResult<Snapshot> {
-        let mut stdin = child.stdin.take().ok_or_else(git_failed)?;
-        // Every path is a quoted string, every payload has an exact byte count.
-        // No filters, clean drivers or repository-defined commands are involved.
-        stdin.write_all(
-            b"commit refs/heads/source\ncommitter Braid <local@invalid> 1 +0000\ndata 5\nStart\n",
-        )?;
-        let tree = snapshot::scan(Scope::Experiment, root, |rel, version, bytes| {
-            let mode = if version.mode & 0o111 != 0 {
-                "100755"
-            } else {
-                "100644"
-            };
-            let quoted = rel.replace('"', "\\\"");
-            writeln!(stdin, "M {mode} inline \"{quoted}\"\ndata {}", bytes.len())?;
-            stdin.write_all(bytes)?;
-            stdin.write_all(b"\n")?;
-            Ok(())
-        })?;
-        stdin.write_all(b"\ndone\n")?;
-        Ok(tree)
-    })();
-    if result.is_err() {
-        let _ = child.kill();
-    }
-    let exit = child.wait().map_err(|_| git_failed())?;
-    let tree = result?;
-    if !exit.success() {
-        return Err(git_failed());
-    }
-    run(&[
-        "--git-dir=mirror",
-        "worktree",
-        "add",
-        "--no-checkout",
-        "--detach",
-        id,
-        "refs/heads/source",
-    ])?;
-    run(&["-C", id, "read-tree", "--reset", "HEAD"])?;
-    let checkout = dir.join(id);
-    // The last Git invocation precedes the first project file in this tree.
-    for (name, version) in &tree {
-        let (_, bytes) = snapshot::read(Scope::Experiment, root, name)?.ok_or_else(git_failed)?;
-        snapshot::write(Scope::Experiment, &checkout, name, Some((version, &bytes)))?;
-    }
-    Ok(tree)
+fn incomplete() -> AppError {
+    invalid("Não foi possível abrir o experimento. A cópia dele está incompleta ou mudou de lugar.")
 }
 
 impl Experiment {
+    /// The one that this project already has.
     fn from_origin(storage: &Path, repo: &Path) -> AppResult<Self> {
-        let current = Self::from_dir(storage, location(storage, repo)?)?;
+        let dir = location(storage, repo)?;
+        if !dir.join("origin.json").is_file() {
+            return Err(invalid(
+                "Este projeto não tem um experimento. Para testar uma mudança à parte, crie uma tarefa.",
+            ));
+        }
+        let current = Self::from_dir(storage, dir)?;
         if current.source.repo != repo.canonicalize()? {
             return Err(invalid("O worktree pertence a outro projeto."));
         }
@@ -144,10 +45,10 @@ impl Experiment {
     }
 
     fn open(storage: &Path, checkout: &Path) -> AppResult<Self> {
-        let dir = checkout.parent().ok_or_else(git_failed)?.to_owned();
+        let dir = checkout.parent().ok_or_else(incomplete)?.to_owned();
         let current = Self::from_dir(storage, dir)?;
         if current.checkout != checkout || checkout.canonicalize()? != checkout {
-            return Err(git_failed());
+            return Err(incomplete());
         }
         Ok(current)
     }
@@ -156,14 +57,14 @@ impl Experiment {
         if dir.parent() != Some(storage) || dir.canonicalize()? != dir {
             return Err(invalid("O projeto não é um experimento do Braid."));
         }
-        let path = scoped_entry(&dir, "origin.json").map_err(|_| git_failed())?;
+        let path = scoped_entry(&dir, "origin.json").map_err(|_| incomplete())?;
         let source: Origin = serde_json::from_slice(&fs::read(path)?)?;
         let id = Uuid::parse_str(&source.id)
-            .map_err(|_| git_failed())?
+            .map_err(|_| incomplete())?
             .to_string();
-        let checkout = scoped_entry(&dir, &id).map_err(|_| git_failed())?;
+        let checkout = scoped_entry(&dir, &id).map_err(|_| incomplete())?;
         if id != source.id || !is_git_root(&checkout) {
-            return Err(git_failed());
+            return Err(incomplete());
         }
         if source.repo.starts_with(storage)
             || !is_git_root(&source.repo)
@@ -188,33 +89,6 @@ impl Experiment {
             source,
             identity,
         })
-    }
-
-    fn start(storage: &Path, repo: &Path) -> AppResult<Self> {
-        let repo = repo.canonicalize()?;
-        if !is_git_root(&repo) || repo.starts_with(storage) {
-            return Err(invalid("Escolha um repositório Git de origem."));
-        }
-        let dir = location(storage, &repo)?;
-        private(storage)?;
-        if dir.exists() {
-            return Self::from_dir(storage, dir);
-        }
-        fs::create_dir(&dir)?;
-        let result = (|| {
-            // Chat and checkpoint stores are keyed by canonical checkout path.
-            let id = Uuid::new_v4().to_string();
-            let before = create_git(&repo, &dir, &id)?;
-            replace_file(
-                &dir.join("origin.json"),
-                &serde_json::to_vec(&Origin { id, repo, before })?,
-            )?;
-            Self::from_dir(storage, dir.clone())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_dir_all(&dir);
-        }
-        result
     }
 
     fn changes(&self) -> AppResult<Vec<Delta>> {
@@ -246,7 +120,7 @@ impl Experiment {
     }
 
     fn verify_identity(&self) -> AppResult<()> {
-        let storage = self.dir.parent().ok_or_else(git_failed)?;
+        let storage = self.dir.parent().ok_or_else(incomplete)?;
         if Self::open(storage, &self.checkout)?.identity != self.identity {
             return Err(invalid(
                 "O worktree mudou. Confira o experimento novamente.",
@@ -277,14 +151,14 @@ impl Experiment {
             snapshot::apply(Scope::Experiment, &self.source.repo, &changes, |path, _| {
                 snapshot::read(Scope::Experiment, &self.checkout, path)?
                     .map(|(_, bytes)| bytes)
-                    .ok_or_else(git_failed)
+                    .ok_or_else(incomplete)
             })?;
         }
         Ok(())
     }
 
     fn cleanup(self) -> AppResult<()> {
-        // Retire only this checkout. A new one can never reuse its conversation or blobs.
+        // Retire only this checkout.
         self.verify_identity()?;
         let versions = checkpoints(&self.checkout)?;
         fs::remove_dir_all(&self.dir)?;
@@ -322,7 +196,6 @@ struct ReviewFailure {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
-    available: bool,
     active: bool,
     resume: bool,
     files: Vec<Change>,
@@ -347,10 +220,9 @@ pub(crate) fn no_experiment(storage: &Path, repo: &Path) -> AppResult<()> {
 
 fn status(storage: &Path, repo: &Path, review: bool) -> AppResult<Status> {
     let active = is_experiment(storage, repo);
-    let available = is_git_root(repo);
-    let resume = available && !active && location(storage, repo)?.join("origin.json").is_file();
+    let resume =
+        !active && is_git_root(repo) && location(storage, repo)?.join("origin.json").is_file();
     let mut status = Status {
-        available,
         active,
         resume,
         ..Status::default()
@@ -430,7 +302,7 @@ pub(crate) async fn switch_code_experiment(
     let experiment = blocking(move || {
         let storage = base()?;
         if action == Action::Start {
-            Experiment::start(&storage, &repo)
+            Experiment::from_origin(&storage, &repo)
         } else {
             Experiment::open(&storage, &repo)
         }
@@ -492,6 +364,10 @@ mod tests {
     use super::*;
     use crate::design_systems::{DesignSystemStore, PROFILES_FILE};
     use crate::workspace::WorkspaceState;
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
 
     fn project() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
@@ -502,10 +378,102 @@ mod tests {
         (temp, repo, base.join("experiments"))
     }
 
+    /// The files that Braid left on the disk when it still made experiments: a bare repository of its
+    /// own, a detached worktree of it, and the copy of the eligible files of the project.
+    fn create_git(root: &Path, dir: &Path, id: &str) -> Snapshot {
+        let (binary, path) =
+            crate::dev_server::runner::resolve_binary_outside_repo("git", root).unwrap();
+        let git = |args: &[&str]| {
+            let mut cmd = Command::new(&binary);
+            cmd.current_dir(dir)
+                .env_clear()
+                .env("PATH", &path)
+                .env("HOME", dir)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", dir.join("no-config"))
+                .env("GIT_ATTR_NOSYSTEM", "1")
+                .args(args)
+                .stdout(Stdio::null());
+            #[cfg(windows)]
+            if let Some(system) = std::env::var_os("SystemRoot") {
+                cmd.env("SystemRoot", system);
+            }
+            cmd
+        };
+        let run = |args: &[&str]| assert!(git(args).status().unwrap().success(), "{args:?}");
+        run(&[
+            "init",
+            "--bare",
+            "--template=",
+            "--initial-branch=source",
+            "mirror",
+        ]);
+        let mut child = git(&["--git-dir=mirror", "fast-import", "--quiet", "--done"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(
+                b"commit refs/heads/source\ncommitter Braid <local@invalid> 1 +0000\ndata 5\nStart\n",
+            )
+            .unwrap();
+        let tree = snapshot::scan(Scope::Experiment, root, |rel, _, bytes| {
+            writeln!(stdin, "M 100644 inline \"{rel}\"\ndata {}", bytes.len())?;
+            stdin.write_all(bytes)?;
+            stdin.write_all(b"\n")?;
+            Ok(())
+        })
+        .unwrap();
+        stdin.write_all(b"\ndone\n").unwrap();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        run(&[
+            "--git-dir=mirror",
+            "worktree",
+            "add",
+            "--quiet",
+            "--no-checkout",
+            "--detach",
+            id,
+            "refs/heads/source",
+        ]);
+        run(&["-C", id, "read-tree", "--reset", "HEAD"]);
+        for (name, version) in &tree {
+            let (_, bytes) = snapshot::read(Scope::Experiment, root, name)
+                .unwrap()
+                .unwrap();
+            let file = Some((version, bytes.as_slice()));
+            snapshot::write(Scope::Experiment, &dir.join(id), name, file).unwrap();
+        }
+        tree
+    }
+
+    /// An experiment that a person already has. The names in the record are the ones on their disk.
+    fn create(storage: &Path, repo: &Path) -> Experiment {
+        private(storage).unwrap();
+        let dir = location(storage, repo).unwrap();
+        fs::create_dir(&dir).unwrap();
+        let id = Uuid::new_v4().to_string();
+        let before = create_git(repo, &dir, &id);
+        let record = serde_json::json!({ "id": id, "repo": repo, "before": before });
+        fs::write(dir.join("origin.json"), record.to_string()).unwrap();
+        Experiment::from_origin(storage, repo).unwrap()
+    }
+
+    #[test]
+    fn a_new_experiment_is_refused() {
+        let (_temp, repo, storage) = project();
+        let error = Experiment::from_origin(&storage, &repo).err().unwrap();
+        assert!(error.to_string().contains("crie uma tarefa"), "{error}");
+        assert!(!storage.exists());
+        assert!(!status(&storage, &repo, true).unwrap().resume);
+    }
+
     #[test]
     fn tasks_are_refused_in_the_copy_of_an_experiment() {
         let (_temp, repo, storage) = project();
-        let work = Experiment::start(&storage, &repo).unwrap();
+        let work = create(&storage, &repo);
         let error = no_experiment(&storage, &work.checkout).unwrap_err();
         assert!(error.to_string().contains("descarte o experimento"), "{error}");
         no_experiment(&storage, &repo).unwrap();
@@ -519,7 +487,7 @@ mod tests {
         profiles.save_to_path(&repo).unwrap();
         fs::write(repo.join(".braid/other.json"), "unrelated").unwrap();
         let original = fs::read(repo.join(PROFILES_FILE)).unwrap();
-        let work = Experiment::start(&storage, &repo).unwrap();
+        let work = create(&storage, &repo);
         assert_eq!(
             fs::read(work.checkout.join(PROFILES_FILE)).unwrap(),
             original
@@ -561,7 +529,7 @@ mod tests {
             b"unrelated"
         );
 
-        let next = Experiment::start(&storage, &repo).unwrap();
+        let next = create(&storage, &repo);
         profiles.save_to_path(&next.checkout).unwrap();
         let revision = next.revision(&next.changes().unwrap()).unwrap();
         next.finish(&revision, Action::Discard).unwrap();
@@ -573,7 +541,7 @@ mod tests {
     #[test]
     fn invalid_or_linked_profiles_cannot_be_applied_or_restored_through_checkpoints() {
         let (_temp, repo, storage) = project();
-        let work = Experiment::start(&storage, &repo).unwrap();
+        let work = create(&storage, &repo);
         let profile = DesignSystemStore::default()
             .save_to_path(&work.checkout)
             .unwrap();
@@ -606,9 +574,9 @@ mod tests {
         let (_temp, repo, storage) = project();
         let profile = DesignSystemStore::default().save_to_path(&repo).unwrap();
         let original = fs::read(&profile).unwrap();
-        let checkout = Experiment::start(&storage, &repo).unwrap().checkout;
+        let checkout = create(&storage, &repo).checkout;
         fs::write(checkout.join(PROFILES_FILE), b"{").unwrap();
-        let resumed = Experiment::start(&storage, &repo).unwrap();
+        let resumed = Experiment::from_origin(&storage, &repo).unwrap();
         assert!(Repository::load(resumed.checkout).is_err());
         let review = status(&storage, &repo, true).unwrap();
         assert!(review.resume && !review.active && review.revision.is_none());
@@ -627,7 +595,7 @@ mod tests {
         assert!(!checkout.exists());
         assert_eq!(fs::read(&profile).unwrap(), original);
 
-        let next = Experiment::start(&storage, &repo).unwrap();
+        let next = create(&storage, &repo);
         assert!(discard(&token, Action::DiscardWithoutReview).is_err());
         let reviewed = status(&storage, &repo, true).unwrap().revision.unwrap();
         fs::write(next.checkout.join("demo.tsx"), "newer").unwrap();
@@ -642,7 +610,7 @@ mod tests {
     #[test]
     fn oversized_worktree_can_only_be_discarded_with_its_own_explicit_confirmation() {
         let (_temp, repo, storage) = project();
-        let work = Experiment::start(&storage, &repo).unwrap();
+        let work = create(&storage, &repo);
         let path = work.checkout.clone();
         let revision = work.revision(&work.changes().unwrap()).unwrap();
         fs::write(path.join("demo.tsx"), "experiment").unwrap();
@@ -670,7 +638,7 @@ mod tests {
         resumed.cleanup().unwrap();
         assert!(!path.exists());
         assert_eq!(fs::read(repo.join("demo.tsx")).unwrap(), b"original");
-        let next = Experiment::start(&storage, &repo).unwrap();
+        let next = create(&storage, &repo);
         assert!(next.finish(&token, Action::DiscardWithoutReview).is_err());
         // A stale cleanup must never remove a later experiment in the same storage folder.
         assert!(work.cleanup().is_err());
@@ -678,37 +646,19 @@ mod tests {
     }
 
     #[test]
-    fn detached_private_worktree_uses_dirty_bytes_without_reading_git_config_and_requires_fresh_review(
-    ) {
+    fn applying_requires_a_fresh_review_and_keeps_the_git_data_of_the_project() {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().canonicalize().unwrap();
         let repo = base.join("project");
         let storage = base.join("experiments");
-        fs::create_dir_all(repo.join(".git/hooks")).unwrap();
-        fs::write(
-            repo.join(".git/config"),
-            b"invalid config that Git would reject",
-        )
-        .unwrap();
+        fs::create_dir_all(repo.join(".git")).unwrap();
         fs::write(repo.join(".git/HEAD"), b"keep").unwrap();
         fs::write(repo.join(".git/index"), b"staged").unwrap();
         fs::write(repo.join(".gitattributes"), b"* filter=custom").unwrap();
         fs::write(repo.join("app file.tsx"), b"dirty").unwrap();
         fs::write(repo.join("arquivo ç.json"), b"{}").unwrap();
         fs::write(repo.join(".env"), b"skip").unwrap();
-        let work = Experiment::start(&storage, &repo).unwrap();
-        assert!(work.checkout.join(".git").is_file());
-        assert!(work
-            .dir
-            .join("mirror/worktrees")
-            .join(&work.source.id)
-            .join("index")
-            .is_file());
-        assert_eq!(
-            fs::read(work.checkout.join("app file.tsx")).unwrap(),
-            b"dirty"
-        );
-        assert!(!work.checkout.join(".env").exists());
+        let work = create(&storage, &repo);
         assert!(work.changes().unwrap().is_empty());
         fs::write(work.checkout.join("app file.tsx"), b"experiment").unwrap();
         let revision = work.revision(&work.changes().unwrap()).unwrap();
@@ -724,10 +674,11 @@ mod tests {
         assert_eq!(fs::read(repo.join(".git/HEAD")).unwrap(), b"keep");
         assert_eq!(fs::read(repo.join(".git/index")).unwrap(), b"staged");
         assert_eq!(fs::read(repo.join("new.tsx")).unwrap(), b"new");
+        assert_eq!(fs::read(repo.join(".env")).unwrap(), b"skip");
     }
 
     #[test]
-    fn experiments_resume_then_discard_without_reusing_a_session() {
+    fn an_existing_one_can_be_resumed_applied_and_discarded() {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().canonicalize().unwrap();
         let repo = base.join("project");
@@ -735,17 +686,19 @@ mod tests {
         fs::create_dir_all(&repo).unwrap();
         fs::write(repo.join(".git"), b"linked worktree marker").unwrap();
         fs::write(repo.join("page.tsx"), "original").unwrap();
-        let first = Experiment::start(&storage, &repo).unwrap();
+        let first = create(&storage, &repo);
         let first_path = first.checkout.clone();
         fs::write(first.checkout.join("page.tsx"), "experiment").unwrap();
-        let resumed = Experiment::start(&storage, &repo).unwrap();
+        assert!(status(&storage, &repo, false).unwrap().resume);
+        let resumed = Experiment::from_origin(&storage, &repo).unwrap();
         assert_eq!(first_path, resumed.checkout);
+        assert!(status(&storage, &first_path, false).unwrap().active);
         let revision = resumed.revision(&resumed.changes().unwrap()).unwrap();
         resumed.finish(&revision, Action::Discard).unwrap();
         resumed.cleanup().unwrap();
         assert!(!first_path.exists());
         assert_eq!(fs::read(repo.join("page.tsx")).unwrap(), b"original");
-        let second = Experiment::start(&storage, &repo).unwrap();
+        let second = create(&storage, &repo);
         assert_ne!(first_path, second.checkout);
         fs::write(second.checkout.join("page.tsx"), "experiment").unwrap();
         assert!(second.finish(&revision, Action::Apply).is_err());
@@ -757,6 +710,15 @@ mod tests {
             let revision = second.revision(&second.changes().unwrap()).unwrap();
             assert!(second.finish(&revision, Action::Apply).is_err());
             assert!(repo.join("page.tsx").is_file());
+            fs::remove_file(second.checkout.join("page.tsx")).unwrap();
         }
+        fs::write(second.checkout.join("page.tsx"), "applied").unwrap();
+        let resumed = Experiment::from_origin(&storage, &repo).unwrap();
+        let revision = resumed.revision(&resumed.changes().unwrap()).unwrap();
+        resumed.finish(&revision, Action::Apply).unwrap();
+        resumed.cleanup().unwrap();
+        assert_eq!(fs::read(repo.join("page.tsx")).unwrap(), b"applied");
+        assert!(!second.checkout.exists());
+        assert!(!status(&storage, &repo, false).unwrap().resume);
     }
 }

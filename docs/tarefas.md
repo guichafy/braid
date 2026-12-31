@@ -125,5 +125,6 @@ Cada tarefa fica na pasta de dados do app, em `dev.braid.app/tasks-v1/<id>/`: o 
 - O Git LFS é aceito, mas um arquivo que não está neste computador fica como ponteiro.
 - Um arquivo salvo no exato instante em que o Git grava a pasta pode se perder, como em qualquer `git merge`.
 - Um cherry-pick ou um merge que você começou em um terminal precisa ser terminado lá.
-- Dentro de uma tarefa não há **Restaurar ponto anterior** nem experimento em worktree isolado.
+- Dentro de uma tarefa não há **Restaurar ponto anterior**.
+- As tarefas substituíram os experimentos em worktree isolado. Na cópia de um [experimento que você já tem](iteracao-em-code.md#experimentos-que-você-já-tem), não há tarefas: aplique ou descarte o experimento antes.
 - Nada vai para o GitHub: o resultado fica na sua branch local.

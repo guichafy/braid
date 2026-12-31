@@ -18,7 +18,7 @@ pub(super) enum Scope {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub(super) struct Version {
     hash: String,
-    pub mode: u32,
+    mode: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

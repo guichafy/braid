@@ -1626,8 +1626,8 @@ export function installTauri() {
         case "code_experiment_status": {
           const reviewFailure = args.review && window.experimentReviewError
             ? { reason: window.experimentReviewError, discardToken: "discard-only" } : null;
-          if (workspace.task) return { available: false, active: false, resume: false, files: [], revision: null, reviewFailure: null };
-          return { available: !!window.gitEnabled, active: !!window.experiment, resume: !!window.resumeExperiment,
+          if (workspace.task) return { active: false, resume: false, files: [], revision: null, reviewFailure: null };
+          return { active: !!window.experiment, resume: !!window.resumeExperiment,
             files: args.review && !reviewFailure ? window.experimentFiles ?? [] : [],
             revision: args.review && !reviewFailure ? "reviewed" : null, reviewFailure };
         }
@@ -1636,8 +1636,9 @@ export function installTauri() {
           const recovery = args.action === "discardWithoutReview";
           if (!args.confirmed || (args.action !== "start" && (recovery !== !!window.experimentReviewError
             || args.revision !== (recovery ? "discard-only" : "reviewed")))) break;
-          if (args.action === "start" && window.resumeExperiment && window.experimentReviewError) {
-            throw window.experimentReviewError;
+          if (args.action === "start") {
+            if (!window.resumeExperiment) throw "Invalid input: Este projeto não tem um experimento. Para testar uma mudança à parte, crie uma tarefa.";
+            if (window.experimentReviewError) throw window.experimentReviewError;
           }
           if (args.fromOrigin) {
             if (!window.resumeExperiment || !["discard", "discardWithoutReview"].includes(args.action)) break;

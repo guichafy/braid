@@ -460,7 +460,7 @@ test("a request for permission of Designer is not of the conversation of Tarefas
 });
 
 test("an experiment has only the conversation", async ({ page }) => {
-  await page.evaluate(() => { window.gitEnabled = window.confirmAnswer = true; });
+  await page.evaluate(() => { window.resumeExperiment = window.confirmAnswer = true; });
   const alone = async () => {
     await expect(page.getByText("Worktree isolado", { exact: true })).toBeVisible();
     await expect(chat(page)).toBeVisible();
@@ -468,7 +468,7 @@ test("an experiment has only the conversation", async ({ page }) => {
     await expect(back(page)).toHaveCount(0);
   };
   await toTasks(page);
-  await button(page, "Experimentar em worktree isolado").click();
+  await button(page, "Retomar experimento").click();
   await alone();
   await openDesigner(page);
   await toTasks(page);
@@ -478,7 +478,7 @@ test("an experiment has only the conversation", async ({ page }) => {
   await expect(row(page, "Corrigir login")).toBeVisible();
 
   // Braid was closed with the experiment open.
-  await page.addInitScript(() => { window.gitEnabled = window.experiment = true; });
+  await page.addInitScript(() => { window.experiment = true; });
   await page.reload();
   await button(page, "Abrir projeto").click();
   await alone();
