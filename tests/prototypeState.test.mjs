@@ -60,6 +60,24 @@ test("prototype variables, alias bindings and if / else if / else only affect th
   assert.deepEqual(doc, before);
 });
 
+test("a decimal of the file, which has 32 bits, is the number that the person typed", () => {
+  const file = structuredClone(doc);
+  const count = (value) => { file.variables[0].value = value; return file; };
+  const equals = (a, b) => link(conditional({ condition: expr("EQUALS", a, b), actions: [navigate(7)] }, { actions: [navigate(8)] }));
+  const goesTo = (test) => executeActions(file, test).navigations[0].destinationId;
+  count(Math.fround(19.9));
+  assert.equal(goesTo(equals(alias(10), number(19.9))), "1:7");
+  assert.equal(shownScreen(file, setVariable(start("1:2"), file, "1:10", Math.fround(4.7))).children[1].text.characters, "4.7");
+  assert.equal(inspectState(file)[0].variables[0].value, 19.9);
+  assert.equal(goesTo(equals(alias(10), number(19.91))), "1:8");
+  // The person types the value in the player, and the condition comes from the file.
+  const typed = setVariable(start("1:2"), file, "1:10", 0.1).local;
+  assert.equal(executeActions(file, equals(alias(10), number(Math.fround(0.1))), typed).navigations[0].destinationId, "1:7");
+  assert.equal(goesTo(equals(expr("ADDITION", number(0.1), number(0.2)), number(0.3))), "1:7");
+  // A whole number stays as it is, also when it has more digits than the file can hold.
+  assert.equal(inspectState(count(123456789))[0].variables[0].value, 123456789);
+});
+
 test("legacy Kiwi variable fields, nested expressions and sequential assignments", () => {
   const change = { connectionType: "SET_VARIABLE", targetVariableID: guid(13), targetVariableValue: { boolValue: true } };
   const result = executeActions(doc, link(change, increment, set(10, expr("TERNARY", alias(13),

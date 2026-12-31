@@ -15,8 +15,9 @@ export const SCROLL_TO = "SCROLL_TO";
 /** The player only shows the address. Opening it is up to the person. */
 const OPEN_URL = "URL";
 export const SCREEN_ACTIONS = [NAVIGATE, OVERLAY, SWAP_OVERLAY];
+const NAVIGATIONS = [...SCREEN_ACTIONS, BACK, CLOSE, SCROLL_TO];
 /** Triggers that end with the gesture. Figma goes back when the pointer leaves or is released. */
-const TEMPORARY = ["ON_HOVER", "ON_PRESS"];
+export const TEMPORARY = ["ON_HOVER", "ON_PRESS"];
 const KEY_DOWN = "ON_KEY_DOWN";
 const TRIGGERS = [...TEMPORARY, KEY_DOWN, "ON_CLICK", "MOUSE_ENTER", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP", "DRAG", "AFTER_TIMEOUT"];
 /** Figma waits 800 ms by default. The minimum keeps variants without a wait from freezing the app. */
@@ -101,11 +102,11 @@ export function startingScreen(doc: Pages, selectedId: string | null): string | 
   return starts[0]?.screenId ?? selected?.id ?? screensOf(doc)[0]?.id ?? null;
 }
 
-/** Links the editor can change and the player can run. The other Figma actions are only preserved. */
+/** Links the editor can change and the player can run. A list can also have other Figma actions, which are only preserved. */
 export function isEditable(link: PrototypeLink): boolean {
   if (link.trigger === KEY_DOWN) return false;
   if (link.action === SWAP) return TRIGGERS.includes(link.trigger);
-  return [...SCREEN_ACTIONS, BACK, CLOSE, SCROLL_TO].includes(link.action) && TRIGGERS.includes(link.trigger) && !TEMPORARY.includes(link.trigger);
+  return (NAVIGATIONS.includes(link.action) || hasStateActions(link)) && TRIGGERS.includes(link.trigger) && !TEMPORARY.includes(link.trigger);
 }
 
 /** Triggers offered for a link. Figma only starts an interval in a screen or in a variant. */
@@ -160,8 +161,8 @@ const FIGMA_ACTIONS: Record<string, string> = {
   CLOSE: "Fechar overlay",
   URL: "Abrir link",
   SET_VARIABLE: "Definir variável",
-  SET_VARIABLE_MODE: "Trocar modo de variável",
-  CONDITIONAL: "Ação condicional",
+  SET_VARIABLE_MODE: "Trocar modo",
+  CONDITIONAL: "Condição",
   MULTIPLE: "Várias ações",
 };
 

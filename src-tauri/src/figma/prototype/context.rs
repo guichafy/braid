@@ -3,7 +3,7 @@
 //! The request and MCP use this same description. It never carries `source`, other raw Kiwi fields or
 //! addresses. Everything written in the file is data, so it is shortened and always leaves as JSON.
 
-use super::{find_in, guid_to_string, page_screens, screens, PrototypeLink, EDITABLE, TIMEOUT};
+use super::{find_in, id_of, page_screens, screens, PrototypeLink, EDITABLE, TIMEOUT};
 use crate::figma::ir_outline::one_line;
 use crate::figma::parser::{find_node, FigNode, ParsedFigDocument, RgbaColor};
 use parking_lot::Mutex;
@@ -315,11 +315,6 @@ fn scrolling(node: &FigNode) -> Option<Value> {
         }
     }
     Some(out)
-}
-
-/// Kiwi keeps an ID alone or inside `guid`.
-fn id_of(value: &Value) -> Option<String> {
-    guid_to_string(value.get("guid").unwrap_or(value))
 }
 
 struct File<'a> {

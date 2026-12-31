@@ -4,6 +4,10 @@ import { installTauri } from "./tauri.mjs";
 const button = (container, name) => container.getByRole("button", { name, exact: true });
 const panel = (page) => page.getByRole("complementary", { name: "Inspetor de propriedades" });
 const layer = (page, name) => page.getByRole("complementary").first().getByText(name, { exact: true }).first();
+const review = async (page, view) => {
+  const dir = process.env.BRAID_STUDIO_SCREENSHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/grid-prototype-${page.viewportSize().width}-${view}.png`, animations: "disabled" });
+};
 const player = (page) => page.getByRole("dialog", { name: "Reprodução do protótipo" });
 
 function installControls() {
@@ -551,11 +555,6 @@ test("hovering a bound variant keeps working after a variable action and gives w
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(0);
 });
 
-const review = async (page, view) => {
-  const dir = process.env.BRAID_STUDIO_SCREENSHOTS;
-  if (dir) await page.screenshot({ path: `${dir}/state-${page.viewportSize().width}-${view}.png`, animations: "disabled" });
-};
-
 test("the state panel tests a branch, switches a mode, explains a cancelled sequence and restores the values", async ({ page }) => {
   await page.evaluate(() => {
     const doc = window.prototypeDocument;
@@ -623,7 +622,7 @@ test("the state panel tests a branch, switches a mode, explains a cancelled sequ
   await go.click();
   await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toBeVisible();
   await expect(state.getByRole("list", { name: "Overlays abertos" }).getByRole("listitem")).toHaveText(["Confirmação"]);
-  await expect(recent).toHaveText(["Continuar · Ação condicional"]);
+  await expect(recent).toHaveText(["Continuar · Condição"]);
   await review(page, "panel");
   await button(dialog, "Voltar").click();
   await expect(state.getByRole("list", { name: "Overlays abertos" })).toHaveCount(0);
@@ -632,7 +631,7 @@ test("the state panel tests a branch, switches a mode, explains a cancelled sequ
   const counter = dialog.getByRole("button", { name: /^Contador/ });
   const divide = dialog.getByRole("button", { name: /^Dividir/ });
   await divide.click();
-  await expect(recent.first()).toHaveText("Dividir · Ação condicionalCancelada. Divisão por zero.");
+  await expect(recent.first()).toHaveText("Dividir · CondiçãoCancelada. Divisão por zero.");
   await divide.click();
   await expect(recent).toHaveCount(2);
   const count = field("count");
@@ -921,4 +920,221 @@ test("typing in a bound field and dragging a bound slider keep the recalculated 
   await page.evaluate(() => window.answers[2](60));
   await expect.poll(top).toBe(saved + 60);
   expect(await page.evaluate(() => window.editorRequests.length)).toBe(0);
+});
+
+const guid = (localID) => ({ sessionID: 1, localID });
+const lastLink = (page) => page.evaluate(() => window.editorRequests.at(-1).ops[0].patch.interactions[0]);
+const choose = (scope, name, label) => scope.getByRole("combobox", { name, exact: true }).selectOption({ label });
+const type = async (scope, name, value) => {
+  await scope.getByRole(/^\d/.test(value) ? "spinbutton" : "textbox", { name, exact: true }).fill(value);
+  await scope.getByRole(/^\d/.test(value) ? "spinbutton" : "textbox", { name, exact: true }).press("Enter");
+};
+
+/** Another screen, and variables of every type in a collection with two modes. */
+async function openWithVariables(page, change = () => {}) {
+  await page.evaluate(() => {
+    const doc = window.prototypeDocument;
+    const [screen] = doc.pages[0].children;
+    doc.pages[0].children.push({ ...screen, id: "1:300", name: "Fim", x: 500, children: [] });
+    doc.variableCollections = [{ id: "1:71", name: "Estado", defaultModeId: "1:72", modes: [{ modeId: "1:72", name: "Claro" }, { modeId: "1:73", name: "Escuro" }] }];
+    const [count] = doc.variables;
+    doc.variables.push({ ...count, id: "1:74", name: "aberto", valueType: "BOOLEAN", value: false }, { ...count, id: "1:75", name: "nome", valueType: "STRING", value: "Ana" },
+      { ...count, id: "1:76", name: "cor", valueType: "COLOR", value: "#336699" }, { ...count, id: "theme", name: "sem ID", valueType: "FLOAT", value: 0 });
+  });
+  await page.evaluate(change);
+  await openDesigner(page, "prototype");
+  await layer(page, "Avisos").click();
+  await panel(page).getByLabel("Controle interativo").check(); // brings the changed document
+  await layer(page, "Contador").click();
+  return panel(page).getByRole("group", { name: "Ligação 1" });
+}
+
+test("builds a sequence with variables, a mode and a condition, and plays it", async ({ page }) => {
+  const link = await openWithVariables(page);
+  // The imported action uses the older fields, and it is the same as one of the form.
+  const variable = link.getByRole("combobox", { name: "Variável", exact: true });
+  await expect(variable.locator("option")).toHaveText(["count", "aberto", "nome", "cor"]);
+  await expect(link.getByRole("combobox", { name: "Operação" })).toHaveValue("ADDITION");
+  await type(link, "Valor fixo", "2");
+  const plus = (value) => ({ connectionType: "SET_VARIABLE", targetVariableID: guid(70), targetVariableValue: { expressionValue: {
+    expressionFunction: "ADDITION", expressionArguments: [
+      { dataType: "ALIAS", resolvedDataType: "FLOAT", value: { alias: { guid: guid(70) } } },
+      { dataType: "FLOAT", resolvedDataType: "FLOAT", value: { floatValue: value } }] } } });
+  expect(await lastLink(page)).toMatchObject({ id: "1:89", action: "SET_VARIABLE", source: { actions: [plus(2)] } });
+
+  await button(link, "Adicionar ação").click();
+  const second = link.getByRole("group", { name: "Ação 2", exact: true });
+  await choose(second, "Ação", "Condição");
+  const when = second.getByRole("group", { name: "Se", exact: true });
+  await choose(when, "Comparador", "é maior ou igual a");
+  await type(when, "Valor fixo", "3");
+  await button(when, "Adicionar comparação").click();
+  const other = when.getByRole("group", { name: "Comparação 2" });
+  await choose(other, "Variável", "aberto");
+  await choose(other, "Valor fixo", "Verdadeiro");
+  await choose(when, "Juntar comparações com", "Ou (pelo menos uma verdadeira)");
+  const then = second.getByRole("group", { name: "Então" });
+  await button(then, "Adicionar ação").click();
+  await expect(then.getByLabel("Destino")).toHaveValue("1:300");
+  const otherwise = second.getByRole("group", { name: "Senão" });
+  await button(otherwise, "Adicionar ação").click();
+  await choose(otherwise, "Ação", "Trocar modo");
+  await expect(otherwise.getByRole("combobox", { name: "Modo", exact: true })).toHaveValue("1:73");
+  await button(otherwise, "Adicionar ação").click();
+  const text = otherwise.getByRole("group", { name: "Ação 2" });
+  await choose(text, "Ação", "Definir variável");
+  await choose(text, "Variável", "nome");
+  await choose(text, "Operação", "Juntar ao fim");
+  await type(text, "Valor fixo", " Maria");
+  await review(page, "actions");
+
+  const alias = (localID, resolvedDataType) => ({ value: { alias: { guid: guid(localID) } }, dataType: "ALIAS", resolvedDataType });
+  const call = (expressionFunction, resolvedDataType, ...expressionArguments) =>
+    ({ value: { expressionValue: { expressionFunction, expressionArguments } }, dataType: "EXPRESSION", resolvedDataType });
+  const saved = await lastLink(page);
+  expect(saved.action).toBe("MULTIPLE");
+  expect(saved.source.actions).toEqual([plus(2), { connectionType: "CONDITIONAL", conditionalActions: [
+    { condition: call("OR", "BOOLEAN",
+      call("GREATER_THAN_OR_EQUAL", "BOOLEAN", alias(70, "FLOAT"), { value: { floatValue: 3 }, dataType: "FLOAT", resolvedDataType: "FLOAT" }),
+      call("EQUALS", "BOOLEAN", alias(74, "BOOLEAN"), { value: { boolValue: true }, dataType: "BOOLEAN", resolvedDataType: "BOOLEAN" })),
+    actions: [{ connectionType: "INTERNAL_NODE", navigationType: "NAVIGATE", transitionNodeID: guid(300) }] },
+    { actions: [{ connectionType: "SET_VARIABLE_MODE", targetVariableSetID: { guid: guid(71) }, targetVariableModeID: guid(73) },
+      { connectionType: "SET_VARIABLE", targetVariable: { id: { guid: guid(75) } }, targetVariableData: call("ADDITION", "STRING", alias(75, "STRING"),
+        { value: { textValue: " Maria" }, dataType: "STRING", resolvedDataType: "STRING" }) }] },
+  ] }]);
+
+  // The focus goes with the action, so the keyboard can keep moving it.
+  await second.getByRole("button", { name: "Mover para cima" }).first().press("Enter");
+  expect((await lastLink(page)).source.actions).toEqual([saved.source.actions[1], plus(2)]);
+  await expect(link.getByRole("group", { name: "Ação 1", exact: true }).first().getByRole("button", { name: "Mover para baixo" }).first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect((await lastLink(page)).source.actions).toEqual(saved.source.actions);
+
+  const edits = await page.evaluate(() => window.editorRequests.length);
+  await button(page, "Reproduzir").click();
+  const counter = player(page).getByRole("button", { name: /Contador/ });
+  await counter.press("Enter");
+  await expect(counter).toHaveText("2");
+  await counter.press("Enter");
+  await expect(player(page).getByRole("heading", { name: "Fim" })).toBeVisible();
+  expect(await page.evaluate(() => window.editorRequests.length)).toBe(edits);
+});
+
+test("keeps what the form cannot show, and says why nothing else fits at a limit", async ({ page }) => {
+  const link = await openWithVariables(page, () => {
+    const guid = (localID) => ({ sessionID: 1, localID });
+    const alias = (localID) => ({ value: { alias: { guid: guid(localID) } } });
+    const call = (expressionFunction, ...expressionArguments) => ({ value: { expressionValue: { expressionFunction, expressionArguments } }, kept: 1 });
+    const [screen] = window.prototypeDocument.pages[0].children;
+    const counter = screen.children.at(-1);
+    const back = { connectionType: "BACK" };
+    const deepest = Array(16).fill().reduce((inner) => ({ connectionType: "CONDITIONAL", conditionalActions: [{ actions: [inner] }] }), back);
+    counter.interactions = [{ ...counter.interactions[0], action: "MULTIPLE", source: { custom: 1, actions: [
+      { connectionType: "SET_VARIABLE", targetVariable: { id: { guid: guid(70) } }, targetVariableData: call("TERNARY", alias(74), alias(70), { value: { floatValue: 1.5 } }) },
+      { connectionType: "CONDITIONAL", conditionalActions: [{ condition: call("NOT", alias(74)), actions: [back] }, { actions: [] }] },
+      { connectionType: "UPDATE_MEDIA_RUNTIME", mediaAction: "PLAY" },
+      { connectionType: "SET_VARIABLE", targetVariable: { id: { guid: guid(76) } }, targetVariableData: { value: { colorValue: { r: 0, g: 0, b: 0, a: 0.5 } } } },
+      deepest, ...Array(122).fill(back),
+    ] } }];
+  });
+  const before = await page.evaluate(() => window.prototypeDocument.pages[0].children[0].children.at(-1).interactions[0].source);
+  const action = (n) => link.locator(":scope > ol > li").nth(n - 1);
+  await expect(action(1)).toContainText("count = se(aberto; count; 1,5)Criada no Figma. Fica preservada no arquivo.");
+  await expect(action(1).getByRole("combobox")).toHaveCount(1);
+  await expect(action(2).getByRole("group", { name: "Se", exact: true })).toContainText("não(aberto)Criada no Figma.");
+  await expect(action(3)).toContainText("Outra ação");
+  await expect(action(5).getByRole("combobox", { name: "Ação", exact: true }).last().locator("option", { hasText: "Condição" }))
+    .toHaveText("Condição (limite de 16 condições)");
+  await expect(link.locator(":scope > button")).toBeEnabled();
+  await link.locator(":scope > button").click();
+  await expect(link.locator(":scope > button")).toBeDisabled();
+  await expect(link).toContainText("Cada lista aceita até 128 ações.");
+
+  // One gesture in the color picker is a single step to undo, and the opacity stays.
+  await action(4).getByLabel("Valor fixo", { exact: true }).fill("#ff0000");
+  const request = await page.evaluate(() => window.editorRequests.at(-1));
+  expect(request.coalesceKey).toBe("link:1:88");
+  await button(action(2).getByRole("group", { name: "Então" }), "Remover ação").click();
+  await button(action(3), "Mover para cima").click();
+  const { source } = await lastLink(page);
+  expect(source.custom).toBe(1);
+  expect(source.actions.slice(0, 5)).toEqual([before.actions[0], before.actions[2],
+    { ...before.actions[1], conditionalActions: [{ ...before.actions[1].conditionalActions[0], actions: [] }, { actions: [] }] },
+    { ...before.actions[3], targetVariableData: { value: { colorValue: { r: 1, g: 0, b: 0, a: 0.5 } }, dataType: "COLOR", resolvedDataType: "COLOR" } },
+    before.actions[4]]);
+});
+
+test("link edits made before the previous answer add up, and a refused one goes back", async ({ page }) => {
+  const link = await openWithVariables(page, () => {
+    const [button] = window.prototypeDocument.pages[0].children[0].children.slice(-1);
+    button.interactions.push({ id: "1:90", trigger: "MOUSE_ENTER", action: "NAVIGATE", destinationId: "1:300", transition: "DISSOLVE", durationMs: 300,
+      easing: "LINEAR", inherited: false, source: { id: { sessionID: 1, localID: 90 }, event: { interactionType: "MOUSE_ENTER" }, actions: [
+        { connectionType: "INTERNAL_NODE", navigationType: "NAVIGATE", transitionNodeID: { sessionID: 1, localID: 300 }, transitionType: "DISSOLVE",
+          transitionDuration: 0.3, easingType: "LINEAR" }] } });
+  });
+  const second = panel(page).getByRole("group", { name: "Ligação 2" });
+  const actions = async (index) => (await page.evaluate(() => window.editorRequests.at(-1).ops[0].patch.interactions))[index].source.actions;
+  const value = (scope) => scope.getByRole("spinbutton", { name: "Valor fixo", exact: true });
+
+  // The click commits the text and adds an action, before any answer.
+  await holdAnswers(page);
+  await value(link).fill("7");
+  await button(link, "Adicionar ação").click();
+  await second.getByLabel("Duração (ms)").fill("450");
+  await button(second, "Adicionar ação").click();
+  await link.getByRole("group", { name: "Ação 2", exact: true }).getByRole("button", { name: "Mover para cima" }).click();
+  expect(await waiting(page)).toBe(5);
+  const amount = (action) => action.targetVariableValue.expressionValue.expressionArguments[1].value.floatValue;
+  const [moved, changed] = await actions(0);
+  expect([moved.navigationType, amount(changed)]).toEqual(["NAVIGATE", 7]);
+  expect(await actions(1)).toMatchObject([{ transitionDuration: 0.45, transitionNodeID: guid(300) }, { navigationType: "NAVIGATE" }]);
+  const shown = async () => {
+    await expect(value(link.getByRole("group", { name: "Ação 2", exact: true }))).toHaveValue("7");
+    await expect(second.getByLabel("Duração (ms)").first()).toHaveValue("450");
+    await expect(second.getByRole("group", { name: /^Ação \d$/ })).toHaveCount(2);
+  };
+  await shown();
+  // Each answer renames the layer in its own document, which the panel follows.
+  while (await waiting(page)) {
+    await page.evaluate(() => { window.heldEdits.shift()(); });
+    await shown();
+  }
+
+  await page.evaluate(() => { window.refuseEdit = () => true; });
+  await value(link).fill("9");
+  await value(link).press("Enter");
+  await expect(value(link)).toHaveValue("9");
+  await refuse(page);
+  await expect(page.getByText("Edição recusada")).toBeVisible();
+  await expect(value(link)).toHaveValue("7");
+});
+
+test("removing an action keeps the focus in its list", async ({ page }) => {
+  const link = await openWithVariables(page);
+  const add = button(link, "Adicionar ação").last();
+  await add.click();
+  await add.click();
+  const remove = (n) => button(link.getByRole("group", { name: `Ação ${n}`, exact: true }), "Remover ação");
+  await remove(3).press("Enter");
+  await expect(remove(2)).toBeFocused();
+  // An action alone has no buttons of its own.
+  await page.keyboard.press("Enter");
+  await expect(remove(1)).toHaveCount(0);
+  await expect(add).toBeFocused();
+
+  await choose(link, "Ação", "Condição");
+  const then = link.getByRole("group", { name: "Então" });
+  await button(then, "Adicionar ação").click();
+  await button(then, "Remover ação").press("Enter");
+  await expect(button(then, "Adicionar ação")).toBeFocused();
+});
+
+test("says that a file with only colors has nothing to compare", async ({ page }) => {
+  const link = await openWithVariables(page, () => {
+    const doc = window.prototypeDocument;
+    doc.variables = doc.variables.filter((variable) => variable.valueType === "COLOR");
+  });
+  const option = link.getByRole("combobox", { name: "Ação", exact: true }).locator("option", { hasText: "Condição" });
+  await expect(option).toHaveText("Condição (nenhuma variável do arquivo pode ser comparada)");
+  await expect(option).toHaveAttribute("disabled", "");
 });
