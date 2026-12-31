@@ -800,7 +800,7 @@ fn remove<'a>(git: &Git, files: impl Iterator<Item = &'a String>) -> AppResult<(
 }
 
 /// Puts `files` as in `source`, or as in the index.
-pub(super) fn restore<'a>(
+fn restore<'a>(
     git: &Git,
     source: Option<&str>,
     files: impl Iterator<Item = &'a String>,

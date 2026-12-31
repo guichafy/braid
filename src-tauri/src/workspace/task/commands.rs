@@ -1,7 +1,7 @@
 //! The commands of tasks. The project is the open one, also while a copy of it is open.
 
 use super::{
-    conclude::{self, Review},
+    conclude::{self, Leftover, Review},
     finish::{self, Conflict, Side},
     start::{self, Choice, Offer},
     switch::{self, open_folder},
@@ -505,21 +505,24 @@ async fn end(
     })
 }
 
-/// Refuses while the copy has something that the person was not asked about.
-fn check_asked(asked: &[String], now: &[String]) -> AppResult<()> {
+/// Refuses while the copy has something that the person was not asked about, or that would now
+/// write over a file of the folder.
+fn check_asked(asked: &[Leftover], now: &[Leftover]) -> AppResult<()> {
     let new: Vec<&str> = now
         .iter()
-        .filter(|path| {
-            let mut asked = asked.iter();
-            !asked.any(|asked| asked == *path || asked.ends_with('/') && path.starts_with(asked))
+        .filter(|now| {
+            !asked.iter().any(|asked| {
+                let inside = asked.path.ends_with('/') && now.path.starts_with(&asked.path);
+                (asked.path == now.path || inside) && (asked.replaces || !now.replaces)
+            })
         })
-        .map(String::as_str)
+        .map(|now| now.path.as_str())
         .collect();
     if new.is_empty() {
         return Ok(());
     }
     Err(invalid(&format!(
-        "Estes arquivos da cópia surgiram ou mudaram depois que você conferiu, e se perderiam com ela: {}. Confira a tarefa de novo.",
+        "Estes arquivos surgiram ou mudaram, na cópia ou na pasta do projeto, depois que você conferiu: {}. Confira a tarefa de novo.",
         listed(&new)
     )))
 }
@@ -580,14 +583,27 @@ mod tests {
 
     #[test]
     fn a_copy_with_something_new_is_not_removed() {
-        let files = ["a.log", "b.log"].map(String::from);
+        let left = |path: &str, replaces| Leftover {
+            path: path.into(),
+            replaces,
+        };
+        let files = [left("a.log", false), left("b.log", true)];
         check_asked(&files, &files[1..]).unwrap();
-        check_asked(&["logs/".into()], &["logs/a.log".into()]).unwrap();
-        let error = check_asked(&files[1..], &files).err().unwrap().to_string();
-        assert!(
-            error.contains("a.log") && !error.contains("b.log"),
-            "{error}"
-        );
+        let folder = [left("logs/", true)];
+        check_asked(&folder, &[left("logs/a.log", true)]).unwrap();
+        check_asked(&folder, &[left("logs/", false)]).unwrap();
+        let refused = |asked: &[Leftover], now: &[Leftover]| {
+            let error = check_asked(asked, now).err().unwrap().to_string();
+            assert!(!error.contains("b.log"), "{error}");
+            error
+        };
+        assert!(refused(&files[1..], &files).contains("a.log"));
+        // The folder of the project got one in its place, which the copy would write over.
+        let now = [left("a.log", true), left("b.log", true)];
+        assert!(refused(&files, &now).contains("a.log"));
+        let folder = [left("logs/", false)];
+        assert!(refused(&folder, &[left("logs/", true)]).contains("logs/"));
+        assert!(refused(&folder, &[left("logs/a.log", true)]).contains("logs/a.log"));
     }
 
     #[test]
