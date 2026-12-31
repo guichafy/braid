@@ -14,6 +14,7 @@ use crate::{
     },
     ManagedAppState,
 };
+use parking_lot::Mutex;
 use std::{
     collections::HashSet,
     fs,
@@ -29,25 +30,43 @@ pub(crate) async fn open_folder(
     state: &ManagedAppState,
     next: PathBuf,
     task: Option<OpenTask>,
-) -> AppResult<()> {
+) -> AppResult<Vec<String>> {
     let from = leaving(&state.workspace.lock())?;
+    let current = from.folder.clone();
     let candidate = next.clone();
     let staged = blocking(move || stage(from, candidate)).await?;
-    let _server = state
+    let server = state
         .dev_server
         .stop_for_repo_change(Some(&next), Some(app))
         .await;
     state.registry_preview.clear();
-    let _preview = state
+    let preview = state
         .workbench_preview
         .stop_for_repo_change(Some(&next), Some(app))
         .await;
     state.reset_sessions().await;
     state.reference_cache.clear();
     let workspace = state.workspace.clone();
-    blocking(move || apply(&mut workspace.lock(), staged, task)).await?;
-    storybook::monitor::replace(app, Some(next));
-    Ok(())
+    let applied = blocking(move || apply(&mut workspace.lock(), staged, task)).await;
+    if applied.is_ok() {
+        storybook::monitor::replace(app, Some(next));
+    } else {
+        // The managers already point to `next`: back to the folder that stays.
+        drop((server, preview));
+        drop(
+            state
+                .dev_server
+                .stop_for_repo_change(Some(&current), Some(app))
+                .await,
+        );
+        drop(
+            state
+                .workbench_preview
+                .stop_for_repo_change(Some(&current), Some(app))
+                .await,
+        );
+    }
+    applied
 }
 
 /// What the switch needs to know of the folder that is left.
@@ -75,6 +94,7 @@ pub(super) fn leaving(ws: &WorkspaceState) -> AppResult<Leaving> {
     if ws.task.is_none() {
         check_saved(ws, &folder)?;
     } else {
+        check_copy(&folder)?;
         // The others are saved by `apply`.
         for index in unsaved(ws, &folder) {
             let doc = &ws.documents[index];
@@ -131,7 +151,7 @@ fn stage(from: Leaving, next: PathBuf) -> AppResult<Stage> {
 }
 
 /// Replaces the documents and the folder. A refusal changes neither.
-fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppResult<()> {
+fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppResult<Vec<String>> {
     let Stage {
         next,
         repository,
@@ -141,10 +161,11 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     } = stage;
     let folder = ws.target_repo_path.clone();
     let folder = folder.ok_or_else(|| invalid("Selecione um projeto."))?;
+    let mut warnings = Vec::new();
     if ws.task.is_none() {
         check_saved(ws, &folder)?;
     } else {
-        let mut warnings = save_documents(ws)?;
+        warnings = save_documents(ws)?;
         if !unsaved(ws, &folder).is_empty() {
             warnings.push("Salve o documento antes de sair da tarefa.".into());
             return Err(invalid(&warnings.join(" ")));
@@ -165,7 +186,7 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
         .documents
         .iter()
         .filter(|doc| belongs(&doc.file_path).is_none())
-        .filter_map(|doc| doc.file_path.as_deref().map(PathBuf::from))
+        .filter_map(|doc| inside(&next, doc.file_path.as_deref()?))
         .collect();
     let mut add = |ws: &mut WorkspaceState, relative: &Path| {
         let path = next.join(relative);
@@ -173,7 +194,7 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
             .documents
             .iter()
             .position(|doc| doc.file_path.as_deref().map(Path::new) == Some(path.as_path()));
-        let Some(at) = at.filter(|_| !kept.contains(&path)) else {
+        let Some(at) = at.filter(|_| !kept.contains(relative)) else {
             return;
         };
         let doc = loaded.documents.remove(at);
@@ -197,7 +218,7 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     resolve_cross_file_references(&mut ws.documents);
     repository.apply(ws);
     ws.task = task;
-    Ok(())
+    Ok(warnings)
 }
 
 /// Where `file` is inside `folder`, also through a linked folder above it.
@@ -246,6 +267,7 @@ pub(crate) fn save_documents(ws: &mut WorkspaceState) -> AppResult<Vec<String>> 
     let (Some(_), Some(copy)) = (&ws.task, ws.target_repo_path.clone()) else {
         return Ok(warnings);
     };
+    check_copy(&copy)?;
     for index in unsaved(ws, &copy) {
         let doc = &ws.documents[index];
         let name = doc.name.clone();
@@ -258,8 +280,41 @@ pub(crate) fn save_documents(ws: &mut WorkspaceState) -> AppResult<Vec<String>> 
         }
         match save_document(ws, index, &path, None) {
             Ok(saved) => warnings.extend(saved.warning.map(Into::into)),
-            Err(_) => warnings.push(format!("Não foi possível salvar “{name}”.")),
+            Err(error) => warnings.push(format!("Não foi possível salvar “{name}”. {error}")),
         }
+    }
+    Ok(warnings)
+}
+
+/// A copy deleted while its task is open: saving would create a folder with only the `.fig`,
+/// which could never be made a copy again.
+fn check_copy(copy: &Path) -> AppResult<()> {
+    if copy.join(".git").is_file() {
+        return Ok(());
+    }
+    Err(invalid(
+        "A cópia desta tarefa foi apagada. Abra a tarefa de novo para recriá-la antes de salvar ou sair.",
+    ))
+}
+
+/// Writes the open documents of the recreated copy into it: what is in memory is newer than the
+/// branch, so this is the one write that does not ask what is on disk.
+fn write_back(ws: &mut WorkspaceState, copy: &Path) -> AppResult<Vec<String>> {
+    let mut warnings = Vec::new();
+    for index in 0..ws.documents.len() {
+        let file = ws.documents[index].file_path.clone();
+        let Some(file) = file.filter(|file| inside(copy, file).is_some()) else {
+            continue;
+        };
+        let file = PathBuf::from(file);
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        warnings.extend(
+            save_document(ws, index, &file, None)?
+                .warning
+                .map(String::from),
+        );
     }
     Ok(warnings)
 }
@@ -278,10 +333,31 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
     let Some(path) = path.filter(|_| branch.starts_with("braid/")) else {
         return Err(invalid("O registro desta tarefa não é válido."));
     };
-    if copy.join(".git").is_file() {
-        return Ok(None);
-    }
     let reference = format!("refs/heads/{branch}");
+    // `-f` would also check the branch out a second time.
+    let listed = git.text(&["worktree", "list", "--porcelain"])?;
+    let used = format!("branch {reference}");
+    let (mut at, mut half_made, mut elsewhere) = (None, false, false);
+    for line in listed.lines() {
+        if let Some(worktree) = line.strip_prefix("worktree ") {
+            at = Some(Path::new(worktree));
+        } else if at == Some(copy.as_path()) {
+            // What a killed `worktree add` leaves: part of the files of the branch.
+            half_made |= line == "locked initializing";
+        } else {
+            elsewhere |= line == used;
+        }
+    }
+    if !half_made {
+        if copy.join(".git").is_file() {
+            return Ok(None);
+        }
+        if fs::read_dir(copy).is_ok_and(|mut entries| entries.next().is_some()) {
+            return Err(invalid(&format!(
+                "A pasta da cópia tem arquivos, mas não é mais uma cópia do repositório: {path}. Guarde o que quiser em outro lugar, apague a pasta e abra a tarefa de novo."
+            )));
+        }
+    }
     if git
         .ask(&["rev-parse", "--verify", "--quiet", &reference])?
         .is_none()
@@ -290,21 +366,18 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
             "O branch “{branch}” desta tarefa não existe mais no repositório. Sem ele, não há como recriar a cópia."
         )));
     }
-    // `-f` would also check the branch out a second time.
-    let listed = git.text(&["worktree", "list", "--porcelain"])?;
-    let used = format!("branch {reference}");
-    let mut at = None;
-    for line in listed.lines() {
-        if let Some(worktree) = line.strip_prefix("worktree ") {
-            at = Some(Path::new(worktree));
-        } else if line == used && at != Some(copy.as_path()) {
-            return Err(invalid(&format!(
-                "O branch “{branch}” está aberto em outra pasta. Troque de branch lá e tente de novo."
-            )));
-        }
+    if elsewhere {
+        return Err(invalid(&format!(
+            "O branch “{branch}” está aberto em outra pasta. Troque de branch lá e tente de novo."
+        )));
     }
     private(&folder)?;
-    git.run(&["worktree", "add", "--quiet", "-f", path, branch])?;
+    if half_made && copy.exists() {
+        fs::remove_dir_all(copy)?;
+    }
+    // Twice for the locked one.
+    let force: &[&str] = if half_made { &["-f", "-f"] } else { &["-f"] };
+    git.run(&[&["worktree", "add", "--quiet"], force, &[path, branch]].concat())?;
     let filled = private(copy)
         .and_then(|()| local_files::take_all(git.root(), copy, &local_files::of_braid(git)?));
     if let Err(error) = filled {
@@ -318,6 +391,31 @@ pub(super) fn restore(git: &Git, store: &Store, task: &Task) -> AppResult<Option
     if !task.local_files.is_empty() {
         let names: Vec<&str> = task.local_files.keys().map(String::as_str).collect();
         warning += &format!(" Arquivos locais que não voltaram: {}.", names.join(", "));
+    }
+    Ok(Some(warning))
+}
+
+/// `restore`, and then, when the task is the open one, its documents go to the new copy.
+pub(super) fn recover(
+    git: &Git,
+    store: &Store,
+    task: &Task,
+    workspace: &Mutex<WorkspaceState>,
+) -> AppResult<Option<String>> {
+    let Some(mut warning) = restore(git, store, task)? else {
+        return Ok(None);
+    };
+    let mut ws = workspace.lock();
+    let open = ws.task.as_ref().is_some_and(|open| open.id == task.id);
+    if let Some(copy) = task.copy.as_deref().filter(|_| open) {
+        match write_back(&mut ws, copy) {
+            Ok(more) => warning.extend(more.iter().map(|more| format!(" {more}"))),
+            Err(error) => {
+                // Nothing of it is only there: the next try makes it again and writes all.
+                let _ = fs::remove_dir_all(copy);
+                return Err(error);
+            }
+        }
     }
     Ok(Some(warning))
 }
@@ -391,13 +489,32 @@ mod tests {
         })
     }
 
-    fn switch(ws: &mut WorkspaceState, next: &Path, task: Option<OpenTask>) -> AppResult<()> {
+    fn switch(
+        ws: &mut WorkspaceState,
+        next: &Path,
+        task: Option<OpenTask>,
+    ) -> AppResult<Vec<String>> {
         let stage = stage(leaving(ws)?, next.to_owned())?;
         apply(ws, stage, task)
     }
 
     fn enter(ws: &mut WorkspaceState, task: &Task) {
         switch(ws, task.copy.as_ref().unwrap(), open_task(task)).unwrap();
+    }
+
+    /// A project with a task open in its copy.
+    fn in_task() -> (Project, Store, WorkspaceState, Task, PathBuf) {
+        let (project, store, mut ws) = opened();
+        let task = started(&project, &store, &[]);
+        let copy = task.copy.clone().unwrap();
+        enter(&mut ws, &task);
+        (project, store, ws, task, copy)
+    }
+
+    fn name_in(path: &Path) -> String {
+        let mut ws = WorkspaceState::empty();
+        load_document(&mut ws, path, DocumentRole::Screen).unwrap();
+        ws.documents[0].pages[0].children[0].name.clone()
     }
 
     fn edit(ws: &mut WorkspaceState, index: usize) {
@@ -607,5 +724,141 @@ mod tests {
             ("New", Some("abc"))
         );
         assert!(saved.updated_at <= Utc::now());
+    }
+
+    #[test]
+    fn a_restored_copy_keeps_the_braid_files_of_the_branch() {
+        // Untracked, and in a folder that Git reports as ignored as a whole.
+        for ignored in [false, true] {
+            let (project, store, _ws) = opened();
+            if ignored {
+                fs::write(project.root.join(".gitignore"), ".env*\n.braid/\n").unwrap();
+                commit(&project.open().unwrap(), "ignore");
+            }
+            fs::create_dir(project.root.join(".braid")).unwrap();
+            fs::write(project.root.join(".braid/design-systems.json"), "project").unwrap();
+            fs::write(project.root.join(".braid/other.json"), "other").unwrap();
+            let task = started(&project, &store, &[]);
+            let copy = task.copy.clone().unwrap();
+            let file = copy.join(".braid/design-systems.json");
+            fs::write(&file, "task").unwrap();
+            let git = project.open_at(&copy).unwrap();
+            git.run(&["add", "--force", ".braid/design-systems.json"])
+                .unwrap();
+            git.run(&["commit", "--quiet", "-m", "theme"]).unwrap();
+            fs::remove_dir_all(&copy).unwrap();
+            restore(&project.open().unwrap(), &store, &task).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), "task", "{ignored}");
+            let other = fs::read_to_string(copy.join(".braid/other.json")).unwrap();
+            assert_eq!(other, "other");
+        }
+    }
+
+    #[test]
+    fn a_deleted_copy_refuses_to_be_left() {
+        let (project, _store, mut ws, _task, copy) = in_task();
+        edit(&mut ws, 0);
+        fs::remove_dir_all(&copy).unwrap();
+        for error in [
+            save_documents(&mut ws).err(),
+            switch(&mut ws, &project.root, None).err(),
+        ] {
+            let error = error.unwrap().to_string();
+            assert!(error.contains("Abra a tarefa de novo"), "{error}");
+        }
+        assert!(!copy.exists());
+        assert!(ws.task.is_some());
+    }
+
+    #[test]
+    fn reopening_the_open_task_writes_its_documents_into_the_new_copy() {
+        let (project, store, ws, task, copy) = in_task();
+        let ws = Mutex::new(ws);
+        let head = name_in(&copy.join("A.fig"));
+        {
+            let mut ws = ws.lock();
+            // Saved and not committed: the open document is the last place with the edit.
+            edit(&mut ws, 0);
+            save_documents(&mut ws).unwrap();
+        }
+        fs::remove_dir_all(&copy).unwrap();
+        let git = project.open().unwrap();
+        assert!(recover(&git, &store, &task, &ws).unwrap().is_some());
+        let mut ws = ws.lock();
+        assert_ne!(name_in(&copy.join("A.fig")), head);
+        switch(&mut ws, &copy, open_task(&task)).unwrap();
+        assert_eq!(ws.documents[0].pages[0].children[0].name, "Edited");
+    }
+
+    #[test]
+    fn a_folder_that_is_no_longer_a_copy_is_explained_with_its_path() {
+        let (project, store, _ws) = opened();
+        let task = started(&project, &store, &[]);
+        let copy = task.copy.clone().unwrap();
+        fs::remove_dir_all(&copy).unwrap();
+        fs::create_dir(&copy).unwrap();
+        fs::write(copy.join("A.fig"), "kept").unwrap();
+        let git = project.open().unwrap();
+        let error = restore(&git, &store, &task).unwrap_err().to_string();
+        assert!(error.contains(copy.to_str().unwrap()), "{error}");
+        assert_eq!(fs::read(copy.join("A.fig")).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn a_half_made_copy_is_made_again() {
+        let (project, store, _ws) = opened();
+        let task = started(&project, &store, &[]);
+        let copy = task.copy.clone().unwrap();
+        let git = project.open().unwrap();
+        let path = copy.to_str().unwrap();
+        // As a killed `worktree add` leaves it.
+        git.run(&["worktree", "lock", "--reason", "initializing", path])
+            .unwrap();
+        fs::remove_file(copy.join("B.fig")).unwrap();
+        assert!(restore(&git, &store, &task).unwrap().is_some());
+        assert!(copy.join("B.fig").is_file());
+        let listed = git.text(&["worktree", "list", "--porcelain"]).unwrap();
+        assert!(!listed.contains("locked"), "{listed}");
+    }
+
+    #[test]
+    fn a_document_opened_through_a_link_is_not_opened_twice() {
+        let (project, store, mut ws) = opened();
+        let task = started(&project, &store, &[]);
+        let copy = task.copy.clone().unwrap();
+        let link = project.root.with_file_name("link");
+        std::os::unix::fs::symlink(&copy, &link).unwrap();
+        load_document(&mut ws, &link.join("A.fig"), DocumentRole::Screen).unwrap();
+        enter(&mut ws, &task);
+        assert_eq!(
+            files(&ws),
+            [in_folder(&copy, "B.fig"), in_folder(&link, "A.fig")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_that_cannot_be_saved_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_project, _store, mut ws, _task, copy) = in_task();
+        edit(&mut ws, 0);
+        let mode = |mode| fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o500);
+        let warnings = save_documents(&mut ws);
+        mode(0o700);
+        let warnings = warnings.unwrap();
+        assert!(warnings[0].contains("denied"), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_switch_keeps_the_warnings_of_the_save() {
+        let (project, _store, mut ws, _task, _copy) = in_task();
+        edit(&mut ws, 0);
+        // A milestone of another project cannot follow the document.
+        let other = [project.root.with_file_name("other")].into();
+        let id = ws.documents[0].id.clone();
+        ws.pending_baseline_roots.insert(id, other);
+        let warnings = switch(&mut ws, &project.root, None).unwrap();
+        assert!(warnings[0].contains("baselines"), "{warnings:?}");
     }
 }

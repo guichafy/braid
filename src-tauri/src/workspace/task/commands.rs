@@ -40,6 +40,31 @@ fn of_project(store: &Store, id: &str, project: &Path) -> AppResult<Task> {
     Ok(task)
 }
 
+/// The task that **open** takes.
+fn openable(store: &Store, id: &str, project: &Path) -> AppResult<Task> {
+    let task = of_project(store, id, project)?;
+    if task.state != TaskState::Active {
+        return Err(invalid("Só uma tarefa em andamento pode ser aberta."));
+    }
+    Ok(task)
+}
+
+/// Saves `draft`, or with `id` its title, description and context in that task.
+fn save(store: &Store, experiments: &Path, id: Option<&str>, draft: Task) -> AppResult<Task> {
+    no_experiment(experiments, &draft.project)?;
+    let Some(id) = id else {
+        store.save(&draft)?;
+        return Ok(draft);
+    };
+    of_project(store, id, &draft.project)?;
+    store.change(id, |task| {
+        task.title = draft.title;
+        task.description = draft.description;
+        task.context = draft.context;
+        task.updated_at = draft.updated_at;
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn list_tasks(state: State<'_, ManagedAppState>) -> AppResult<Vec<Task>> {
     let project = project(&state)?;
@@ -62,19 +87,8 @@ pub(crate) async fn save_task(
 ) -> AppResult<Task> {
     let project = project(&state)?;
     let task = blocking(move || {
-        let store = Store::local()?;
-        let Some(id) = id else {
-            let task = Task::draft(project, title, description, context);
-            store.save(&task)?;
-            return Ok(task);
-        };
-        of_project(&store, &id, &project)?;
-        store.change(&id, |task| {
-            task.title = title;
-            task.description = description;
-            task.context = context;
-            task.updated_at = chrono::Utc::now();
-        })
+        let draft = Task::draft(project, title, description, context);
+        save(&Store::local()?, &base()?, id.as_deref(), draft)
     })
     .await?;
     if let Some(open) = &mut state.workspace.lock().task {
@@ -125,12 +139,12 @@ pub(crate) async fn start_task(
         start::start(&store, task, choice)
     })
     .await?;
-    enter(&app, &state, &task)
+    let warnings = enter(&app, &state, &task)
         .await
         .map_err(|error| invalid(&format!("A tarefa começou, mas não foi aberta. {error}")))?;
     Ok(Opened {
         workspace: state.workspace.lock().to_update(),
-        warning: None,
+        warning: joined(warnings),
     })
 }
 
@@ -153,17 +167,15 @@ pub(crate) async fn open_task(
         .task
         .as_ref()
         .map(|task| task.id.clone());
-    let mut warning = None;
+    let mut warnings = Vec::new();
     match id {
         Some(id) => {
+            let workspace = state.workspace.clone();
             let (task, restored) = blocking(move || {
                 no_experiment(&base()?, &project)?;
                 let store = Store::local()?;
-                let task = of_project(&store, &id, &project)?;
-                if task.state != TaskState::Active {
-                    return Err(invalid("Só uma tarefa em andamento pode ser aberta."));
-                }
-                let restored = switch::restore(&Git::open(&project)?, &store, &task)?;
+                let task = openable(&store, &id, &project)?;
+                let restored = switch::recover(&Git::open(&project)?, &store, &task, &workspace)?;
                 if let (Some(_), Some(copy)) = (&restored, &task.copy) {
                     // Without them the person is asked again, which is safe.
                     let _ = crate::dev_server::carry_approvals(&project, copy);
@@ -172,7 +184,7 @@ pub(crate) async fn open_task(
             })
             .await?;
             if restored.is_some() || open.as_ref() != Some(&task.id) {
-                enter(&app, &state, &task)
+                warnings = enter(&app, &state, &task)
                     .await
                     // Only this answer tells what did not come back with the copy.
                     .map_err(|error| match &restored {
@@ -180,18 +192,22 @@ pub(crate) async fn open_task(
                         None => error,
                     })?;
             }
-            warning = restored;
+            warnings.splice(0..0, restored);
         }
-        None if open.is_some() => open_folder(&app, &state, project, None).await?,
+        None if open.is_some() => warnings = open_folder(&app, &state, project, None).await?,
         None => {}
     }
     Ok(Opened {
         workspace: state.workspace.lock().to_update(),
-        warning,
+        warning: joined(warnings),
     })
 }
 
-async fn enter(app: &AppHandle, state: &ManagedAppState, task: &Task) -> AppResult<()> {
+fn joined(warnings: Vec<String>) -> Option<String> {
+    (!warnings.is_empty()).then(|| warnings.join(" "))
+}
+
+async fn enter(app: &AppHandle, state: &ManagedAppState, task: &Task) -> AppResult<Vec<String>> {
     let copy = task.copy.clone();
     let copy = copy.ok_or_else(|| invalid("Esta tarefa não tem uma cópia."))?;
     let open = OpenTask {
@@ -204,4 +220,48 @@ async fn enter(app: &AppHandle, state: &ManagedAppState, task: &Task) -> AppResu
 
 fn invalid(message: &str) -> AppError {
     AppError::InvalidInput(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_active_task_of_the_project_opens() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path().into());
+        let project = Path::new("/projects/a");
+        let task = Task::draft(project.into(), "t".into(), String::new(), vec![]);
+        store.save(&task).unwrap();
+        let refused = |project: &str| {
+            let error = openable(&store, &task.id, Path::new(project));
+            error.err().unwrap().to_string()
+        };
+        assert!(refused("/projects/a").contains("em andamento"));
+        store
+            .change(&task.id, |task| task.state = TaskState::Active)
+            .unwrap();
+        openable(&store, &task.id, project).unwrap();
+        assert!(refused("/projects/b").contains("outro projeto"));
+    }
+
+    #[test]
+    fn a_task_is_not_saved_in_the_copy_of_an_experiment() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path().join("tasks"));
+        let experiments = temp.path().join("experiments");
+        let draft = |project: PathBuf| Task::draft(project, "t".into(), String::new(), vec![]);
+        let copy = draft(experiments.join("x/checkout"));
+        let error = save(&store, &experiments, None, copy.clone())
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("experimento"), "{error}");
+        assert!(store.load(&copy.id).is_err());
+        let task = draft("/projects/a".into());
+        save(&store, &experiments, None, task.clone()).unwrap();
+        let mut renamed = draft("/projects/a".into());
+        renamed.title = "new".into();
+        let saved = save(&store, &experiments, Some(&task.id), renamed).unwrap();
+        assert_eq!((saved.id, saved.title.as_str()), (task.id, "new"));
+    }
 }

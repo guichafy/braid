@@ -114,7 +114,8 @@ pub(crate) fn take(
     take_within(from, to, chosen, true, MAX_ENTRIES, MAX_BYTES)
 }
 
-/// `take` without limits, for the files of Braid: the person did not choose them.
+/// `take` without limits, for the files of Braid: the person did not choose them, and what the
+/// target already has stays.
 pub(crate) fn take_all(from: &Path, to: &Path, paths: &[String]) -> AppResult<()> {
     take_within(from, to, paths, false, usize::MAX, u64::MAX).map(drop)
 }
@@ -171,6 +172,10 @@ fn take_within(
                 .checked_sub(content.len() as u64)
                 .ok_or_else(too_much)?;
             let target = scoped_entry(to, path).map_err(|_| outside(path))?;
+            // What the person did not choose never replaces the version of the branch.
+            if !by_person && target.symlink_metadata().is_ok() {
+                continue;
+            }
             write(&target, &content, &meta)?;
             let digest = Sha256::digest(&content)
                 .iter()
