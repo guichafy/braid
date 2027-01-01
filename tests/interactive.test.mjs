@@ -61,12 +61,12 @@ test("words and layers changed in the instance survive the swap, and the fill an
   assert.deepEqual([label.text.characters, label.name, label.x, label.width, label.opacity], ["Pagar", "Título", 20, 80, 0.5]);
 });
 
-test("a centered instance grows around its center and a layer on the right keeps its margin", () => {
+test("an instance grows from its top left corner, whatever its constraints, as in Figma", () => {
   const at = (horizontal) => {
     const screen = node("screen", "Tela", { width: 500, children: [button("a", { x: 100, constraints: { horizontal, vertical: "MIN" } })] });
     return find(materialize(screen, file(screen), { a: "on" }), "a").x;
   };
-  assert.deepEqual([at("MIN"), at("CENTER"), at("MAX"), at("STRETCH")], [100, 90, 80, 100]);
+  assert.deepEqual([at("MIN"), at("CENTER"), at("MAX"), at("STRETCH")], [100, 100, 100, 100]);
 });
 
 const slide = (id, name, x, of) => instance(id, name, of, { x });

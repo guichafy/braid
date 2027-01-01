@@ -16,7 +16,7 @@ use crate::figma::compat::{
 };
 use crate::figma::kiwi::{encode_binary_schema, encode_message, KiwiSchema};
 use crate::figma::parser::{
-    find_node, letter_spacing_px, line_height_px, parse_arc, parse_effects, AutoLayout, Effect, EllipseArc, FigNode, Paint, ParsedFigDocument, Placement, RawFigArchive,
+    corners, find_node, letter_spacing_px, line_height_px, parse_arc, parse_effects, AutoLayout, Effect, EllipseArc, FigNode, Paint, ParsedFigDocument, Placement, RawFigArchive,
 };
 use crate::figma::prototype;
 use crate::figma::sample::{
@@ -181,8 +181,16 @@ pub fn serialize_document_to_fig_bytes_with_thumbnail(
                         let should_patch_full =
                             mutated_ids.contains(gid) || has_geometry_changed(&nc, fig_node);
                         if should_patch_full {
+                            let before = outline_source(&nc);
+                            if nc["name"] != fig_node.name {
+                                // They repeat the name. `write_set_properties` completes them again.
+                                nc.as_object_mut().and_then(|change| change.remove("variantPropSpecs"));
+                            }
                             change_type(&mut nc, fig_node, &raw.schema);
                             patch_node_change(&mut nc, fig_node, &raw.schema);
+                            if nc.get("fillGeometry").is_none() || outline_source(&nc) != before {
+                                write_outline(&mut nc, fig_node, &raw.schema);
+                            }
                         }
                     } else if nc.get("type").and_then(|t| t.as_str()) == Some("VARIABLE")
                         && mutated_ids.contains(gid)
@@ -218,13 +226,16 @@ pub fn serialize_document_to_fig_bytes_with_thumbnail(
                 }
             }
 
+            variants::write_set_properties(&flat_nodes, &mut out_changes, &raw.schema);
+
+            // Copies are new to the archive, so their instances need their overrides as well.
+            variants::update_saved_instances(doc, &mut out_changes, mutated_ids, &seen_guids, &raw.schema);
+            // The layers of an instance are not saved. Before they leave, their drawings would stay in the file.
             let mut blobs = msg["blobs"].as_array_mut().map(std::mem::take).unwrap_or_default();
             place_blobs(&mut out_changes, &mut blobs);
             if !blobs.is_empty() {
                 msg["blobs"] = Value::Array(blobs);
             }
-            // Copies are new to the archive, so their instances need their overrides as well.
-            variants::update_saved_instances(doc, &mut out_changes, mutated_ids, &seen_guids, &raw.schema);
             prototype::sync_root_overrides(&mut out_changes, &raw.schema, |id| {
                 (mutated_ids.contains(id) || !seen_guids.contains(id))
                     && flat_map.get(id).is_some_and(|(node, ..)| prototype::fits(&node.interactions, &raw.schema))
@@ -311,6 +322,7 @@ pub fn serialize_document_to_fig_bytes_with_thumbnail(
                 ));
             }
             append_missing_variable_nodes(doc, &HashSet::new(), &mut out_changes);
+            variants::write_set_properties(&flat_nodes, &mut out_changes, &schema);
             let mut blobs = Vec::new();
             place_blobs(&mut out_changes, &mut blobs);
             let mut normalized = normalize_node_changes_for_real_figma(&out_changes);
@@ -619,6 +631,7 @@ fn keep_source_details(change: &mut Value, original: &Value) {
     }
     // Rebuild editable properties from the current document, keeping
     // geometry and rich text that are not represented in the editor.
+    let resized = outline_source(change) != outline_source(original);
     for key in [
         "vectorData",
         "fillGeometry",
@@ -631,6 +644,10 @@ fn keep_source_details(change: &mut Value, original: &Value) {
         "arcData",
         "maskType",
     ] {
+        // Only a plain shape already has an outline of its own here, and the one of the file may be of another size.
+        if resized && key.ends_with("Geometry") && is_plain_shape(change) {
+            continue;
+        }
         if let Some(value) = original.get(key) {
             change[key] = value.clone();
         }
@@ -1047,6 +1064,28 @@ fn corner_fields(node: &FigNode) -> Map<String, Value> {
     fields.as_object().cloned().unwrap_or_default()
 }
 
+/// What the outline of a plain shape comes from.
+fn outline_source(nc: &Value) -> (Value, [f64; 4]) {
+    let (radius, each) = corners(nc);
+    (nc["size"].clone(), each.unwrap_or([radius; 4]))
+}
+
+fn is_plain_shape(nc: &Value) -> bool {
+    matches!(nc["type"].as_str(), Some("RECTANGLE" | "ROUNDED_RECTANGLE" | "ELLIPSE"))
+}
+
+/// Figma draws a plain shape without an outline, but its presentation leaves that shape out of how far a frame scrolls.
+/// The drawing goes inline until `place_blob` moves it to the list of the message.
+fn write_outline(nc: &mut Value, node: &FigNode, schema: &KiwiSchema) {
+    use super::vectors::{encode_commands_blob_from_svg_commands, plain_outline};
+    let corners = node.corner_radii.unwrap_or([node.corner_radius; 4]);
+    let Some(path) = plain_outline(&node.node_type, [node.width, node.height], corners, node.arc.as_ref()) else { return };
+    let Some(change) = nc.as_object_mut().filter(|_| schema_message_has_field(schema, "NodeChange", "fillGeometry")) else { return };
+    change.remove("strokeGeometry");
+    change.insert("fillGeometry".into(), json!([{ "windingRule": "NONZERO",
+        "commandsBlob": base64::engine::general_purpose::STANDARD.encode(encode_commands_blob_from_svg_commands(&path)) }]));
+}
+
 /// What the editor shows of a new layer and has no original change to come from: a copy, a layer
 /// of a detached instance or one that belongs to another file. The drawings go inline until
 /// `place_blob` moves them to the list of the message.
@@ -1054,6 +1093,7 @@ fn write_new_details(nc: &mut Value, node: &FigNode, schema: &KiwiSchema) {
     use super::vectors::{encode_commands_blob_from_svg_commands, encode_vector_network_blob, parse_path_data, vector_network_to_svg_paths};
     let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
     let supports = |field: &str| schema_message_has_field(schema, "NodeChange", field);
+    write_outline(nc, node, schema);
     // Figma derives the outline of the other layers from their size and corners.
     let drawn = matches!(
         node.node_type.as_str(),
@@ -1960,7 +2000,8 @@ mod tests {
         let sets: Vec<_> = changes.iter().filter(|c| c["isStateGroup"] == true).collect();
         assert_eq!(sets.len(), 1);
         let set = sets[0];
-        assert_eq!(set["componentPropDefs"].as_array().unwrap().len(), 2);
+        let defs = set["componentPropDefs"].as_array().unwrap();
+        assert_eq!(defs.iter().map(|def| guid_value_to_string(&def["id"]).unwrap()).collect::<Vec<_>>(), ["2471887208:495859336", "3026323992:2719227150"]);
         assert!(changes.iter().any(|c| c["internalOnly"] == true && c["guid"] == set["parentIndex"]["guid"]));
         assert_eq!(changes.iter().filter(|c| c["type"] == "SYMBOL" && c["variantPropSpecs"].as_array().is_some_and(|v|v.len()==2)).count(), 5);
         let instances: Vec<_> = changes.iter().filter(|c| c["type"] == "INSTANCE").collect();
@@ -2669,6 +2710,117 @@ mod tests {
         let pasted_doc = parse_figma_clipboard(&clip.html, Some("Pasted".into())).unwrap();
         assert_eq!(pasted_doc.pages[0].children.len(), 1);
         assert_eq!(pasted_doc.pages[0].children[0].name, "Button/LaranjaPrimary");
+    }
+
+    /// The fields of a saved layer, by name.
+    fn saved<'a>(archive: &'a RawFigArchive, name: &str) -> &'a Value {
+        archive.raw_message["nodeChanges"].as_array().unwrap().iter().find(|change| change["name"] == name).unwrap()
+    }
+
+    /// Figma leaves a shape without an outline out of how far a frame scrolls in the presentation.
+    #[test]
+    fn plain_shapes_are_saved_with_the_outline_of_their_size() {
+        let (mut doc, raw) = clipboard_source();
+        let page = doc.pages.iter().position(|page| !page.children.is_empty()).unwrap();
+        let base = find_node(&doc, "20:200").unwrap().clone();
+        let shape = |id: &str, kind: &str, size: [f64; 2]| {
+            let mut node = base.clone();
+            (node.id, node.name, node.node_type) = (id.into(), id.into(), kind.into());
+            [node.width, node.height] = size;
+            (node.corner_radius, node.corner_radii, node.arc, node.instance_ref, node.component_key) = (0., None, None, None, None);
+            node.children.clear();
+            node
+        };
+        let mut rounded = shape("1:9002", "RECTANGLE", [40., 20.]);
+        rounded.corner_radii = Some([30., 0., 4., 0.]);
+        let mut ring = shape("1:9004", "ELLIPSE", [10., 10.]);
+        ring.arc = Some(EllipseArc { start: 0., end: 1., inner_radius: 0.5 });
+        doc.pages[page].children.extend([shape("1:9001", "RECTANGLE", [40., 20.]), rounded, shape("1:9003", "ELLIPSE", [40., 20.]), ring]);
+        let none = HashSet::new();
+        let paths = |raw: &RawFigArchive, doc: &ParsedFigDocument, name: &str| {
+            assert!(find_node(doc, name).unwrap().vector_paths.is_empty(), "the size and the corners already say it");
+            saved(raw, name)["fillGeometry"].as_array().into_iter().flatten().map(|path| {
+                let bytes = raw.raw_message["blobs"][path["commandsBlob"].as_u64().unwrap() as usize]["bytes"].as_str().unwrap();
+                crate::figma::vectors::decode_commands_blob(&crate::figma::vectors::decode_blob_base64(bytes).unwrap()).unwrap()
+            }).collect::<Vec<_>>()
+        };
+        for archive in [Some(&raw), None] {
+            let bytes = serialize_document_to_fig_bytes(&doc, archive, &none, &none).unwrap();
+            let (mut opened, mut file) = parse_fig_bytes_with_archive(&bytes, None, "Formas".into(), DocumentRole::Screen).unwrap();
+            assert_eq!(paths(&file, &opened, "1:9001"), ["M 0 0 L 40 0 L 40 20 L 0 20 Z"]);
+            // Corners larger than the side shrink, as in Figma.
+            let rounded = &paths(&file, &opened, "1:9002")[0];
+            assert!(rounded.starts_with("M 20 0 L 40 0 L 40 17.33 ") && rounded.ends_with("L 0 20 L 0 20 C 0 8.95 8.95 0 20 0 Z"), "{rounded}");
+            let ellipse = &paths(&file, &opened, "1:9003")[0];
+            assert!(ellipse.starts_with("M 40 10 C 40 15.52 ") && ellipse.ends_with(" 40 10 Z"), "{ellipse}");
+            assert!(paths(&file, &opened, "1:9004").is_empty());
+
+            // An edit that keeps the size keeps the saved outline, and a new size replaces it. Figma leaves out a radius of zero.
+            let square = file.raw_message["nodeChanges"].as_array_mut().unwrap().iter_mut().find(|change| change["name"] == "1:9001").unwrap();
+            square.as_object_mut().unwrap().retain(|field, _| !field.contains("orner"));
+            let before = saved(&file, "1:9001")["fillGeometry"].clone();
+            let layer = crate::editor::ops::find_node_mut(&mut opened, "1:9001").unwrap();
+            layer.opacity = 0.5;
+            let mutated = HashSet::from(["1:9001".to_string()]);
+            let bytes = serialize_document_to_fig_bytes(&opened, Some(&file), &mutated, &none).unwrap();
+            let (mut opened, file) = parse_fig_bytes_with_archive(&bytes, None, "Formas".into(), DocumentRole::Screen).unwrap();
+            assert_eq!(saved(&file, "1:9001")["fillGeometry"], before);
+            crate::editor::ops::find_node_mut(&mut opened, "1:9001").unwrap().height = 30.;
+            let bytes = serialize_document_to_fig_bytes(&opened, Some(&file), &mutated, &none).unwrap();
+            let (opened, file) = parse_fig_bytes_with_archive(&bytes, None, "Formas".into(), DocumentRole::Screen).unwrap();
+            assert_eq!(paths(&file, &opened, "1:9001"), ["M 0 0 L 40 0 L 40 30 L 0 30 Z"]);
+        }
+    }
+
+    /// Without these definitions, Figma says that the names of the variants are invalid.
+    #[test]
+    fn a_set_made_here_is_saved_with_the_properties_that_figma_reads() {
+        use crate::editor::components::{add_variant_to_component_set, create_component_set_from_node};
+        let (mut doc, raw) = clipboard_source();
+        let set = create_component_set_from_node(&mut doc, "20:200", Some("Cartão")).unwrap();
+        let none = HashSet::new();
+        // The properties of the set, with their values, and the ones of each variant.
+        let properties = |raw: &RawFigArchive| {
+            let changes = raw.raw_message["nodeChanges"].as_array().unwrap();
+            let set = changes.iter().find(|change| change["guid"] == parse_guid_to_value(&set)).unwrap();
+            let defs: Vec<_> = set["componentPropDefs"].as_array().unwrap().iter().map(|def| {
+                assert_eq!(def["type"], "VARIANT");
+                (guid_value_to_string(&def["id"]).unwrap(), def["name"].as_str().unwrap().to_owned())
+            }).collect();
+            let mut variants: Vec<_> = changes.iter().filter(|change| change["parentIndex"]["guid"] == set["guid"]).map(|change| {
+                let specs = change["variantPropSpecs"].as_array().unwrap();
+                specs.iter().map(|spec| {
+                    let id = guid_value_to_string(&spec["propDefId"]).unwrap();
+                    format!("{}={}", defs.iter().find(|def| def.0 == id).unwrap().1, spec["value"].as_str().unwrap())
+                }).collect::<Vec<_>>().join(", ")
+            }).collect();
+            variants.sort();
+            (defs, set["stateGroupPropertyValueOrders"].clone(), variants)
+        };
+        for archive in [Some(&raw), None] {
+            let bytes = serialize_document_to_fig_bytes(&doc, archive, &none, &none).unwrap();
+            let (mut opened, file) = parse_fig_bytes_with_archive(&bytes, None, "Conjunto".into(), DocumentRole::Screen).unwrap();
+            let (defs, orders, variants) = properties(&file);
+            // The IDs that Figma gives to these names, seen in a file that it saved.
+            assert_eq!(defs, [("2471887208:495859336".into(), "size".into()), ("3026323992:2719227150".into(), "variant".into())]);
+            assert_eq!(orders, json!([{ "property": "size", "values": ["md"] }, { "property": "variant", "values": ["Primary", "Secondary"] }]));
+            assert_eq!(variants, ["size=md, variant=Primary", "size=md, variant=Secondary"]);
+
+            // Another variant and another name keep the definitions that are still in use.
+            let added = add_variant_to_component_set(&mut opened, &set, HashMap::from([("size".into(), "lg".into())])).unwrap();
+            let variant = find_node(&opened, &set).unwrap().children[1].id.clone();
+            let rename = serde_json::from_value(json!({ "op": "update_node", "nodeId": variant, "patch": { "name": "variant=Ghost, tone=Dark" } })).unwrap();
+            crate::editor::ops::apply_ops_to_document(&mut opened, &[rename]).unwrap();
+            let mutated = HashSet::from([added, variant]);
+            let bytes = serialize_document_to_fig_bytes(&opened, Some(&file), &mutated, &none).unwrap();
+            let (_, file) = parse_fig_bytes_with_archive(&bytes, None, "Conjunto".into(), DocumentRole::Screen).unwrap();
+            let (after, orders, variants) = properties(&file);
+            assert_eq!(after[..2], defs);
+            assert_eq!(after[2].1, "tone");
+            assert_eq!(orders, json!([{ "property": "size", "values": ["md", "lg"] },
+                { "property": "variant", "values": ["Primary", "Secondary", "Ghost"] }, { "property": "tone", "values": ["Dark"] }]));
+            assert_eq!(variants, ["size=lg, variant=Primary", "size=md, variant=Primary", "tone=Dark, variant=Ghost"]);
+        }
     }
 
     #[test]

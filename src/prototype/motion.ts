@@ -8,6 +8,16 @@ function direction({ transition, action }: PrototypeLink) {
   return match;
 }
 
+const TRANSITIONS = ["NAVIGATE", "OVERLAY", "SWAP", "CLOSE"];
+
+/** As in Figma, a transition with a direction only answers to a drag that way. The other actions may keep one that they do not use. */
+export function answersDrag(link: PrototypeLink, { x, y }: { x: number; y: number }): boolean {
+  const match = TRANSITIONS.includes(link.action) && direction(link);
+  if (!match) return true;
+  const [before, after, move] = Math.abs(x) >= Math.abs(y) ? ["LEFT", "RIGHT", x] : ["TOP", "BOTTOM", y];
+  return match[3] === ((match[2] === "FROM") === (Number(move) > 0) ? before : after);
+}
+
 export function usesSmartAnimate({ action, transition, source }: PrototypeLink): boolean {
   if (action !== "NAVIGATE" && action !== "SWAP_STATE") return false;
   const imported = source as { actions?: { transitionShouldSmartAnimate?: boolean }[] } | null;

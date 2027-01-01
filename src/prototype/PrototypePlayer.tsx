@@ -339,7 +339,8 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     if (!screen) return null;
     const viewport = { width: Math.min(frame.width, size.width / scale), height: Math.min(frame.height, size.height / scale) };
     return (
-      <PlaybackOverlay key={key} entry={entry} screen={screen} viewport={viewport} scale={scale} active={active}
+      <PlaybackOverlay key={key} entry={entry} screen={screen} options={screens.find((item) => item.id === entry.opened?.screenId)}
+        backdropStays={leaving && !!top?.opened && top.link === entry.link} viewport={viewport} scale={scale} active={active}
         bindDragAnimations={bindDragAnimations}
         entered={() => setEntered((old) => [...latest.current.overlays.filter((item) => item !== entry && old.includes(item)), entry])}
         dismiss={() => apply((old) => back(old, doc))} closing={leaving ? () => setClosing(undefined) : undefined}>

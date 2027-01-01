@@ -154,7 +154,7 @@ test("interpolates the border that the renderer paints inside the layer, includi
   smartAnimate(before, after, rendered(before, { card: "1px solid black", plain: "0px solid transparent" }), entering, timing);
   assert.deepEqual(entering.animations.map(({ id, frames }) => [id, ...frames]), [
     ["card", { border: "1px solid black" }, { border: "4px solid red" }],
-    ["plain", { border: "0px solid transparent" }, { border: "2px solid red" }],
+    ["plain", { border: "2px solid transparent" }, { border: "2px solid red" }],
   ]);
 });
 
@@ -177,7 +177,7 @@ test("interpolates the border of a text apart from its color, including one that
   assert.deepEqual(entering.animations.map(({ id, frames }) => [id, ...frames]), [
     ["both", { color: "black" }, { color: "red" }],
     ["both", { border: "1px solid black" }, { border: "4px solid red" }],
-    ["plain", { border: "0px solid transparent" }, { border: "2px solid red" }],
+    ["plain", { border: "2px solid transparent" }, { border: "2px solid red" }],
     ["color", { color: "black" }, { color: "red" }],
   ]);
 });
@@ -209,6 +209,25 @@ test("interpolates the strokes of vectors, arcs and lines, and an outline that i
   assert.deepEqual(entering.animations.map(({ id, frames }) => [id, frames]), [
     ["icon", stroke], ["ring", stroke], ["line", stroke], ["outline", [{ fill: "black" }, { fill: "red" }]],
   ]);
+});
+
+test("the stroke of a shape that only one side has keeps its width and fades", () => {
+  const path = [{ data: "M0 0H10Z" }];
+  const screen = (fields) => node("screen", { children: [node("icon", { nodeType: "VECTOR", vectorPaths: path, ...fields })] });
+  const rendered = (root, attributes) => {
+    const side = container(root);
+    const [, layer] = side.querySelectorAll("[data-fig-layer]");
+    layer.querySelectorAll = (selector) => (selector.includes("fill") ? [] : [{ getAttribute: (name) => attributes[name], animate: layer.animate }]);
+    return side;
+  };
+  const [before, after] = [screen({}), screen(stroked(1, 3))];
+  const [none, red] = [{ stroke: "transparent", "stroke-width": "0" }, { stroke: "red", "stroke-width": "3" }];
+  const [faded, whole] = [{ stroke: "transparent", strokeWidth: "3" }, { stroke: "red", strokeWidth: "3" }];
+  for (const [from, to, start, end, frames] of [[before, after, none, red, [faded, whole]], [after, before, red, none, [whole, faded]]]) {
+    const entering = rendered(to, end);
+    smartAnimate(from, to, rendered(from, start), entering, timing);
+    assert.deepEqual(entering.animations.map((animation) => animation.frames), [frames]);
+  }
 });
 
 test("interpolates shadows and blurs, also when only one side has the effect", () => {

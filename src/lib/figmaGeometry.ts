@@ -102,7 +102,7 @@ export const isRadial = (paint: Paint) => paint.paintType === "GRADIENT_RADIAL" 
 
 const outlines = new WeakMap<FigNode, FigNode>();
 
-/** An outline mask shows everything inside its visible fills and strokes, however transparent they are.
+/** An outline mask shows everything inside its visible fills and strokes, however transparent they are. As in Figma, the opacity of the layer still counts.
  * White, because a luminance mask inside it also counts as an outline.
  * The copy is kept, so the renderers can compare it between frames. */
 function opaqueOutline(node: FigNode): FigNode {
@@ -110,7 +110,7 @@ function opaqueOutline(node: FigNode): FigNode {
   if (known) return known;
   const opaque = (paints: Paint[]): Paint[] => visiblePaints(paints).length
     ? [{ paintType: "SOLID", visible: true, opacity: 1, color: { r: 1, g: 1, b: 1, a: 1 }, imageHash: null, boundVariable: null }] : [];
-  const outline = { ...node, opacity: 1, blendMode: undefined, effects: [], fills: opaque(node.fills), strokes: opaque(node.strokes),
+  const outline = { ...node, blendMode: undefined, effects: [], fills: opaque(node.fills), strokes: opaque(node.strokes),
     children: node.children.map(opaqueOutline) };
   outlines.set(node, outline);
   return outline;

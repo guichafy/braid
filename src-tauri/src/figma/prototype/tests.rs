@@ -1459,6 +1459,61 @@ fn overlay_and_scroll_settings_change_alone_and_survive_undo_saving_and_copying(
 }
 
 #[test]
+fn a_fixed_layer_is_in_front_of_the_ones_that_scroll() {
+    let (mut doc, raw) = sample();
+    let page = doc.pages[0].id.clone();
+    let add = |doc: &mut ParsedFigDocument, parent: &str, name: &str, more: Value| {
+        let mut spec = json!({ "name": name, "nodeType": "FRAME", "x": 0, "y": 0, "width": 100, "height": 40 });
+        spec.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let op = serde_json::from_value(json!({ "op": "create_node", "parentId": parent, "spec": spec })).unwrap();
+        apply(doc, vec![op]).unwrap()[0].clone()
+    };
+    let names = |doc: &ParsedFigDocument, id: &str| -> Vec<String> {
+        find_node(doc, id).unwrap().children.iter().map(|child| child.name.clone()).collect()
+    };
+    let scroll = |doc: &mut ParsedFigDocument, id: &str, behavior: &str| apply(doc, vec![patch(id, json!({ "scrollBehavior": behavior }))]).unwrap();
+    const FIXED: &str = "FIXED_WHEN_CHILD_OF_SCROLLING_FRAME";
+
+    let screen = add(&mut doc, &page, "Tela", json!({}));
+    let [header, _, footer, list] = ["Cabeçalho", "Texto", "Rodapé", "Lista"].map(|name| add(&mut doc, &screen, name, json!({})));
+    scroll(&mut doc, &list, "STICKY_SCROLLS");
+    assert_eq!(names(&doc, &screen), ["Cabeçalho", "Texto", "Rodapé", "Lista"]);
+    scroll(&mut doc, &header, FIXED);
+    scroll(&mut doc, &footer, FIXED);
+    assert_eq!(names(&doc, &screen), ["Texto", "Lista", "Cabeçalho", "Rodapé"]);
+    // What comes later stays behind them, and so does a layer that scrolls again.
+    add(&mut doc, &screen, "Botão", json!({}));
+    let edited = scroll(&mut doc, &footer, "SCROLLS");
+    let order = ["Texto", "Lista", "Botão", "Rodapé", "Cabeçalho"];
+    assert_eq!(names(&doc, &screen), order);
+    let all: Vec<String> = find_node(&doc, &screen).unwrap().children.iter().map(|child| child.id.clone()).chain([screen.clone()]).chain(edited).collect();
+    assert_eq!(names(&open(&save(&doc, Some(&raw), &all)).0, &screen), order);
+
+    // In an Auto Layout, the order is the place of each layer.
+    let stack = add(&mut doc, &page, "Pilha", json!({ "autoLayout": { "mode": "VERTICAL", "spacing": 0, "paddingTop": 0, "paddingRight": 0,
+        "paddingBottom": 0, "paddingLeft": 0, "primaryAlign": "MIN", "counterAlign": "MIN", "primarySizing": "FIXED", "counterSizing": "FIXED", "wrap": false } }));
+    let [first, floating, _] = [("Primeira", "AUTO"), ("Solta", "ABSOLUTE"), ("Última", "AUTO")]
+        .map(|(name, place)| add(&mut doc, &stack, name, json!({ "layoutPositioning": place })));
+    scroll(&mut doc, &first, FIXED);
+    scroll(&mut doc, &floating, FIXED);
+    assert_eq!(names(&doc, &stack), ["Primeira", "Última", "Solta"]);
+    // Out of the flow, the layer that was already fixed goes to the front too.
+    apply(&mut doc, vec![patch(&first, json!({ "layoutPositioning": "ABSOLUTE" }))]).unwrap();
+    assert_eq!(names(&doc, &stack), ["Última", "Solta", "Primeira"]);
+
+    // The layers of an instance keep the order of the component, which is how saving finds them.
+    let component = add(&mut doc, &page, "Barra", json!({}));
+    for name in ["Topo", "Corpo"] { add(&mut doc, &component, name, json!({})); }
+    apply(&mut doc, vec![serde_json::from_value(json!({ "op": "create_component", "nodeId": component })).unwrap()]).unwrap();
+    let (symbol, source) = (find_node(&doc, &component).unwrap().clone(), doc.id.clone());
+    let copy = crate::editor::components::instantiate_symbol_in_doc(&mut doc, &screen, &symbol, &source, 0.0, 0.0).unwrap();
+    assert_eq!(names(&doc, &screen), ["Texto", "Lista", "Botão", "Rodapé", "Barra", "Cabeçalho"]);
+    let top = find_node(&doc, &copy).unwrap().children[0].id.clone();
+    scroll(&mut doc, &top, FIXED);
+    assert_eq!(names(&doc, &copy), ["Topo", "Corpo"]);
+}
+
+#[test]
 fn playback_settings_refuse_unknown_values_and_layers_that_cannot_have_them() {
     let (mut doc, _) = sample();
     let nested = child(&doc, HOME);

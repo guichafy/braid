@@ -615,6 +615,8 @@ test("overlays stack, swap, dismiss and restore focus without navigating the bas
       frame.overlayBackgroundInteraction = "CLOSE_ON_CLICK_OUTSIDE";
       frame.overlayBackgroundAppearance = { backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.4 } };
     }
+    transfer.overlayPositionType = "BOTTOM_LEFT";
+    Object.assign(confirm, { width: 200, overlayPositionType: "TOP_RIGHT", overlayBackgroundInteraction: "NONE", overlayBackgroundAppearance: undefined });
   });
   await button(page, "Remover fluxo").click();
   await button(page, "Reproduzir").click();
@@ -627,7 +629,17 @@ test("overlays stack, swap, dismiss and restore focus without navigating the bas
   await expect(dialog.getByRole("button", { name: /^Transferir\./ })).toBeFocused();
   await dialog.getByRole("button", { name: /^Transferir\./ }).click();
   await dialog.getByRole("button", { name: /^Continuar\./ }).click();
-  await expect(dialog.getByRole("dialog", { name: "Confirmação" })).toBeVisible();
+  const confirmation = dialog.getByRole("dialog", { name: "Confirmação" });
+  await expect(confirmation).toBeVisible();
+  // As in Figma, the place, the background and the outside click are the ones of the overlay that was there first.
+  const backdrop = dialog.locator("[data-overlay-backdrop]").last();
+  await expect(backdrop).toHaveCSS("background-color", "rgba(0, 0, 0, 0.4)");
+  const [box, area] = await Promise.all([confirmation, backdrop].map((item) => item.boundingBox()));
+  expect([box.x - area.x, box.y + box.height - area.y - area.height].map((gap) => Math.abs(Math.round(gap)))).toEqual([0, 0]);
+  await backdrop.click({ position: { x: 10, y: 10 } });
+  await expect(confirmation).toHaveCount(0);
+  await dialog.getByRole("button", { name: /^Transferir\./ }).click();
+  await dialog.getByRole("button", { name: /^Continuar\./ }).click();
   await button(dialog, "Voltar").click();
   await expect(dialog.getByRole("dialog", { name: "Dashboard" })).toBeVisible();
   await dialog.getByRole("button", { name: /^Ver extrato\./ }).click();
@@ -2045,9 +2057,9 @@ test("dragging an overlay open scrubs its dialog and its backdrop together", asy
   await button(page, "Remover fluxo").click();
   await button(page, "Reproduzir").click();
   const box = await player(page).locator('[data-fig-layer="login-0"]').boundingBox();
-  await page.mouse.move(box.x + 5, box.y + box.height / 2);
+  await page.mouse.move(box.x + 5, box.y + box.height - 2);
   await page.mouse.down();
-  await page.mouse.move(box.x + 5 + box.width / 2, box.y + box.height / 2);
+  await page.mouse.move(box.x + 5, box.y + box.height / 2 - 2);
   const progress = () => player(page).evaluate((dialog) => dialog.getAnimations({ subtree: true })
     .map((animation) => [animation.playState, Math.round(animation.currentTime / 40)]));
   await expect.poll(progress).toEqual([["paused", 50], ["paused", 50]]);

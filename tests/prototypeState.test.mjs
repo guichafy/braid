@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canPlay, fireAt, fireKey, hotspotsOf, inspectVariants, newLink, prototypeWarnings, releaseHeld, restoreValues, setMode, setVariable, shownFrame, shownScreen, start, stepTo, timersOf } from "../src/lib/prototype.ts";
+import { variantWith } from "../src/lib/interactive.ts";
 import { controlVariables, executeActions, inspectState } from "../src/lib/prototypeState.ts";
 
 const guid = (localID) => ({ sessionID: 1, localID });
@@ -545,8 +546,11 @@ test("an instance shows the variant that its variables ask for, with its own cha
     { opacity: "1:16", VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value: checked }] } } },
     { opacity: "1:16", VARIANT_PROPERTIES: { mapValue: { values: [{ guidKey: guid(35), value: checked }] } } },
     { opacity: "1:16", OVERRIDDEN_SYMBOL_ID: variantOf(31, { Checked: checked }).value },
+    // What Figma saves for a variant that is bound there.
+    { opacity: "1:16", VARIANT_PROPERTIES: expr("RESOLVE_VARIANT", { value: { mapValue: { values: [
+      { key: "Checked", guidKey: guid(35), value: expr("STRINGIFY", checked) }] } } }).value },
   ]) {
-    const file = { ...doc, internalSets: [toggles], variables: [...doc.variables, variable(16, "alpha", "FLOAT", 0.5)],
+    const file = { ...doc, internalSets: [toggles], variables: [...doc.variables, variable(16, "alpha", "FLOAT", 50)],
       pages: [node(1, { children: [node(2, { children: [host({ variableBindings })] }), node(6)] })] };
     const before = structuredClone(file);
     const shown = (state) => shownScreen(file, state).children[0];
@@ -565,6 +569,17 @@ test("an instance shows the variant that its variables ask for, with its own cha
     assert.equal(symbol(releaseHeld(fire(hover), file, "ON_HOVER")), "1:32");
     assert.deepEqual(file, before);
   }
+});
+
+test("a variable finds a variant whatever the case of its values, and a boolean only the ones with True and False", () => {
+  const values = ["True", "false", "On", "Off"];
+  const set = node(30, { isComponentSet: true, children: values.map((Checked, i) => node(31 + i, { nodeType: "SYMBOL", variantProperties: { Checked } })) });
+  const shown = (value) => values[Number(variantWith({ id: "x", pages: [], internalSets: [set] }, "1:33", [["Checked", value]])?.slice(2)) - 31];
+  assert.deepEqual([true, false, "true", "FALSE", "on", "yes"].map(shown), ["True", "false", "True", "false", "On", undefined]);
+  // The case decides between two that are the same without it.
+  values.push("on");
+  set.children.push(node(35, { nodeType: "SYMBOL", variantProperties: { Checked: "on" } }));
+  assert.deepEqual(["on", "On", "ON"].map(shown), ["on", "On", "On"]);
 });
 
 test("a variant changed by a variable takes the gestures of the layers it replaced", () => {
@@ -1120,7 +1135,7 @@ test("a swapped layer takes the name and the ID of each binding from the same pl
   const own = { name: "count", id: "1:19" };
   const file = { ...doc, id: "file", internalSets: [node(30, { isComponentSet: true, children: [
     symbol(31, { name: "count", id: "1:18" }), symbol(32, { name: "size", id: "1:16" }), symbol(33, { name: "count", id: "1:18" }),
-  ] })], variables: [variable(16, "size", "FLOAT", 0.9), variable(18, "count", "FLOAT", 0.1), variable(19, "count", "FLOAT", 0.5)],
+  ] })], variables: [variable(16, "size", "FLOAT", 90), variable(18, "count", "FLOAT", 10), variable(19, "count", "FLOAT", 50)],
   pages: [node(1, { children: [node(2, { children: [{ ...symbol(50, own), nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" } }] })] })] };
   const swapped = (variant) => shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} }, variants: { "1:50": variant } }).children[0];
   const shown = swapped("1:33");
@@ -1142,7 +1157,7 @@ test("a name from the file that every object has does not break a screen", () =>
     node(3, { interactions: [link(increment)] }),
     node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" }, boundVariables: { opacity: "odd", constructor: "odd" }, opacity: 1,
       variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "toString", value: alias(13) }] } } } }),
-  ] })] })], variables: [...doc.variables, { ...variable(16, "odd", "FLOAT", 0.5), collectionName: "constructor", aliasIds: {} }],
+  ] })] })], variables: [...doc.variables, { ...variable(16, "odd", "FLOAT", 50), collectionName: "constructor", aliasIds: {} }],
   // The mode and the collection have the names of members of `Object.prototype`.
   variableCollections: [{ id: "1:20", defaultModeId: "1:21", modes: [{ modeId: "1:21", name: "valueOf" }, { modeId: "1:22", name: "x" }] }] };
   const [, shown] = shownScreen(file, fireAt(start("1:2"), file, "1:3", "ON_CLICK")).children;
@@ -1262,6 +1277,10 @@ test("a native control finds the variable bound to its value, its variant or its
 
   assert.deepEqual(find(to("checked", "on", "1:13"), "BOOLEAN"), { id: "1:13", value: false, initial: false, by: "value" });
   assert.deepEqual(find(checked(alias(13)), "BOOLEAN", { property: "Checked" }), { id: "1:13", value: false, initial: false, by: "variant" });
+  // Figma saves the same binding as a conversion to text, inside the expression that chooses the variant.
+  const { VARIANT_PROPERTIES } = checked(expr("STRINGIFY", alias(13))).variableBindings;
+  const figma = { ...checked(), variableBindings: { VARIANT_PROPERTIES: expr("RESOLVE_VARIANT", { value: VARIANT_PROPERTIES }).value } };
+  assert.equal(find(figma, "BOOLEAN", { property: "Checked" }).id, "1:13");
   assert.deepEqual(find(to("value", "volume", "1:15"), "FLOAT", { modes: { "1:20": "1:22" } }), { id: "1:15", value: 60, initial: 60, by: "value" });
   const label = node(51, { nodeType: "TEXT", ...to("TEXT_DATA", "name", "1:14") });
   assert.deepEqual(find({}, "STRING", { label }, { values: { "1:14": "Bia" }, modes: {} }), { id: "1:14", value: "Bia", initial: "Ana", by: "text" });

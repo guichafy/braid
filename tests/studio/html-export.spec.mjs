@@ -46,7 +46,7 @@ function installPrototype(hostile) {
       box("site", "Site", 200, [link("URL", null, { source: { actions: [{ connectionURL: "https://example.com/" }] } })]), gradient("blue", 0, 0, 1),
       { ...base, id: "mask", name: "Máscara", isMask: true, x: 40, y: 400, width: 50, height: 100, fills: solid(0, 0, 0) }, photo("cut", { x: 40, y: 400 })], { height: 2000 }),
     screen("ask", "Confirmar", [box("swap", "Continuar", 10, [link("SWAP", "done")], small), box("more", "Detalhes", 50, [link("OVERLAY", "help")], small), box("no", "Cancelar", 100, [link("CLOSE")], small)], overlay),
-    screen("done", "Excluído", [box("close", "Fechar", 10, [link("CLOSE")], small)], { ...overlay, overlayPositionType: "TOP_LEFT" }),
+    screen("done", "Excluído", [box("close", "Fechar", 10, [link("CLOSE")], small)], { ...overlay, height: 100, overlayPositionType: "TOP_LEFT", overlayBackgroundInteraction: "NONE", overlayBackgroundAppearance: undefined }),
     screen("help", "Ajuda", [box("restart", "Recomeçar", 10, [link("NAVIGATE", "login")], small)], { ...overlay, overlayPositionType: "CENTER", overlayBackgroundInteraction: "NONE" }),
     screen("late", "Depois", []),
   ].map((item, index) => ({ ...item, x: index * 500 }));
@@ -160,9 +160,12 @@ test("the file of a flow plays its clicks from the disk without the network", as
     await expect(button(file, "Continuar. Trocar overlay Excluído")).toBeFocused();
     await file.keyboard.press("Enter");
     await expect(overlay("Confirmar")).toBeHidden();
-    expect((await corner("Excluído")).slice(0, 2)).toEqual([0, 0]);
+    // As in Figma, the place, the background and the outside click are the ones of the overlay that was there first.
+    expect((await corner("Excluído")).slice(0, 2)).toEqual([190, height - 100]);
+    await expect(file.locator(".layer")).toHaveCSS("background-color", "rgba(0, 0, 0, 0.5)");
     await file.locator(".layer").click({ position: { x: 380, y: 300 } });
     await expect(file.locator(".layer")).toHaveCount(0);
+    expect(await file.locator('section[aria-label="Excluído"]').evaluate((section) => section.style.placeSelf)).toBe("start");
 
     // Two overlays, the top one without the outside click. Going to a screen closes both.
     await opener.click();
@@ -241,6 +244,9 @@ test("a wide screen shrinks to the window and a manual overlay opens beside its 
     expect(Math.abs(box.x - login.x - 60 * scale)).toBeLessThan(1);
     expect(Math.abs(box.y - login.y - 160 * scale)).toBeLessThan(1);
     expect(Math.abs(box.width - 200 * scale)).toBeLessThan(1);
+    await button(file, "Continuar. Trocar overlay Excluído").click();
+    const next = await file.getByRole("dialog", { name: "Excluído" }).boundingBox();
+    expect([next.x, next.y].map(Math.round)).toEqual([box.x, box.y].map(Math.round));
   });
 });
 

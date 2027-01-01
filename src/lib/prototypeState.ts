@@ -492,7 +492,8 @@ function segmentsFor(text: TextStyle, characters: string) {
 /** The expression that chooses the variant of a bound instance. */
 function variantBinding({ variableBindings }: FigNode): unknown {
   const { OVERRIDDEN_SYMBOL_ID: expression, VARIANT_PROPERTIES: properties } = variableBindings ?? {};
-  return expression ?? (properties && { expressionValue: { expressionFunction: "RESOLVE_VARIANT", expressionArguments: [properties] } });
+  // Figma saves the whole expression in the second field too, where older files have only the properties.
+  return expression ?? (object(properties).mapValue ? { expressionValue: { expressionFunction: "RESOLVE_VARIANT", expressionArguments: [properties] } } : properties);
 }
 
 /** The variant that the variables of a bound instance ask for, starting from `symbol`. Without one, the instance keeps what it has. */
@@ -625,7 +626,8 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
     const visible = value("visible");
     if (typeof visible === "boolean") next.visible = visible;
     const opacity = number("opacity", 0);
-    if (opacity !== undefined) next.opacity = Math.min(1, opacity);
+    // A variable counts the opacity from 0 to 100.
+    if (opacity !== undefined) next.opacity = Math.min(1, opacity / 100);
     next.width = number("width", 1) ?? next.width;
     next.height = number("height", 1) ?? next.height;
     next.strokeWeight = number("strokeweight", 0) ?? next.strokeWeight;
@@ -698,10 +700,13 @@ export function controlVariables(doc: Components, state: LocalState = UNTOUCHED)
     const symbol = node.instanceRef?.symbolId ?? undefined;
     const bound = variantQuery(list(expressionArguments)).properties
       .find(([key]) => property && (variantProperty(doc, symbol, key) ?? key) === property)?.[1];
+    // Figma saves a boolean in a variant as its conversion to text.
+    const chosen = object(object(bound).value ?? bound);
+    const conversion = object(chosen.expressionValue);
     const text = ["textdata", "characters", "text"];
     const places = {
       value: field(node, "value", "checked"),
-      variant: id(object(object(bound).value ?? bound).alias),
+      variant: id((conversion.expressionFunction === "STRINGIFY" ? object(object(list(conversion.expressionArguments)[0]).value) : chosen).alias),
       text: field(node, ...text) ?? (label && field(label, ...text)),
     };
     for (const by of ["value", "variant", "text"] as const) {

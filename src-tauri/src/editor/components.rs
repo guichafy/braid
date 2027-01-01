@@ -8,7 +8,7 @@
 //! - Reconcile Master `SYMBOL` edits live across all linked `INSTANCE`s (including cross-file DS -> Screen!)
 
 use crate::editor::ops::{
-    allocate_next_guid, find_node_mut, next_local_counter_pub, parse_hex_color, ApplyOpsOutcome,
+    allocate_next_guid, find_node_mut, insert_child_node, next_local_counter_pub, parse_hex_color, ApplyOpsOutcome,
     reassign_guids_recursive_pub,
 };
 use crate::error::{AppError, AppResult};
@@ -334,9 +334,7 @@ pub fn instantiate_symbol_in_doc(
     });
 
     let inst_id = inst.id.clone();
-    let parent = find_node_mut(doc, parent_id)
-        .ok_or_else(|| AppError::NotFound(format!("Parent '{}' not found", parent_id)))?;
-    parent.children.push(inst);
+    insert_child_node(doc, parent_id, None, inst)?;
     Ok(inst_id)
 }
 

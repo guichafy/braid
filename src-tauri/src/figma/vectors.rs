@@ -168,6 +168,58 @@ pub fn parse_path_data(data: &str) -> Vec<PathCmd> {
     out
 }
 
+/// How far the handles of a cubic curve go to draw a quarter of an ellipse.
+const QUARTER: f32 = 0.552_284_8;
+
+/// The outline that the writer gives to a plain shape. The reader leaves it out, because the size and the corners already say it.
+// shortcut: an arc has none, so it does not make a frame scroll in Figma. Write it when a prototype depends on that.
+pub fn plain_outline(node_type: &str, [width, height]: [f64; 2], corners: [f64; 4], arc: Option<&EllipseArc>) -> Option<Vec<PathCmd>> {
+    let (width, height) = (width as f32, height as f32);
+    match node_type {
+        "RECTANGLE" | "ROUNDED_RECTANGLE" => Some(rectangle_path(width, height, corners.map(|corner| corner as f32))),
+        "ELLIPSE" if arc.is_none() => Some(ellipse_path(width, height)),
+        _ => None,
+    }
+}
+
+/// Corners, clockwise from the top left one, shrink together when a side is too short for them.
+fn rectangle_path(width: f32, height: f32, corners: [f32; 4]) -> Vec<PathCmd> {
+    let [top_left, top_right, bottom_right, bottom_left] = corners;
+    let fit = [(width, top_left + top_right), (width, bottom_left + bottom_right), (height, top_left + bottom_left), (height, top_right + bottom_right)]
+        .iter().fold(1f32, |fit, (side, used)| if used > side { fit.min(side / used) } else { fit });
+    let [top_left, top_right, bottom_right, bottom_left] = corners.map(|corner| corner * fit);
+    let mut path = vec![PathCmd::MoveTo(top_left, 0.0)];
+    let mut corner = |radius: f32, [x, y]: [f32; 2], [from_x, from_y]: [f32; 2], [to_x, to_y]: [f32; 2]| {
+        if radius == 0.0 && (x, y) == (0.0, 0.0) {
+            return;
+        }
+        path.push(PathCmd::LineTo(x + from_x * radius, y + from_y * radius));
+        if radius > 0.0 {
+            let handle = radius * (1.0 - QUARTER);
+            path.push(PathCmd::CubicTo(x + from_x * handle, y + from_y * handle, x + to_x * handle, y + to_y * handle, x + to_x * radius, y + to_y * radius));
+        }
+    };
+    corner(top_right, [width, 0.0], [-1.0, 0.0], [0.0, 1.0]);
+    corner(bottom_right, [width, height], [0.0, -1.0], [-1.0, 0.0]);
+    corner(bottom_left, [0.0, height], [1.0, 0.0], [0.0, -1.0]);
+    corner(top_left, [0.0, 0.0], [0.0, 1.0], [1.0, 0.0]);
+    path.push(PathCmd::Close);
+    path
+}
+
+fn ellipse_path(width: f32, height: f32) -> Vec<PathCmd> {
+    let (rx, ry) = (width / 2.0, height / 2.0);
+    let point = |x: f32, y: f32| (rx + rx * x, ry + ry * y);
+    let mut path = vec![PathCmd::MoveTo(width, ry)];
+    for (x, y) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+        // Each quarter turns clockwise, from (x, y) to (-y, x).
+        let (from, to, end) = (point(x - y * QUARTER, y + x * QUARTER), point(-y + x * QUARTER, x + y * QUARTER), point(-y, x));
+        path.push(PathCmd::CubicTo(from.0, from.1, to.0, to.1, end.0, end.1));
+    }
+    path.push(PathCmd::Close);
+    path
+}
+
 /// Encode simple path commands into a Figma `commandsBlob` byte vector (used for tests & samples).
 /// Converts `QuadTo` into exact `CubicTo` so emitted blobs strictly use Figma's native
 /// `0=Close, 1=MoveTo, 2=LineTo, 4=CubicTo` opcodes.

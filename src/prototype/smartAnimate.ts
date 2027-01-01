@@ -32,6 +32,9 @@ function compatible(a: FigNode, b: FigNode) {
   return (from.every(isSolid) && to.every(isSolid)) || same(from, to);
 }
 
+/** As in Figma, a border that only one side has keeps its width and fades. */
+const faded = (border: string, other: string) => (border.startsWith("0px ") ? other.replace(/ .*/, " solid transparent") : border);
+
 const key = (node: FigNode) => `${node.nodeType}:${node.name}`;
 const properties = [
   ["width", "0px"], ["height", "0px"], ["opacity", "1"],
@@ -56,11 +59,7 @@ export function smartAnimate(
     animations.push(target.animate([start, end], timing));
   }
   function animateChanges(target: Element, start: Keyframe, end: Keyframe) {
-    for (const prop of Object.keys(end)) if (start[prop] === end[prop]) {
-      delete start[prop];
-      delete end[prop];
-    }
-    if (Object.keys(end).length) animate(target, start, end);
+    if (!same(start, end)) animate(target, start, end);
   }
 
   if (!oldLayers.has(before.id) || !newLayers.has(after.id)) {
@@ -128,21 +127,23 @@ export function smartAnimate(
       }
     }
     if (isShape(a)) {
-      const animateShapes = (selector: string, read: (shape: Element) => Keyframe) => {
+      const animateShapes = (selector: string, read: (shape: Element, other: Element) => Keyframe) => {
         const old = from.querySelectorAll(selector);
         to.querySelectorAll(selector).forEach((shape, index) => {
-          if (old[index]) animateChanges(shape, read(old[index]), read(shape));
+          if (old[index]) animateChanges(shape, read(old[index], shape), read(shape, old[index]));
         });
       };
       if (!same(paintStrokeOutline(a).fills, paintStrokeOutline(b).fills)) {
         animateShapes(':scope > path[fill]:not([fill="none"])', (path) => ({ fill: path.getAttribute("fill") }));
       }
-      animateShapes(":scope > [stroke]", (shape) => ({ stroke: shape.getAttribute("stroke"), strokeWidth: shape.getAttribute("stroke-width") }));
+      animateShapes(":scope > [stroke]", (shape, other) => ({
+        stroke: shape.getAttribute("stroke"), strokeWidth: (shape.getAttribute("stroke-width") === "0" ? other : shape).getAttribute("stroke-width"),
+      }));
     } else if (!same(a.strokes, b.strokes) || a.strokeWeight !== b.strokeWeight) {
       // A live control has the border on the layer itself.
       const [old, next] = [from, to].map((layer) => layer.querySelector<HTMLElement>(":scope > [data-fig-stroke]") ?? layer);
-      const border = (layer: Layer) => ({ border: layer.style.border || "0px solid transparent" });
-      animateChanges(next, border(old), border(next));
+      const [start, end] = [old, next].map((layer) => layer.style.border || "0px solid transparent");
+      animateChanges(next, { border: faded(start, end) }, { border: faded(end, start) });
     }
 
     visitChildren(a, b);

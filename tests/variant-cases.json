@@ -224,15 +224,11 @@
       "expected": { "width": 160, "children": [{ "x": 15, "width": 130, "text": { "characters": "Confirmar Pix", "fontSize": 14 } }] }
     },
     {
-      "name": "constraints belong to the instance and decide the side that grows only during playback",
+      "name": "the constraints of the instance stay, and it grows from its top left corner",
       "from": { "id": "1:11", "constraints": { "horizontal": "MIN", "vertical": "MIN" } },
       "to": { "id": "1:21", "width": 120, "constraints": { "horizontal": "MIN", "vertical": "MIN" } },
       "instance": { "x": 50, "constraints": { "horizontal": "MAX", "vertical": "CENTER" } },
-      "expected": { "x": 50, "constraints": { "horizontal": "MAX", "vertical": "CENTER" } },
-      "playback": {
-        "why": "On the Canvas, swapping a variant never moves the layer. The player has no layout step for constraints, so the swap itself keeps the margin.",
-        "expected": { "x": 30 }
-      }
+      "expected": { "x": 50, "constraints": { "horizontal": "MAX", "vertical": "CENTER" } }
     },
     {
       "name": "the mask that the instance is and its place in the flow stay",

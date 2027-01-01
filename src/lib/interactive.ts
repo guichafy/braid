@@ -238,10 +238,6 @@ function placeWords(host: FigNode, current: FigNode, variant: FigNode, children:
   if (words.size) variant.children.forEach((child, index) => place(child, children[index]));
 }
 
-/** Without Auto Layout in the player, the constraint says which side of the instance stays in place. */
-const shift = (constraint: string | undefined, growth: number) =>
-  constraint === "CENTER" ? -growth / 2 : constraint === "MAX" ? -growth : 0;
-
 function swapped(host: FigNode, variant: FigNode, current: FigNode | null): FigNode {
   const look = current ? withChanges(host, current, variant) : variant;
   const children = current ? carryChildren(host, current, variant, look, host.id) : variant.children.map((child) => carry(null, null, child, host.id));
@@ -250,8 +246,8 @@ function swapped(host: FigNode, variant: FigNode, current: FigNode | null): FigN
   return {
     ...look,
     id: host.id, docId: host.docId, name: host.name, nodeType: "INSTANCE", flowStart: host.flowStart,
-    x: host.x + shift(host.constraints?.horizontal, look.width - host.width),
-    y: host.y + shift(host.constraints?.vertical, look.height - host.height),
+    // As in Figma, the instance grows from this corner, whatever its constraints.
+    x: host.x, y: host.y,
     constraints: host.constraints, layoutPositioning: host.layoutPositioning, isMask: host.isMask, maskType: host.maskType,
     scrollBehavior: host.scrollBehavior,
     liveControl: host.liveControl,
@@ -275,9 +271,6 @@ export function materialize(screen: FigNode, doc: Components, variants: Variants
   return visit(screen);
 }
 
-/** Figma treats these pairs as a switch, which a boolean variable can control. */
-const SWITCH = { true: ["true", "yes", "on"], false: ["false", "no", "off"] };
-
 /** The name of a property that comes by name or by ID, when a variant of the set has it. */
 export function variantProperty(doc: Components, symbolId: string | undefined, key: string): string | undefined {
   const set = mastersOf(doc).get(symbolId ?? "")?.set;
@@ -294,15 +287,16 @@ export function variantsDiffer(doc: Components, from: string, to: string, keys: 
   });
 }
 
-/** The variant with the properties of `symbolId`, after changing the `wanted` ones. */
+/** The variant with the properties of `symbolId`, after changing the `wanted` ones. Like Figma, it ignores the case, and a boolean is only True or False. */
 export function variantWith(doc: Components, symbolId: string | undefined, wanted: (readonly [string, unknown])[]): string | undefined {
   const { node, set } = mastersOf(doc).get(symbolId ?? "") ?? {};
   const properties = new Map<string | undefined, unknown>(Object.entries(node?.variantProperties ?? {}));
   for (const [key, value] of wanted) properties.set(variantProperty(doc, symbolId, key), value);
-  return set?.children.find((variant) => variant.nodeType === "SYMBOL" && [...properties].every(([name, value]) => {
+  const matches = (read: (value: string) => string) => set?.children.find((variant) => variant.nodeType === "SYMBOL" && [...properties].every(([name, value]) => {
     const found = name === undefined ? name : own(variant.variantProperties, name);
-    return found !== undefined && (typeof value === "boolean" ? SWITCH[`${value}`].includes(found.toLowerCase()) : found === String(value));
+    return found !== undefined && read(found) === read(String(value));
   }))?.id;
+  return matches(String) ?? matches((value) => value.toLowerCase());
 }
 
 /** `symbolId` with the properties in `keys` of another variant, when the set has this combination. */

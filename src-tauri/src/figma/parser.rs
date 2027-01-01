@@ -7,7 +7,7 @@ use crate::figma::prototype::{read_flow, read_instance_links, read_links, read_p
 use crate::figma::kiwi::{
     decode_binary_schema, decode_message_within, extract_figma_clipboard_bytes, KiwiSchema,
 };
-use crate::figma::vectors::{
+use crate::figma::vectors::{encode_commands_blob_from_svg_commands, plain_outline,
     decode_blob_base64, decode_commands_blob, decode_vector_network_blob,
     vector_network_to_svg_paths, VectorNetwork, VectorPathData,
 };
@@ -2017,20 +2017,7 @@ fn read_layer(
         .unwrap_or(0.0);
     let Placement { x, y, rotation, mirror } = Placement::read(nc.get("transform"), width, height);
 
-    let corner_radius = nc
-        .get("cornerRadius")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let corner_radii = if nc.get("rectangleCornerRadiiIndependent").and_then(|v| v.as_bool()).unwrap_or(false) {
-        Some([
-            nc.get("rectangleTopLeftCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
-            nc.get("rectangleTopRightCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
-            nc.get("rectangleBottomRightCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
-            nc.get("rectangleBottomLeftCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
-        ])
-    } else {
-        None
-    };
+    let (corner_radius, corner_radii) = corners(nc);
 
     // The layer keeps the paints from before it followed the style. What Figma draws is the style.
     let fill_shared = shared_style(nc, "styleIdForFill", Some("inheritFillStyleID"), "FILL", raw_nodes);
@@ -2143,12 +2130,9 @@ fn read_layer(
         .unwrap_or(false);
 
     let mut bound_variables = HashMap::new();
-    if let Some(entries) = nc
-        .get("variableConsumptionMap")
-        .and_then(|m| m.get("entries"))
-        .and_then(|e| e.as_array())
-    {
-        for entry in entries {
+    // Figma saves a variant that was bound there only in the first of these. In the other fields both say the same.
+    for saved in ["parameterConsumptionMap", "variableConsumptionMap"] {
+        for entry in nc[saved]["entries"].as_array().into_iter().flatten() {
             let raw_field = entry
                 .get("variableField")
                 .and_then(|v| v.as_str())
@@ -2349,6 +2333,14 @@ fn read_layer(
             vector_paths = vector_network_to_svg_paths(net);
         }
     }
+    let arc = parse_arc(nc);
+    if let [path] = vector_paths.as_slice() {
+        // Kept, it would show the old size after an edit.
+        let own = plain_outline(&node_type, [width, height], corner_radii.unwrap_or([corner_radius; 4]), arc.as_ref());
+        if !path.is_stroke && own.is_some_and(|own| decode_commands_blob(&encode_commands_blob_from_svg_commands(&own)).as_ref() == Some(&path.data)) {
+            vector_paths.clear();
+        }
+    }
     for path in &mut vector_paths {
         if path.is_stroke || !strokes.is_empty() {
             path.stroke_cap = nc["strokeCap"].as_str().map(str::to_owned);
@@ -2356,19 +2348,7 @@ fn read_layer(
         }
     }
 
-    // Parse Figma variant key=value pairs from SYMBOL names inside Component Sets (e.g. "variant=Primary, size=md")
-    let mut variant_properties = HashMap::new();
-    if name.contains('=') {
-        for part in name.split(',') {
-            if let Some((k, v)) = part.split_once('=') {
-                let key = k.trim();
-                let val = v.trim();
-                if !key.is_empty() && !val.is_empty() {
-                    variant_properties.insert(key.to_string(), val.to_string());
-                }
-            }
-        }
-    }
+    let variant_properties = variant_properties(&name);
 
     // Instances saved as frames keep a reference to the component, but their links are their own.
     let component = instance_ref.as_ref().and_then(|link| raw_nodes.get(link.symbol_id.as_ref()?));
@@ -2420,7 +2400,7 @@ fn read_layer(
         interactions,
         flow_start: read_flow(nc),
         playback: PlaybackSettings { variable_bindings, presentation: read_presentation(nc), ..PlaybackSettings::deserialize(nc).unwrap_or_default() },
-        arc: parse_arc(nc),
+        arc,
         mirror,
         conversions: read_conversions(nc),
         fill_style: fill_shared.map(|(shared, _)| shared),
@@ -2594,6 +2574,34 @@ fn variant_binding(value: &Value) -> Option<Value> {
 }
 
 /// Variant properties that follow a variable, in the shape of the `VARIANT_PROPERTIES` binding.
+/// The radius of a layer and, when they are set one by one, the one of each corner.
+pub(crate) fn corners(nc: &Value) -> (f64, Option<[f64; 4]>) {
+    let corner_radius = nc
+        .get("cornerRadius")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let corner_radii = if nc.get("rectangleCornerRadiiIndependent").and_then(|v| v.as_bool()).unwrap_or(false) {
+        Some([
+            nc.get("rectangleTopLeftCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
+            nc.get("rectangleTopRightCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
+            nc.get("rectangleBottomRightCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
+            nc.get("rectangleBottomLeftCornerRadius").and_then(|v| v.as_f64()).unwrap_or(corner_radius),
+        ])
+    } else {
+        None
+    };
+    (corner_radius, corner_radii)
+}
+
+/// The properties that Figma keeps in the name of a variant, like "variant=Primary, size=md".
+pub(crate) fn variant_properties(name: &str) -> HashMap<String, String> {
+    name.split(',')
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
+        .filter(|(key, value)| !key.is_empty() && !value.is_empty())
+        .collect()
+}
+
 fn bound_variant_properties(nc: &Value, defs: &[ComponentPropDef]) -> Vec<Value> {
     nc["componentPropAssignments"].as_array().into_iter().flatten().filter_map(|entry| {
         let id = guid_to_string(&entry["defID"])?;

@@ -347,6 +347,81 @@ fn centered_label(node: &FigNode) -> Option<&FigNode> {
         .then_some(child)
 }
 
+/// Figma looks for a property by the ID that it gives to this name, even when the set has another one: a variable that
+/// the person binds there to the variant would do nothing.
+fn variant_def_id(name: &str) -> Value {
+    let hash = sha1_bytes(name.as_bytes());
+    let word = |at: usize| u32::from_le_bytes([hash[at], hash[at + 1], hash[at + 2], hash[at + 3]]);
+    json!({ "sessionID": word(4) | 1 << 31, "localID": word(0) & !1 })
+}
+
+fn variant_def(name: &str, index: usize) -> Value {
+    json!({
+        "id": variant_def_id(name),
+        "type": "VARIANT",
+        "name": name,
+        "sortPosition": fractional_position(index),
+        "initialValue": {},
+        "varValue": {
+            "dataType": "STRING",
+            "resolvedDataType": "STRING",
+            "value": { "textValue": "" }
+        }
+    })
+}
+
+/// Completes the sets of the file where a variant is new or has another name. Figma reads the properties from here, and
+/// without them it says that the names of the variants are invalid.
+pub(super) fn write_set_properties(nodes: &[(&FigNode, Option<String>, String)], changes: &mut [Value], schema: &KiwiSchema) {
+    if !["componentPropDefs", "stateGroupPropertyValueOrders", "variantPropSpecs"].iter().all(|field| schema_message_has_field(schema, "NodeChange", field)) {
+        return;
+    }
+    let sets: Vec<_> = nodes.iter().map(|(node, ..)| *node).filter(|node| node.is_component_set).collect();
+    if sets.is_empty() {
+        return;
+    }
+    let places: HashMap<String, usize> = changes.iter().enumerate().filter_map(|(at, change)| Some((guid_value_to_string(&change["guid"])?, at))).collect();
+    for set in sets {
+        let Some(&at) = places.get(&set.id) else { continue };
+        let variants: Vec<_> = set.children.iter().filter(|child| child.node_type == "SYMBOL")
+            .filter_map(|child| Some((child, *places.get(&child.id)?))).collect();
+        if variants.iter().all(|(_, at)| changes[*at]["variantPropSpecs"].is_array()) {
+            continue;
+        }
+        let list = |changes: &[Value], key: &str| changes[at][key].as_array().cloned().unwrap_or_default();
+        let (mut defs, mut orders) = (list(changes, "componentPropDefs"), list(changes, "stateGroupPropertyValueOrders"));
+        for (variant, place) in &variants {
+            if changes[*place]["variantPropSpecs"].is_array() {
+                continue;
+            }
+            let specs: Vec<_> = variant.variant_properties.iter().collect::<BTreeMap<_, _>>().into_iter().map(|(name, value)| {
+                let known = defs.iter().find(|def| def["type"] == "VARIANT" && def["name"] == *name).map(|def| def["id"].clone());
+                let id = known.unwrap_or_else(|| {
+                    defs.push(variant_def(name, defs.len()));
+                    variant_def_id(name)
+                });
+                if !orders.iter().any(|order| order["property"] == *name) {
+                    orders.push(json!({ "property": name, "values": [] }));
+                }
+                if let Some(values) = orders.iter_mut().find(|order| order["property"] == *name).and_then(|order| order["values"].as_array_mut()) {
+                    if !values.iter().any(|known| known == value) {
+                        values.push(json!(value));
+                    }
+                }
+                json!({ "propDefId": id, "value": value })
+            }).collect();
+            changes[*place]["variantPropSpecs"] = json!(specs);
+        }
+        // A new name can leave a property without any variant.
+        let used = |id: &Value| variants.iter().any(|(_, place)| changes[*place]["variantPropSpecs"].as_array().into_iter().flatten().any(|spec| spec["propDefId"] == *id));
+        let unused: Vec<_> = defs.iter().filter(|def| def["type"] == "VARIANT" && !used(&def["id"])).map(|def| def["name"].clone()).collect();
+        defs.retain(|def| def["type"] != "VARIANT" || !unused.contains(&def["name"]));
+        orders.retain(|order| !unused.contains(&order["property"]));
+        changes[at]["componentPropDefs"] = json!(defs);
+        changes[at]["stateGroupPropertyValueOrders"] = json!(orders);
+    }
+}
+
 /// Changes that describe a component set, or a component outside any set, in the internal canvas.
 fn definitions(
     set: &FigNode,
@@ -368,10 +443,10 @@ fn definitions(
     );
     let ids: HashMap<&str, &Value> = flat.iter().map(|(n, _, _)| (n.id.as_str(), &guids[&(*n as *const _)])).collect();
     let symbols = if set.is_component_set { set.children.as_slice() } else { std::slice::from_ref(set) };
-    let mut props: BTreeMap<&str, (Value, Vec<&str>)> = BTreeMap::new();
+    let mut props: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for symbol in symbols.iter().filter(|_| set.is_component_set) {
         for (name, value) in &symbol.variant_properties {
-            let (_, values) = props.entry(name).or_insert_with(|| (next(), Vec::new()));
+            let values = props.entry(name).or_default();
             if !values.contains(&value.as_str()) {
                 values.push(value);
             }
@@ -414,20 +489,7 @@ fn definitions(
             let mut prop_defs_out: Vec<Value> = props
                 .iter()
                 .enumerate()
-                .map(|(i, (name, (id, _)))| {
-                    json!({
-                        "id": id,
-                        "type": "VARIANT",
-                        "name": name,
-                        "sortPosition": fractional_position(i),
-                        "initialValue": {},
-                        "varValue": {
-                            "dataType": "STRING",
-                            "resolvedDataType": "STRING",
-                            "value": { "textValue": "" }
-                        }
-                    })
-                })
+                .map(|(i, (name, _))| variant_def(name, i))
                 .collect();
             let base_idx = prop_defs_out.len();
             for (offset, def) in n
@@ -476,16 +538,16 @@ fn definitions(
             change["componentPropDefs"] = Value::Array(prop_defs_out);
             change["stateGroupPropertyValueOrders"] = json!(props
                 .iter()
-                .map(|(name, (_, values))| json!({"property":name,"values":values}))
+                .map(|(name, values)| json!({"property":name,"values":values}))
                 .collect::<Vec<_>>());
         } else if n.node_type == "SYMBOL" {
             change["isSymbolPublishable"] = json!(false);
             let values: Vec<_> = props
-                .iter()
-                .filter_map(|(name, (id, _))| n
+                .keys()
+                .filter_map(|name| n
                     .variant_properties
                     .get(*name)
-                    .map(|v| json!({"propDefId":id,"value":v})))
+                    .map(|v| json!({"propDefId":variant_def_id(name),"value":v})))
                 .collect();
             if set.is_component_set {
                 change["variantPropSpecs"] = json!(values);
@@ -1176,6 +1238,10 @@ impl Expander<'_> {
                     texts.insert(source["name"].as_str().unwrap_or("Layer").into(), json!(text));
                 }
             }
+        }
+        // The outline of a plain shape in the component is of another size.
+        if is_plain_shape(source) && change["fillGeometry"] == source["fillGeometry"] && outline_source(&change) != outline_source(source) {
+            change.as_object_mut().and_then(|change| change.remove("fillGeometry"));
         }
         let mut node = (self.read)(id, &change)?;
         prototype::set_inherited(&mut node, true);

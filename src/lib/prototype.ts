@@ -1,6 +1,6 @@
-import { supportsEasing, supportsTransition } from "../prototype/motion.ts";
+import { answersDrag, supportsEasing, supportsTransition, usesSmartAnimate } from "../prototype/motion.ts";
 import { applyLocalState, boundVariants, executeActions, hasStateActions, reachableActions, stateWarnings, swapsBound, unmatchedVariants, withMode, withValue, type Gestures, type LocalState } from "./prototypeState.ts";
-import { displacement, layerTrail, materialize, successor, swapHost, type Components, type Variants } from "./interactive.ts";
+import { displacement, layerTrail, materialize, screenDisplacement, successor, swapHost, type Components, type Variants } from "./interactive.ts";
 import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
 
 type Pages = Pick<ParsedFigDocument, "pages">;
@@ -356,6 +356,14 @@ export interface PlaybackEntry {
   reason?: string;
 }
 
+interface OpenOverlay {
+  screenId: string;
+  link: PrototypeLink;
+  layerId: string;
+  /** The overlay that was there before the swaps. As in Figma, its place, background and outside click stay. */
+  opened?: OpenOverlay;
+}
+
 /** Playback lives only in memory. Reproducing a prototype never edits the document. */
 export interface Playback {
   local?: LocalState;
@@ -363,7 +371,7 @@ export interface Playback {
   record?: (entry: PlaybackEntry) => void;
   current: string;
   history: { screenId: string; link: PrototypeLink }[];
-  overlays: { screenId: string; link: PrototypeLink; layerId: string }[];
+  overlays: OpenOverlay[];
   overlayStep: number;
   overlayExit?: PrototypeLink;
   scrollTo?: { layerId: string; link: PrototypeLink };
@@ -437,7 +445,10 @@ export function follow(state: Playback, link: PrototypeLink, doc: Components, la
     const stack = link.action === OVERLAY ? state.overlays : state.overlays.slice(0, -1);
     // A timeout cycle must not grow an unlimited stack of the same screens.
     if (link.destinationId === state.current || stack.some((item) => item.screenId === link.destinationId)) return state;
-    return { ...leave(state, doc), overlayStep: state.overlayStep + 1, overlays: [...stack, { screenId: link.destinationId, link, layerId }] };
+    const entry: OpenOverlay = { screenId: link.destinationId, link, layerId };
+    const replaced = link.action === SWAP_OVERLAY && state.overlays.at(-1);
+    if (replaced) entry.opened = replaced.opened ?? replaced;
+    return { ...leave(state, doc), overlayStep: state.overlayStep + 1, overlays: [...stack, entry] };
   }
   return {
     ...leave(state, doc),
@@ -673,10 +684,10 @@ export function fireAt(state: Playback, doc: Components, layerId: string, trigge
   return action ? run(state, doc, screen, action) : state;
 }
 
-/** Runs the first link of the active screen that answers to the key, or returns null when the key is free. */
+/** Runs the link of the active screen that answers to the key, or returns null when the key is free. As in Figma, the layer on top wins. */
 export function fireKey(state: Playback, doc: Components, key: KeyPress): Playback | null {
   const screen = shownScreen(doc, state);
-  const found = screen ? visibleLayers(screen).flatMap((node) =>
+  const found = screen ? visibleLayers(screen).reverse().flatMap((node) =>
     (node.interactions ?? []).filter((link) => answersTo(link, key)).map((link) => resolveAction(screen, node.id, link, doc))) : [];
   if (!found.length) return null;
   const action = found.find((item) => typeof item !== "string");
@@ -699,20 +710,20 @@ export function fire(state: Playback, doc: Components, path: string[], trigger: 
   return action ? run(state, doc, screen!, action) : state;
 }
 
-/**
- * Figma saves no direction in a drag. With more than one destination, the gesture picks the variant
- * where the dragged layer moves the most in its direction.
- */
+/** Figma saves no direction in a drag. The first link that the gesture can follow wins. */
 export function dragFrom(state: Playback, doc: Components, path: string[], gesture: { x: number; y: number }): Playback {
   const screen = shownScreen(doc, state);
-  const actions = screen ? closest(screen, doc, path, "DRAG") : [];
-  if (!screen || !actions.length) return state;
-  const progress = ({ hostId, layerId, link }: Action) => {
-    if (!hostId) return 0;
-    const move = displacement(screen, hostId, layerId, link.destinationId!, doc);
-    return move.x * gesture.x + move.y * gesture.y;
-  };
-  return run(state, doc, screen, actions.reduce((best, action) => (progress(action) > progress(best) ? action : best)));
+  const action = screen && closest(screen, doc, path, "DRAG").find(({ link }) => answersDrag(link, gesture));
+  if (!action) return state;
+  const { hostId, layerId, link } = action;
+  if (usesSmartAnimate(link)) {
+    // Smart Animate moves the dragged layer with the gesture, so a drag away from where the layer goes does nothing.
+    const destination = shownScreen(doc, follow(state, link, doc, layerId));
+    const move = hostId ? displacement(screen, hostId, layerId, link.destinationId!, doc)
+      : destination && screenDisplacement(layerTrail(screen, layerId), destination);
+    if (move && move.x * gesture.x + move.y * gesture.y < 0) return state;
+  }
+  return run(state, doc, screen, action);
 }
 
 /** Ends the hover or the press of the layers that are not in `path` anymore. */
