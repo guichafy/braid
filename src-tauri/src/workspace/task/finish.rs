@@ -1652,7 +1652,7 @@ mod tests {
         let state = app(&fix);
         fix.update();
         let request = || {
-            let before = turn::begin(&state).unwrap().unwrap();
+            let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
             turn::finish(&state, before, Mode::Code, "").unwrap()
         };
 
@@ -1661,7 +1661,7 @@ mod tests {
         assert!(finished.request.is_none());
         assert_eq!(fix.head(), ours);
 
-        let before = turn::begin(&state).unwrap().unwrap();
+        let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
         write(&fix.copy, "page.txt", "both\n");
         let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
         assert!(finished.warning.is_none(), "{:?}", finished.warning);
@@ -2393,7 +2393,7 @@ mod tests {
     fn keeps_markers_out(fix: &Fix, path: &str) {
         let head = fix.head();
         let state = app(fix);
-        let before = turn::begin(&state).unwrap().unwrap();
+        let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
         assert_eq!(fix.head(), head);
         let error = turn::finish(&state, before, Mode::Code, "").err().unwrap();
         assert!(error.to_string().contains(path), "{error}");
@@ -2586,7 +2586,7 @@ mod tests {
         writable(0o700);
         assert_refused(result, "page.txt");
         let state = app(&fix);
-        let before = turn::begin(&state).unwrap().unwrap();
+        let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
         assert_refused(turn::finish(&state, before, Mode::Code, ""), "page.txt");
         assert_eq!(fix.head(), head);
     }
@@ -2716,7 +2716,7 @@ mod tests {
         ]);
         fix.update();
         let state = app(&fix);
-        let before = turn::begin(&state).unwrap().unwrap();
+        let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
         write(&fix.copy, "page.txt", "both\n");
         let git = fix.git();
         git.run(&["commit", "--quiet", "-am", "by the agent"])
@@ -2727,7 +2727,7 @@ mod tests {
         assert!(warning.contains(": A.fig, gone.txt."), "{warning}");
         assert!(finished.request.is_some());
         assert!(fix.head() == head && fix.contains(&theirs));
-        let before = turn::begin(&state).unwrap().unwrap();
+        let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
         let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
         assert!(finished.warning.is_none());
     }
@@ -2748,7 +2748,7 @@ mod tests {
                     fix.update();
                 }
                 let state = app(&fix);
-                let before = turn::begin(&state).unwrap().unwrap();
+                let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
                 let git = fix.git();
                 match how {
                     "merge" => assert!(git.run(&["merge", &base]).is_err()),
@@ -2800,7 +2800,7 @@ mod tests {
         choose(&fix.git(), &fix.task(), "chosen", Side::Base, &[]).unwrap();
         let head = fix.head();
         let state = app(&fix);
-        let before = turn::begin(&state).unwrap().unwrap();
+        let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
         write(&fix.copy, "page.txt", "both\n");
         write(&fix.copy, "A.fig", &edited);
         fix.git().run(&["add", "-A"]).unwrap();
@@ -2847,7 +2847,7 @@ mod tests {
         fix.in_copy(&[("page.txt", Some(b"other\n"))]);
         git.run(&["switch", "--quiet", &branch]).unwrap();
         // Another branch, merged in a terminal while the agent works.
-        let before = turn::begin(&state).unwrap().unwrap();
+        let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
         git.run(&["merge", "--quiet", "--no-ff", "-m", "other", "other"])
             .unwrap();
         let finished = turn::finish(&state, before, Mode::Code, "").unwrap();
@@ -2865,7 +2865,7 @@ mod tests {
             } else {
                 assert_eq!(fix.update().len(), 1);
             }
-            let before = turn::begin(&state).unwrap().unwrap();
+            let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
             write(&fix.copy, "page.txt", "both\n");
             git.run(&["commit", "--quiet", "-a", "-m", "by the agent"])
                 .unwrap();

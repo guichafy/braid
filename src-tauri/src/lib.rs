@@ -1924,7 +1924,7 @@ async fn send_prompt(
     // Git and saving a `.fig` block, and this future runs in a worker of the runtime.
     let in_task = state.workspace.lock().task.is_some();
     let mut task = match in_task {
-        true => tokio::task::block_in_place(|| workspace::task::turn::begin(state))?,
+        true => tokio::task::block_in_place(|| workspace::task::turn::begin(state, mode))?,
         false => None,
     };
     let warned = task.as_ref().is_some_and(|task| !task.warnings.is_empty());

@@ -1475,7 +1475,7 @@ mod tests {
             });
             let mut state = ManagedAppState::for_tests(ws, None);
             state.tasks = Some((self.store.base.clone(), self.project.home.clone()));
-            let before = turn::begin(&state).unwrap().unwrap();
+            let before = turn::begin(&state, Mode::Code).unwrap().unwrap();
             work(&self.in_copy());
             turn::finish(&state, before, Mode::Code, "").unwrap()
         }
