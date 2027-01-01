@@ -4,12 +4,12 @@ import { exportNodeToSvg, layerBounds } from "../canvas/exporter";
 import { imagesOf, type FigImages } from "../lib/figImages";
 import { mirrorTransform, splitAtMask } from "../lib/figmaGeometry";
 import type { Components } from "../lib/interactive";
-import { BACK, CLOSE, OVERLAY, SCREEN_ACTIONS, actionName, hotspotsOf, linkPlays, linkWarning, screensOf, visibleLayers, type Hotspot } from "../lib/prototype";
+import { BACK, CLOSE, OVERLAY, SCREEN_ACTIONS, actionName, hotspotsOf, keepsState, linkPlays, linkWarning, optionsOf, screensOf, visibleLayers, type Hotspot } from "../lib/prototype";
 import { reachableActions } from "../lib/prototypeState";
 import { overlayPosition } from "./overlay";
 import { scrolls } from "./pinned";
 import { fileDevice } from "./presentationLayout";
-import { transitionScroll } from "./usePlaybackScroll";
+import { keepsPlace, transitionScroll } from "./usePlaybackScroll";
 
 const runs = ({ action }: PrototypeLink) => [...SCREEN_ACTIONS, BACK, CLOSE].includes(action);
 
@@ -94,10 +94,12 @@ function areaButton(layer: FigNode, { label, link }: Hotspot, screens: FigNode[]
   if (!runs(link) || (SCREEN_ACTIONS.includes(link.action) && to < 0))
     return `<button type="button" disabled aria-label="${escape(`${layer.name}. ${actionName(link.action)} (não funciona neste arquivo)`)}"></button>`;
   let target = to < 0 ? "" : ` data-to="${to}"`;
-  if (to >= 0 && link.action !== OVERLAY) {
-    const [forward, back] = [false, true].map((reverse) => transitionScroll({ from: "", link, reverse }));
-    target += ` data-opens="${forward}" data-returns="${back}"`;
-  }
+  const opens = to >= 0 && link.action !== OVERLAY;
+  // A Voltar of the older rule without an option of its own follows the link that opened the screen.
+  if (opens || (link.action === BACK && (keepsState(link) || optionsOf(link).transitionResetScrollPosition)))
+    target += ` data-opens="${transitionScroll({ from: "", link, reverse: false })}"`;
+  if (opens && keepsPlace(link)) target += ' data-returns="keep"';
+  if ((opens || link.action === BACK) && !keepsState(link)) target += " data-forgets";
   if (screens[to]?.overlayPositionType === "MANUAL") {
     const { x, y } = overlayPosition(screens[to], screens[to], null, link);
     target += ` data-x="${x}" data-y="${y}"`;
@@ -260,11 +262,11 @@ const SCRIPT = `
   };
   const start = ({ dataset }) => [Number(dataset.left ?? 0), Number(dataset.top ?? 0)];
   const groupOf = (screen) => screen.getAttribute("aria-label").split("/")[0].trim();
-  const go = (screen, place, focused) => {
+  const go = (screen, { opens: place, forgets } = {}, focused) => {
     while (overlays.length) close();
     const left = scrolled();
     const group = groupOf(current);
-    if (places.has(group) || opened?.some((value, axis) => Math.abs(left[axis] - value) * scale >= 1)) places.set(group, left);
+    if (forgets === undefined && (places.has(group) || opened?.some((value, axis) => Math.abs(left[axis] - value) * scale >= 1))) places.set(group, left);
     current.hidden = true;
     current = screen;
     current.hidden = false;
@@ -275,9 +277,12 @@ const SCRIPT = `
   const act = (button) => {
     const { action, to } = button.dataset;
     const screen = screens[to];
-    if (action === "BACK" || action === "CLOSE") {
+    if (action === "CLOSE") {
       if (overlays.length) settle(close());
-      else if (action === "BACK" && visited.length) go(...visited.pop());
+    } else if (action === "BACK") {
+      if (!visited.length) return;
+      const [previous, returns] = visited.pop();
+      go(previous, { opens: returns, ...button.dataset }, previous);
     } else if (action === "OVERLAY" || (action === "SWAP" && overlays.length)) {
       const under = action === "SWAP" ? overlays.slice(0, -1) : overlays;
       if (screen === current || under.some((item) => item.screen === screen)) return;
@@ -285,8 +290,8 @@ const SCRIPT = `
       if (first) close();
       open(screen, first || { options: screen, opener: button, offset: { x: Number(button.dataset.x), y: Number(button.dataset.y) } });
     } else {
-      visited.push([current, button.dataset.returns, current]);
-      go(screen, button.dataset.opens, screen);
+      visited.push([current, button.dataset.returns]);
+      go(screen, button.dataset, screen);
     }
   };
 
@@ -320,7 +325,7 @@ const SCRIPT = `
   go(current);
 }
 `;
-const SCRIPT_HASH = "sha256-LpQD0dRpl1W0GhmaVkYBUceRfxEC0dwR2j7bgc+xmnY=";
+const SCRIPT_HASH = "sha256-CzjjKF/hc2sxsBicQzV+UNSLJu3K4yf/zxxGkFUXF2g=";
 
 /** One file that opens from the disk. `images` already have their bytes, and each one is in the file only once. */
 export function prototypeHtml({ title, page, screens, doc, images, steps }: {

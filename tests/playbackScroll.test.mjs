@@ -11,6 +11,10 @@ test("the version of a link decides where the next screen opens, in both ways", 
   assert.deepEqual([both({}), both(keep), both(reset), both({ ...keep, ...reset })], [["top", "top"], ["keep", "keep"], ["top", "top"], ["top", "top"]]);
   const current = { stateManagementVersion: 1 };
   assert.deepEqual([both({}, current), both(keep, current), both(reset, current)], [["last", "last"], ["last", "last"], ["top", "last"]]);
+  // A link that comes back has its own version and option. In the older rule, the link that opened the screen still asks for its place.
+  const came = (action, by) => transitionScroll({ reverse: true, link: { source: { actions: [action] } }, by: { source: by } });
+  assert.deepEqual([came({}, { ...current, actions: [{}] }), came(keep, { ...current, actions: [reset] })], ["last", "top"]);
+  assert.deepEqual([came(keep, { actions: [{}] }), came({}, { actions: [{}] }), came(keep, { actions: [reset] })], ["keep", "top", "top"]);
   // A link that the editor still has to save will have the current rule.
   assert.equal(transitionScroll({ reverse: false, link: {} }), "last");
 });

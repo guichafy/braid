@@ -555,7 +555,9 @@ for (const current of [true, false]) {
         { ...screen("one", "Compra / 1", list("list-1"), go("one", "two", 40, {}), go("one", "three", 80, { transitionPreserveScroll: true }),
           go("one", "two", 120, { transitionResetScrollPosition: true })), flowStart: home.flowStart },
         screen("two", "Compra / 2", go("two", "one", 40, {})),
-        screen("three", "Conta", list("list-3"), go("three", "one", 40, {})));
+        screen("three", "Conta", list("list-3"), go("three", "one", 40, {}), {
+          ...go("three", "back", 120, {}), interactions: [{ ...exit.interactions[0], trigger: "ON_CLICK", action: "BACK", destinationId: null,
+            transition: "INSTANT_TRANSITION", source: { stateManagementVersion: 1, actions: [{ transitionResetScrollPosition: !!version.stateManagementVersion }] } }] }));
     }, current ? { stateManagementVersion: 1 } : {});
     await button(page, "Reproduzir").click();
     const stage = player(page).locator("[data-prototype-stage]");
@@ -591,6 +593,11 @@ for (const current of [true, false]) {
     await button(player(page), "Voltar").click();
     await expect(played(page, "one")).toBeVisible();
     await at(current ? 500 : 900);
+    // A link that comes back has its own rule: what an older link leaves is forgotten, and the option of the top is its own.
+    await press("one-three80", "three");
+    await scrollTo(300);
+    await press("three-back120", "one");
+    await at(0);
     await press("one-two120", "two");
     await at(0);
 

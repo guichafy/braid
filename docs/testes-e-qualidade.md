@@ -303,16 +303,18 @@ A conferência de 2027-01-01 usou o Figma no navegador (Chrome para Linux, plano
 | `09-pagina-e-fluxos` | Abra a lista de fluxos | **Entrar** e **Resumo**, cada um com a sua descrição | 2027-01-01: igual |
 | `10-ligacoes-antigas` | Clique em **Duração 0,3** e, de volta, em **Duração 300** | A primeira leva 0,3 s. A segunda ainda está no começo depois de alguns segundos: as durações antigas estão em segundos | 2027-01-01: igual |
 | `10-ligacoes-antigas` | No Braid, copie as duas telas com **Copiar p/ Figma** e cole no Figma | As ligações continuam e levam à tela colada | 2027-01-01: igual |
-| `11-estado-entre-telas` | Ligue as duas opções cinza de **Compra / 1**, role a tela e o carrossel laranja e clique em **Ir** | **Compra / 2** abre na mesma altura, com o carrossel no mesmo lugar e as duas opções azuis | |
-| `11-estado-entre-telas` | Clique em **Ir** de novo | **Conta** abre no topo, porque o nome é outro. O carrossel e as opções continuam iguais | |
-| `11-estado-entre-telas` | Desligue uma opção em **Conta** e clique em **Voltar** | **Compra / 2** volta à altura de antes, com a mesma opção desligada | |
-| `11-estado-entre-telas` | Role a tela, clique em **Ir e começar no topo** e depois em **Voltar** | A outra tela abre no topo, e a volta recupera a altura | |
-| `11-estado-entre-telas` | Com as opções ligadas, clique em **Ir e redefinir componentes** | As opções da outra tela ficam cinza | |
-| `12-modos-por-camada` | Clique em **Somar no Claro** e em **Somar no Escuro** | Cada botão soma só no número do próprio grupo: 0 vira 1, e 10 vira 11 | |
-| `12-modos-por-camada` | Clique em **Trocar tudo para o Escuro** | Os dois grupos mostram o mesmo número | |
-| `13-sobreposicao` | Passe o ponteiro onde **Alvo de cima** cobre **Alvo de baixo** | Só o de cima fica laranja | |
-| `13-sobreposicao` | Passe o ponteiro no frame azul transparente, sobre **Alvo coberto** | O alvo fica laranja, porque o frame não tem ligação | |
-| `13-sobreposicao` | Passe o ponteiro no alvo dentro de **Caixa com alvo** | A caixa fica azul, e o alvo de dentro, laranja | |
+| `11-estado-entre-telas` | Ligue as duas opções cinza de **Compra / 1**, role a tela e o carrossel laranja e clique em **Ir** | **Compra / 2** abre na mesma altura, com o carrossel no mesmo lugar e as duas opções azuis | 2027-01-01: igual |
+| `11-estado-entre-telas` | Clique em **Ir** de novo | **Conta** abre no topo, porque o nome é outro. O carrossel e as opções continuam iguais | 2027-01-01: igual |
+| `11-estado-entre-telas` | Desligue uma opção em **Conta** e clique em **Voltar** | **Compra / 2** volta à altura de antes, com a mesma opção desligada | 2027-01-01: igual |
+| `11-estado-entre-telas` | Role a tela, clique em **Ir e começar no topo** e depois em **Voltar** | A outra tela abre no topo, e a volta também fica no topo, porque as duas telas de **Compra** dividem a posição. O carrossel volta ao começo nas duas | 2027-01-01: igual |
+| `11-estado-entre-telas` | Com as opções ligadas, clique em **Ir e redefinir componentes** e depois em **Voltar** | As opções da outra tela ficam cinza, e as da primeira também ao voltar | 2027-01-01: igual, depois de corrigir o Braid ([#190](https://github.com/guichafy/braid/issues/190)) |
+| `11-estado-entre-telas` | Com as opções ligadas, clique em **Ir**, em **Voltar ao topo e redefinir** e em **Ir** | A volta abre no topo, com as opções cinza. A outra tela ainda tem as opções azuis | 2027-01-01: igual, depois de corrigir o Braid ([#190](https://github.com/guichafy/braid/issues/190)) |
+| `11-estado-entre-telas` | Ligue a opção de cima, clique em **Abrir o painel**, desligue a do painel e clique em **Fechar** | O painel abre com a opção azul. A de baixo só fica cinza quando ele fecha | 2027-01-01: igual, depois de corrigir o Braid ([#190](https://github.com/guichafy/braid/issues/190)) |
+| `12-modos-por-camada` | Clique em **Somar no Claro** e em **Somar no Escuro** | Cada botão soma só no número do próprio grupo: 0 vira 1, e 10 vira 11. Antes do primeiro clique, o de baixo mostra 0, o texto salvo | 2027-01-01: igual |
+| `12-modos-por-camada` | Clique em **Trocar tudo para o Escuro** | Os dois grupos mostram o mesmo número | 2027-01-01: igual |
+| `13-sobreposicao` | Passe o ponteiro onde **Alvo de cima** cobre **Alvo de baixo** | Os dois ficam laranja | 2027-01-01: igual, depois de corrigir o Braid ([#192](https://github.com/guichafy/braid/issues/192)) |
+| `13-sobreposicao` | Passe o ponteiro no frame azul transparente, sobre **Alvo coberto** | O alvo fica laranja, porque o frame não tem ligação | 2027-01-01: igual |
+| `13-sobreposicao` | Passe o ponteiro no alvo dentro de **Caixa com alvo** | A caixa fica azul, e o alvo de dentro, laranja | 2027-01-01: igual |
 
 **Arquivos do Figma abertos no Braid**
 
@@ -327,7 +329,11 @@ No Figma, monte cada caso em um arquivo sem dados reais, salve uma cópia local 
 | Uma página com cor de fundo e um dispositivo deitado | **Dispositivo** oferece primeiro o do arquivo, e **Orientação** começa em **Paisagem** ao escolhê-lo. A largura salva não vem trocada com a altura | 2027-01-01: igual |
 | Uma camada com opacidade ligada a uma variável de número | A opacidade é a mesma nos dois | 2027-01-01: igual, depois de corrigir o Braid |
 | Um **Switch** da biblioteca do Braid com o estado ligado a uma variável booleana | O controle e a variável mudam juntos na reprodução | 2027-01-01: igual. A cor do texto não muda no primeiro clique, depois de corrigir o Braid ([#195](https://github.com/guichafy/braid/issues/195)) |
-| Um texto ligado a uma propriedade de texto do componente, que segue uma variável | O texto acompanha a variável | 2027-01-01: diferente. O Braid mostrava o texto do componente. Corrigido na [#193](https://github.com/guichafy/braid/issues/193), e falta conferir de novo |
+| Um texto ligado a uma propriedade de texto do componente, que segue uma variável | O texto acompanha a variável | 2027-01-01: igual, depois de corrigir o Braid ([#193](https://github.com/guichafy/braid/issues/193)) |
+| Três telas, com uma instância de mesmo nome na primeira e na última. Mude-a na primeira e passe pela do meio, com e sem redefinir os componentes | A última mostra a variante escolhida nos dois casos, porque redefinir só vale para a tela que a ligação abre | 2027-01-01: igual, depois de corrigir o Braid ([#190](https://github.com/guichafy/braid/issues/190)) |
+| Um overlay com a mesma instância que troca para outro sem ela e depois fecha | A tela de baixo recebe a variante escolhida no primeiro overlay | 2027-01-01: igual, depois de corrigir o Braid ([#190](https://github.com/guichafy/braid/issues/190)) |
+| Uma ligação de **Back** dentro de um overlay | Leva à tela anterior e fecha o overlay. Sem tela anterior, nada muda | 2027-01-01: igual, depois de corrigir o Braid ([#190](https://github.com/guichafy/braid/issues/190)) |
+| Duas camadas sobrepostas que abrem um overlay, ou uma tela, com **Mouse enter** | Só a ligação da camada de cima abre | 2027-01-01: igual, depois de corrigir o Braid ([#192](https://github.com/guichafy/braid/issues/192)) |
 | Uma instância que muda a rolagem ou as opções de overlay do componente | A escolha de **Position** vale e fica na própria instância. O Figma não deixa a instância mudar **Scroll overflow** | 2027-01-01: igual |
 | Uma instância dentro de outra, com texto e cor próprios, copiada com **⌘C** e colada no Braid | Chega como instância, com o texto e a cor | 2027-01-01: igual. Conferido no Linux, com a seleção colada como HTML em **Colar do Figma** |
 

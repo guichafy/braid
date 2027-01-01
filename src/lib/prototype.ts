@@ -351,6 +351,8 @@ export interface Motion {
   from: string;
   link: PrototypeLink;
   reverse: boolean;
+  /** The link that came back, when there was one. As in Figma, it has its own rule for what each screen keeps. */
+  by?: PrototypeLink;
 }
 
 /** A variant shown while the pointer is over a layer or pressing it. */
@@ -403,6 +405,8 @@ export interface Playback {
   variants: Variants;
   /** Instances in `variants` whose bound property was last chosen by a swap that stays, and not by their variables. */
   chosen: string[];
+  /** The frames that share variants, from the one that was open first to the last one. */
+  seen: string[];
   held: Held[];
   /** The variants on screen before the last swap, which fade out over the new ones. */
   fade: { variants: Variants; link: PrototypeLink; hostId: string } | null;
@@ -411,7 +415,7 @@ export interface Playback {
 }
 
 export function start(screenId: string): Playback {
-  return { current: screenId, history: [], overlays: [], overlayStep: 0, motion: null, step: 0, variants: {}, chosen: [], held: [], fade: null, swaps: 0 };
+  return { current: screenId, history: [], overlays: [], overlayStep: 0, motion: null, step: 0, variants: {}, chosen: [], seen: [], held: [], fade: null, swaps: 0 };
 }
 
 /** Another screen comes in. The variants held by the pointer go back before the screen leaves, and take the ones inside them. */
@@ -436,23 +440,40 @@ function restore(variants: Record<string, string>, held: Held) {
   else variants[held.hostId] = held.from;
 }
 
-export function back(state: Playback, doc: Components): Playback {
-  if (state.overlays.length) return { ...leave(state, doc), overlays: state.overlays.slice(0, -1) };
+export function back(state: Playback, doc: Components, by?: PrototypeLink): Playback {
+  const top = state.overlays.at(-1);
+  // As in Figma, a link that goes back leaves the screen below the overlay as well.
+  if (top && by?.action !== BACK) {
+    const below = state.overlays.at(-2)?.screenId ?? state.current;
+    return { ...shareVariants(leave(state, doc), doc, below, by ?? top.link), overlays: state.overlays.slice(0, -1) };
+  }
   const previous = state.history.at(-1);
   if (!previous) return state;
   return {
-    ...shareVariants(leave(state, doc), doc, previous.screenId, previous.link),
+    ...shareVariants(leave(state, doc), doc, previous.screenId, by ?? previous.link),
     current: previous.screenId,
+    overlays: [],
     history: state.history.slice(0, -1),
-    motion: { from: state.current, link: previous.link, reverse: true },
+    motion: { from: state.current, link: previous.link, reverse: true, by },
     step: state.step + 1,
   };
 }
 
-/** The variants that the person left in this screen also count for the instances that match them in the next one. */
+/**
+ * The variants that the person left in a frame also count for the instances that match them in the next one, even with other
+ * frames in between. The last frame has the last word, and the next one already has what came before it was open.
+ */
 function shareVariants(state: Playback, doc: Components, nextId: string, link: PrototypeLink): Playback {
-  const shares = keepsState(link) && nextId !== state.current && Object.keys(state.variants).length > 0;
-  const from = shares ? shownFrame(doc, state, state.current) : null;
+  if (!keepsState(link)) return { ...state, seen: [] };
+  // Only the highest frame can have changed since the last time.
+  const below = [state.current, ...state.overlays.map((item) => item.screenId)];
+  const top = below.pop()!;
+  const seen = [...new Set([...state.seen, ...below])].filter((id) => id !== top).concat(top);
+  return { ...seen.slice(seen.indexOf(nextId) + 1).reduce((playback, id) => shareFrom(playback, doc, id, nextId), state), seen };
+}
+
+function shareFrom(state: Playback, doc: Components, fromId: string, nextId: string): Playback {
+  const from = Object.keys(state.variants).length ? shownFrame(doc, state, fromId) : null;
   if (!from) return state;
   const variants = { ...state.variants };
   const chosen = new Set(state.chosen);
@@ -478,12 +499,12 @@ function shareVariants(state: Playback, doc: Components, nextId: string, link: P
 
 /** Free navigation. No link leads to the screen, so there is no transition and nothing to go back to. */
 export function stepTo(state: Playback, screenId: string, doc: Components): Playback {
-  return { ...leave(state, doc), current: screenId, overlays: [], motion: null, step: state.step + 1 };
+  return { ...leave(state, doc), current: screenId, overlays: [], seen: [], motion: null, step: state.step + 1 };
 }
 
 export function follow(state: Playback, link: PrototypeLink, doc: Components, layerId = state.overlays.at(-1)?.screenId ?? state.current): Playback {
-  if (link.action === BACK) return back(state, doc);
-  if (link.action === CLOSE) return state.overlays.length ? { ...back(state, doc), overlayExit: link } : state;
+  if (link.action === BACK) return back(state, doc, link);
+  if (link.action === CLOSE) return state.overlays.length ? { ...back(state, doc, link), overlayExit: link } : state;
   if (link.action === OPEN_URL) return { ...state, url: link };
   if (!link.destinationId) return state;
   if (link.action === SCROLL_TO) return { ...state, scrollTo: { layerId: link.destinationId, link } };
@@ -495,7 +516,7 @@ export function follow(state: Playback, link: PrototypeLink, doc: Components, la
     const entry: OpenOverlay = { screenId: link.destinationId, link, layerId };
     const replaced = link.action === SWAP_OVERLAY && state.overlays.at(-1);
     if (replaced) entry.opened = replaced.opened ?? replaced;
-    return { ...leave(state, doc), overlayStep: state.overlayStep + 1, overlays: [...stack, entry] };
+    return { ...shareVariants(leave(state, doc), doc, link.destinationId, link), overlayStep: state.overlayStep + 1, overlays: [...stack, entry] };
   }
   return {
     ...shareVariants(leave(state, doc), doc, link.destinationId, link),
@@ -514,9 +535,16 @@ function resetVariants(doc: Components, before: Playback, after: Playback, link:
   const opened = after.step !== before.step || after.overlayStep !== before.overlayStep;
   if (!opened || source?.actions?.[0]?.transitionResetInteractiveComponents !== true) return after;
   const screen = screensOf(doc).find((item) => item.id === (after.overlays.at(-1)?.screenId ?? after.current));
-  const ids = new Set(screen ? layerIds(screen) : []);
-  // The layers of a swapped variant are `<instance>/<layer>`.
-  return { ...after, variants: Object.fromEntries(Object.entries(after.variants).filter(([id]) => !ids.has(id.split("/")[0]))) };
+  const saved = new Map(screen ? layersOf(screen).map((node) => [node.id, node]) : []);
+  const variants: Record<string, string> = {};
+  for (const [id, variant] of Object.entries(after.variants)) {
+    // The layers of a swapped variant are `<instance>/<layer>`.
+    if (!saved.has(id.split("/")[0])) variants[id] = variant;
+    const layer = saved.get(id);
+    // As in Figma, the original also goes along to the next screens, unless the person only came back.
+    if (layer?.instanceRef?.symbolId && !followsVariables(layer) && link.action !== BACK) variants[id] = layer.instanceRef.symbolId;
+  }
+  return { ...after, variants, chosen: after.chosen.filter((id) => !saved.has(id)), seen: link.action === BACK ? [] : after.seen };
 }
 
 /** A frame in the stack with the variants and local bindings chosen so far. */

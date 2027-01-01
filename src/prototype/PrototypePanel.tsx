@@ -7,7 +7,7 @@ import { ExportPrototype } from "./ExportPrototype";
 import { DraftInput, Labeled, field, smallButton } from "./fields";
 import { OverlaySettings, ScrollSettings } from "./ScreenSettings";
 import { layerTrail, variantsFor } from "../lib/interactive";
-import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, SCROLL_TO, SWAP, TEMPORARY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, keepsState, linkedLayers, newLink, overlayOpeners, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
+import { BACK, CLOSE, DEFAULT_WAIT, SCREEN_ACTIONS, SCROLL_TO, SWAP, TEMPORARY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, keepsState, linkedLayers, newLink, overlayOpeners, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
 import { actionsOf, localCollections, localVariables, withActions } from "../lib/prototypeActions";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
 
@@ -227,7 +227,7 @@ function LinkEditor({ index, link, context, triggers, warning, plays, onEdit, on
       {warning && !(editable && isMissing(context, link)) && (
         <p role="status" className="leading-relaxed text-body">{warning}</p>
       )}
-      {editable && !keepsState(link) && reachableActions(link).some(({ action }) => action === NAVIGATE) && (
+      {editable && !keepsState(link) && reachableActions(link).some(({ action }) => [...SCREEN_ACTIONS, BACK, CLOSE].includes(action)) && (
         <div className="space-y-1.5">
           <p className="leading-relaxed text-body">Esta ligação usa a regra antiga do Figma: as telas não guardam onde a rolagem parou nem dividem o estado dos componentes.</p>
           <button type="button" className={smallButton} onClick={() => onEdit({ source: { ...(link.source as object), stateManagementVersion: 1 } })}>Usar a regra atual</button>

@@ -1596,6 +1596,23 @@ test("edits how a screen opens as an overlay, for every link that opens it", asy
   await expect(backdrop).toHaveCount(0);
 });
 
+test("a link that goes back or closes an overlay can also take the current rule", async ({ page }) => {
+  await page.evaluate(() => {
+    const [enter] = window.prototypeDocument.pages[0].children[0].children;
+    const older = (id, action) => ({ ...enter.interactions[0], id, action, destinationId: null, source: { actions: [{ connectionType: action }] } });
+    enter.interactions = [older("back", "BACK"), older("close", "CLOSE")];
+  });
+  await button(page, "Remover fluxo").click(); // reloads the document from the simulated backend
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Entrar").click();
+  for (const index of [0, 1]) {
+    const update = button(page.getByRole("group", { name: `Ligação ${index + 1}` }), "Usar a regra atual");
+    await update.click();
+    expect((await lastPatch(page)).patch.interactions[index].source.stateManagementVersion).toBe(1);
+    await expect(update).toHaveCount(0);
+  }
+});
+
 test("edits how frames scroll and the options of each link", async ({ page }) => {
   await page.evaluate(() => {
     const [login, dashboard] = window.prototypeDocument.pages[0].children;

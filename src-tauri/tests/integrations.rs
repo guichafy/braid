@@ -81,7 +81,7 @@ fn the_prototype_files_for_figma_keep_their_subject_after_reopening() -> figma::
         instances += changes.iter().filter(|change| change["type"] == "INSTANCE").count();
     }
     // An instance that the file cannot describe would be saved as a frame.
-    assert_eq!(instances, 30);
+    assert_eq!(instances, 31);
     // What is already in the folder may have been changed in Figma.
     assert!(figma_prototype::write_all(folder.path()).is_err());
     let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/compat-prototype/new");
