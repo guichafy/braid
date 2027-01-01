@@ -328,12 +328,12 @@ test("what nobody sees stays out of the file, and an invisible layer keeps its c
   });
 });
 
-test("a click reaches the closest link, and what is over a link takes the click", async ({ page }) => {
+test("a click reaches the highest link under it, whatever covers that link", async ({ page }) => {
   await page.addInitScript(() => {
     const [login] = window.prototypeDocument.pages[0].children;
     const [enter, , , , , wait] = login.children;
     const frame = (id, x, width, fields) => ({ ...wait, id, name: id, x, y: 0, width, interactions: [], ...fields });
-    // Over "Entrar": a decorative shape on the left lets the click through, and a frame on the right does not.
+    // Over "Entrar": a decorative shape on the left and a frame on the right.
     login.children.push({ ...frame("shape", 40, 100), y: 100 }, { ...frame("sheet", 240, 100), y: 100, children: [frame("inside", 0, 10)] });
     // A card that goes back has a link of its own on the left, and a frame covers half of it.
     // The content of the last card passes its lower edge.
@@ -341,7 +341,7 @@ test("a click reaches the closest link, and what is over a link takes the click"
       children: [frame("body", 0, 300, { height: 80, children: [frame("text", 0, 10)] })] });
     login.children.push({ ...frame("card", 40, 300, { interactions: [{ ...enter.interactions[0], id: "card", action: "BACK", destinationId: null }] }), y: 300,
       children: [frame("part", 0, 200, { interactions: enter.interactions }), frame("cover", 100, 100, { children: [frame("label", 0, 10)] })] });
-    // Under two masks of the same parent, only what is above them takes the click.
+    // Two masks of the same parent, with a frame above them, over a link.
     const at = (id, width, fields) => ({ ...frame(id, 40, width, fields), y: 250 });
     login.children.push(at("under", 300, { interactions: enter.interactions }), at("first", 300, { isMask: true }), at("second", 300, { isMask: true }), at("above", 50));
   });
@@ -356,12 +356,13 @@ test("a click reaches the closest link, and what is over a link takes the click"
       await expect(login).toBeVisible();
       return moved;
     };
-    expect(await goes(290, 120)).toBe(false);
+    expect(await goes(290, 120)).toBe(true);
     expect(await goes(60, 120)).toBe(true);
     expect(await goes(60, 320)).toBe(true);
-    expect(await goes(200, 320)).toBe(false);
+    expect(await goes(200, 320)).toBe(true);
+    expect(await goes(300, 320)).toBe(false);
     expect(await goes(60, 670)).toBe(true);
-    expect(await goes(60, 270)).toBe(false);
+    expect(await goes(60, 270)).toBe(true);
     expect(await goes(200, 270)).toBe(true);
   });
 });

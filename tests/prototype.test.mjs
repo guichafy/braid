@@ -485,3 +485,18 @@ test("closing an overlay resets nothing, and nested instances go back with their
   other.interactions = [resetting("tela")];
   assert.deepEqual(fireAt(menu, file, "b", "ON_CLICK").variants, { elsewhere: "y" });
 });
+
+test("the pointer is over the highest layer that answers to it, and over the ones around it", () => {
+  const { file, state } = play(["off", 0, [swap("ON_HOVER", "on")]], ["on", 0, []]);
+  const [screen] = file.pages[0].children;
+  screen.children.push(node("sheet"), node("menu", { children: [node("item", { interactions: [link("b", { trigger: "MOUSE_LEAVE" })] })] }));
+  const under = ["tela", "i", "sheet"];
+  const over = (playback, layers) => prototype.hoveredOf(playback, file, layers);
+  assert.deepEqual(over(state, under), ["tela", "i"], "a frame without links covers nothing");
+  const held = fireAt(state, file, "i", "ON_HOVER");
+  assert.equal(held.held.length, 1);
+  assert.deepEqual(over(held, under), ["tela", "i"], "the variant of the hover has no link for it");
+  assert.deepEqual(over(state, [...under, "menu", "item"]), ["tela", "menu", "item"]);
+  assert.deepEqual(over(state, ["tela", "sheet"]), ["tela", "sheet"]);
+  assert.deepEqual(over(state, []), []);
+});

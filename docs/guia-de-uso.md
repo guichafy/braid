@@ -248,6 +248,8 @@ Há um limite quando a biblioteca muda com o arquivo da tela fechado. Se a propr
 | Após um intervalo | A contagem começa ao terminar a animação de entrada da tela, variante ou overlay. O intervalo é cancelado ao trocar de variante, sair da tela, reiniciar ou fechar |
 | Ao pressionar uma tecla | Criado no Figma. Responde à tecla com as mesmas teclas modificadoras, como **Shift** ou **⌘**, em qualquer camada visível da tela ou do overlay aberto. Se duas camadas têm a mesma tecla, vale a da frente. Não responde a **Esc**, a controles de jogo nem enquanto o foco está em um campo. Com o foco em um botão da reprodução, **Enter** e **Espaço** acionam o botão |
 
+Quando há camadas sobrepostas, o gesto vai para a mais alta que tem uma ligação para ele, como no Figma. O que está por cima sem essa ligação não atrapalha: dá para clicar em um botão que passa sob um cabeçalho fixo. Um overlay aberto e um controle interativo continuam cobrindo o que está atrás deles.
+
 Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no Figma, também são reproduzidos. As trocas de variante e ações de estado podem alterar o tamanho de uma instância, que cresce a partir do canto superior esquerdo. O reprodutor usa uma cópia para recalcular o Auto Layout sem gerar operações no histórico de edição.
 
 ### Testar modais, rolagem e dispositivos

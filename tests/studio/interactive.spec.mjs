@@ -184,6 +184,59 @@ test("dragging the slide runs its first link, whatever the direction, and is not
   await expect.poll(() => middle(page)).toBe(BLUE);
 });
 
+test("a gesture reaches the highest link for it, under frames and under layers with other triggers", async ({ page }) => {
+  await open(page, undefined, () => {
+    const home = window.prototypeDocument.pages[0].children[0];
+    const frame = (id, fields) => ({ ...home, id, name: id, width: 400, height: 300, fills: [], clipsContent: false, interactions: [], children: [], ...fields });
+    const [click] = home.children.find((node) => node.id === "exit").interactions;
+    home.children.push(frame("sheet", { children: [frame("note", { width: 10, height: 10 })] }),
+      frame("hint", { interactions: [{ ...click, trigger: "MOUSE_ENTER", action: "OVERLAY", destinationId: "gone" }], children: [frame("dot", { width: 10, height: 10 })] }));
+  });
+  const stage = player(page).locator("[data-prototype-stage]").first();
+  const center = async (id) => {
+    const { x, y, width, height } = await played(page, id).boundingBox();
+    return { x: x + width / 2, y: y + height * 0.3, width };
+  };
+  await button(page, "Reproduzir").click();
+  // The drag, the press and the click belong to layers under both frames.
+  await expect.poll(() => middle(page)).toBe(YELLOW);
+  const slide = await center("carousel");
+  await page.mouse.move(slide.x, slide.y);
+  await page.mouse.down();
+  await page.mouse.move(slide.x - slide.width * 0.6, slide.y, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => middle(page)).toBe(GREEN);
+  const knob = await center("inner");
+  await page.mouse.move(knob.x - 20, knob.y);
+  await page.mouse.down();
+  await expect(played(page, "inner/pressed-knob")).toBeVisible();
+  await page.mouse.up();
+  await expect(played(page, "inner/done-knob")).toBeVisible();
+  const exit = await center("exit");
+  await page.mouse.move(exit.x, exit.y);
+  await expect.poll(() => stage.evaluate((el) => getComputedStyle(el).cursor)).toBe("pointer");
+  await page.mouse.click(exit.x, exit.y);
+  await expect(played(page, "end")).toBeVisible();
+});
+
+test("an open overlay still covers the links of the screen behind it", async ({ page }) => {
+  await open(page, undefined, () => {
+    const screens = window.prototypeDocument.pages[0].children;
+    const exit = screens[0].children.find((node) => node.id === "exit");
+    const end = screens.find((node) => node.id === "end");
+    Object.assign(exit.interactions[0], { action: "OVERLAY" });
+    screens.push({ ...end, id: "other", name: "Outra", x: 1000 });
+    screens[0].children.push({ ...exit, id: "behind", name: "behind", x: 0, y: 0, interactions: [{ ...exit.interactions[0], action: "NAVIGATE", destinationId: "other" }] });
+  });
+  await button(page, "Reproduzir").click();
+  const behind = await played(page, "behind").boundingBox();
+  await played(page, "exit").click();
+  await expect(played(page, "end")).toBeVisible();
+  await page.mouse.click(behind.x + 20, behind.y + 20);
+  await expect(played(page, "end")).toBeVisible();
+  await expect(player(page).locator('[data-fig-layer="other"]')).toHaveCount(0);
+});
+
 const dragProgress = (page) => player(page).locator("[data-prototype-stage]").first().evaluate((stage) =>
   stage.getAnimations({ subtree: true }).filter((animation) => animation.playState === "paused")
     .map((animation) => Math.round(100 * animation.currentTime / animation.effect.getTiming().duration)));

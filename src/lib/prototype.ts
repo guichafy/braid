@@ -694,7 +694,7 @@ export function fireKey(state: Playback, doc: Components, key: KeyPress): Playba
   return action ? run(state, doc, screen!, action) : state;
 }
 
-/** Actions of the closest layer to the pointer that has the trigger. `path` goes from the screen to the layer. */
+/** Actions of the highest layer that has the trigger. `path` has the layers under the pointer, from the screen to the one on top. */
 function closest(screen: FigNode, doc: Components, path: string[], trigger: string): Action[] {
   for (const id of [...path].reverse()) {
     const node = layerTrail(screen, id).at(-1);
@@ -724,6 +724,19 @@ export function dragFrom(state: Playback, doc: Components, path: string[], gestu
     if (move && move.x * gesture.x + move.y * gesture.y < 0) return state;
   }
   return run(state, doc, screen, action);
+}
+
+const HOVER = ["ON_HOVER", "MOUSE_ENTER", "MOUSE_LEAVE"];
+
+/** The layers that the pointer is over, of the ones under it. The highest that answers to it covers the others, except the ones around it. */
+export function hoveredOf(state: Playback, doc: Components, layers: string[]): string[] {
+  const screen = layers.length ? shownScreen(doc, state) : null;
+  for (const id of screen ? [...layers].reverse() : []) {
+    const trail = layerTrail(screen!, id);
+    // The variant of a hover can have no link for it.
+    if (state.held.some((item) => item.link.trigger === "ON_HOVER" && item.layerId === id) || trail.at(-1)?.interactions?.some((link) => HOVER.includes(link.trigger))) return trail.map((node) => node.id);
+  }
+  return layers;
 }
 
 /** Ends the hover or the press of the layers that are not in `path` anymore. */
