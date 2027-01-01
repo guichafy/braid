@@ -318,11 +318,15 @@ pub fn instantiate_symbol_in_doc(
     inst.x = x;
     inst.y = y;
     inst.is_component_set = false;
+    let set_name = symbol.is_component_set.then(|| symbol.name.clone()).or_else(|| set_of(doc, &actual_sym.id));
+    if let Some(name) = &set_name {
+        inst.name.clone_from(name);
+    }
     inst.instance_ref = Some(InstanceRef {
         symbol_id: Some(actual_sym.id.clone()),
         component_key: actual_sym.component_key.clone(),
         component_name: Some(actual_sym.name.clone()),
-        set_name: symbol.is_component_set.then(|| symbol.name.clone()).or_else(|| set_of(doc, &actual_sym.id)),
+        set_name,
         resolution: if source_doc_id == doc.id {
             "local".into()
         } else {
@@ -383,8 +387,9 @@ pub fn switch_instance_variant(
         carry_words_by_name(&old, &variant, &inst, &mut swapped);
     }
     swapped.id.clone_from(&inst.id);
-    if swapped.name.is_empty() {
-        swapped.name.clone_from(&component_name);
+    // The name of the old variant is not one that someone gave.
+    if swapped.name.is_empty() || link.is_some_and(|link| link.component_name.as_ref() == Some(&swapped.name)) {
+        swapped.name = link.and_then(|link| link.set_name.clone()).unwrap_or_else(|| component_name.clone());
     }
     swapped.variant_properties.clone_from(&variant.variant_properties);
     // These describe the place of the instance on the screen, whatever its component says.
@@ -671,6 +676,8 @@ pub fn set_instance_property(
                             let saved_w = child.width;
                             let saved_h = child.height;
                             let saved_visible = child.visible;
+                            let given_name = child.instance_ref.as_ref().and_then(|link| link.set_name.as_ref().or(link.component_name.as_ref()))
+                                .is_some_and(|default| *default != child.name).then(|| child.name.clone());
                             let saved_lp = child.layout_positioning.clone();
                             let saved_refs = child.component_prop_refs.clone();
                             let saved_strokes = inherited_icon_strokes(child);
@@ -680,6 +687,10 @@ pub fn set_instance_property(
                             prototype::set_inherited(&mut swapped, true);
                             reassign_guids_recursive_pub(&mut swapped, next_local);
                             swapped.id = saved_id.clone();
+                            // As in Figma, only the name that the layer took from its component changes.
+                            if let Some(name) = given_name {
+                                swapped.name = name;
+                            }
                             assign_document(&mut swapped, doc_id);
                             swapped.node_type = "INSTANCE".into();
                             swapped.is_component_set = false;
@@ -993,33 +1004,44 @@ pub(crate) fn follow_edited_components(before: &[FigNode], doc: &mut ParsedFigDo
     fn has(node: &FigNode, edited: &HashSet<&str>) -> bool {
         edited.contains(node.id.as_str()) || node.children.iter().any(|c| has(c, edited))
     }
-    fn symbols<'a>(node: &'a FigNode, out: &mut HashMap<&'a str, &'a FigNode>) {
+    /// The components, with the name that their instances have until someone gives another one.
+    fn symbols<'a>(node: &'a FigNode, set: Option<&'a str>, out: &mut HashMap<&'a str, (&'a FigNode, &'a str)>) {
         if node.node_type == "SYMBOL" {
-            out.insert(&node.id, node);
+            out.insert(&node.id, (node, set.unwrap_or(&node.name)));
         }
-        node.children.iter().for_each(|c| symbols(c, out));
+        let set = node.is_component_set.then_some(node.name.as_str());
+        node.children.iter().for_each(|c| symbols(c, set, out));
     }
     let (mut old, mut new) = (HashMap::new(), HashMap::new());
-    before.iter().for_each(|page| symbols(page, &mut old));
-    doc.pages.iter().for_each(|page| symbols(page, &mut new));
-    let changed: HashMap<String, (FigNode, FigNode)> = old.into_iter()
+    before.iter().for_each(|page| symbols(page, None, &mut old));
+    doc.pages.iter().for_each(|page| symbols(page, None, &mut new));
+    let changed: Changed = old.into_iter()
         .filter_map(|(id, old)| Some((id, old, *new.get(id)?)))
-        .filter(|(_, old, new)| has(old, &edited) || has(new, &edited))
-        .map(|(id, old, new)| (id.to_owned(), (old.clone(), new.clone())))
+        .filter(|(_, old, new)| old.1 != new.1 || has(old.0, &edited) || has(new.0, &edited))
+        .map(|(id, old, new)| (id.to_owned(), (old.0.clone(), new.0.clone(), [old.1.to_owned(), new.1.to_owned()])))
         .collect();
     let mut followed = Vec::new();
     if changed.is_empty() {
         return followed;
     }
     let mut next = next_local_counter_pub(doc);
-    fn visit(node: &mut FigNode, around: &[f64], doc_id: &str, changed: &HashMap<String, (FigNode, FigNode)>, next: &mut u64, followed: &mut Vec<String>) {
+    type Changed = HashMap<String, (FigNode, FigNode, [String; 2])>;
+    fn visit(node: &mut FigNode, around: &[f64], doc_id: &str, changed: &Changed, next: &mut u64, followed: &mut Vec<String>) {
         let scales = scales_at(node, around);
         // A library instance can name a GUID that this file also uses.
         let foreign = node.instance_ref.as_ref().is_some_and(|link| {
             link.resolution == "cross_file_ds" && link.source_doc_id.as_deref() != Some(doc_id)
         });
-        if let Some((old, new)) = symbol_of(node).filter(|_| !foreign).and_then(|id| changed.get(id)) {
-            if follow_component(&enlarged_by(old, &scales), &enlarged_by(new, &scales), node, next) {
+        if let Some((old, new, [was, is])) = symbol_of(node).filter(|_| !foreign).and_then(|id| changed.get(id)) {
+            let renamed = was != is && node.name == *was;
+            if renamed {
+                node.name.clone_from(is);
+            }
+            if let Some(link) = &mut node.instance_ref {
+                link.component_name = Some(new.name.clone());
+                link.set_name = link.set_name.is_some().then(|| is.clone());
+            }
+            if follow_component(&enlarged_by(old, &scales), &enlarged_by(new, &scales), node, next) || renamed {
                 followed.push(node.id.clone());
             }
         }
@@ -2197,6 +2219,17 @@ mod prop_tests {
         let mut docs = vec![doc];
 
         set_instance_property(&mut docs, 0, &inst_id, "showLeftIcon", json!(true)).unwrap();
+        // As in Figma, the instance has the name of the set, and a swap only changes a name that came from the component.
+        let names = |docs: &[ParsedFigDocument]| {
+            let button = crate::figma::parser::find_node(&docs[0], &inst_id).unwrap();
+            (button.name.clone(), button.children[0].name.clone())
+        };
+        set_instance_property(&mut docs, 0, &inst_id, "leftIcon", json!("shadcn:icon/plus")).unwrap();
+        let plus = crate::figma::parser::find_node(&docs[0], &inst_id).unwrap().children[0].instance_ref.as_ref().unwrap().component_name.clone().unwrap();
+        assert_eq!(names(&docs), ("Button".into(), plus));
+        crate::editor::ops::find_node_mut(&mut docs[0], &inst_id).unwrap().children[0].name = "Meu ícone".into();
+        set_instance_property(&mut docs, 0, &inst_id, "leftIcon", json!("shadcn:icon/search")).unwrap();
+        assert_eq!(names(&docs).1, "Meu ícone");
         set_instance_property(&mut docs, 0, &inst_id, "leftIcon", json!("shadcn:icon/plus")).unwrap();
         set_instance_property(&mut docs, 0, &inst_id, "label", json!("Save")).unwrap();
 

@@ -53,6 +53,11 @@ fn of(symbol: &str, overrides: Value) -> Value {
     json!({ "symbolData": { "symbolID": key(symbol), "symbolOverrides": overrides, "uniformScaleFactor": 1.0 } })
 }
 
+/// How Figma saves that an instance has another name than its component.
+fn named(symbol: &str, name: &str) -> Value {
+    json!({ "guidPath": { "guids": [key(symbol)] }, "name": name })
+}
+
 /// "Lista" shows two cards. The first has its own title, and the screen changes the photo of the second.
 fn nested() -> Vec<Value> {
     vec![
@@ -65,12 +70,14 @@ fn nested() -> Vec<Value> {
         })),
         change(LIST, "0:1", "SYMBOL", "Lista", json!({})),
         change(FIRST, LIST, "INSTANCE", "Primeiro", of(CARD, json!([
+            named(CARD, "Primeiro"),
             { "guidPath": { "guids": [key(TITLE)] }, "textData": { "characters": "Um" } },
         ]))),
-        change(SECOND, LIST, "INSTANCE", "Segundo", of(CARD, json!([]))),
+        change(SECOND, LIST, "INSTANCE", "Segundo", of(CARD, json!([named(CARD, "Segundo")]))),
         change(USE, "0:1", "INSTANCE", "Minha lista", of(LIST, json!([
             { "guidPath": { "guids": [key(SECOND), key(PHOTO)] }, "name": "Praia", "fillPaints": solid(0.9) },
             { "guidPath": { "guids": [key(SECOND)] }, "opacity": 0.5 },
+            named(LIST, "Minha lista"),
         ]))),
     ]
 }
@@ -169,6 +176,65 @@ fn an_override_can_replace_the_component_of_a_nested_instance() {
     let edited = vec!["5:40".to_string()];
     let (_, after) = open(&save(&doc, &raw, &edited));
     assert_eq!(edit_at(&after, "5:40", &[FIRST])["overriddenSymbolID"], key("5:30"));
+}
+
+/// Figma shows the name of the component unless the instance has another one in its own change, which also survives a swap.
+#[test]
+fn the_name_of_an_instance_is_saved_where_figma_reads_it() {
+    let mut changes = nested();
+    changes.push(change("5:30", "0:1", "SYMBOL", "Outro", json!({})));
+    let swapped = |fields: Value| {
+        let mut edit = json!({ "guidPath": { "guids": [key(FIRST)] }, "overriddenSymbolID": key("5:30") });
+        edit.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        edit
+    };
+    changes.push(change("5:40", "0:1", "INSTANCE", "Lista", of(LIST, json!([swapped(json!({}))]))));
+    changes.push(change("5:41", "0:1", "INSTANCE", "Lista", of(LIST, json!([swapped(json!({ "name": "Meu" }))]))));
+    let (mut doc, raw) = file(changes);
+    assert_eq!(node(&doc, "5:40").children[0].name, "Outro");
+    assert_eq!(node(&doc, "5:41").children[0].name, "Meu");
+
+    let edited = apply(&mut doc, ["5:40", "5:41"].into_iter().map(|id| faded(id, 0.5))
+        .chain([update(USE, NodePatch { name: Some("Nova".into()), ..Default::default() })]).collect());
+    let copies = run(&mut doc, json!({ "op": "duplicate_nodes", "nodeIds": [USE] })).unwrap().created_node_ids;
+    let (_, after) = open(&save(&doc, &raw, &[edited, copies.clone()].concat()));
+    assert_eq!(edit_at(&after, USE, &[LIST])["name"], "Nova");
+    assert_eq!(edit_at(&after, &copies[0], &[LIST])["name"], "Nova Copy");
+    assert_eq!(edit_at(&after, "5:40", &[FIRST]).get("name"), None);
+    assert_eq!(edit_at(&after, "5:41", &[FIRST])["name"], "Meu");
+    let own = raw_change(&after, "5:40")["symbolData"]["symbolOverrides"].as_array().unwrap().iter().find(|edit| edit["guidPath"]["guids"] == json!([key(LIST)]));
+    assert_eq!(own.and_then(|edit| edit.get("name")), None);
+}
+
+/// Only a name that the person gave is a change of the instance. The others follow the component, as in Figma.
+#[test]
+fn a_name_that_nobody_gave_is_not_saved_as_a_change() {
+    let mut changes = nested();
+    changes.push(change("5:40", "0:1", "INSTANCE", "Lista", of(LIST, json!([]))));
+    changes.push(change("5:60", "0:1", "FRAME", "Botão", json!({ "isStateGroup": true })));
+    changes.push(change("5:61", "5:60", "SYMBOL", "Tipo=Normal", json!({})));
+    changes.push(change("5:62", "5:60", "SYMBOL", "Tipo=Forte", json!({})));
+    // An older version of Braid gave this one the name of its first variant.
+    changes.push(change("5:42", "0:1", "INSTANCE", "Tipo=Normal", of("5:62", json!([]))));
+    changes.push(change("5:43", "0:1", "INSTANCE", "Botão", of("5:61", json!([]))));
+    changes.push(change("5:44", "0:1", "INSTANCE", "Enviar", of("5:61", json!([named("5:61", "Enviar")]))));
+    let (mut doc, raw) = file(changes);
+    let rename = |id: &str, name: &str| update(id, NodePatch { name: Some(name.into()), ..Default::default() });
+    let mut history = EditorHistoryStore::default();
+    let request = TransactionRequest {
+        doc_id: doc.id.clone(), label: "Renomear".into(), source: "user".into(), coalesce_key: None,
+        ops: [rename(LIST, "Coleção"), rename("5:60", "Ação")].into_iter().chain(["5:40", USE, "5:42", "5:43", "5:44"].map(|id| faded(id, 0.5))).collect(),
+    };
+    let edited = execute_transaction(&mut doc, &mut history, &request).unwrap().outcome.mutated_node_ids;
+    let names = |doc: &ParsedFigDocument| ["5:40", USE, "5:43", "5:44"].map(|id| node(doc, id).name.clone());
+    assert_eq!(names(&doc), ["Coleção", "Minha lista", "Ação", "Enviar"]);
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!(names(&opened), names(&doc));
+    let saved = |id: &str, symbol: &str| edit_at(&after, id, &[symbol]).get("name").cloned();
+    assert_eq!([saved("5:40", LIST), saved("5:42", "5:62"), saved("5:43", "5:61")], [None, None, None]);
+    assert_eq!([saved(USE, LIST), saved("5:44", "5:61")], [Some(json!("Minha lista")), Some(json!("Enviar"))]);
+    crate::editor::undo_document(&mut doc, &mut history).unwrap();
+    assert_eq!(names(&doc), ["Lista", "Minha lista", "Botão", "Enviar"]);
 }
 
 #[test]
@@ -536,7 +602,7 @@ fn a_scaled_instance_shows_enlarged_layers_that_still_follow_the_component() {
         for id in ["5:40", &copy] {
             let saved = &raw_change(&after, id)["symbolData"];
             assert_eq!(saved["uniformScaleFactor"], scale, "{id}");
-            let edits = saved["symbolOverrides"].as_array().unwrap();
+            let edits: Vec<_> = saved["symbolOverrides"].as_array().unwrap().iter().filter(|edit| edit["guidPath"]["guids"][0] != key(CARD)).collect();
             assert_eq!(edits.len(), 1, "{id}: {edits:?}");
             assert_eq!((&edits[0]["fontSize"], &edits[0]["opacity"], edits[0].get("size")), (&json!(11.0), &json!(0.5), None), "{id}");
             let again = &node(&opened, id).children[0];
@@ -548,7 +614,7 @@ fn a_scaled_instance_shows_enlarged_layers_that_still_follow_the_component() {
         let patch = NodePatch { text: Some(TextPatch { font_size: Some(30.0 * scale), ..Default::default() }), ..Default::default() };
         edited.extend(apply(&mut doc, vec![update(&title.id, patch), update(PHOTO, NodePatch { corner_radius: Some(6.0), ..Default::default() })]));
         let (opened, after) = open(&save(&doc, &raw, &edited));
-        assert_eq!(raw_change(&after, "5:40")["symbolData"]["symbolOverrides"][0]["fontSize"], 30.0);
+        assert_eq!(edit_at(&after, "5:40", &[TITLE])["fontSize"], 30.0);
         for (when, doc) in [("in memory", &doc), ("saved", &opened)] {
             let card = node(doc, "5:40");
             assert!(near(card.children[0].corner_radius, 6.0 * scale), "{when}: {}", card.children[0].corner_radius);
