@@ -705,6 +705,9 @@ export interface ControlVariable {
   by: "value" | "variant" | "text";
 }
 
+/** Whether variables choose the variant of this instance. */
+export const followsVariables = (node: FigNode) => !!variantBinding(node);
+
 /** Finds the variable that a native control reads and writes. An expression cannot be written back, so only a plain reference counts. */
 export function controlVariables(doc: Components, state: LocalState = UNTOUCHED) {
   let environments: Environment[] | undefined;

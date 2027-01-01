@@ -245,7 +245,7 @@ A execução explícita falha com uma mensagem indicando qualquer entrada obriga
 
 ### Conferir protótipos no Figma
 
-Os testes automáticos comparam o Braid com ele mesmo. Só o Figma confirma as linhas abaixo. O comando grava dez arquivos `.fig` pequenos, com conteúdo inventado, em `~/Braid-Compat-Figma/prototipo`. Para usar outra pasta, defina `BRAID_PROTOTYPE_DIR` com um caminho absoluto fora do repositório.
+Os testes automáticos comparam o Braid com ele mesmo. Só o Figma confirma as linhas abaixo. O comando grava treze arquivos `.fig` pequenos, com conteúdo inventado, em `~/Braid-Compat-Figma/prototipo`. Para usar outra pasta, defina `BRAID_PROTOTYPE_DIR` com um caminho absoluto fora do repositório.
 
 ```bash
 pnpm test:compat:prototype
@@ -269,7 +269,7 @@ A conferência de 2027-01-01 usou o Figma no navegador (Chrome para Linux, plano
 | `02-rolagem` | No fluxo **Rolagem**, role a tela | O cabeçalho fica no lugar, e a faixa azul para no topo, atrás dele | 2027-01-01: igual, depois de corrigir o Braid (o Figma não contava as formas sem contorno salvo) |
 | `02-rolagem` | Role os cartões laranja para o lado | Só o carrossel se move | 2027-01-01: igual |
 | `02-rolagem` | Clique em **Rolar até o Bloco 1** | A tela rola aos poucos e para com o bloco logo abaixo do cabeçalho (`extraScrollOffset` de −56) | 2027-01-01: igual |
-| `02-rolagem` | Role um pouco, clique em **Ir mantendo a rolagem** e volte | A outra tela abre na mesma altura de rolagem | 2027-01-01: a ida é igual. Na volta, o Figma fica na altura da outra tela, e o Braid volta à de antes ([#190](https://github.com/guichafy/braid/issues/190)) |
+| `02-rolagem` | Role um pouco, clique em **Ir mantendo a rolagem**, role mais e volte | A outra tela abre na mesma altura, e a volta fica na altura da outra tela. É a regra antiga do Figma | 2027-01-01: igual, depois de corrigir o Braid ([#190](https://github.com/guichafy/braid/issues/190)) |
 | `02-rolagem` | Repita com **Ir voltando ao topo** | A outra tela abre no topo | 2027-01-01: igual |
 | `02-rolagem` | No fluxo **Instâncias**, role a lista de cima (**Segue o componente**) | Rola na vertical, como o componente | 2027-01-01: igual |
 | `02-rolagem` | Role a lista de baixo (**Rola na horizontal**) | A instância muda a direção do componente: anda 24 px para o lado e não rola na vertical | 2027-01-01: igual |
@@ -303,6 +303,16 @@ A conferência de 2027-01-01 usou o Figma no navegador (Chrome para Linux, plano
 | `09-pagina-e-fluxos` | Abra a lista de fluxos | **Entrar** e **Resumo**, cada um com a sua descrição | 2027-01-01: igual |
 | `10-ligacoes-antigas` | Clique em **Duração 0,3** e, de volta, em **Duração 300** | A primeira leva 0,3 s. A segunda ainda está no começo depois de alguns segundos: as durações antigas estão em segundos | 2027-01-01: igual |
 | `10-ligacoes-antigas` | No Braid, copie as duas telas com **Copiar p/ Figma** e cole no Figma | As ligações continuam e levam à tela colada | 2027-01-01: igual |
+| `11-estado-entre-telas` | Ligue as duas opções cinza de **Compra / 1**, role a tela e o carrossel laranja e clique em **Ir** | **Compra / 2** abre na mesma altura, com o carrossel no mesmo lugar e as duas opções azuis | |
+| `11-estado-entre-telas` | Clique em **Ir** de novo | **Conta** abre no topo, porque o nome é outro. O carrossel e as opções continuam iguais | |
+| `11-estado-entre-telas` | Desligue uma opção em **Conta** e clique em **Voltar** | **Compra / 2** volta à altura de antes, com a mesma opção desligada | |
+| `11-estado-entre-telas` | Role a tela, clique em **Ir e começar no topo** e depois em **Voltar** | A outra tela abre no topo, e a volta recupera a altura | |
+| `11-estado-entre-telas` | Com as opções ligadas, clique em **Ir e redefinir componentes** | As opções da outra tela ficam cinza | |
+| `12-modos-por-camada` | Clique em **Somar no Claro** e em **Somar no Escuro** | Cada botão soma só no número do próprio grupo: 0 vira 1, e 10 vira 11 | |
+| `12-modos-por-camada` | Clique em **Trocar tudo para o Escuro** | Os dois grupos mostram o mesmo número | |
+| `13-sobreposicao` | Passe o ponteiro onde **Alvo de cima** cobre **Alvo de baixo** | Só o de cima fica laranja | |
+| `13-sobreposicao` | Passe o ponteiro no frame azul transparente, sobre **Alvo coberto** | O alvo fica laranja, porque o frame não tem ligação | |
+| `13-sobreposicao` | Passe o ponteiro no alvo dentro de **Caixa com alvo** | A caixa fica azul, e o alvo de dentro, laranja | |
 
 **Arquivos do Figma abertos no Braid**
 

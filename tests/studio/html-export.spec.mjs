@@ -250,16 +250,16 @@ test("a wide screen shrinks to the window and a manual overlay opens beside its 
   });
 });
 
-test("a screen opens and comes back at the scroll position that its link asks for", async ({ page }) => {
-  await page.addInitScript(() => {
+for (const current of [true, false]) test(`a screen opens and comes back where ${current ? "it was left" : "a link from before May 2023 asks for"}`, async ({ page }) => {
+  await page.addInitScript((version) => {
     const [login, home] = window.prototypeDocument.pages[0].children;
     const [open] = login.children[0].interactions;
-    const go = (id, y, action) => ({ ...home.children[1], id, name: id, y, interactions: [{ ...open, id, destinationId: "long", source: { actions: [action] } }] });
+    const go = (id, y, action) => ({ ...home.children[1], id, name: id, y, interactions: [{ ...open, id, destinationId: "long", source: { ...version, actions: [action] } }] });
     // The file shows this one at half of its size, and the positions are in the pixels of the design.
     Object.assign(home, { name: "Início", width: innerWidth * 2, height: 4000, scrollOffset: { x: 0, y: 300 } });
     window.prototypeDocument.pages[0].children.push({ ...home, id: "long", name: "Longa", width: 390, scrollOffset: undefined, children: [home.children[1]] });
     home.children.push(go("Manter", 1000, { transitionPreserveScroll: true }), go("Zerar", 1100, { transitionResetScrollPosition: true }), go("Abrir", 1200, {}));
-  });
+  }, current ? { stateManagementVersion: 1 } : {});
   await openExport(page);
   await openFile(page, async (file) => {
     const base = file.locator(".base");
@@ -273,17 +273,19 @@ test("a screen opens and comes back at the scroll position that its link asks fo
     await at(300);
     await base.evaluate((element, top) => { element.scrollTop = top; }, 900 * await scale());
     await press("Manter. Ir para Longa");
-    await at(900);
+    await at(current ? 0 : 900);
+    await base.evaluate((element, top) => { element.scrollTop = top; }, 600 * await scale());
     await press("Sair. Voltar");
-    await at(900);
+    await at(current ? 900 : 600);
     await press("Abrir. Ir para Longa");
-    await at(0);
+    await at(current ? 600 : 0);
     await press("Sair. Voltar");
-    await at(900);
+    await at(current ? 900 : 300);
     await press("Zerar. Ir para Longa");
     await at(0);
     await press("Sair. Voltar");
-    await at(300);
+    await at(current ? 900 : 300);
+    await base.evaluate((element, top) => { element.scrollTop = top; }, 300 * await scale());
     const { width, height } = page.viewportSize();
     await file.setViewportSize({ width: width / 2, height });
     await expect.poll(scale).toBeLessThan(0.26);

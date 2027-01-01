@@ -39,7 +39,7 @@ test("areas follow the clip, the rotation and the closest link, and one that can
     go("variant", null, { action: "BACK" }, { x: 5 }), node("label", { nodeType: "TEXT" }),
   ] });
   const html = shapes(node("a", { children: [card] }), node("b"));
-  assert.match(html, /left:10px;top:20px;width:100px;height:20px;overflow:clip;transform:rotate\(90deg\)"><button type="button" aria-label="card\. Ir para b" data-action="NAVIGATE" data-to="1">/);
+  assert.match(html, /left:10px;top:20px;width:100px;height:20px;overflow:clip;transform:rotate\(90deg\)"><button type="button" aria-label="card\. Ir para b" data-action="NAVIGATE" data-to="1" data-opens="last" data-returns="last">/);
   assert.match(html, /aria-label="variant\. Voltar" data-action="BACK"/);
   assert.equal(html.match(/<button/g).length, 2);
 
@@ -47,7 +47,7 @@ test("areas follow the clip, the rotation and the closest link, and one that can
   assert.match(url, /<button type="button" disabled aria-label="site\. Abrir link \(não funciona neste arquivo\)">/);
   // What passes the edge of the linked layer still takes the click for it.
   const spill = shapes(node("a", { children: [go("card", "b", {}, { children: [node("inner", { height: 150, children: [node("text")] })] })] }), node("b"));
-  assert.match(spill, /data-to="1"><\/button><div style="[^"]*height:150px"><\/div><\/div>/);
+  assert.match(spill, /data-returns="last"><\/button><div style="[^"]*height:150px"><\/div><\/div>/);
   assert.doesNotMatch(url, /example\.com|data-action/);
 
   // The destination is on the page but not in the file.

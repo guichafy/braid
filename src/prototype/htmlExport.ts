@@ -4,7 +4,7 @@ import { exportNodeToSvg, layerBounds } from "../canvas/exporter";
 import { imagesOf, type FigImages } from "../lib/figImages";
 import { mirrorTransform, splitAtMask } from "../lib/figmaGeometry";
 import type { Components } from "../lib/interactive";
-import { BACK, CLOSE, SCREEN_ACTIONS, actionName, hotspotsOf, linkPlays, linkWarning, screensOf, visibleLayers, type Hotspot } from "../lib/prototype";
+import { BACK, CLOSE, OVERLAY, SCREEN_ACTIONS, actionName, hotspotsOf, linkPlays, linkWarning, screensOf, visibleLayers, type Hotspot } from "../lib/prototype";
 import { reachableActions } from "../lib/prototypeState";
 import { overlayPosition } from "./overlay";
 import { scrolls } from "./pinned";
@@ -94,10 +94,9 @@ function areaButton(layer: FigNode, { label, link }: Hotspot, screens: FigNode[]
   if (!runs(link) || (SCREEN_ACTIONS.includes(link.action) && to < 0))
     return `<button type="button" disabled aria-label="${escape(`${layer.name}. ${actionName(link.action)} (não funciona neste arquivo)`)}"></button>`;
   let target = to < 0 ? "" : ` data-to="${to}"`;
-  if (to >= 0) {
+  if (to >= 0 && link.action !== OVERLAY) {
     const [forward, back] = [false, true].map((reverse) => transitionScroll({ from: "", link, reverse }));
-    if (forward === "preserve") target += " data-keep";
-    if (back === "reset") target += " data-reset";
+    target += ` data-opens="${forward}" data-returns="${back}"`;
   }
   if (screens[to]?.overlayPositionType === "MANUAL") {
     const { x, y } = overlayPosition(screens[to], screens[to], null, link);
@@ -193,9 +192,11 @@ const SCRIPT = `
   const nav = document.querySelector("nav");
   const screens = [...base.children];
   const visited = [];
+  const places = new Map();
   const overlays = [];
   let current = screens[0];
   let scale = 1;
+  let opened;
 
   const images = JSON.parse(document.getElementById("images").textContent);
   for (const image of base.querySelectorAll("image")) image.setAttribute("href", images[image.getAttribute("href").slice(6)]);
@@ -258,13 +259,18 @@ const SCRIPT = `
     settle(screen);
   };
   const start = ({ dataset }) => [Number(dataset.left ?? 0), Number(dataset.top ?? 0)];
-  const go = (screen, place = start(screen), focused) => {
+  const groupOf = (screen) => screen.getAttribute("aria-label").split("/")[0].trim();
+  const go = (screen, place, focused) => {
     while (overlays.length) close();
+    const left = scrolled();
+    const group = groupOf(current);
+    if (places.has(group) || opened?.some((value, axis) => Math.abs(left[axis] - value) * scale >= 1)) places.set(group, left);
     current.hidden = true;
     current = screen;
     current.hidden = false;
     settle(focused);
-    scroll(place);
+    scroll((place === "keep" ? left : place === "last" && places.get(groupOf(screen))) || start(screen));
+    opened = scrolled();
   };
   const act = (button) => {
     const { action, to } = button.dataset;
@@ -279,9 +285,8 @@ const SCRIPT = `
       if (first) close();
       open(screen, first || { options: screen, opener: button, offset: { x: Number(button.dataset.x), y: Number(button.dataset.y) } });
     } else {
-      const place = scrolled();
-      visited.push([current, "reset" in button.dataset ? undefined : place, current]);
-      go(screen, "keep" in button.dataset ? place : undefined, screen);
+      visited.push([current, button.dataset.returns, current]);
+      go(screen, button.dataset.opens, screen);
     }
   };
 
@@ -315,7 +320,7 @@ const SCRIPT = `
   go(current);
 }
 `;
-const SCRIPT_HASH = "sha256-zK+mq8jSb2L91k1rrlSVnaqItvSh5PZxBnXS0GVRmJE=";
+const SCRIPT_HASH = "sha256-LpQD0dRpl1W0GhmaVkYBUceRfxEC0dwR2j7bgc+xmnY=";
 
 /** One file that opens from the disk. `images` already have their bytes, and each one is in the file only once. */
 export function prototypeHtml({ title, page, screens, doc, images, steps }: {

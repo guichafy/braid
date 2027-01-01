@@ -3,15 +3,16 @@ import test from "node:test";
 import { hasPinnedLayers, pinnedStyle } from "../src/prototype/pinned.ts";
 import { scrollDelta, transitionScroll } from "../src/prototype/usePlaybackScroll.ts";
 
-test("back restores the visit, forward needs preserve and an explicit reset wins", () => {
-  const move = (action, reverse = false) => transitionScroll({ reverse, link: { source: { actions: [action] } } });
-  assert.equal(transitionScroll(null), "reset");
-  assert.equal(move({}), "reset");
-  assert.equal(move({}, true), "restore");
-  assert.equal(move({ transitionPreserveScroll: true }), "preserve");
-  assert.equal(move({ transitionPreserveScroll: true }, true), "restore");
-  assert.equal(move({ transitionPreserveScroll: true, transitionResetScrollPosition: true }), "reset");
-  assert.equal(move({ transitionResetScrollPosition: true }, true), "reset");
+test("the version of a link decides where the next screen opens, in both ways", () => {
+  const both = (action, rule) => [false, true].map((reverse) => transitionScroll({ reverse, link: { source: { ...rule, actions: [action] } } }));
+  const [keep, reset] = [{ transitionPreserveScroll: true }, { transitionResetScrollPosition: true }];
+  assert.equal(transitionScroll(null), "top");
+  // As in Figma, a link from before May 2023 remembers nothing.
+  assert.deepEqual([both({}), both(keep), both(reset), both({ ...keep, ...reset })], [["top", "top"], ["keep", "keep"], ["top", "top"], ["top", "top"]]);
+  const current = { stateManagementVersion: 1 };
+  assert.deepEqual([both({}, current), both(keep, current), both(reset, current)], [["last", "last"], ["last", "last"], ["top", "last"]]);
+  // A link that the editor still has to save will have the current rule.
+  assert.equal(transitionScroll({ reverse: false, link: {} }), "last");
 });
 
 test("a signed scroll offset is in design units inside a scaled frame and visual units outside", () => {

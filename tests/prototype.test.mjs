@@ -442,8 +442,48 @@ test("each interval belongs to a variant and to a visit to the screen", () => {
 test("variants stay when the person returns to a screen, and starting again resets them", () => {
   const { file, state, active } = play(["off", 0, [swap("ON_CLICK", "on")]], ["on", 0, []]);
   const on = fire(state, file, PATH, "ON_CLICK");
-  assert.equal(active(back(follow(on, link("b")))), "on");
+  assert.equal(active(back(follow(on, link("b"), file), file)), "on");
   assert.equal(active(start("tela")), "off");
+});
+
+test("screens share the variants of the instances that match by name, except in a link from before May 2023", () => {
+  const [off, on, other] = ["off", "on", "other"].map((id) => variant(id, 0, []));
+  const menu = (id, fields) => ({ ...placed(id, off), name: "Menu", ...fields });
+  const header = (id, ...children) => node(id, { name: "Topo", children });
+  const file = doc(
+    node("home", { children: [header("h1", menu("m1"), menu("m2")), menu("m3")] }),
+    node("next", { children: [menu("n0", { name: "Outro" }), header("h2", menu("n1"), menu("n2"))] }),
+    node("plain", { children: [header("h4", { ...placed("p1", other), name: "Menu" })] }),
+    node("set", { isComponentSet: true, children: [off, on] }), node("set2", { isComponentSet: true, children: [other] }),
+  );
+  const before = structuredClone(file);
+  const left = { ...start("home"), variants: { m2: "on", m3: "on" }, chosen: ["m2"] };
+  const older = { source: { actions: [{}] } };
+  // The second "Menu" of "Topo" finds the second one, and the one outside it finds nothing.
+  const there = follow(left, link("next"), file);
+  assert.deepEqual([there.variants, there.chosen], [{ m2: "on", m3: "on", n2: "on" }, ["m2", "n2"]]);
+  assert.deepEqual(follow(left, link("next", older), file).variants, left.variants);
+  assert.equal(shownScreen(file, there).children[1].children[1].instanceRef.symbolId, "on");
+  // What changed there comes back, and the screen that another component has stays as it is.
+  const changed = { ...there, variants: { ...there.variants, n1: "on", n2: "off" }, chosen: ["m2", "n1"] };
+  assert.deepEqual([back(changed, file).variants, back(changed, file).chosen], [{ m1: "on", m2: "off", m3: "on", n1: "on", n2: "off" }, ["n1", "m1"]]);
+  assert.deepEqual(back({ ...changed, history: [{ screenId: "home", link: link("next", older) }] }, file).variants, changed.variants);
+  assert.deepEqual(follow({ ...left, variants: { m1: "on" } }, link("plain"), file).variants, { m1: "on" });
+  assert.deepEqual(file, before);
+});
+
+test("sharing many variants draws the next screen only once for each level of instances", () => {
+  const [off, on] = ["off", "on"].map((id) => variant(id, 0, []));
+  const screen = (id) => node(id, { children: Array.from({ length: 300 }, (_, i) => ({ ...placed(`${id}${i}`, off), name: `Chave ${i}` })) });
+  const file = doc(screen("a"), screen("b"), node("set", { isComponentSet: true, children: [off, on] }));
+  let reads = 0;
+  const { children } = file.pages[0].children[1];
+  const { instanceRef } = children[0];
+  Object.defineProperty(children[0], "instanceRef", { enumerable: true, get: () => { reads += 1; return instanceRef; } });
+  const from = { ...start("a"), variants: Object.fromEntries(children.map((_, i) => [`a${i}`, "on"])) };
+  const { variants } = follow(from, link("b"), file);
+  assert.equal(Object.values(variants).filter((id) => id === "on").length, 600);
+  assert.ok(reads < 30, `an instance was read ${reads} times`);
 });
 
 const resetting = (destinationId, fields = {}) => link(destinationId, {

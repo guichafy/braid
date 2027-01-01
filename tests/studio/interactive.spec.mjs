@@ -539,6 +539,71 @@ test("Smart Animate matches a slide across variant IDs and keeps the active inst
   expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
 });
 
+for (const current of [true, false]) {
+  test(`a screen opens ${current ? "where it was left" : "at the top or at the place of the one before"}, as the rule of its links says`, async ({ page }) => {
+    await open(page, undefined, (version) => {
+      const { children } = window.prototypeDocument.pages[0];
+      const [home] = children;
+      const exit = home.children.find((node) => node.id === "exit");
+      const list = (id) => ({ ...home, id, name: "Lista", x: 20, y: 300, width: 200, height: 100, scrollDirection: "VERTICAL", interactions: [],
+        children: [{ ...home, id: id + "-content", name: "Conteúdo", x: 0, y: 0, width: 200, height: 900, children: [], interactions: [] }] });
+      const go = (from, to, y, action) => ({ ...exit, id: `${from}-${to}${y}`, name: to, x: 20, y, interactions: [{ ...exit.interactions[0], trigger: "ON_CLICK",
+        transition: "INSTANT_TRANSITION", destinationId: to, source: { ...version, actions: [action] } }] });
+      const screen = (id, name, ...inside) => ({ ...home, id, name, height: 2600, flowStart: null, interactions: [], children: inside });
+      // The links stay at the top, and the test presses them without scrolling to them.
+      children.splice(0, children.length,
+        { ...screen("one", "Compra / 1", list("list-1"), go("one", "two", 40, {}), go("one", "three", 80, { transitionPreserveScroll: true }),
+          go("one", "two", 120, { transitionResetScrollPosition: true })), flowStart: home.flowStart },
+        screen("two", "Compra / 2", go("two", "one", 40, {})),
+        screen("three", "Conta", list("list-3"), go("three", "one", 40, {})));
+    }, current ? { stateManagementVersion: 1 } : {});
+    await button(page, "Reproduzir").click();
+    const stage = player(page).locator("[data-prototype-stage]");
+    const press = async (id, to) => {
+      await played(page, id).evaluate((el) => {
+        for (const type of ["pointerdown", "pointerup"]) el.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, pointerId: 1 }));
+      });
+      await expect(played(page, to)).toBeVisible();
+    };
+    const scale = () => stage.evaluate((el) => el.querySelector("[data-playing-base]").offsetHeight / 2600);
+    const scrollTo = async (top) => stage.evaluate((el, top) => { el.scrollTop = top; }, top * await scale());
+    const at = async (top) => expect.poll(async () => await stage.evaluate((el) => el.scrollTop) / await scale()).toBeCloseTo(top, -1);
+    const list = (id) => player(page).locator(`[data-prototype-scroll="${id}"]`);
+    const listAt = (id) => list(id).evaluate((el) => el.scrollTop);
+    await expect(played(page, "one")).toBeVisible();
+    await scrollTo(400);
+    await list("list-1").evaluate((el) => { el.scrollTop = 250; });
+
+    // "Compra / 2" shares the page of "Compra / 1", and "Conta" has only the list in common.
+    await press("one-two40", "two");
+    await at(current ? 400 : 0);
+    await scrollTo(700);
+    await button(player(page), "Voltar").click();
+    await expect(played(page, "one")).toBeVisible();
+    await at(current ? 700 : 0);
+    expect(await listAt("list-1")).toBe(current ? 250 : 0);
+    await scrollTo(500);
+    await list("list-1").evaluate((el) => { el.scrollTop = 150; });
+    await press("one-three80", "three");
+    await at(current ? 0 : 500);
+    expect(await listAt("list-3")).toBe(150);
+    await scrollTo(900);
+    await button(player(page), "Voltar").click();
+    await expect(played(page, "one")).toBeVisible();
+    await at(current ? 500 : 900);
+    await press("one-two120", "two");
+    await at(0);
+
+    // Starting again forgets everything.
+    await button(player(page), "Reiniciar").click();
+    await expect(played(page, "one")).toBeVisible();
+    await at(0);
+    await press("one-three80", "three");
+    await at(0);
+    expect(await listAt("list-3")).toBe(0);
+  });
+}
+
 test("cancelling a Back drag restores the scrolled visit and keeps the previous one", async ({ page }) => {
   await open(page, undefined, () => {
     const [home, end] = window.prototypeDocument.pages[0].children;

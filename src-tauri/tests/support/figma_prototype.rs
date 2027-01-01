@@ -483,6 +483,102 @@ fn older_links() -> Topic {
     out
 }
 
+/// The links follow the rule of the ones made in Figma since May 2023. Every layer has the same name in the three screens.
+fn kept_state() -> Topic {
+    let current = |id: &str, to: &str, extra: Value| {
+        let mut link = native(id, click(), json!([go("NAVIGATE", to, extra)]));
+        link["source"]["stateManagementVersion"] = json!(1);
+        link
+    };
+    let inside = |id: &str, next: &str| {
+        let n = |part: &str| format!("{id}{part}");
+        let list = (0..5).map(|i| layer(&n(&format!("3{i}")), &format!("Cartão {i}"), "RECTANGLE", [24 + i * 160, 10, 140, 60], ORANGE, json!({}), vec![])).collect();
+        vec![
+            layer(&n("2"), "Cartão", "FRAME", [0, 100, 360, 60], WHITE, json!({}), vec![]),
+            layer(&n("3"), "Carrossel", "FRAME", [0, 170, 360, 80], WHITE, json!({ "clipsContent": true, "scrollDirection": "HORIZONTAL" }), list),
+            button(&n("4"), "Ir", 270, vec![link("ON_CLICK", "NAVIGATE", Some(next))]),
+            button(&n("5"), "Ir e começar no topo", 330, vec![current(&n("59"), next, json!({ "transitionResetScrollPosition": true }))]),
+            button(&n("6"), "Ir e redefinir componentes", 390, vec![current(&n("69"), next, json!({ "transitionResetInteractiveComponents": true }))]),
+            button(&n("7"), "Voltar", 450, vec![link("ON_CLICK", "BACK", None)]),
+            layer(&n("8"), "Fim", "RECTANGLE", [24, 1400, 312, 40], GRAY, json!({}), vec![]),
+        ]
+    };
+    let page = |id: &str, name: &str, x: i32, next: &str, start: Value| {
+        let mut fields = start;
+        fields["scrollDirection"] = json!("VERTICAL");
+        screen(id, name, x, fields, inside(id, next))
+    };
+    let look = |id: &str, name: &str, y: i32, color: [f64; 3], to: &str| {
+        layer(id, name, "SYMBOL", [20, y, 120, 40], color, json!({ "variantProperties": { "Ligada": name.split_once('=').unwrap().1 },
+            "interactions": [link("ON_CLICK", "SWAP_STATE", Some(to))] }), vec![])
+    };
+    let mut out = topic(vec![
+        page("11:1", "Compra / 1", 0, "11:2", flow("Estado")),
+        page("11:2", "Compra / 2", 440, "11:3", json!({})),
+        page("11:3", "Conta", 880, "11:1", json!({})),
+        set("11:4", "Opção", 1320, vec![look("11:41", "Ligada=Não", 20, GRAY, "11:42"), look("11:42", "Ligada=Sim", 80, BLUE, "11:41")]),
+    ]);
+    for id in ["11:1", "11:2", "11:3"] {
+        out.place(id, "11:41", 24.0, 40.0, |copy| copy.name = "Opção solta".into());
+        out.place(&format!("{id}2"), "11:41", 24.0, 10.0, |copy| copy.name = "Opção no cartão".into());
+    }
+    out
+}
+
+/// The same variable in two modes at the same time.
+fn modes_by_layer() -> Topic {
+    let number = |data: Value| json!({ "dataType": "FLOAT", "resolvedDataType": "FLOAT", "value": data });
+    let alias = json!({ "dataType": "ALIAS", "resolvedDataType": "FLOAT", "value": { "alias": { "guid": key("12:91") } } });
+    let sum = json!({ "dataType": "EXPRESSION", "resolvedDataType": "FLOAT", "value": { "expressionValue": { "expressionFunction": "ADDITION",
+        "expressionArguments": [alias, number(json!({ "floatValue": 1.0 }))] } } });
+    let add = |id: &str| native(id, click(), json!([{ "connectionType": "SET_VARIABLE", "targetVariable": { "id": { "guid": key("12:91") } }, "targetVariableData": sum }]));
+    let group = |id: &str, name: &str, y: i32, modes: Value| layer(id, name, "FRAME", [0, y, 360, 120], GRAY, json!({ "activeModes": modes }), vec![
+        button(&format!("{id}1"), &format!("Somar no {name}"), 16, vec![add(&format!("{id}9"))]), words(&format!("{id}2"), "0", [24, 80], INK),
+    ]);
+    let to_dark = json!([{ "connectionType": "SET_VARIABLE_MODE", "targetVariableSetID": { "guid": key("12:90") }, "targetVariableModeID": key("12:93") }]);
+    let mut out = topic(vec![screen("12:1", "Modos", 0, flow("Modos"), vec![
+        group("12:11", "Claro", 40, json!({})), group("12:12", "Escuro", 200, json!({ "12:90": "12:93" })), button("12:13", "Trocar tudo para o Escuro", 360, vec![native("12:139", click(), to_dark)]),
+    ])]);
+    let doc_id = out.doc.id.clone();
+    out.doc.variable_collections = serde_json::from_value(json!([{ "id": "12:90", "name": "Estado", "defaultModeId": "12:92",
+        "modes": [{ "modeId": "12:92", "name": "Claro" }, { "modeId": "12:93", "name": "Escuro" }] }])).unwrap();
+    out.doc.variables = vec![serde_json::from_value(json!({ "id": "12:91", "docId": doc_id, "name": "contador", "collectionId": "12:90",
+        "collectionName": "Estado", "valueType": "FLOAT", "value": 0, "modeValues": { "12:92": 0, "12:93": 10 } })).unwrap()];
+    let shown = json!({ "dataType": "EXPRESSION", "resolvedDataType": "STRING", "value": { "expressionValue": { "expressionFunction": "STRINGIFY", "expressionArguments": [alias] } } });
+    let map = |data: &Value| json!({ "entries": [{ "variableField": "TEXT_DATA", "variableData": data }] });
+    out.raw = ["12:112", "12:122"].map(|id| (id.to_string(), json!({ "variableConsumptionMap": map(&alias), "parameterConsumptionMap": map(&shown) }))).into();
+    // Braid keeps the mode of a layer in its own data, and Figma reads only this field.
+    out.raw.push(("12:12".into(), json!({ "variableModeBySetMap": { "entries": [{ "variableSetID": { "guid": key("12:90") }, "variableModeID": key("12:93") }] } })));
+    out
+}
+
+/// What is under the pointer when layers cover each other.
+fn overlapping() -> Topic {
+    let look = |id: &str, name: &str, y: i32, color: [f64; 3], links: Value| layer(id, name, "SYMBOL", [20, y, 160, 80], color,
+        json!({ "variantProperties": { "Estado": name.split_once('=').unwrap().1 }, "interactions": links }), vec![]);
+    let over = |to: &str| json!([link("ON_HOVER", "SWAP_STATE", Some(to))]);
+    let mut out = topic(vec![
+        screen("13:1", "Sobreposição", 0, flow("Hover"), vec![]),
+        set("13:2", "Alvo", 440, vec![look("13:21", "Estado=Normal", 20, GRAY, over("13:22")), look("13:22", "Estado=Sobre", 120, ORANGE, json!([]))]),
+        layer("13:3", "Caixa", "FRAME", [880, 0, 320, 520], WHITE, json!({ "isComponentSet": true }), vec![
+            layer("13:31", "Estado=Normal", "SYMBOL", [20, 20, 240, 140], [0.75; 3], json!({ "variantProperties": { "Estado": "Normal" }, "interactions": over("13:32") }), vec![]),
+            layer("13:32", "Estado=Sobre", "SYMBOL", [20, 200, 240, 140], BLUE, json!({ "variantProperties": { "Estado": "Sobre" } }), vec![]),
+        ]),
+    ]);
+    for id in ["13:31", "13:32"] {
+        out.place(id, "13:21", 40.0, 30.0, |copy| copy.name = "Alvo de dentro".into());
+    }
+    out.place("13:1", "13:21", 24.0, 24.0, |copy| copy.name = "Alvo de baixo".into());
+    out.place("13:1", "13:21", 104.0, 64.0, |copy| copy.name = "Alvo de cima".into());
+    out.place("13:1", "13:21", 24.0, 200.0, |copy| copy.name = "Alvo coberto".into());
+    out.place("13:1", "13:31", 24.0, 340.0, |copy| copy.name = "Caixa com alvo".into());
+    let cover = layer("13:4", "Frame sem ligação", "FRAME", [104, 200, 160, 80], BLUE, json!({ "opacity": 0.4 }), vec![]);
+    let mut cover: FigNode = serde_json::from_value(cover).unwrap();
+    cover.doc_id = out.doc.id.clone();
+    out.doc.pages[0].children[0].children.push(cover);
+    out
+}
+
 /// Write one file for each topic. A file that is already there may have notes or changes made in Figma.
 pub fn write_all(folder: &Path) -> Check<Vec<(ParsedFigDocument, RawFigArchive)>> {
     // The folder may not exist yet, so the closest one that does tells where it would be.
@@ -496,6 +592,7 @@ pub fn write_all(folder: &Path) -> Check<Vec<(ParsedFigDocument, RawFigArchive)>
         ("01-overlays", overlays()), ("02-rolagem", scrolling()), ("03-arraste-e-tamanho", drags()), ("04-variaveis", state()),
         ("05-componentes", nesting()), ("06-smart-animate-e-mascaras", motion_and_masks()), ("07-temporizador", timers()),
         ("08-teclado", keyboard()), ("09-pagina-e-fluxos", page()), ("10-ligacoes-antigas", older_links()),
+        ("11-estado-entre-telas", kept_state()), ("12-modos-por-camada", modes_by_layer()), ("13-sobreposicao", overlapping()),
     ];
     for (name, _) in &topics {
         let path = folder.join(name).with_extension("fig");

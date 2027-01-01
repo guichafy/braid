@@ -2,7 +2,8 @@ import { useRef } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { ColorInput, DraftInput, Labeled, field, smallButton } from "./fields";
 import { supportsEasing, usesSmartAnimate } from "./motion";
-import { BACK, CLOSE, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, optionsOf, withOptions } from "../lib/prototype";
+import { transitionScroll } from "./usePlaybackScroll";
+import { BACK, CLOSE, NAVIGATE, OVERLAY, SCROLL_TO, SWAP, SWAP_OVERLAY, actionName, keepsState, optionsOf, withOptions } from "../lib/prototype";
 import { CONDITIONAL, MAX_ACTIONS, MAX_COMPARISONS, MAX_DEPTH, SET_MODE, SET_VARIABLE, branchesOf, comparatorsOf, describe, move, newComparison, operationsOf, readAssignment, readCondition, startingValue, variableOf, viewOf, withAssignment, withBranch, withCondition, withMode, withNavigation, withOtherwise, type Assignment, type Comparison, type Condition, type Operand } from "../lib/prototypeActions";
 import { id, targetVariable, type Kiwi } from "../lib/prototypeState";
 import type { FigNode, ParsedFigDocument, PrototypeLink, RawFigmaVariable, VariableCollection } from "../types";
@@ -228,12 +229,11 @@ function NavigationFields({ link, context, onEdit }: {
       )}
       {link.action === NAVIGATE && (
         <Labeled label="Rolagem da tela que abre">
-          <select className={field} onChange={(event) => onEdit(withOptions(link, {
-            transitionPreserveScroll: event.target.value === "keep", transitionResetScrollPosition: event.target.value === "reset",
-          }))} value={options.transitionResetScrollPosition ? "reset" : options.transitionPreserveScroll ? "keep" : "top"}>
+          <select className={field} value={transitionScroll({ from: "", link, reverse: false })} onChange={(event) => onEdit(withOptions(link, {
+            transitionPreserveScroll: event.target.value === "keep", transitionResetScrollPosition: event.target.value === "top" && keepsState(link),
+          }))}>
+            {keepsState(link) ? <option value="last">Continuar de onde parou</option> : <option value="keep">Manter a posição desta tela</option>}
             <option value="top">Começar no topo</option>
-            <option value="reset">Começar no topo, também ao voltar</option>
-            <option value="keep">Manter a posição desta tela</option>
           </select>
         </Labeled>
       )}

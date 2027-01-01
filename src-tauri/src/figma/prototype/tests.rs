@@ -1607,6 +1607,8 @@ fn the_options_of_one_link_change_only_the_edited_fields() {
     // A new link already comes back with its interaction, which is where these options are.
     let next = find_node(&doc, &from).unwrap().interactions.clone();
     assert!(next.iter().all(|link| link.source["id"] == guid(&link.id) && link.source["actions"][0]["connectionType"] == "INTERNAL_NODE"));
+    // It follows the current rule of Figma for the state of the screens, and a link of the file keeps the one it has.
+    assert!(next.iter().all(|link| link.source["stateManagementVersion"] == 1));
     let (mut doc, raw) = open(&save(&doc, Some(&raw), &edited));
     let saved = find_node(&doc, &from).unwrap().interactions.clone();
     let next = vec![
@@ -1856,6 +1858,22 @@ fn a_list_of_actions_is_created_reordered_and_copied_and_an_unknown_expression_n
     }])]).unwrap();
     let link = link_of(&open(&save(&doc, Some(&raw), &edited)).0, &from);
     assert_eq!((link.action.as_str(), link.destination_id.as_deref()), ("NAVIGATE", Some(RECEIPT)));
+}
+
+#[test]
+fn a_schema_from_before_the_rule_for_the_state_of_the_screens_still_takes_a_new_list() {
+    let (mut doc, mut raw) = with_variables();
+    let from = child(&doc, HOME);
+    let create = |list: PrototypeLink| PrototypeLink { source: merge(&json!({ STATE_RULE: 1 }), &list.source), ..list };
+    let edited = apply(&mut doc, vec![links(&from, vec![create(sequence(None, vec![to_mode("7:90", "7:92"), go(PIX)]))])]).unwrap();
+    for (older, version) in [(false, json!(1)), (true, Value::Null)] {
+        if older {
+            raw.schema.definitions.iter_mut().find(|d| d.name == "PrototypeInteraction").unwrap().fields.retain(|f| f.name != STATE_RULE);
+            raw.raw_schema_deflated.clear();
+        }
+        let link = link_of(&open(&save(&doc, Some(&raw), &edited)).0, &from);
+        assert_eq!((link.action.as_str(), &link.source[STATE_RULE]), ("MULTIPLE", &version));
+    }
 }
 
 #[test]

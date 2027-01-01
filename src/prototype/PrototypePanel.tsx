@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { ArrowRight, Copy, Play, Plus, Trash2 } from "lucide-react";
-import { hasStateActions } from "../lib/prototypeState";
+import { hasStateActions, reachableActions } from "../lib/prototypeState";
 import { controlKind } from "./LiveControls";
 import { ActionList, isMissing, type ActionContext } from "./ActionEditor";
 import { ExportPrototype } from "./ExportPrototype";
 import { DraftInput, Labeled, field, smallButton } from "./fields";
 import { OverlaySettings, ScrollSettings } from "./ScreenSettings";
 import { layerTrail, variantsFor } from "../lib/interactive";
-import { BACK, CLOSE, DEFAULT_WAIT, SCROLL_TO, SWAP, TEMPORARY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, linkedLayers, newLink, overlayOpeners, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
+import { BACK, CLOSE, DEFAULT_WAIT, NAVIGATE, SCROLL_TO, SWAP, TEMPORARY, actionName, flowsOf, keyName, linkPlays, linkWarning, isEditable, keepsState, linkedLayers, newLink, overlayOpeners, screenOf, scrollTargets, targetsOf, triggersFor } from "../lib/prototype";
 import { actionsOf, localCollections, localVariables, withActions } from "../lib/prototypeActions";
 import type { EditorOp, FigNode, NodePatch, ParsedFigDocument, PrototypeLink } from "../types";
 
@@ -226,6 +226,12 @@ function LinkEditor({ index, link, context, triggers, warning, plays, onEdit, on
       </div>
       {warning && !(editable && isMissing(context, link)) && (
         <p role="status" className="leading-relaxed text-body">{warning}</p>
+      )}
+      {editable && !keepsState(link) && reachableActions(link).some(({ action }) => action === NAVIGATE) && (
+        <div className="space-y-1.5">
+          <p className="leading-relaxed text-body">Esta ligação usa a regra antiga do Figma: as telas não guardam onde a rolagem parou nem dividem o estado dos componentes.</p>
+          <button type="button" className={smallButton} onClick={() => onEdit({ source: { ...(link.source as object), stateManagementVersion: 1 } })}>Usar a regra atual</button>
+        </div>
       )}
       {editable && link.trigger === "AFTER_TIMEOUT" && (
         <Labeled label="Intervalo (ms)">

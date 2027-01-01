@@ -1,5 +1,5 @@
 import { answersDrag, supportsEasing, supportsTransition, usesSmartAnimate } from "../prototype/motion.ts";
-import { applyLocalState, boundVariants, executeActions, hasStateActions, reachableActions, stateWarnings, swapsBound, unmatchedVariants, withMode, withValue, type Gestures, type LocalState } from "./prototypeState.ts";
+import { applyLocalState, boundVariants, executeActions, followsVariables, hasStateActions, reachableActions, stateWarnings, swapsBound, unmatchedVariants, withMode, withValue, type Gestures, type LocalState } from "./prototypeState.ts";
 import { displacement, layerTrail, materialize, screenDisplacement, successor, swapHost, type Components, type Variants } from "./interactive.ts";
 import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
 
@@ -124,6 +124,26 @@ interface LinkOptions {
   transitionPreserveScroll?: boolean;
   transitionResetScrollPosition?: boolean;
 }
+
+/** As in the links made in Figma since May 2023, each screen keeps its scroll and shares it, and its variants, with what matches it. */
+export function keepsState({ source }: PrototypeLink): boolean {
+  // The editor gives this version to a link without data of the file.
+  return !source || Number((source as { stateManagementVersion?: number }).stateManagementVersion) >= 1;
+}
+
+/** Screens match with the same name, or with the same start of it before a slash. */
+export const groupOf = (name: string) => name.split("/")[0].trim();
+
+const namesakes = (parent: FigNode, name: string) => parent.children.filter((child) => child.name === name);
+
+/** Layers of two screens match with the same names from the screen down. The ones with the same name match in order. */
+export function matchKey(screen: FigNode, layerId: string): string {
+  const trail = layerTrail(screen, layerId);
+  return JSON.stringify(trail.slice(1).map((node, i) => [node.name, namesakes(trail[i], node.name).indexOf(node)]));
+}
+
+const matchOf = (screen: FigNode, key: string) => (JSON.parse(key) as [string, number][])
+  .reduce<FigNode | undefined>((node, [name, index]) => node && namesakes(node, name)[index], screen);
 
 /** Options that a link only has in its Kiwi action. */
 export function optionsOf({ source }: PrototypeLink): LinkOptions {
@@ -421,12 +441,39 @@ export function back(state: Playback, doc: Components): Playback {
   const previous = state.history.at(-1);
   if (!previous) return state;
   return {
-    ...leave(state, doc),
+    ...shareVariants(leave(state, doc), doc, previous.screenId, previous.link),
     current: previous.screenId,
     history: state.history.slice(0, -1),
     motion: { from: state.current, link: previous.link, reverse: true },
     step: state.step + 1,
   };
+}
+
+/** The variants that the person left in this screen also count for the instances that match them in the next one. */
+function shareVariants(state: Playback, doc: Components, nextId: string, link: PrototypeLink): Playback {
+  const shares = keepsState(link) && nextId !== state.current && Object.keys(state.variants).length > 0;
+  const from = shares ? shownFrame(doc, state, state.current) : null;
+  if (!from) return state;
+  const variants = { ...state.variants };
+  const chosen = new Set(state.chosen);
+  // What a variable chose stays with the instance that follows it.
+  let pending = layersOf(from).slice(1).filter((node) => Object.hasOwn(variants, node.id) && (chosen.has(node.id) || !followsVariables(node)));
+  while (pending.length) {
+    const next = shownFrame(doc, { ...state, variants }, nextId);
+    if (!next) break;
+    // The instances inside another one only exist in the next screen after it has its variant.
+    const inside = new Set(pending.flatMap((node) => layerIds(node).slice(1)));
+    for (const { id } of pending.filter((node) => !inside.has(node.id))) {
+      const match = matchOf(next, matchKey(from, id));
+      const variant = state.variants[id];
+      if (!match || match.id === id || swapHost(next, match.id, variant, doc) !== match.id) continue;
+      variants[match.id] = variant;
+      chosen.delete(match.id);
+      if (state.chosen.includes(id) || swapsBound(doc, match, match.instanceRef!.symbolId!, variant)) chosen.add(match.id);
+    }
+    pending = pending.filter((node) => inside.has(node.id));
+  }
+  return { ...state, variants, chosen: [...chosen] };
 }
 
 /** Free navigation. No link leads to the screen, so there is no transition and nothing to go back to. */
@@ -451,7 +498,7 @@ export function follow(state: Playback, link: PrototypeLink, doc: Components, la
     return { ...leave(state, doc), overlayStep: state.overlayStep + 1, overlays: [...stack, entry] };
   }
   return {
-    ...leave(state, doc),
+    ...shareVariants(leave(state, doc), doc, link.destinationId, link),
     current: link.destinationId,
     overlays: [],
     history: [...state.history, { screenId: state.current, link }],
