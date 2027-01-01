@@ -1626,6 +1626,11 @@ export default function App() {
       session: (playback?.session ?? 0) + 1, docId: selectedDoc.id, startId, selectedId: selectedNodeId, pinned: false,
     });
   };
+  const pickInPrototype = (nodeId: string) => {
+    // The layer can be in another screen.
+    setSelectedFrameId(prototypeDoc && findRootFrameForNode(prototypeDoc, nodeId)?.id || selectedFrameId);
+    pickNode(nodeId);
+  };
   const hasTheme = inProject && activeDesignSystem?.spec === "shadcn-registry";
   const canvasView = (page: CanvasPage) => {
     if (page === "tokens") setTokenFilter("");
@@ -1892,6 +1897,8 @@ export default function App() {
           {inCanvasEditor && workspace && (
             <CanvasViewport
               reveal={reveal}
+              prototype={canvasPage === "prototype" && prototypeDoc
+                ? { doc: prototypeDoc, onPlayFlow: play, onOpenScreen: pickInPrototype } : undefined}
               docId={selectedDocId}
               docName={selectedDoc?.name ?? null}
               docImages={selectedDoc?.images}
@@ -1936,11 +1943,7 @@ export default function App() {
             <InspectorPanel
               prototype={canvasPage === "prototype" && prototypeDoc && selectedNode && (
                 <PrototypePanel doc={prototypeDoc} node={selectedNode} onDispatchOps={handleDispatchOps}
-                  onSelectNode={(nodeId) => {
-                    // The layer can be in another screen.
-                    setSelectedFrameId(findRootFrameForNode(prototypeDoc, nodeId)?.id ?? selectedFrameId);
-                    pickNode(nodeId);
-                  }} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
+                  onSelectNode={pickInPrototype} onAddScreen={(duplicate) => void handleAddScreen(duplicate)}
                   onPlay={() => playback ? setPlayback({ ...playback, pinned: false }) : play(startingScreen(prototypeDoc, selectedNode.id))} />
               )}
               onImportImages={handleImageFiles}

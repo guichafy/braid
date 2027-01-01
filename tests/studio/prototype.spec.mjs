@@ -1121,6 +1121,416 @@ test("creates, edits and removes a link", async ({ page }) => {
   await expect(item).toHaveCount(0);
 });
 
+const edges = (page) => page.locator("[data-edge]");
+const outline = (page, id) => page.locator(`[data-screen-outline="${id}"]`);
+const connector = (page) => button(page, "Criar ligação: arraste até outra tela");
+const requests = (page) => page.evaluate(() => window.editorRequests.length);
+
+async function middle(locator) {
+  const { x, y, width, height } = await locator.boundingBox();
+  return [x + width / 2, y + height / 2];
+}
+
+/** Leaves the button of the mouse down over the middle of `target`. */
+async function dragTo(page, handle, target) {
+  await page.mouse.move(...await middle(handle));
+  await page.mouse.down();
+  await page.mouse.move(...await middle(target), { steps: 5 });
+}
+
+/** Every screen of the page fits in the Canvas, around the first one. */
+async function showPage(page) {
+  await page.evaluate(() => {
+    const places = [[0, 0], [470, 0], [470, 800], [0, 800], [-470, 800], [-470, 0]];
+    window.prototypeDocument.pages[0].children.forEach((screen, index) => { [screen.x, screen.y] = places[index]; });
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await page.getByRole("button", { name: /^Ajustar frame/ }).focus();
+  for (let i = 0; i < 12; i++) await page.keyboard.press("-");
+  await twoFrames(page);
+}
+
+/** A point of the line of an edge. `at` goes from 0, in the layer, to 1, in the destination. */
+const pointOn = (edge, at) => edge.locator("path").first().evaluate((path, at) => {
+  const { x, y } = path.getPointAtLength(path.getTotalLength() * at).matrixTransform(path.getScreenCTM());
+  return [x, y];
+}, at);
+
+/** Drags from a point and says how far `moved` went. */
+async function dragFrom(page, [x, y], moved, options) {
+  // On Linux, the middle button also pastes the selection of the system.
+  await page.evaluate(() => window.addEventListener("paste", (event) => event.stopImmediatePropagation(), { capture: true, once: true }));
+  const before = await moved.boundingBox();
+  await page.mouse.move(x, y);
+  await page.mouse.down(options);
+  await page.mouse.move(x + 30, y + 20, { steps: 3 });
+  await page.mouse.up(options);
+  await twoFrames(page);
+  const after = await moved.boundingBox();
+  return [Math.round(after.x - before.x), Math.round(after.y - before.y)];
+}
+
+test("the canvas shows the links and the flows of the page, and only in the prototype page", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard, transfer, confirm, done, statement] = window.prototypeDocument.pages[0].children;
+    statement.flowStart = { name: "Consulta", description: "", position: '"' };
+    Object.assign(dashboard.children[0].interactions[0], { action: "OVERLAY" });
+    transfer.children[0].interactions[0].inherited = true;
+    confirm.children[0].interactions[0].destinationId = "deleted";
+    done.children[0].interactions[0].destinationId = "deleted";
+    login.children.push({ ...login.children[0], id: "end", name: "Rodapé", y: 600, interactions: [] });
+    login.children[0].interactions.push({ ...login.children[0].interactions[0], id: "scroll", action: "SCROLL_TO", destinationId: "end" });
+  });
+  await showPage(page);
+  await expect(edges(page).locator("title")).toHaveText([
+    "Transferir. Abrir overlay Transferências", "Ver extrato. Ir para Extrato", "Continuar. Ir para Confirmação (herdada do componente)",
+    "Confirmar. Ir para uma tela. Destino não encontrado", "Ir ao início. Ir para uma tela. Destino não encontrado",
+    "Entrar. Ir para Dashboard", "Entrar. Rolar até Rodapé", // the selected screen comes last, over the others
+  ]);
+  // The kinds differ by their marks and dashes, not only by the color.
+  const shape = (name) => edges(page).filter({ hasText: name }).evaluate((edge) => [edge.querySelector("[data-mark]").dataset.mark, !!edge.querySelector("[stroke-dasharray]")]);
+  expect(await shape("Transferir.")).toEqual(["OVERLAY", false]);
+  expect(await shape("Ver extrato.")).toEqual(["NAVIGATE", false]);
+  expect(await shape("Rolar até")).toEqual(["SCROLL_TO", false]);
+  expect(await shape("Continuar.")).toEqual(["NAVIGATE", true]);
+  expect(await shape("Confirmar.")).toEqual(["broken", false]);
+  await expect(edges(page).and(page.locator("[data-active]")).locator("title")).toHaveText([/^Entrar/, /^Entrar/]);
+  await review(page, "canvas-links");
+
+  await button(page, "Reproduzir fluxo Consulta").click();
+  await expect(heading(page, "Extrato")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(page, "Reproduzir fluxo Transferência").click();
+  await expect(heading(page, "Tela de Login")).toBeVisible();
+  await page.keyboard.press("Escape");
+  expect(await requests(page)).toBe(0);
+
+  await openDesigner(page, "canvas");
+  await expect(page.getByRole("toolbar", { name: "Ferramentas do Canvas" })).toBeVisible();
+  await expect(edges(page)).toHaveCount(0);
+  await expect(page.locator("[data-screen-outline]")).toHaveCount(0);
+  await expect(connector(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Reproduzir fluxo/ })).toHaveCount(0);
+});
+
+test("a line says what it does under the pointer, and the canvas keeps every gesture over it", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login] = window.prototypeDocument.pages[0].children;
+    const [enter] = login.children;
+    const plain = (id, name, y) => ({ ...enter, id, name, y, interactions: [], children: [] });
+    login.children = [{ ...enter, interactions: [{ ...enter.interactions[0], action: "SCROLL_TO", destinationId: "end" }] }, plain("middle", "Meio", 340), plain("end", "Rodapé", 600)];
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Rodapé").click();
+  const line = edges(page).filter({ hasText: "Entrar. Rolar até Rodapé" });
+  await expect(line).not.toHaveAttribute("data-active");
+  const color = () => line.locator("path").nth(1).evaluate((path) => getComputedStyle(path).stroke);
+  const faint = await color();
+  await page.mouse.move(...await pointOn(line, 0.2)); // over the screen, between two layers
+  await expect.poll(color).not.toBe(faint);
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest("[data-edge]")?.querySelector("title").textContent, await pointOn(line, 0.2)))
+    .toBe("Entrar. Rolar até Rodapé");
+  await review(page, "canvas-hover");
+
+  // The line crosses the layer in the middle, which is what a click there means.
+  await page.mouse.click(...await pointOn(line, 0.5));
+  await expect(page.getByRole("heading", { name: "Meio" })).toBeVisible();
+  const screen = outline(page, "login");
+  await page.mouse.move(...await pointOn(line, 0.5));
+  expect(await dragFrom(page, await pointOn(line, 0.5), screen)).toEqual([0, 0]);
+  expect(await requests(page)).toBe(1);
+  expect(await lastPatch(page)).toMatchObject({ op: "move_nodes", moves: [{ nodeId: "middle" }] });
+
+  expect(await dragFrom(page, await pointOn(line, 0.2), screen, { button: "middle" })).toEqual([30, 20]);
+  const { y } = await screen.boundingBox();
+  await page.mouse.wheel(0, 40);
+  await expect.poll(async () => Math.round((await screen.boundingBox()).y - y)).toBe(-40);
+  await page.keyboard.press("h");
+  expect(await dragFrom(page, await pointOn(line, 0.2), screen)).toEqual([30, 20]);
+  expect(await requests(page)).toBe(1);
+});
+
+test("the badges and the names let the canvas pan, and never cover the open screen", async ({ page }) => {
+  await page.evaluate(() => {
+    const [, , , confirm, , statement] = window.prototypeDocument.pages[0].children;
+    confirm.flowStart = { name: "Comprovante", description: "", position: '"' };
+    statement.flowStart = { name: "Consulta", description: "", position: "#" };
+  });
+  await showPage(page);
+  const screen = outline(page, "login");
+  const names = ["Reproduzir fluxo Consulta", "Abrir a tela Extrato"];
+  for (const name of names) expect(await dragFrom(page, await middle(button(page, name)), screen, { button: "middle" })).toEqual([30, 20]);
+  await page.keyboard.press("h");
+  for (const name of names) expect(await dragFrom(page, await middle(button(page, name)), screen)).toEqual([30, 20]);
+  await expect(player(page)).toHaveCount(0);
+  await expect(outline(page, "login").getByRole("button", { name: /^Abrir a tela/ })).toHaveCount(0);
+  await page.keyboard.press("v");
+  // **Layers** opens any screen with the keyboard, so the names are not stops of Tab.
+  await expect(button(page, "Abrir a tela Extrato")).toHaveAttribute("tabindex", "-1");
+
+  // There is room above this screen, and not above the one right below the open screen and its size.
+  const box = (locator) => locator.boundingBox();
+  const above = await box(button(page, "Reproduzir fluxo Consulta"));
+  expect(above.y + above.height).toBeLessThan((await box(outline(page, "statement"))).y);
+  const size = await box(page.getByText("390 × 700", { exact: true }));
+  const own = await box(outline(page, "confirm"));
+  for (const name of ["Reproduzir fluxo Comprovante", "Abrir a tela Confirmação"]) {
+    const { x, y } = await box(button(page, name));
+    expect(y).toBeGreaterThanOrEqual(Math.max(own.y, size.y + size.height));
+    expect(x).toBeGreaterThanOrEqual(own.x);
+  }
+  await review(page, "canvas-badges");
+});
+
+test("a badge hides instead of covering another screen of the open section", async ({ page }) => {
+  await page.evaluate(() => {
+    const [telas] = window.prototypeDocument.pages;
+    const [login, , , , done] = telas.children;
+    done.flowStart = { name: "Comprovante", description: "", position: '"' };
+    Object.assign(done, { x: 0, y: 780 });
+    telas.children = [{ ...login, id: "section", name: "Seção", nodeType: "SECTION", flowStart: undefined, width: 390, height: 1480, children: [login, done] }];
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await expect(button(page, "Reproduzir fluxo Transferência")).toBeVisible();
+  await expect(outline(page, "done")).toHaveCount(1);
+  await expect(button(page, "Reproduzir fluxo Comprovante")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Ajustar frame/ }).focus();
+  for (let i = 0; i < 9; i++) await page.keyboard.press("+");
+  await page.mouse.move(...await middle(page.getByRole("toolbar", { name: "Ferramentas do Canvas" })));
+  await expect(button(page, "Reproduzir fluxo Comprovante")).toBeVisible();
+});
+
+test("the badges and the names stay over the lines, and a name only needs its own room", async ({ page }) => {
+  /** Changes screens of the page, and the Canvas shows them. */
+  const change = async (screens) => {
+    await page.evaluate((screens) => {
+      for (const screen of window.prototypeDocument.pages[0].children) Object.assign(screen, screens[screen.id]);
+      window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+    }, screens);
+    await twoFrames(page);
+  };
+  await showPage(page);
+  const zoom = (await outline(page, "login").boundingBox()).width / 390;
+  const line = edges(page).filter({ hasText: "Entrar. Ir para Dashboard" });
+  const [flow, name] = [button(page, "Reproduzir fluxo Consulta"), button(page, "Abrir a tela Extrato")];
+  let [x, y] = [600, 400];
+  await change({ dashboard: { x: 1100 }, statement: { x, y, flowStart: { name: "Consulta", description: "", position: "#" } } });
+  for (const item of [flow, name]) {
+    const [at, now] = [await pointOn(line, 0.5), await middle(item)];
+    [x, y] = [x + (at[0] - now[0]) / zoom, y + (at[1] - now[1]) / zoom];
+    await change({ statement: { x, y } });
+    if (item === flow) await review(page, "canvas-crossing");
+    await page.mouse.click(...await pointOn(line, 0.5));
+    if (item === name) break;
+    await expect(heading(page, "Extrato")).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await expect(page.getByRole("heading", { name: "Extrato" })).toBeVisible();
+
+  // A name is never wider than its screen, so it stays above this one, beside the open screen.
+  await change({ login: { flowStart: undefined }, statement: { x: 0, y: 0 }, confirm: { x: -200, y: 300, width: 150 } });
+  const [above, own] = [await button(page, "Abrir a tela Confirmação").boundingBox(), await outline(page, "confirm").boundingBox()];
+  expect(above.y + above.height).toBeLessThanOrEqual(own.y);
+});
+
+test("a badge never covers the open section", async ({ page }) => {
+  await page.evaluate(() => {
+    const [telas] = window.prototypeDocument.pages;
+    const [login, , , confirm] = telas.children;
+    confirm.flowStart = { name: "Comprovante", description: "", position: '"' };
+    Object.assign(confirm, { x: 0, y: 1500 });
+    telas.children = [{ ...login, id: "section", name: "Seção", nodeType: "SECTION", flowStart: undefined, width: 390, height: 1480, children: [login] }, confirm];
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await page.getByRole("button", { name: /^Ajustar frame/ }).focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("-");
+  await twoFrames(page);
+  const { y } = await outline(page, "confirm").boundingBox();
+  expect((await button(page, "Reproduzir fluxo Comprovante").boundingBox()).y).toBeGreaterThanOrEqual(y);
+  await expect(button(page, "Reproduzir fluxo Transferência")).toBeVisible();
+});
+
+test("dragging from a layer to a screen creates one link, with one step to undo", async ({ page }) => {
+  await showPage(page);
+  await button(page, "Abrir a tela Extrato").click();
+  await expect(page.getByRole("heading", { name: "Extrato" })).toBeVisible();
+  await button(page, "Expandir Extrato").click();
+  await layer(page, "Ajuda").click();
+  await showPage(page);
+  await dragTo(page, connector(page), outline(page, "confirm"));
+  const target = page.locator("[data-target]");
+  await expect(target).toHaveAttribute("data-target", "confirm");
+  // The wheel moves the page under the pointer, to reach a screen that is out of sight.
+  const rows = (await outline(page, "confirm").boundingBox()).y - (await outline(page, "login").boundingBox()).y;
+  await page.mouse.wheel(0, -rows);
+  await expect(target).toHaveAttribute("data-target", "login");
+  await page.mouse.wheel(0, rows);
+  await expect(target).toHaveAttribute("data-target", "confirm");
+  await review(page, "canvas-drag");
+  expect(await requests(page)).toBe(0);
+  await page.mouse.up();
+  const item = page.getByRole("group", { name: "Ligação 1" });
+  await expect(item.getByLabel("Destino")).toHaveValue("confirm");
+  expect(await requests(page)).toBe(1);
+  expect(await lastPatch(page)).toEqual({ op: "update_node", nodeId: "statement-1", patch: { interactions: [
+    { id: "", trigger: "ON_CLICK", action: "NAVIGATE", destinationId: "confirm", transition: "INSTANT_TRANSITION", durationMs: 300, easing: "OUT_CUBIC", inherited: false }] } });
+  await expect(edges(page).filter({ hasText: "Ajuda. Ir para Confirmação" })).toHaveCount(1);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(item).toHaveCount(0);
+  await expect(edges(page).filter({ hasText: "Ajuda." })).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(item.getByLabel("Destino")).toHaveValue("confirm");
+  await expect(edges(page).filter({ hasText: "Ajuda. Ir para Confirmação" })).toHaveCount(1);
+});
+
+test("Escape, a click and a drop outside a screen cancel the connection", async ({ page }) => {
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Entrar").click();
+  await showPage(page);
+  await expect(edges(page)).toHaveCount(6);
+  const draft = page.locator("[data-draft]");
+  await dragTo(page, connector(page), outline(page, "transfer"));
+  await expect(draft).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(draft).toHaveCount(0);
+  await expect(page.locator("[data-target]")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible(); // the Canvas did not take the key
+
+  await connector(page).click();
+  await dragTo(page, connector(page), outline(page, "transfer"));
+  const { x, y } = await outline(page, "statement").boundingBox();
+  await page.mouse.move(x - 20, y + 40); // beside every screen
+  await expect(draft).toHaveCount(1);
+  await expect(page.locator("[data-target]")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(draft).toHaveCount(0);
+  // The end of a link that is dropped where it already was changes nothing.
+  await dragTo(page, page.getByRole("button", { name: /^Destino da ligação de Entrar/ }), outline(page, "dashboard"));
+  await page.mouse.up();
+  await expect(edges(page)).toHaveCount(6);
+  expect(await requests(page)).toBe(0);
+
+  // The document can change in the middle, and the layer may not be there anymore.
+  await dragTo(page, connector(page), outline(page, "transfer"));
+  await page.evaluate(() => {
+    window.prototypeDocument.pages[0].children[0].children = [];
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await expect(draft).toHaveCount(0);
+  await page.mouse.up();
+  expect(await requests(page)).toBe(0);
+});
+
+test("dragging the end of a link changes only its destination, and an inherited one becomes own", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard, transfer] = window.prototypeDocument.pages[0].children;
+    [dashboard.id, transfer.id] = ["1:2", "1:3"]; // a list of actions only holds the IDs of a real file
+    const go = (localID, extra) => ({ connectionType: "INTERNAL_NODE", navigationType: "NAVIGATE", transitionNodeID: { sessionID: 1, localID }, future: [localID], ...extra });
+    window.actions = [go(3, { navigationType: "OVERLAY" }), { connectionType: "CONDITIONAL", unknown: 1, conditionalActions: [{ actions: [go(2)] }, { actions: [{ connectionType: "BACK" }] }] }];
+    login.children[0].interactions = [
+      { ...login.children[0].interactions[0], id: "own", inherited: true, destinationId: "1:3" },
+      { ...login.children[0].interactions[0], id: "list", inherited: true, action: "MULTIPLE", destinationId: null, source: { event: { interactionType: "ON_CLICK" }, keep: 1, actions: window.actions } },
+    ];
+  });
+  await showPage(page);
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Entrar").click();
+  const end = (name) => page.getByRole("button", { name: `Destino da ligação de Entrar: ${name}`, exact: true });
+  await expect(end("Transferências")).toHaveCount(2);
+  await dragTo(page, end("Dashboard"), outline(page, "1:3"));
+  await page.mouse.up();
+  await expect(end("Dashboard")).toHaveCount(0);
+  expect(await requests(page)).toBe(1);
+  const { interactions } = (await lastPatch(page)).patch;
+  expect(interactions.map((link) => [link.id, link.inherited, link.destinationId])).toEqual([["own", false, "1:3"], ["list", false, null]]);
+  const expected = await page.evaluate(() => window.actions);
+  expected[1].conditionalActions[0].actions[0].transitionNodeID.localID = 3;
+  expect(interactions[1].source).toEqual({ event: { interactionType: "ON_CLICK" }, keep: 1, actions: expected });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(end("Dashboard")).toHaveCount(1);
+
+  await dragTo(page, end("Transferências").first(), outline(page, "1:2"));
+  await page.mouse.up();
+  await expect(end("Dashboard")).toHaveCount(2);
+  expect((await lastPatch(page)).patch.interactions[0]).toMatchObject({ id: "own", destinationId: "1:2", inherited: false });
+});
+
+test("a link that the panel only keeps has a line, but no end to drag", async ({ page }) => {
+  await page.evaluate(() => {
+    const [go] = window.prototypeDocument.pages[0].children[0].children[0].interactions;
+    window.prototypeDocument.pages[0].children[0].children[0].interactions = [go,
+      { ...go, id: "key", trigger: "ON_KEY_DOWN", keyCodes: [75], destinationId: "transfer" }, { ...go, id: "hover", trigger: "ON_HOVER", action: "OVERLAY", destinationId: "confirm" }];
+  });
+  await showPage(page);
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Entrar").click();
+  await expect(edges(page).filter({ hasText: "Entrar." })).toHaveCount(3);
+  await expect(page.getByText(/^Criada no Figma\./)).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /^Destino da ligação de Entrar/ })).toHaveCount(1);
+});
+
+test("the end of a scroll stops at an instance, and not at one of its layers", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login] = window.prototypeDocument.pages[0].children;
+    const [enter] = login.children;
+    const plain = (id, name, y, fields) => ({ ...enter, id, name, y, interactions: [], children: [], ...fields });
+    login.children = [{ ...enter, interactions: [{ ...enter.interactions[0], action: "SCROLL_TO", destinationId: "end" }] },
+      plain("card", "Cartão", 340, { nodeType: "INSTANCE", children: [plain("20000000:1", "Parte", 0, { x: 0 })] }), plain("end", "Rodapé", 560)];
+    window.emitWorkspaceUpdate({ documents: [window.prototypeDocument] });
+  });
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Cartão").click();
+  const [x, y] = await middle(page.getByText("310 × 56", { exact: true }));
+  await layer(page, "Entrar").click();
+  await expect(page.getByLabel("Destino").locator("option")).not.toContainText(["Parte"]);
+  await page.mouse.move(...await middle(button(page, "Destino da ligação de Entrar: Rodapé")));
+  await page.mouse.down();
+  await page.mouse.move(x, y - 30, { steps: 4 });
+  await expect(page.locator("[data-target]")).toHaveAttribute("data-target", "card");
+  await page.mouse.up();
+  expect(await requests(page)).toBe(1);
+  expect((await lastPatch(page)).patch.interactions[0]).toMatchObject({ action: "SCROLL_TO", destinationId: "card" });
+});
+
+test("losing the pointer ends the connection, and another pointer does not touch it", async ({ page }) => {
+  await button(page, "Expandir Tela de Login").click();
+  await layer(page, "Entrar").click();
+  await showPage(page);
+  const draft = page.locator("[data-draft]");
+  await dragTo(page, connector(page), outline(page, "transfer"));
+  const line = await draft.getAttribute("d");
+  const [x, y] = await middle(outline(page, "confirm"));
+  await page.locator("[data-prototype-links]").evaluate((element, [clientX, clientY]) => {
+    for (const type of ["pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
+      element.dispatchEvent(new PointerEvent(type, { pointerId: 77, bubbles: true, clientX, clientY }));
+    }
+  }, [x, y]);
+  await twoFrames(page);
+  await expect(draft).toHaveAttribute("d", line);
+  // The system can take the pointer away without a pointerup.
+  await page.locator("[data-prototype-links]").evaluate((element) => element.releasePointerCapture(1));
+  await page.mouse.move(x, y);
+  await expect(draft).toHaveCount(0);
+  await page.mouse.up();
+  expect(await requests(page)).toBe(0);
+});
+
+test("a page with too many links draws the ones of the selection and says that others are missing", async ({ page }) => {
+  await page.evaluate(() => {
+    const [login, dashboard] = window.prototypeDocument.pages[0].children;
+    const [transfer] = dashboard.children;
+    dashboard.children = Array.from({ length: 300 }, (_, i) => ({ ...transfer, id: `many-${i}`, name: `Item ${i}`, y: i * 2, height: 2 }));
+    login.children[0].name = "Escolhida";
+  });
+  await showPage(page);
+  await expect(edges(page)).toHaveCount(200);
+  await expect(edges(page).filter({ hasText: "Escolhida." })).toHaveCount(1);
+  await expect(page.getByText(/^Mostrando 200 de 30\d ligações/)).toBeVisible();
+});
+
 test("edits how a screen opens as an overlay, for every link that opens it", async ({ page }) => {
   await page.evaluate(() => {
     const [login, dashboard, , , , statement] = window.prototypeDocument.pages[0].children;
