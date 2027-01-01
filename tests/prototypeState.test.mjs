@@ -21,6 +21,8 @@ const link = (...actions) => ({
 });
 const node = (id, extra) => ({ id: "1:" + id, name: "N" + id, nodeType: "FRAME", visible: true, children: [], fills: [], strokes: [], ...extra });
 const variable = (id, name, valueType, value, modeValues = {}) => ({ id: "1:" + id, name, valueType, value, modeValues, collectionId: "1:20" });
+/** A playback that changed every variable, so that each layer reads its own again. */
+const changed = ({ variables }) => ({ values: Object.fromEntries(variables.map(({ id, value }) => [id, value])), modes: {} });
 const doc = {
   pages: [node(1, { children: [
     node(2, { children: [
@@ -59,6 +61,31 @@ test("prototype variables, alias bindings and if / else if / else only affect th
   assert.equal(click(click(once, 3), 5).current, "1:8");
   assert.equal(shownScreen(doc, start("1:2")).children[1].text.characters, "0");
   assert.deepEqual(doc, before);
+});
+
+test("an action only changes what reads its variable, and a variant takes the modes of the screen", () => {
+  // Older libraries were saved with the colors of Dark and have Light as the default mode.
+  const white = { r: 1, g: 1, b: 1, a: 1 }, black = { r: 0, g: 0, b: 0, a: 1 };
+  const ink = (id, color) => node(id, { fills: [{ boundVariable: "ink", color }] });
+  const button = (id, modes) => node(id, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:60" }, activeModes: modes, children: [ink(id + 1, white)] });
+  const symbol = (id, name) => node(id, { nodeType: "SYMBOL", variantProperties: { on: name }, children: [ink(id + 1, white)] });
+  const file = {
+    pages: [node(1, { children: [
+      node(2, { children: [node(3, { interactions: [link(increment)] }), ink(4, white), button(40), button(50, { "1:20": "1:22" })] }),
+      node(59, { isComponentSet: true, activeModes: {}, children: [symbol(60, "no"), symbol(70, "yes")] }),
+    ] })],
+    variables: [variable(10, "count", "FLOAT", 0), variable(12, "ink", "COLOR", "#000000", { "1:21": "#000000", "1:22": "#FFFFFF" })],
+    variableCollections: doc.variableCollections,
+  };
+  const colors = (state) => shownScreen(file, state).children.slice(1).map((layer) => (layer.children[0] ?? layer).fills[0].color);
+  const once = fireAt(start("1:2"), file, "1:3", "ON_CLICK");
+  assert.equal(once.local.values["1:10"], 1);
+  assert.deepEqual(colors(once), [white, white, white]);
+  assert.deepEqual(colors({ ...once, variants: { "1:40": "1:70" } }), [white, white, white]);
+  // The person can still choose the mode that the file names as the default.
+  assert.deepEqual(colors(setMode(once, file, "1:20", "1:21")), [black, black, black]);
+  for (const layer of file.pages[0].children[1].children) layer.children[0].fills[0].color = black;
+  assert.deepEqual(colors({ ...once, variants: { "1:40": "1:70", "1:50": "1:70" } }), [white, black, white]);
 });
 
 test("a decimal of the file, which has 32 bits, is the number that the person typed", () => {
@@ -383,7 +410,7 @@ test("bindings follow the variable ID, and a name only when a single variable ha
   const file = (variables, ...children) => ({ id: "app", variables, variableCollections: [], pages: [node(1, { children: [node(2, { children })] })] });
   const shown = (project) => {
     const before = structuredClone(project);
-    const state = { ...start("1:2"), local: { values: {}, modes: {} } };
+    const state = { ...start("1:2"), local: changed(project) };
     const labels = shownScreen(project, state).children.map((layer) => layer.text.characters);
     assert.deepEqual(project, before);
     return labels;
@@ -412,7 +439,7 @@ test("bindings follow the variable ID, and a name only when a single variable ha
     fills: [{ boundVariable: "primary" }, { boundVariable: "primary" }], strokes: [{ boundVariable: "primary" }],
     variableBindings: { "fills/0": "1:11", "fills/1": "1:10" },
   }));
-  const [layer] = shownScreen(painted, { ...start("1:2"), local: { values: { "1:11": "#00FF00" }, modes: {} } }).children;
+  const [layer] = shownScreen(painted, { ...start("1:2"), local: { values: { "1:10": "#FF0000", "1:11": "#00FF00" }, modes: {} } }).children;
   assert.deepEqual(layer.fills.map((paint) => paint.color), [{ r: 0, g: 1, b: 0, a: 1 }, { r: 1, g: 0, b: 0, a: 1 }]);
   assert.equal(layer.strokes[0].color, undefined);
 });
@@ -432,7 +459,7 @@ test("a bound text keeps its style and the segments that still fit", () => {
   const show = (value, text = styled) => {
     const screen = node(2, { children: [node(3, { nodeType: "TEXT", text, boundVariables: { TEXT_DATA: "label" } })] });
     const file = { pages: [node(1, { children: [screen] })], variables: [variable(10, "label", "STRING", value)] };
-    return shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} } }).children[0].text;
+    return shownScreen(file, { ...start("1:2"), local: changed(file) }).children[0].text;
   };
   const ranges = (text) => text.styledSegments.map((part) => [part.start, part.end, part.fontWeight]);
   assert.deepEqual(show("Total: R$ 10 hoje"), styled);
@@ -453,7 +480,7 @@ test("bindings change corners, spacing, strokes and typography in a copy", () =>
   const show = (...children) => {
     const file = { pages: [node(1, { children: [node(2, { children })] })], variables: [variable(10, "n", "FLOAT", 0), variable(11, "s", "STRING", "x"), variable(12, "m", "FLOAT", 5)] };
     const before = structuredClone(file);
-    const layers = shownScreen(file, { ...start("1:2"), local: { values: { "1:10": 20 }, modes: {} } }).children;
+    const layers = shownScreen(file, { ...start("1:2"), local: { values: { "1:10": 20, "1:12": 5 }, modes: {} } }).children;
     assert.deepEqual(file, before);
     return layers;
   };
@@ -551,7 +578,7 @@ test("an instance shows the variant that its variables ask for, with its own cha
       { key: "Checked", guidKey: guid(35), value: expr("STRINGIFY", checked) }] } } }).value },
   ]) {
     const file = { ...doc, internalSets: [toggles], variables: [...doc.variables, variable(16, "alpha", "FLOAT", 50)],
-      pages: [node(1, { children: [node(2, { children: [host({ variableBindings })] }), node(6)] })] };
+      pages: [node(1, { children: [node(2, { children: [host({ opacity: 0.5, variableBindings })] }), node(6)] })] };
     const before = structuredClone(file);
     const shown = (state) => shownScreen(file, state).children[0];
     const symbol = (state) => shown(state).instanceRef.symbolId;
@@ -1137,7 +1164,7 @@ test("a swapped layer takes the name and the ID of each binding from the same pl
     symbol(31, { name: "count", id: "1:18" }), symbol(32, { name: "size", id: "1:16" }), symbol(33, { name: "count", id: "1:18" }),
   ] })], variables: [variable(16, "size", "FLOAT", 90), variable(18, "count", "FLOAT", 10), variable(19, "count", "FLOAT", 50)],
   pages: [node(1, { children: [node(2, { children: [{ ...symbol(50, own), nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" } }] })] })] };
-  const swapped = (variant) => shownScreen(file, { ...start("1:2"), local: { values: {}, modes: {} }, variants: { "1:50": variant } }).children[0];
+  const swapped = (variant) => shownScreen(file, { ...start("1:2"), local: changed(file), variants: { "1:50": variant } }).children[0];
   const shown = swapped("1:33");
   assert.equal(shown.opacity, 0.5);
   assert.deepEqual([shown.boundVariables, shown.variableBindings], [{ opacity: "count" }, { opacity: "1:19", "fills/0": "1:19" }]);
@@ -1154,10 +1181,10 @@ test("a swapped layer takes the name and the ID of each binding from the same pl
 
 test("a name from the file that every object has does not break a screen", () => {
   const file = { ...doc, internalSets: [toggles], pages: [node(1, { children: [node(2, { children: [
-    node(3, { interactions: [link(increment)] }),
+    node(3, { interactions: [link(increment, set(16, number(50)))] }),
     node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" }, boundVariables: { opacity: "odd", constructor: "odd" }, opacity: 1,
       variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "toString", value: alias(13) }] } } } }),
-  ] })] })], variables: [...doc.variables, { ...variable(16, "odd", "FLOAT", 50), collectionName: "constructor", aliasIds: {} }],
+  ] })] })], variables: [...doc.variables, { ...variable(16, "odd", "FLOAT", 100), collectionName: "constructor", aliasIds: {} }],
   // The mode and the collection have the names of members of `Object.prototype`.
   variableCollections: [{ id: "1:20", defaultModeId: "1:21", modes: [{ modeId: "1:21", name: "valueOf" }, { modeId: "1:22", name: "x" }] }] };
   const [, shown] = shownScreen(file, fireAt(start("1:2"), file, "1:3", "ON_CLICK")).children;

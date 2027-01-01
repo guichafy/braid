@@ -188,14 +188,15 @@ pub(crate) fn build_collections_and_variables(
         id: SHADCN_THEME_COLLECTION_ID.into(),
         name: "Theme".into(),
         default_mode_id: SHADCN_THEME_DARK_MODE_ID.into(),
+        // In the file, the first one is the default.
         modes: vec![
-            VariableMode {
-                mode_id: SHADCN_THEME_LIGHT_MODE_ID.into(),
-                name: "Light".into(),
-            },
             VariableMode {
                 mode_id: SHADCN_THEME_DARK_MODE_ID.into(),
                 name: "Dark".into(),
+            },
+            VariableMode {
+                mode_id: SHADCN_THEME_LIGHT_MODE_ID.into(),
+                name: "Light".into(),
             },
         ],
     };

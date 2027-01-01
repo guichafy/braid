@@ -1,5 +1,5 @@
 import type { FigNode, Paint, PrototypeLink, RawFigmaVariable, RgbaColor, TextStyle, VariableMode } from "../types";
-import { materialize, own, variantLike, variantProperty, variantsDiffer, variantWith, type Components, type Variants } from "./interactive.ts";
+import { materialize, modesOf, own, variantLike, variantProperty, variantsDiffer, variantWith, type Components, type Variants } from "./interactive.ts";
 import type { Playback } from "./prototype.ts";
 
 type Scalar = string | number | boolean;
@@ -593,18 +593,22 @@ export function boundVariants(root: FigNode, doc: Components, was: LocalState | 
 export function applyLocalState(root: FigNode, doc: Components, state?: LocalState, variants: Variants = {}): FigNode {
   if (!state) return root;
   const current = environment(doc, state);
-  const { read, refOf } = current;
+  const { refOf } = current;
   let untouched: Environment | undefined;
+  const before = () => untouched ??= environment(doc, UNTOUCHED);
   /** The saved variant stays until the variables ask for another one than they do in the file. */
   function inBoundVariant(node: FigNode, modes: Record<string, string>): FigNode {
     const variant = Object.hasOwn(variants, node.id) ? undefined : variantAsked(current, node, modes, node.instanceRef?.symbolId);
-    if (!variant || variant === variantAsked(untouched ??= environment(doc, UNTOUCHED), node, modes, node.instanceRef?.symbolId)) return node;
+    if (!variant || variant === variantAsked(before(), node, modes, node.instanceRef?.symbolId)) return node;
     return materialize(node, doc, { ...variants, [node.id]: variant });
   }
-  function visit(source: FigNode, inherited: Record<string, string>): FigNode {
-    const modes = source.activeModes ? { ...inherited, ...source.activeModes } : inherited;
+  /** `drawn` has the modes that the values of the file came with, which are the ones of the component in a variant that was swapped. */
+  function visit(source: FigNode, inherited: Record<string, string>, drawn: Record<string, string>): FigNode {
+    const merged = (modes: Record<string, string>) => (source.activeModes ? { ...modes, ...source.activeModes } : modes);
+    const modes = merged(inherited);
     const node = inBoundVariant(source, modes);
-    const children = node.children.map((child) => visit(child, modes));
+    const saved = node !== source || Object.hasOwn(variants, node.id) ? modesOf(doc, node.instanceRef?.symbolId) : merged(drawn);
+    const children = node.children.map((child) => visit(child, modes, saved));
     const bindings = node.variableBindings ?? {};
     const names = Object.entries(node.boundVariables ?? {});
     // Most layers have no variables, and the ones that stay the same keep their measures.
@@ -613,13 +617,19 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
     }
     const refs = boundFields(current, node);
     if (typeof bindings.fontWeight === "string") refs.set("fontweight", bindings.fontWeight);
-    const value = (field: string) => read(refs.get(field), modes);
+    /** The value of the file stays when nothing changed it. Older files do not tell which mode it came from. */
+    const read = (ref: string | undefined) => {
+      current.changes.clear();
+      const found = current.read(ref, modes);
+      return current.changes.size || found !== before().read(ref, saved) ? found : undefined;
+    };
+    const value = (field: string) => read(refs.get(field));
     const number = (field: string, min: number) => {
       const found = value(field);
       return finite(found) ? Math.max(min, found) : undefined;
     };
     const paint = (list: string, field: string) => (p: Paint, index: number) => {
-      const color = colorOf(read(refOf(bindings[`${list}/${index}`], p.boundVariable) ?? refs.get(field), modes));
+      const color = colorOf(read(refOf(bindings[`${list}/${index}`], p.boundVariable) ?? refs.get(field)));
       return color ? { ...p, color } : p;
     };
     const next = { ...node, fills: (node.fills ?? []).map(paint("fills", "fill")), strokes: (node.strokes ?? []).map(paint("strokes", "stroke")), children };
@@ -669,7 +679,7 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
     }
     return next;
   }
-  return visit(root, {});
+  return visit(root, {}, {});
 }
 
 export interface ControlVariable {

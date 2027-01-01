@@ -318,6 +318,22 @@ mod tests {
         assert_eq!(doc.variable_collections.len(), 2);
         assert_eq!(doc.variable_collections[0].name, "Theme");
         assert_eq!(doc.variable_collections[0].modes.len(), 2);
+        assert_eq!(doc.variable_collections[0].default_mode_id, SHADCN_THEME_DARK_MODE_ID);
+        fn bound_paints<'a>(node: &'a crate::figma::parser::FigNode, found: &mut Vec<(&'a str, String)>) {
+            for paint in node.fills.iter().chain(&node.strokes) {
+                if let (Some(name), Some(color)) = (&paint.bound_variable, &paint.color) {
+                    found.push((name, color.to_hex()));
+                }
+            }
+            node.children.iter().for_each(|child| bound_paints(child, found));
+        }
+        let mut paints = Vec::new();
+        bound_paints(&doc.pages[2], &mut paints);
+        assert!(paints.len() > 100);
+        for (name, drawn) in paints {
+            let variable = doc.variables.iter().find(|v| v.name == name).unwrap();
+            assert_eq!(variable.mode_values[SHADCN_THEME_DARK_MODE_ID].as_str(), Some(drawn.as_str()), "{name}");
+        }
         assert_eq!(doc.variable_collections[1].name, "Style");
         assert_eq!(doc.variable_collections[1].modes.len(), 8);
         assert!(
