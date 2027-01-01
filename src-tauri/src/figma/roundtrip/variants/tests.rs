@@ -235,6 +235,17 @@ fn a_name_that_nobody_gave_is_not_saved_as_a_change() {
     assert_eq!([saved(USE, LIST), saved("5:44", "5:61")], [Some(json!("Minha lista")), Some(json!("Enviar"))]);
     crate::editor::undo_document(&mut doc, &mut history).unwrap();
     assert_eq!(names(&doc), ["Lista", "Minha lista", "Botão", "Enviar"]);
+
+    // The name of a set also reaches a component that enters it. A name with the look of a variant can be given.
+    let request = TransactionRequest {
+        doc_id: doc.id.clone(), label: "Mover".into(), source: "user".into(), coalesce_key: None,
+        ops: vec![serde_json::from_value(json!({ "op": "reparent_node", "nodeId": LIST, "newParentId": "5:60", "index": 0 })).unwrap(),
+            rename("5:43", "Total = 10"), faded("5:40", 0.4)],
+    };
+    let edited = execute_transaction(&mut doc, &mut history, &request).unwrap().outcome.mutated_node_ids;
+    assert_eq!(names(&doc), ["Botão", "Minha lista", "Total = 10", "Enviar"]);
+    let (_, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!([edit_at(&after, "5:40", &[LIST]).get("name"), edit_at(&after, "5:43", &["5:61"]).get("name")], [None, Some(&json!("Total = 10"))]);
 }
 
 #[test]

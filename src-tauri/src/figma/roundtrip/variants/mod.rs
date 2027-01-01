@@ -343,7 +343,8 @@ fn has_own_name(instance: &FigNode, component: &FigNode) -> bool {
     let link = instance.instance_ref.as_ref();
     let set = link.and_then(|link| link.set_name.as_ref());
     let from_component = [Some(&component.name), set, link.and_then(|link| link.component_name.as_ref())];
-    !from_component.contains(&Some(&instance.name)) && !(set.is_some() && instance.name.contains('='))
+    let names_variant = || instance.name.split(',').all(|part| part.split_once('=').is_some_and(|(key, _)| component.variant_properties.contains_key(key.trim_start())));
+    !from_component.contains(&Some(&instance.name)) && !(set.is_some() && names_variant())
 }
 
 fn stable_key(node: &FigNode, set: &FigNode) -> String {
