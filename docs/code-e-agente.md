@@ -486,8 +486,9 @@ Nenhuma resposta a uma permissão do Claude Code grava arquivos. Por conta próp
 
 - **Não perguntar de novo por este comando até a próxima conexão** vale só para o mesmo comando, com as mesmas opções. Outro comando, mesmo parecido, pergunta de novo.
 - **Não perguntar de novo por esta ferramenta até a próxima conexão** vale para a ferramenta de um MCP, com quaisquer argumentos.
+- **Não perguntar de novo para editar arquivos desta pasta até a próxima conexão** vale para criar e editar arquivos da pasta aberta ou da cópia da tarefa. Fora dela, ou nas pastas que configuram o Git e os agentes, só há as respostas de uma vez.
 - A escolha fica só na memória, na conexão de **Designer** ou na de **Tarefas**. Se o Claude Code exigir uma resposta para aquele pedido, o Braid pergunta mesmo assim.
-- Para skills, acesso a sites e outras ferramentas, só há as respostas de uma vez. As opções do próprio Claude Code para ler e editar arquivos e para sair do modo de plano continuam, porque só mudam a sessão dele.
+- Para skills, acesso a sites e outras ferramentas, só há as respostas de uma vez. As opções do próprio Claude Code para ler arquivos e para sair do modo de plano continuam, porque só mudam a sessão dele.
 
 **Codex** usa `dev.braid.app/codex-home` no lugar de `~/.codex`:
 

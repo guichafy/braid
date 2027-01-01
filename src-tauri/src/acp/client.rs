@@ -27,7 +27,7 @@ pub type EventEmitter = Arc<dyn Fn(AcpUiEvent) + Send + Sync>;
 use super::config_store::AdapterTrustStore;
 use super::details::{Change, SessionDetails};
 use super::devin_repository;
-use super::files::{folded_name, read_scoped_file};
+use super::files::{folded_name, read_scoped_file, scoped_path};
 use super::inventory::{self, Inventory};
 use super::isolation::{self, CodexStart, Isolation, MissingInput};
 pub(crate) use super::files::write_scoped_file;
@@ -475,32 +475,31 @@ type Allowed = (String, Value);
 /// An option of Braid, kept in `State::allowed`.
 const UNTIL_RECONNECTION: &str = "braid-until-reconnection";
 
-/// The tools whose lasting options only change the session of Claude Code. With any other, it saves the rule in
-/// `.claude/settings.local.json` of the project, which no session of Braid reads, and in the Git configuration of
-/// the person.
-const SESSION_ONLY: [&str; 7] = [
-    "Read",
-    "Glob",
-    "Grep",
-    "Edit",
-    "Write",
-    "NotebookEdit",
-    "ExitPlanMode",
-];
+/// The tools whose lasting options of Claude Code stay as they are: they only change its session.
+const SESSION_ONLY: [&str; 4] = ["Read", "Glob", "Grep", "ExitPlanMode"];
 
-/// What can be allowed until the next connection: an MCP tool, or this same command and nothing else.
-fn allowed_by(tool: &Value) -> Option<Allowed> {
-    let name = tool["name"].as_str()?;
-    if name.starts_with("mcp__") {
-        return Some((name.into(), Value::Null));
+/// What can be allowed until the next connection, with the words for it: this same command, a tool of an MCP or the
+/// edits in the open folder.
+fn allowed_by(cwd: &Path, tool: &Value) -> Option<(Allowed, &'static str)> {
+    let (name, input) = (tool["name"].as_str()?, &tool["rawInput"]);
+    match name {
+        "Bash" | "PowerShell" if input["command"].is_string() => {
+            let mut input = input.clone();
+            // A text of the model, different each time.
+            input.as_object_mut()?.remove("description");
+            Some(((name.into(), input), "por este comando"))
+        }
+        "Edit" | "Write" | "NotebookEdit" => {
+            let path = input["file_path"].as_str();
+            let path = path.or_else(|| input["notebook_path"].as_str())?;
+            // Not outside, nor in what configures the agents or Git.
+            scoped_path(cwd, path).ok()?;
+            let edits = ("Edit".into(), Value::Null);
+            Some((edits, "para editar arquivos desta pasta"))
+        }
+        _ if name.starts_with("mcp__") => Some(((name.into(), Value::Null), "por esta ferramenta")),
+        _ => None,
     }
-    let mut input = tool["rawInput"].clone();
-    if !matches!(name, "Bash" | "PowerShell") || !input["command"].is_string() {
-        return None;
-    }
-    // A text of the model, different each time.
-    input.as_object_mut()?.remove("description");
-    Some((name.into(), input))
 }
 
 #[derive(Default)]
@@ -1589,7 +1588,10 @@ impl Connection {
         self.send(&json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":outcome}}))
     }
 
-    /// Replaces the options that Claude Code would save in the project. Answers what the new one allows.
+    /// Claude Code saves a lasting permission in `.claude/settings.local.json` of the project, which no session of
+    /// Braid reads, and cites that file in the Git configuration of the person. For edits, it changes the mode of
+    /// the session instead, and `check_mode` refuses the next request. Replaces both with an option of Braid, and
+    /// answers what it allows.
     fn keep_out_of_the_project(
         &self,
         tool: &Value,
@@ -1607,21 +1609,17 @@ impl Connection {
             .position(|option| option.kind == "allow_always")?;
         options.retain(|option| option.kind != "allow_always");
         let once = options.iter().find(|option| option.kind == "allow_once")?;
-        let lasting = (allowed_by(tool)?, once.option_id.clone());
-        let what = if lasting.0 .1.is_null() {
-            "esta ferramenta"
-        } else {
-            "este comando"
-        };
+        let once = once.option_id.clone();
+        let (allowed, what) = allowed_by(&self.cwd, tool)?;
         options.insert(
             first,
             PermissionOption {
                 option_id: UNTIL_RECONNECTION.into(),
                 kind: "allow_always".into(),
-                name: format!("Não perguntar de novo por {what} até a próxima conexão"),
+                name: format!("Não perguntar de novo {what} até a próxima conexão"),
             },
         );
-        Some(lasting)
+        Some((allowed, once))
     }
 
     fn request_permission(&self, state: &mut State, id: Value, params: &Value) {
@@ -2286,6 +2284,7 @@ mod tests {
 
     #[test]
     fn claude_code_never_gets_a_permission_that_it_would_save() {
+        let root = tempfile::tempdir().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let (stdin_tx, mut stdin) = mpsc::unbounded_channel();
         let connect = |provider| Connection {
@@ -2293,7 +2292,7 @@ mod tests {
                 turn: Some(Turn::default()),
                 ..Default::default()
             }),
-            cwd: PathBuf::new(),
+            cwd: root.path().canonicalize().unwrap(),
             provider,
             area: Mode::Code,
             target_mode: None,
@@ -2407,8 +2406,36 @@ mod tests {
                 ask(&conn, name, json!({"url":"https://example.com"}), options).unwrap();
             assert_eq!(options.len(), 2, "{name}");
         }
+        // Its own option for the edits changes the mode of the session, and the next request would be refused.
+        let edit = |name, key: &str, path: &str| {
+            let path = conn.cwd.join(path).to_string_lossy().into_owned();
+            ask(&conn, name, json!({key:path,"content":path}), save)
+        };
+        let (id, options) = edit("Write", "file_path", "src/a.ts").unwrap();
+        let [(choice, name)] = &lasting(&options)[..] else {
+            panic!("{options:?}")
+        };
+        assert_eq!(
+            name,
+            "Não perguntar de novo para editar arquivos desta pasta até a próxima conexão"
+        );
+        conn.respond(&id, Some(choice.clone())).unwrap();
+        assert_eq!(answer(), "allow-once");
+        for (name, key) in [
+            ("Edit", "file_path"),
+            ("Write", "file_path"),
+            ("NotebookEdit", "notebook_path"),
+        ] {
+            assert!(edit(name, key, "src/b.ts").is_none(), "{name}");
+            assert_eq!(answer(), "allow-once");
+        }
+        for outside in ["../b.ts", ".claude/settings.json", ".git/config"] {
+            let (_, options) = edit("Edit", "file_path", outside).unwrap();
+            assert!(lasting(&options).is_empty(), "{outside}");
+        }
+
         // These only change the session of Claude Code.
-        for name in ["Read", "Edit", "Write", "ExitPlanMode"] {
+        for name in ["Read", "ExitPlanMode"] {
             let (_, options) = ask(&conn, name, json!({"file_path":"a.ts"}), save).unwrap();
             assert_eq!(lasting(&options)[0].0, "allow-with-updates", "{name}");
         }
