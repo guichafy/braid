@@ -801,19 +801,6 @@ export function dragFrom(state: Playback, doc: Components, path: string[], gestu
   return run(state, doc, screen, action);
 }
 
-const HOVER = ["ON_HOVER", "MOUSE_ENTER", "MOUSE_LEAVE"];
-
-/** The layers that the pointer is over, of the ones under it. The highest that answers to it covers the others, except the ones around it. */
-export function hoveredOf(state: Playback, doc: Components, layers: string[]): string[] {
-  const screen = layers.length ? shownScreen(doc, state) : null;
-  for (const id of screen ? [...layers].reverse() : []) {
-    const trail = layerTrail(screen!, id);
-    // The variant of a hover can have no link for it.
-    if (state.held.some((item) => item.link.trigger === "ON_HOVER" && item.layerId === id) || trail.at(-1)?.interactions?.some((link) => HOVER.includes(link.trigger))) return trail.map((node) => node.id);
-  }
-  return layers;
-}
-
 /** Ends the hover or the press of the layers that are not in `path` anymore. */
 export function releaseHeld(state: Playback, doc: Components, trigger: string, path: string[] = []): Playback {
   const ends = (item: Held) => item.link.trigger === trigger && !path.includes(item.layerId);
