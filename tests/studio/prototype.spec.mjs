@@ -1,4 +1,4 @@
-import { test, expect, origin, serveApp, openDesigner, readPixels, twoFrames } from "./app.mjs";
+import { test, expect, origin, serveApp, holdAnswer, openDesigner, readPixels, twoFrames } from "./app.mjs";
 import { join } from "node:path";
 import { installTauri } from "./tauri.mjs";
 
@@ -1882,15 +1882,17 @@ test("pinned timers restart when the destination or interval changes in the insp
   await button(player(page), "Fixar prévia").click();
   const title = preview(page).getByRole("heading");
   await page.clock.fastForward(30000);
-  const destination = link.getByLabel("Destino");
-  await destination.selectOption("statement");
-  await expect(destination).toHaveValue("statement");
+  await link.getByLabel("Destino").selectOption("statement");
+  // The panel shows an edit before its answer, and the preview only restarts with the document. The Canvas also follows it.
+  await expect(page.getByRole("button", { name: /^Destino da ligação de .+: Extrato$/ })).toHaveCount(1);
   await page.clock.fastForward(35000);
   await expect(title).toHaveText("Tela de Login");
-  // Only the committed interval drops the leading zero. Wait for it before advancing the clock.
-  await delay.fill("045000");
+  // Nothing else on the screen follows the interval of the document, so the answer itself is what to wait for.
+  const answer = await holdAnswer(page, "dispatch_editor_ops");
+  await delay.fill("45000");
   await delay.press("Enter");
-  await expect(delay).toHaveValue("45000");
+  await answer.held();
+  await answer.release();
   await page.clock.fastForward(30000);
   await expect(title).toHaveText("Tela de Login");
   await page.clock.fastForward(20000);
