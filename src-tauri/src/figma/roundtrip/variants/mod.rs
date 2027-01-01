@@ -113,12 +113,14 @@ impl<'a> Pairing<'a, '_> {
 
     fn layers(&self, master: &'a FigNode, instance: &'a FigNode) -> Vec<Pair<'a>> {
         let mut out = Vec::new();
-        self.walk(&master.children, (&master.children, 1.), (&instance.children, scale::of(instance)), &[], &mut out);
+        self.walk(scale::of(instance), &master.children, (&master.children, 1.), (&instance.children, 1.), &[], &mut out);
         out
     }
 
-    /// The layers of the component and of the instance come with how much they are enlarged.
-    fn walk(&self, keys: &'a [FigNode], (base, was): Layers<'a>, (children, is): Layers<'a>, prefix: &[Value], out: &mut Vec<Pair<'a>>) {
+    /// An override is in the measures of the component of the instance that has it, which grows by `scale`. The layers to
+    /// compare come with how much the instances inside that component enlarge them, and the ones of the component itself
+    /// already have it.
+    fn walk(&self, scale: f64, keys: &'a [FigNode], (base, grows): Layers<'a>, (children, inside): Layers<'a>, prefix: &[Value], out: &mut Vec<Pair<'a>>) {
         if keys.len() != base.len() || base.len() != children.len() {
             return;
         }
@@ -128,16 +130,16 @@ impl<'a> Pairing<'a, '_> {
             let nested = (self.nested)(source);
             let symbol = if nested { (self.component)(child) } else { None };
             let swapped = symbol.filter(|_| symbol_of(child) != symbol_of(base));
-            let (within, inside) = (was * scale::of(base), is * scale::of(child));
-            let plain = scale::in_component(base, was, &[source]);
-            let look = swapped.map_or_else(|| plain.clone(), |symbol| scale::enlarged(symbol, scale::of(child)));
-            let own = scale::in_component(child, is, &[&plain, &look]);
+            let within = inside * scale::of(child);
+            let plain = scale::enlarged(base, grows);
+            let look = swapped.map_or_else(|| plain.clone(), |symbol| scale::enlarged(symbol, within));
+            let own = scale::in_component(child, scale, &[&plain, &look]);
             out.push(Pair { path: path.clone(), nested, source, base: plain, look, child, own });
-            let base = swapped.map_or((&base.children[..], within), |symbol| (&symbol.children, 1.));
+            let base = swapped.map_or((&base.children[..], grows), |symbol| (&symbol.children, within));
             match symbol {
-                Some(symbol) => self.walk(&symbol.children, base, (&child.children, inside), &path, out),
+                Some(symbol) => self.walk(scale, &symbol.children, base, (&child.children, within), &path, out),
                 None if nested => {}
-                None => self.walk(&source.children, base, (&child.children, inside), prefix, out),
+                None => self.walk(scale, &source.children, base, (&child.children, within), prefix, out),
             }
         }
     }
@@ -1193,8 +1195,9 @@ const LIBRARY_LAYERS: usize = 20_000;
 
 /// Each one says if it comes from the layout, which has the size on the screen and not the one of the component.
 type Edits<'a> = HashMap<String, Vec<(&'a Value, bool)>>;
-/// The changes of an instance, the path that leads to the layer, and how much the layer is enlarged since there.
-type Around<'a> = (&'a Edits<'a>, String, f64);
+/// The changes of an instance, the path that leads to the layer, and how much the instances enlarge the layer until the
+/// component of this one and until the screen.
+type Around<'a> = (&'a Edits<'a>, String, [f64; 2]);
 
 fn path_key(guids: &Value) -> Option<String> {
     let ids: Option<Vec<_>> = guids.as_array()?.iter().map(guid_value_to_string).collect();
@@ -1326,8 +1329,8 @@ impl Expander<'_> {
             node.vector_paths = master.vector_paths.clone();
         }
         let own = edits_of(change);
-        let outer = outer.iter().map(|(list, path, around)| (*list, path.clone(), around * scale));
-        let edits: Vec<Around> = std::iter::once((&own, String::new(), scale)).chain(outer).collect();
+        let outer = outer.iter().map(|(list, path, around)| (*list, path.clone(), around.map(|grows| grows * scale)));
+        let edits: Vec<Around> = std::iter::once((&own, String::new(), [1., scale])).chain(outer).collect();
         let mut texts = HashMap::new();
         self.open.push(id.clone());
         node.children = self.layers(&id, &change["componentPropAssignments"], &edits, &mut texts);
@@ -1370,13 +1373,13 @@ impl Expander<'_> {
         if change["textData"] != source["textData"] {
             texts.insert(source["name"].as_str().unwrap_or("Layer").into(), change["textData"]["characters"].clone());
         }
-        // An outline of the layout is already enlarged.
         let mut drawn = 1.;
         for (list, prefix, scale) in edits {
             for (edit, laid_out) in list.get(&format!("{prefix}{key}")).into_iter().flatten() {
-                self.apply(&mut change, edit, if *laid_out { *scale } else { 1. });
+                let scale = scale[usize::from(*laid_out)];
+                self.apply(&mut change, edit, scale);
                 if edit.get("fillGeometry").or(edit.get("strokeGeometry")).is_some() {
-                    drawn = if *laid_out { *scale } else { 1. };
+                    drawn = scale;
                 }
                 if let Some(text) = edit["textData"]["characters"].as_str() {
                     texts.insert(source["name"].as_str().unwrap_or("Layer").into(), json!(text));
@@ -1441,6 +1444,8 @@ impl Expander<'_> {
             change["symbolData"]["symbolID"] = edit["overriddenSymbolID"].clone();
         }
         for (key, value) in edit.as_object().into_iter().flatten() {
+            let value = scale::saved_measure(key, value, &change[key], scale);
+            let value = &*value;
             match key.as_str() {
                 // Links are completed with the fields of the component by the caller.
                 "guidPath" | "overriddenSymbolID" | "derivedTextData" => {}
@@ -1458,17 +1463,6 @@ impl Expander<'_> {
                 "textData" if value["characters"].is_null() => {
                     for (field, value) in value.as_object().into_iter().flatten() {
                         change["textData"][field] = value.clone();
-                    }
-                }
-                "size" | "transform" if scale != 1. => {
-                    let was = std::mem::replace(&mut change[key], value.clone());
-                    for (field, measure) in change[key].as_object_mut().into_iter().flatten() {
-                        if let Some(number) = measure.as_f64().filter(|_| matches!(field.as_str(), "x" | "y" | "m02" | "m12")) {
-                            let number = number / scale;
-                            // The one of the component, when only the rounding tells them apart, so that the layer still follows it.
-                            let same = was[field].as_f64().filter(|was| scale::rounds_to(number, *was));
-                            *measure = json!(same.unwrap_or(number));
-                        }
                     }
                 }
                 _ => change[key] = value.clone(),

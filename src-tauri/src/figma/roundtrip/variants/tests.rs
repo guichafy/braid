@@ -797,12 +797,80 @@ fn scales_of_nested_instances_add_up() {
     assert_eq!(second(&opened), [60.0, 36.0]);
     let edits = raw_change(&after, USE)["symbolData"]["symbolOverrides"].as_array().unwrap().clone();
     let path = json!([key(SECOND), key(TITLE)]);
-    assert_eq!(edits.iter().find(|edit| edit["guidPath"]["guids"] == path).unwrap()["fontSize"], 10.0);
+    // Figma saves a change in the measures of the component of the instance that has it, whatever is enlarged inside.
+    assert_eq!(edits.iter().find(|edit| edit["guidPath"]["guids"] == path).unwrap()["fontSize"], 30.0);
     // The component of both follows too.
     let patch = NodePatch { text: Some(TextPatch { font_size: Some(13.0), ..Default::default() }), ..Default::default() };
     apply(&mut doc, vec![update(TITLE, patch)]);
     assert_eq!(second(&doc), [60.0, 39.0]);
     assert_eq!(node(&doc, USE).children[0].children[1].text.as_ref().unwrap().font_size, 26.0);
+}
+
+/// The numbers that Figma saved for an instance enlarged 3 times with one of half the size inside.
+#[test]
+fn the_changes_inside_a_nested_scaled_instance_are_read_in_the_measures_of_the_outer_component() {
+    let mut changes = nested();
+    changes[5]["symbolData"]["uniformScaleFactor"] = json!(0.5);
+    let pixels = |value: f64| json!({ "value": value, "units": "PIXELS" });
+    let mut using = of(LIST, json!([
+        { "guidPath": { "guids": [key(SECOND)] }, "cornerRadius": 3.0, "strokeWeight": 1.5 },
+        { "guidPath": { "guids": [key(SECOND), key(PHOTO)] }, "cornerRadius": 2.5, "strokeWeight": 1.0,
+            "effects": [{ "type": "DROP_SHADOW", "visible": true, "radius": 4.0, "spread": 1.0, "offset": { "x": 2.0, "y": 3.0 }, "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } }] },
+        { "guidPath": { "guids": [key(SECOND), key(TITLE)] }, "fontSize": 10.0, "lineHeight": pixels(14.0), "letterSpacing": pixels(2.0) },
+    ]));
+    using["symbolData"]["uniformScaleFactor"] = json!(3.0);
+    changes[6] = change(USE, "0:1", "INSTANCE", "Minha lista", using);
+    let (mut doc, raw) = file(changes);
+    let look = |doc: &ParsedFigDocument| {
+        let card = &node(doc, USE).children[1];
+        let (photo, text) = (&card.children[0], card.children[1].text.as_ref().unwrap());
+        let shadow = &photo.effects[0];
+        [card.corner_radius, card.stroke_weight, photo.corner_radius, photo.stroke_weight, shadow.radius, shadow.spread, shadow.offset_x, shadow.offset_y,
+            text.font_size, text.line_height.unwrap(), text.letter_spacing.unwrap()]
+    };
+    let expected = [9.0, 4.5, 7.5, 3.0, 12.0, 3.0, 6.0, 9.0, 30.0, 42.0, 6.0];
+    assert_eq!(look(&doc), expected);
+
+    let photo = node(&doc, USE).children[1].children[0].id.clone();
+    let edited = apply(&mut doc, vec![update(&photo, NodePatch { corner_radius: Some(15.0), ..Default::default() })]);
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!(look(&opened), [9.0, 4.5, 15.0, 3.0, 12.0, 3.0, 6.0, 9.0, 30.0, 42.0, 6.0]);
+    let edits = raw_change(&after, USE)["symbolData"]["symbolOverrides"].as_array().unwrap().clone();
+    let saved = |path: Value| edits.iter().find(|edit| edit["guidPath"]["guids"] == path).unwrap().clone();
+    assert_eq!(saved(json!([key(SECOND), key(PHOTO)]))["cornerRadius"], 5.0);
+    assert_eq!(saved(json!([key(SECOND), key(TITLE)]))["fontSize"], 10.0);
+}
+
+#[test]
+fn the_grid_inside_a_scaled_instance_of_another_stays_after_each_save() {
+    use crate::figma::grid::{Grid, Kind, Track};
+    let mut changes = nested();
+    changes[5]["symbolData"]["uniformScaleFactor"] = json!(0.5);
+    let (mut doc, raw) = file(changes);
+    let mut legacy = raw.schema.clone();
+    legacy.definitions.iter_mut().find(|d| d.name == "StackMode").unwrap().fields.retain(|f| f.name != "GRID");
+    let (_, legacy) = open(&encode_kiwi_canvas_payload(
+        &legacy, None, &raw.root_name, &raw.magic, raw.figma_version, true, &raw.raw_message,
+    ).unwrap());
+    let grid = Some(Box::new(Grid {
+        columns: vec![Track { id: "7:1".into(), kind: Kind::Fixed, value: 60. }, Track { id: "7:2".into(), kind: Kind::Flex, value: 2. }],
+        rows: vec![Track { id: "7:3".into(), kind: Kind::Fixed, value: 30. }], column_gap: 8., row_gap: 4., ..Grid::default()
+    }));
+    let layout = AutoLayout {
+        mode: "GRID".into(), spacing: 0., padding_left: 0., padding_right: 0., padding_top: 0., padding_bottom: 0.,
+        primary_align: "MIN".into(), counter_align: "MIN".into(), primary_sizing: "FIXED".into(),
+        counter_sizing: "FIXED".into(), wrap: false,
+    };
+    let inner = node(&doc, USE).children[1].children[0].id.clone();
+    let mut edited = apply(&mut doc, vec![update(&inner, NodePatch { auto_layout: Some(layout), grid: grid.clone(), ..Default::default() })]);
+    for mut raw in [raw, legacy] {
+        let mut doc = doc.clone();
+        for opacity in [0.9, 0.8] {
+            edited.extend(apply(&mut doc, vec![faded(USE, opacity)]));
+            (doc, raw) = open(&save(&doc, &raw, &edited));
+            assert_eq!(node(&doc, USE).children[1].children[0].grid, grid, "opacity {opacity}");
+        }
+    }
 }
 
 #[test]

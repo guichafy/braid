@@ -1,8 +1,13 @@
 //! The scale tool of Figma saves how much an instance grows, and its layers and overrides stay in the
 //! measures of the component. The editor has every layer as it is on the screen. `src/lib/scale.ts` does
 //! the same while a prototype plays.
-use super::parser::{scaled_line_height, FigNode, Layer, ParsedFigDocument};
-use std::cell::RefCell;
+use super::{
+    compat::{get_braid_plugin_data, set_braid_plugin_data},
+    grid::{Grid, Kind},
+    parser::{scaled_line_height, FigNode, Layer, ParsedFigDocument},
+};
+use serde_json::{json, Value};
+use std::{borrow::Cow, cell::RefCell};
 
 /// How much an instance enlarges what comes from its component.
 pub(crate) fn of(node: &FigNode) -> f64 {
@@ -64,6 +69,50 @@ pub(super) fn rounds_to(value: f64, same: f64) -> bool {
     (same - value).abs() <= 1e-6 * same.abs().max(1.0)
 }
 
+/// A field of an override in the measures of the component of its layer, when the instances in between enlarge the layer.
+/// A number that only the rounding tells apart from the one in `was` is the same, so that the layer still follows it.
+pub(super) fn saved_measure<'a>(key: &str, value: &'a Value, was: &Value, scale: f64) -> Cow<'a, Value> {
+    const NUMBERS: [&str; 28] = [
+        "x", "y", "m02", "m12", "radius", "spread", "fontSize", "paragraphSpacing", "paragraphIndent", "dashPattern", "strokeWeight",
+        "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight", "cornerRadius", "rectangleTopLeftCornerRadius",
+        "rectangleTopRightCornerRadius", "rectangleBottomLeftCornerRadius", "rectangleBottomRightCornerRadius",
+        "gridColumnGap", "gridRowGap", "stackCounterSpacing", "stackSpacing", "stackHorizontalPadding", "stackVerticalPadding", "stackPaddingRight", "stackPaddingBottom",
+    ];
+    const AROUND: [&str; 14] = ["size", "transform", "minSize", "maxSize", "value", "effects", "offset", "textData", "styleOverrideTable", "dashPattern",
+        "gridColumnsSizing", "gridRowsSizing", "entries", "trackSize"];
+    fn divide(key: &str, value: &mut Value, was: &Value, scale: f64) {
+        match value {
+            Value::Number(number) if NUMBERS.contains(&key) => {
+                let number = number.as_f64().unwrap() / scale;
+                *value = json!(was.as_f64().filter(|was| rounds_to(number, *was)).unwrap_or(number));
+            }
+            Value::Array(items) if AROUND.contains(&key) => items.iter_mut().enumerate().for_each(|(i, item)| divide(key, item, &was[i], scale)),
+            Value::Object(fields) if matches!(key, "lineHeight" | "letterSpacing" | "minSizing" | "maxSizing") => {
+                let in_pixels = fields.get("units").is_some_and(|unit| unit == "PIXELS") || fields.get("type").is_some_and(|kind| kind == "FIXED");
+                if let Some(value) = fields.get_mut("value").filter(|_| in_pixels) {
+                    divide("x", value, &was["value"], scale);
+                }
+            }
+            Value::Object(fields) if AROUND.contains(&key) => fields.iter_mut().for_each(|(field, item)| divide(field, item, &was[field.as_str()], scale)),
+            _ => {}
+        }
+    }
+    if scale == 1.0 {
+        return Cow::Borrowed(value);
+    }
+    if key == "pluginData" {
+        // A file from before the grid of Figma has it as text.
+        let mut saved = json!({ key: value });
+        let Some(mut grid) = get_braid_plugin_data(&saved, "grid").and_then(|grid| serde_json::from_str(grid).ok()) else { return Cow::Borrowed(value) };
+        measure_grid(&mut grid, &|value| (value / scale * 1e6).round() / 1e6);
+        set_braid_plugin_data(saved.as_object_mut().unwrap(), "grid", &json!(grid).to_string());
+        return Cow::Owned(saved[key].take());
+    }
+    let mut value = value.clone();
+    divide(key, &mut value, was, scale);
+    Cow::Owned(value)
+}
+
 /// The layer, without the ones inside it, in the measures that an override has, which are the ones of the
 /// component around it. A measure that only the rounding tells apart from one in `like` is the same.
 pub(super) fn in_component(node: &FigNode, scale: f64, like: &[&FigNode]) -> FigNode {
@@ -85,6 +134,11 @@ pub(super) fn in_component(node: &FigNode, scale: f64, like: &[&FigNode]) -> Fig
     node
 }
 
+fn measure_grid(grid: &mut Grid, look: &dyn Fn(f64) -> f64) {
+    let tracks = grid.columns.iter_mut().chain(&mut grid.rows).filter(|track| track.kind == Kind::Fixed).map(|track| &mut track.value);
+    tracks.chain([&mut grid.column_gap, &mut grid.row_gap]).for_each(|value| *value = look(*value));
+}
+
 fn measure(node: &mut Layer, look: &dyn Fn(f64) -> f64) {
     let change = |values: &mut [&mut f64]| values.iter_mut().for_each(|value| **value = look(**value));
     change(&mut [&mut node.x, &mut node.y, &mut node.width, &mut node.height, &mut node.corner_radius, &mut node.stroke_weight]);
@@ -96,10 +150,7 @@ fn measure(node: &mut Layer, look: &dyn Fn(f64) -> f64) {
         change(&mut [&mut flow.spacing, &mut flow.padding_top, &mut flow.padding_right, &mut flow.padding_bottom, &mut flow.padding_left]);
     }
     if let Some(grid) = node.grid.as_deref_mut() {
-        change(&mut [&mut grid.column_gap, &mut grid.row_gap]);
-        for track in grid.columns.iter_mut().chain(&mut grid.rows).filter(|track| track.kind == super::grid::Kind::Fixed) {
-            change(&mut [&mut track.value]);
-        }
+        measure_grid(grid, look);
     }
     if let Some(text) = &mut node.text {
         change(&mut [&mut text.font_size]);
