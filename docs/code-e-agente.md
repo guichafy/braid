@@ -482,6 +482,13 @@ O isolamento do Devin é parcial. Estas leituras continuam:
 
 **Claude Code** recebe `settingSources: []` e `strictMcpConfig: true` em `session/new` e roda com `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
 
+Nenhuma resposta a uma permissão do Claude Code grava arquivos. Por conta própria, ele salvaria a escolha de não perguntar de novo em `.claude/settings.local.json`, na pasta do projeto, e citaria esse arquivo nas exclusões globais do Git. Por isso, o Braid troca essa opção pela dele, em **Outras opções de permissão**:
+
+- **Não perguntar de novo por este comando até a próxima conexão** vale só para o mesmo comando, com as mesmas opções. Outro comando, mesmo parecido, pergunta de novo.
+- **Não perguntar de novo por esta ferramenta até a próxima conexão** vale para a ferramenta de um MCP, com quaisquer argumentos.
+- A escolha fica só na memória, na conexão de **Designer** ou na de **Tarefas**. Se o Claude Code exigir uma resposta para aquele pedido, o Braid pergunta mesmo assim.
+- Para skills, acesso a sites e outras ferramentas, só há as respostas de uma vez. As opções do próprio Claude Code para ler e editar arquivos e para sair do modo de plano continuam, porque só mudam a sessão dele.
+
 **Codex** usa `dev.braid.app/codex-home` no lugar de `~/.codex`:
 
 - O `config.toml` dessa pasta é refeito a cada conexão, com o projeto como não confiável e com as skills encontradas e as memórias desligadas. Ele também cita os projetos já conectados desde que o app abriu, para o Codex poder reiniciar sem mudar uma sessão aberta.
