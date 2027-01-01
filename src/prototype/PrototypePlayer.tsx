@@ -156,7 +156,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     const layers = new Map<string, PlayableLayer>(hotspotsOf(screen, screens, doc));
     addControls(layers, screen, {
       values, setValue: (id, value) => setValues((old) => ({ ...old, [id]: value })),
-      variableOf: controlVariables(doc, state.local), setVariable: (id, value) => apply((old) => setVariable(old, doc, id, value)),
+      variableOf: controlVariables(doc, state.local), setVariable: (id, value, modes) => apply((old) => setVariable(old, doc, id, value, modes)),
     });
     return layers;
   };

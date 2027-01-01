@@ -21,7 +21,7 @@ export interface ControlState {
   values: Record<string, ControlValue>;
   setValue: (id: string, value: ControlValue) => void;
   variableOf: ReturnType<typeof controlVariables>;
-  setVariable: (id: string, value: ControlValue) => void;
+  setVariable: (id: string, value: ControlValue, modes: Record<string, string>) => void;
 }
 
 function parts(node: FigNode) {
@@ -49,7 +49,7 @@ export function addControls(layers: Map<string, PlayableLayer>, node: FigNode, s
     const variable = state.variableOf(node, { type: TYPES[kind], property: PROPERTIES[kind], label: hasText ? texts(node)[0] : undefined, modes });
     layers.set(node.id, { label: node.name, control: <Control node={node} kind={kind} variable={variable}
       value={variable ? variable.value : state.values[node.id]}
-      change={(next) => (variable ? state.setVariable(variable.id, next) : state.setValue(node.id, next))} /> });
+      change={(next) => (variable ? state.setVariable(variable.id, next, modes) : state.setValue(node.id, next))} /> });
     return;
   }
   for (const child of node.children) addControls(layers, child, state, modes);

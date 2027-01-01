@@ -6,6 +6,7 @@ import { scaleOf } from "./scale.ts";
 type Scalar = string | number | boolean;
 export type Kiwi = Record<string, unknown>;
 export interface LocalState {
+  /** By `slotOf`. As in Figma, a value only counts in the mode where it was set. */
   values: Record<string, Scalar>;
   modes: Record<string, string>;
 }
@@ -176,6 +177,8 @@ function matches(variable: Pick<RawFigmaVariable, "valueType">, value: Scalar) {
   }
 }
 
+/** The place of a variable in one mode of its collection. */
+const slotOf = ({ id }: RawFigmaVariable, mode?: string) => (mode ? `${id} ${mode}` : id);
 const UNTOUCHED: LocalState = { values: {}, modes: {} };
 type Environment = ReturnType<typeof environment>;
 const NO_VARIABLE = "A variável não foi encontrada.";
@@ -215,7 +218,7 @@ function fail(scope: Scope, problem: string): undefined {
 function environment(doc: Components, state: LocalState) {
   const variables = new Map((doc.variables ?? []).map((variable) => [variable.id, variable]));
   const collections = new Map((doc.variableCollections ?? []).map((c) => [c.id, c]));
-  /** The variables and the collections that were read with a change of the playback. */
+  /** The values and the modes of the playback that were read. */
   const changes = new Set<string>();
   const names = new Map<string, RawFigmaVariable[]>();
   for (const variable of doc.variables ?? []) {
@@ -244,17 +247,21 @@ function environment(doc: Components, state: LocalState) {
 
   function modeOf({ collectionId = "", collectionName }: RawFigmaVariable, modes: Record<string, string>) {
     if (state.modes[collectionId]) changes.add(collectionId);
-    return state.modes[collectionId] ?? modes[collectionId] ?? own(modes, collectionName) ?? collections.get(collectionId)?.defaultModeId;
+    const collection = collections.get(collectionId);
+    const mode = state.modes[collectionId] ?? modes[collectionId] ?? own(modes, collectionName) ?? collection?.defaultModeId;
+    // A layer can have the name of the mode instead of its ID.
+    return collection?.modes.find((item) => item.modeId === mode || item.name === mode)?.modeId ?? mode;
   }
 
   function read(ref: string | undefined, modes: Record<string, string>, depth = 0, fixed: Record<string, string> = {}): Scalar | undefined {
     const variable = find(ref);
     if (!variable || depth > 24) return;
-    if (Object.hasOwn(state.values, variable.id)) {
-      changes.add(variable.id);
-      return plain(state.values[variable.id]);
-    }
     const mode = fixed[variable.collectionId ?? ""] ?? modeOf(variable, modes);
+    const slot = slotOf(variable, mode);
+    if (Object.hasOwn(state.values, slot)) {
+      changes.add(slot);
+      return plain(state.values[slot]);
+    }
     const name = collections.get(variable.collectionId ?? "")?.modes.find((m) => m.modeId === mode)?.name;
     const key = [mode, name].find((item) => item && own(variable.modeValues, item) != null);
     const raw = key ? variable.modeValues[key] : variable.value;
@@ -357,7 +364,7 @@ function calculate(op: unknown, a: Scalar, b?: Scalar): Scalar | undefined {
 export function executeActions(doc: Components, link: PrototypeLink, previous?: LocalState,
   inherited: Record<string, string> = {}, onCancel?: (reason: string) => void) {
   const state = { values: { ...previous?.values }, modes: { ...previous?.modes } };
-  const { find, targetMode, evaluate } = environment(doc, state);
+  const { find, modeOf, targetMode, evaluate } = environment(doc, state);
   const scope: Scope = { modes: inherited, steps: 512 };
   const cancel = (problem: string) => {
     fail(scope, problem);
@@ -376,7 +383,7 @@ export function executeActions(doc: Components, link: PrototypeLink, previous?: 
           const value = evaluate(action.targetVariableData ?? action.targetVariableValue, scope);
           if (!variable) return cancel(NO_VARIABLE);
           if (value === undefined || !matches(variable, value)) return cancel(`O valor não serve para a variável “${variable.name}”.`);
-          state.values[variable.id] = value;
+          state.values[slotOf(variable, modeOf(variable, inherited))] = value;
           changed = true;
           break;
         }
@@ -430,13 +437,15 @@ export function parseValue(valueType: string, text: string): string | number | n
   return scalar(value) && matches({ valueType }, value) ? value : null;
 }
 
-/** A value from the person, or `undefined` to give it back to the document. One that does not fit the variable changes nothing. */
-export function withValue(doc: Components, state: LocalState = UNTOUCHED, ref: string, value: unknown): LocalState | undefined {
-  const variable = environment(doc, state).find(ref);
+/** A value from the person on a layer with these modes, or `undefined` to give it back to the document. One that does not fit the variable changes nothing. */
+export function withValue(doc: Components, state: LocalState = UNTOUCHED, ref: string, value: unknown, modes: Record<string, string> = {}): LocalState | undefined {
+  const { find, modeOf } = environment(doc, state);
+  const variable = find(ref);
   if (!variable) return;
-  const { [variable.id]: _, ...values } = state.values;
-  if (value === undefined) return Object.hasOwn(state.values, variable.id) ? { ...state, values } : undefined;
-  return scalar(value) && matches(variable, value) ? { ...state, values: { ...values, [variable.id]: value } } : undefined;
+  const slot = slotOf(variable, modeOf(variable, modes));
+  const { [slot]: _, ...values } = state.values;
+  if (value === undefined) return Object.hasOwn(state.values, slot) ? { ...state, values } : undefined;
+  return scalar(value) && matches(variable, value) ? { ...state, values: { ...values, [slot]: value } } : undefined;
 }
 
 export function withMode(doc: Components, state: LocalState = UNTOUCHED, collection: string, mode: string): LocalState | undefined {
@@ -456,7 +465,7 @@ export interface InspectedCollection {
 
 /** What the variables are worth in the playback, on a screen with these modes. The collections of the document come first. */
 export function inspectState(doc: Components, state: LocalState = UNTOUCHED, modes: Record<string, string> = {}): InspectedCollection[] {
-  const [current, initial] = [state, UNTOUCHED].map((item) => environment(doc, item));
+  const [current, initial] = [state, { ...state, values: {} }].map((item) => environment(doc, item));
   const groups = new Map<string, InspectedCollection>();
   for (const variable of current.variables.values()) {
     const { id, name, valueType: type, collectionId = "", collectionName } = variable;
@@ -465,12 +474,11 @@ export function inspectState(doc: Components, state: LocalState = UNTOUCHED, mod
     const mode = current.modeOf(variable, modes);
     if (!groups.has(key)) groups.set(key, {
       id: collectionId, name: collection?.name ?? collectionName, modes: collection?.modes ?? [],
-      // A layer can have the name of the mode instead of its ID.
-      mode: collection?.modes.find((item) => item.modeId === mode || item.name === mode)?.modeId,
+      mode: collection?.modes.find((item) => item.modeId === mode)?.modeId,
       local: variable.docId === doc.id, variables: [],
     });
     groups.get(key)!.variables.push({ id, name, type, value: current.read(id, modes), initial: initial.read(id, modes),
-      changed: Object.hasOwn(state.values, id) });
+      changed: Object.hasOwn(state.values, slotOf(variable, mode)) });
   }
   return [...groups.values()].sort((a, b) => Number(b.local) - Number(a.local));
 }
@@ -708,7 +716,7 @@ export function controlVariables(doc: Components, state: LocalState = UNTOUCHED)
     label?: FigNode;
     modes: Record<string, string>;
   }): ControlVariable | undefined => {
-    const [current, untouched] = environments ??= [state, UNTOUCHED].map((item) => environment(doc, item));
+    const [current, initial] = environments ??= [state, { ...state, values: {} }].map((item) => environment(doc, item));
     const field = (layer: FigNode, ...names: string[]) => {
       const refs = boundFields(current, layer);
       return refs.get(names.find((name) => refs.has(name)) ?? "");
@@ -728,7 +736,7 @@ export function controlVariables(doc: Components, state: LocalState = UNTOUCHED)
     };
     for (const by of ["value", "variant", "text"] as const) {
       const variable = current.find(places[by]);
-      if (variable?.valueType === type) return { id: variable.id, value: current.read(variable.id, modes), initial: untouched.read(variable.id, modes), by };
+      if (variable?.valueType === type) return { id: variable.id, value: current.read(variable.id, modes), initial: initial.read(variable.id, modes), by };
     }
   };
 }

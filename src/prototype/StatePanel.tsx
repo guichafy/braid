@@ -47,7 +47,7 @@ export function StatePanel({ id, hidden, doc, state, screen, log, apply }: {
       {collections.map((collection) => (
         <Collection key={collection.id || collection.name} collection={collection}
           onMode={(mode) => apply((old) => setMode(old, doc, collection.id, mode))}
-          onSet={(variable, value) => apply((old) => setVariable(old, doc, variable, value))} />
+          onSet={(variable, value) => apply((old) => setVariable(old, doc, variable, value, modes))} />
       ))}
       <List title="Variantes trocadas" empty="Nenhuma." items={variants.map((item) => <>
         <span className="font-medium text-ink">{item.name}</span> · {item.variant}
