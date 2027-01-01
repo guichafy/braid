@@ -1635,8 +1635,16 @@ test("edits how frames scroll and the options of each link", async ({ page }) =>
   const kept = { event: { interactionType: "ON_CLICK" }, custom: 1 };
   const action = { connectionType: "INTERNAL_NODE", unknown: [1], transitionResetScrollPosition: false, overlayRelativePosition: { x: 12.300000190734863, y: 0 } };
   expect((await first()).source).toEqual({ ...kept, actions: [{ ...action, transitionPreserveScroll: true }] });
-  await position.selectOption({ label: "Começar no topo, também ao voltar" });
-  expect((await first()).source).toEqual({ ...kept, actions: [{ ...action, transitionPreserveScroll: false, transitionResetScrollPosition: true }] });
+  await position.selectOption({ label: "Começar no topo" });
+  expect((await first()).source).toEqual({ ...kept, actions: [{ ...action, transitionPreserveScroll: false }] });
+  // A link from before May 2023 stays as it is until the person asks for the current rule.
+  await review(page, "older-rule");
+  await button(item, "Usar a regra atual").click();
+  expect((await first()).source).toEqual({ ...kept, stateManagementVersion: 1, actions: [{ ...action, transitionPreserveScroll: false }] });
+  await expect(button(item, "Usar a regra atual")).toHaveCount(0);
+  await expect(position).toHaveValue("last");
+  await position.selectOption({ label: "Começar no topo" });
+  expect((await first()).source.actions).toEqual([{ ...action, transitionPreserveScroll: false, transitionResetScrollPosition: true }]);
 
   await item.getByRole("combobox", { name: "Ação", exact: true }).selectOption("OVERLAY");
   await expect(position).toHaveCount(0);

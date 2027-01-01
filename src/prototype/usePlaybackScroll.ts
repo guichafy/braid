@@ -1,30 +1,22 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import type { Motion, Playback } from "../lib/prototype";
-import type { PrototypeLink } from "../types";
+import { groupOf, keepsState, matchKey, optionsOf, type Motion, type Playback } from "../lib/prototype.ts";
+import type { FigNode, PrototypeLink } from "../types";
 
 type Position = { left: number; top: number };
-type Visit = { page: Position; stage?: Position; frames: Map<string, Position> };
+/** The scroll of the page, of the device around it and of each frame, which has its `matchKey`. */
+type Visit = Map<string, Position>;
 
-function actionOf(link: PrototypeLink) {
-  const source = link.source as { actions?: {
-    transitionPreserveScroll?: boolean;
-    transitionResetScrollPosition?: boolean;
-    extraScrollOffset?: { x: number; y: number };
-  }[] } | null;
-  return source?.actions?.[0];
-}
-
-export function transitionScroll(motion: Motion | null) {
-  if (!motion) return "reset";
-  const action = actionOf(motion.link);
-  if (action?.transitionResetScrollPosition === true) return "reset";
-  if (motion.reverse) return "restore";
-  return action?.transitionPreserveScroll === true ? "preserve" : "reset";
+/** Where the next screen opens: at the place it was left, at the place of this one or at the top. */
+export function transitionScroll(motion: Motion | null): "last" | "keep" | "top" {
+  if (!motion) return "top";
+  const { transitionPreserveScroll: keep, transitionResetScrollPosition: reset } = optionsOf(motion.link);
+  if (keepsState(motion.link)) return reset === true && !motion.reverse ? "top" : "last";
+  return keep === true && reset !== true ? "keep" : "top";
 }
 
 // Inner frames scroll in design units. The device and stage scroll in screen pixels.
 export function scrollDelta(layer: Position, viewport: Position, link: PrototypeLink, scale: number, inner: boolean) {
-  const { x, y } = actionOf(link)?.extraScrollOffset ?? { x: 0, y: 0 };
+  const { x, y } = optionsOf(link).extraScrollOffset ?? { x: 0, y: 0 };
   const unit = inner ? scale : 1;
   return {
     left: (layer.left - viewport.left + (Number.isFinite(x) ? x * scale : 0)) / unit,
@@ -77,55 +69,74 @@ function scrollToLayer(stage: HTMLElement, request: NonNullable<Playback["scroll
 const position = (area: HTMLElement, scale = 1): Position =>
   ({ left: area.scrollLeft / scale, top: area.scrollTop / scale });
 
-export function usePlaybackScroll(stage: RefObject<HTMLDivElement | null>, state: Playback, scale: number) {
-  const visits = useRef<Visit[]>([]);
+function visitOf(area: HTMLElement, base: HTMLElement, screen: FigNode, scale: number): Visit {
+  const device = base.closest<HTMLElement>("[data-device-scroll]");
+  return new Map([
+    ["page", position(device ?? area, scale)], ...(device ? [["stage", position(area, scale)] as const] : []),
+    ...[...base.querySelectorAll<HTMLElement>("[data-prototype-scroll]")].map((frame) => [matchKey(screen, frame.dataset.prototypeScroll!), position(frame)] as const),
+  ]);
+}
+
+/** Only screens with a matching name share what is of the whole screen. The frames inside them match by themselves. */
+const placeIn = (key: string, { name }: FigNode) => (["page", "stage", "[]"].includes(key) ? `${key} ${groupOf(name)}` : key);
+
+export function usePlaybackScroll(stage: RefObject<HTMLDivElement | null>, state: Playback, screen: FigNode | null, scale: number) {
+  // The last place of everything that the person scrolled.
+  const places = useRef<Visit>(new Map());
+  const left = useRef<Visit>(new Map());
   // Only a cancelled drag reuses the exact history array from before the gesture.
   const departures = useRef(new WeakMap<Playback["history"], Visit>());
-  const shown = useRef({ step: -1, scale: 1, request: undefined as Playback["scrollTo"] });
+  const shown = useRef({ step: -1, scale: 1, request: undefined as Playback["scrollTo"], opened: new Map() as Visit });
+  // A swap or a new layout changes the layers without opening another screen.
+  const drawn = useRef(screen);
+  useLayoutEffect(() => { drawn.current = screen; }, [screen]);
 
   useLayoutEffect(() => {
     const area = stage.current;
     const base = area?.querySelector<HTMLElement>("[data-playing-base]");
-    if (!area || !base || !scale) return;
+    if (!area || !base || !screen || !scale) return;
     const page = base.closest<HTMLElement>("[data-device-scroll]") ?? area;
     const last = shown.current;
     const cancelled = last.step !== state.step && state.motion?.reverse ? departures.current.get(state.history) : undefined;
+    let { opened } = last;
     if (last.step !== state.step) {
       const mode = transitionScroll(state.motion);
-      const depth = state.history.length;
-      const visit = mode === "reset" ? undefined : cancelled ?? visits.current[mode === "restore" ? depth : depth - 1];
-      visits.current.length = depth;
-      if (page !== area) area.scrollTo((visit?.stage?.left ?? 0) * scale, (visit?.stage?.top ?? 0) * scale);
-      const left = visit?.page.left ?? (Number(base.dataset.scrollX) || 0);
-      const top = visit?.page.top ?? (Number(base.dataset.scrollY) || 0);
-      page.scrollTo(left * scale, top * scale);
-      if (visit) for (const frame of base.querySelectorAll<HTMLElement>("[data-prototype-scroll]")) {
-        const saved = visit.frames.get(frame.dataset.prototypeScroll!);
+      const visit = cancelled ?? (mode === "keep" ? left.current : undefined);
+      const placeOf = (key: string) => (visit ? visit.get(key) : mode === "last" ? places.current.get(placeIn(key, screen)) : undefined);
+      const around = page !== area && placeOf("stage");
+      if (page !== area) area.scrollTo(around ? around.left * scale : 0, around ? around.top * scale : 0);
+      const place = placeOf("page") ?? { left: Number(base.dataset.scrollX) || 0, top: Number(base.dataset.scrollY) || 0 };
+      page.scrollTo(place.left * scale, place.top * scale);
+      for (const frame of base.querySelectorAll<HTMLElement>("[data-prototype-scroll]")) {
+        const saved = placeOf(matchKey(screen, frame.dataset.prototypeScroll!));
         if (saved) frame.scrollTo(saved.left, saved.top);
       }
+      opened = visitOf(area, base, screen, scale);
     } else if (last.scale !== scale) {
       const ratio = scale / last.scale;
       page.scrollTo(page.scrollLeft * ratio, page.scrollTop * ratio);
     }
     if (!cancelled && state.scrollTo && last.request !== state.scrollTo) scrollToLayer(area, state.scrollTo, scale);
-    shown.current = { step: state.step, scale, request: state.scrollTo };
+    shown.current = { step: state.step, scale, request: state.scrollTo, opened };
   }, [stage, state.step, state.scrollTo, scale]);
 
   // Capture before React unmounts the old frame, including its nested scrollers.
-  return (old: Playback) => {
+  return (old: Playback, next: Playback) => {
     const area = stage.current;
     const base = area?.querySelector<HTMLElement>("[data-playing-base]");
-    if (!area || !base || shown.current.step !== old.step) return;
-    const device = base.closest<HTMLElement>("[data-device-scroll]");
-    const frames = new Map<string, Position>();
-    for (const frame of base.querySelectorAll<HTMLElement>("[data-prototype-scroll]")) {
-      frames.set(frame.dataset.prototypeScroll!, position(frame));
+    const { step, scale, opened } = shown.current;
+    const screen = drawn.current;
+    // Only a playback that starts again has another history without a link that led to it.
+    const again = !next.motion && next.history !== old.history;
+    if (again) places.current.clear();
+    if (again || !area || !base || !screen || step !== old.step) return;
+    left.current = visitOf(area, base, screen, scale);
+    departures.current.set(old.history, left.current);
+    for (const [key, place] of left.current) {
+      const from = opened.get(key);
+      const moved = !from || [place.left - from.left, place.top - from.top].some((distance) => Math.abs(distance) * scale >= 1);
+      // As in Figma, what nobody touched has nothing to share.
+      if (moved || places.current.has(placeIn(key, screen))) places.current.set(placeIn(key, screen), place);
     }
-    visits.current[old.history.length] = {
-      page: position(device ?? area, shown.current.scale),
-      stage: device ? position(area, shown.current.scale) : undefined,
-      frames,
-    };
-    departures.current.set(old.history, visits.current[old.history.length]);
   };
 }

@@ -47,7 +47,7 @@ fn clipboard_import_preserves_three_frames_and_embedded_avatar() -> figma::Check
 fn the_prototype_files_for_figma_keep_their_subject_after_reopening() -> figma::Check {
     let folder = tempfile::tempdir()?;
     let files = figma_prototype::write_all(folder.path())?;
-    let subjects: [&[&str]; 10] = [
+    let subjects: [&[&str]; 13] = [
         &["\"CLOSE_ON_CLICK_OUTSIDE\"", "\"MANUAL\"", "overlayRelativePosition", "\"SWAP\"", "\"SOLID_COLOR\"", "\"TOP_RIGHT\""],
         &["\"VERTICAL\"", "\"HORIZONTAL\"", "\"STICKY_SCROLLS\"", "extraScrollOffset", "transitionPreserveScroll", "transitionResetScrollPosition"],
         &["\"DRAG\"", "\"MAX\"", "\"CENTER\"", "\"width\":160.0", "\"height\":60.0"],
@@ -58,6 +58,9 @@ fn the_prototype_files_for_figma_keep_their_subject_after_reopening() -> figma::
         &["\"keyCodes\":[17,75]", "\"keyCodes\":[32]"],
         &["\"CCW_90\"", "\"Segundo fluxo\""],
         &["\"PUSH_FROM_RIGHT\"", "\"durationMs\":300.0"],
+        &["\"stateManagementVersion\":1", "transitionResetScrollPosition", "transitionResetInteractiveComponents", "\"Opção no cartão\""],
+        &["\"activeModes\":{\"12:90\":\"12:93\"}", "\"SET_VARIABLE\"", "TEXT_DATA"],
+        &["\"ON_HOVER\"", "\"Alvo de dentro\"", "\"Frame sem ligação\""],
     ];
     assert_eq!(files.len(), subjects.len());
     let mut instances = 0;
@@ -78,7 +81,7 @@ fn the_prototype_files_for_figma_keep_their_subject_after_reopening() -> figma::
         instances += changes.iter().filter(|change| change["type"] == "INSTANCE").count();
     }
     // An instance that the file cannot describe would be saved as a frame.
-    assert_eq!(instances, 18);
+    assert_eq!(instances, 30);
     // What is already in the folder may have been changed in Figma.
     assert!(figma_prototype::write_all(folder.path()).is_err());
     let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/compat-prototype/new");

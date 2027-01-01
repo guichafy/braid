@@ -94,7 +94,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
     if (next.swaps !== old.swaps) swapped.current = visible.current.active;
     if (next.step !== old.step) {
       outgoing.current = visible.current.base;
-      rememberScroll(old);
+      rememberScroll(old, next);
       openers.current = [];
       restoreFocus.current = undefined;
       setClosing(undefined);
@@ -312,7 +312,7 @@ export function PrototypePlayer({ doc, startId, selectedId, pinned, besideInspec
   const target = { width: (frame?.width ?? 0) * scale, height: (frame?.height ?? 0) * scale };
   // A device keeps the same frame for both screens.
   const area = transitionArea(size, previous && !device ? scaled(previous, previousScale) : target, target);
-  const rememberScroll = usePlaybackScroll(stage, state, pending || overlayLayout.pending ? 0 : scale);
+  const rememberScroll = usePlaybackScroll(stage, state, layout, pending || overlayLayout.pending ? 0 : scale);
   useLayoutEffect(() => {
     const active = stage.current?.querySelector<HTMLElement>("[data-playing]");
     if (!active) return;

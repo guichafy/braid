@@ -413,7 +413,10 @@ fn savable(links: &[PrototypeLink], schema: &KiwiSchema) -> Option<Vec<Prototype
     }
     // A list of actions only makes sense whole. In the others, a value that the schema does not know would keep the file from being saved.
     let known = |link: &PrototypeLink| if STATEFUL.contains(&link.action.as_str()) {
-        schema.find_definition_index("PrototypeInteraction").is_some_and(|definition| holds(schema, definition, &link.source))
+        let mut source = link.source.clone();
+        // It is newer than the lists. Without it, Figma follows the older rule.
+        source.as_object_mut().map(|fields| fields.remove(STATE_RULE));
+        schema.find_definition_index("PrototypeInteraction").is_some_and(|definition| holds(schema, definition, &source))
     } else {
         encode_message(schema, "PrototypeInteraction", &link_value(link)).is_ok()
     };
@@ -562,6 +565,8 @@ pub(crate) fn set_inherited(node: &mut FigNode, inherited: bool) {
 }
 
 const KEY: &str = "prototypeInteractions";
+/// Which rule a link follows for the scroll and the variants of the screens. `keepsState` in `src/lib/prototype.ts` reads it.
+const STATE_RULE: &str = "stateManagementVersion";
 
 fn own(links: &[PrototypeLink]) -> Vec<PrototypeLink> {
     links.iter().cloned().map(|link| PrototypeLink { inherited: false, ..link }).collect()
@@ -796,7 +801,8 @@ fn link_value(link: &PrototypeLink) -> Value {
     let mut out = if link.source.is_object() {
         link.source.clone()
     } else {
-        json!({ "event": { "interactionType": link.trigger }, "actions": [{}] })
+        // As the links made in Figma since May 2023, where each screen keeps its scroll and its variants.
+        json!({ STATE_RULE: 1, "event": { "interactionType": link.trigger }, "actions": [{}] })
     };
     if let Some(id) = guid_from_string(&link.id) {
         out["id"] = id;

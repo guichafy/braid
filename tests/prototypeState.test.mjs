@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canPlay, fireAt, fireKey, hotspotsOf, inspectVariants, newLink, prototypeWarnings, releaseHeld, restoreValues, setMode, setVariable, shownFrame, shownScreen, start, stepTo, timersOf } from "../src/lib/prototype.ts";
+import { canPlay, fireAt, fireKey, follow, hotspotsOf, inspectVariants, newLink, prototypeWarnings, releaseHeld, restoreValues, setMode, setVariable, shownFrame, shownScreen, start, stepTo, timersOf } from "../src/lib/prototype.ts";
 import { displacement, variantWith } from "../src/lib/interactive.ts";
 import { enlarged } from "../src/lib/scale.ts";
 import { controlVariables, executeActions, inspectState } from "../src/lib/prototypeState.ts";
@@ -563,6 +563,27 @@ test("expressions read a variable in another mode and find a variant by its prop
   assert.equal(run(increment, set(14, variantOf(31, { Checked: text("Maybe") }))), undefined);
   screen.children[0].interactions = [link(set(10, lookup(10, text("1:22"))), set(14, variantOf(31, { Checked: alias(13) })))];
   assert.deepEqual(prototypeWarnings(screen, file), []);
+});
+
+test("an instance that follows a variable does not take the variant of another screen", () => {
+  const use = (id, bound, extra) => node(id, { name: "Switch", nodeType: "INSTANCE", instanceRef: { symbolId: "1:31" }, children: [node(id + 100, { name: "Box" })],
+    ...(bound && { variableBindings: { VARIANT_PROPERTIES: { mapValue: { values: [{ key: "Checked", value: alias(bound) }] } } } }), ...extra });
+  const file = { ...doc, internalSets: [toggles], variables: [variable(13, "sound", "BOOLEAN", false), variable(16, "light", "BOOLEAN", false)],
+    pages: [node(1, { children: [node(2, { children: [use(50, 13)] }), node(3, { children: [use(51, 16)] }), node(4, { children: [use(52)] }),
+      node(5, { activeModes: { "1:20": "1:22" }, children: [use(53, 13)] })] })] };
+  const shown = (state) => shownScreen(file, state).children[0].instanceRef.symbolId;
+  const open = (state, id) => follow(state, newLink("1:" + id), file);
+  const on = (id) => setVariable(start("1:2"), file, "1:" + id, true);
+  assert.equal(shown(on(13)), "1:32");
+  // Another variable, and the same one in another mode.
+  assert.deepEqual([3, 5].map((id) => shown(open(on(13), id))), ["1:31", "1:31"]);
+  assert.equal(shown(open(on(16), 3)), "1:32");
+  // What the person chose is shared, and stays in an instance that is bound until its variable changes.
+  const left = { ...start("1:2"), variants: { "1:50": "1:32" }, chosen: ["1:50"] };
+  for (const there of [open(left, 3), open({ ...start("1:4"), variants: { "1:52": "1:32" } }, 3)]) {
+    assert.equal(shown(there), "1:32");
+    assert.ok(there.chosen.includes("1:51"));
+  }
 });
 
 test("an instance shows the variant that its variables ask for, with its own changes", () => {
