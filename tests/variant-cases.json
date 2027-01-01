@@ -46,6 +46,21 @@
       "expected": { "children": [{ "text": { "characters": "Sair", "fontSize": 14, "textAlign": "CENTER" } }] }
     },
     {
+      "name": "an instance enlarged by the scale tool enlarges what comes from the variant",
+      "from": { "id": "1:11", "cornerRadius": 4, "children": [
+        { "id": "1:12", "name": "Rótulo", "nodeType": "TEXT", "x": 10, "y": 8, "width": 60, "height": 20 }
+      ] },
+      "to": { "id": "1:21", "cornerRadius": 8, "width": 120, "children": [
+        { "id": "1:22", "name": "Rótulo", "nodeType": "TEXT", "x": 20, "y": 8, "width": 60, "height": 20, "text": { "fontSize": 16 } }
+      ] },
+      "instance": { "x": 7, "width": 150, "height": 60, "cornerRadius": 6, "instanceRef": { "scaleFactor": 1.5 }, "children": [
+        { "id": "1:32", "name": "Rótulo", "nodeType": "TEXT", "x": 15, "y": 12, "width": 90, "height": 30, "text": { "fontSize": 18, "characters": "Pix" } }
+      ] },
+      "expected": { "x": 7, "width": 180, "height": 60, "cornerRadius": 12, "instanceRef": { "scaleFactor": 1.5 }, "children": [
+        { "name": "Rótulo", "x": 30, "y": 12, "width": 90, "height": 30, "text": { "fontSize": 24, "characters": "Pix" } }
+      ] }
+    },
+    {
       "name": "line height and letter spacing that are a proportion follow the font size of the variant",
       "from": { "id": "1:11", "children": [
         { "id": "1:12", "name": "Rótulo", "nodeType": "TEXT", "text": { "lineHeight": 18, "lineHeightRatio": 1.5, "letterSpacing": 1.2, "letterSpacingRatio": 0.1 } }

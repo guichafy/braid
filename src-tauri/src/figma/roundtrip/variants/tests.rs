@@ -501,6 +501,144 @@ fn an_instance_nobody_edited_changes_only_the_older_links_that_its_component_out
     assert_eq!(raw_change(&after, SECOND)["symbolData"]["uniformScaleFactor"], 2.0);
 }
 
+/// As in a file saved by Figma: the instance has its final size, and the layout only brings the letters.
+#[test]
+fn a_scaled_instance_shows_enlarged_layers_that_still_follow_the_component() {
+    for scale in [2.0, f64::from(1.3_f32)] {
+        let mut changes = nested();
+        changes[1]["size"] = json!({ "x": 20.0, "y": 10.0 });
+        changes[1]["transform"]["m02"] = json!(14.4_f32);
+        changes[1]["cornerRadius"] = json!(4.0);
+        changes[1]["strokeWeight"] = json!(1.0);
+        let words = json!({ "guidPath": { "guids": [key(TITLE)] }, "textData": { "characters": "Dois" }, "fontSize": 11.0 });
+        let letters = json!({ "guidPath": { "guids": [key(TITLE)] }, "derivedTextData": { "layoutSize": { "x": 200.0, "y": 100.0 } } });
+        let mut using = of(CARD, json!([words]));
+        using["symbolData"]["uniformScaleFactor"] = json!(scale);
+        using["derivedSymbolData"] = json!([letters]);
+        using["size"] = json!({ "x": 100.0 * scale, "y": 50.0 * scale });
+        changes.push(change("5:40", "0:1", "INSTANCE", "Ampliado", using));
+        let (mut doc, raw) = file(changes);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-4;
+        let card = node(&doc, "5:40").clone();
+        let [photo, title] = [card.children[0].clone(), card.children[1].clone()];
+        for (shown, component) in [(photo.x, 14.4), (photo.width, 20.0), (photo.corner_radius, 4.0), (photo.stroke_weight, 1.0), (title.width, 100.0),
+            (title.text.as_ref().unwrap().font_size, 11.0), (card.width, 100.0)] {
+            assert!(near(shown, component * scale), "{shown} is not {component} by {scale}");
+        }
+
+        // Editing something else writes no measure, and the copy has the size of the original when Figma enlarges it.
+        let mut edited = apply(&mut doc, vec![
+            update(&title.id, NodePatch { opacity: Some(0.5), ..Default::default() }),
+            EditorOp::DuplicateNodes { node_ids: vec!["5:40".into()], offset_x: None, offset_y: None },
+        ]);
+        let copy = edited.iter().find(|id| node(&doc, id).node_type == "INSTANCE").unwrap().clone();
+        let (opened, after) = open(&save(&doc, &raw, &edited));
+        for id in ["5:40", &copy] {
+            let saved = &raw_change(&after, id)["symbolData"];
+            assert_eq!(saved["uniformScaleFactor"], scale, "{id}");
+            let edits = saved["symbolOverrides"].as_array().unwrap();
+            assert_eq!(edits.len(), 1, "{id}: {edits:?}");
+            assert_eq!((&edits[0]["fontSize"], &edits[0]["opacity"], edits[0].get("size")), (&json!(11.0), &json!(0.5), None), "{id}");
+            let again = &node(&opened, id).children[0];
+            let box_of = |layer: &FigNode| [layer.x, layer.width, layer.height, layer.corner_radius, layer.stroke_weight];
+            assert!(box_of(again).into_iter().zip(box_of(&photo)).all(|(a, b)| near(a, b)), "{id}: {again:?}");
+        }
+
+        // A size chosen on the screen goes to the override in the measure of the component.
+        let patch = NodePatch { text: Some(TextPatch { font_size: Some(30.0 * scale), ..Default::default() }), ..Default::default() };
+        edited.extend(apply(&mut doc, vec![update(&title.id, patch), update(PHOTO, NodePatch { corner_radius: Some(6.0), ..Default::default() })]));
+        let (opened, after) = open(&save(&doc, &raw, &edited));
+        assert_eq!(raw_change(&after, "5:40")["symbolData"]["symbolOverrides"][0]["fontSize"], 30.0);
+        for (when, doc) in [("in memory", &doc), ("saved", &opened)] {
+            let card = node(doc, "5:40");
+            assert!(near(card.children[0].corner_radius, 6.0 * scale), "{when}: {}", card.children[0].corner_radius);
+            assert!(near(card.children[1].text.as_ref().unwrap().font_size, 30.0 * scale), "{when}");
+        }
+    }
+}
+
+/// An icon that someone enlarged inside a component, in an instance of this component that is enlarged too.
+#[test]
+fn scales_of_nested_instances_add_up() {
+    let mut changes = nested();
+    changes[5]["symbolData"]["uniformScaleFactor"] = json!(3.0);
+    changes[6]["symbolData"]["uniformScaleFactor"] = json!(2.0);
+    let (mut doc, raw) = file(changes);
+    let size = |doc: &ParsedFigDocument, id: &str| node(doc, id).children[1].children[1].text.as_ref().unwrap().font_size;
+    let second = |doc: &ParsedFigDocument| [size(doc, USE), node(doc, LIST).children[1].children[1].text.as_ref().unwrap().font_size];
+    assert_eq!(second(&doc), [72.0, 36.0]);
+    assert_eq!(node(&doc, USE).children[0].children[1].text.as_ref().unwrap().font_size, 24.0);
+
+    let title = node(&doc, USE).children[1].children[1].id.clone();
+    let patch = NodePatch { text: Some(TextPatch { font_size: Some(60.0), ..Default::default() }), ..Default::default() };
+    let edited = apply(&mut doc, vec![update(&title, patch)]);
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!(second(&opened), [60.0, 36.0]);
+    let edits = raw_change(&after, USE)["symbolData"]["symbolOverrides"].as_array().unwrap().clone();
+    let path = json!([key(SECOND), key(TITLE)]);
+    assert_eq!(edits.iter().find(|edit| edit["guidPath"]["guids"] == path).unwrap()["fontSize"], 10.0);
+    // The component of both follows too.
+    let patch = NodePatch { text: Some(TextPatch { font_size: Some(13.0), ..Default::default() }), ..Default::default() };
+    apply(&mut doc, vec![update(TITLE, patch)]);
+    assert_eq!(second(&doc), [60.0, 39.0]);
+    assert_eq!(node(&doc, USE).children[0].children[1].text.as_ref().unwrap().font_size, 26.0);
+}
+
+fn faded(id: &str, opacity: f64) -> EditorOp {
+    update(id, NodePatch { opacity: Some(opacity), ..Default::default() })
+}
+
+#[test]
+fn the_look_of_an_enlarged_instance_inside_another_stays_after_each_save() {
+    let mut changes = nested();
+    changes[5]["symbolData"]["uniformScaleFactor"] = json!(2.0);
+    let (mut doc, mut raw) = file(changes);
+    let inner = node(&doc, USE).children[1].id.clone();
+    let mut edited = apply(&mut doc, vec![update(&inner, NodePatch { corner_radius: Some(20.0), stroke_weight: Some(8.0), ..Default::default() })]);
+    for opacity in [0.9, 0.8, 0.7] {
+        edited.extend(apply(&mut doc, vec![faded(USE, opacity)]));
+        (doc, raw) = open(&save(&doc, &raw, &edited));
+        let second = &node(&doc, USE).children[1];
+        assert_eq!((second.corner_radius, second.stroke_weight), (20.0, 8.0), "opacity {opacity}");
+        edited.clear();
+    }
+}
+
+#[test]
+fn a_detached_instance_passes_its_scale_on() {
+    let mut changes = nested();
+    changes[6]["symbolData"]["uniformScaleFactor"] = json!(2.0);
+    let (mut doc, raw) = file(changes);
+    let size = |doc: &ParsedFigDocument| node(doc, USE).children[0].children[1].text.as_ref().unwrap().font_size;
+    let mut edited = apply(&mut doc, vec![EditorOp::DetachInstance { node_id: USE.into() }]);
+    let (mut opened, _) = open(&save(&doc, &raw, &edited));
+    for doc in [&mut doc, &mut opened] {
+        assert_eq!((node(doc, USE).node_type.as_str(), size(doc)), ("FRAME", 24.0));
+        let patch = NodePatch { text: Some(TextPatch { font_size: Some(13.0), ..Default::default() }), ..Default::default() };
+        edited = apply(doc, vec![update(TITLE, patch)]);
+        assert_eq!(size(doc), 26.0, "{edited:?}");
+    }
+}
+
+#[test]
+fn a_scaled_instance_follows_the_place_of_the_layers_after_a_save() {
+    for (scale, inside) in [(1.3, 1.0), (1.37, 1.0), (1.3, 1.37)] {
+        let mut changes = nested();
+        changes[1]["size"] = json!({ "x": 21.0, "y": 11.0 });
+        changes[1]["transform"]["m02"] = json!(10.7_f32);
+        changes[4]["symbolData"]["uniformScaleFactor"] = json!(inside);
+        changes[6]["symbolData"]["uniformScaleFactor"] = json!(scale);
+        let (mut doc, raw) = file(changes);
+        let edited = apply(&mut doc, vec![faded(USE, 0.9)]);
+        let (mut doc, _) = open(&save(&doc, &raw, &edited));
+        apply(&mut doc, vec![update(PHOTO, NodePatch { x: Some(3.0), width: Some(40.0), ..Default::default() })]);
+        let photo = &node(&doc, USE).children[0].children[0];
+        for (shown, component) in [(photo.x, 3.0), (photo.width, 40.0)] {
+            assert!((shown - component * scale * inside).abs() < 1e-4, "{shown} is not {component} by {scale} and {inside}");
+        }
+    }
+}
+
 #[test]
 fn line_height_follows_the_unit_figma_saved() {
     let text = |id: &str, height: Value| change(id, "0:1", "TEXT", "Texto", json!({

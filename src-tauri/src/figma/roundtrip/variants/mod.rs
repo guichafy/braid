@@ -4,6 +4,7 @@ use super::*;
 use crate::figma::compat::{bytes_to_hex, get_braid_plugin_data, sha1_bytes};
 use crate::figma::parser::{parse_paints, TextStyle};
 use crate::figma::prototype::PrototypeLink;
+use crate::figma::scale;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -69,11 +70,16 @@ struct Pair<'a> {
     nested: bool,
     /// The same layer in the component that it belongs to, however deep.
     source: &'a FigNode,
-    base: &'a FigNode,
+    /// In the measures of the component, like an override.
+    base: FigNode,
     /// Another component when the nested instance was swapped.
-    look: &'a FigNode,
+    look: FigNode,
     child: &'a FigNode,
+    /// `child` in the measures of the component.
+    own: FigNode,
 }
+
+type Layers<'a> = (&'a [FigNode], f64);
 
 /// Pair the layers of an instance with the ones of its component. Lists of different sizes are
 /// left out, because a shifted pair would write the change of one layer into another.
@@ -98,18 +104,19 @@ impl<'a> Pairing<'a, '_> {
     fn links(&self, pair: &Pair) -> [Vec<PrototypeLink>; 2] {
         // A nested instance may have an older link of its own over a component in the current format.
         let symbol = (self.component)(pair.child).filter(|_| pair.nested).unwrap_or(pair.source);
-        [pair.base, pair.child].map(|layer| {
+        [&pair.base, pair.child].map(|layer| {
             prototype::adopt(&prototype::adopt(&layer.interactions, &pair.source.interactions), &symbol.interactions)
         })
     }
 
     fn layers(&self, master: &'a FigNode, instance: &'a FigNode) -> Vec<Pair<'a>> {
         let mut out = Vec::new();
-        self.walk(&master.children, &master.children, &instance.children, &[], &mut out);
+        self.walk(&master.children, (&master.children, 1.), (&instance.children, scale::of(instance)), &[], &mut out);
         out
     }
 
-    fn walk(&self, keys: &'a [FigNode], base: &'a [FigNode], children: &'a [FigNode], prefix: &[Value], out: &mut Vec<Pair<'a>>) {
+    /// The layers of the component and of the instance come with how much they are enlarged.
+    fn walk(&self, keys: &'a [FigNode], (base, was): Layers<'a>, (children, is): Layers<'a>, prefix: &[Value], out: &mut Vec<Pair<'a>>) {
         if keys.len() != base.len() || base.len() != children.len() {
             return;
         }
@@ -119,11 +126,16 @@ impl<'a> Pairing<'a, '_> {
             let nested = (self.nested)(source);
             let symbol = if nested { (self.component)(child) } else { None };
             let swapped = symbol.filter(|_| symbol_of(child) != symbol_of(base));
-            out.push(Pair { path: path.clone(), nested, source, base, look: swapped.unwrap_or(base), child });
+            let (within, inside) = (was * scale::of(base), is * scale::of(child));
+            let plain = scale::in_component(base, was, &[source]);
+            let look = swapped.map_or_else(|| plain.clone(), |symbol| scale::enlarged(symbol, scale::of(child)));
+            let own = scale::in_component(child, is, &[&plain, &look]);
+            out.push(Pair { path: path.clone(), nested, source, base: plain, look, child, own });
+            let base = swapped.map_or((&base.children[..], within), |symbol| (&symbol.children, 1.));
             match symbol {
-                Some(symbol) => self.walk(&symbol.children, &swapped.unwrap_or(base).children, &child.children, &path, out),
+                Some(symbol) => self.walk(&symbol.children, base, (&child.children, inside), &path, out),
                 None if nested => {}
-                None => self.walk(&source.children, &base.children, &child.children, prefix, out),
+                None => self.walk(&source.children, base, (&child.children, inside), prefix, out),
             }
         }
     }
@@ -149,6 +161,9 @@ const CORNERS: [&str; 5] = [
     "rectangleBottomLeftCornerRadius",
     "rectangleBottomRightCornerRadius",
 ];
+
+/// Measures that the editor does not write, and that an override has in another scale than the instance.
+const MEASURES: [&str; 7] = ["dashPattern", "minSize", "maxSize", "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight"];
 
 /// Auto Layout of the layer itself, not its place in the parent.
 const STACK: [&str; 11] = [
@@ -585,6 +600,8 @@ fn bind<'a>(
     schema: &KiwiSchema,
 ) {
     let symbol = (pairing.symbol)(master);
+    let scale = scale::of(instance);
+    let own = scale::in_component(instance, scale, &[master]);
     prototype::write_settings(change.as_object_mut().unwrap(), Some(&master.playback), &instance.playback, schema);
     // Overrides of another component would point to layers that no longer exist.
     let same_component = change["symbolData"]["symbolID"] == symbol;
@@ -613,25 +630,25 @@ fn bind<'a>(
     let unread = unread_styles(&root, master, instance);
     // Figma reads these fields from the override, so an edit has to reach it as well.
     for (key, value) in root.as_object_mut().unwrap() {
-        if key == "guidPath" || prototype::is_link_field(key) {
+        if key == "guidPath" || prototype::is_link_field(key) || scale != 1. && MEASURES.contains(&key.as_str()) {
             continue;
         }
         if let Some(current) = change.get(key) {
             *value = current.clone();
         }
     }
-    if instance.stroke_weight != master.stroke_weight {
-        root["strokeWeight"] = json!(instance.stroke_weight);
+    if own.stroke_weight != master.stroke_weight {
+        root["strokeWeight"] = json!(own.stroke_weight);
     }
-    if instance.width != master.width || instance.height != master.height {
-        root["size"] = json!({"x":instance.width,"y":instance.height});
+    if own.width != master.width || own.height != master.height {
+        root["size"] = json!({"x":own.width,"y":own.height});
     }
-    if instance.corner_radius != master.corner_radius {
+    if own.corner_radius != master.corner_radius {
         for key in CORNERS {
-            root[key] = json!(instance.corner_radius);
+            root[key] = json!(own.corner_radius);
         }
     }
-    write_look(root.as_object_mut().unwrap(), master, instance, schema, pairing.saving);
+    write_look(root.as_object_mut().unwrap(), master, &own, schema, pairing.saving);
     prototype::write_settings(root.as_object_mut().unwrap(), Some(&master.playback), &instance.playback, schema);
     if pairing.saving {
         root.as_object_mut().unwrap().extend(unread);
@@ -652,7 +669,7 @@ fn bind<'a>(
         }
     }
     if let (Some(label), Some(_)) = (centered_label(instance), centered_label(master)) {
-        let margin = ((instance.width - label.width) / 2.).max(0.);
+        let margin = ((instance.width - label.width) / 2. / scale).max(0.);
         if margin > 0. {
             root["stackHorizontalPadding"] = json!(margin);
             root["stackPaddingRight"] = json!(margin);
@@ -666,19 +683,18 @@ fn bind<'a>(
     let mut replaced = Vec::new();
     for pair in pairing.layers(master, instance) {
         let [inherited, links] = pairing.links(&pair);
-        let Pair { path, nested, base, look, child, .. } = pair;
+        let Pair { path, nested, base, look, child, own, .. } = pair;
         let path = json!({ "guids": path });
         let mut edit = take(path.clone(), &[]);
-        let size = json!({ "x": child.width, "y": child.height });
-        let shows = |entry: &Value| {
-            (entry["size"]["x"].as_f64(), entry["size"]["y"].as_f64()) == (Some(child.width), Some(child.height))
+        let shows = |entry: &Value, layer: &FigNode| {
+            (entry["size"]["x"].as_f64(), entry["size"]["y"].as_f64()) == (Some(layer.width), Some(layer.height))
         };
         // Keep the outlines and glyphs Figma calculated while they still fit the layer.
         let saved = laid_out.iter().find(|entry| entry["guidPath"] == path);
-        let resolved = saved.is_some_and(|entry| shows(entry));
+        let resolved = saved.is_some_and(|entry| shows(entry, child));
         let mut layout = saved.filter(|entry| resolved || entry.get("size").is_none()).cloned()
             .unwrap_or_else(|| json!({ "guidPath": path }));
-        layout["size"] = size.clone();
+        layout["size"] = json!({ "x": child.width, "y": child.height });
         let placed = Placement::of(child);
         let shown = Placement::read(layout.get("transform"), child.width, child.height);
         // The angle read from the file is rounded, so the saved matrix stays while it is the same.
@@ -688,7 +704,7 @@ fn bind<'a>(
                 layout["transform"][key] = json!(value);
             }
         }
-        if let Some(text) = &child.text {
+        if let Some(text) = &own.text {
             let current = edit["textData"]["characters"].as_str().or(base.text.as_ref().map(|t| t.characters.as_str()));
             let same = current == Some(text.characters.as_str());
             // The saved text may carry styles for parts of it.
@@ -714,25 +730,25 @@ fn bind<'a>(
         }
         let fields = edit.as_object_mut().unwrap();
         prototype::write_override(fields, &inherited, &links, schema);
-        write_look(fields, look, child, schema, pairing.saving);
+        write_look(fields, &look, &own, schema, pairing.saving);
         prototype::write_settings(fields, Some(&base.playback), &child.playback, schema);
-        write_identity(fields, base, child);
-        write_grid_and_control(fields, child, Some(base), schema);
+        write_identity(fields, &base, child);
+        write_grid_and_control(fields, &own, Some(&base), schema);
         let before = fields.get("overriddenSymbolID").cloned();
-        match (pairing.component)(child).filter(|_| nested && symbol_of(child) != symbol_of(base)) {
+        match (pairing.component)(child).filter(|_| nested && symbol_of(child) != symbol_of(&base)) {
             Some(other) => fields.insert("overriddenSymbolID".into(), (pairing.symbol)(other)),
             None => fields.remove("overriddenSymbolID"),
         };
         if fields.get("overriddenSymbolID") != before.as_ref() {
             replaced.push(path["guids"].clone());
         }
-        let same_size = child.width == base.width && child.height == base.height;
-        if !shows(&edit) {
+        let same_size = own.width == base.width && own.height == base.height;
+        if !shows(&edit, &own) {
             // A size that Figma calculated must not become a fixed size.
             if same_size || (pairing.saving && resolved) || centered_label(master).is_some() {
                 edit.as_object_mut().unwrap().remove("size");
             } else {
-                edit["size"] = size;
+                edit["size"] = json!({ "x": own.width, "y": own.height });
             }
         }
         if edit.as_object().unwrap().len() > 1 {
@@ -1067,7 +1083,10 @@ const PAGE_LAYERS: usize = 60_000;
 /// The hidden library has its own limit, so that a large kit does not leave the screens empty.
 const LIBRARY_LAYERS: usize = 20_000;
 
-type Edits<'a> = HashMap<String, Vec<&'a Value>>;
+/// Each one says if it comes from the layout, which has the size on the screen and not the one of the component.
+type Edits<'a> = HashMap<String, Vec<(&'a Value, bool)>>;
+/// The changes of an instance, the path that leads to the layer, and how much the layer is enlarged since there.
+type Around<'a> = (&'a Edits<'a>, String, f64);
 
 fn path_key(guids: &Value) -> Option<String> {
     let ids: Option<Vec<_>> = guids.as_array()?.iter().map(guid_value_to_string).collect();
@@ -1076,10 +1095,10 @@ fn path_key(guids: &Value) -> Option<String> {
 
 fn edits_of(change: &Value) -> Edits<'_> {
     let mut out = Edits::new();
-    for list in [&change["symbolData"]["symbolOverrides"], &change["derivedSymbolData"]] {
+    for (list, laid_out) in [(&change["symbolData"]["symbolOverrides"], false), (&change["derivedSymbolData"], true)] {
         for edit in list.as_array().into_iter().flatten() {
             if let Some(path) = path_key(&edit["guidPath"]["guids"]) {
-                out.entry(path).or_default().push(edit);
+                out.entry(path).or_default().push((edit, laid_out));
             }
         }
     }
@@ -1139,7 +1158,7 @@ impl Expander<'_> {
 
     /// `outer` holds the changes made by the instances around this one, from the closest to the
     /// farthest, each with the path that leads here. The farthest has the last word.
-    fn open_instance(&mut self, node: &mut FigNode, change: &Value, outer: &[(&Edits, String)]) {
+    fn open_instance(&mut self, node: &mut FigNode, change: &Value, outer: &[Around]) {
         let Some(id) = symbol_of(node).map(str::to_owned) else { return };
         let Some(symbol) = self.raw.get(&id).copied().filter(|c| c["type"] == "SYMBOL") else { return };
         if self.open.contains(&id) {
@@ -1151,7 +1170,8 @@ impl Expander<'_> {
             self.closed += usize::from(self.children.contains_key(&id));
             return;
         }
-        let Some(master) = (self.read)(&id, symbol) else { return };
+        let scale = scale::of(node);
+        let Some(master) = (self.read)(&id, symbol).map(|master| scale::enlarged(&master, scale)) else { return };
         node.component_key = master.component_key.clone().or(node.component_key.take().filter(|_| !in_set));
         node.variant_properties = master.variant_properties.clone();
         if change.get("cornerRadius").is_none() {
@@ -1198,11 +1218,15 @@ impl Expander<'_> {
             node.vector_paths = master.vector_paths.clone();
         }
         let own = edits_of(change);
-        let edits: Vec<(&Edits, String)> = std::iter::once((&own, String::new())).chain(outer.iter().cloned()).collect();
+        let outer = outer.iter().map(|(list, path, around)| (*list, path.clone(), around * scale));
+        let edits: Vec<Around> = std::iter::once((&own, String::new(), scale)).chain(outer).collect();
         let mut texts = HashMap::new();
         self.open.push(id.clone());
         node.children = self.layers(&id, &edits, &mut texts);
         self.open.pop();
+        if scale != 1. {
+            node.children.iter_mut().for_each(|child| *child = scale::enlarged(child, scale));
+        }
         let node = &mut **node;
         if let Some(link) = &mut node.instance_ref {
             link.component_key.clone_from(&node.component_key);
@@ -1222,18 +1246,23 @@ impl Expander<'_> {
         }
     }
 
-    fn layers(&mut self, parent: &str, edits: &[(&Edits, String)], texts: &mut HashMap<String, Value>) -> Vec<FigNode> {
+    fn layers(&mut self, parent: &str, edits: &[Around], texts: &mut HashMap<String, Value>) -> Vec<FigNode> {
         let ids = self.children.get(parent).map(Vec::as_slice).unwrap_or_default();
         ids.iter().filter_map(|(_, id)| self.layer(id, edits, texts)).collect()
     }
 
-    fn layer(&mut self, id: &str, edits: &[(&Edits, String)], texts: &mut HashMap<String, Value>) -> Option<FigNode> {
+    fn layer(&mut self, id: &str, edits: &[Around], texts: &mut HashMap<String, Value>) -> Option<FigNode> {
         let source = *self.raw.get(id)?;
         let key = guid_value_to_string(source.get("overrideKey").unwrap_or(&source["guid"]))?;
         let mut change = source.clone();
-        for (list, prefix) in edits {
-            for edit in list.get(&format!("{prefix}{key}")).into_iter().flatten() {
-                self.apply(&mut change, edit);
+        // An outline of the layout is already enlarged.
+        let mut drawn = 1.;
+        for (list, prefix, scale) in edits {
+            for (edit, laid_out) in list.get(&format!("{prefix}{key}")).into_iter().flatten() {
+                self.apply(&mut change, edit, if *laid_out { *scale } else { 1. });
+                if edit.get("fillGeometry").or(edit.get("strokeGeometry")).is_some() {
+                    drawn = if *laid_out { *scale } else { 1. };
+                }
                 if let Some(text) = edit["textData"]["characters"].as_str() {
                     texts.insert(source["name"].as_str().unwrap_or("Layer").into(), json!(text));
                 }
@@ -1244,10 +1273,13 @@ impl Expander<'_> {
             change.as_object_mut().and_then(|change| change.remove("fillGeometry"));
         }
         let mut node = (self.read)(id, &change)?;
+        if drawn != 1. {
+            scale::enlarge_paths(&mut node, 1. / drawn);
+        }
         prototype::set_inherited(&mut node, true);
-        for (i, (list, prefix)) in edits.iter().enumerate() {
+        for (i, (list, prefix, _)) in edits.iter().enumerate() {
             let component = node.interactions.clone();
-            for edit in list.get(&format!("{prefix}{key}")).into_iter().flatten() {
+            for (edit, _) in list.get(&format!("{prefix}{key}")).into_iter().flatten() {
                 if prototype::changes_links(&component, edit) {
                     node.interactions = prototype::resolve(&component, edit);
                     // Only the instance on the page owns its changes. The others belong to a component.
@@ -1257,33 +1289,37 @@ impl Expander<'_> {
             }
         }
         if change["type"] == "INSTANCE" {
-            let inner: Vec<_> = edits.iter().map(|(list, prefix)| (*list, format!("{prefix}{key}/"))).collect();
+            let inner: Vec<_> = edits.iter().map(|(list, prefix, scale)| (*list, format!("{prefix}{key}/"), *scale)).collect();
             self.open_instance(&mut node, &change, &inner);
         } else {
             node.children = self.layers(id, edits, texts);
         }
         crate::figma::parser::sync_visible_texts(&mut node, source);
         self.opened += 1;
-        let outermost = edits.last().map_or("", |(_, prefix)| prefix);
+        let outermost = edits.last().map_or("", |(_, prefix, _)| prefix);
         let path = format!("{}/{outermost}{key}", self.root);
         node.id = (0..).map(|attempt| crate::figma::parser::instance_layer_id(&path, attempt))
             .find(|id| !self.raw.contains_key(id) && self.used.insert(id.clone()))?;
         Some(node)
     }
 
-    fn apply(&self, change: &mut Value, edit: &Value) {
+    /// `scale` is how much bigger the measures of the edit are than the ones of the component.
+    fn apply(&self, change: &mut Value, edit: &Value, scale: f64) {
         // Another component brings its own look. The rest of the instance stays.
         let swapped = guid_value_to_string(&edit["overriddenSymbolID"]).and_then(|id| self.raw.get(&id));
         if let Some(symbol) = swapped.filter(|_| change["type"] == "INSTANCE") {
+            // The instance takes these from its component when it opens, in its own scale.
             for key in ["fillPaints", "strokePaints", "styleIdForFill", "styleIdForStrokeFill",
                 "inheritFillStyleID", "inheritFillStyleIDForBackground", "inheritFillStyleIDForStroke",
-                "strokeWeight", "effects", "opacity", "blendMode",
-                "rectangleCornerRadiiIndependent", "frameMaskDisabled"].iter().chain(&CORNERS).chain(&STACK)
+                "strokeWeight", "effects", "rectangleCornerRadiiIndependent", "frameMaskDisabled"].iter().chain(&CORNERS).chain(&STACK)
             {
-                match symbol.get(*key) {
-                    Some(value) => change[*key] = value.clone(),
+                change.as_object_mut().unwrap().remove(*key);
+            }
+            for key in ["opacity", "blendMode"] {
+                match symbol.get(key) {
+                    Some(value) => change[key] = value.clone(),
                     None => {
-                        change.as_object_mut().unwrap().remove(*key);
+                        change.as_object_mut().unwrap().remove(key);
                     }
                 }
             }
@@ -1306,6 +1342,17 @@ impl Expander<'_> {
                 "textData" if value["characters"].is_null() => {
                     for (field, value) in value.as_object().into_iter().flatten() {
                         change["textData"][field] = value.clone();
+                    }
+                }
+                "size" | "transform" if scale != 1. => {
+                    let was = std::mem::replace(&mut change[key], value.clone());
+                    for (field, measure) in change[key].as_object_mut().into_iter().flatten() {
+                        if let Some(number) = measure.as_f64().filter(|_| matches!(field.as_str(), "x" | "y" | "m02" | "m12")) {
+                            let number = number / scale;
+                            // The one of the component, when only the rounding tells them apart, so that the layer still follows it.
+                            let same = was[field].as_f64().filter(|was| scale::rounds_to(number, *was));
+                            *measure = json!(same.unwrap_or(number));
+                        }
                     }
                 }
                 _ => change[key] = value.clone(),

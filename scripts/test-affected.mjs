@@ -38,7 +38,7 @@ const areas = [
   [/^src-tauri\/src\/prompt_tests\.rs$/, [], "prompt_tests"],
   [/^tests\/variant-cases\.json$/, [], "figma"],
   [/\.md$|^(docs\/assets\/|\.agents\/|tests\/[^/]+\.test\.mjs$|scripts\/[^/]+\.mjs$)/, []],
-  [/^src\/(prototype\/|lib\/(interactive|presentation|prototype|prototypeActions|prototypeEdges|prototypeState)\.ts$)/, ["prototype", "interactive", "grid-prototype", "html-export"]],
+  [/^src\/(prototype\/|lib\/(interactive|presentation|prototype|prototypeActions|prototypeEdges|prototypeState|scale)\.ts$)/, ["prototype", "interactive", "grid-prototype", "html-export"]],
   [/^src\/canvas\/exporter\.ts$/, ["rendering", "masks", "tiles", "grid-renderers", "html-export"]],
   [/^src\/(canvas\/|lib\/(fonts|figImages|figmaGeometry|textLayout)\.ts$)/, ["rendering", "masks", "tiles", "grid-renderers"]],
   [/^src\/(editor\/|lib\/layerTree\.ts$)/, ["layers", "design-panel", "grid-renderers", "grid-prototype", "save-fig", "unsaved"]],

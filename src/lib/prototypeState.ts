@@ -1,6 +1,7 @@
 import type { FigNode, Paint, PrototypeLink, RawFigmaVariable, RgbaColor, TextStyle, VariableMode } from "../types";
 import { materialize, modesOf, own, variantLike, variantProperty, variantsDiffer, variantWith, type Components, type Variants } from "./interactive.ts";
 import type { Playback } from "./prototype.ts";
+import { scaleOf } from "./scale.ts";
 
 type Scalar = string | number | boolean;
 export type Kiwi = Record<string, unknown>;
@@ -603,12 +604,13 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
     return materialize(node, doc, { ...variants, [node.id]: variant });
   }
   /** `drawn` has the modes that the values of the file came with, which are the ones of the component in a variant that was swapped. */
-  function visit(source: FigNode, inherited: Record<string, string>, drawn: Record<string, string>): FigNode {
+  function visit(source: FigNode, inherited: Record<string, string>, drawn: Record<string, string>, around: number): FigNode {
     const merged = (modes: Record<string, string>) => (source.activeModes ? { ...modes, ...source.activeModes } : modes);
     const modes = merged(inherited);
     const node = inBoundVariant(source, modes);
     const saved = node !== source || Object.hasOwn(variants, node.id) ? modesOf(doc, node.instanceRef?.symbolId) : merged(drawn);
-    const children = node.children.map((child) => visit(child, modes, saved));
+    const scale = around * scaleOf(node);
+    const children = node.children.map((child) => visit(child, modes, saved, scale));
     const bindings = node.variableBindings ?? {};
     const names = Object.entries(node.boundVariables ?? {});
     // Most layers have no variables, and the ones that stay the same keep their measures.
@@ -628,6 +630,11 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
       const found = value(field);
       return finite(found) ? Math.max(min, found) : undefined;
     };
+    /** A variable has the measure of the component. */
+    const measure = (field: string, min: number) => {
+      const found = number(field, min);
+      return found && found * scale;
+    };
     const paint = (list: string, field: string) => (p: Paint, index: number) => {
       const color = colorOf(read(refOf(bindings[`${list}/${index}`], p.boundVariable) ?? refs.get(field)));
       return color ? { ...p, color } : p;
@@ -638,21 +645,21 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
     const opacity = number("opacity", 0);
     // A variable counts the opacity from 0 to 100.
     if (opacity !== undefined) next.opacity = Math.min(1, opacity / 100);
-    next.width = number("width", 1) ?? next.width;
-    next.height = number("height", 1) ?? next.height;
-    next.strokeWeight = number("strokeweight", 0) ?? next.strokeWeight;
-    const radius = number("cornerradius", 0);
+    next.width = measure("width", 1) ?? next.width;
+    next.height = measure("height", 1) ?? next.height;
+    next.strokeWeight = measure("strokeweight", 0) ?? next.strokeWeight;
+    const radius = measure("cornerradius", 0);
     if (radius !== undefined) Object.assign(next, { cornerRadius: radius, cornerRadii: null });
-    const corners = ["topleft", "topright", "bottomright", "bottomleft"].map((corner) => number(`rectangle${corner}cornerradius`, 0));
+    const corners = ["topleft", "topright", "bottomright", "bottomleft"].map((corner) => measure(`rectangle${corner}cornerradius`, 0));
     if (corners.some((corner) => corner !== undefined)) {
       next.cornerRadii = corners.map((corner, i) => corner ?? next.cornerRadii?.[i] ?? next.cornerRadius) as FigNode["cornerRadii"];
     }
     const layout = next.autoLayout;
     if (layout) {
       next.autoLayout = {
-        ...layout, spacing: number("itemspacing", 0) ?? layout.spacing,
-        paddingTop: number("paddingtop", 0) ?? layout.paddingTop, paddingRight: number("paddingright", 0) ?? layout.paddingRight,
-        paddingBottom: number("paddingbottom", 0) ?? layout.paddingBottom, paddingLeft: number("paddingleft", 0) ?? layout.paddingLeft,
+        ...layout, spacing: measure("itemspacing", 0) ?? layout.spacing,
+        paddingTop: measure("paddingtop", 0) ?? layout.paddingTop, paddingRight: measure("paddingright", 0) ?? layout.paddingRight,
+        paddingBottom: measure("paddingbottom", 0) ?? layout.paddingBottom, paddingLeft: measure("paddingleft", 0) ?? layout.paddingLeft,
       };
     }
     const text = next.text;
@@ -663,7 +670,7 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
       if (characters !== undefined && String(characters) !== text.characters) {
         Object.assign(edits, { characters: String(characters), styledSegments: segmentsFor(text, String(characters)) });
       }
-      const fontSize = number("fontsize", 1);
+      const fontSize = measure("fontsize", 1);
       if (fontSize !== undefined) {
         edits.fontSize = fontSize;
         if (text.lineHeightRatio != null) edits.lineHeight = Math.round(text.lineHeightRatio * fontSize * 100) / 100;
@@ -671,15 +678,15 @@ export function applyLocalState(root: FigNode, doc: Components, state?: LocalSta
       }
       const fontWeight = number("fontweight", 1);
       if (fontWeight !== undefined) edits.fontWeight = Math.min(1000, fontWeight);
-      const lineHeight = number("lineheight", 0);
+      const lineHeight = measure("lineheight", 0);
       if (lineHeight !== undefined) Object.assign(edits, { lineHeight, lineHeightRatio: undefined });
       const letterSpacing = value("letterspacing");
-      if (finite(letterSpacing)) Object.assign(edits, { letterSpacing, letterSpacingRatio: undefined });
+      if (finite(letterSpacing)) Object.assign(edits, { letterSpacing: letterSpacing * scale, letterSpacingRatio: undefined });
       if (Object.keys(edits).length) next.text = { ...text, ...edits };
     }
     return next;
   }
-  return visit(root, {}, {});
+  return visit(root, {}, {}, 1);
 }
 
 export interface ControlVariable {

@@ -15,6 +15,7 @@ pub mod prototype;
 pub mod query;
 pub mod roundtrip;
 pub mod sample;
+pub(crate) mod scale;
 pub mod screens;
 pub mod shadcn_kit;
 pub(crate) mod shared;

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canPlay, fireAt, fireKey, hotspotsOf, inspectVariants, newLink, prototypeWarnings, releaseHeld, restoreValues, setMode, setVariable, shownFrame, shownScreen, start, stepTo, timersOf } from "../src/lib/prototype.ts";
-import { variantWith } from "../src/lib/interactive.ts";
+import { displacement, variantWith } from "../src/lib/interactive.ts";
+import { enlarged } from "../src/lib/scale.ts";
 import { controlVariables, executeActions, inspectState } from "../src/lib/prototypeState.ts";
 
 const guid = (localID) => ({ sessionID: 1, localID });
@@ -1153,6 +1154,25 @@ test("a restore forgets a swap that a screen reset undid", () => {
   const again = act(swapped, "leave", "back with a reset");
   assert.equal(shown(again), "Hover");
   assert.equal(shown(restoreValues(act(again, "Nope"), file)), "Default");
+});
+
+test("an instance enlarged by the scale tool enlarges the variables and the variants of its layers", () => {
+  const symbol = (id, x) => node(id, { nodeType: "SYMBOL", effects: [], variantProperties: { Checked: id === 31 ? "False" : "True" }, children: [
+    node(id + 10, { name: "Ícone", nodeType: "VECTOR", effects: [], x, y: 0, width: 10, height: 10, cornerRadius: 4, boundVariables: { cornerRadius: "size" }, vectorPaths: [{ data: "M 0 1.5 L -2 10 Z", windingRule: "nonzero", isStroke: false }] }),
+  ] });
+  const scaled = (id, scaleFactor, children) => node(id, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:31", scaleFactor }, children });
+  const inner = (x, cornerRadius) => node(60, { name: "Ícone", nodeType: "VECTOR", x, y: 0, width: 20, height: 20, cornerRadius, boundVariables: { cornerRadius: "size" } });
+  const file = { ...doc, variables: [variable(16, "size", "FLOAT", 4)], internalSets: [node(30, { isComponentSet: true, children: [symbol(31, 10), symbol(32, 20)] })],
+    pages: [node(1, { children: [node(2, { children: [scaled(50, 2, [inner(20, 8)]), scaled(51, 3, [scaled(52, 2, [inner(60, 24)])])] })] })] };
+  const show = (values, variants) => shownScreen(file, { ...start("1:2"), local: { values, modes: {} }, variants }).children;
+  const [one, two] = show({ "1:16": 7 }, {});
+  assert.deepEqual([one.children[0].cornerRadius, two.children[0].children[0].cornerRadius], [14, 42]);
+  const [swapped, around] = show({}, { "1:50": "1:32", "1:52": "1:32" });
+  const [icon] = swapped.children;
+  assert.deepEqual([icon.x, icon.cornerRadius], [40, 8]);
+  assert.equal(enlarged(symbol(31, 10), 2).children[0].vectorPaths[0].data, "M 0 3 L -4 20 Z");
+  assert.equal(around.children[0].children[0].x, 120);
+  assert.deepEqual(displacement(file.pages[0].children[0], "1:50", "1:60", "1:32", file), { x: 20, y: 0 });
 });
 
 test("a swapped layer takes the name and the ID of each binding from the same place", () => {
