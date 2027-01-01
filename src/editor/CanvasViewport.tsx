@@ -44,6 +44,7 @@ import {
   localPosition,
   type NodeBounds,
 } from "../lib/figmaGeometry";
+import { CanvasLinks, type CanvasPrototype } from "../prototype/CanvasLinks";
 import { CollectionModesMenu } from "./CollectionModesMenu";
 import type {
   CodeConnectRegistry,
@@ -83,6 +84,8 @@ interface CanvasViewportProps {
   docImages?: Record<string, string>;
   rootFrame: FigNode | null;
   reveal?: { id: string } | null;
+  /** Only in **Protótipo**: the links and flows of the page are drawn over the Canvas. */
+  prototype?: CanvasPrototype;
   selectedNodeId: string | null;
   hoveredNodeId: string | null;
   codeConnect: CodeConnectRegistry;
@@ -160,6 +163,7 @@ export function CanvasViewport({
   rootFrame,
   selectedNodeId,
   reveal,
+  prototype,
   hoveredNodeId,
   codeConnect,
   activeDesignSystem,
@@ -1885,6 +1889,11 @@ export function CanvasViewport({
 
           {/* Crisp Screen-Space Interaction Overlay */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            {prototype && (
+              <CanvasLinks {...prototype} root={rootFrame} pan={pan} zoom={zoom} width={viewportW} height={viewportH}
+                selectedId={selectedNodeId} hoveredId={hoveredNodeId} editable={effectiveTool === "select"} moving={!!optimisticRect}
+                onDispatchOps={onDispatchOps} />
+            )}
             {/* Root Frame Title */}
             <button
               type="button"

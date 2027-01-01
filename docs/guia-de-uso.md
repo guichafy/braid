@@ -167,6 +167,27 @@ A aba **Designer → Protótipo** liga as telas de uma mesma página do arquivo 
 
 Para implementar a navegação, anexe a tela no chat de **Tarefas** e [escolha quanto do protótipo o agente recebe](code-e-agente.md#escolher-quanto-do-protótipo-o-agente-recebe).
 
+### Ver e criar ligações no Canvas
+
+Em **Protótipo**, o Canvas mostra a tela aberta e, como contornos com o nome, as outras telas da página, cada uma no lugar que ocupa no arquivo. Afaste o zoom para ver mais telas. Clique no nome de uma tela para abri-la.
+
+- **Fluxos:** cada tela com início de fluxo tem uma etiqueta acima dela. Clique para reproduzir aquele fluxo. Quando a etiqueta cobriria a tela aberta, ela passa para dentro do contorno ou some até você aproximar o zoom.
+- **Ligações:** uma linha vai da camada até o destino, inclusive nas ações dentro de **Então** e **Senão**. As da camada ou da tela selecionada ficam em destaque, e as de uma camada também quando o ponteiro passa por ela. Pare o ponteiro em uma linha para ler a ação e o destino.
+- **Criar:** selecione uma camada ou uma tela e arraste a alça **+** ao lado dela até a tela de destino. A ligação começa com as mesmas opções de **Adicionar ligação**.
+- **Mudar o destino:** arraste a ponta de uma ligação da seleção. As ligações que o inspetor só preserva não têm ponta para arrastar. Em uma sequência, só a ação daquela linha muda. Se a ligação for herdada do componente, a instância passa a ter ligações próprias.
+- **Cancelar:** pressione **Esc** ou solte fora de uma tela. Durante o arraste, a roda do mouse move a página. **Desfazer** reverte a mudança inteira de uma vez.
+
+| Na linha | Significado |
+| --- | --- |
+| Seta cheia | Vai para uma tela |
+| Quadrado | Abre ou troca um overlay |
+| Seta dupla | Rola até uma camada da mesma tela |
+| Losango | Troca a variante, entre as variantes do componente |
+| Linha curta com × | O destino não foi encontrado |
+| Linha tracejada | Ligação herdada do componente |
+
+O Canvas desenha até 200 ligações visíveis, primeiro as da seleção, e avisa quando há mais. Camadas ocultas não mostram linhas. Tudo o que o arraste faz também está no inspetor **Interações**, inclusive pelo teclado. Nada disso aparece em **Canvas**, nas exportações ou na comparação visual.
+
 ### Apresentar telas
 
 Na paleta de comandos, **Reproduzir a partir da seleção** começa na tela da camada selecionada, inclusive quando outra tela inicia o fluxo. **Reiniciar** volta à origem escolhida. Em páginas sem início de fluxo e sem ligações entre telas, use **Tela anterior**, **Próxima tela** ou as setas ← e → para percorrer as telas visíveis na ordem da página, sem contar conjuntos de variantes. O contador mostra a posição atual. Trocas de variante, rolagem e variáveis não mudam isso. Se uma tela visível inicia um fluxo, ou se uma ligação leva a outra tela ou a um overlay, mesmo dentro de uma condição, siga as ligações e use **Voltar** para rever a tela anterior.
@@ -223,7 +244,7 @@ Os gatilhos de entrar e sair com o mouse, apertar e soltar o botão, criados no 
 - Para simular uma confirmação, crie a tela do modal e ligue o botão da tela principal a **Abrir overlay**. Dentro do modal, use **Trocar overlay** para substituir a confirmação ou **Fechar overlay** para descartá-la. **Voltar** fecha primeiro o overlay superior. A tela por baixo mantém os dados preenchidos.
 - Para mudar como um overlay abre, selecione a tela dele. A seção **Overlay** aparece quando alguma ligação abre essa tela, e tem **Posição**, **Fundo** com cor e opacidade, e **Fechar ao clicar fora**. Como no Figma, essas opções são da tela, então a mudança vale para todas as ligações que a abrem. A seção diz quantas são e lista as camadas de onde partem. Em **Perto da camada que abre**, cada ligação tem o próprio **Deslocamento X** e **Y**, contado a partir da camada que abre o overlay. Nas transições direcionais, só o painel se move, e o fundo escurece ou clareia no lugar.
 - Na seção **Rolagem**, escolha em **Direção** como um frame rola o próprio conteúdo e, em **Ao rolar**, se uma camada rola com o conteúdo, fica fixa ou adere à borda. Uma instância acompanha o componente até você mudar a opção nela. Em uma ligação de **Ir para uma tela**, **Rolagem da tela que abre** decide se a próxima tela começa no topo, se começa no topo também ao voltar ou se mantém a posição da tela atual.
-- Use **Rolar até** para levar a pessoa a uma camada da mesma tela. **Deslocamento X** e **Y** somam uma distância ao ponto de chegada. Em frames roláveis aninhados, a ação aplica o deslocamento uma vez e rola os frames externos só o necessário para revelar a camada. Dentro de um overlay, a tela de fundo fica parada. Em arquivos importados, as regiões roláveis seguem os eixos do frame e respeitam camadas fixas ou adesivas, mesmo dentro de grupos e frames aninhados. Uma camada adesiva acompanha os eixos que rolam e para no fim do frame que a contém. **Voltar** recupera a posição anterior, salvo redefinição explícita na ligação. **Reiniciar** limpa as visitas.
+- Use **Rolar até** para levar a pessoa a uma camada da mesma tela. Para chegar a algo dentro de uma instância, escolha a própria instância. **Deslocamento X** e **Y** somam uma distância ao ponto de chegada. Em frames roláveis aninhados, a ação aplica o deslocamento uma vez e rola os frames externos só o necessário para revelar a camada. Dentro de um overlay, a tela de fundo fica parada. Em arquivos importados, as regiões roláveis seguem os eixos do frame e respeitam camadas fixas ou adesivas, mesmo dentro de grupos e frames aninhados. Uma camada adesiva acompanha os eixos que rolam e para no fim do frame que a contém. **Voltar** recupera a posição anterior, salvo redefinição explícita na ligação. **Reiniciar** limpa as visitas.
 - A cor de fundo da apresentação salva na página do `.fig` aparece em volta da tela. Sem ela, o fundo segue o tema do Braid.
 - Em **Dispositivo**, escolha **Celular** (390 × 844), **Tablet** (768 × 1024) ou **Desktop** (1440 × 900). A seleção simula a área de conteúdo. Quando a página do `.fig` tem um dispositivo salvo, ele aparece antes dos outros, como **Do arquivo · Apple iPhone 11 Pro (375×812)**. O Braid não o escolhe sozinho. Se ele foi salvo com rotação, começa em **Paisagem**. Com um dispositivo escolhido, use **Orientação** para trocar entre **Retrato** e **Paisagem**, o que inverte a largura e a altura. **Personalizado** aceita lados de 1 a 16.384 pixels. Se o dispositivo for mais baixo que a tela, o conteúdo rola. Uma tela que já rola o próprio conteúdo assume a altura do dispositivo, e as camadas presas à base continuam visíveis. **Escala** controla seu tamanho na janela. **Sem dispositivo** recupera as dimensões originais. Nesse modo, transições entre telas de tamanhos diferentes mostram a tela anterior inteira até o fim da animação, dentro da área visível.
 

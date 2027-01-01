@@ -1216,6 +1216,7 @@ export function installTauri() {
   window.devServerRequests = [];
   window.workbenchPreviewRequests = [];
   window.undoRedoRequests = [];
+  const prototypeHistory = { undo: [], redo: [] };
   const tokenHistoryByDoc = new Map();
   const formatMockTokenValue = (valueType, value) => {
     if (valueType === "FLOAT") return `${value}px`;
@@ -2404,6 +2405,8 @@ export function installTauri() {
           }
           const find = (nodes, id) => nodes.reduce((hit, node) => hit ?? (node.id === id ? node : find(node.children, id)), null);
           const createdNodeIds = [];
+          prototypeHistory.undo.push(structuredClone(doc));
+          prototypeHistory.redo = [];
           for (const op of args.req.ops) {
             if (op.op === "update_node") {
               const { clearFlowStart, ...patch } = op.patch;
@@ -2429,6 +2432,11 @@ export function installTauri() {
         }
         case "undo_document_edit": {
           window.undoRedoRequests.push({ command, docId: args.docId });
+          if (prototypeHistory.undo.length) {
+            prototypeHistory.redo.push(window.prototypeDocument);
+            window.prototypeDocument = prototypeHistory.undo.pop();
+            return { ...workspace, targetRepoPath: path, documents: [structuredClone(window.prototypeDocument)] };
+          }
           const stack = tokenHistoryByDoc.get(args.docId);
           if (stack?.undo.length) {
             const entry = stack.undo.pop();
@@ -2442,6 +2450,11 @@ export function installTauri() {
         }
         case "redo_document_edit": {
           window.undoRedoRequests.push({ command, docId: args.docId });
+          if (prototypeHistory.redo.length) {
+            prototypeHistory.undo.push(window.prototypeDocument);
+            window.prototypeDocument = prototypeHistory.redo.pop();
+            return { ...workspace, targetRepoPath: path, documents: [structuredClone(window.prototypeDocument)] };
+          }
           const stack = tokenHistoryByDoc.get(args.docId);
           if (stack?.redo.length) {
             const entry = stack.redo.pop();

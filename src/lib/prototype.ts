@@ -63,8 +63,9 @@ export function targetsOf(doc: Pages, screenId: string): FigNode[] {
   return [];
 }
 
+/** Rust refuses the layers that an instance only takes from its component (`is_instance_layer`). */
 export function scrollTargets(screen: FigNode): FigNode[] {
-  return screen.children.flatMap((layer) => [layer, ...scrollTargets(layer)]);
+  return screen.children.flatMap((layer) => (layer.id.startsWith("20000000:") ? [] : [layer, ...scrollTargets(layer)]));
 }
 
 export interface Flow {

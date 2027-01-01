@@ -10,6 +10,8 @@ A partir de 256 camadas, o Skia divide a tela em quadrados de 256 pixels físico
 
 Durante o zoom, o Canvas amplia ou reduz o último nível pronto. Após 150 ms sem mudar de escala começa a substituí-lo. A cada quadro há 6 ms para iniciar novos quadrados, e o desenho já iniciado termina mesmo que ultrapasse esse tempo. Os mais antigos saem primeiro. O limite é de 192 entradas ou duas telas, o que for maior. Na falta de uma superfície auxiliar, o Canvas volta ao desenho direto.
 
+Em **Protótipo**, as ligações ficam em uma camada SVG acima do Canvas, com até 200 linhas. Ela usa uma cópia das posições da página, refeita só quando o documento muda. Ao mover a página, só o grupo das linhas se desloca. No zoom, as linhas esticam com ele e são recalculadas após os mesmos 150 ms.
+
 ## Como reproduzir
 
 Execute na raiz, após instalar as dependências e o Chromium do Playwright.
