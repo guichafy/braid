@@ -45,6 +45,7 @@ No fim de cada pedido que gerou um commit, o chat mostra um cartão com a mensag
 
 **Voltar este pedido** deixa os arquivos da tarefa como estavam antes dele. Antes de confirmar, você vê os pedidos seguintes que ainda estão na tarefa, de **Tarefas** e de **Designer**. Eles saem junto. O que você mudou à mão depois do pedido também sai.
 
+- O pedido seguinte em **Tarefas** e o seguinte em **Designer** dizem ao agente quais pedidos saíram e que os arquivos voltaram.
 - Nada é apagado do histórico da branch: o Braid cria um commit novo, e antes dele salva em outro o que você mudou à mão.
 - O que **Atualizar tarefa** trouxe da branch de origem continua na tarefa.
 - Os arquivos que ficam fora do commit não mudam. Se outro arquivo ficar como está no disco, o Braid mostra o nome.
