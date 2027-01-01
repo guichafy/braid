@@ -501,7 +501,7 @@ async fn end(
         let task = of_project(&store, &id, &folder)?;
         let asked = conclude::leftovers(&task, &chosen)?;
         let (task, mut warnings) = finish(&store, task, &mut ws)?;
-        warnings.extend(switch::forget_theme(&mut ws, &task));
+        warnings.extend(switch::forget_unsaved(&mut ws, &task));
         // Before the library reads the folder of the project.
         let failed = conclude::take_origins(&store, &task).err();
         Ok((task, asked, open_id(&ws) == Some(id), warnings, failed))

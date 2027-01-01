@@ -467,15 +467,6 @@ impl Place<'_> {
         if now.repo != current.repo || now.profile != current.profile || now.choice != *before {
             return Err(invalid(MOVED));
         }
-        // A save replaces the file of all profiles, including ones open in another copy.
-        use crate::design_systems::DesignSystemStore;
-        fn choices(ds: &DesignSystemStore) -> BTreeMap<&str, &Choice> {
-            ds.profiles.iter().filter_map(|it| Some((it.id.as_str(), it.agent_toolkit.as_ref()?))).collect()
-        }
-        let disk = DesignSystemStore::load_from_path(current.opened()?).map_err(|_| invalid(MOVED))?;
-        if disk.as_ref().map(choices).unwrap_or_default() != choices(&ws.design_systems) {
-            return Err(invalid("As escolhas de plugins mudaram no disco. Reabra o projeto antes de continuar."));
-        }
         let mut next = ws.design_systems.clone();
         next.active_mut().agent_toolkit = choice;
         crate::commit_design_systems(&mut ws, next)
@@ -1234,6 +1225,36 @@ mod tests {
             let saved = DesignSystemStore::load_from_path(&screen.repo).unwrap().unwrap();
             assert_eq!(saved.active().agent_toolkit, Some(Choice::default()));
             newer.active_mut().agent_toolkit = None;
+        }
+    }
+
+    /// The file is replaced as a whole, so a profile that this copy never read would be lost.
+    #[tokio::test]
+    async fn another_copy_never_loses_what_it_did_with_the_profiles() {
+        type Change = fn(&mut DesignSystemStore);
+        let changes: [(&str, Change); 3] = [
+            ("created", |store| {
+                let mut third = store.profiles[1].clone();
+                (third.id, third.name, third.is_builtin, third.agent_toolkit) = ("third".into(), "Third".into(), false, None);
+                store.profiles.push(third);
+            }),
+            ("edited", |store| store.profiles[1].description = "Newer".into()),
+            ("deleted", |store| drop(store.profiles.pop())),
+        ];
+        for (case, change) in changes {
+            let screen = Screen::new();
+            screen.connect().await;
+            screen.in_project(TEAM, &plugin("team", &["lint"], json!({})), &["skill:lint"]);
+            screen.set(TEAM, &[]).await.unwrap();
+            let file = screen.repo.join(PROFILES_FILE);
+            let mut newer = screen.state.workspace.lock().design_systems.clone();
+            change(&mut newer);
+            newer.save_to_path(&screen.repo).unwrap();
+            let before = (std::fs::read(&file).unwrap(), json!(screen.saved()), screen.choice());
+            let refused = screen.set(TEAM, &["skill:lint"]).await.unwrap_err();
+            assert!(refused.contains("mudaram no disco"), "{case}: {refused}");
+            let after = (std::fs::read(&file).unwrap(), json!(screen.saved()), screen.choice());
+            assert!(before == after, "{case}");
         }
     }
 

@@ -935,6 +935,32 @@ mod tests {
     }
 
     #[test]
+    fn a_sync_does_not_hide_a_profile_that_came_from_outside() {
+        let (_root, mut ws, input) = project("shadcn-ui");
+        let save = |ws: &mut WorkspaceState| {
+            let next = ws.design_systems.clone();
+            crate::commit_design_systems(ws, next)
+        };
+        apply_theme_to_workspace(&mut ws, &input, true).unwrap();
+        save(&mut ws).unwrap();
+        let root = ws.target_repo_path.clone().unwrap();
+        let mut disk = DesignSystemStore::load_from_path(&root).unwrap().unwrap();
+        let mut third = disk.active().clone();
+        (third.id, third.name) = ("third".into(), "Third".into());
+        disk.profiles.push(third);
+        disk.save_to_path(&root).unwrap();
+        let again = ShadcnThemeInput {
+            source_revision: None,
+            css: Some(":root { --primary: #654321; }".into()),
+            ..input
+        };
+        apply_theme_to_workspace(&mut ws, &again, true).unwrap();
+        assert!(save(&mut ws).is_err());
+        let saved = DesignSystemStore::load_from_path(&root).unwrap().unwrap();
+        assert!(saved.profiles.iter().any(|profile| profile.id == "third"));
+    }
+
+    #[test]
     fn syncing_the_reselected_canvas_style_uses_css_named_theme_variables() {
         let (_root, mut ws, mut input) = project("shadcn-ui");
         let id = theme_context(&ws, None, None).unwrap().target_doc_id.unwrap();

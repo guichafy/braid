@@ -354,6 +354,12 @@ fn profiles_path(dir: &Path) -> AppResult<PathBuf> {
         .map_err(AppError::InvalidInput)
 }
 
+/// The file where `dir` keeps its profiles, or the older export, as it is.
+pub(crate) fn profiles_file(dir: &Path) -> Option<Vec<u8>> {
+    let read = |name: &str| std::fs::read(dir.join(name)).ok();
+    read(PROFILES_FILE).or_else(|| read("braid.connect.json"))
+}
+
 impl DesignSystemStore {
     pub fn with_builtin_presets() -> Self {
         Self {

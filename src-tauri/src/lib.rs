@@ -29,8 +29,8 @@ use crate::design_systems::registry::load_shadcn_registry_source;
 use crate::design_systems::token_agent::{build_token_task_instructions, TokenTaskKind};
 use crate::design_systems::tokens_scanner::{scan_repository_tokens, RepoTokensScan};
 use crate::design_systems::{
-    shadcn_theme::{self, base_library::{self, BaseTheme}},
-    CreateDesignSystemInput, DesignSystemStore, UpdateDesignSystemInput, UpdateDsTokenConfigInput,
+    profiles_file, shadcn_theme::{self, base_library::{self, BaseTheme}},
+    CreateDesignSystemInput, DesignSystemStore, UpdateDesignSystemInput, UpdateDsTokenConfigInput, PROFILES_FILE,
 };
 use crate::editor::components::{
     instantiate_symbol_in_doc, switch_instance_variant,
@@ -962,27 +962,10 @@ async fn update_ds_token_config(
     input: UpdateDsTokenConfigInput,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<WorkspaceUpdate> {
-    let (next_store, repo_opt, active_id) = {
-        let ws = state.workspace.lock();
-        let active_id = ws.active_ds().id.clone();
-        let mut next = ws.design_systems.clone();
-        next.update_active_token_config(input, ws.target_repo_path.as_deref())?;
-        (next, ws.target_repo_path.clone(), active_id)
-    };
-    if let Some(repo) = repo_opt.clone() {
-        let to_save = next_store.clone();
-        tokio::task::spawn_blocking(move || to_save.save_to_path(&repo))
-            .await
-            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
-    }
     let mut ws = state.workspace.lock();
-    if ws.target_repo_path != repo_opt || ws.active_ds().id != active_id {
-        return Err(AppError::InvalidInput(
-            "O projeto ou Design System mudou durante o salvamento dos tokens. Tente novamente.".into(),
-        ));
-    }
-    shadcn_theme::profiles_saved(&mut ws);
-    ws.design_systems = next_store;
+    let mut next = ws.design_systems.clone();
+    next.update_active_token_config(input, ws.target_repo_path.as_deref())?;
+    commit_design_systems(&mut ws, next)?;
     let active = ws.active_ds().clone();
     refresh_active_modes_for_design_system(&mut ws.documents, &active);
     Ok(ws.to_update())
@@ -990,43 +973,26 @@ async fn update_ds_token_config(
 
 #[tauri::command]
 async fn sync_figma_tokens_to_ds(state: State<'_, ManagedAppState>) -> AppResult<WorkspaceUpdate> {
-    let (next_store, repo_opt, active_id) = {
-        let ws = state.workspace.lock();
-        let active_ds = ws.active_ds();
-        let active_id = active_ds.id.clone();
-        let bundle = extract_design_tokens_with_config(
-            &ws.documents,
-            &active_ds.reference_tokens,
-            Some(&active_ds.token_config),
-        );
-        let figma_only: Vec<_> = bundle
-            .tokens
-            .into_iter()
-            .filter(|t| matches!(t.source_kind.as_str(), "figma_variable" | "figma_style"))
-            .collect();
-        if figma_only.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Nenhuma variável ou estilo do Figma foi encontrado nos arquivos .fig abertos.".into(),
-            ));
-        }
-        let mut next = ws.design_systems.clone();
-        next.sync_reference_tokens_into_active(figma_only);
-        (next, ws.target_repo_path.clone(), active_id)
-    };
-    if let Some(repo) = repo_opt.clone() {
-        let to_save = next_store.clone();
-        tokio::task::spawn_blocking(move || to_save.save_to_path(&repo))
-            .await
-            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
-    }
     let mut ws = state.workspace.lock();
-    if ws.target_repo_path != repo_opt || ws.active_ds().id != active_id {
+    let active_ds = ws.active_ds();
+    let bundle = extract_design_tokens_with_config(
+        &ws.documents,
+        &active_ds.reference_tokens,
+        Some(&active_ds.token_config),
+    );
+    let figma_only: Vec<_> = bundle
+        .tokens
+        .into_iter()
+        .filter(|t| matches!(t.source_kind.as_str(), "figma_variable" | "figma_style"))
+        .collect();
+    if figma_only.is_empty() {
         return Err(AppError::InvalidInput(
-            "O projeto ou Design System mudou durante a sincronização de tokens. Tente novamente.".into(),
+            "Nenhuma variável ou estilo do Figma foi encontrado nos arquivos .fig abertos.".into(),
         ));
     }
-    shadcn_theme::profiles_saved(&mut ws);
-    ws.design_systems = next_store;
+    let mut next = ws.design_systems.clone();
+    next.sync_reference_tokens_into_active(figma_only);
+    commit_design_systems(&mut ws, next)?;
     let active = ws.active_ds().clone();
     refresh_active_modes_for_design_system(&mut ws.documents, &active);
     Ok(ws.to_update())
@@ -1066,10 +1032,22 @@ async fn unresolved_profile_imports(
         .map_err(|error| AppError::Io(std::io::Error::other(error.to_string())))?
 }
 
-// Publish the profile changes in memory only after the repository accepts them.
+// Publish the profile changes in memory only after the repository accepts them. The file is replaced
+// as a whole, so one that changed outside this workspace (Git, another copy of the app) is refused.
 fn commit_design_systems(ws: &mut WorkspaceState, next: DesignSystemStore) -> AppResult<()> {
     if let Some(repo) = &ws.target_repo_path {
+        if profiles_file(repo) != ws.profiles_file {
+            // Opening the current project again in Projetos only goes back to the editor.
+            let step = match ws.task {
+                Some(_) => "Volte para a Conversa livre e abra a tarefa de novo",
+                None => "Em Trocar repositório de código, escolha a mesma pasta",
+            };
+            return Err(AppError::InvalidInput(format!(
+                "Os perfis de Design System mudaram no disco. {step} para ler a versão nova."
+            )));
+        }
         next.save_to_path(repo)?;
+        ws.profiles_file = profiles_file(repo);
         shadcn_theme::profiles_saved(ws);
     }
     ws.design_systems = next;
@@ -1087,6 +1065,34 @@ fn failed_profile_write_preserves_the_current_workspace() {
     next.active_id = "other".into();
     assert!(commit_design_systems(&mut ws, next).is_err());
     assert_eq!(ws.design_systems.active_id, original);
+}
+
+#[cfg(test)]
+#[test]
+fn a_profile_write_never_replaces_a_newer_file() {
+    let repo = tempfile::tempdir().unwrap();
+    let open = |ws: &mut WorkspaceState| Repository::load(repo.path().into()).unwrap().apply(ws);
+    let named = |ws: &WorkspaceState, name: &str| {
+        let mut next = ws.design_systems.clone();
+        next.active_mut().name = name.into();
+        next
+    };
+    let mut ws = WorkspaceState::empty();
+    open(&mut ws);
+    for name in ["First", "Second"] {
+        let next = named(&ws, name);
+        commit_design_systems(&mut ws, next).unwrap();
+    }
+    let on_disk = || DesignSystemStore::load_from_path(repo.path()).unwrap().unwrap().active().name.clone();
+    named(&ws, "Newer").save_to_path(repo.path()).unwrap();
+    let next = named(&ws, "Older");
+    let refused = commit_design_systems(&mut ws, next).unwrap_err().to_string();
+    assert!(refused.contains("escolha a mesma pasta"), "{refused}");
+    assert_eq!((on_disk().as_str(), ws.active_ds().name.as_str()), ("Newer", "Second"));
+    open(&mut ws);
+    let next = named(&ws, "Newest");
+    commit_design_systems(&mut ws, next).unwrap();
+    assert_eq!(on_disk(), "Newest");
 }
 
 #[tauri::command]
@@ -1206,14 +1212,14 @@ async fn import_shadcn_registry(
 #[tauri::command]
 fn save_design_systems_to_repo(state: State<'_, ManagedAppState>) -> AppResult<String> {
     let mut ws = state.workspace.lock();
-    let repo = ws.target_repo_path.as_ref().ok_or_else(|| {
+    let repo = ws.target_repo_path.clone().ok_or_else(|| {
         AppError::InvalidInput(
             "Selecione um repositório alvo antes de salvar perfis de Design System".into(),
         )
     })?;
-    let path = ws.design_systems.save_to_path(repo)?;
-    shadcn_theme::profiles_saved(&mut ws);
-    Ok(path.to_string_lossy().into_owned())
+    let next = ws.design_systems.clone();
+    commit_design_systems(&mut ws, next)?;
+    Ok(repo.join(PROFILES_FILE).to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -1273,15 +1279,14 @@ fn delete_code_connect(
 #[tauri::command]
 fn save_code_connect_to_repo(state: State<'_, ManagedAppState>) -> AppResult<String> {
     let mut ws = state.workspace.lock();
-    let repo = ws.target_repo_path.as_ref().ok_or_else(|| {
+    let repo = ws.target_repo_path.clone().ok_or_else(|| {
         AppError::InvalidInput(
             "Selecione um repositório antes de exportar braid.connect.json".into(),
         )
     })?;
-    ws.design_systems.save_to_path(repo)?;
-    let saved = ws.active_ds().code_connect.save_to_repo(repo);
-    shadcn_theme::profiles_saved(&mut ws);
-    saved
+    let next = ws.design_systems.clone();
+    commit_design_systems(&mut ws, next)?;
+    ws.active_ds().code_connect.save_to_repo(&repo)
 }
 
 #[tauri::command]

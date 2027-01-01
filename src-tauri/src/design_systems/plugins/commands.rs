@@ -868,7 +868,7 @@ pub(in crate::design_systems) mod tests {
     use crate::acp::config_store::AdapterTrustStore;
     use crate::acp::protocol::{AcpSessionInfo, AcpUiEvent, AgentProvider};
     use crate::acp::tests::Recorded;
-    use crate::design_systems::{DesignSystemStore, PROFILES_FILE};
+    use crate::design_systems::{profiles_file, DesignSystemStore, PROFILES_FILE};
     use crate::mcp_server::start_guarded_mcp_bridge;
     use serde_json::{json, Value};
     use std::collections::BTreeSet;
@@ -903,6 +903,7 @@ pub(in crate::design_systems) mod tests {
         if let Some(saved) = DesignSystemStore::load_from_path(repo).unwrap() {
             ws.design_systems = saved;
         }
+        ws.profiles_file = profiles_file(repo);
         ws.design_systems.set_active("shadcn-ui").unwrap();
         ws.acp_config = agent.config.clone();
         ws
@@ -2275,11 +2276,12 @@ pub(in crate::design_systems) mod tests {
         assert_eq!(chosen.iter().map(|ds| &*ds.id).collect::<Vec<_>>(), ["shadcn-base-ui"]);
     }
 
-    /// What a pull, or the agent itself, can do to the file of the repository.
+    /// What a pull, or the agent itself, can do to the file of the repository, once it was read.
     pub fn edit(screen: &Screen, change: impl FnOnce(&mut Option<Choice>)) {
         let mut ws = screen.state.workspace.lock();
         change(&mut ws.design_systems.active_mut().agent_toolkit);
         ws.design_systems.save_to_path(&screen.repo).unwrap();
+        ws.profiles_file = profiles_file(&screen.repo);
     }
 
     pub fn list_nothing_off(screen: &Screen) {

@@ -25,7 +25,7 @@ use crate::acp::protocol::{AcpHarnessConfig, AgentProvider};
 use crate::acp::providers::{self, DetectedAgent};
 use crate::code_connect::CodeConnectRegistry;
 use crate::design_systems::registry::{detect_shadcn_components_json, DetectedShadcnConfig};
-use crate::design_systems::{DesignSystemProfile, DesignSystemStore};
+use crate::design_systems::{profiles_file, DesignSystemProfile, DesignSystemStore};
 use crate::editor::components::{list_component_sets, ComponentSetInfo};
 use crate::editor::history::{EditorHistoryStore, HistoryStatus};
 use crate::editor::modes::builtin_theme_modes;
@@ -105,6 +105,8 @@ pub struct WorkspaceState {
     /// The task whose copy is the open folder.
     pub(crate) task: Option<task::OpenTask>,
     pub design_systems: DesignSystemStore,
+    /// The profiles file of the open folder, as this workspace last read or wrote it.
+    pub(crate) profiles_file: Option<Vec<u8>>,
     /// Theme reference edits live in this workspace until their profile has been saved.
     pub(crate) pending_theme_references: crate::design_systems::shadcn_theme::PendingThemeReferences,
     /// The same for the folders of the open project that are not the open one.
@@ -129,10 +131,13 @@ pub(crate) struct Repository {
     shadcn: Option<DetectedShadcnConfig>,
     profiles: Option<DesignSystemStore>,
     mappings: Option<CodeConnectRegistry>,
+    profiles_file: Option<Vec<u8>>,
 }
 
 impl Repository {
     pub fn load(path: PathBuf) -> AppResult<Self> {
+        // Before they are read: a change in between only refuses the next save.
+        let profiles_file = profiles_file(&path);
         let profiles = DesignSystemStore::load_from_path(&path)?;
         // The legacy export has no profile ID. Even a stale or invalid export
         // must not override or prevent opening a project's scoped mappings.
@@ -153,6 +158,7 @@ impl Repository {
             shadcn: detect_shadcn_components_json(&path),
             profiles,
             mappings,
+            profiles_file,
             path,
         })
     }
@@ -176,6 +182,7 @@ impl Repository {
             ws.design_systems = fresh;
         }
         ws.target_repo_path = Some(self.path);
+        ws.profiles_file = self.profiles_file;
         ws.detected_shadcn = self.shadcn;
         ws.set_repository_catalog(self.catalog);
         if let Some(store) = self.profiles {
@@ -354,6 +361,7 @@ impl WorkspaceState {
             target_repo_path: None,
             task: None,
             design_systems: DesignSystemStore::with_builtin_presets(),
+            profiles_file: None,
             pending_theme_references: Default::default(),
             waiting_themes: Default::default(),
             session_themes: Default::default(),

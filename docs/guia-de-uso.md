@@ -547,6 +547,8 @@ A importação manual em **Design Systems** usa um índice `registry.json`, um a
 
 Os perfis ficam em `.braid/design-systems.json`. Esse arquivo tem prioridade sobre a exportação legada `braid.connect.json`, que não identifica o perfil. Se um projeto usava um perfil que não existe mais (Acme, Material Design 3, Cupertino UI ou Banco Laranja), ele abre com shadcn/ui até você escolher outro perfil. Os perfis personalizados e arquivos `.fig` são preservados. No primeiro salvamento da configuração migrada, o app guarda o JSON anterior em `.braid/design-systems-backup-<id>.json`.
 
+Se esse arquivo mudar enquanto o projeto está aberto, por um `git pull` ou por outra cópia do Braid, o app não salva por cima. Ele avisa que os perfis mudaram no disco. Para ler a versão nova, clique em **Trocar repositório de código**, na barra superior, e escolha a mesma pasta. Com uma tarefa aberta, volte para a **Conversa livre** e abra a tarefa de novo. Depois, refaça a mudança.
+
 ### Comparar o Figma com o React em Code Connect
 
 1. Em **Designer → Vínculos**, escolha o vínculo e confira o componente TSX do repositório, o import e as props. Clique em **Iniciar prévia real** e, se confiar no projeto, confirme a execução local. A comparação e **Tarefas → Componentes → No projeto** usam o mesmo servidor Vite, separado da aba do app em **Tarefas → App**.
