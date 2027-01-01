@@ -465,6 +465,42 @@ struct Permission {
     rpc_id: Value,
     options: Vec<PermissionOption>,
     write: Option<(String, String)>,
+    /// What `UNTIL_RECONNECTION` allows, and the single answer that the agent gets for it.
+    lasting: Option<(Allowed, String)>,
+}
+
+/// The tool and, for a command, everything that it runs with.
+type Allowed = (String, Value);
+
+/// An option of Braid, kept in `State::allowed`.
+const UNTIL_RECONNECTION: &str = "braid-until-reconnection";
+
+/// The tools whose lasting options only change the session of Claude Code. With any other, it saves the rule in
+/// `.claude/settings.local.json` of the project, which no session of Braid reads, and in the Git configuration of
+/// the person.
+const SESSION_ONLY: [&str; 7] = [
+    "Read",
+    "Glob",
+    "Grep",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "ExitPlanMode",
+];
+
+/// What can be allowed until the next connection: an MCP tool, or this same command and nothing else.
+fn allowed_by(tool: &Value) -> Option<Allowed> {
+    let name = tool["name"].as_str()?;
+    if name.starts_with("mcp__") {
+        return Some((name.into(), Value::Null));
+    }
+    let mut input = tool["rawInput"].clone();
+    if !matches!(name, "Bash" | "PowerShell") || !input["command"].is_string() {
+        return None;
+    }
+    // A text of the model, different each time.
+    input.as_object_mut()?.remove("description");
+    Some((name.into(), input))
 }
 
 #[derive(Default)]
@@ -490,6 +526,8 @@ struct State {
     // A single foreground turn is valid in ACP v1. Handshakes are also sequential.
     pending: Option<oneshot::Sender<AppResult<Value>>>,
     permissions: HashMap<String, Permission>,
+    /// What the person allowed until the next connection. Only in memory.
+    allowed: Vec<Allowed>,
     turn: Option<Turn>,
 }
 
@@ -1024,6 +1062,12 @@ impl Connection {
             };
             return self.respond_file(permission.rpc_id, result);
         }
+        if selected_option_id.as_deref() == Some(UNTIL_RECONNECTION) {
+            if let Some((allowed, once)) = permission.lasting {
+                state.allowed.push(allowed);
+                return self.permission_response(&permission.rpc_id, Some(once));
+            }
+        }
         self.permission_response(&permission.rpc_id, selected_option_id)
     }
 
@@ -1545,15 +1589,57 @@ impl Connection {
         self.send(&json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":outcome}}))
     }
 
+    /// Replaces the options that Claude Code would save in the project. Answers what the new one allows.
+    fn keep_out_of_the_project(
+        &self,
+        tool: &Value,
+        options: &mut Vec<PermissionOption>,
+    ) -> Option<(Allowed, String)> {
+        if self.provider != AgentProvider::ClaudeCode
+            || tool["name"]
+                .as_str()
+                .is_some_and(|name| SESSION_ONLY.contains(&name))
+        {
+            return None;
+        }
+        let first = options
+            .iter()
+            .position(|option| option.kind == "allow_always")?;
+        options.retain(|option| option.kind != "allow_always");
+        let once = options.iter().find(|option| option.kind == "allow_once")?;
+        let lasting = (allowed_by(tool)?, once.option_id.clone());
+        let what = if lasting.0 .1.is_null() {
+            "esta ferramenta"
+        } else {
+            "este comando"
+        };
+        options.insert(
+            first,
+            PermissionOption {
+                option_id: UNTIL_RECONNECTION.into(),
+                kind: "allow_always".into(),
+                name: format!("Não perguntar de novo por {what} até a próxima conexão"),
+            },
+        );
+        Some(lasting)
+    }
+
     fn request_permission(&self, state: &mut State, id: Value, params: &Value) {
-        let options: Vec<PermissionOption> =
+        let mut options: Vec<PermissionOption> =
             serde_json::from_value(params["options"].clone()).unwrap_or_default();
+        let tool = &params["toolCall"];
+        let lasting = self.keep_out_of_the_project(tool, &mut options);
         if options.is_empty() {
             let _ = self.permission_response(&id, None);
             return;
         }
+        if let Some((allowed, once)) = &lasting {
+            if state.allowed.contains(allowed) {
+                let _ = self.permission_response(&id, Some(once.clone()));
+                return;
+            }
+        }
         let key = uuid::Uuid::new_v4().to_string();
-        let tool = &params["toolCall"];
         let input = permission_input(&tool["rawInput"]).or_else(|| {
             let turn = state.turn.as_ref()?;
             turn.tools.get(tool["toolCallId"].as_str()?)?.input.clone()
@@ -1578,6 +1664,7 @@ impl Connection {
                 rpc_id: id,
                 options: options.clone(),
                 write: None,
+                lasting,
             },
         );
         (self.emit)(AcpUiEvent::PermissionRequest {
@@ -1823,6 +1910,7 @@ impl Connection {
                 rpc_id: id.clone(),
                 options: options.clone(),
                 write: Some((path.to_owned(), content.to_owned())),
+                lasting: None,
             },
         );
         (self.emit)(AcpUiEvent::PermissionRequest {
@@ -2194,6 +2282,153 @@ mod tests {
         assert!(conn
             .request_write(&mut conn.state.lock(), &json!(4), "../outside.html", "")
             .is_err());
+    }
+
+    #[test]
+    fn claude_code_never_gets_a_permission_that_it_would_save() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (stdin_tx, mut stdin) = mpsc::unbounded_channel();
+        let connect = |provider| Connection {
+            state: Mutex::new(State {
+                turn: Some(Turn::default()),
+                ..Default::default()
+            }),
+            cwd: PathBuf::new(),
+            provider,
+            area: Mode::Code,
+            target_mode: None,
+            manual_write_guard: false,
+            signs_in: false,
+            secrets: Vec::new(),
+            stdin_tx: stdin_tx.clone(),
+            emit: Arc::new({
+                let tx = tx.clone();
+                move |event| tx.send(event).unwrap()
+            }),
+        };
+        let conn = connect(AgentProvider::ClaudeCode);
+        // What the person sees, or `None` when Braid answers by itself.
+        let ask = |conn: &Connection, name: &str, input: Value, lasting: &[&str]| {
+            let mut options =
+                vec![json!({"optionId":"allow-once","kind":"allow_once","name":"Yes"})];
+            options.extend(lasting.iter().map(
+                |id| json!({"optionId":id,"kind":"allow_always","name":"Yes, and don't ask again"}),
+            ));
+            options.push(json!({"optionId":"reject","kind":"reject_once","name":"No"}));
+            conn.request_permission(
+                &mut conn.state.lock(),
+                json!(1),
+                &json!({"toolCall":{"toolCallId":"a","name":name,"rawInput":input},"options":options}),
+            );
+            while let Ok(event) = rx.try_recv() {
+                if let AcpUiEvent::PermissionRequest {
+                    request_id,
+                    options,
+                    ..
+                } = event
+                {
+                    return Some((request_id, options));
+                }
+            }
+            None
+        };
+        let lasting = |options: &[PermissionOption]| -> Vec<(String, String)> {
+            let options = options
+                .iter()
+                .filter(|option| option.kind == "allow_always");
+            options
+                .map(|option| (option.option_id.clone(), option.name.clone()))
+                .collect()
+        };
+        let mut answer = || {
+            let sent: Value = serde_json::from_str(&stdin.try_recv().unwrap()).unwrap();
+            sent["result"]["outcome"]["optionId"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let save = &["allow-with-updates"][..];
+        let bash = |command: &str| json!({"command":command,"description":command.len()});
+
+        let (id, options) = ask(&conn, "Bash", bash("npm test"), save).unwrap();
+        let [(choice, name)] = &lasting(&options)[..] else {
+            panic!("{options:?}")
+        };
+        assert_eq!(
+            name,
+            "Não perguntar de novo por este comando até a próxima conexão"
+        );
+        assert!(conn
+            .respond(&id, Some("allow-with-updates".into()))
+            .is_err());
+        conn.respond(&id, Some(choice.clone())).unwrap();
+        assert_eq!(answer(), "allow-once");
+
+        // The description is a text of the model. Anything else makes another command.
+        let again = json!({"command":"npm test","description":"Again"});
+        assert!(ask(&conn, "Bash", again, save).is_none());
+        assert_eq!(answer(), "allow-once");
+        for other in [
+            bash("npm test; rm -r dist"),
+            json!({"command":"npm test","dangerouslyDisableSandbox":true}),
+        ] {
+            assert!(ask(&conn, "Bash", other, save).is_some());
+        }
+        // Claude Code asks without a lasting option when this call needs its own answer.
+        assert!(ask(&conn, "Bash", bash("npm test"), &[]).is_some());
+
+        let (id, options) = ask(&conn, "mcp__braid__get_frame", json!({"id":1}), save).unwrap();
+        let [(choice, name)] = &lasting(&options)[..] else {
+            panic!("{options:?}")
+        };
+        assert_eq!(
+            name,
+            "Não perguntar de novo por esta ferramenta até a próxima conexão"
+        );
+        conn.respond(&id, Some(choice.clone())).unwrap();
+        assert_eq!(answer(), "allow-once");
+        assert!(ask(&conn, "mcp__braid__get_frame", json!({"id":2}), save).is_none());
+        assert_eq!(answer(), "allow-once");
+        assert!(ask(&conn, "mcp__braid__other", json!({"id":1}), save).is_some());
+
+        // A single answer stays single.
+        let (id, _) = ask(&conn, "Bash", bash("date"), save).unwrap();
+        conn.respond(&id, Some("allow-once".into())).unwrap();
+        assert_eq!(answer(), "allow-once");
+        assert!(ask(&conn, "Bash", bash("date"), save).is_some());
+
+        // Without a name or with a wider rule, only the single answers stay.
+        for (name, options) in [
+            ("", save),
+            ("WebFetch", save),
+            ("Skill", &["allow-skill-exact", "allow-skill-prefix"][..]),
+        ] {
+            let (_, options) =
+                ask(&conn, name, json!({"url":"https://example.com"}), options).unwrap();
+            assert_eq!(options.len(), 2, "{name}");
+        }
+        // These only change the session of Claude Code.
+        for name in ["Read", "Edit", "Write", "ExitPlanMode"] {
+            let (_, options) = ask(&conn, name, json!({"file_path":"a.ts"}), save).unwrap();
+            assert_eq!(lasting(&options)[0].0, "allow-with-updates", "{name}");
+        }
+
+        // It ends with the connection, and the other agents keep their own options.
+        assert!(ask(
+            &connect(AgentProvider::ClaudeCode),
+            "Bash",
+            bash("npm test"),
+            save
+        )
+        .is_some());
+        let (_, options) = ask(
+            &connect(AgentProvider::Codex),
+            "Bash",
+            bash("npm test"),
+            save,
+        )
+        .unwrap();
+        assert_eq!(lasting(&options)[0].0, "allow-with-updates");
     }
 
     #[test]
