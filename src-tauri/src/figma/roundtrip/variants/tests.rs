@@ -557,6 +557,227 @@ fn a_scaled_instance_shows_enlarged_layers_that_still_follow_the_component() {
     }
 }
 
+/// What Figma writes where a layer follows a property of its component.
+fn follows(field: &str, property: &str) -> Value {
+    json!({ "variableField": field, "variableData": { "dataType": "PROP_REF", "value": { "propRefValue": { "defId": key(property) } } } })
+}
+
+/// "Etiqueta" has a text, a layer to show and an icon to choose. "Painel" has one inside, and passes its own text on.
+fn with_properties() -> Vec<Value> {
+    let words = |text: &str| json!({ "textValue": { "characters": text, "lines": [{ "lineType": "PLAIN" }] } });
+    let given = |property: &str, value: Value, variable: Value| json!({ "defID": key(property), "value": value, "varValue": variable });
+    let style = json!({ "family": "Inter", "style": "Regular", "postscript": "Inter-Regular" });
+    let passes_on = json!({ "dataType": "PROP_REF", "value": { "propRefValue": { "defId": key("7:4") } } });
+    vec![
+        change("6:1", "0:1", "SYMBOL", "Ícone A", json!({ "fillPaints": solid(0.1) })),
+        change("6:2", "6:1", "RECTANGLE", "Forma A", json!({})),
+        change("6:3", "0:1", "SYMBOL", "Ícone B", json!({ "fillPaints": solid(0.2) })),
+        change("6:4", "6:3", "RECTANGLE", "Forma B", json!({})),
+        change("6:10", "0:1", "SYMBOL", "Etiqueta", json!({ "componentPropDefs": [
+            { "id": key("7:1"), "name": "Texto", "type": "TEXT", "initialValue": words("Texto") },
+            { "id": key("7:2"), "name": "Mostrar", "type": "BOOL", "initialValue": { "boolValue": true } },
+            { "id": key("7:3"), "name": "Ícone", "type": "INSTANCE_SWAP", "initialValue": { "guidValue": key("6:1") } },
+        ] })),
+        change("6:11", "6:10", "TEXT", "Rótulo", json!({ "fontSize": 12.0, "fontName": style, "textData": { "characters": "Texto" },
+            "parameterConsumptionMap": { "entries": [follows("TEXT_DATA", "7:1")] } })),
+        change("6:12", "6:10", "RECTANGLE", "Marca", json!({ "parameterConsumptionMap": { "entries": [follows("VISIBLE", "7:2")] } })),
+        change("6:13", "6:10", "INSTANCE", "Troca", {
+            let mut icon = of("6:1", json!([]));
+            icon["parameterConsumptionMap"] = json!({ "entries": [follows("OVERRIDDEN_SYMBOL_ID", "7:3")] });
+            icon
+        }),
+        change("6:20", "0:1", "SYMBOL", "Painel", json!({ "componentPropDefs": [
+            { "id": key("7:4"), "name": "Título", "type": "TEXT", "initialValue": words("Painel") },
+        ] })),
+        change("6:21", "6:20", "INSTANCE", "Etiqueta", {
+            let mut label = of("6:10", json!([]));
+            label["componentPropAssignments"] = json!([given("7:1", words("Painel"), passes_on)]);
+            label
+        }),
+        change("6:30", "0:1", "INSTANCE", "Com valores", {
+            let mut label = of("6:10", json!([]));
+            let variable = json!({ "dataType": "ALIAS", "resolvedDataType": "TEXT_DATA", "value": { "alias": { "guid": key("8:1") } } });
+            label["componentPropAssignments"] = json!([given("7:1", words("Da variável"), variable),
+                given("7:2", json!({ "boolValue": false }), json!({})), given("7:3", json!({ "guidValue": key("6:3") }), json!({}))]);
+            label
+        }),
+        change("6:31", "0:1", "INSTANCE", "Painel", {
+            let mut panel = of("6:20", json!([
+                { "guidPath": { "guids": [key("6:21")] }, "componentPropAssignments": [given("7:2", json!({ "boolValue": false }), json!({}))] },
+            ]));
+            panel["componentPropAssignments"] = json!([given("7:4", words("Vendas"), json!({}))]);
+            panel
+        }),
+        change("8:1", "0:1", "VARIABLE", "titulo", json!({ "variableResolvedType": "STRING" })),
+    ]
+}
+
+#[test]
+fn an_instance_shows_the_values_it_gives_to_the_properties_of_its_component() {
+    let (mut doc, raw) = file(with_properties());
+    let shown = |label: &FigNode| {
+        let icon = &label.children[2];
+        (label.children[0].text.as_ref().unwrap().characters.clone(), label.children[1].visible, icon.children[0].name.clone())
+    };
+    let expect = |words: &str, visible: bool, icon: &str| (words.to_owned(), visible, icon.to_owned());
+    let all = |doc: &ParsedFigDocument| [shown(node(doc, "6:10")), shown(node(doc, "6:30")), shown(&node(doc, "6:20").children[0]), shown(&node(doc, "6:31").children[0])];
+    assert_eq!(all(&doc), [expect("Texto", true, "Forma A"), expect("Da variável", false, "Forma B"), expect("Painel", true, "Forma A"), expect("Vendas", false, "Forma A")]);
+    let words = node(&doc, "6:30").children[0].clone();
+    assert_eq!((words.bound_variables["TEXT_DATA"].as_str(), &words.playback.variable_bindings["TEXT_DATA"]), ("titulo", &json!("8:1")));
+    assert_eq!(words.component_prop_refs["characters"], "7:1");
+    let values = &node(&doc, "6:30").instance_ref.as_ref().unwrap().component_prop_values;
+    assert_eq!((&values["Texto"], &values["Mostrar"], &values["Ícone"]), (&json!("Da variável"), &json!(false), &json!("6:3")));
+
+    // An edit to something else writes none of these values again.
+    let other = apply(&mut doc, vec![update("6:30", NodePatch { opacity: Some(0.5), ..Default::default() }), update("6:31", NodePatch { opacity: Some(0.5), ..Default::default() })]);
+    let (again, after) = open(&save(&doc, &raw, &other));
+    assert_eq!(all(&again), all(&doc));
+    for id in ["6:30", "6:31"] {
+        assert_eq!(raw_change(&after, id)["componentPropAssignments"], raw_change(&raw, id)["componentPropAssignments"], "{id}");
+        let edits = raw_change(&after, id)["symbolData"]["symbolOverrides"].as_array().unwrap();
+        assert!(edits.iter().all(|edit| ["textData", "visible", "overriddenSymbolID"].iter().all(|key| edit.get(key).is_none())), "{id}: {edits:?}");
+    }
+
+    // An edit to the layer goes to the property, where Figma looks for it.
+    let text = |words: &str| NodePatch { text: Some(TextPatch { characters: Some(words.into()), ..Default::default() }), ..Default::default() };
+    let (first, second) = (node(&doc, "6:30").clone(), node(&doc, "6:31").children[0].clone());
+    let mut edited = apply(&mut doc, vec![update(&first.children[0].id, text("Novo")), update(&first.children[1].id, NodePatch { visible: Some(true), ..Default::default() }),
+        update(&second.children[0].id, text("Lucro"))]);
+    edited.extend(crate::editor::components::set_instance_property(std::slice::from_mut(&mut doc), 0, "6:30", "Ícone", json!("6:1")).unwrap());
+    let (again, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!(all(&again), [expect("Texto", true, "Forma A"), expect("Novo", true, "Forma A"), expect("Painel", true, "Forma A"), expect("Lucro", false, "Forma A")]);
+    let given = &raw_change(&after, "6:30")["componentPropAssignments"];
+    assert_eq!(given[0]["value"]["textValue"]["characters"], "Novo");
+    assert_eq!(given[0]["varValue"]["value"]["textDataValue"]["characters"], "Novo");
+    assert_eq!((&given[1]["value"]["boolValue"], &given[2]["value"]["guidValue"]), (&json!(true), &key("6:1")));
+    // "Painel" has the value that it passes on.
+    let panel = raw_change(&after, "6:31");
+    assert_eq!(panel["componentPropAssignments"][0]["value"]["textValue"]["characters"], "Lucro");
+    assert_eq!(panel["symbolData"]["symbolOverrides"][0]["componentPropAssignments"].as_array().unwrap().len(), 1);
+}
+
+fn with_text(words: &str) -> NodePatch {
+    NodePatch { text: Some(TextPatch { characters: Some(words.into()), ..Default::default() }), ..Default::default() }
+}
+
+fn faded(id: &str, opacity: f64) -> EditorOp {
+    update(id, NodePatch { opacity: Some(opacity), ..Default::default() })
+}
+
+#[test]
+fn a_property_changes_only_when_every_layer_that_follows_it_does() {
+    let mut changes = with_properties();
+    let second = changes.iter().position(|c| c["guid"] == key("6:13")).unwrap();
+    let mut echo = changes[second - 2].clone();
+    (echo["guid"], echo["name"]) = (key("6:14"), json!("Eco"));
+    echo["parentIndex"]["position"] = json!("x");
+    changes.insert(second + 1, echo);
+    let mut line = changes[second - 1].clone();
+    (line["guid"], line["name"]) = (key("6:15"), json!("Divisor"));
+    line["parentIndex"]["position"] = json!("y");
+    changes.insert(second + 2, line);
+    // As the versions before this one saved the edit of a layer that follows a property.
+    let older = json!([{ "guidPath": { "guids": [key("6:15")] }, "visible": true }]);
+    changes.iter_mut().find(|c| c["guid"] == key("6:30")).unwrap()["symbolData"]["symbolOverrides"] = older;
+    let (mut doc, raw) = file(changes);
+    let layers = |doc: &ParsedFigDocument| {
+        let label = node(doc, "6:30");
+        let text = |at: usize| label.children[at].text.as_ref().unwrap().characters.clone();
+        assert_eq!([0, 1, 3, 4].map(|at| label.children[at].name.as_str()), ["Rótulo", "Marca", "Eco", "Divisor"]);
+        ([text(0), text(3)], [label.children[1].visible, label.children[4].visible])
+    };
+    let expect = |first: &str, second: &str, visible: [bool; 2]| ([first.to_owned(), second.to_owned()], visible);
+    let given = |raw: &RawFigArchive| raw_change(raw, "6:30")["componentPropAssignments"].clone();
+    let ids: Vec<String> = node(&doc, "6:30").children.iter().map(|layer| layer.id.clone()).collect();
+    assert_eq!(layers(&doc), expect("Da variável", "Da variável", [false, true]));
+
+    let mut edited = apply(&mut doc, vec![faded("6:30", 0.5)]);
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!((layers(&opened), given(&after)), (layers(&doc), given(&raw)));
+
+    // One of two layers is a change of this layer alone.
+    edited.extend(apply(&mut doc, vec![update(&ids[0], with_text("Novo"))]));
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!((layers(&opened), given(&after)), (expect("Novo", "Da variável", [false, true]), given(&raw)));
+
+    // Both of them change the property, and neither needs a change of its own anymore.
+    let show = |id: &str, visible: bool| update(id, NodePatch { visible: Some(visible), ..Default::default() });
+    edited.extend(apply(&mut doc, vec![update(&ids[3], with_text("Novo")), show(&ids[1], true), show(&ids[4], false)]));
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    assert_eq!(layers(&opened), expect("Novo", "Novo", [true, false]));
+    assert_eq!(given(&after)[0]["value"]["textValue"]["characters"], "Novo");
+    let edits = raw_change(&after, "6:30")["symbolData"]["symbolOverrides"].as_array().unwrap();
+    assert!(edits.iter().all(|edit| edit.get("textData").is_none()), "{edits:?}");
+}
+
+#[test]
+fn a_property_that_a_nested_instance_passes_on_stays_connected() {
+    let mut changes = with_properties();
+    let variable = json!({ "dataType": "ALIAS", "resolvedDataType": "TEXT_DATA", "value": { "alias": { "guid": key("8:1") } } });
+    let mut bound = changes.iter().find(|c| c["guid"] == key("6:31")).unwrap().clone();
+    bound["guid"] = key("6:32");
+    bound["componentPropAssignments"][0]["varValue"] = variable;
+    changes.push(bound);
+    let (mut doc, raw) = file(changes);
+    let words = |doc: &ParsedFigDocument, id: &str| node(doc, id).children[0].children[0].clone();
+    let nested = |raw: &RawFigArchive, id: &str| raw_change(raw, id)["symbolData"]["symbolOverrides"].as_array().unwrap().iter()
+        .find(|edit| edit["guidPath"]["guids"] == json!([key("6:21")])).unwrap()["componentPropAssignments"].clone();
+
+    let mut edited = apply(&mut doc, vec![faded("6:31", 0.5), faded("6:32", 0.5)]);
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    for id in ["6:31", "6:32"] {
+        assert_eq!(nested(&after, id), nested(&raw, id), "{id}");
+        assert_eq!(raw_change(&after, id)["componentPropAssignments"], raw_change(&raw, id)["componentPropAssignments"], "{id}");
+    }
+    assert_eq!(words(&opened, "6:32").bound_variables["TEXT_DATA"], "titulo");
+
+    // An edit to the layer, or to the property in the panel, goes to the instance that passes it on.
+    let inner = words(&doc, "6:31").id.clone();
+    edited.extend(apply(&mut doc, vec![update(&inner, with_text("Lucro"))]));
+    edited.extend(crate::editor::components::set_instance_property(std::slice::from_mut(&mut doc), 0, "6:32", "Título", json!("Custo")).unwrap());
+    let (opened, after) = open(&save(&doc, &raw, &edited));
+    for (id, expected) in [("6:31", "Lucro"), ("6:32", "Custo")] {
+        for (when, doc) in [("in memory", &doc), ("saved", &opened)] {
+            assert_eq!(words(doc, id).text.as_ref().unwrap().characters, expected, "{id} {when}");
+        }
+        assert_eq!(node(&opened, id).instance_ref.as_ref().unwrap().component_prop_values["Título"], expected, "{id}");
+        assert_eq!(raw_change(&after, id)["componentPropAssignments"][0]["value"]["textValue"]["characters"], expected, "{id}");
+        assert_eq!(nested(&after, id), nested(&raw, id), "{id}");
+    }
+}
+
+#[test]
+fn another_variant_keeps_the_words_typed_over_a_property() {
+    let words = |text: &str| json!({ "textValue": { "characters": text } });
+    let style = json!({ "family": "Inter", "style": "Regular", "postscript": "Inter-Regular" });
+    let label = |id: &str, parent: &str| change(id, parent, "TEXT", "Rótulo", json!({ "fontSize": 12.0, "fontName": style, "textData": { "characters": "Padrão" },
+        "parameterConsumptionMap": { "entries": [follows("TEXT_DATA", "7:1")] } }));
+    let mark = |id: &str, parent: &str| change(id, parent, "RECTANGLE", "Marca", json!({ "parameterConsumptionMap": { "entries": [follows("VISIBLE", "7:2")] } }));
+    let mut using = of("6:41", json!([]));
+    using["componentPropAssignments"] = json!([{ "defID": key("7:1"), "value": words("Do arquivo") }, { "defID": key("7:2"), "value": { "boolValue": false } }]);
+    let (mut doc, _) = file(vec![
+        change("6:40", "0:1", "FRAME", "Etiqueta", json!({ "isStateGroup": true, "componentPropDefs": [
+            { "id": key("7:1"), "name": "Texto", "type": "TEXT", "initialValue": words("Padrão") },
+            { "id": key("7:2"), "name": "Mostrar", "type": "BOOL", "initialValue": { "boolValue": true } },
+            { "id": key("7:3"), "name": "Tipo", "type": "VARIANT" }] })),
+        change("6:41", "6:40", "SYMBOL", "Tipo=A", json!({})), label("6:42", "6:41"), mark("6:43", "6:41"),
+        change("6:44", "6:40", "SYMBOL", "Tipo=B", json!({})), label("6:45", "6:44"), mark("6:46", "6:44"),
+        change("6:50", "0:1", "INSTANCE", "Etiqueta", using),
+    ]);
+    let id = node(&doc, "6:50").children[0].id.clone();
+    let switch = |doc: &mut ParsedFigDocument, to: &str| {
+        let wanted = HashMap::from([("Tipo".to_owned(), to.to_owned())]);
+        crate::editor::components::switch_instance_variant(std::slice::from_mut(doc), 0, "6:50", &wanted).unwrap();
+        let label = node(doc, "6:50");
+        assert_eq!(label.instance_ref.as_ref().unwrap().symbol_id.as_deref(), Some(if to == "A" { "6:41" } else { "6:44" }));
+        (label.children[0].text.as_ref().unwrap().characters.clone(), label.children[1].visible)
+    };
+    assert_eq!(switch(&mut doc.clone(), "B"), ("Do arquivo".into(), false));
+    apply(&mut doc, vec![update(&id, with_text("Novo"))]);
+    assert_eq!(switch(&mut doc, "B"), ("Novo".into(), false));
+    assert_eq!(node(&doc, "6:50").instance_ref.as_ref().unwrap().component_prop_values["Texto"], "Novo");
+}
+
 /// An icon that someone enlarged inside a component, in an instance of this component that is enlarged too.
 #[test]
 fn scales_of_nested_instances_add_up() {
@@ -582,10 +803,6 @@ fn scales_of_nested_instances_add_up() {
     apply(&mut doc, vec![update(TITLE, patch)]);
     assert_eq!(second(&doc), [60.0, 39.0]);
     assert_eq!(node(&doc, USE).children[0].children[1].text.as_ref().unwrap().font_size, 26.0);
-}
-
-fn faded(id: &str, opacity: f64) -> EditorOp {
-    update(id, NodePatch { opacity: Some(opacity), ..Default::default() })
 }
 
 #[test]
@@ -636,6 +853,28 @@ fn a_scaled_instance_follows_the_place_of_the_layers_after_a_save() {
         for (shown, component) in [(photo.x, 3.0), (photo.width, 40.0)] {
             assert!((shown - component * scale * inside).abs() < 1e-4, "{shown} is not {component} by {scale} and {inside}");
         }
+    }
+}
+
+#[test]
+fn a_component_chosen_in_an_enlarged_place_takes_its_size() {
+    let mut changes = with_properties();
+    for (at, radius) in [("6:1", 3.0), ("6:3", 5.0)] {
+        changes.iter_mut().find(|c| c["guid"] == key(at)).unwrap()["cornerRadius"] = json!(radius);
+    }
+    let icon = changes.iter_mut().find(|c| c["guid"] == key("6:13")).unwrap();
+    icon["symbolData"]["uniformScaleFactor"] = json!(2.0);
+    icon["size"] = json!({ "x": 200.0, "y": 100.0 });
+    let (mut doc, raw) = file(changes);
+    let look = |doc: &ParsedFigDocument| {
+        let icon = &node(doc, "6:30").children[2];
+        (icon.children[0].name.clone(), icon.width, icon.children[0].width, icon.corner_radius)
+    };
+    assert_eq!(look(&doc), ("Forma B".into(), 200.0, 200.0, 10.0));
+    let edited = crate::editor::components::set_instance_property(std::slice::from_mut(&mut doc), 0, "6:30", "Ícone", json!("6:1")).unwrap();
+    let (opened, _) = open(&save(&doc, &raw, &edited));
+    for (when, doc) in [("in memory", &doc), ("saved", &opened)] {
+        assert_eq!(look(doc), ("Forma A".into(), 200.0, 200.0, 6.0), "{when}");
     }
 }
 

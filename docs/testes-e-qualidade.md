@@ -317,7 +317,7 @@ No Figma, monte cada caso em um arquivo sem dados reais, salve uma cópia local 
 | Uma página com cor de fundo e um dispositivo deitado | **Dispositivo** oferece primeiro o do arquivo, e **Orientação** começa em **Paisagem** ao escolhê-lo. A largura salva não vem trocada com a altura | 2027-01-01: igual |
 | Uma camada com opacidade ligada a uma variável de número | A opacidade é a mesma nos dois | 2027-01-01: igual, depois de corrigir o Braid |
 | Um **Switch** da biblioteca do Braid com o estado ligado a uma variável booleana | O controle e a variável mudam juntos na reprodução | 2027-01-01: igual. A cor do texto não muda no primeiro clique, depois de corrigir o Braid ([#195](https://github.com/guichafy/braid/issues/195)) |
-| Um texto ligado a uma propriedade de texto do componente, que segue uma variável | O texto acompanha a variável | 2027-01-01: diferente. O Braid mostra o texto do componente ([#193](https://github.com/guichafy/braid/issues/193)) |
+| Um texto ligado a uma propriedade de texto do componente, que segue uma variável | O texto acompanha a variável | 2027-01-01: diferente. O Braid mostrava o texto do componente. Corrigido na [#193](https://github.com/guichafy/braid/issues/193), e falta conferir de novo |
 | Uma instância que muda a rolagem ou as opções de overlay do componente | A escolha de **Position** vale e fica na própria instância. O Figma não deixa a instância mudar **Scroll overflow** | 2027-01-01: igual |
 | Uma instância dentro de outra, com texto e cor próprios, copiada com **⌘C** e colada no Braid | Chega como instância, com o texto e a cor | 2027-01-01: igual. Conferido no Linux, com a seleção colada como HTML em **Colar do Figma** |
 

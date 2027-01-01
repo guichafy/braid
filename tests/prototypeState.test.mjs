@@ -1338,3 +1338,25 @@ test("a native control finds the variable bound to its value, its variant or its
     find(checked(expr("NOT", alias(13))), "BOOLEAN", { property: "Checked" }), find(checked(alias(13)), "BOOLEAN", { property: "Disabled" }),
     find(to("value", "gone", "1:99"), "STRING")]) assert.equal(found, undefined);
 });
+
+test("what a property of the component gives to a layer follows its variable, also in another variant", () => {
+  // In the component, neither of these layers has a variable: each instance gives its own.
+  const layers = (id, words, label = {}, icon = {}) => [
+    node(id + 1, { name: "Label", nodeType: "TEXT", text: { characters: words }, ...label }), node(id + 2, { name: "Icon", ...icon }),
+  ];
+  const symbol = (id) => node(id, { nodeType: "SYMBOL", children: layers(id, "Text") });
+  const to = (field, name, ref) => ({ boundVariables: { [field]: name }, variableBindings: { [field]: ref } });
+  const file = {
+    internalSets: [node(69, { isComponentSet: true, children: [symbol(70), symbol(80)] })],
+    variables: [variable(13, "on", "BOOLEAN", true), variable(14, "name", "STRING", "Ana")],
+    pages: [node(1, { children: [node(2, { children: [node(50, { nodeType: "INSTANCE", instanceRef: { symbolId: "1:70" },
+      children: layers(50, "Ana", to("TEXT_DATA", "name", "1:14"), to("VISIBLE", "on", "1:13")) })] })] })],
+  };
+  const typed = setVariable(setVariable(start("1:2"), file, "1:14", "Bia"), file, "1:13", false);
+  for (const variants of [{}, { "1:50": "1:80" }]) {
+    const [input] = shownScreen(file, { ...typed, variants }).children;
+    const [label, icon] = input.children;
+    assert.deepEqual([label.text.characters, icon.visible], ["Bia", false]);
+    assert.deepEqual(controlVariables(file, typed.local)(input, { type: "STRING", label, modes: {} }), { id: "1:14", value: "Bia", initial: "Ana", by: "text" });
+  }
+});
