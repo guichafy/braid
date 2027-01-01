@@ -426,9 +426,26 @@ pub fn switch_instance_variant(
 
     // Re-apply preserved BOOLEAN, TEXT and INSTANCE_SWAP properties on the new variant
     if !saved_comp_props.is_empty() {
+        let defs = find_component_prop_defs_across_docs(documents, doc_idx, link.and_then(|r| r.symbol_id.as_deref()), inst.component_key.as_deref());
         let mut ordered: Vec<(String, Value)> = saved_comp_props.into_iter().collect();
         ordered.sort_by(|a, b| a.0.cmp(&b.0));
         for (prop_name, prop_val) in ordered {
+            // The edit of a layer is newer than the value of the property that it follows.
+            let mut shown = Vec::new();
+            if let Some(def) = defs.iter().find(|def| def.name == prop_name) {
+                shown_by_layers(&inst, &def.prop_type, Some(&def.id), &def.name, &mut shown);
+            }
+            // Layers that do not agree were edited one by one, and the new variant already has their changes.
+            if shown.iter().any(|value| *value != shown[0]) {
+                if let Some(link) = find_node_mut(&mut documents[doc_idx], node_id).and_then(|node| node.instance_ref.as_mut()) {
+                    link.component_prop_values.insert(prop_name, prop_val);
+                }
+                continue;
+            }
+            // A component can also be named by its key.
+            let named = |id: &Value| prop_val.as_str().and_then(|key| find_symbol_by_ref_across_docs(documents, doc_idx, key))
+                .is_some_and(|(_, symbol)| *id == symbol.id);
+            let prop_val = shown.pop().filter(|value| *value != prop_val && !named(value)).unwrap_or(prop_val);
             let _ = set_instance_property(documents, doc_idx, node_id, &prop_name, prop_val);
         }
     }
@@ -559,7 +576,9 @@ pub fn set_instance_property(
                         child.visible = visible;
                         mutated.push(child.id.clone());
                     }
-                    apply_bool(child, def_id, prop_name, visible, mutated);
+                    for (def_id, prop_name) in passed_to(child, def_id, prop_name) {
+                        apply_bool(child, def_id.as_deref(), &prop_name, visible, mutated);
+                    }
                 }
             }
             apply_bool(inst, def_id.as_deref(), &canonical_name, visible, &mut mutated);
@@ -587,8 +606,8 @@ pub fn set_instance_property(
                             hit = true;
                         }
                     }
-                    if apply_text(child, def_id, prop_name, text_str, mutated, synced) {
-                        hit = true;
+                    for (def_id, prop_name) in passed_to(child, def_id, prop_name) {
+                        hit |= apply_text(child, def_id.as_deref(), &prop_name, text_str, mutated, synced);
                     }
                 }
                 hit
@@ -694,17 +713,19 @@ pub fn set_instance_property(
                             *child = swapped;
                             mutated.push(saved_id);
                         } else {
-                            apply_swap(
-                                child,
-                                scale,
-                                doc_id,
-                                def_id,
-                                prop_name,
-                                source_doc_id,
-                                target_sym,
-                                next_local,
-                                mutated,
-                            );
+                            for (def_id, prop_name) in passed_to(child, def_id, prop_name) {
+                                apply_swap(
+                                    child,
+                                    scale,
+                                    doc_id,
+                                    def_id.as_deref(),
+                                    &prop_name,
+                                    source_doc_id,
+                                    target_sym,
+                                    next_local,
+                                    mutated,
+                                );
+                            }
                         }
                     }
                 }
@@ -747,6 +768,30 @@ fn matches_prop_ref(node: &FigNode, field: &str, def_id: Option<&str>, prop_name
     }
     let stripped = bound.split('#').next().unwrap_or(bound).trim();
     bound.eq_ignore_ascii_case(prop_name) || stripped.eq_ignore_ascii_case(prop_name)
+}
+
+/// How the layers inside `node` know a property: a nested instance may pass it on to one of its own component.
+fn passed_to(node: &FigNode, def_id: Option<&str>, prop_name: &str) -> Vec<(Option<String>, String)> {
+    let inner: Vec<_> = node.component_prop_refs.iter()
+        .filter(|(field, outer)| field.contains(':') && Some(outer.as_str()) == def_id)
+        .map(|(own, _)| (Some(own.clone()), String::new())).collect();
+    if inner.is_empty() { vec![(def_id.map(str::to_owned), prop_name.to_owned())] } else { inner }
+}
+
+/// What the layers that follow a property show. A person can edit each of them, whatever the property says.
+fn shown_by_layers(node: &FigNode, prop_type: &str, def_id: Option<&str>, prop_name: &str, out: &mut Vec<Value>) {
+    for child in &node.children {
+        let follows = |field: &str| matches_prop_ref(child, field, def_id, prop_name);
+        match prop_type {
+            "BOOLEAN" if follows("visible") => out.push(child.visible.into()),
+            "TEXT" if follows("characters") => out.extend(child.text.as_ref().map(|text| text.characters.clone().into())),
+            "INSTANCE_SWAP" if follows("mainComponent") => out.extend(symbol_of(child).map(Value::from)),
+            _ => {}
+        }
+        for (def_id, prop_name) in passed_to(child, def_id, prop_name) {
+            shown_by_layers(child, prop_type, def_id.as_deref(), &prop_name, out);
+        }
+    }
 }
 
 fn inherited_icon_strokes(node: &FigNode) -> Vec<Paint> {

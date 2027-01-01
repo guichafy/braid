@@ -33,7 +33,7 @@ Quando a camada do controle tem uma variável de tipo compatível, o controle mo
 
 Se o vínculo está na camada de texto, o valor inicial da variável aparece como texto de exemplo quando o campo fica vazio. Em Select, ele também traz as opções, separadas por `|`. Uma expressão, como a negação de outra variável, não conta como vínculo, porque o controle não teria onde gravar.
 
-Um texto vinculado por uma propriedade de texto do componente ainda não é reconhecido ([#193](https://github.com/guichafy/braid/issues/193)). Nesse caso, o valor fica só no controle.
+O vínculo também vale quando a camada segue uma propriedade do componente, e a instância liga essa propriedade a uma variável. Isso inclui as propriedades de texto e as de mostrar ou esconder a camada.
 
 ## Animar camadas entre telas ou variantes
 

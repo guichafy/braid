@@ -4,7 +4,7 @@ use super::*;
 use crate::figma::compat::{bytes_to_hex, get_braid_plugin_data, sha1_bytes};
 use crate::figma::parser::{parse_paints, TextStyle};
 use crate::figma::prototype::PrototypeLink;
-use crate::figma::scale;
+use crate::figma::{props::{self, Properties}, scale};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -95,6 +95,8 @@ struct Pairing<'a, 'k> {
     key: &'k dyn Fn(&FigNode) -> Value,
     /// GUID of a component.
     symbol: &'k dyn Fn(&FigNode) -> Value,
+    /// What the file says about properties in a layer of a component.
+    properties: &'k dyn Fn(&FigNode) -> Option<&'k Properties>,
     /// Saving keeps what Figma wrote. The clipboard describes the instance from scratch.
     saving: bool,
 }
@@ -519,7 +521,7 @@ fn definitions(
                 };
                 let initial_value = match def.prop_type.as_str() {
                     "BOOLEAN" => json!({ "boolValue": def.default_value.as_bool().unwrap_or(false) }),
-                    "TEXT" => json!({ "textValue": def.default_value.as_str().unwrap_or("") }),
+                    "TEXT" => json!({ "textValue": { "characters": def.default_value.as_str().unwrap_or("") } }),
                     "INSTANCE_SWAP" => {
                         if let Some(g) = def.default_value.as_str().filter(|s| s.contains(':')) {
                             json!({ "guidValue": parse_guid_to_value(g) })
@@ -589,6 +591,76 @@ fn unread_styles(root: &Value, master: &FigNode, instance: &FigNode) -> Vec<(Str
         }
     }
     styles
+}
+
+/// A field that a layer takes from a property of the component around it.
+struct Followed {
+    field: String,
+    /// What the property gives to the layer after this save.
+    value: Value,
+    /// The layer does not show what it does in the file.
+    edited: bool,
+}
+
+/// Figma keeps what follows a property in the instance that has its value. The edit of a layer goes there when all the
+/// layers that follow the same value show the same. Returns this for each layer, and the new values with their instance.
+fn through_properties(change: &Value, same_component: bool, pairs: &[Pair], pairing: &Pairing) -> (Vec<Vec<Followed>>, Vec<(Vec<Value>, Value)>) {
+    static NOTHING: Value = Value::Null;
+    struct Use { layer: usize, field: String, shown: Value, now: Value, own: Option<Value> }
+    let mut out: Vec<Vec<Followed>> = pairs.iter().map(|_| Vec::new()).collect();
+    let known: Vec<_> = pairs.iter().map(|pair| (pairing.properties)(pair.source)).collect();
+    if known.iter().flatten().all(|known| known.followed.is_empty()) {
+        return (out, Vec::new());
+    }
+    let place = |path: &[Value]| json!(path).to_string();
+    let layers: HashMap<String, &Properties> = pairs.iter().zip(&known).filter_map(|(pair, known)| Some((place(&pair.path), (*known)?))).collect();
+    let edits: HashMap<String, &Value> = change["symbolData"]["symbolOverrides"].as_array().into_iter().flatten().filter(|_| same_component)
+        .map(|edit| (edit["guidPath"]["guids"].to_string(), edit)).collect();
+    let given = |path: &[Value]| match path {
+        [] => &change["componentPropAssignments"],
+        path => edits.get(&place(path)).map_or(&NOTHING, |edit| &edit["componentPropAssignments"]),
+    };
+    let symbol = |node: &FigNode| (pairing.component)(node).map_or(Value::Null, |symbol| (pairing.symbol)(symbol));
+    let mut uses: Vec<(Vec<Value>, &Value, Vec<Use>)> = Vec::new();
+    let mut index = HashMap::new();
+    for (layer, (pair, known)) in pairs.iter().zip(&known).enumerate() {
+        let edit = edits.get(&place(&pair.path)).copied().unwrap_or(&NOTHING);
+        for (field, property) in known.iter().flat_map(|known| &known.followed) {
+            let (base, now, own) = match field.as_str() {
+                "TEXT_DATA" => match (&pair.base.text, &pair.own.text) {
+                    (Some(was), Some(text)) => (json!(was.characters), json!(text.characters), &edit["textData"]["characters"]),
+                    _ => continue,
+                },
+                "VISIBLE" => (json!(pair.base.visible), json!(pair.own.visible), &edit["visible"]),
+                "OVERRIDDEN_SYMBOL_ID" => (symbol(&pair.base), symbol(pair.child), &edit["overriddenSymbolID"]),
+                _ => continue,
+            };
+            if now.is_null() {
+                continue;
+            }
+            let (path, property) = props::holder(&pair.path[..pair.path.len() - 1], property, &given, &|path| layers.get(&place(path)).copied());
+            let shown = props::given(given(&path), property).and_then(|item| props::value_for(field, &item["value"])).unwrap_or(base);
+            let at = *index.entry((place(&path), property.to_string())).or_insert_with(|| {
+                uses.push((path, property, Vec::new()));
+                uses.len() - 1
+            });
+            uses[at].2.push(Use { layer, field: field.clone(), shown, now, own: (!own.is_null()).then(|| own.clone()) });
+        }
+    }
+    let mut changed = Vec::new();
+    for (path, property, uses) in uses {
+        // A layer that keeps the change it already had does not follow the property.
+        let mut follow = uses.iter().filter(|item| item.own.as_ref() != Some(&item.now));
+        let first = follow.next().filter(|first| follow.all(|item| item.now == first.now));
+        let new = first.filter(|first| uses.iter().any(|item| item.own.as_ref() != Some(&item.now) && item.shown != first.now));
+        changed.extend(new.map(|new| (path, props::assignment(property, &new.field, new.now.clone()))));
+        let new = new.map(|new| new.now.clone());
+        for Use { layer, field, shown, now, own } in uses {
+            let edited = now != *own.as_ref().unwrap_or(&shown);
+            out[layer].push(Followed { field, value: new.clone().unwrap_or(shown), edited });
+        }
+    }
+    (out, changed)
 }
 
 fn bind<'a>(
@@ -681,11 +753,28 @@ fn bind<'a>(
     let laid_out = change["derivedSymbolData"].as_array().cloned().unwrap_or_default();
     let mut derived = Vec::new();
     let mut replaced = Vec::new();
-    for pair in pairing.layers(master, instance) {
+    let pairs = pairing.layers(master, instance);
+    let (followed, given) = through_properties(change, same_component, &pairs, pairing);
+    for (pair, followed) in pairs.into_iter().zip(followed) {
         let [inherited, links] = pairing.links(&pair);
-        let Pair { path, nested, base, look, child, own, .. } = pair;
+        let Pair { path, nested, mut base, look, child, own, .. } = pair;
         let path = json!({ "guids": path });
         let mut edit = take(path.clone(), &[]);
+        // From here on, only what the property does not already say is a change of this layer.
+        for Followed { field, value, .. } in &followed {
+            match field.as_str() {
+                "TEXT_DATA" => {
+                    let (Some(was), Some(text)) = (&mut base.text, &own.text) else { continue };
+                    if *value == text.characters && edit["textData"]["characters"] != *value {
+                        edit.as_object_mut().unwrap().remove("textData");
+                    }
+                    was.characters = value.as_str().unwrap_or_default().to_owned();
+                }
+                "VISIBLE" => base.visible = value == true,
+                _ => if let Some(link) = &mut base.instance_ref { link.symbol_id = guid_value_to_string(value) },
+            }
+        }
+        let edited = |name: &str| followed.iter().any(|Followed { field, edited, .. }| *edited && field == name);
         let shows = |entry: &Value, layer: &FigNode| {
             (entry["size"]["x"].as_f64(), entry["size"]["y"].as_f64()) == (Some(layer.width), Some(layer.height))
         };
@@ -703,6 +792,9 @@ fn bind<'a>(
             if turned || matches!(key, "m02" | "m12") {
                 layout["transform"][key] = json!(value);
             }
+        }
+        if edited("TEXT_DATA") {
+            layout.as_object_mut().unwrap().remove("derivedTextData");
         }
         if let Some(text) = &own.text {
             let current = edit["textData"]["characters"].as_str().or(base.text.as_ref().map(|t| t.characters.as_str()));
@@ -735,11 +827,12 @@ fn bind<'a>(
         write_identity(fields, &base, child);
         write_grid_and_control(fields, &own, Some(&base), schema);
         let before = fields.get("overriddenSymbolID").cloned();
-        match (pairing.component)(child).filter(|_| nested && symbol_of(child) != symbol_of(&base)) {
+        let swaps = nested && symbol_of(child) != symbol_of(&base);
+        match (pairing.component)(child).filter(|_| swaps) {
             Some(other) => fields.insert("overriddenSymbolID".into(), (pairing.symbol)(other)),
             None => fields.remove("overriddenSymbolID"),
         };
-        if fields.get("overriddenSymbolID") != before.as_ref() {
+        if fields.get("overriddenSymbolID") != before.as_ref() || edited("OVERRIDDEN_SYMBOL_ID") {
             replaced.push(path["guids"].clone());
         }
         let same_size = own.width == base.width && own.height == base.height;
@@ -755,6 +848,19 @@ fn bind<'a>(
             edits.push(edit);
         }
         derived.push(layout);
+    }
+    for (path, value) in given {
+        let holder = if path.is_empty() {
+            &mut *change
+        } else {
+            let path = json!({ "guids": path });
+            let at = edits.iter().position(|edit| edit["guidPath"] == path).unwrap_or_else(|| {
+                edits.push(json!({ "guidPath": path }));
+                edits.len() - 1
+            });
+            &mut edits[at]
+        };
+        props::merge(&mut holder["componentPropAssignments"], &[value]);
     }
     if pairing.saving {
         edits.append(&mut kept);
@@ -984,6 +1090,8 @@ pub(super) fn attach_components(
         component: &|n| library.component(n).map(|(_, symbol)| symbol),
         key: &|n| keys[&(n as *const _)].clone(),
         symbol: &|n| guids[&(n as *const _)].clone(),
+        // The copy has the value in each layer, not in the property.
+        properties: &|_| None,
         saving: false,
     };
     // Links inside a copied set lead to its own variants, not to the ones in the internal canvas.
@@ -1222,7 +1330,7 @@ impl Expander<'_> {
         let edits: Vec<Around> = std::iter::once((&own, String::new(), scale)).chain(outer).collect();
         let mut texts = HashMap::new();
         self.open.push(id.clone());
-        node.children = self.layers(&id, &edits, &mut texts);
+        node.children = self.layers(&id, &change["componentPropAssignments"], &edits, &mut texts);
         self.open.pop();
         if scale != 1. {
             node.children.iter_mut().for_each(|child| *child = scale::enlarged(child, scale));
@@ -1246,15 +1354,22 @@ impl Expander<'_> {
         }
     }
 
-    fn layers(&mut self, parent: &str, edits: &[Around], texts: &mut HashMap<String, Value>) -> Vec<FigNode> {
+    /// `given` has the values of the properties of the component, in the instance that is right around the layers.
+    fn layers(&mut self, parent: &str, given: &Value, edits: &[Around], texts: &mut HashMap<String, Value>) -> Vec<FigNode> {
         let ids = self.children.get(parent).map(Vec::as_slice).unwrap_or_default();
-        ids.iter().filter_map(|(_, id)| self.layer(id, edits, texts)).collect()
+        ids.iter().filter_map(|(_, id)| self.layer(id, given, edits, texts)).collect()
     }
 
-    fn layer(&mut self, id: &str, edits: &[Around], texts: &mut HashMap<String, Value>) -> Option<FigNode> {
+    fn layer(&mut self, id: &str, given: &Value, edits: &[Around], texts: &mut HashMap<String, Value>) -> Option<FigNode> {
         let source = *self.raw.get(id)?;
         let key = guid_value_to_string(source.get("overrideKey").unwrap_or(&source["guid"]))?;
         let mut change = source.clone();
+        if let Some(symbol) = props::fill(&mut change, given) {
+            self.apply(&mut change, &json!({ "overriddenSymbolID": symbol }), 1.);
+        }
+        if change["textData"] != source["textData"] {
+            texts.insert(source["name"].as_str().unwrap_or("Layer").into(), change["textData"]["characters"].clone());
+        }
         // An outline of the layout is already enlarged.
         let mut drawn = 1.;
         for (list, prefix, scale) in edits {
@@ -1292,7 +1407,7 @@ impl Expander<'_> {
             let inner: Vec<_> = edits.iter().map(|(list, prefix, scale)| (*list, format!("{prefix}{key}/"), *scale)).collect();
             self.open_instance(&mut node, &change, &inner);
         } else {
-            node.children = self.layers(id, edits, texts);
+            node.children = self.layers(id, given, edits, texts);
         }
         crate::figma::parser::sync_visible_texts(&mut node, source);
         self.opened += 1;
@@ -1339,6 +1454,7 @@ impl Expander<'_> {
                     }
                     change[key] = Value::Array(entries);
                 }
+                "componentPropAssignments" => props::merge(&mut change[key], value.as_array().map_or(&[], Vec::as_slice)),
                 "textData" if value["characters"].is_null() => {
                     for (field, value) in value.as_object().into_iter().flatten() {
                         change["textData"][field] = value.clone();
@@ -1418,11 +1534,16 @@ pub(super) fn update_saved_instances(
             ))
         })
         .collect();
+    let properties: HashMap<String, Properties> = changes
+        .iter()
+        .filter_map(|c| Some((guid_value_to_string(&c["guid"])?, Properties::read(c)?)))
+        .collect();
     let pairing = Pairing {
         nested: &|n| n.node_type == "INSTANCE",
         component: &|n| masters.get(symbol_of(n)?).copied(),
         key: &|n| paths.get(&n.id).cloned().unwrap_or_else(|| parse_guid_to_value(&n.id)),
         symbol: &|n| parse_guid_to_value(&n.id),
+        properties: &|n| properties.get(&n.id),
         saving: true,
     };
     for c in changes.iter_mut().filter(|c| c["type"] == "INSTANCE" || c["type"] == "FRAME") {

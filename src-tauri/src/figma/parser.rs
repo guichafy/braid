@@ -990,7 +990,7 @@ fn parse_canvas_kiwi(
     Ok((doc, archive))
 }
 
-fn guid_to_string(v: &Value) -> Option<String> {
+pub(super) fn guid_to_string(v: &Value) -> Option<String> {
     let obj = v.as_object()?;
     let session = obj.get("sessionID")?.as_u64().or_else(|| obj.get("sessionID")?.as_i64().map(|x| x as u64))?;
     let local = obj.get("localID")?.as_u64().or_else(|| obj.get("localID")?.as_i64().map(|x| x as u64))?;
@@ -2430,10 +2430,10 @@ fn extract_component_prop_value(val: &Value) -> Value {
     if let Some(b) = val.get("boolValue").and_then(Value::as_bool) {
         return Value::Bool(b);
     }
-    if let Some(s) = val.get("textValue").and_then(Value::as_str) {
+    if let Some(s) = super::props::text_of(val).or(val["textDataValue"]["characters"].as_str()) {
         return Value::String(s.to_string());
     }
-    if let Some(g) = val.get("guidValue").and_then(guid_to_string) {
+    if let Some(g) = val.get("guidValue").or(val["symbolIdValue"].get("guid")).and_then(guid_to_string) {
         return Value::String(g);
     }
     if let Some(f) = val.get("floatValue").and_then(Value::as_f64) {
@@ -2514,6 +2514,16 @@ pub(crate) fn parse_component_prop_defs(nc: &Value) -> Vec<ComponentPropDef> {
 
 pub(crate) fn parse_component_prop_refs(nc: &Value) -> HashMap<String, String> {
     let mut refs = HashMap::new();
+    for (field, property) in super::props::followed(nc) {
+        let field = match field {
+            "VISIBLE" => "visible",
+            "TEXT_DATA" => "characters",
+            "OVERRIDDEN_SYMBOL_ID" => "mainComponent",
+            _ => continue,
+        };
+        refs.extend(guid_to_string(property).map(|id| (field.to_owned(), id)));
+    }
+    refs.extend(super::props::passed(nc));
     if let Some(arr) = nc.get("componentPropRefs").and_then(Value::as_array) {
         for entry in arr {
             let Some(def_id) = entry
@@ -2548,7 +2558,7 @@ pub(crate) fn parse_component_prop_refs(nc: &Value) -> HashMap<String, String> {
     refs
 }
 
-fn follows_variable(value: &Value) -> bool {
+pub(super) fn follows_variable(value: &Value) -> bool {
     match value {
         Value::Object(fields) => fields.contains_key("alias") || fields.values().any(follows_variable),
         Value::Array(items) => items.iter().any(follows_variable),
@@ -2573,7 +2583,6 @@ fn variant_binding(value: &Value) -> Option<Value> {
     follows_variable(&out).then_some(out)
 }
 
-/// Variant properties that follow a variable, in the shape of the `VARIANT_PROPERTIES` binding.
 /// The radius of a layer and, when they are set one by one, the one of each corner.
 pub(crate) fn corners(nc: &Value) -> (f64, Option<[f64; 4]>) {
     let corner_radius = nc
@@ -2602,6 +2611,7 @@ pub(crate) fn variant_properties(name: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// Variant properties that follow a variable, in the shape of the `VARIANT_PROPERTIES` binding.
 fn bound_variant_properties(nc: &Value, defs: &[ComponentPropDef]) -> Vec<Value> {
     nc["componentPropAssignments"].as_array().into_iter().flatten().filter_map(|entry| {
         let id = guid_to_string(&entry["defID"])?;
@@ -2638,7 +2648,7 @@ pub(crate) fn parse_component_prop_assignments(
     if let Some(raw) = get_braid_plugin_data(nc, "componentPropValues") {
         if let Ok(saved) = serde_json::from_str::<HashMap<String, Value>>(raw) {
             for (k, v) in saved {
-                values.insert(k, v);
+                values.entry(k).or_insert(v);
             }
         }
     }

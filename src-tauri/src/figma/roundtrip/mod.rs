@@ -1376,13 +1376,15 @@ fn patch_node_change(nc: &mut Value, node: &FigNode, schema: &KiwiSchema) {
             &json!(node.component_prop_defs).to_string(),
         );
     }
-    if !node.component_prop_refs.is_empty()
+    // What a nested instance passes on is in its own values, which another instance can replace.
+    let refs: HashMap<_, _> = node.component_prop_refs.iter().filter(|(field, _)| !field.contains(':')).collect();
+    if !refs.is_empty()
         && schema_message_has_field(schema, "NodeChange", "pluginData")
     {
         set_braid_plugin_data(
             obj,
             "componentPropRefs",
-            &json!(node.component_prop_refs).to_string(),
+            &json!(refs).to_string(),
         );
     }
     // Persist fill/stroke/dimension/font token bindings and active modes inside real Figma's official `pluginData`
