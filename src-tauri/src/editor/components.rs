@@ -387,9 +387,8 @@ pub fn switch_instance_variant(
         carry_words_by_name(&old, &variant, &inst, &mut swapped);
     }
     swapped.id.clone_from(&inst.id);
-    // The name of the old variant is not one that someone gave.
-    if swapped.name.is_empty() || link.is_some_and(|link| link.component_name.as_ref() == Some(&swapped.name)) {
-        swapped.name = link.and_then(|link| link.set_name.clone()).unwrap_or_else(|| component_name.clone());
+    if swapped.name.is_empty() {
+        swapped.name.clone_from(&component_name);
     }
     swapped.variant_properties.clone_from(&variant.variant_properties);
     // These describe the place of the instance on the screen, whatever its component says.
@@ -1004,10 +1003,10 @@ pub(crate) fn follow_edited_components(before: &[FigNode], doc: &mut ParsedFigDo
     fn has(node: &FigNode, edited: &HashSet<&str>) -> bool {
         edited.contains(node.id.as_str()) || node.children.iter().any(|c| has(c, edited))
     }
-    /// The components, with the name that their instances have until someone gives another one.
-    fn symbols<'a>(node: &'a FigNode, set: Option<&'a str>, out: &mut HashMap<&'a str, (&'a FigNode, &'a str)>) {
+    /// The components, with the name of their set.
+    fn symbols<'a>(node: &'a FigNode, set: Option<&'a str>, out: &mut HashMap<&'a str, (&'a FigNode, Option<&'a str>)>) {
         if node.node_type == "SYMBOL" {
-            out.insert(&node.id, (node, set.unwrap_or(&node.name)));
+            out.insert(&node.id, (node, set));
         }
         let set = node.is_component_set.then_some(node.name.as_str());
         node.children.iter().for_each(|c| symbols(c, set, out));
@@ -1015,31 +1014,33 @@ pub(crate) fn follow_edited_components(before: &[FigNode], doc: &mut ParsedFigDo
     let (mut old, mut new) = (HashMap::new(), HashMap::new());
     before.iter().for_each(|page| symbols(page, None, &mut old));
     doc.pages.iter().for_each(|page| symbols(page, None, &mut new));
+    // Until someone gives another one, an instance has the name of the set, or of a component outside a set.
     let changed: Changed = old.into_iter()
         .filter_map(|(id, old)| Some((id, old, *new.get(id)?)))
         .filter(|(_, old, new)| old.1 != new.1 || has(old.0, &edited) || has(new.0, &edited))
-        .map(|(id, old, new)| (id.to_owned(), (old.0.clone(), new.0.clone(), [old.1.to_owned(), new.1.to_owned()])))
+        .map(|(id, old, new)| (id.to_owned(), (old.0.clone(), new.0.clone(), [old, new].map(|(_, set)| set.map(str::to_owned)))))
         .collect();
     let mut followed = Vec::new();
     if changed.is_empty() {
         return followed;
     }
     let mut next = next_local_counter_pub(doc);
-    type Changed = HashMap<String, (FigNode, FigNode, [String; 2])>;
+    type Changed = HashMap<String, (FigNode, FigNode, [Option<String>; 2])>;
     fn visit(node: &mut FigNode, around: &[f64], doc_id: &str, changed: &Changed, next: &mut u64, followed: &mut Vec<String>) {
         let scales = scales_at(node, around);
         // A library instance can name a GUID that this file also uses.
         let foreign = node.instance_ref.as_ref().is_some_and(|link| {
             link.resolution == "cross_file_ds" && link.source_doc_id.as_deref() != Some(doc_id)
         });
-        if let Some((old, new, [was, is])) = symbol_of(node).filter(|_| !foreign).and_then(|id| changed.get(id)) {
+        if let Some((old, new, [set, new_set])) = symbol_of(node).filter(|_| !foreign).and_then(|id| changed.get(id)) {
+            let (was, is) = (set.as_ref().unwrap_or(&old.name), new_set.as_ref().unwrap_or(&new.name));
             let renamed = was != is && node.name == *was;
             if renamed {
                 node.name.clone_from(is);
             }
             if let Some(link) = &mut node.instance_ref {
                 link.component_name = Some(new.name.clone());
-                link.set_name = link.set_name.is_some().then(|| is.clone());
+                link.set_name.clone_from(new_set);
             }
             if follow_component(&enlarged_by(old, &scales), &enlarged_by(new, &scales), node, next) || renamed {
                 followed.push(node.id.clone());
