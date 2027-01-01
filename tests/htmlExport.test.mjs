@@ -39,15 +39,21 @@ test("areas follow the clip, the rotation and the closest link, and one that can
     go("variant", null, { action: "BACK" }, { x: 5 }), node("label", { nodeType: "TEXT" }),
   ] });
   const html = shapes(node("a", { children: [card] }), node("b"));
-  assert.match(html, /left:10px;top:20px;width:100px;height:20px;overflow:clip;transform:rotate\(90deg\)"><button type="button" aria-label="card\. Ir para b" data-action="NAVIGATE" data-to="1" data-opens="last" data-returns="last">/);
-  assert.match(html, /aria-label="variant\. Voltar" data-action="BACK"/);
+  assert.match(html, /left:10px;top:20px;width:100px;height:20px;overflow:clip;transform:rotate\(90deg\)"><button type="button" aria-label="card\. Ir para b" data-action="NAVIGATE" data-to="1" data-opens="last"><\/button>/);
+  assert.match(html, /aria-label="variant\. Voltar" data-action="BACK" data-opens="last"><\/button>/);
   assert.equal(html.match(/<button/g).length, 2);
+
+  // A link from before May 2023 remembers nothing, and Voltar follows the one that opened the screen unless it has its own option.
+  const older = (destinationId, option, fields) => shapes(node("a", { children: [go("x", destinationId, { source: { actions: [option] }, ...fields })] }), node("b"));
+  assert.match(older("b", { transitionPreserveScroll: true }), /data-opens="keep" data-returns="keep" data-forgets>/);
+  assert.match(older(null, {}, { action: "BACK" }), /data-action="BACK" data-forgets>/);
+  assert.match(older(null, { transitionResetScrollPosition: true }, { action: "BACK" }), /data-action="BACK" data-opens="top" data-forgets>/);
 
   const url = shapes(node("a", { children: [go("site", null, { action: "URL", source: { actions: [{ connectionURL: "https://example.com/secret" }] } })] }));
   assert.match(url, /<button type="button" disabled aria-label="site\. Abrir link \(não funciona neste arquivo\)">/);
   // What passes the edge of the linked layer still takes the click for it.
   const spill = shapes(node("a", { children: [go("card", "b", {}, { children: [node("inner", { height: 150, children: [node("text")] })] })] }), node("b"));
-  assert.match(spill, /data-returns="last"><\/button><div style="[^"]*height:150px"><\/div><\/div>/);
+  assert.match(spill, /data-opens="last"><\/button><div style="[^"]*height:150px"><\/div><\/div>/);
   assert.doesNotMatch(url, /example\.com|data-action/);
 
   // The destination is on the page but not in the file.

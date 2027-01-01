@@ -9,9 +9,17 @@ type Visit = Map<string, Position>;
 /** Where the next screen opens: at the place it was left, at the place of this one or at the top. */
 export function transitionScroll(motion: Motion | null): "last" | "keep" | "top" {
   if (!motion) return "top";
-  const { transitionPreserveScroll: keep, transitionResetScrollPosition: reset } = optionsOf(motion.link);
-  if (keepsState(motion.link)) return reset === true && !motion.reverse ? "top" : "last";
-  return keep === true && reset !== true ? "keep" : "top";
+  const { link, by = link, reverse } = motion;
+  // The option of the link that left is only for the way there.
+  const reset = optionsOf(by).transitionResetScrollPosition === true && !(reverse && by === link);
+  if (keepsState(by)) return reset ? "top" : "last";
+  return keepsPlace(link) && !reset ? "keep" : "top";
+}
+
+/** The rule from before May 2023, where the link that opens a screen also decides the way back. */
+export function keepsPlace(link: PrototypeLink): boolean {
+  const { transitionPreserveScroll: keep, transitionResetScrollPosition: reset } = optionsOf(link);
+  return keep === true && reset !== true;
 }
 
 // Inner frames scroll in design units. The device and stage scroll in screen pixels.
@@ -132,6 +140,8 @@ export function usePlaybackScroll(stage: RefObject<HTMLDivElement | null>, state
     if (again || !area || !base || !screen || step !== old.step) return;
     left.current = visitOf(area, base, screen, scale);
     departures.current.set(old.history, left.current);
+    // As in Figma, leaving by a link of the older rule remembers nothing.
+    if (next.motion && !keepsState(next.motion.by ?? next.motion.link)) return;
     for (const [key, place] of left.current) {
       const from = opened.get(key);
       const moved = !from || [place.left - from.left, place.top - from.top].some((distance) => Math.abs(distance) * scale >= 1);

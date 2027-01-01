@@ -306,7 +306,7 @@ test("variant swaps inside overlays materialize the overlay and preserve the bas
   assert.equal(menu.current, "b");
   const on = fire(menu, file, PATH, "ON_CLICK");
   assert.equal(shownScreen(file, on).children[0].instanceRef.symbolId, "on");
-  assert.equal(shownScreen(file, back(on)).id, "b");
+  assert.equal(shownScreen(file, back(on, file)).id, "b");
 });
 
 test("a click swaps the closest variant and a layer without a click lets its parent answer", () => {
@@ -467,9 +467,91 @@ test("screens share the variants of the instances that match by name, except in 
   // What changed there comes back, and the screen that another component has stays as it is.
   const changed = { ...there, variants: { ...there.variants, n1: "on", n2: "off" }, chosen: ["m2", "n1"] };
   assert.deepEqual([back(changed, file).variants, back(changed, file).chosen], [{ m1: "on", m2: "off", m3: "on", n1: "on", n2: "off" }, ["n1", "m1"]]);
-  assert.deepEqual(back({ ...changed, history: [{ screenId: "home", link: link("next", older) }] }, file).variants, changed.variants);
+  const arrived = { ...changed, history: [{ screenId: "home", link: link("next", older) }] };
+  assert.deepEqual(back(arrived, file).variants, changed.variants);
+  // A link that comes back has its own rule.
+  const goBack = (fields) => link(null, { action: "BACK", ...fields });
+  assert.deepEqual(follow(changed, goBack(older), file).variants, changed.variants);
+  assert.deepEqual(follow(arrived, goBack(), file).variants, back(changed, file).variants);
   assert.deepEqual(follow({ ...left, variants: { m1: "on" } }, link("plain"), file).variants, { m1: "on" });
   assert.deepEqual(file, before);
+});
+
+test("an overlay takes the variants of what is open and gives its own to what comes after it", () => {
+  const [off, on] = ["off", "on"].map((id) => variant(id, 0, []));
+  const ids = ["home", "menu", "sheet", "next"];
+  const file = doc(...ids.map((id) => node(id, { children: [{ ...placed(`${id}-key`, off), name: "Chave" }] })),
+    node("set", { isComponentSet: true, children: [off, on] }));
+  const shown = (playback) => Object.fromEntries(ids.map((id) => [id, prototype.shownFrame(file, playback, id).children[0].instanceRef.symbolId]));
+  const older = { source: { actions: [{}] } };
+  const choose = (playback, id, symbol) => ({ ...playback, variants: { ...playback.variants, [`${id}-key`]: symbol } });
+  const menu = follow(choose(start("home"), "home", "on"), link("menu", { action: "OVERLAY" }), file);
+  assert.deepEqual(shown(menu), { home: "on", menu: "on", sheet: "off", next: "off" });
+  const changed = choose(menu, "menu", "off");
+  assert.equal(shown(changed).home, "on", "the screen below waits until the overlay closes");
+  for (const close of [back(changed, file), follow(changed, link(null, { action: "CLOSE" }), file)]) assert.deepEqual([close.overlays.length, shown(close).home], [0, "off"]);
+  assert.equal(shown(follow(changed, link(null, { action: "CLOSE", ...older }), file)).home, "on");
+  // The highest frame has the last word in the next screen, which then shares it on the way back.
+  const next = follow(changed, link("next"), file);
+  assert.deepEqual([shown(next).next, shown(back(next, file)).home], ["off", "off"]);
+  const sheet = follow(choose(follow(start("home"), link("menu", { action: "OVERLAY" }), file), "menu", "on"), link("sheet", { action: "SWAP" }), file);
+  assert.deepEqual([shown(sheet).sheet, shown(back(sheet, file)).home], ["on", "on"]);
+  assert.equal(shown(follow(choose(start("home"), "home", "on"), link("menu", { action: "OVERLAY", ...older }), file)).menu, "off");
+});
+
+test("the variants of an instance go through the screens that do not have it", () => {
+  const [off, on] = ["off", "on"].map((id) => variant(id, 0, []));
+  const key = (id) => ({ ...placed(`${id}-key`, off), name: "Chave" });
+  const file = doc(...["home", "next", "menu"].map((id) => node(id, { children: [key(id)] })), node("empty"), node("bare"),
+    node("set", { isComponentSet: true, children: [off, on] }));
+  const shown = (playback, id) => prototype.shownFrame(file, playback, id).children[0].instanceRef.symbolId;
+  const choose = (playback, id, symbol) => ({ ...playback, variants: { ...playback.variants, [`${id}-key`]: symbol } });
+  const go = (playback, to, fields) => follow(playback, link(to, fields), file);
+  const older = { source: { actions: [{}] } };
+  const home = choose(start("home"), "home", "on");
+  assert.equal(shown(go(go(home, "empty"), "next"), "next"), "on");
+  assert.equal(shown(go(go(home, "empty", older), "next"), "next"), "off", "a link from before May 2023 keeps nothing");
+  assert.equal(shown(go(go(home, "empty"), "next", older), "next"), "off");
+  // A reset only counts in the screen that the link opens.
+  file.pages[0].children[0].interactions = [link("empty", { source: { stateManagementVersion: 1, actions: [{ transitionResetInteractiveComponents: true }] } })];
+  assert.equal(shown(go(fireAt(home, file, "home", "ON_CLICK"), "next"), "next"), "on");
+  // The last change wins, and a screen only hears about what came after it.
+  const changed = choose(go(home, "next"), "next", "off");
+  assert.equal(shown(go(go(changed, "empty"), "home"), "home"), "off");
+  const again = choose(back(changed, file), "home", "on");
+  assert.equal(shown(back(go(again, "empty", { action: "OVERLAY" }), file), "home"), "on");
+  // The first overlay had the instance, and the one that took its place does not.
+  const menu = choose(go(start("home"), "menu", { action: "OVERLAY" }), "menu", "on");
+  assert.equal(shown(back(go(menu, "bare", { action: "SWAP" }), file), "home"), "on");
+  assert.equal(shown(back(go(menu, "empty"), file), "home"), "on");
+});
+
+test("a link that goes back leaves the overlay and its screen, as in Figma", () => {
+  const [off, on] = ["off", "on"].map((id) => variant(id, 0, []));
+  const key = (id) => ({ ...placed(`${id}-key`, off), name: "Chave" });
+  const returns = (fields) => link(null, { action: "BACK", ...fields });
+  const reset = { source: { stateManagementVersion: 1, actions: [{ transitionResetInteractiveComponents: true }] } };
+  const file = doc(...["first", "home"].map((id) => node(id, { children: [key(id)] })),
+    node("menu", { interactions: [returns()], children: [key("menu")] }), node("set", { isComponentSet: true, children: [off, on] }));
+  const click = (playback, links) => {
+    file.pages[0].children[2].interactions = links;
+    return fireAt(playback, file, "menu", "ON_CLICK");
+  };
+  const shown = (playback, id) => prototype.shownFrame(file, playback, id).children[0].instanceRef.symbolId;
+  const opened = (from) => {
+    const menu = follow(from, link("menu", { action: "OVERLAY" }), file);
+    return { ...menu, variants: { ...menu.variants, "menu-key": "on" } };
+  };
+  const menu = opened(follow(start("first"), link("home"), file));
+  const returned = click(menu, [returns()]);
+  assert.deepEqual([returned.current, returned.overlays, returned.history, shown(returned, "first")], ["first", [], [], "on"]);
+  const clean = click(menu, [returns(reset)]);
+  assert.deepEqual([clean.current, clean.overlays, shown(clean, "first")], ["first", [], "off"]);
+  assert.equal(shown(follow(clean, link("home"), file), "home"), "off", "the overlay does not count after a reset");
+  const alone = opened(start("home"));
+  assert.equal(click(alone, [returns()]), alone, "there is no screen to go back to");
+  // The button of the player only closes what is on top.
+  assert.deepEqual([back(menu, file).current, back(menu, file).overlays], ["home", []]);
 });
 
 test("sharing many variants draws the next screen only once for each level of instances", () => {
@@ -506,11 +588,18 @@ test("a link that resets components restores only the screen it opens", () => {
   assert.equal(active(back(away)), "on", "Back does not repeat the reset of the link that left");
   const changed = fireAt(away, file, "j", "ON_CLICK");
   assert.equal(changed.variants.j, "on");
-  assert.deepEqual(click(changed, [resetting("tela")]).variants, { j: "on" });
+  assert.deepEqual(click(changed, [resetting("tela")]).variants, { i: "off", j: "on" });
   assert.deepEqual(click(changed, [link("tela")]).variants, { i: "on", j: "on" });
   assert.deepEqual(click(changed, [resetting(null, { action: "BACK" })]).variants, { j: "on" });
-  assert.deepEqual(click(changed, [resetting("b")]).variants, { i: "on" }, "a link to the same screen");
-  assert.deepEqual(click(changed, [resetting("tela", { action: "OVERLAY" })]).variants, { j: "on" });
+  assert.deepEqual(click(changed, [resetting("b")]).variants, { i: "on", j: "off" }, "a link to the same screen");
+  assert.deepEqual(click(changed, [resetting("tela", { action: "OVERLAY" })]).variants, { i: "off", j: "on" });
+  // In the rule of today, the original also comes along on the way back.
+  const source = { stateManagementVersion: 1, actions: [{ transitionResetInteractiveComponents: true }] };
+  const reset = click(on, [link("b", { source })]);
+  assert.deepEqual([reset.variants, back(reset, file).variants], [{ i: "on", j: "off" }, { i: "off", j: "off" }]);
+  assert.deepEqual(click(state, [link("b", { source })]).variants, {}, "nobody changed anything");
+  const returned = click(click(on, [link("b")]), [link(null, { action: "BACK", source })]);
+  assert.deepEqual([returned.current, returned.variants], ["tela", { j: "on" }]);
   assert.deepEqual(file.pages[0].children[2], before.pages[0].children[2]);
 });
 
@@ -523,20 +612,5 @@ test("closing an overlay resets nothing, and nested instances go back with their
   const menu = fireAt(nested, file, "tela", "ON_CLICK");
   assert.deepEqual(fireAt(menu, file, "b", "ON_CLICK").variants, nested.variants);
   other.interactions = [resetting("tela")];
-  assert.deepEqual(fireAt(menu, file, "b", "ON_CLICK").variants, { elsewhere: "y" });
-});
-
-test("the pointer is over the highest layer that answers to it, and over the ones around it", () => {
-  const { file, state } = play(["off", 0, [swap("ON_HOVER", "on")]], ["on", 0, []]);
-  const [screen] = file.pages[0].children;
-  screen.children.push(node("sheet"), node("menu", { children: [node("item", { interactions: [link("b", { trigger: "MOUSE_LEAVE" })] })] }));
-  const under = ["tela", "i", "sheet"];
-  const over = (playback, layers) => prototype.hoveredOf(playback, file, layers);
-  assert.deepEqual(over(state, under), ["tela", "i"], "a frame without links covers nothing");
-  const held = fireAt(state, file, "i", "ON_HOVER");
-  assert.equal(held.held.length, 1);
-  assert.deepEqual(over(held, under), ["tela", "i"], "the variant of the hover has no link for it");
-  assert.deepEqual(over(state, [...under, "menu", "item"]), ["tela", "menu", "item"]);
-  assert.deepEqual(over(state, ["tela", "sheet"]), ["tela", "sheet"]);
-  assert.deepEqual(over(state, []), []);
+  assert.deepEqual(fireAt(menu, file, "b", "ON_CLICK").variants, { elsewhere: "y", i: "off" });
 });

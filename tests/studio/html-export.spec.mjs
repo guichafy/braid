@@ -189,6 +189,23 @@ test("the file of a flow plays its clicks from the disk without the network", as
   expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
 });
 
+test("in the file, a link that goes back leaves the overlay and its screen", async ({ page }) => {
+  await page.addInitScript(() => {
+    const [, home, ask] = window.prototypeDocument.pages[0].children;
+    const leave = (id, name) => ({ ...ask.children[2], id, name, interactions: [{ ...home.children[1].interactions[0], id }] });
+    ask.children[2] = leave("leave", "Desistir");
+  });
+  await openExport(page);
+  await openFile(page, async (file) => {
+    await button(file, /^Entrar\./).click();
+    await button(file, "Excluir. Abrir overlay Confirmar").click();
+    await expect(file.locator(".layer")).toHaveCount(1);
+    await button(file, "Desistir. Voltar").click();
+    await expect(file.locator(".layer")).toHaveCount(0);
+    await expect(file.getByRole("region", { name: "Login" })).toBeVisible();
+  });
+});
+
 test("the file of a page steps through its visible screens in order and fits the window", async ({ page }) => {
   await page.addInitScript(() => {
     const [file] = window.prototypeDocument.pages;
@@ -254,10 +271,13 @@ for (const current of [true, false]) test(`a screen opens and comes back where $
   await page.addInitScript((version) => {
     const [login, home] = window.prototypeDocument.pages[0].children;
     const [open] = login.children[0].interactions;
+    home.children[1].interactions[0].source = { ...version, actions: [{}] };
     const go = (id, y, action) => ({ ...home.children[1], id, name: id, y, interactions: [{ ...open, id, destinationId: "long", source: { ...version, actions: [action] } }] });
     // The file shows this one at half of its size, and the positions are in the pixels of the design.
     Object.assign(home, { name: "Início", width: innerWidth * 2, height: 4000, scrollOffset: { x: 0, y: 300 } });
     window.prototypeDocument.pages[0].children.push({ ...home, id: "long", name: "Longa", width: 390, scrollOffset: undefined, children: [home.children[1]] });
+    const back = { ...home.children[1].interactions[0], id: "back", source: { stateManagementVersion: 1, actions: [{ transitionResetScrollPosition: !!version.stateManagementVersion }] } };
+    window.prototypeDocument.pages[0].children.at(-1).children = [home.children[1], { ...home.children[1], id: "other", name: "Outra saída", y: 200, interactions: [back] }];
     home.children.push(go("Manter", 1000, { transitionPreserveScroll: true }), go("Zerar", 1100, { transitionResetScrollPosition: true }), go("Abrir", 1200, {}));
   }, current ? { stateManagementVersion: 1 } : {});
   await openExport(page);
@@ -285,6 +305,10 @@ for (const current of [true, false]) test(`a screen opens and comes back where $
     await at(0);
     await press("Sair. Voltar");
     await at(current ? 900 : 300);
+    // This one has the rule of today: it asks for the top, or finds nothing because an older link left the screen.
+    await press("Manter. Ir para Longa");
+    await press("Outra saída. Voltar");
+    await at(300);
     await base.evaluate((element, top) => { element.scrollTop = top; }, 300 * await scale());
     const { width, height } = page.viewportSize();
     await file.setViewportSize({ width: width / 2, height });

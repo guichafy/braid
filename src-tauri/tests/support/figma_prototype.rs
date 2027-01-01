@@ -206,7 +206,8 @@ fn scrolling() -> Topic {
     first.extend(blocks("1:240", 430));
     first.push(header("1:230"));
     let mut second = blocks("1:260", 72);
-    second.push(button("1:251", "Voltar", 1050, vec![link("ON_CLICK", "BACK", None)]));
+    // The link that comes back decides the rule, so this one is as old as the ones that lead here.
+    second.push(button("1:251", "Voltar", 1050, vec![native("1:2519", click(), json!([{ "connectionType": "BACK" }]))]));
     second.push(header("1:252"));
     let vertical = |name: &str| {
         let mut fields = flow(name);
@@ -485,8 +486,8 @@ fn older_links() -> Topic {
 
 /// The links follow the rule of the ones made in Figma since May 2023. Every layer has the same name in the three screens.
 fn kept_state() -> Topic {
-    let current = |id: &str, to: &str, extra: Value| {
-        let mut link = native(id, click(), json!([go("NAVIGATE", to, extra)]));
+    let current = |id: &str, action: Value| {
+        let mut link = native(id, click(), json!([action]));
         link["source"]["stateManagementVersion"] = json!(1);
         link
     };
@@ -497,9 +498,12 @@ fn kept_state() -> Topic {
             layer(&n("2"), "Cartão", "FRAME", [0, 100, 360, 60], WHITE, json!({}), vec![]),
             layer(&n("3"), "Carrossel", "FRAME", [0, 170, 360, 80], WHITE, json!({ "clipsContent": true, "scrollDirection": "HORIZONTAL" }), list),
             button(&n("4"), "Ir", 270, vec![link("ON_CLICK", "NAVIGATE", Some(next))]),
-            button(&n("5"), "Ir e começar no topo", 330, vec![current(&n("59"), next, json!({ "transitionResetScrollPosition": true }))]),
-            button(&n("6"), "Ir e redefinir componentes", 390, vec![current(&n("69"), next, json!({ "transitionResetInteractiveComponents": true }))]),
+            button(&n("5"), "Ir e começar no topo", 330, vec![current(&n("59"), go("NAVIGATE", next, json!({ "transitionResetScrollPosition": true })))]),
+            button(&n("6"), "Ir e redefinir componentes", 390, vec![current(&n("69"), go("NAVIGATE", next, json!({ "transitionResetInteractiveComponents": true })))]),
             button(&n("7"), "Voltar", 450, vec![link("ON_CLICK", "BACK", None)]),
+            button(&n("9"), "Voltar ao topo e redefinir", 510, vec![current(&n("99"), json!({ "connectionType": "BACK",
+                "transitionResetScrollPosition": true, "transitionResetInteractiveComponents": true }))]),
+            button(&n("1"), "Abrir o painel", 570, vec![link("ON_CLICK", "OVERLAY", Some("11:5"))]),
             layer(&n("8"), "Fim", "RECTANGLE", [24, 1400, 312, 40], GRAY, json!({}), vec![]),
         ]
     };
@@ -517,9 +521,12 @@ fn kept_state() -> Topic {
         page("11:2", "Compra / 2", 440, "11:3", json!({})),
         page("11:3", "Conta", 880, "11:1", json!({})),
         set("11:4", "Opção", 1320, vec![look("11:41", "Ligada=Não", 20, GRAY, "11:42"), look("11:42", "Ligada=Sim", 80, BLUE, "11:41")]),
+        layer("11:5", "Painel", "FRAME", [1760, 0, 280, 140], ORANGE, json!({}), vec![button("11:51", "Fechar", 72, vec![link("ON_CLICK", "CLOSE", None)])]),
     ]);
+    for id in ["11:1", "11:2", "11:3", "11:5"] {
+        out.place(id, "11:41", 24.0, if id == "11:5" { 16.0 } else { 40.0 }, |copy| copy.name = "Opção solta".into());
+    }
     for id in ["11:1", "11:2", "11:3"] {
-        out.place(id, "11:41", 24.0, 40.0, |copy| copy.name = "Opção solta".into());
         out.place(&format!("{id}2"), "11:41", 24.0, 10.0, |copy| copy.name = "Opção no cartão".into());
     }
     out
