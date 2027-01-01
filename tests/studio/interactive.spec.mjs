@@ -384,6 +384,36 @@ test("hover and press last as long as the gesture and do not flicker under a sti
   await expect(button(player(page), "Chave. Trocar para Estado=Normal")).toHaveCount(1);
 });
 
+test("the pointer is over every layer under it, also the ones that another layer covers", async ({ page }) => {
+  await open(page, undefined, () => {
+    const home = window.prototypeDocument.pages[0].children[0];
+    const toggle = home.children.find((layer) => layer.id === "toggle");
+    home.children.push({ ...toggle, id: "above", name: "Chave de cima", x: toggle.x + 40 });
+  });
+  await button(page, "Reproduzir").click();
+  const over = button(player(page), /^Chave.*Trocar para Estado=Ligado$/);
+  await played(page, "above").hover({ position: { x: 10, y: 10 } });
+  await expect(over).toHaveCount(2);
+  await played(page, "above").hover({ position: { x: 60, y: 10 } });
+  await expect(over).toHaveCount(1);
+});
+
+test("when the pointer enters two layers that open an overlay, the highest one opens its own", async ({ page }) => {
+  await open(page, undefined, () => {
+    const screens = window.prototypeDocument.pages[0].children;
+    const home = screens[0];
+    const [click] = home.children.find((node) => node.id === "exit").interactions;
+    const overlay = (id) => ({ ...home, id, name: id, width: 100, height: 100, interactions: [], children: [] });
+    const opener = (id, x, to) => ({ ...home, id, name: id, x, y: 320, width: 80, height: 40, interactions: [{ ...click, id, trigger: "MOUSE_ENTER", action: "OVERLAY", destinationId: to }], children: [] });
+    screens.push(overlay("Debaixo"), overlay("De cima"));
+    home.children.push(opener("low", 20, "Debaixo"), opener("high", 60, "De cima"));
+  });
+  await button(page, "Reproduzir").click();
+  await played(page, "high").hover({ position: { x: 10, y: 10 } });
+  await expect(played(page, "De cima")).toBeVisible();
+  await expect(played(page, "Debaixo")).toHaveCount(0);
+});
+
 test("stepping to another screen puts back the variant that the hover was showing", async ({ page }) => {
   await open(page, undefined, () => {
     const [home] = window.prototypeDocument.pages[0].children;

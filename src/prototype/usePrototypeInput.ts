@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { completesDrag, FLICK_WINDOW, layerTrail, screenDisplacement } from "../lib/interactive";
 import { usesSmartAnimate } from "./motion";
-import { afterSwap, dragFrom, fire, fireAt, fireKey, hoveredOf, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
+import { afterSwap, dragFrom, fire, fireAt, fireKey, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
 import type { ParsedFigDocument } from "../types";
 
 /** A smaller movement while pressing is still a click. */
@@ -142,14 +142,19 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
     if (layers.join() === under.current.join() && hovered.current.length) return;
     under.current = layers;
     apply((old) => {
-      const [before, now] = [hovered.current, hoveredOf(old, doc, layers)];
+      const [before, now] = [hovered.current, layers];
       hovered.current = now;
       let next = releaseHeld(old, doc, "ON_HOVER", now);
       for (const id of before.filter((item) => !now.includes(item)).reverse()) next = fireAt(next, doc, id, "MOUSE_LEAVE");
+      const enter = (id: string) => fireAt(fireAt(next, doc, id, "MOUSE_ENTER"), doc, id, "ON_HOVER");
+      // Only the highest layer can open a screen or an overlay, after the others have their variants.
+      let opener = "";
       for (const id of now.filter((item) => !before.includes(item))) {
-        next = fireAt(fireAt(next, doc, id, "MOUSE_ENTER"), doc, id, "ON_HOVER");
+        const after = enter(id);
+        if (after.step === next.step && after.overlayStep === next.overlayStep) next = after;
+        else opener = id;
       }
-      return next;
+      return opener ? enter(opener) : next;
     });
   };
 
