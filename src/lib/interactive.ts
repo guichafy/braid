@@ -12,6 +12,8 @@ export type Variants = Readonly<Record<string, string>>;
 interface Master {
   node: FigNode;
   set: FigNode | null;
+  /** The modes of its layers, with the ones of what is around it. */
+  modes: Record<string, string>;
 }
 
 const cache = new WeakMap<FigNode[], Map<string, Master>>();
@@ -20,14 +22,17 @@ function mastersOf(doc: Components): Map<string, Master> {
   const known = cache.get(doc.pages);
   if (known) return known;
   const masters = new Map<string, Master>();
-  const visit = (node: FigNode, parent: FigNode | null) => {
-    if (node.nodeType === "SYMBOL") masters.set(node.id, { node, set: parent?.isComponentSet ? parent : null });
-    node.children.forEach((child) => visit(child, node));
+  const visit = (node: FigNode, parent: FigNode | null, around: Record<string, string>) => {
+    const modes = node.activeModes ? { ...around, ...node.activeModes } : around;
+    if (node.nodeType === "SYMBOL") masters.set(node.id, { node, set: parent?.isComponentSet ? parent : null, modes });
+    node.children.forEach((child) => visit(child, node, modes));
   };
-  [...doc.pages, ...(doc.internalSets ?? [])].forEach((root) => visit(root, null));
+  [...doc.pages, ...(doc.internalSets ?? [])].forEach((root) => visit(root, null, {}));
   cache.set(doc.pages, masters);
   return masters;
 }
+
+export const modesOf = (doc: Components, symbolId: string | null | undefined) => mastersOf(doc).get(symbolId ?? "")?.modes ?? {};
 
 /** The layers from the root to `id`, or an empty list. */
 export function layerTrail(root: FigNode, id: string): FigNode[] {

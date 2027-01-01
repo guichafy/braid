@@ -1594,9 +1594,11 @@ fn variable_value_to_kiwi(value_type: &str, val: &Value) -> Value {
 fn patch_variable_set_node_change(nc: &mut Value, col: &crate::figma::parser::VariableCollection) {
     let Some(obj) = nc.as_object_mut() else { return };
     obj.insert("name".into(), json!(col.name));
-    let modes: Vec<Value> = col
-        .modes
-        .iter()
+    // Figma has no field for the default mode: it is the first one.
+    let (default, others): (Vec<_>, Vec<_>) = col.modes.iter().partition(|m| m.mode_id == col.default_mode_id);
+    let modes: Vec<Value> = default
+        .into_iter()
+        .chain(others)
         .enumerate()
         .map(|(i, m)| {
             json!({
@@ -1607,12 +1609,6 @@ fn patch_variable_set_node_change(nc: &mut Value, col: &crate::figma::parser::Va
         })
         .collect();
     obj.insert("variableSetModes".into(), Value::Array(modes));
-    if !col.default_mode_id.is_empty() {
-        obj.insert(
-            "defaultModeID".into(),
-            parse_guid_to_value(&col.default_mode_id),
-        );
-    }
 }
 
 fn patch_variable_node_change(nc: &mut Value, var: &crate::figma::parser::RawFigmaVariable) {
@@ -3162,7 +3158,8 @@ mod tests {
             VariableCollection {
                 id: "10:1".into(),
                 name: "Theme".into(),
-                default_mode_id: "10:11".into(),
+                // Not the first one of the list, which is the only default that Figma knows.
+                default_mode_id: "10:12".into(),
                 modes: vec![
                     VariableMode { mode_id: "10:11".into(), name: "Light".into() },
                     VariableMode { mode_id: "10:12".into(), name: "Dark".into() },
@@ -3223,6 +3220,8 @@ mod tests {
 
         assert_eq!(parsed.variable_collections.len(), 2);
         assert_eq!(parsed.variables.len(), 2);
+        let defaults: Vec<&str> = parsed.variable_collections.iter().map(|c| c.default_mode_id.as_str()).collect();
+        assert_eq!(defaults, ["10:12", "10:21"]);
         let parsed_frame = &parsed.pages[0].children[0];
         assert_eq!(parsed_frame.bound_variables.get("cornerRadius").map(String::as_str), Some("radius/control"));
         assert_eq!(parsed_frame.active_modes.len(), 2);
