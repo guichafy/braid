@@ -273,29 +273,38 @@ fn drags() -> Topic {
 }
 
 fn state() -> Topic {
-    let alias = |id: &str| json!({ "dataType": "ALIAS", "value": { "alias": { "guid": key(id) } } });
-    let number = |value: f64| json!({ "dataType": "FLOAT", "value": { "floatValue": value } });
-    let boolean = |value: bool| json!({ "dataType": "BOOLEAN", "value": { "boolValue": value } });
-    let expression = |name: &str, arguments: Value| json!({ "dataType": "EXPRESSION", "value": { "expressionValue": {
-        "expressionFunction": name, "expressionArguments": arguments } } });
+    // Figma leaves out a binding without `resolvedDataType`.
+    let alias = |id: &str| json!({ "dataType": "ALIAS", "value": { "alias": { "guid": key(id) } }, "resolvedDataType": match id {
+        "10:2" => "BOOLEAN", "10:5" => "STRING", "10:6" => "COLOR", _ => "FLOAT",
+    } });
+    let number = |value: f64| json!({ "dataType": "FLOAT", "resolvedDataType": "FLOAT", "value": { "floatValue": value } });
+    let boolean = |value: bool| json!({ "dataType": "BOOLEAN", "resolvedDataType": "BOOLEAN", "value": { "boolValue": value } });
+    let expression = |name: &str, kind: &str, arguments: Value| json!({ "dataType": "EXPRESSION", "resolvedDataType": kind, "value": {
+        "expressionValue": { "expressionFunction": name, "expressionArguments": arguments } } });
     let assign = |id: &str, data: Value| json!({ "connectionType": "SET_VARIABLE", "targetVariable": { "id": { "guid": key(id) } }, "targetVariableData": data });
-    let bind = |field: &str, data: Value| json!({ "variableConsumptionMap": { "entries": [{ "variableField": field, "variableData": data }] } });
+    // Figma reads `parameterConsumptionMap`, with the value already made into what the layer takes. It also saves the plain
+    // binding in `variableConsumptionMap`, which is the one that Braid reads.
+    let bind = |field: &str, data: Value, made: Value| {
+        let map = |data: Value| json!({ "entries": [{ "variableField": field, "variableData": data }] });
+        json!({ "variableConsumptionMap": map(data), "parameterConsumptionMap": map(made) })
+    };
     let look = |id: &str, name: &str, y: i32| variant(id, name, [20, y, 240, 44], json!({}), vec![]);
     let mut out = topic(vec![
         screen("1:400", "Variáveis", 0, flow("Variáveis"), vec![
-            button("1:401", "Somar 1", 24, vec![native("1:440", click(), json!([assign("10:1", expression("ADDITION", json!([alias("10:1"), number(1.0)])))]))]),
+            button("1:401", "Somar 1", 24, vec![native("1:440", click(), json!([assign("10:1", expression("ADDITION", "FLOAT", json!([alias("10:1"), number(1.0)])))]))]),
             words("1:402", "0", [24, 80], INK),
             button("1:403", "Usar o modo Escuro", 112, vec![native("1:441", click(), json!([
                 { "connectionType": "SET_VARIABLE_MODE", "targetVariableSetID": { "guid": key("10:90") }, "targetVariableModeID": key("10:92") },
             ]))]),
             button("1:404", "Se aberto, ir. Senão, abrir", 168, vec![native("1:442", click(), json!([{ "connectionType": "CONDITIONAL", "conditionalActions": [
-                { "condition": expression("EQUALS", json!([alias("10:2"), boolean(true)])), "actions": [go("NAVIGATE", "1:450", json!({}))] },
+                { "condition": expression("EQUALS", "BOOLEAN", json!([alias("10:2"), boolean(true)])), "actions": [go("NAVIGATE", "1:450", json!({}))] },
                 { "actions": [assign("10:2", boolean(true))] },
             ] }]))]),
-            layer("1:405", "Opacidade 0,5", "RECTANGLE", [24, 236, 100, 60], BLUE, json!({ "opacity": 0.5 }), vec![]),
-            layer("1:406", "Opacidade 50", "RECTANGLE", [140, 236, 100, 60], BLUE, json!({}), vec![]),
+            // Figma shows the saved opacity until a variable changes.
+            layer("1:405", "Opacidade 0,5", "RECTANGLE", [24, 236, 100, 60], BLUE, json!({ "opacity": 0.005 }), vec![]),
+            layer("1:406", "Opacidade 50", "RECTANGLE", [140, 236, 100, 60], BLUE, json!({ "opacity": 0.5 }), vec![]),
             button("1:407", "Escolher a variante Ativo", 370, vec![native("1:443", click(), json!([
-                assign("10:5", json!({ "dataType": "STRING", "value": { "textValue": "Ativo" } })),
+                assign("10:5", json!({ "dataType": "STRING", "resolvedDataType": "STRING", "value": { "textValue": "Ativo" } })),
             ]))]),
             button("1:408", "Somar 5, escurecer e abrir", 428, vec![]),
         ]),
@@ -303,17 +312,14 @@ fn state() -> Topic {
         set("1:460", "Botão ligado", 880, vec![look("1:461", "Estado=Normal", 20), look("1:462", "Estado=Ativo", 80), look("1:463", "Estado=Sobre", 140)]),
     ]);
     out.edits = vec![("1:408".into(), created(json!([
-        assign("10:1", expression("ADDITION", json!([alias("10:1"), number(5.0)]))),
+        assign("10:1", expression("ADDITION", "FLOAT", json!([alias("10:1"), number(5.0)]))),
         { "connectionType": "SET_VARIABLE_MODE", "targetVariableSetID": { "guid": key("10:90") }, "targetVariableModeID": key("10:92") },
         { "connectionType": "CONDITIONAL", "conditionalActions": [
-            { "condition": expression("EQUALS", json!([alias("10:2"), boolean(true)])), "actions": [go("NAVIGATE", "1:450", json!({}))] },
+            { "condition": expression("EQUALS", "BOOLEAN", json!([alias("10:2"), boolean(true)])), "actions": [go("NAVIGATE", "1:450", json!({}))] },
             { "actions": [assign("10:2", boolean(true))] },
         ] },
     ])))];
-    let bound = out.place("1:400", "1:461", 24.0, 312.0, |copy| {
-        copy.interactions = serde_json::from_value(json!([link("ON_HOVER", "SWAP_STATE", Some("1:463"))])).unwrap();
-        copy.interactions[0].id = "1:444".into();
-    });
+    let bound = out.place("1:400", "1:461", 24.0, 312.0, |_| {});
     for (id, color) in [("1:462", BLUE), ("1:463", ORANGE)] {
         out.doc.pages[0].children[2].children.iter_mut().find(|item| item.id == id).unwrap().fills =
             serde_json::from_value(json!([solid(color[0], color[1], color[2])])).unwrap();
@@ -328,11 +334,22 @@ fn state() -> Topic {
     ].map(|(id, name, kind, light, dark)| serde_json::from_value(json!({ "id": id, "docId": doc_id, "name": name, "collectionId": "10:90",
         "collectionName": "Estado", "valueType": kind, "value": light, "modeValues": { "10:91": light, "10:92": dark } })).unwrap()).into();
     let paint = json!([{ "type": "SOLID", "visible": true, "opacity": 1.0, "color": { "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 }, "colorVar": alias("10:6") }]);
-    let chosen = json!({ "dataType": "MAP", "value": { "mapValue": { "values": [{ "key": "Estado", "value": alias("10:5") }] } } });
+    // The ID that Figma gives to a property called "Estado". It does not find a property by name.
+    let chosen = json!({ "dataType": "MAP", "resolvedDataType": "MAP", "value": { "mapValue": { "values": [
+        { "key": "Estado", "guidKey": key("2688757310:2217398150"), "value": alias("10:5") },
+    ] } } });
+    // Figma repeats what is of the instance in the override of its root, and only follows a variant that is there.
+    let mut own = bind("VARIANT_PROPERTIES", chosen.clone(), expression("RESOLVE_VARIANT", "SYMBOL_ID", json!([chosen])));
+    own["prototypeInteractions"] = json!([{ "id": key("1:444"), "isDeleted": false, "event": { "interactionType": "ON_HOVER" },
+        "actions": [go("SWAP_STATE", "1:463", json!({}))] }]);
+    let mut root = own.clone();
+    root["guidPath"] = json!({ "guids": [key("1:461")] });
+    own["symbolData"] = json!({ "symbolID": key("1:461"), "symbolOverrides": [root] });
     out.raw = vec![
-        ("1:400".into(), json!({ "fillPaints": paint })), ("1:402".into(), bind("TEXT_DATA", alias("10:1"))),
-        ("1:405".into(), bind("OPACITY", alias("10:3"))), ("1:406".into(), bind("OPACITY", alias("10:4"))),
-        (bound, bind("VARIANT_PROPERTIES", chosen)),
+        ("1:400".into(), json!({ "fillPaints": paint })),
+        ("1:402".into(), bind("TEXT_DATA", alias("10:1"), expression("STRINGIFY", "STRING", json!([alias("10:1")])))),
+        ("1:405".into(), bind("OPACITY", alias("10:3"), alias("10:3"))), ("1:406".into(), bind("OPACITY", alias("10:4"), alias("10:4"))),
+        (bound, own),
     ];
     out
 }
@@ -448,7 +465,7 @@ fn page() -> Topic {
         screen("1:910", "Resumo", 440, start("Resumo", "Segundo fluxo", "~"), vec![button("1:911", "Voltar", 40, vec![link("ON_CLICK", "BACK", None)])]),
     ]);
     out.raw = vec![(out.doc.pages[0].id.clone(), json!({
-        "prototypeDevice": { "type": "PRESET", "size": { "x": 375.0, "y": 812.0 }, "presetIdentifier": "APPLE_IPHONE_11_PRO", "rotation": "CCW_90" },
+        "prototypeDevice": { "type": "PRESET", "size": { "x": 393.0, "y": 852.0 }, "presetIdentifier": "APPLE_IPHONE_16_WHITE", "rotation": "CCW_90" },
         "prototypeBackgroundColor": { "r": 0.95, "g": 0.5, "b": 0.1, "a": 1.0 },
     }))];
     out

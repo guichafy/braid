@@ -92,7 +92,10 @@ test("overlays stack and swap above the base, and Back dismisses one before navi
   assert.deepEqual(menu.overlays, [{ screenId: "menu", link: open, layerId: "button" }]);
   assert.equal(click(menu, "button"), menu);
   const help = click(click(menu, "menu"), "details");
-  assert.deepEqual(help.overlays, [...menu.overlays, { screenId: "help", link: replace, layerId: "details" }]);
+  const [, details] = click(menu, "menu").overlays;
+  // Figma keeps the place, the background and the outside click of the overlay that was there first.
+  assert.deepEqual(help.overlays, [...menu.overlays, { screenId: "help", link: replace, layerId: "details", opened: details }]);
+  assert.deepEqual(follow(help, link("details", { action: "SWAP" }), file).overlays[1].opened, details);
   assert.equal(shownScreen(file, help).id, "help");
   assert.equal(help.current, "base");
   assert.equal(help.step, base.step);
@@ -171,6 +174,14 @@ test("a key runs the link of the active screen with the same modifiers, wherever
   assert.equal(open.overlays.length, 1);
   assert.equal(after(press(39), open), null);
   assert.equal(after(press(75), open).current, "d");
+});
+
+test("a key in more than one layer runs the link of the one on top", () => {
+  const file = doc(node("a", { interactions: [onKey([13], "b")], children: [
+    node("under", { interactions: [onKey([13], "b")] }), node("over", { interactions: [onKey([13], "c"), onKey([13], "b")] }),
+    node("hidden", { visible: false, interactions: [onKey([13], "b")] }),
+  ] }), node("b"), node("c"));
+  assert.equal(prototype.fireKey(start("a"), file, press(13)).current, "c");
 });
 
 test("a key that matches belongs to the prototype even when its link changes nothing", () => {
@@ -392,11 +403,23 @@ test("entering and leaving with the mouse keep the variant", () => {
   assert.equal(active(fireAt(on, file, "i", "MOUSE_LEAVE")), "off");
 });
 
-test("a drag picks the variant where the dragged layer moves in the direction of the gesture", () => {
+test("a drag runs the first link whose transition has its direction, or none", () => {
   const { file, state, active } = play(["mid", 50, [], [swap("DRAG", "left"), swap("DRAG", "right")]], ["left", 0, []], ["right", 100, []]);
-  assert.equal(active(dragFrom(state, file, PATH, { x: 10, y: 1 })), "right");
-  assert.equal(active(dragFrom(state, file, PATH, { x: -10, y: 1 })), "left");
+  for (const x of [10, -10]) assert.equal(active(dragFrom(state, file, PATH, { x, y: 1 })), "left");
   assert.equal(dragFrom(state, file, ["tela"], { x: 10, y: 0 }), state);
+  const smart = play(["mid", 50, [], [swap("DRAG", "left", { transition: "SMART_ANIMATE" }), swap("DRAG", "right")]], ["left", 0, []], ["right", 100, []]);
+  assert.equal(smart.active(dragFrom(smart.state, smart.file, PATH, { x: -10, y: 1 })), "left");
+  assert.equal(dragFrom(smart.state, smart.file, PATH, { x: 10, y: 1 }), smart.state, "the layer would move away from the pointer");
+  const moving = (id, x, to) => node(id, { children: [node(`${id}-card`, { name: "card", x, interactions: [link(to, { trigger: "DRAG", transition: "SMART_ANIMATE" })] })] });
+  const pair = doc(moving("middle", 120, "side"), moving("side", 0, "middle"));
+  assert.deepEqual([-10, 10].map((x) => dragFrom(start("middle"), pair, ["middle", "middle-card"], { x, y: 1 }).current), ["side", "middle"]);
+  const go = (to, transition) => link(to, { trigger: "DRAG", transition });
+  const screens = doc(node("a", { interactions: [go("b", "PUSH_FROM_RIGHT"), go("c", "MOVE_FROM_LEFT"), go("d", "SLIDE_OUT_TO_TOP")] }), node("b"), node("c"), node("d"));
+  const after = (x, y) => dragFrom(start("a"), screens, ["a"], { x, y }).current;
+  assert.deepEqual([after(-10, 2), after(10, 2), after(2, -10), after(2, 10)], ["b", "c", "d", "a"]);
+  // The panel hides the transition of an action that does not use it, so an old one must not refuse the gesture.
+  const hidden = doc(node("a"), node("b", { interactions: [link(null, { trigger: "DRAG", transition: "PUSH_FROM_RIGHT", action: "BACK" })] }));
+  for (const x of [10, -10]) assert.equal(dragFrom(follow(start("a"), link("b")), hidden, ["b"], { x, y: 1 }).current, "a");
 });
 
 test("each interval belongs to a variant and to a visit to the screen", () => {

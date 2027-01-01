@@ -1892,6 +1892,39 @@ fn bindings_and_aliases_keep_the_ids_that_names_cannot_tell_apart() {
     }
 }
 
+/// What Figma saves when the person binds the properties of a variant there, one of them to a boolean.
+#[test]
+fn saving_again_without_an_edit_adds_no_drawings() {
+    let (mut doc, mut raw) = file(nested());
+    let drawings = |raw: &RawFigArchive| raw.raw_message["blobs"].as_array().map_or(0, Vec::len);
+    let before = drawings(&raw);
+    for _ in 0..2 {
+        (doc, raw) = open(&save(&doc, &raw, &[]));
+        assert_eq!(drawings(&raw), before);
+    }
+}
+
+#[test]
+fn a_variant_that_was_bound_in_figma_keeps_its_variables() {
+    let alias = |id: &str, kind: &str| json!({ "dataType": "ALIAS", "resolvedDataType": kind, "value": { "alias": { "guid": key(id) } } });
+    let text = json!({ "dataType": "EXPRESSION", "value": { "expressionValue": { "expressionFunction": "STRINGIFY",
+        "expressionArguments": [alias("1:42", "BOOLEAN")] } } });
+    let query = json!({ "dataType": "EXPRESSION", "value": { "expressionValue": { "expressionFunction": "RESOLVE_VARIANT",
+        "expressionArguments": [{ "dataType": "MAP", "value": { "mapValue": { "values": [
+            { "guidKey": key("3:9"), "key": "State", "value": alias("1:41", "STRING") },
+            { "guidKey": key("3:7"), "key": "Size", "value": text }] } } }] } } });
+    let reference = json!({ "dataType": "PROP_REF", "value": { "propRefValue": { "defId": key("3:6") } } });
+    let mut asked = of("3:2", json!([]));
+    asked["parameterConsumptionMap"] = json!({ "entries": [{ "variableField": "VARIANT_PROPERTIES", "variableData": query },
+        { "variableField": "TEXT_DATA", "variableData": reference }] });
+    let mut changes = bound();
+    changes.push(change("4:3", "0:1", "INSTANCE", "Figma", asked));
+    let (doc, _) = file(changes);
+    let sent = json!(node(&doc, "4:3").shell());
+    assert_eq!(sent["variableBindings"], json!({ "VARIANT_PROPERTIES": query["value"] }));
+    assert_eq!(sent["boundVariables"], json!({}));
+}
+
 #[test]
 fn fixed_values_are_not_bindings_and_inherited_paints_keep_their_ids() {
     let mut changes = bound();

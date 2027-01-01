@@ -6,9 +6,13 @@ import { overlayFrames, overlayPosition } from "./overlay";
 
 type Overlay = Playback["overlays"][number];
 
-export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismiss, children, closing, entered, bindDragAnimations }: {
+export function PlaybackOverlay({ entry, screen, options = screen, backdropStays, viewport, scale, active, dismiss, children, closing, entered, bindDragAnimations }: {
   entry: Overlay;
   screen: FigNode;
+  /** The screen that says where the overlay opens, its background and what a click outside does. */
+  options?: FigNode;
+  /** Another overlay takes this place, with the same background. */
+  backdropStays?: boolean;
   viewport: { width: number; height: number };
   scale: number;
   active: boolean;
@@ -22,23 +26,24 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
   const backdrop = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
-  const appearance = screen.overlayBackgroundAppearance;
-  const background = appearance?.backgroundType === "SOLID_COLOR" && appearance.backgroundColor
+  const { overlayPositionType, overlayBackgroundAppearance: appearance, overlayBackgroundInteraction } = options;
+  const { link, layerId } = entry.opened ?? entry;
+  const background = !backdropStays && appearance?.backgroundType === "SOLID_COLOR" && appearance.backgroundColor
     ? rgbaToCss(appearance.backgroundColor) : undefined;
-  const position = overlayPosition(screen, viewport, anchor, entry.link);
+  const position = overlayPosition({ ...screen, overlayPositionType }, viewport, anchor, link);
   const done = useRef(closing);
   done.current = closing;
   useLayoutEffect(() => {
     const root = backdrop.current!;
-    if (screen.overlayPositionType === "MANUAL") {
-      const source = root.previousElementSibling?.querySelector(`[data-fig-layer="${CSS.escape(entry.layerId)}"]`);
+    if (overlayPositionType === "MANUAL") {
+      const source = root.previousElementSibling?.querySelector(`[data-fig-layer="${CSS.escape(layerId)}"]`);
       if (source) {
         const rect = source.getBoundingClientRect();
         const origin = root.getBoundingClientRect();
         setAnchor({ x: (rect.left - origin.left) / scale, y: (rect.top - origin.top) / scale });
       }
     }
-  }, [entry, scale, screen.overlayPositionType]);
+  }, [entry, scale, overlayPositionType]);
 
   useLayoutEffect(() => {
     const motion = overlayFrames(entry.link, !!done.current,
@@ -51,7 +56,8 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
       duration: motion.duration, easing: motion.easing, fill: done.current ? "both" : "none",
     };
     const animations = [dialog.current!.animate(motion.frames, timing)];
-    if (background) {
+    // After a swap, the background was already there.
+    if (background && (done.current || !entry.opened)) {
       // Opacity would also dissolve the dialog, which is a child of the backdrop.
       const colors = ["transparent", background];
       animations.push(backdrop.current!.animate({ backgroundColor: done.current ? colors.reverse() : colors }, timing));
@@ -67,7 +73,7 @@ export function PlaybackOverlay({ entry, screen, viewport, scale, active, dismis
       style={{ width: viewport.width * scale, height: viewport.height * scale,
         backgroundColor: background }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && screen.overlayBackgroundInteraction === "CLOSE_ON_CLICK_OUTSIDE") dismiss();
+        if (event.target === event.currentTarget && overlayBackgroundInteraction === "CLOSE_ON_CLICK_OUTSIDE") dismiss();
       }}>
       <div ref={dialog} role="dialog" aria-label={screen.name} tabIndex={-1}
         className="absolute overflow-hidden outline-none" style={{

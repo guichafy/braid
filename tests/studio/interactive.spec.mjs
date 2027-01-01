@@ -164,7 +164,7 @@ test("a carousel advances by click and keyboard, keeps the changes of the instan
   expect(await page.evaluate(() => window.editorRequests)).toEqual([]);
 });
 
-test("dragging the slide goes in the direction of the gesture and is not a click", async ({ page }) => {
+test("dragging the slide runs its first link, whatever the direction, and is not a click", async ({ page }) => {
   await open(page);
   await button(page, "Reproduzir").click();
   await expect.poll(() => middle(page)).toBe(YELLOW);
@@ -179,9 +179,9 @@ test("dragging the slide goes in the direction of the gesture and is not a click
   await drag(-0.6);
   await expect.poll(() => middle(page)).toBe(GREEN);
   await drag(0.6);
-  await expect.poll(() => middle(page)).toBe(YELLOW);
+  await expect.poll(() => middle(page)).toBe(BLUE);
   await drag(0.01);
-  await expect.poll(() => middle(page)).toBe(YELLOW);
+  await expect.poll(() => middle(page)).toBe(BLUE);
 });
 
 const dragProgress = (page) => player(page).locator("[data-prototype-stage]").first().evaluate((stage) =>
@@ -557,7 +557,7 @@ for (const action of ["OVERLAY", "SWAP"]) {
       window.prototypeDocument.pages[0].children.push(first);
       exit.interactions = [action === "SWAP" ? { ...link, action: "OVERLAY", destinationId: "first" } : enter];
       end.interactions = [{ ...link, trigger: "AFTER_TIMEOUT", timeoutMs: 2000, action: "CLOSE", destinationId: null }];
-      end.overlayBackgroundAppearance = { backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.4 } };
+      first.overlayBackgroundAppearance = end.overlayBackgroundAppearance = { backgroundType: "SOLID_COLOR", backgroundColor: { r: 0, g: 0, b: 0, a: 0.4 } };
     }, action);
     await button(page, "Reproduzir").click();
     const backdrop = player(page).locator("[data-overlay-backdrop]").last();
@@ -570,7 +570,8 @@ for (const action of ["OVERLAY", "SWAP"]) {
         const animations = el.getAnimations({ subtree: true });
         animations.forEach((animation) => animation.pause());
         return animations.length;
-      })).toBe(2);
+        // The background of the overlay that was there first stays.
+      })).toBe(action === "SWAP" ? 1 : 2);
     };
     await enter();
     await page.clock.fastForward(3000);
@@ -582,7 +583,7 @@ for (const action of ["OVERLAY", "SWAP"]) {
     await expect(player(page).locator('[data-fig-layer="end"]')).toHaveCount(0);
     await enter();
     // The backdrop ends first. Only the dialog tells that the overlay arrived.
-    await backdrop.evaluate((el) => el.getAnimations()[0].finish());
+    await backdrop.evaluate((el) => el.getAnimations()[0]?.finish());
     await twoFrames(page);
     await page.clock.fastForward(3000);
     await twoFrames(page);
@@ -714,9 +715,10 @@ test("Smart Animate interpolates borders, vector strokes, shadows and blurs, als
   }, [selector, properties]);
   expect(await styles("card-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgb(128, 0, 0)", "4px"]);
   expect(await styles("card-b", null, "box-shadow", "backdrop-filter")).toEqual(["rgb(0, 0, 0) 0px 6px 12px 0px", "blur(8px)"]);
-  expect(await styles("gone-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgba(0, 0, 0, 0.5)", "2px"]);
+  // As in Figma, a border that only one side has keeps its width and fades.
+  expect(await styles("gone-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgba(0, 0, 0, 0.5)", "4px"]);
   expect(await styles("gone-b", null, "filter")).toEqual(["blur(4px)"]);
-  expect(await styles("label-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgba(255, 0, 0, 0.5)", "2px"]);
+  expect(await styles("label-b", "[data-fig-stroke]", "border-top-color", "border-top-width")).toEqual(["rgba(255, 0, 0, 0.5)", "4px"]);
   expect(await styles("label-b", ":scope > .w-full", "color")).toEqual(["rgb(128, 0, 0)"]);
   expect(await styles("icon-b", "path", "stroke", "stroke-width")).toEqual(["rgb(128, 0, 0)", "4px"]);
 });

@@ -8,7 +8,7 @@
 use crate::editor::layout::recompute_document_layouts;
 use crate::error::{AppError, AppResult};
 use crate::figma::parser::{
-    is_instance_layer, AutoLayout, Effect, FigNode, InstanceRef, Paint, ParsedFigDocument, RgbaColor, TextStyle,
+    is_instance_layer, variant_properties, AutoLayout, Effect, FigNode, InstanceRef, Paint, ParsedFigDocument, RgbaColor, TextStyle,
 };
 use crate::figma::prototype::{self, FlowStart, OverlayBackgroundAppearance, PrototypeLink};
 use serde::{Deserialize, Serialize};
@@ -466,6 +466,7 @@ pub(super) fn apply_ops_with_libraries(
                 let target = find_node_mut(doc, node_id).ok_or_else(|| {
                     AppError::NotFound(format!("Node '{}' not found", node_id))
                 })?;
+                let was_in_front = stays_in_front(target, parent_has_al);
                 apply_node_patch(target, patch);
                 // If the user explicitly edited X/Y on a child inside an Auto Layout parent,
                 // switch to ABSOLUTE positioning so taffy does not silently snap it back!
@@ -474,6 +475,14 @@ pub(super) fn apply_ops_with_libraries(
                     && (patch.x.is_some() || patch.y.is_some())
                 {
                     target.layout_positioning = "ABSOLUTE".into();
+                }
+                if stays_in_front(target, parent_has_al) != was_in_front && !in_instance(doc, node_id) {
+                    if let Some((parent_id, ..)) = find_and_clone_with_parent(doc, node_id) {
+                        if let Some(node) = extract_node(doc, node_id) {
+                            insert_child_node(doc, &parent_id, None, node)?;
+                        }
+                        outcome.mutated_node_ids.push(parent_id);
+                    }
                 }
                 outcome.mutated_node_ids.push(node_id.clone());
                 outcome.primary_selected_id = Some(node_id.clone());
@@ -1547,6 +1556,9 @@ fn choose_width(node: &mut FigNode, width: f64) {
 fn apply_node_patch(node: &mut FigNode, patch: &NodePatch) {
     if let Some(ref name) = patch.name {
         node.name = name.clone();
+        if node.node_type == "SYMBOL" {
+            node.variant_properties = variant_properties(name);
+        }
     }
     if let Some(visible) = patch.visible {
         node.visible = visible;
@@ -1766,7 +1778,24 @@ fn subtree_contains(root: &FigNode, target_id: &str) -> bool {
     root.children.iter().any(|c| subtree_contains(c, target_id))
 }
 
-fn insert_child_node(
+/// A layer that stays in place while the others scroll. In the flow of an Auto Layout, the order is the place of the layer.
+fn stays_in_front(node: &FigNode, parent_has_al: bool) -> bool {
+    node.playback.scroll_behavior.as_deref() == Some("FIXED_WHEN_CHILD_OF_SCROLLING_FRAME")
+        && (!parent_has_al || node.layout_positioning == "ABSOLUTE")
+}
+
+/// The layers of an instance keep the order of the component, which is how they find each other.
+fn in_instance(doc: &ParsedFigDocument, node_id: &str) -> bool {
+    fn walk(node: &FigNode, id: &str) -> Option<bool> {
+        let found = node.children.iter().find_map(|child| if child.id == id { Some(false) } else { walk(child, id) })?;
+        Some(found || node.node_type == "INSTANCE")
+    }
+    doc.pages.iter().find_map(|page| walk(page, node_id)).unwrap_or(false)
+}
+
+/// Without an index, the layer goes to the front. Figma keeps the fixed ones in front of the others, and the ones behind
+/// a layer that scrolls also scroll there.
+pub(super) fn insert_child_node(
     doc: &mut ParsedFigDocument,
     parent_id: &str,
     index: Option<usize>,
@@ -1775,12 +1804,14 @@ fn insert_child_node(
     let parent = find_node_mut(doc, parent_id).ok_or_else(|| {
         AppError::NotFound(format!("Parent node '{}' not found", parent_id))
     })?;
-    if let Some(idx) = index {
-        let clamped = idx.min(parent.children.len());
-        parent.children.insert(clamped, child);
-    } else {
-        parent.children.push(child);
-    }
+    let stacked = parent.auto_layout.is_some();
+    let in_front = |node: &FigNode| stays_in_front(node, stacked);
+    let index = match index {
+        Some(idx) => idx.min(parent.children.len()),
+        None if in_front(&child) => parent.children.len(),
+        None => parent.children.iter().rposition(|other| !in_front(other)).map_or(0, |last| last + 1),
+    };
+    parent.children.insert(index, child);
     Ok(())
 }
 

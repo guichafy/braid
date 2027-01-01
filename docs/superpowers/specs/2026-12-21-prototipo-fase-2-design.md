@@ -66,7 +66,7 @@ Em 21/12/2026 a leitura foi conferida com um carrossel público da comunidade do
 | Todas as trocas de variante usam Smart Animate | Na fase 2 o carrossel funciona com Dissolver. O movimento dos slides depende da fase 3 |
 | Uma camada dentro da variante `Slide=1` troca para `Slide=2` | A troca vale para a instância que **contém** a camada, e não para a camada clicada |
 | Os gatilhos usados são clique, passar o mouse, intervalo e **arrastar** | Arrastar entrou no escopo desta fase |
-| Uma camada tem duas ligações de arrastar com destinos diferentes, sem campo de direção | O destino é a variante em que a camada arrastada mais se move na direção do gesto. A regra foi **deduzida** deste arquivo e ainda precisa ser comparada com o Figma |
+| Uma camada tem duas ligações de arrastar com destinos diferentes, sem campo de direção | Vale a primeira ligação que aceita o gesto. Conferido no Figma em 01/01/2027 (#189). Antes, o Braid escolhia a variante em que a camada arrastada mais se movia na direção do gesto |
 | Há trocas sem destino e ações sem duração | Sem destino, não faz nada. Sem duração, usa 300 ms |
 | Ligações próprias de uma instância ficam também na alteração da raiz do componente. As removidas ficam com `isDeleted` e as herdadas podem guardar só o campo alterado | Já tratado na fase 1 |
 | Nenhuma camada usa os campos antigos de ligação | Reduz a prioridade de convertê-los |
@@ -165,7 +165,7 @@ As linhas do subtítulo da tela **Preview** apareciam sobrepostas porque a altur
 - Passar o mouse e pressionar voltam à variante anterior ao terminar. As ações de tela com esses dois gatilhos não são reproduzidas nem oferecidas.
 - As variantes ficam como estavam ao voltar a uma tela. Uma ligação com `transitionResetInteractiveComponents` redefine as instâncias da tela que ela abre (#156). O botão **Voltar** não repete essa redefinição, porque a tela anterior não é o destino da ligação.
 - O intervalo mínimo é de 50 ms, para que variantes sem espera não travem o app. Sem valor no arquivo, usa 800 ms.
-- Uma variante de tamanho diferente cresce conforme a restrição da instância: centro, lado oposto ou, nos demais casos, a partir do canto superior esquerdo. **(deduzido; comparar com o Figma)**
+- Uma variante de tamanho diferente cresce a partir do canto superior esquerdo da instância, seja qual for a restrição. Conferido no Figma em 01/01/2027 (#189).
 - O reprodutor recalcula o Auto Layout na cópia temporária.
 
 ### Painel

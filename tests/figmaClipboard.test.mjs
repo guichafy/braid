@@ -321,7 +321,8 @@ test("a pasted frame renders consistently in the canvas and SVG export", async (
       const outline = mask(exportNodeToSvg(group({ maskType: "OUTLINE" })));
       assert.match(outline, /mask-type:alpha/);
       assert.match(outline, /fill="rgba\(255, 255, 255, 1\)" stroke="rgba\(255, 255, 255, 1\)"/);
-      assert.doesNotMatch(outline, /opacity/);
+      // As in Figma, the opacity of the layer counts, and the one of its paints does not.
+      assert.deepEqual(outline.match(/opacity="[^"]*"/g), ['opacity="0.500"']);
       // A luminance mask inside it also counts as an outline, so a dark one must not hide the layers above it.
       const black = [paint({ r: 0, g: 0, b: 0, a: 1 }, 1)];
       const nested = exportNodeToSvg(group({ maskType: "OUTLINE", nodeType: "FRAME", children: [

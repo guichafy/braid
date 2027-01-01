@@ -218,8 +218,8 @@ const SCRIPT = `
     main.style.setProperty("--width", Math.min(width * scale, room) + "px");
     main.style.setProperty("--height", Math.min(height * scale, main.clientHeight) + "px");
     scroll(place);
-    for (const { screen, layer, opener, offset } of overlays) {
-      if (!("manual" in screen.dataset)) continue;
+    for (const { screen, options, layer, opener, offset } of overlays) {
+      if (!("manual" in options.dataset)) continue;
       const [from, to] = [opener, layer].map((element) => element.getBoundingClientRect());
       screen.style.left = from.left - to.left + offset.x * scale + "px";
       screen.style.top = from.top - to.top + offset.y * scale + "px";
@@ -238,23 +238,26 @@ const SCRIPT = `
     focused?.focus({ preventScroll: true });
   };
   const close = () => {
-    const { screen, layer, opener } = overlays.pop();
+    const { screen, layer, opener, place } = overlays.pop();
     screen.hidden = true;
     screen.removeAttribute("role");
     screen.style.left = screen.style.top = "";
+    screen.style.placeSelf = place;
     base.append(screen);
     layer.remove();
     return opener;
   };
-  const open = (screen, opener, { x, y }) => {
+  const open = (screen, { options, opener, offset }) => {
+    const place = screen.style.placeSelf;
+    screen.style.placeSelf = options.style.placeSelf;
     const layer = document.createElement("div");
     layer.className = "layer";
-    layer.style.background = screen.dataset.background ?? "";
+    layer.style.background = options.dataset.background ?? "";
     layer.append(screen);
     screen.hidden = false;
     screen.setAttribute("role", "dialog");
     main.append(layer);
-    overlays.push({ screen, layer, opener, offset: { x: Number(x), y: Number(y) } });
+    overlays.push({ screen, options, layer, opener, offset, place });
     settle(screen);
   };
   const start = ({ dataset }) => [Number(dataset.left ?? 0), Number(dataset.top ?? 0)];
@@ -275,7 +278,9 @@ const SCRIPT = `
     } else if (action === "OVERLAY" || (action === "SWAP" && overlays.length)) {
       const under = action === "SWAP" ? overlays.slice(0, -1) : overlays;
       if (screen === current || under.some((item) => item.screen === screen)) return;
-      open(screen, action === "SWAP" ? close() : button, button.dataset);
+      const first = action === "SWAP" && overlays.at(-1);
+      if (first) close();
+      open(screen, first || { options: screen, opener: button, offset: { x: Number(button.dataset.x), y: Number(button.dataset.y) } });
     } else {
       const place = scrolled();
       visited.push([current, "reset" in button.dataset ? undefined : place, current]);
@@ -285,7 +290,7 @@ const SCRIPT = `
 
   main.addEventListener("click", ({ target }) => {
     if (target.className === "layer") {
-      if ("dismiss" in overlays.at(-1).screen.dataset) settle(close());
+      if ("dismiss" in overlays.at(-1).options.dataset) settle(close());
       return;
     }
     while (target && target.tagName !== "BUTTON") target = target.querySelector(":scope > button") ?? target.parentElement;
@@ -302,7 +307,7 @@ const SCRIPT = `
   go(current);
 }
 `;
-const SCRIPT_HASH = "sha256-Rj7r81fJQB2BlGEpsjg8a/1TZuLIhpmGujkiOP6XcI4=";
+const SCRIPT_HASH = "sha256-ptZGlPn4BN6ZnipywyJmrCsXClgSvIR7OpP6Dwo20q8=";
 
 /** One file that opens from the disk. `images` already have their bytes, and each one is in the file only once. */
 export function prototypeHtml({ title, page, screens, doc, images, steps }: {

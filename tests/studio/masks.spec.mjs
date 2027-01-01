@@ -84,13 +84,13 @@ test("a masked group does not take the clicks of the layers below it", async ({ 
   await expect(player.getByRole("heading", { name: "Próxima" })).toBeVisible();
 });
 
-// A translucent green mask: its outline shows everything, and its brightness is 0.7152 of its 0.5 of transparency.
-for (const [maskType, red, green] of [["OUTLINE", "255,0,0", "0,255,0"], ["LUMINANCE", "255,164,164", "164,255,164"]]) {
+// A green layer at 0.5. Its outline ignores the opacity of the paint, and its brightness is 0.7152 of its transparency.
+for (const [maskType, red, green] of [["OUTLINE", "255,128,128", "128,255,128"], ["LUMINANCE", "255,164,164", "164,255,164"]]) {
   test(`a mask of type ${maskType} looks the same in both engines, in the player and in the PNG`, async ({ page }) => {
     await page.addInitScript((type) => {
       const mask = window.prototypeDocument.pages[0].children[0].children[1];
       Object.assign(mask, { maskType: type, opacity: 0.5 });
-      mask.fills[0].color = { r: 0, g: 1, b: 0, a: 1 };
+      Object.assign(mask.fills[0], { color: { r: 0, g: 1, b: 0, a: 1 }, opacity: type === "OUTLINE" ? 0.3 : 1 });
     }, maskType);
     await start(page);
     const expected = colors.with(0, red).with(2, green);

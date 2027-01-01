@@ -33,7 +33,7 @@ Quando a camada do controle tem uma variável de tipo compatível, o controle mo
 
 Se o vínculo está na camada de texto, o valor inicial da variável aparece como texto de exemplo quando o campo fica vazio. Em Select, ele também traz as opções, separadas por `|`. Uma expressão, como a negação de outra variável, não conta como vínculo, porque o controle não teria onde gravar.
 
-Um texto vinculado por uma propriedade de texto do componente ainda não é reconhecido. Nesse caso, o valor fica só no controle.
+Um texto vinculado por uma propriedade de texto do componente ainda não é reconhecido ([#193](https://github.com/guichafy/braid/issues/193)). Nesse caso, o valor fica só no controle.
 
 ## Animar camadas entre telas ou variantes
 
@@ -41,7 +41,7 @@ Em **Transição**, selecione **Smart Animate**. Dê às camadas o mesmo nome, t
 
 O reprodutor interpola as camadas correspondentes. Quando há várias cores sólidas no fundo de uma instância, ele combina as tintas antes de animar a cor. Assim, os elementos internos continuam se movendo durante a troca de variante. As demais aparecem ou desaparecem gradualmente. Conteúdos incompatíveis, como textos diferentes, usam dissolução. Mudanças de tamanho de fonte também usam dissolução, assim como as de arco em elipses. O ritmo pode usar curvas de antecipação, ultrapassagem, espera ou mola. A reprodução aproxima as molas por amostragem e aceita curvas cúbicas personalizadas válidas que já estejam no arquivo. A preferência de movimento reduzido desativa a animação.
 
-A cor e a espessura das bordas mudam aos poucos, inclusive em vetores e linhas. O mesmo vale para sombras e desfoques, tanto da camada quanto do fundo. Se só uma das telas tem a borda ou o efeito, ele surge ou some durante a animação. Uma sombra externa que vira interna troca de uma vez. As camadas fixas e adesivas se movem a partir do lugar em que a rolagem as mantém, e uma instância fixa ou adesiva continua presa ao trocar de variante.
+A cor e a espessura das bordas mudam aos poucos, inclusive em vetores e linhas. O mesmo vale para sombras e desfoques, tanto da camada quanto do fundo. Se só uma das telas tem a borda ou o efeito, ele surge ou some durante a animação. A borda já aparece com a espessura final, e só a cor muda. Uma sombra externa que vira interna troca de uma vez. As camadas fixas e adesivas se movem a partir do lugar em que a rolagem as mantém, e uma instância fixa ou adesiva continua presa ao trocar de variante.
 
 Ao arrastar uma camada que muda de posição entre telas, o controle acompanha o ponteiro pelo percurso até o destino. Por exemplo, se um botão de 55 px se desloca 225 px, arraste 225 px na escala de 100% para completar o movimento. Um ícone decorativo sobre o botão deixa o gesto passar. Ao desenhar setas com contorno fechado já calculado pelo Figma e rede vetorial, o Braid preenche o contorno uma única vez.
 
@@ -71,10 +71,10 @@ O reprodutor interpreta os dados Kiwi das ligações. Aceita referências e alia
 
 Os valores aparecem em uma cópia da tela, nas propriedades vinculadas a variáveis:
 
-- **Camada:** visibilidade, opacidade, largura, altura, raio uniforme ou de cada canto, preenchimentos, traços e espessura do traço.
+- **Camada:** visibilidade, opacidade (de 0 a 100, como no Figma), largura, altura, raio uniforme ou de cada canto, preenchimentos, traços e espessura do traço.
 - **Auto Layout:** espaçamento entre itens e os quatro paddings. O layout é recalculado na cópia.
 - **Texto:** conteúdo, tamanho, peso, altura da linha e espaçamento entre letras. Ao trocar o conteúdo, o estilo base permanece. Um trecho com estilo próprio continua se ainda couber no novo texto, e o que ia até o fim acompanha o novo fim.
-- **Variante:** vale a última mudança. Quando o valor pedido pela variável muda, a instância troca para a variante correspondente, e as propriedades sem vínculo ficam como estavam. Uma troca por clique ou por tempo permanece até esse valor mudar de novo. Passar o ponteiro ou pressionar vale enquanto o gesto dura. Se o gesto muda só outras propriedades, a vinculada continua acompanhando a variável. Ao terminar, a instância volta à variante anterior ou à que a variável pediu nesse meio-tempo. Ações sobre outras variáveis não alteram a instância. Se nenhuma variante tiver a combinação pedida, a instância continua com a que está na tela. Um booleano escolhe entre `True`/`False`, `Yes`/`No` ou `On`/`Off`.
+- **Variante:** vale a última mudança. Quando o valor pedido pela variável muda, a instância troca para a variante correspondente, e as propriedades sem vínculo ficam como estavam. Uma troca por clique ou por tempo permanece até esse valor mudar de novo. Passar o ponteiro ou pressionar vale enquanto o gesto dura. Se o gesto muda só outras propriedades, a vinculada continua acompanhando a variável. Ao terminar, a instância volta à variante anterior ou à que a variável pediu nesse meio-tempo. Ações sobre outras variáveis não alteram a instância. Se nenhuma variante tiver a combinação pedida, a instância continua com a que está na tela. Como no Figma, maiúsculas e minúsculas não fazem diferença, e um booleano só escolhe entre `True` e `False`.
 
 Uma referência por ID só encontra a variável com esse ID. Se ele não existir, a sequência é cancelada, mesmo que outra variável tenha esse texto como nome. O nome só vale quando a ligação não traz o ID. O reprodutor procura primeiro no documento e depois nas bibliotecas abertas. Se houver mais de uma variável com o nome no mesmo lugar, nenhuma é escolhida.
 
