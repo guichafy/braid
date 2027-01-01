@@ -462,6 +462,7 @@ export function back(state: Playback, doc: Components, by?: PrototypeLink): Play
 /**
  * The variants that the person left in a frame also count for the instances that match them in the next one, even with other
  * frames in between. The last frame has the last word, and the next one already has what came before it was open.
+ * shortcut: reads every frame seen so far, keep the variants by matchKey if flows with hundreds of screens get slow.
  */
 function shareVariants(state: Playback, doc: Components, nextId: string, link: PrototypeLink): Playback {
   if (!keepsState(link)) return { ...state, seen: [] };

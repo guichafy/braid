@@ -146,15 +146,15 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
       hovered.current = now;
       let next = releaseHeld(old, doc, "ON_HOVER", now);
       for (const id of before.filter((item) => !now.includes(item)).reverse()) next = fireAt(next, doc, id, "MOUSE_LEAVE");
-      const enter = (id: string) => fireAt(fireAt(next, doc, id, "MOUSE_ENTER"), doc, id, "ON_HOVER");
-      // Only the highest layer can open a screen or an overlay, after the others have their variants.
+      const enter = (from: Playback, id: string) => fireAt(fireAt(from, doc, id, "MOUSE_ENTER"), doc, id, "ON_HOVER");
+      // Only the highest layer can open or close something, after the others have their variants. The first try is not recorded.
       let opener = "";
       for (const id of now.filter((item) => !before.includes(item))) {
-        const after = enter(id);
-        if (after.step === next.step && after.overlayStep === next.overlayStep) next = after;
+        const tried = enter({ ...next, record: undefined }, id);
+        if (tried.step === next.step && tried.overlayStep === next.overlayStep && tried.overlays.length === next.overlays.length) next = enter(next, id);
         else opener = id;
       }
-      return opener ? enter(opener) : next;
+      return opener ? enter(next, opener) : next;
     });
   };
 
