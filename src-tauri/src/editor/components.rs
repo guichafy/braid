@@ -17,6 +17,7 @@ use crate::figma::parser::{
     scaled_line_height, AutoLayout, ComponentCatalogEntry, ComponentPropDef, FigNode, InstanceRef, Paint,
     ParsedFigDocument, RgbaColor, TextStyle,
 };
+use crate::figma::scale;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -365,8 +366,10 @@ pub fn switch_instance_variant(
     })?;
     let (symbol_id, component_key, component_name) = (variant.id.clone(), variant.component_key.clone(), variant.name.clone());
 
+    let scale = scale::at(&documents[doc_idx], node_id);
     for component in [&mut old, &mut variant] {
         crate::editor::modes::resolve_in_place_of(documents, &documents[doc_idx], node_id, component);
+        *component = scale::enlarged(component, scale);
     }
     let doc = &mut documents[doc_idx];
     let mut next_local = next_local_counter_pub(doc);
@@ -516,14 +519,13 @@ pub fn set_instance_property(
                 canonical_name
             ))
         })?;
-        Some(
-            find_symbol_by_ref_across_docs(documents, doc_idx, target_ref).ok_or_else(|| {
-                AppError::NotFound(format!(
-                    "Target symbol '{}' not found for INSTANCE_SWAP '{}'",
-                    target_ref, canonical_name
-                ))
-            })?,
-        )
+        let (source, target) = find_symbol_by_ref_across_docs(documents, doc_idx, target_ref).ok_or_else(|| {
+            AppError::NotFound(format!(
+                "Target symbol '{}' not found for INSTANCE_SWAP '{}'",
+                target_ref, canonical_name
+            ))
+        })?;
+        Some((source, scale::enlarged(&target, scale::at(&documents[doc_idx], node_id))))
     } else {
         None
     };
@@ -632,6 +634,7 @@ pub fn set_instance_property(
                 #[allow(clippy::too_many_arguments)]
                 fn apply_swap(
                     node: &mut FigNode,
+                    around: f64,
                     doc_id: &str,
                     def_id: Option<&str>,
                     prop_name: &str,
@@ -641,6 +644,7 @@ pub fn set_instance_property(
                     mutated: &mut Vec<String>,
                 ) {
                     for child in &mut node.children {
+                        let scale = around * scale::of(child);
                         if matches_prop_ref(child, "mainComponent", def_id, prop_name) {
                             let saved_id = child.id.clone();
                             let saved_x = child.x;
@@ -653,7 +657,7 @@ pub fn set_instance_property(
                             let saved_strokes = inherited_icon_strokes(child);
                             let saved_stroke_weight = child.stroke_weight;
 
-                            let mut swapped = target_sym.clone();
+                            let mut swapped = scale::enlarged(target_sym, scale);
                             prototype::set_inherited(&mut swapped, true);
                             reassign_guids_recursive_pub(&mut swapped, next_local);
                             swapped.id = saved_id.clone();
@@ -685,13 +689,14 @@ pub fn set_instance_property(
                                 source_doc_id: Some(source_doc_id.to_string()),
                                 overrides: HashMap::new(),
                                 component_prop_values: HashMap::new(),
-                                scale_factor: None,
+                                scale_factor: child.instance_ref.as_ref().and_then(|link| link.scale_factor),
                             });
                             *child = swapped;
                             mutated.push(saved_id);
                         } else {
                             apply_swap(
                                 child,
+                                scale,
                                 doc_id,
                                 def_id,
                                 prop_name,
@@ -705,6 +710,7 @@ pub fn set_instance_property(
                 }
                 apply_swap(
                     inst,
+                    1.0,
                     &doc_id,
                     def_id.as_deref(),
                     &canonical_name,
@@ -911,11 +917,25 @@ fn retarget_nested_instances(node: &mut FigNode, target_doc_id: &str, source_doc
 pub fn detach_instance(doc: &mut ParsedFigDocument, node_id: &str) -> AppResult<()> {
     let target = find_node_mut(doc, node_id)
         .ok_or_else(|| AppError::NotFound(format!("Node '{}' not found", node_id)))?;
+    let scale = scale::of(target);
+    if scale != 1.0 {
+        scale::pass_on(target, scale);
+    }
     target.node_type = "FRAME".into();
     prototype::set_inherited(target, false);
     target.instance_ref = None;
     target.component_key = None;
     Ok(())
+}
+
+/// The scales of an instance and of the ones around it, from the closest to the farthest.
+fn scales_at(node: &FigNode, around: &[f64]) -> Vec<f64> {
+    std::iter::once(scale::of(node)).filter(|scale| *scale != 1.0).chain(around.iter().copied()).collect()
+}
+
+/// One scale at a time, as the file is read, because their product would not give exactly the same numbers.
+fn enlarged_by(node: &FigNode, scales: &[f64]) -> FigNode {
+    scales.iter().fold(node.clone(), |node, scale| scale::enlarged(&node, *scale))
 }
 
 /// Repeat the edits of a component in the instances of the same document. A value the instance had
@@ -947,20 +967,21 @@ pub(crate) fn follow_edited_components(before: &[FigNode], doc: &mut ParsedFigDo
         return followed;
     }
     let mut next = next_local_counter_pub(doc);
-    fn visit(node: &mut FigNode, doc_id: &str, changed: &HashMap<String, (FigNode, FigNode)>, next: &mut u64, followed: &mut Vec<String>) {
+    fn visit(node: &mut FigNode, around: &[f64], doc_id: &str, changed: &HashMap<String, (FigNode, FigNode)>, next: &mut u64, followed: &mut Vec<String>) {
+        let scales = scales_at(node, around);
         // A library instance can name a GUID that this file also uses.
         let foreign = node.instance_ref.as_ref().is_some_and(|link| {
             link.resolution == "cross_file_ds" && link.source_doc_id.as_deref() != Some(doc_id)
         });
         if let Some((old, new)) = symbol_of(node).filter(|_| !foreign).and_then(|id| changed.get(id)) {
-            if follow_component(old, new, node, next) {
+            if follow_component(&enlarged_by(old, &scales), &enlarged_by(new, &scales), node, next) {
                 followed.push(node.id.clone());
             }
         }
-        node.children.iter_mut().for_each(|c| visit(c, doc_id, changed, next, followed));
+        node.children.iter_mut().for_each(|c| visit(c, &scales, doc_id, changed, next, followed));
     }
     let doc_id = doc.id.clone();
-    doc.pages.iter_mut().for_each(|page| visit(page, &doc_id, &changed, &mut next, &mut followed));
+    doc.pages.iter_mut().for_each(|page| visit(page, &[], &doc_id, &changed, &mut next, &mut followed));
     followed
 }
 
@@ -1041,20 +1062,21 @@ impl ComponentChange {
     /// Repeat the change in the instances `doc` has of these components.
     /// Returns the layers that changed and those that are gone.
     pub(crate) fn apply(&self, doc: &mut ParsedFigDocument) -> (Vec<String>, Vec<String>) {
-        fn visit(node: &mut FigNode, change: &ComponentChange, on_pages: &HashSet<String>, next: &mut u64, edits: &mut (Vec<String>, Vec<String>)) {
+        fn visit(node: &mut FigNode, around: &[f64], change: &ComponentChange, on_pages: &HashSet<String>, next: &mut u64, edits: &mut (Vec<String>, Vec<String>)) {
+            let scales = scales_at(node, around);
             if let Some((old, new)) = change.followed_by(node, on_pages) {
                 let was = node.clone();
-                follow_component(old, new, node, next);
+                follow_component(&enlarged_by(old, &scales), &enlarged_by(new, &scales), node, next);
                 if *node != was {
                     note_edits(was, node, edits);
                 }
             }
-            node.children.iter_mut().for_each(|c| visit(c, change, on_pages, next, edits));
+            node.children.iter_mut().for_each(|c| visit(c, &scales, change, on_pages, next, edits));
         }
         let mut next = next_local_counter_pub(doc);
         let mut edits = (Vec::new(), Vec::new());
         let on_pages: HashSet<String> = components_of(&doc.pages).into_keys().collect();
-        doc.pages.iter_mut().for_each(|page| visit(page, self, &on_pages, &mut next, &mut edits));
+        doc.pages.iter_mut().for_each(|page| visit(page, &[], self, &on_pages, &mut next, &mut edits));
         edits
     }
 }

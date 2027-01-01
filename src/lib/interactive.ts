@@ -1,4 +1,5 @@
 import type { FigNode, ParsedFigDocument, PrototypeLink } from "../types";
+import { enlarged, scaleOf } from "./scale.ts";
 
 /**
  * Component variants swapped while a prototype plays. Everything here returns copies: the document,
@@ -266,14 +267,16 @@ function swapped(host: FigNode, variant: FigNode, current: FigNode | null): FigN
 export function materialize(screen: FigNode, doc: Components, variants: Variants): FigNode {
   if (!Object.keys(variants).length) return screen;
   const masters = mastersOf(doc);
-  const visit = (node: FigNode): FigNode => {
+  const visit = (node: FigNode, around: number): FigNode => {
+    const scale = around * scaleOf(node);
     const symbolId = node.instanceRef?.symbolId;
     const chosen = symbolId && variants[node.id] !== symbolId ? masters.get(variants[node.id]) : undefined;
-    const shown = chosen ? swapped(node, chosen.node, masters.get(symbolId!)?.node ?? null) : node;
-    const children = shown.children.map(visit);
+    const current = masters.get(symbolId ?? "")?.node;
+    const shown = chosen ? swapped(node, enlarged(chosen.node, scale), current ? enlarged(current, scale) : null) : node;
+    const children = shown.children.map((child) => visit(child, scale));
     return children.every((child, index) => child === shown.children[index]) ? shown : { ...shown, children };
   };
-  return visit(screen);
+  return visit(screen, 1);
 }
 
 /** The name of a property that comes by name or by ID, when a variant of the set has it. */
@@ -392,8 +395,9 @@ export function displacement(screen: FigNode, hostId: string, layerId: string, d
   const trail = layerTrail(screen, layerId);
   const inside = trail.slice(trail.findIndex((node) => node.id === hostId) + 1);
   if (next.length < 2 || !inside.length) return { x: 0, y: 0 };
+  const scale = trail.slice(0, -inside.length).reduce((all, node) => all * scaleOf(node), 1);
   const [from, to] = [center(inside), center(next.slice(1))];
-  return { x: to.x - from.x, y: to.y - from.y };
+  return { x: to.x * scale - from.x, y: to.y * scale - from.y };
 }
 
 /** Variants a layer can swap to, from the closest component to the outermost one. */

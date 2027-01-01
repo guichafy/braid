@@ -2263,7 +2263,7 @@ fn read_layer(
             source_doc_id: source_doc,
             overrides,
             component_prop_values,
-            scale_factor: nc["symbolData"]["uniformScaleFactor"].as_f64().filter(|scale| *scale != 1.0),
+            scale_factor: nc["symbolData"]["uniformScaleFactor"].as_f64().filter(|scale| *scale > 0.0 && *scale != 1.0),
         })
     } else {
         None

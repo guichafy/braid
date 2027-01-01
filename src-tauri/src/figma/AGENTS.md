@@ -12,6 +12,7 @@ Domínio 100% offline para decodificar, inspecionar, renderizar, exportar e grav
 - [compat.rs](compat.rs) — SHA-1, PNG puro, `meta.json` e normalização de `NodeChange`.
 - [prototype/mod.rs](prototype/mod.rs) — `prototypeInteractions`, ligação única dos campos antigos (`LEGACY_*`), `flowStartingPoints`, apresentação da página (`read_presentation`: dispositivo, fundo e tela inicial) e `screens` navegáveis (`FRAME`/`SYMBOL`/`INSTANCE`, inclusive em `SECTION`).
 - [prototype/context.rs](prototype/context.rs) — descrição única do protótipo para o pedido e o MCP de **Tarefas**: `describe` no alcance da pessoa (`Reach`), `Prototype::fit` e a permissão do turno (`Grant`, `Gate`). `starts` segue `startsOf` de `src/lib/prototype.ts`: mude os dois juntos. Sem `source`, campos crus do Kiwi ou endereços.
+- [scale.rs](scale.rs) — instância ampliada com a ferramenta **Scale** (`uniformScaleFactor`): a IR tem as medidas da tela, e o componente, os overrides e as variáveis, as do componente. Quem leva um valor de um lado para o outro passa por aqui. `src/lib/scale.ts` faz o mesmo na reprodução.
 - [vectors.rs](vectors.rs) e [grid.rs](grid.rs) — `commandsBlob`/`vectorNetworkBlob` e trilhas/células de Grid.
 - [fonts.rs](fonts.rs) e [text_layout.rs](text_layout.rs) — `Fonts` (`fontdb` + `Inter.ttf`), `layout_canvas_text` e `derivedTextData`.
 - [image_recovery.rs](image_recovery.rs) — recuperação de imagens ausentes de `.fig` locais.

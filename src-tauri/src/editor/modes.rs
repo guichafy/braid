@@ -408,15 +408,24 @@ impl<'a> VariableEnv<'a> {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct ModeScope {
     modes: HashMap<String, String>,
     fallback: Option<String>,
+    /// How much the instances around a layer enlarge it. A variable has the measure of the component.
+    scale: f64,
+}
+
+impl Default for ModeScope {
+    fn default() -> Self {
+        Self { modes: HashMap::new(), fallback: None, scale: 1.0 }
+    }
 }
 
 impl ModeScope {
     fn at(&self, node: &FigNode) -> Self {
         let mut scope = self.clone();
+        scope.scale *= crate::figma::scale::of(node);
         scope.modes.extend(node.active_modes.clone());
         if let Some(mode) = &node.active_mode_id {
             scope.fallback = Some(mode.clone());
@@ -475,7 +484,7 @@ fn apply_resolved_modes_walk(
         match field.as_str() {
             "cornerRadius" => {
                 if let Some(num) = val.as_f64() {
-                    let next = num.max(0.0);
+                    let next = num.max(0.0) * scope.scale;
                     if (node.corner_radius - next).abs() > 1e-4 {
                         node.corner_radius = next;
                         node.corner_radii = None;
@@ -485,7 +494,7 @@ fn apply_resolved_modes_walk(
             }
             "itemSpacing" => {
                 if let (Some(al), Some(num)) = (&mut node.auto_layout, val.as_f64()) {
-                    let next = num.max(0.0);
+                    let next = num.max(0.0) * scope.scale;
                     if (al.spacing - next).abs() > 1e-4 {
                         al.spacing = next;
                         changed = true;
@@ -494,7 +503,7 @@ fn apply_resolved_modes_walk(
             }
             "paddingTop" => {
                 if let (Some(al), Some(num)) = (&mut node.auto_layout, val.as_f64()) {
-                    let next = num.max(0.0);
+                    let next = num.max(0.0) * scope.scale;
                     if (al.padding_top - next).abs() > 1e-4 {
                         al.padding_top = next;
                         changed = true;
@@ -503,7 +512,7 @@ fn apply_resolved_modes_walk(
             }
             "paddingRight" => {
                 if let (Some(al), Some(num)) = (&mut node.auto_layout, val.as_f64()) {
-                    let next = num.max(0.0);
+                    let next = num.max(0.0) * scope.scale;
                     if (al.padding_right - next).abs() > 1e-4 {
                         al.padding_right = next;
                         changed = true;
@@ -512,7 +521,7 @@ fn apply_resolved_modes_walk(
             }
             "paddingBottom" => {
                 if let (Some(al), Some(num)) = (&mut node.auto_layout, val.as_f64()) {
-                    let next = num.max(0.0);
+                    let next = num.max(0.0) * scope.scale;
                     if (al.padding_bottom - next).abs() > 1e-4 {
                         al.padding_bottom = next;
                         changed = true;
@@ -521,7 +530,7 @@ fn apply_resolved_modes_walk(
             }
             "paddingLeft" => {
                 if let (Some(al), Some(num)) = (&mut node.auto_layout, val.as_f64()) {
-                    let next = num.max(0.0);
+                    let next = num.max(0.0) * scope.scale;
                     if (al.padding_left - next).abs() > 1e-4 {
                         al.padding_left = next;
                         changed = true;
@@ -530,7 +539,7 @@ fn apply_resolved_modes_walk(
             }
             "strokeWeight" => {
                 if let Some(num) = val.as_f64() {
-                    let next = num.max(0.0);
+                    let next = num.max(0.0) * scope.scale;
                     if (node.stroke_weight - next).abs() > 1e-4 {
                         node.stroke_weight = next;
                         changed = true;
@@ -539,7 +548,7 @@ fn apply_resolved_modes_walk(
             }
             "height" => {
                 if let Some(num) = val.as_f64() {
-                    let next = num.max(1.0);
+                    let next = num.max(1.0) * scope.scale;
                     if (node.height - next).abs() > 1e-4 {
                         node.height = next;
                         changed = true;
@@ -594,9 +603,11 @@ pub fn apply_collection_mode_to_node(
 
     // A frame inherits independent color and style modes from its page.
     let page = doc.pages.iter().find(|p| p.children.iter().any(|child| child.id == node_id));
-    let inherited = page.map(|p| ModeScope::default().at(p)).unwrap_or_default();
+    let mut inherited = page.map(|p| ModeScope::default().at(p)).unwrap_or_default();
+    let scale = crate::figma::scale::at(doc, node_id);
     let root = find_node_mut(doc, node_id)
         .ok_or_else(|| AppError::NotFound(format!("Node '{}' not found", node_id)))?;
+    inherited.scale = scale / crate::figma::scale::of(root);
     let old = inherited.at(root);
     root.active_modes
         .insert(canonical_col_id.clone(), canonical_mode_id.clone());
@@ -638,15 +649,17 @@ pub fn apply_variable_mode_to_node(
         );
     }
 
+    let scale = crate::figma::scale::at(doc, node_id);
     let root = find_node_mut(doc, node_id)
         .ok_or_else(|| AppError::NotFound(format!("Node '{}' not found", node_id)))?;
-    let old = ModeScope::default().at(root);
+    let outer = ModeScope { scale: scale / crate::figma::scale::of(root), ..Default::default() };
+    let old = outer.at(root);
     root.active_mode_id = Some(mode_id.to_string());
     let mut mutated = vec![node_id.to_string()];
     apply_resolved_modes_walk(
         root,
         (&env, &old),
-        (&env, &ModeScope::default().at(root)),
+        (&env, &outer.at(root)),
         active_ds,
         &mut mutated,
     );
@@ -665,6 +678,8 @@ pub(super) fn resolve_in_place_of(documents: &[ParsedFigDocument], doc: &ParsedF
     }
     let default = ModeScope::default();
     let scope = doc.pages.iter().find_map(|page| find(page, node_id, &default)).unwrap_or_default();
+    // The component has its own measures. The caller enlarges them.
+    let scope = ModeScope { scale: 1.0, ..scope };
     if scope.fallback.is_some() || !scope.modes.is_empty() {
         let env = VariableEnv::from_documents(documents);
         apply_resolved_modes_walk(node, (&env, &default), (&env, &scope), None, &mut Vec::new());
@@ -937,6 +952,25 @@ mod tests {
         assert_eq!(frame.children[0].text.as_ref().unwrap().font_family, "JetBrains Mono");
         // taffy must reposition the child using updated padding_left
         assert_eq!(frame.children[0].x, 14.0);
+    }
+
+    #[test]
+    fn an_enlarged_instance_enlarges_the_values_of_a_mode() {
+        let mut doc = multi_collection_doc();
+        let frame = &mut doc.pages[0].children[0];
+        frame.node_type = "INSTANCE".into();
+        frame.instance_ref = Some(serde_json::from_value(json!({ "resolution": "local", "overrides": {}, "scaleFactor": 2.0 })).unwrap());
+        let mut inner = frame.clone();
+        (inner.id, inner.node_type, inner.instance_ref) = ("1:21".into(), "FRAME".into(), None);
+        frame.children.push(inner);
+        let root = frame.id.clone();
+        let padding = |doc: &ParsedFigDocument| [&doc.pages[0].children[0], &doc.pages[0].children[0].children[1]]
+            .map(|node| node.auto_layout.as_ref().unwrap().padding_left);
+
+        apply_collection_mode_to_node(&[doc.clone()], &mut doc, "1:21", "10:2", "lyra", None).unwrap();
+        assert_eq!(padding(&doc)[1], 28.0);
+        apply_collection_mode_to_node(&[doc.clone()], &mut doc, &root, "10:2", "vega", None).unwrap();
+        assert_eq!(padding(&doc), [32.0, 28.0]);
     }
 
     #[test]
