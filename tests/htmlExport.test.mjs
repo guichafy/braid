@@ -55,13 +55,12 @@ test("areas follow the clip, the rotation and the closest link, and one that can
   assert.equal(shapes(node("a", { children: [go("hidden", "b", {}, { visible: false }), go("mask", "b", {}, { isMask: true })] }), node("b")), "");
 });
 
-test("a frame over an area takes the click, and a decorative shape lets it through as in the player", () => {
-  const areas = (over) => clickableAreas(node("a", { children: [go("under", "b"), over] }), [node("a"), node("b")], doc(node("a"), node("b")));
-  assert.equal(areas(node("modal", { width: 55, children: [node("text")] })).match(/width:55px/g).length, 1);
-  assert.doesNotMatch(areas(node("scrim", { width: 55, nodeType: "RECTANGLE" })), /width:55px/);
-  // Above a mask, a layer only takes the click inside the box of the mask, and even a decorative shape does.
-  const masked = clickableAreas(node("a", { children: [go("under", "b"), node("mask", { isMask: true, x: 5, y: 6, width: 50, height: 40 }),
-    node("scrim", { width: 55 })] }), [node("a"), node("b")], doc(node("a"), node("b")));
+test("only a layer with a click, or inside one, has an area, so what covers a link lets the click through", () => {
+  const areas = (...children) => clickableAreas(node("a", { children }), [node("a"), node("b")], doc(node("a"), node("b")));
+  assert.doesNotMatch(areas(go("under", "b"), node("modal", { width: 55, children: [node("text")] })), /width:55px/);
+  assert.doesNotMatch(areas(go("under", "b"), go("hover", "b", { trigger: "MOUSE_ENTER" }, { width: 55 })), /width:55px/);
+  // Above a mask, an area only takes the click inside the box of the mask.
+  const masked = areas(node("mask", { isMask: true, x: 5, y: 6, width: 50, height: 40 }), go("above", "b", {}, { width: 55 }));
   assert.match(masked, /<div class="mask" style="left:5px;top:6px;width:50px;height:40px;overflow:clip"><div style="left:-5px;top:-6px"><div style="[^"]*width:55px/);
 });
 

@@ -255,7 +255,7 @@ O comando nunca substitui um arquivo: apague ou mova os anteriores antes de gera
 
 Importe os arquivos no Figma e abra a apresentação no fluxo indicado. Em **Resultado**, escreva a data e “igual”, ou o que foi diferente com o número da issue. Vazio quer dizer que ninguém conferiu. Se a sua mudança afeta uma linha, confira de novo e troque a data.
 
-A conferência de 2027-01-01 usou o Figma no navegador (Chrome para Linux, plano gratuito). Ela também mostrou que, no Figma, um clique atravessa um frame sem ligação e chega ao botão de trás. O Braid ainda não faz isso ([#192](https://github.com/guichafy/braid/issues/192)).
+A conferência de 2027-01-01 usou o Figma no navegador (Chrome para Linux, plano gratuito). Ela também mostrou que, no Figma, um clique atravessa um frame sem ligação e chega ao botão de trás. O Braid passou a fazer o mesmo ([#192](https://github.com/guichafy/braid/issues/192)).
 
 **Arquivos do Braid abertos no Figma**
 

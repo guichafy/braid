@@ -107,23 +107,20 @@ function areaButton(layer: FigNode, { label, link }: Hotspot, screens: FigNode[]
 }
 
 /**
- * The boxes of the layers with a click, nested as in the document, so the browser clips, turns and finds the closest link
- * as it does in the player. A layer without a click only has a box when it covers an area. It takes the click from it, or for it
- * when the area is of a layer around it, even past the edge of that layer.
+ * The boxes of the layers with a click, nested as in the document, so the browser clips and turns them as it does in the player.
+ * A layer without a click only has a box inside one that has it, because it takes the click for it even past its edge.
  */
 export function clickableAreas(screen: FigNode, screens: FigNode[], doc: Components): string {
   const spots = hotspotsOf(screen, screensOf(doc), doc);
   const box = (x: number, y: number, width: number, height: number, clip = false) =>
     `left:${x}px;top:${y}px;width:${width}px;height:${height}px${clip ? ";overflow:clip" : ""}`;
-  const place = (node: FigNode, below: { area: boolean }, masked: boolean): string => {
+  const place = (node: FigNode, inside: boolean, masked: boolean): string => {
     if (!node.visible) return "";
     const spot = spots.get(node.id);
-    const inside = spot ? { area: true } : below;
     // As in DomSvgRenderer and index.css, a decorative shape lets the pointer through, but not above a mask.
-    const covers = below.area && (masked || node.children.length > 0 || !!node.instanceRef || !!node.interactions?.length);
-    const content = (spot ? areaButton(node, spot, screens) : "") + layers(node.children, inside, masked);
-    if (spot) below.area = true;
-    if (!content && !covers) return "";
+    const clicks = inside && (masked || node.children.length > 0 || !!node.instanceRef || !!node.interactions?.length);
+    const content = (spot ? areaButton(node, spot, screens) : "") + layers(node.children, inside || !!spot, masked);
+    if (!content && !clicks) return "";
     const root = node === screen;
     const [width, height] = [Math.max(node.width, 1), Math.max(node.height, 1)];
     const mirror = mirrorTransform(node, width, height);
@@ -135,15 +132,15 @@ export function clickableAreas(screen: FigNode, screens: FigNode[], doc: Compone
     return `<div style="${box(root ? 0 : node.x, root ? 0 : node.y, width, height, node.clipsContent)}`
       + `${transform && `;transform:${transform}${root ? ";transform-origin:center" : ""}`}">${content}</div>`;
   };
-  const layers = (children: FigNode[], below: { area: boolean }, masked: boolean): string => {
+  const layers = (children: FigNode[], inside: boolean, masked: boolean): string => {
     const split = splitAtMask(children);
-    const html = (split?.below ?? children).map((child) => place(child, below, masked)).join("");
-    const above = split && layers(split.above, below, true);
+    const html = (split?.below ?? children).map((child) => place(child, inside, masked)).join("");
+    const above = split && layers(split.above, inside, true);
     if (!above) return html;
     const [x, y, width, height] = layerBounds(split.mask);
     return `${html}<div class="mask" style="${box(x, y, width, height, true)}"><div style="left:${-x}px;top:${-y}px">${above}</div></div>`;
   };
-  return place(screen, { area: false }, false);
+  return place(screen, false, false);
 }
 
 function section(screen: FigNode, index: number, content: string): string {
@@ -288,13 +285,24 @@ const SCRIPT = `
     }
   };
 
-  main.addEventListener("click", ({ target }) => {
+  // Of the boxes under the pointer, with the ones around each one, the highest that has a button. The same as layersAt in usePrototypeInput.ts.
+  const buttonAt = (screen, x, y) => {
+    const boxes = new Set();
+    for (const hit of document.elementsFromPoint(x, y).reverse()) {
+      const around = [];
+      for (let box = hit; screen.contains(box); box = box.parentElement) around.unshift(box);
+      around.forEach((box) => boxes.add(box));
+    }
+    return [...boxes].reverse().map((box) => box.querySelector(":scope > button")).find(Boolean);
+  };
+  main.addEventListener("click", ({ target, clientX, clientY }) => {
     if (target.className === "layer") {
       if ("dismiss" in overlays.at(-1).options.dataset) settle(close());
       return;
     }
-    while (target && target.tagName !== "BUTTON") target = target.querySelector(":scope > button") ?? target.parentElement;
-    if (target && !target.disabled) act(target);
+    const screen = target.closest("section");
+    const button = target.tagName === "BUTTON" ? target : screen && buttonAt(screen, clientX, clientY);
+    if (button && !button.disabled) act(button);
   });
   nav?.addEventListener("click", ({ target }) => {
     if (target.dataset.step) go(screens[screens.indexOf(current) + Number(target.dataset.step)]);
@@ -307,7 +315,7 @@ const SCRIPT = `
   go(current);
 }
 `;
-const SCRIPT_HASH = "sha256-ptZGlPn4BN6ZnipywyJmrCsXClgSvIR7OpP6Dwo20q8=";
+const SCRIPT_HASH = "sha256-zK+mq8jSb2L91k1rrlSVnaqItvSh5PZxBnXS0GVRmJE=";
 
 /** One file that opens from the disk. `images` already have their bytes, and each one is in the file only once. */
 export function prototypeHtml({ title, page, screens, doc, images, steps }: {

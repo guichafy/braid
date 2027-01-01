@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { completesDrag, FLICK_WINDOW, layerTrail, screenDisplacement } from "../lib/interactive";
 import { usesSmartAnimate } from "./motion";
-import { afterSwap, dragFrom, fire, fireAt, fireKey, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
+import { afterSwap, dragFrom, fire, fireAt, fireKey, hoveredOf, newLink, releaseHeld, shownScreen, timersOf, type Playback } from "../lib/prototype";
 import type { ParsedFigDocument } from "../types";
 
 /** A smaller movement while pressing is still a click. */
@@ -11,15 +11,29 @@ function liveControl(target: EventTarget | null) {
   return target instanceof Element && !!target.closest("[data-live-control]");
 }
 
-/** Layer IDs from the screen to the one under the pointer. */
-function pathOf(target: EventTarget | null): string[] {
-  const ids: string[] = [];
+const idOf = (layer: Element) => layer.getAttribute("data-fig-layer")!;
+
+/** The layers from the screen to the one of an element. */
+function around(target: EventTarget | null): Element[] {
+  const layers: Element[] = [];
   let layer = target instanceof Element ? target.closest("[data-fig-layer]") : null;
   while (layer) {
-    ids.unshift(layer.getAttribute("data-fig-layer")!);
+    layers.unshift(layer);
     layer = layer.parentElement?.closest("[data-fig-layer]") ?? null;
   }
-  return ids;
+  return layers;
+}
+
+const pathOf = (target: EventTarget | null) => around(target).map(idOf);
+
+/**
+ * Every layer under the pointer, from the screen to the one on top, with the layers around each one. As in Figma, a gesture
+ * belongs to the highest layer that has a link for it, so what covers that layer does not matter.
+ */
+function layersAt({ target, clientX, clientY }: { target: EventTarget | null; clientX: number; clientY: number }): Element[] {
+  const active = target instanceof Element && target.closest("[data-playing]");
+  const hits = active ? document.elementsFromPoint(clientX, clientY).filter((hit) => active.contains(hit)) : [];
+  return hits.includes(target as Element) ? [...new Set(hits.reverse().flatMap(around))] : around(target);
 }
 
 interface Drag {
@@ -38,8 +52,8 @@ function dragDistance(stage: HTMLElement, path: string[], doc: ParsedFigDocument
   let id = next.swaps !== before.swaps ? next.fade?.hostId : undefined;
   if (!id) {
     const screen = shownScreen(doc, before);
-    const trail = screen ? layerTrail(screen, path.at(-1)!) : [];
-    while (trail.length && !trail.at(-1)!.interactions?.some(link => link.trigger === "DRAG")) trail.pop();
+    const trail = screen ? path.map((layer) => layerTrail(screen, layer)).reverse()
+      .find((found) => found.at(-1)?.interactions?.some(link => link.trigger === "DRAG")) ?? [] : [];
     id = trail.at(-1)?.id;
     if (screen && trail.length > 1 && next.step !== before.step && next.motion && usesSmartAnimate(next.motion.link)) {
       const destination = shownScreen(doc, next);
@@ -81,6 +95,7 @@ interface Press {
 export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, transitioning: boolean,
   apply: (change: (old: Playback) => Playback) => boolean, onMiss: () => void) {
   const hovered = useRef<string[]>([]);
+  const under = useRef<string[]>([]);
   const pointer = useRef({ x: NaN, y: NaN });
   const press = useRef<Press | null>(null);
   /** Animations of a released drag on the way back. Input waits for them, and a new press ends them. */
@@ -123,10 +138,12 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
     timers.current.clear();
   }, []);
 
-  const hover = (path: string[]) => {
-    const [before, now] = [hovered.current, path];
-    hovered.current = path;
+  const hover = (layers: string[]) => {
+    if (layers.join() === under.current.join() && hovered.current.length) return;
+    under.current = layers;
     apply((old) => {
+      const [before, now] = [hovered.current, hoveredOf(old, doc, layers)];
+      hovered.current = now;
       let next = releaseHeld(old, doc, "ON_HOVER", now);
       for (const id of before.filter((item) => !now.includes(item)).reverse()) next = fireAt(next, doc, id, "MOUSE_LEAVE");
       for (const id of now.filter((item) => !before.includes(item))) {
@@ -223,13 +240,13 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
       next = releaseHeld(next, doc, "ON_PRESS");
       if (cancelled || drag) return next;
       // A hover swap can move the click to a child of the same knob between down and up.
-      const down = pressed.path.at(-1);
-      if (down && !path.includes(down) && next.held.some(item => item.link.trigger === "ON_HOVER" && item.hostId === next.fade?.hostId)) {
+      const down = [...pressed.path].reverse().find((id) => !path.includes(id));
+      if (down && next.held.some(item => item.link.trigger === "ON_HOVER" && item.hostId === next.fade?.hostId)) {
         const replacement = afterSwap(next, doc, down);
         if (replacement && path.includes(replacement)) return fire(next, doc, path, "ON_CLICK");
       }
       // As in the browser, a click belongs to the layers that got both the press and the release.
-      const clicked = held && path.includes(held.hostId) ? pressed.path : pressed.path.filter((id, index) => path[index] === id);
+      const clicked = held && path.includes(held.hostId) ? pressed.path : pressed.path.filter((id) => path.includes(id));
       return fire(next, doc, clicked, "ON_CLICK");
     });
     if (!acted && !pressed.acted && !drag && !cancelled && path.length) onMiss();
@@ -252,7 +269,7 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
   useEffect(() => {
     // The button may be released outside the prototype.
     const up = (event: globalThis.PointerEvent) => {
-      if (event.pointerId === press.current?.pointerId) latestRelease.current(pathOf(event.target), event.type === "pointercancel", event.timeStamp);
+      if (event.pointerId === press.current?.pointerId) latestRelease.current(layersAt(event).map(idOf), event.type === "pointercancel", event.timeStamp);
     };
     const cancel = () => latestRelease.current([], true);
     window.addEventListener("pointerup", up);
@@ -298,7 +315,10 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
         pressed.moves = [...pressed.moves.filter((move) => time - move.time <= FLICK_WINDOW), { x, y, time }];
       }
       if (pressed && moveDrag(pressed, event.currentTarget, { x: x - pressed.x, y: y - pressed.y })) return;
-      if (event.pointerType !== "touch") hover(pathOf(event.target));
+      const layers = layersAt(event);
+      // What covers a link takes its cursor from the stage.
+      event.currentTarget.style.cursor = layers.some((layer) => layer.hasAttribute("data-hotspot")) ? "pointer" : "";
+      if (event.pointerType !== "touch") hover(layers.map(idOf));
     },
     onPointerLeave() {
       pointer.current = { x: NaN, y: NaN };
@@ -307,7 +327,7 @@ export function usePrototypeInput(doc: ParsedFigDocument, state: Playback, trans
     onPointerDown(event: PointerEvent) {
       if (returning.current) return returning.current.forEach((animation) => animation.finish());
       if (press.current || event.button !== 0 || liveControl(event.target)) return;
-      const path = pathOf(event.target);
+      const path = layersAt(event).map(idOf);
       const acted = apply((old) => fire(fire(old, doc, path, "MOUSE_DOWN"), doc, path, "ON_PRESS"));
       press.current = { pointerId: event.pointerId, path, x: event.clientX, y: event.clientY, acted,
         moves: [{ x: event.clientX, y: event.clientY, time: event.timeStamp }] };
