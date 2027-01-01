@@ -281,7 +281,7 @@ A conferência de 2027-01-01 usou o Figma no navegador (Chrome para Linux, plano
 | `04-variaveis` | Clique em **Usar o modo Escuro** | O fundo da tela escurece | 2027-01-01: igual |
 | `04-variaveis` | Clique duas vezes em **Se aberto, ir. Senão, abrir** | O primeiro clique só muda a variável, e o segundo abre a tela **Aberto** | 2027-01-01: igual |
 | `04-variaveis` | Compare os dois retângulos azuis: **Opacidade 0,5**, à esquerda, e **Opacidade 50**, à direita | O da esquerda quase some (0,5%), e o da direita fica pela metade: a variável vai de 0 a 100 | 2027-01-01: igual, depois de corrigir o Braid |
-| `04-variaveis` | Clique em **Escolher a variante Ativo** | A instância cinza fica azul: a variável escolhe a variante | 2027-01-01: igual. Ao mudar de modo depois disso, o Figma volta a **Normal**, e o Braid fica em **Ativo** ([#191](https://github.com/guichafy/braid/issues/191)) |
+| `04-variaveis` | Clique em **Escolher a variante Ativo** | A instância cinza fica azul: a variável escolhe a variante | 2027-01-01: igual. Ao mudar de modo depois disso, a instância volta a **Normal** nos dois, desde a [#191](https://github.com/guichafy/braid/issues/191) |
 | `04-variaveis` | Com ela azul, passe o ponteiro sobre a instância e saia | Fica laranja enquanto o ponteiro está nela e volta ao azul | 2027-01-01: igual |
 | `04-variaveis` | Reinicie e clique duas vezes em **Somar 5, escurecer e abrir**, uma ligação de três ações criada no Braid | Cada clique soma 5. O primeiro escurece a tela e, pelo **Senão**, só muda a variável. O segundo abre a tela **Aberto** | 2027-01-01: igual |
 | `05-componentes` | Compare **Sem mudanças** e **Com texto e cor próprios** | Só a segunda tem o fundo azul-claro e o texto “Título da pessoa” | 2027-01-01: igual |

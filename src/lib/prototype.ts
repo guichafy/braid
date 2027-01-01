@@ -578,9 +578,9 @@ function layerIds(node: FigNode): string[] {
   return [node.id, ...node.children.flatMap(layerIds)];
 }
 
-/** What the person chose for a variable, or `undefined` to give it back its initial value. */
-export function setVariable(state: Playback, doc: Components, id: string, value: unknown): Playback {
-  const local = withValue(doc, state.local, id, value);
+/** What the person chose for a variable on a layer with these modes, or `undefined` to give it back its initial value. */
+export function setVariable(state: Playback, doc: Components, id: string, value: unknown, modes?: Record<string, string>): Playback {
+  const local = withValue(doc, state.local, id, value, modes);
   return local ? withLocal(state, doc, local, value === undefined) : state;
 }
 

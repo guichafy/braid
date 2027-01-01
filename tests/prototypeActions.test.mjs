@@ -27,7 +27,7 @@ test("the assignments of the form read back the same and run", () => {
     const action = withAssignment(base, { variable: target, operation, operand });
     assert.deepEqual(readAssignment(doc, action), { variable: target, operation, operand });
     assert.deepEqual(action.unknown, [1]);
-    assert.equal(run(action).state.values[target.id], expected);
+    assert.equal(run(action).state.values[target.id + " 1:21"], expected);
   }
   // Older files name the variable and the value in other fields, and their schema may not have the new ones.
   const older = { connectionType: "SET_VARIABLE", targetVariableID: guid(10), targetVariableValue: { floatValue: 1 } };
@@ -43,21 +43,21 @@ test("the conditions of the form read back the same, run and stay inside the lim
   for (const joiner of ["AND", "OR"]) {
     const data = withCondition({ joiner, comparisons: rows });
     assert.deepEqual(readCondition(doc, data), { joiner, comparisons: rows });
-    assert.equal(run(branch(data)).state.values["1:10"], 1);
+    assert.equal(run(branch(data)).state.values["1:10 1:21"], 1);
   }
   const off = compare(open, "EQUALS", { value: true });
-  assert.equal(run(branch(withCondition({ joiner: "AND", comparisons: [rows[0], off] }))).state.values["1:10"], 2);
-  assert.equal(run(branch(withCondition({ joiner: "OR", comparisons: [off, rows[0]] }))).state.values["1:10"], 1);
+  assert.equal(run(branch(withCondition({ joiner: "AND", comparisons: [rows[0], off] }))).state.values["1:10 1:21"], 2);
+  assert.equal(run(branch(withCondition({ joiner: "OR", comparisons: [off, rows[0]] }))).state.values["1:10 1:21"], 1);
   // Figma may save a boolean variable alone as the condition.
   assert.deepEqual(readCondition(doc, { value: { alias: { guid: guid(13) } } }), { joiner: "AND", comparisons: [off] });
 
   const longest = branch(withCondition({ joiner: "AND", comparisons: Array(MAX_COMPARISONS).fill(rows[0]) }));
-  assert.equal(run(longest).state.values["1:10"], 1);
+  assert.equal(run(longest).state.values["1:10 1:21"], 1);
   assert.equal(run(branch(withCondition({ joiner: "AND", comparisons: Array(MAX_COMPARISONS + 1).fill(rows[0]) }))), undefined);
   const deep = (levels) => Array(levels).fill().reduce((inner) => ({ connectionType: "CONDITIONAL", conditionalActions: [{ actions: [inner] }] }), set(5));
-  assert.equal(run(deep(MAX_DEPTH)).state.values["1:10"], 5);
+  assert.equal(run(deep(MAX_DEPTH)).state.values["1:10 1:21"], 5);
   assert.equal(run(deep(MAX_DEPTH + 1)), undefined);
-  assert.equal(run(...Array(MAX_ACTIONS).fill(set(6))).state.values["1:10"], 6);
+  assert.equal(run(...Array(MAX_ACTIONS).fill(set(6))).state.values["1:10 1:21"], 6);
   assert.equal(run(...Array(MAX_ACTIONS + 1).fill(set(6))), undefined);
   const screen = doc.pages[0].children[0];
   const warned = (...actions) => linkWarning(screen, screen.children[0], { ...newLink(null), ...withActions(newLink(null), actions) }, doc);
@@ -65,7 +65,7 @@ test("the conditions of the form read back the same, run and stay inside the lim
   // Every list is inside its own limit, but playback counts 512 steps in the whole link.
   const add = withAssignment(base, { variable: count, operation: "ADDITION", operand: { value: 1 } });
   const always = (actions) => ({ connectionType: "CONDITIONAL", conditionalActions: [{ actions }] });
-  assert.equal(run(...Array(MAX_ACTIONS).fill(add)).state.values["1:10"], 128);
+  assert.equal(run(...Array(MAX_ACTIONS).fill(add)).state.values["1:10 1:21"], 128);
   assert.equal(warned(...Array(MAX_ACTIONS).fill(add)), "");
   assert.equal(run(...Array(MAX_ACTIONS - 1).fill(add), always([add, add])), undefined);
   assert.equal(warned(...Array(MAX_ACTIONS - 1).fill(add), always([add, add])),

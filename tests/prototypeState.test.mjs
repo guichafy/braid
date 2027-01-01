@@ -23,7 +23,10 @@ const link = (...actions) => ({
 const node = (id, extra) => ({ id: "1:" + id, name: "N" + id, nodeType: "FRAME", visible: true, children: [], fills: [], strokes: [], ...extra });
 const variable = (id, name, valueType, value, modeValues = {}) => ({ id: "1:" + id, name, valueType, value, modeValues, collectionId: "1:20" });
 /** A playback that changed every variable, so that each layer reads its own again. */
-const changed = ({ variables }) => ({ values: Object.fromEntries(variables.map(({ id, value }) => [id, value])), modes: {} });
+const changed = ({ variables, variableCollections = [] }) => ({ modes: {}, values: Object.fromEntries(variables.flatMap(({ id, value, modeValues, collectionId }) => {
+  const modes = variableCollections.find((item) => item.id === collectionId)?.modes;
+  return modes ? modes.map(({ modeId }) => [`${id} ${modeId}`, modeValues[modeId] ?? value]) : [[id, value]];
+})) });
 const doc = {
   pages: [node(1, { children: [
     node(2, { children: [
@@ -38,10 +41,10 @@ const doc = {
     node(6), node(7), node(8),
   ] })],
   variables: [
-    variable(10, "count", "FLOAT", 0),
+    { ...variable(10, "count", "FLOAT", 0), collectionId: "1:9" },
     variable(11, "color", "COLOR", "#000000", { "1:21": "#000000", "1:22": "#00FF00" }),
     variable(12, "accent", "COLOR", { alias: { guid: guid(11) } }),
-    variable(13, "enabled", "BOOLEAN", false),
+    { ...variable(13, "enabled", "BOOLEAN", false), collectionId: "1:9" },
   ],
   variableCollections: [{ id: "1:20", defaultModeId: "1:21", modes: [{ modeId: "1:21" }, { modeId: "1:22" }] }],
 };
@@ -80,7 +83,7 @@ test("an action only changes what reads its variable, and a variant takes the mo
   };
   const colors = (state) => shownScreen(file, state).children.slice(1).map((layer) => (layer.children[0] ?? layer).fills[0].color);
   const once = fireAt(start("1:2"), file, "1:3", "ON_CLICK");
-  assert.equal(once.local.values["1:10"], 1);
+  assert.equal(once.local.values["1:10 1:21"], 1);
   assert.deepEqual(colors(once), [white, white, white]);
   assert.deepEqual(colors({ ...once, variants: { "1:40": "1:70" } }), [white, white, white]);
   // The person can still choose the mode that the file names as the default.
@@ -395,7 +398,7 @@ test("an ID never resolves to a variable that is only named like it", () => {
   const impostor = { ...variable(11, "1:10", "FLOAT", 0), collectionId: "1:30" };
   const legacy = { connectionType: "SET_VARIABLE", targetVariableID: guid(10), targetVariableValue: { floatValue: 9 } };
   for (const variables of [[count, impostor], [impostor, count]]) {
-    assert.deepEqual(executeActions({ ...doc, variables }, link(legacy)).state.values, { "1:10": 9 });
+    assert.deepEqual(executeActions({ ...doc, variables }, link(legacy)).state.values, { "1:10 1:21": 9 });
   }
   const file = { ...structuredClone(doc), variables: [impostor] };
   const [screen] = file.pages[0].children;
@@ -524,12 +527,12 @@ test("expressions read a variable in another mode and find a variant by its prop
   const run = (...actions) => executeActions(file, link(...actions))?.state.values;
   const text = (textValue) => ({ value: { textValue } });
   for (const second of [text("1:22"), alias(22)]) {
-    assert.deepEqual(run(set(10, lookup(10, second))), { "1:10": 2 });
-    assert.deepEqual(run(set(15, lookup(15, second))), { "1:15": 2 });
+    assert.deepEqual(run(set(10, lookup(10, second))), { "1:10 1:21": 2 });
+    assert.deepEqual(run(set(15, lookup(15, second))), { "1:15 1:21": 2 });
   }
-  assert.deepEqual(run(mode, set(10, lookup(10, text("1:21")))), { "1:10": 1 });
-  assert.deepEqual(run(set(14, variantOf(31, { Checked: { value: { boolValue: true } } }))), { "1:14": "1:32" });
-  assert.deepEqual(run(set(14, variantOf(34, { State: text("Default") }))), { "1:14": "1:32" });
+  assert.deepEqual(run(mode, set(10, lookup(10, text("1:21")))), { "1:10 1:22": 1 });
+  assert.deepEqual(run(set(14, variantOf(31, { Checked: { value: { boolValue: true } } }))), { "1:14 1:21": "1:32" });
+  assert.deepEqual(run(set(14, variantOf(34, { State: text("Default") }))), { "1:14 1:21": "1:32" });
 
   const [screen] = structuredClone(file.pages[0].children);
   let deep = number(1);
@@ -1165,7 +1168,7 @@ test("an instance enlarged by the scale tool enlarges the variables and the vari
   const file = { ...doc, variables: [variable(16, "size", "FLOAT", 4)], internalSets: [node(30, { isComponentSet: true, children: [symbol(31, 10), symbol(32, 20)] })],
     pages: [node(1, { children: [node(2, { children: [scaled(50, 2, [inner(20, 8)]), scaled(51, 3, [scaled(52, 2, [inner(60, 24)])])] })] })] };
   const show = (values, variants) => shownScreen(file, { ...start("1:2"), local: { values, modes: {} }, variants }).children;
-  const [one, two] = show({ "1:16": 7 }, {});
+  const [one, two] = show({ "1:16 1:21": 7 }, {});
   assert.deepEqual([one.children[0].cornerRadius, two.children[0].children[0].cornerRadius], [14, 42]);
   const [swapped, around] = show({}, { "1:50": "1:32", "1:52": "1:32" });
   const [icon] = swapped.children;
@@ -1214,7 +1217,7 @@ test("a name from the file that every object has does not break a screen", () =>
 test("the inspector shows each variable with its value, its initial value and the mode of its collection", () => {
   const file = { ...doc, id: "file", variables: [
     { ...variable(30, "brand", "COLOR", "#112233"), docId: "library", collectionId: "1:40", collectionName: "Tokens" },
-    ...doc.variables.map((item) => ({ ...item, docId: "file" })), variable(14, "cycle", "FLOAT", { alias: { guid: guid(14) } }),
+    ...doc.variables.map((item) => ({ ...item, docId: "file", collectionId: "1:20" })), variable(14, "cycle", "FLOAT", { alias: { guid: guid(14) } }),
   ], variableCollections: [{ ...doc.variableCollections[0], name: "Estado" }] };
   const before = structuredClone(file);
   const [own, library] = inspectState(file, undefined);
@@ -1230,11 +1233,11 @@ test("the inspector shows each variable with its value, its initial value and th
     variableCollections: [{ ...file.variableCollections[0], modes: [{ modeId: "1:21", name: "Claro" }, { modeId: "1:22", name: "Escuro" }] }] };
   const [byName] = inspectState(named, undefined, { Estado: "Escuro" });
   assert.deepEqual([byName.mode, byName.variables[0].value], ["1:22", "#00FF00"]);
-  const state = setMode(setVariable(start("1:2"), file, "1:10", 7), file, "1:20", "1:22");
+  const state = setVariable(setMode(start("1:2"), file, "1:20", "1:22"), file, "1:11", "#FFFFFF");
   const [now] = inspectState(file, state.local);
   assert.equal(now.mode, "1:22");
-  assert.deepEqual(now.variables[0], { id: "1:10", name: "count", type: "FLOAT", value: 7, initial: 0, changed: true });
-  assert.deepEqual([now.variables[2].value, now.variables[2].initial, now.variables[2].changed], ["#00FF00", "#000000", false]);
+  assert.deepEqual(now.variables[1], { id: "1:11", name: "color", type: "COLOR", value: "#FFFFFF", initial: "#00FF00", changed: true });
+  assert.deepEqual([now.variables[2].value, now.variables[2].initial, now.variables[2].changed], ["#FFFFFF", "#00FF00", false]);
   assert.deepEqual(file, before);
 });
 
@@ -1249,7 +1252,9 @@ test("a value chosen in the player takes the branches of a condition, fits its t
   assert.equal(shownScreen(file, five).children[1].text.characters, "5");
   for (const [id, value] of [["1:10", NaN], ["1:10", Infinity], ["1:10", "5"], ["1:11", "red"], ["1:11", "#12345"], ["1:13", "true"],
     ["1:14", 1], ["1:14", "x".repeat(16385)], ["1:99", 1]]) assert.equal(setVariable(state, file, id, value), state, `${id} ${String(value).slice(0, 9)}`);
-  for (const [id, value] of [["1:11", "#12345678"], ["1:13", true], ["1:14", "Ana"]]) assert.equal(setVariable(state, file, id, value).local.values[id], value);
+  for (const [id, value, slot] of [["1:11", "#12345678", "1:11 1:21"], ["1:13", true, "1:13"], ["1:14", "Ana", "1:14 1:21"]]) {
+    assert.deepEqual(setVariable(state, file, id, value).local.values, { [slot]: value });
+  }
   assert.equal(setMode(state, file, "1:20", "1:99"), state);
   assert.equal(setMode(state, file, "1:99", "1:21"), state);
 
@@ -1330,13 +1335,49 @@ test("a native control finds the variable bound to its value, its variant or its
   assert.equal(find(figma, "BOOLEAN", { property: "Checked" }).id, "1:13");
   assert.deepEqual(find(to("value", "volume", "1:15"), "FLOAT", { modes: { "1:20": "1:22" } }), { id: "1:15", value: 60, initial: 60, by: "value" });
   const label = node(51, { nodeType: "TEXT", ...to("TEXT_DATA", "name", "1:14") });
-  assert.deepEqual(find({}, "STRING", { label }, { values: { "1:14": "Bia" }, modes: {} }), { id: "1:14", value: "Bia", initial: "Ana", by: "text" });
+  assert.deepEqual(find({}, "STRING", { label }, { values: { "1:14 1:21": "Bia" }, modes: {} }), { id: "1:14", value: "Bia", initial: "Ana", by: "text" });
   assert.equal(find({ ...to("characters", "name", "1:14") }, "STRING").id, "1:14");
 
   // Another type, an expression that cannot be written back and a missing variable leave the control on its own.
   for (const found of [find(to("value", "name", "1:14"), "FLOAT"), find({}, "FLOAT", { label }), find({}, "STRING"),
     find(checked(expr("NOT", alias(13))), "BOOLEAN", { property: "Checked" }), find(checked(alias(13)), "BOOLEAN", { property: "Disabled" }),
     find(to("value", "gone", "1:99"), "STRING")]) assert.equal(found, undefined);
+});
+
+test("a value counts only in the mode where it was set, and is there again when the mode comes back", () => {
+  const modes = (modeId) => ({ activeModes: { "1:20": modeId } });
+  const text = (id, extra) => node(id, { nodeType: "TEXT", text: { characters: "0" }, boundVariables: { TEXT_DATA: "count" }, ...extra });
+  const file = { ...doc, variables: [variable(10, "count", "FLOAT", 0, { "1:21": 0, "1:22": 10 })], pages: [node(1, { children: [node(2, { children: [
+    node(3, { interactions: [link(increment)] }), text(4), node(5, { ...modes("1:22"), children: [node(6, { interactions: [link(increment)] }), text(7, { text: { characters: "10" } })] }),
+  ] })] })] };
+  const before = structuredClone(file);
+  const shown = (state) => {
+    const [, light, { children: [, dark] }] = shownScreen(file, state).children;
+    return [light, dark].map((layer) => layer.text.characters);
+  };
+  const click = (state, id) => fireAt(state, file, id, "ON_CLICK");
+  // Each layer adds one in its own mode.
+  const once = click(start("1:2"), "1:3");
+  assert.deepEqual(shown(once), ["1", "10"]);
+  const both = click(once, "1:6");
+  assert.deepEqual(shown(both), ["1", "11"]);
+
+  // A mode that an action or the person chooses counts for every layer.
+  const dark = setMode(once, file, "1:20", "1:22");
+  assert.deepEqual(shown(dark), ["10", "10"]);
+  const added = click(click(dark, "1:3"), "1:3");
+  assert.deepEqual([shown(added), shown(setMode(added, file, "1:20", "1:21"))], [["12", "12"], ["1", "1"]]);
+  const read = executeActions(file, link(set(10, lookup(10, alias(21)))), added.local);
+  assert.equal(read.state.values["1:10 1:22"], 1, "an expression reads what another mode has now");
+
+  // The player changes and restores the variable in the mode of the layer, by its ID or its name.
+  const values = (state, modes) => { const [{ variables: [{ value, initial, changed }] }] = inspectState(file, state.local, modes); return [value, initial, changed]; };
+  const typed = setVariable(once, file, "1:10", 5, { "1:20": "1:22" });
+  assert.deepEqual([values(typed), values(typed, { "1:20": "1:22" })], [[1, 0, true], [5, 10, true]]);
+  assert.deepEqual(setVariable(typed, file, "1:10", undefined, { "1:20": "1:22" }).local, once.local);
+  const input = (state, modes) => controlVariables(file, state.local)(node(50, { nodeType: "INSTANCE", boundVariables: { value: "count" } }), { type: "FLOAT", modes });
+  assert.deepEqual([input(typed, {}).value, input(typed, { "1:20": "1:22" }).value, input(typed, { "1:20": "1:22" }).initial], [1, 5, 10]);
+  assert.deepEqual(file, before);
 });
 
 test("what a property of the component gives to a layer follows its variable, also in another variant", () => {

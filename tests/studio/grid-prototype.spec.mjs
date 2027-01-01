@@ -651,6 +651,17 @@ test("the state panel tests a branch, switches a mode, explains a cancelled sequ
   await expect(color).toHaveValue("#112233");
   const background = dialog.locator('[data-playing] [data-fig-layer="1:10"]');
   await expect(background).toHaveCSS("background-color", "rgb(17, 34, 51)");
+  // What changed in one mode stays there until it comes back.
+  await expect(counter).toHaveText("0");
+  await expect(button(state, "Restaurar count")).toHaveCount(0);
+  await field("Modo de Estado").selectOption({ label: "Claro" });
+  await expect(counter).toHaveText("0.25");
+  await button(state, "Restaurar count").click();
+  await expect(counter).toHaveText("0");
+  await expect(field("liberado")).toBeChecked();
+  await field("Modo de Estado").selectOption({ label: "Escuro" });
+  await expect(field("liberado")).not.toBeChecked();
+  await field("liberado").check();
 
   const badge = dialog.locator('[data-playing] [data-fig-layer="1:93"]');
   const swapped = state.getByRole("list", { name: "Variantes trocadas" }).getByRole("listitem");
@@ -664,9 +675,6 @@ test("the state panel tests a branch, switches a mode, explains a cancelled sequ
   await expect(swapped).toContainText("Nenhuma variante tem a combinação pedida. A instância continua com esta.");
   await review(page, "unmatched");
 
-  await button(state, "Restaurar count").click();
-  await expect(counter).toHaveText("0");
-  await expect(field("liberado")).toBeChecked();
   // The keys typed in a field are neither shortcuts nor links of the prototype.
   await field("estado").fill("");
   await field("estado").pressSequentially("kr");
@@ -1013,6 +1021,9 @@ test("builds a sequence with variables, a mode and a condition, and plays it", a
   const edits = await page.evaluate(() => window.editorRequests.length);
   await button(page, "Reproduzir").click();
   const counter = player(page).getByRole("button", { name: /Contador/ });
+  // The first sum is in the mode of the start, and the sequence then changes to one that has not counted yet.
+  await counter.press("Enter");
+  await expect(counter).toHaveText("0");
   await counter.press("Enter");
   await expect(counter).toHaveText("2");
   await counter.press("Enter");

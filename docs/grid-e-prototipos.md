@@ -51,7 +51,7 @@ Em arquivos do Figma que combinam Smart Animate com uma transição direcional, 
 
 Em **Designer → Protótipo**, uma ligação pode ter várias ações no mesmo gatilho. Use **Adicionar ação** e mude a ordem com as setas de cada ação. Elas executam de cima para baixo.
 
-- **Definir variável:** escolha a variável, a operação e o valor. A operação pode ser **Definir como**, **Somar** ou **Subtrair**. Em textos, **Juntar ao fim** substitui a soma. O valor é fixo ou vem de outra variável do mesmo tipo.
+- **Definir variável:** escolha a variável, a operação e o valor. A operação pode ser **Definir como**, **Somar** ou **Subtrair**. Em textos, **Juntar ao fim** substitui a soma. O valor é fixo ou vem de outra variável do mesmo tipo. Ele vale só no modo em uso na camada que tem a ligação.
 - **Trocar modo:** escolha a coleção e o modo.
 - **Condição:** em **Se**, compare uma variável com um valor fixo ou com outra variável. **Adicionar comparação** junta mais de uma, todas com **E** ou todas com **Ou**. **Então** e **Senão** têm as próprias listas de ações, que aceitam outras condições. Cores não podem ser comparadas.
 
@@ -85,7 +85,7 @@ O interpretador limita uma interação a 512 etapas, 128 ações por lista, 16 n
 Na apresentação, clique em **Estado** para abrir o painel com o que a reprodução guarda na memória. Ele começa fechado e não aparece na prévia fixa.
 
 - **Variáveis:** aparecem por coleção, com o valor que têm na tela atual. As coleções de bibliotecas abertas começam recolhidas. Mude um valor para testar um ramo de uma condição e confirme com Enter ou saindo do campo. Números precisam ser finitos, cores usam `#RRGGBB` ou `#RRGGBBAA` e textos têm até 16.384 caracteres. Um valor inválido não é aplicado, e Esc desfaz o que foi digitado e fecha o painel. Uma variável alterada mostra o valor inicial e o botão **Restaurar**.
-- **Modo:** troca o modo da coleção. Uma variável já alterada mantém o próprio valor.
+- **Modo:** troca o modo da coleção. Como no Figma, um valor alterado vale só no modo em que você o mudou. Ele reaparece quando esse modo volta.
 - **Variantes trocadas:** lista as instâncias que não estão na variante do arquivo. Se nenhuma variante tem a combinação pedida pelas variáveis, ou se a variável não existe, a instância continua como estava, e o painel mostra o motivo.
 - **Overlays abertos:** lista a pilha, a partir do que está na frente.
 - **Ações recentes:** guarda as últimas 20. Quando uma sequência é cancelada, mostra o motivo, como uma divisão por zero ou uma variável que não existe. Repetições seguidas aparecem uma vez.
