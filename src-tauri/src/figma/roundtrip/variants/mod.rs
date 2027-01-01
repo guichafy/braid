@@ -333,6 +333,19 @@ fn write_identity(edit: &mut Map<String, Value>, base: &FigNode, node: &FigNode)
     }
 }
 
+/// The name that Figma gives to an instance: the one of the set, or of the component outside a set.
+fn default_name<'a>(instance: &'a FigNode, component: &'a FigNode) -> &'a str {
+    instance.instance_ref.as_ref().and_then(|link| link.set_name.as_deref()).unwrap_or(&component.name)
+}
+
+/// Whether someone gave this name to the instance. Older versions of Braid used the one of its first variant.
+fn has_own_name(instance: &FigNode, component: &FigNode) -> bool {
+    let link = instance.instance_ref.as_ref();
+    let set = link.and_then(|link| link.set_name.as_ref());
+    let from_component = [Some(&component.name), set, link.and_then(|link| link.component_name.as_ref())];
+    !from_component.contains(&Some(&instance.name)) && !(set.is_some() && instance.name.contains('='))
+}
+
 fn stable_key(node: &FigNode, set: &FigNode) -> String {
     if let Some(k) = &node.component_key {
         if k.len() == 40 && k.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -711,6 +724,10 @@ fn bind<'a>(
             *value = current.clone();
         }
     }
+    // Without this, Figma shows the name of the component.
+    if has_own_name(instance, master) {
+        root["name"] = json!(instance.name);
+    }
     if own.stroke_weight != master.stroke_weight {
         root["strokeWeight"] = json!(own.stroke_weight);
     }
@@ -762,6 +779,10 @@ fn bind<'a>(
         let Pair { path, nested, mut base, look, child, own, .. } = pair;
         let path = json!({ "guids": path });
         let mut edit = take(path.clone(), &[]);
+        // Another component brings its name, and only one that was given stays.
+        if let Some(other) = (pairing.component)(child).filter(|_| nested && symbol_of(child) != symbol_of(&base)) {
+            base.name = default_name(child, other).to_owned();
+        }
         // From here on, only what the property does not already say is a change of this layer.
         for Followed { field, value, .. } in &followed {
             match field.as_str() {
@@ -1440,6 +1461,9 @@ impl Expander<'_> {
                         change.as_object_mut().unwrap().remove(key);
                     }
                 }
+            }
+            if change["symbolData"]["symbolID"] != edit["overriddenSymbolID"] {
+                change["name"] = crate::figma::parser::component_set_name(symbol, self.raw).map_or_else(|| symbol["name"].clone(), Value::from);
             }
             change["symbolData"]["symbolID"] = edit["overriddenSymbolID"].clone();
         }
