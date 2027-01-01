@@ -3,8 +3,9 @@
 use super::{local_files, OpenTask, Store, Task, TaskState};
 use crate::{
     design_systems::{
+        profiles_file,
         shadcn_theme::{has_unsaved_theme, PendingThemeReferences},
-        DesignSystemStore, PROFILES_FILE,
+        DesignSystemStore,
     },
     error::{AppError, AppResult},
     figma::parser::{resolve_cross_file_references, DocumentRole},
@@ -75,27 +76,70 @@ pub(crate) async fn open_folder(
 
 const READ_AGAIN: &str = "Os perfis foram lidos de novo da pasta. Uma mudança neles que ainda não estava salva não ficou.";
 
-/// A theme that waits for the code in a folder that is not the open one.
+/// The profiles of a folder that is not the open one, with something that only the memory has.
 pub(crate) struct WaitingTheme {
-    /// As it was: another one wins.
+    /// As it was when they were read or saved: another one wins.
     file: Option<Vec<u8>>,
     profiles: DesignSystemStore,
     pending: PendingThemeReferences,
+    unsaved: Unsaved,
 }
 
-/// Forgets the theme that waits for the code of a task that is over, with a warning when the task
-/// was concluded.
-pub(super) fn forget_theme(ws: &mut WorkspaceState, task: &Task) -> Option<String> {
-    let waited = if ws.task.as_ref().is_some_and(|open| open.id == task.id) {
-        let waits = has_unsaved_theme(ws);
+/// What reaches the profiles without being saved.
+#[derive(Clone, Copy, Default)]
+struct Unsaved {
+    /// A theme that waits for the code.
+    theme: bool,
+    /// Links that the agent suggested in a conversion from code to Canvas.
+    links: bool,
+}
+
+impl Unsaved {
+    fn of(ws: &WorkspaceState) -> Self {
+        Self {
+            theme: has_unsaved_theme(ws),
+            links: !unsaved_links(ws).is_empty(),
+        }
+    }
+}
+
+/// The ids of the suggested links that are not in the profiles file.
+fn unsaved_links(ws: &WorkspaceState) -> Vec<String> {
+    let file = ws.profiles_file.as_deref().map(String::from_utf8_lossy);
+    let file = file.unwrap_or_default();
+    let profiles = ws.design_systems.profiles.iter();
+    profiles
+        .flat_map(|profile| &profile.code_connect.entries)
+        .filter(|link| link.source == "agent_suggested" && !file.contains(&link.id))
+        .map(|link| link.id.clone())
+        .collect()
+}
+
+/// Forgets what only the memory has of a task that is over, with warnings when the task was
+/// concluded.
+pub(super) fn forget_unsaved(ws: &mut WorkspaceState, task: &Task) -> Vec<String> {
+    let unsaved = if ws.task.as_ref().is_some_and(|open| open.id == task.id) {
+        let unsaved = Unsaved::of(ws);
         ws.pending_theme_references.clear();
-        waits
+        for id in unsaved_links(ws) {
+            for profile in &mut ws.design_systems.profiles {
+                profile.code_connect.remove_entry(&id);
+            }
+        }
+        unsaved
     } else {
         let copy = task.copy.as_ref();
-        copy.is_some_and(|copy| ws.waiting_themes.remove(copy).is_some())
+        let theme = copy.and_then(|copy| ws.waiting_themes.remove(copy));
+        theme.map(|theme| theme.unsaved).unwrap_or_default()
     };
-    (waited && task.state == TaskState::Done)
-        .then(|| "O tema que ainda não estava no código da tarefa não entrou no resultado.".into())
+    let mut warnings = Vec::new();
+    if task.state == TaskState::Done && unsaved.theme {
+        warnings.push("O tema que ainda não estava no código da tarefa não entrou no resultado.".into());
+    }
+    if task.state == TaskState::Done && unsaved.links {
+        warnings.push("Os vínculos sugeridos que não foram salvos na tarefa não entraram no resultado.".into());
+    }
+    warnings
 }
 
 /// What the switch needs to know of the folder that is left.
@@ -243,21 +287,30 @@ fn apply(ws: &mut WorkspaceState, stage: Stage, task: Option<OpenTask>) -> AppRe
     resolve_cross_file_references(&mut ws.documents);
     // Out of the way of `apply`, which forgets them: the project is still the same.
     let mut waiting = std::mem::take(&mut ws.waiting_themes);
-    if has_unsaved_theme(ws) {
+    let unsaved = Unsaved::of(ws);
+    if unsaved.theme || unsaved.links {
         // A copy that was made again is both folders.
         if folder != next {
             let place = match &ws.task {
                 Some(task) => format!("na tarefa “{}”", task.title),
                 None => "na pasta do projeto".into(),
             };
-            warnings.push(format!(
-                "O tema que ainda não está no código ficou {place} e volta com ela."
-            ));
+            if unsaved.theme {
+                warnings.push(format!(
+                    "O tema que ainda não está no código ficou {place} e volta com ela."
+                ));
+            }
+            if unsaved.links {
+                warnings.push(format!(
+                    "Os vínculos sugeridos que ainda não foram salvos ficaram {place} e voltam com ela."
+                ));
+            }
         }
         let theme = WaitingTheme {
-            file: profiles_file(&folder),
+            file: ws.profiles_file.clone(),
             profiles: ws.design_systems.clone(),
             pending: std::mem::take(&mut ws.pending_theme_references),
+            unsaved,
         };
         waiting.insert(folder, theme);
     }
@@ -327,12 +380,6 @@ pub(super) fn reload<T>(
     Ok((changed, warning))
 }
 
-/// The file where the folder keeps the design system profiles, or the older one, as it is.
-fn profiles_file(folder: &Path) -> Option<Vec<u8>> {
-    let read = |name: &str| fs::read(folder.join(name)).ok();
-    read(PROFILES_FILE).or_else(|| read("braid.connect.json"))
-}
-
 /// Whether the profiles in memory may have something that is not in `saved`, their file. One that
 /// had a conflict does not tell.
 fn has_unsaved_profiles(ws: &WorkspaceState, saved: AppResult<Option<DesignSystemStore>>) -> bool {
@@ -386,6 +433,7 @@ fn read_again(
     };
     if let Some(repository) = repository.as_mut().filter(|_| !profiles) {
         (repository.profiles, repository.mappings) = (None, None);
+        repository.profiles_file = ws.profiles_file.clone();
     }
     let mut loaded = WorkspaceState::empty();
     let mut replaced = Vec::new();
@@ -654,7 +702,10 @@ pub(super) mod tests {
     use super::*;
     use crate::{
         code_connect::CodeConnectRegistry,
-        design_systems::shadcn_theme::{apply_theme_to_workspace, ShadcnThemeInput, ThemeScope},
+        design_systems::{
+            shadcn_theme::{apply_theme_to_workspace, ShadcnThemeInput, ThemeScope},
+            PROFILES_FILE,
+        },
         figma::{parser::DocumentRole, sample::generate_sample_screen_fig},
         workspace::{
             git::tests::{commit, Project},
@@ -1321,6 +1372,91 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_profile_file_that_changed_before_the_switch_also_wins() {
+        let (project, _store, mut ws, task, copy) = in_task();
+        switch(&mut ws, &project.root, None).unwrap();
+        choose_theme(&mut ws, "#112233");
+        // A pull, for example, with the folder open.
+        let mut newer = DesignSystemStore::with_builtin_presets();
+        newer.active_mut().name = "Newer".into();
+        newer.save_to_path(&project.root).unwrap();
+        switch(&mut ws, &copy, open_task(&task)).unwrap();
+        let warnings = switch(&mut ws, &project.root, None).unwrap();
+        assert_eq!(warnings, [READ_AGAIN]);
+        assert_eq!(ws.active_ds().name, "Newer");
+        // The next save starts from it.
+        let next = ws.design_systems.clone();
+        crate::commit_design_systems(&mut ws, next).unwrap();
+        let saved = DesignSystemStore::load_from_path(&project.root).unwrap().unwrap();
+        assert_eq!(saved.active().name, "Newer");
+    }
+
+    #[test]
+    fn a_save_refused_in_a_task_says_how_to_read_the_profiles_again() {
+        let (project, _store, mut ws, task, copy) = in_task();
+        let mut newer = DesignSystemStore::with_builtin_presets();
+        newer.active_mut().name = "Newer".into();
+        newer.save_to_path(&copy).unwrap();
+        let save = |ws: &mut WorkspaceState| {
+            let next = ws.design_systems.clone();
+            crate::commit_design_systems(ws, next)
+        };
+        let refused = save(&mut ws).unwrap_err().to_string();
+        assert!(refused.contains("abra a tarefa de novo"), "{refused}");
+        switch(&mut ws, &project.root, None).unwrap();
+        switch(&mut ws, &copy, open_task(&task)).unwrap();
+        assert_eq!(ws.active_ds().name, "Newer");
+        save(&mut ws).unwrap();
+    }
+
+    /// What a conversion from code to Canvas leaves in the profile. Only the person saves it.
+    fn suggest_link(ws: &mut WorkspaceState) {
+        let mut entry = CodeConnectRegistry::sample_acme_registry().entries.remove(0);
+        (entry.id, entry.source) = ("suggested".into(), "agent_suggested".into());
+        ws.active_ds_mut().code_connect.upsert_entry(entry);
+    }
+
+    fn suggested(ws: &WorkspaceState) -> usize {
+        let links = ws.active_ds().code_connect.entries.iter();
+        links.filter(|link| link.source == "agent_suggested").count()
+    }
+
+    #[test]
+    fn a_suggested_link_stays_with_its_folder_until_it_is_saved() {
+        let (project, _store, mut ws, task, copy) = in_task();
+        suggest_link(&mut ws);
+        let warnings = switch(&mut ws, &project.root, None).unwrap();
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("vínculos") && warnings[0].contains("na tarefa “Login”"),
+            "{warnings:?}"
+        );
+        assert_eq!(suggested(&ws), 0);
+        assert!(switch(&mut ws, &copy, open_task(&task)).unwrap().is_empty());
+        assert_eq!(suggested(&ws), 1);
+        // Saved by the person: the file has it.
+        let next = ws.design_systems.clone();
+        crate::commit_design_systems(&mut ws, next).unwrap();
+        assert!(switch(&mut ws, &project.root, None).unwrap().is_empty());
+        switch(&mut ws, &copy, open_task(&task)).unwrap();
+        assert_eq!(suggested(&ws), 1);
+    }
+
+    #[test]
+    fn a_suggested_link_of_a_task_that_was_concluded_is_named() {
+        for leaves in [false, true] {
+            let (project, _store, mut ws, mut task, _copy) = in_task();
+            suggest_link(&mut ws);
+            if leaves {
+                switch(&mut ws, &project.root, None).unwrap();
+            }
+            task.state = TaskState::Done;
+            let warnings = forget_unsaved(&mut ws, &task);
+            assert!(warnings.len() == 1 && warnings[0].contains("vínculos"), "{warnings:?}");
+            assert!(forget_unsaved(&mut ws, &task).is_empty());
+        }
+    }
+
+    #[test]
     fn a_theme_that_waits_leaves_with_its_project() {
         let (project, _store, mut ws, task, copy) = in_task();
         choose_theme(&mut ws, "#112233");
@@ -1342,9 +1478,9 @@ pub(super) mod tests {
             let concluded = state == TaskState::Done;
             task.state = state;
             let forgets = |ws: &mut WorkspaceState| {
-                let warning = forget_theme(ws, &task);
-                assert_eq!(warning.is_some(), concluded, "{warning:?}");
-                assert!(forget_theme(ws, &task).is_none());
+                let warnings = forget_unsaved(ws, &task);
+                assert_eq!(warnings.len(), usize::from(concluded), "{warnings:?}");
+                assert!(forget_unsaved(ws, &task).is_empty());
             };
             // With the task open, and with the folder of the project.
             choose_theme(&mut ws, "#112233");

@@ -4,7 +4,7 @@ use super::project::invalid;
 use super::web_app::{is_braid_app, look, pages_for, render, render_with, with_design_colors, Look, Page};
 use super::{sync::WorkspaceUpdate, WorkspaceState};
 use crate::acp::files::{scoped_entry, write_scoped_bytes};
-use crate::design_systems::{shadcn_theme::profiles_saved, DesignSystemProfile, TokenMappingEntry};
+use crate::design_systems::{DesignSystemProfile, TokenMappingEntry};
 use crate::editor::modes::refresh_active_modes_for_design_system;
 use crate::error::AppResult;
 use crate::figma::{
@@ -147,17 +147,12 @@ fn apply(
     let next = next.transpose()?;
     let changes = changes(&root, ws.active_ds(), next.as_ref().unwrap_or(ws.active_ds()), &pages)?;
 
-    let mut store = ws.design_systems.clone();
     write(&root, &changes, || {
         let Some(next) = next else { return Ok(()) };
+        let mut store = ws.design_systems.clone();
         *store.active_mut() = next;
-        store.save_to_path(&root)?;
-        Ok(())
+        crate::commit_design_systems(ws, store)
     })?;
-    if mappings.is_some() {
-        profiles_saved(ws);
-    }
-    ws.design_systems = store;
     let active = ws.active_ds().clone();
     refresh_active_modes_for_design_system(&mut ws.documents, &active);
     Ok(screens)

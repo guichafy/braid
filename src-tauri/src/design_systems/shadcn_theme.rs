@@ -18,7 +18,7 @@ use crate::figma::shadcn_kit::{
     SHADCN_THEME_COLLECTION_ID,
     SHADCN_THEME_DARK_MODE_ID, SHADCN_THEME_LIGHT_MODE_ID,
 };
-use crate::design_systems::DesignSystemProfile;
+use crate::design_systems::{profiles_file, DesignSystemProfile};
 use crate::figma::tokens::DesignToken;
 use crate::workspace::web_app::color::{Color, WHITE};
 use crate::workspace::web_app::scheme::SHADCN_SEMANTIC_DEFAULTS;
@@ -769,7 +769,16 @@ fn publish_theme(
 ) -> AppResult<(ShadcnThemePreview, Vec<String>)> {
     let resolved = plan.resolved;
     let synced_files = match plan.code_sync {
-        Some(sync) => sync.publish()?,
+        Some(sync) => {
+            let root = ws.target_repo_path.clone().unwrap_or_default();
+            // It keeps in the file what came from outside, which this workspace still did not read.
+            let read = profiles_file(&root) == ws.profiles_file;
+            let files = sync.publish()?;
+            if read {
+                ws.profiles_file = profiles_file(&root);
+            }
+            files
+        }
         None if resolved.preview.code_review.is_some() => {
             return Err(AppError::InvalidInput("Sincronização indisponível. Desmarque a opção para aplicar apenas ao Canvas.".into()));
         }

@@ -507,7 +507,11 @@ async fn a_pull_that_activates_a_server_cannot_silently_give_its_name_away() {
     // The repository changed before the workspace saw the pull.
     let refused = approved(&screen, project(), &review, &["mcp:docs"]).await.unwrap_err();
     assert!(refused.contains("Reabra o projeto"));
-    screen.state.workspace.lock().design_systems = pulled;
+    {
+        let mut ws = screen.state.workspace.lock();
+        ws.design_systems = pulled;
+        ws.profiles_file = crate::design_systems::profiles_file(&screen.repo);
+    }
     assert_eq!(state_of(&screen.get().await, "plugin:team/mcp:docs"), "on");
     let refused = approved(&screen, project(), &review, &["mcp:docs"]).await.unwrap_err();
     assert!(refused.contains("Outro item passou"));

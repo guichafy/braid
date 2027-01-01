@@ -69,7 +69,7 @@ Sem biblioteca, o perfil guarda também o raio, a fonte, as sombras e a densidad
 - Um tema pronto traz o próprio raio e a própria fonte.
 - A densidade fica no perfil e não aparece em `src/styles/theme.css`.
 - Sem sincronizar, as escolhas e o estilo ficam em memória enquanto o projeto estiver aberto. A próxima sincronização grava tudo no projeto.
-- Com uma [tarefa](tarefas.md), o tema fica na pasta em que você o escolheu, a do projeto ou a da tarefa, e volta quando você volta a ela. Ele se perde se o arquivo de perfis dessa pasta mudar enquanto isso ou se a tarefa terminar antes da sincronização. O Braid avisa, menos ao descartar a tarefa.
+- Com uma [tarefa](tarefas.md), o tema fica na pasta em que você o escolheu, a do projeto ou a da tarefa, e volta quando você volta a ela. Ele se perde se o arquivo de perfis dessa pasta mudar por fora do Braid, antes ou depois da troca, ou se a tarefa terminar antes da sincronização. O Braid avisa, menos ao descartar a tarefa.
 
 Em **Designer**, um tema aplicado sem biblioteca aberta também registra essas escolhas no perfil. Com uma biblioteca aberta, os valores ficam nela. O perfil só atualiza as escolhas que já guardava, para não recuperar valores antigos se você remover a biblioteca. [Criar a base do Design System](guia-de-uso.md#criar-a-base-do-design-system) leva essas escolhas para a biblioteca.
 

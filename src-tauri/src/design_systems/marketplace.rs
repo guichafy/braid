@@ -1287,6 +1287,7 @@ mod tests {
         fn open(&self, profile: &str) -> WorkspaceState {
             let mut ws = WorkspaceState::empty();
             ws.target_repo_path = Some(self.repo.clone());
+            ws.profiles_file = crate::design_systems::profiles_file(&self.repo);
             ws.design_systems.set_active(profile).unwrap();
             ws
         }
