@@ -405,13 +405,17 @@ test("when the pointer enters two layers that open an overlay, the highest one o
     const [click] = home.children.find((node) => node.id === "exit").interactions;
     const overlay = (id) => ({ ...home, id, name: id, width: 100, height: 100, interactions: [], children: [] });
     const opener = (id, x, to) => ({ ...home, id, name: id, x, y: 320, width: 80, height: 40, interactions: [{ ...click, id, trigger: "MOUSE_ENTER", action: "OVERLAY", destinationId: to }], children: [] });
-    screens.push(overlay("Debaixo"), overlay("De cima"));
+    const shut = opener("shut", 0);
+    Object.assign(shut.interactions[0], { action: "CLOSE", destinationId: null });
+    screens.push(overlay("Debaixo"), { ...overlay("De cima"), width: 200, height: 400, children: [shut, opener("next", 40, "Outro")] }, overlay("Outro"));
     home.children.push(opener("low", 20, "Debaixo"), opener("high", 60, "De cima"));
   });
   await button(page, "Reproduzir").click();
   await played(page, "high").hover({ position: { x: 10, y: 10 } });
   await expect(played(page, "De cima")).toBeVisible();
   await expect(played(page, "Debaixo")).toHaveCount(0);
+  await played(page, "next").hover({ position: { x: 10, y: 10 } });
+  await expect(played(page, "Outro")).toBeVisible();
 });
 
 test("stepping to another screen puts back the variant that the hover was showing", async ({ page }) => {
