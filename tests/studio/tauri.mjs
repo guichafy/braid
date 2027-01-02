@@ -1697,6 +1697,8 @@ export function installTauri() {
             screens: window.designPlan.screens.filter(({ nodeId }) => wanted.has(nodeId)),
           };
         }
+        case "github_account":
+          return { kind: "missing" };
         // The copy of an experiment has no tasks.
         case "list_tasks":
           return window.experiment ? [] : structuredClone((window.tasks ??= []).filter((task) => task.project === projectOfTasks()));

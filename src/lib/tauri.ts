@@ -24,6 +24,7 @@ import type {
   AgentSetup,
   ExperimentStatus,
   ProjectGit,
+  GithubAccount,
   ContextRef,
   StartChoice,
   StartOffer,
@@ -472,6 +473,7 @@ export const api = {
   projectGit: () => invoke<ProjectGit>("project_git"),
   initProjectGit: (name: string | null, email: string | null) =>
     invoke<ProjectGit>("init_project_git", { name, email, confirmed: true }),
+  githubAccount: () => invoke<GithubAccount>("github_account"),
   listTasks: () => invoke<Task[]>("list_tasks"),
   saveTask: (task: { id: string | null; title: string; description: string; context: ContextRef[] }) =>
     invoke<Task>("save_task", task),

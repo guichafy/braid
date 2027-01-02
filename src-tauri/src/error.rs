@@ -62,6 +62,9 @@ pub enum AppError {
     #[error("{0}")]
     PluginDownload(String),
 
+    #[error("{0}")]
+    GitHub(String),
+
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 

@@ -2071,6 +2071,9 @@ export interface TaskFigVersions {
   baseSize: number;
 }
 
+/** The account of the GitHub CLI. `missing`: it is not in this computer. */
+export type GithubAccount = { kind: "missing" } | { kind: "signedOut" } | { kind: "ready"; user: string };
+
 /** Why a task cannot be concluded now. */
 export type TaskBlocker =
   /** `null`: a detached `HEAD`. */

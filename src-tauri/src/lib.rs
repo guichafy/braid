@@ -8,6 +8,7 @@ pub mod error;
 mod fast_refresh;
 pub mod figma;
 mod fs_atomic;
+mod github;
 mod image_protocol;
 pub mod mcp_server;
 #[cfg(test)]
@@ -2507,6 +2508,7 @@ pub fn run() {
             workspace::iteration::experiment::switch_code_experiment,
             workspace::git::setup::project_git,
             workspace::git::setup::init_project_git,
+            github::account::github_account,
             workspace::task::commands::list_tasks,
             workspace::task::commands::save_task,
             workspace::task::commands::task_start_offer,
