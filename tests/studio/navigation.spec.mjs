@@ -926,6 +926,60 @@ for (const [name, repeated] of [["a command that is also the title", true], ["a 
   });
 }
 
+test("follows the end of the chat while a permission appears, grows and is answered", async ({ page }) => {
+  await page.evaluate(() => { window.mockAgentReply = "linha da resposta\n\n".repeat(60); });
+  await openDeveloper(page);
+  const log = page.getByRole("log");
+  const ask = async (text) => {
+    await prompt(page).fill(text);
+    await prompt(page).press("Enter");
+  };
+  const fromEnd = () => log.evaluate((el) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop));
+  await ask("Escreva bastante");
+  await expect(log).toContainText("linha da resposta");
+  await expect(button(page, "Enviar pedido")).toBeVisible();
+  await expect.poll(fromEnd).toBe(0);
+
+  await page.evaluate(() => {
+    window.permissionWait = new Promise((resolve) => { window.askPermission = resolve; });
+    window.permissionRequests = [{
+      title: "Ran node",
+      options: [
+        { optionId: "once", kind: "allow_once", name: "Allow once" },
+        { optionId: "always", kind: "allow_always", name: "Always allow node" },
+      ],
+    }];
+    // The browser can report an earlier scroll as soon as the card takes its space from the chat.
+    const log = [...document.querySelectorAll('[role="log"]')].find((el) => el.offsetParent);
+    new MutationObserver(() => log.dispatchEvent(new Event("scroll"))).observe(log.parentElement, { childList: true });
+  });
+  await ask("Rode o comando");
+  await expect(page.getByText("Em execução…")).toBeVisible();
+  await expect.poll(fromEnd).toBe(0);
+  await page.evaluate(() => window.askPermission());
+  const card = page.getByRole("alert").locator("section");
+  await expect(card).toBeVisible();
+  await expect.poll(fromEnd).toBe(0);
+  await card.getByText("Outras opções de permissão").click();
+  await expect(button(card, "Always allow node")).toBeVisible();
+  await expect.poll(fromEnd).toBe(0);
+  await button(card, "Permitir uma vez").click();
+  await expect(card).toHaveCount(0);
+  await expect(button(page, "Enviar pedido")).toBeVisible();
+  await expect.poll(fromEnd).toBe(0);
+
+  await ask("Rode de novo");
+  await expect(card).toBeVisible();
+  await expect.poll(fromEnd).toBe(0);
+  await log.evaluate((el) => { el.scrollTop = 200; });
+  await card.getByText("Outras opções de permissão").click();
+  await expect(button(card, "Always allow node")).toBeVisible();
+  await button(card, "Permitir uma vez").click();
+  await expect(card).toHaveCount(0);
+  await expect(button(page, "Enviar pedido")).toBeVisible();
+  await expect(log).toHaveJSProperty("scrollTop", 200);
+});
+
 test("reveals the JavaScript function for one permission without responding to either", async ({ page }) => {
   const source = `() => {\n  const html = "<div>${"x".repeat(5000)}</div>"\n  return html + "última linha"\n}`;
   await page.evaluate((source) => {

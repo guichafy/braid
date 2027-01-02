@@ -3133,6 +3133,8 @@ export function installTauri() {
             }
             codeTurn = true;
           }
+          // A tool can ask long after the request was sent.
+          if (window.permissionWait) await window.permissionWait;
           await Promise.all(window.permissionRequests.map((request, index) =>
             new Promise((resolve) => {
               const id = `permit-${index + 1}`;
