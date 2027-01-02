@@ -798,6 +798,7 @@ impl AcpClientManager {
             .clone()
             .ok_or_else(|| AppError::Acp("No active ACP session".into()))?;
         conn.keep_files().await?;
+        conn.restore_mode(&session_id).await?;
         let result = conn
             .rpc_unless_cancelled(
                 "session/prompt",
@@ -1266,21 +1267,9 @@ impl Connection {
                     )));
                 }
                 // Keep the session unavailable until the agent confirms the change.
-                if let Some(opt_id) = details.mode_option_id().map(str::to_owned) {
-                    let res = self
-                        .rpc(
-                            "session/set_config_option",
-                            json!({"sessionId": session_id, "configId": opt_id, "value": requested}),
-                        )
-                        .await?;
-                    details.apply_options_response(&res);
-                } else {
-                    self.rpc(
-                        "session/set_mode",
-                        json!({"sessionId": session_id, "modeId": requested}),
-                    )
-                    .await?;
-                }
+                let option = details.mode_option_id().map(str::to_owned);
+                let res = self.request_mode(&session_id, option, requested).await?;
+                details.apply_options_response(&res);
             }
         }
 
@@ -1401,9 +1390,48 @@ impl Connection {
         Ok(info)
     }
 
+    async fn request_mode(
+        &self,
+        session_id: &str,
+        option: Option<String>,
+        mode: &str,
+    ) -> AppResult<Value> {
+        let (method, params) = match option {
+            Some(id) => (
+                "session/set_config_option",
+                json!({"sessionId": session_id, "configId": id, "value": mode}),
+            ),
+            None => (
+                "session/set_mode",
+                json!({"sessionId": session_id, "modeId": mode}),
+            ),
+        };
+        self.rpc(method, params).await
+    }
+
+    /// An answer that ends a plan of Claude Code can leave the session in a mode that is only of that request.
+    async fn restore_mode(&self, session_id: &str) -> AppResult<()> {
+        let Some(requested) = self.target_mode else {
+            return Ok(());
+        };
+        let option = {
+            let state = self.state.lock();
+            if self.provider != AgentProvider::ClaudeCode || self.check_mode(&state.info).is_ok() {
+                return Ok(());
+            }
+            state.info.details.mode_option_id().map(str::to_owned)
+        };
+        let res = self.request_mode(session_id, option, requested).await?;
+        self.state.lock().info.details.apply_options_response(&res);
+        Ok(())
+    }
+
     fn check_mode(&self, info: &AcpSessionInfo) -> AppResult<()> {
         if let Some(requested) = self.target_mode {
-            if info.details.mode() != Some(requested) {
+            let mode = info.details.mode();
+            // The person can answer that the plan goes on, and it allows less than any other mode.
+            let planning = self.provider == AgentProvider::ClaudeCode && mode == Some("plan");
+            if mode != Some(requested) && !planning {
                 let label = display_name(self.provider);
                 return Err(AppError::Acp(format!(
                     "{label} não confirmou o modo ACP {requested}. Reconecte ou escolha outro modo antes de enviar."
@@ -1605,8 +1633,8 @@ impl Connection {
 
     /// Claude Code saves a lasting permission in `.claude/settings.local.json` of the project, which no session of
     /// Braid reads, and cites that file in the Git configuration of the person. For edits, it changes the mode of
-    /// the session instead, and `check_mode` refuses the next request. Replaces both with an option of Braid, and
-    /// answers what it allows.
+    /// the session instead, which ends with the request. Replaces both with an option of Braid, and answers what it
+    /// allows.
     fn keep_out_of_the_project(
         &self,
         tool: &Value,

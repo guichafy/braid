@@ -458,6 +458,12 @@ Em **Bypass**, a confirmação é obrigatória ao salvar; o modo **nunca** é gr
 
 No Claude Code, o cartão de um comando pergunta **Rodar este comando?** e mostra o comando inteiro em uma área com rolagem. Nos outros agentes, se o resumo cortar o comando, abra **Ver comando completo**. **Permitir uma vez** e **Recusar** ficam à vista com qualquer tamanho de pedido. Para revisar o código de `evaluate_script` do Chrome DevTools MCP (em qualquer formato de nomeação de Devin, Claude Code ou Codex), abra **Ver função JavaScript completa**. Expandir ou recolher o texto mantém o pedido pendente. **Permitir uma vez** vale apenas para aquele pedido. O Braid oculta comandos e funções em que detecta credenciais e avisa quando o texto excede 256 KiB. O nome da ação, no cartão, na lista de ações e na conversa salva, termina em **[oculto]** onde a credencial começa.
 
+O Claude Code pode entrar sozinho no modo de plano, em que lê o projeto e propõe o que fazer antes de mudar arquivos:
+
+- Em **Manual** e **Edit**, os comandos do plano pedem permissão. Em **Smart** e **Bypass**, ele mesmo decide.
+- Se você responder que ele continue planejando, o próximo pedido segue no plano.
+- Uma resposta que aceita o plano e muda o modo vale até o fim daquele pedido. No próximo, volta o modo escolhido no Braid.
+
 ### O que a sessão não lê
 
 Toda conexão local com **Claude Code**, **Codex** ou **Devin CLI**, em **Designer**, em **Tarefas** ou na prévia de templates, começa sem o que a pessoa configurou para usar o agente fora do Braid: skills, plugins, MCPs, hooks, instruções, memória e regras de permissão. O login do agente continua valendo no Claude Code e no Devin, e o Codex tem [conta própria no Braid](#entrar-no-codex). O Braid não altera `~/.claude`, `~/.codex`, `~/.agents` nem `~/.config`.

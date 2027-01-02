@@ -329,6 +329,22 @@ fn run_provider_fixture(variant: &str) -> bool {
                     }
                     send(json!({"id": msg["id"], "result": {"stopReason": "end_turn"}}));
                 }
+                // Tells the mode that it is in, and leaves the session in another one.
+                let text = msg["params"]["prompt"][0]["text"].as_str().unwrap_or("");
+                if let Some(next) = text.strip_prefix("leave in ") {
+                    for update in [
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text", "text": mode}
+                        }),
+                        json!({"sessionUpdate": "current_mode_update", "currentModeId": next}),
+                    ] {
+                        let params = json!({"sessionId": "cc-code", "update": update});
+                        send(json!({"method": "session/update", "params": params}));
+                    }
+                    mode = next.to_owned();
+                    send(json!({"id": msg["id"], "result": {"stopReason": "end_turn"}}));
+                }
                 if msg["method"] == "session/set_config_option" {
                     let config_id = msg["params"]["configId"].as_str().unwrap();
                     match config_id {
@@ -1291,6 +1307,54 @@ async fn claude_code_design_isolates_writes_and_negotiates_mode_and_model() {
             .unwrap();
         assert_eq!(result["braid"]["filesWritten"], json!([]));
         assert!(!temp.path().join("unauthorized.txt").exists());
+        client.disconnect().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn claude_code_goes_on_planning_and_leaves_any_other_mode_that_was_not_chosen() {
+    timeout(Duration::from_secs(8), async {
+        let temp = tempfile::tempdir().unwrap();
+        let (_trust_dir, trust) = temp_trust();
+        let mut cfg = provider_config(AgentProvider::ClaudeCode, "claude-code-code");
+        cfg.permission_mode = Some(PermissionMode::Manual);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let emit: EventEmitter = Arc::new(move |event| {
+            if let AcpUiEvent::SessionUpdate {
+                text: Some(mode), ..
+            } = event
+            {
+                let _ = tx.send(mode);
+            }
+        });
+        let client = AcpClientManager::default();
+        client
+            .connect_for_area(
+                cfg,
+                Mode::Code,
+                temp.path().into(),
+                SessionServers::default(),
+                &trust,
+                emit,
+            )
+            .await
+            .unwrap();
+        // What each request was sent in. The plan asks before anything else, and the person chose to
+        // stay in it. The automatic mode came from an answer about an earlier request.
+        for (next, during) in [
+            ("plan", "default"),
+            ("plan", "plan"),
+            ("auto", "plan"),
+            ("default", "default"),
+        ] {
+            client
+                .send_prompt(format!("leave in {next}"), Arc::new(|_| {}))
+                .await
+                .unwrap();
+            assert_eq!(rx.recv().await.unwrap(), during);
+        }
         client.disconnect().await;
     })
     .await
