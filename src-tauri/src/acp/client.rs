@@ -57,13 +57,28 @@ struct PermissionInput {
 const PERMISSION_INPUT_LIMIT: usize = 4096;
 const COMMAND_LIMIT: usize = 256 * 1024;
 
+static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+        r#"(?i)bearer\s+|(?:token|secret|api[_-]?key|password|credential|authorization|cookie|headers?|env)["']?\s*[:=]|-----BEGIN [^\n]*PRIVATE KEY|://[^/\s:@]+:[^/\s@]+@"#,
+    ).unwrap()
+});
+
 fn contains_secret(text: &str) -> bool {
-    static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r#"(?i)bearer\s+|(?:token|secret|api[_-]?key|password|credential|authorization|cookie|headers?|env)["']?\s*[:=]|-----BEGIN [^\n]*PRIVATE KEY|://[^/\s:@]+:[^/\s@]+@"#,
-        ).unwrap()
-    });
     SECRET.is_match(text)
+}
+
+/// A name that the agent gives, up to the first credential. Claude Code names a call with the whole command.
+fn public_name(name: &str) -> String {
+    let Some(found) = SECRET.find(name) else {
+        return name.to_owned();
+    };
+    // In an address, the match already has the password.
+    let end = if found.as_str().starts_with(':') {
+        found.start()
+    } else {
+        found.end()
+    };
+    format!("{}[oculto]", &name[..end])
 }
 
 fn env_file(fields: &serde_json::Map<String, Value>) -> bool {
@@ -1631,6 +1646,9 @@ impl Connection {
             let _ = self.permission_response(&id, None);
             return;
         }
+        for option in &mut options {
+            option.name = public_name(&option.name);
+        }
         if let Some((allowed, once)) = &lasting {
             if state.allowed.contains(allowed) {
                 let _ = self.permission_response(&id, Some(once.clone()));
@@ -1669,7 +1687,7 @@ impl Connection {
             request_id: key,
             session_id: state.info.session_id.clone().unwrap_or_default(),
             tool_call_id: tool["toolCallId"].as_str().map(str::to_owned),
-            title,
+            title: public_name(&title),
             description,
             full_command,
             full_function,
@@ -2028,7 +2046,7 @@ fn handle_session_update(params: &Value, emitter: &EventEmitter) {
     let tool_title = update
         .get("title")
         .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
+        .map(public_name);
     let tool_status = update
         .get("status")
         .and_then(|v| v.as_str())
@@ -2280,6 +2298,54 @@ mod tests {
         assert!(conn
             .request_write(&mut conn.state.lock(), &json!(4), "../outside.html", "")
             .is_err());
+    }
+
+    #[test]
+    fn a_credential_stays_out_of_the_name_of_a_call() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let emit: EventEmitter = Arc::new(move |event| tx.send(event).unwrap());
+        let conn = Connection {
+            state: Mutex::new(State {
+                turn: Some(Turn::default()),
+                ..Default::default()
+            }),
+            cwd: std::env::temp_dir(),
+            provider: AgentProvider::ClaudeCode,
+            area: Mode::Code,
+            target_mode: None,
+            manual_write_guard: false,
+            signs_in: false,
+            secrets: Vec::new(),
+            stdin_tx: mpsc::unbounded_channel().0,
+            emit: emit.clone(),
+        };
+        for (command, shown) in [
+            ("npm test", "npm test"),
+            (
+                "curl -H 'Authorization: Bearer abc123' https://a.dev",
+                "curl -H 'Authorization:[oculto]",
+            ),
+            (
+                "git clone https://ada:abc123@a.dev/x",
+                "git clone https[oculto]",
+            ),
+        ] {
+            let call = json!({"toolCallId":"a","title":command,"rawInput":{"command":command}});
+            let option = format!("Always allow {command}");
+            let options = json!([{"optionId":"x","kind":"reject_always","name":option}]);
+            let params = json!({"toolCall":call,"options":options});
+            conn.request_permission(&mut conn.state.lock(), json!(1), &params);
+            let mut update = call;
+            update["sessionUpdate"] = json!("tool_call");
+            handle_session_update(&json!({"sessionId":"s","update":update}), &emit);
+
+            let asked = serde_json::to_value(rx.try_recv().unwrap()).unwrap();
+            assert_eq!(asked["title"], shown);
+            assert_eq!(asked["options"][0]["name"], format!("Always allow {shown}"));
+            let told = serde_json::to_value(rx.try_recv().unwrap()).unwrap();
+            assert_eq!(told["tool_title"], shown);
+            assert!(!format!("{asked}{told}").contains("abc123"));
+        }
     }
 
     #[test]
