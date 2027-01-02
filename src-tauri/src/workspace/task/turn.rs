@@ -580,6 +580,7 @@ mod tests {
             &state,
             mode,
             prompt,
+            Vec::new(),
             None,
             None,
             None,

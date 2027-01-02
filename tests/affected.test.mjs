@@ -44,7 +44,7 @@ for (const [file, included, excluded] of [
   ["src/agent/ScreenPicker.tsx", ["code-ux"], "run-project"],
   ["src/agent/AgentMarkdown.tsx", ["code-ux", "chat-history"], "dev-server"],
   ["src/agent/AgentPanel.tsx", ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server", "navigation", "template", "shadcn-canvas"], "tokens"],
-  ["src/agent/useAgent.ts", ["chat-history", "code-ux", "tasks"], "navigation"],
+  ["src/agent/useAgent.ts", ["agent-session", "chat-history", "code-ux", "tasks"], "navigation"],
   ["src/agent/tasks/TaskList.tsx", ["tasks", "chat-history"], "navigation"],
   ["src/lib/tasks.ts", ["tasks", "chat-history"], "navigation"],
   ["src/agent/CodeBrowser.tsx", ["code-ux", "navigation", "run-project", "dev-server", "design-start"], "commands"],

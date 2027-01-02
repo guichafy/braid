@@ -43,6 +43,21 @@ export function sessionEvent(current: AcpSessionInfo, event: AcpUiEvent) {
   return current;
 }
 
+/** The agents only write it in English. */
+export function limitName(label: string | null, unit: string | null): string {
+  const [, count, period] = /^(\d+)(?:-hour|([hd])) limit$/.exec(label ?? "") ?? [];
+  if (count) return `Limite de ${count} ${period === "d" ? "dias" : "horas"}`;
+  return label === "Weekly limit" ? "Limite semanal"
+    : label === "Monthly spend limit" ? "Limite mensal de gastos"
+      : label ?? (unit === "credits" ? "Créditos" : "Limite");
+}
+
+/** `null` for the one of the whole account, which the limits already tell. */
+export function limitGroup(label: string | null): string | null {
+  if (!label || label === "Plan usage" || label === "Credits") return null;
+  return label === "Extra usage" ? "Uso extra" : label.replace(/ weekly$/, "");
+}
+
 export function choiceName(option: AcpSetting) {
   return option.choices.find((choice) => choice.value === option.current)?.name ?? option.current;
 }

@@ -440,7 +440,7 @@ export function installTauri() {
       modelChoices.push({ value: currentModel, name: currentModel, group: null, description: null, supportsImages: null });
     }
     return {
-      connected, sessionId: connected ? mode : null,
+      connected, sessionId: connected ? mode : null, steering: connected && !!window.agentSteers,
       agentName: agentNameFor(workspace.acpConfig), agentVersion: "1.0.0", protocolVersion: 1,
       isMock, cwd: path, sent: [], failed: [],
       mcpLive: connected && !window.mcpDown, mcpAttached: connected,
@@ -466,12 +466,27 @@ export function installTauri() {
             optionType: "boolean", choices: [],
           },
         ] : [],
-        commands: (connected && window.agentCommands) || null, plugins: null, usage: null, capabilities: [], mcpTools: [],
+        commands: (connected && window.agentCommands) || null, plugins: null, usage: null, mcpTools: [],
+        capabilities: connected && window.agentTakesImages ? ["promptCapabilities.image"] : [],
+        quota: (connected && window.agentQuota) || null,
       },
     };
   }
 
   window.prompts = [];
+  // With `window.agentResumes`, the agent keeps its sessions, until they are taken out of here.
+  window.agentSessions = [];
+  window.connectRequests = [];
+  // How many of the next requests find out that the agent does not have the session anymore.
+  window.lostSessions = 0;
+  window.steers = [];
+  // The forms that the agent sends in the next request, as in the `question` event without its ids.
+  window.questionRequests = [];
+  window.questionAnswers = [];
+  window.endSession = (mode) => {
+    sessions.delete(mode);
+    listeners.get("acp:" + mode)({ payload: { eventType: "disconnected", reason: "ended" } });
+  };
   window.shadcnRequests = [];
   window.signInRequests = [];
   window.connections = 0;
@@ -3064,12 +3079,19 @@ export function installTauri() {
           window.agentAccess ??= {};
           window.agentAccess[mode] = { readOnly: args.readOnly, disableMcp: args.disableMcp };
           window.connections++;
+          window.connectRequests.push(args);
           await installAdapter(workspace.acpConfig, (eventType) => listeners.get("acp:" + mode)({ payload: { eventType } }));
           requireCodexAccount();
           requireAcceptedDevin(args.acceptedDevin);
           if (window.connectFailure) throw window.connectFailure;
           const connected = session(mode, true);
           connected.sent = ["braid/mcp:braid@app"];
+          if (window.agentResumes) {
+            connected.resumed = window.agentSessions.includes(args.resume?.id);
+            connected.sessionId = connected.resumed ? args.resume.id : `${mode}-${window.connections}`;
+            connected.resumeKey = "key-" + mode;
+            if (!connected.resumed) window.agentSessions.push(connected.sessionId);
+          }
           if (mode === "code") {
             if (!window.projectToolkit.damaged && !window.toolkitDefaults[systems().key]?.damaged) {
               window.projectToolkit.braid ??= defaultSet(systems().key).braid;
@@ -3149,6 +3171,16 @@ export function installTauri() {
           permissions.get(args.requestId)();
           permissions.delete(args.requestId);
           return;
+        case "acp_answer_question":
+          if (window.answerError) throw window.answerError;
+          if (!permissions.has(args.requestId)) break;
+          window.questionAnswers.push(args);
+          permissions.get(args.requestId)();
+          permissions.delete(args.requestId);
+          return;
+        case "acp_steer":
+          window.steers.push(args);
+          return window.steerTaken ?? true;
         case "acp_cancel_turn":
           cancelTurn();
           return;
@@ -3157,6 +3189,12 @@ export function installTauri() {
           requireCodexAccount();
           const current = sessions.get(mode);
           if (!current) throw new Error("Sessão desconectada");
+          if (window.lostSessions > 0) {
+            window.lostSessions--;
+            // As in the backend, which ends the connection before the answer.
+            window.endSession(mode);
+            throw "A sessão do agente não existe mais. Envie o pedido de novo.";
+          }
           if (mode === "code") {
             // As in the backend, an install holds node_modules until it ends.
             if (devServer.status === "installing") {
@@ -3174,6 +3212,18 @@ export function installTauri() {
                 eventType: "permission_request", request_id: id, session_id: current.sessionId,
                 options: [{ optionId: "once", kind: "allow_once", name: "Allow once" }], ...request,
               } });
+            })
+          ));
+          await Promise.all(window.questionRequests.splice(0).map((request, index) =>
+            new Promise((resolve) => {
+              const id = `question-${index + 1}`;
+              const tell = (payload) => listeners.get("acp:" + mode)({ payload: { request_id: id, ...payload } });
+              permissions.set(id, resolve);
+              window.withdrawQuestion = () => {
+                tell({ eventType: "request_withdrawn" });
+                resolve();
+              };
+              tell({ eventType: "question", session_id: current.sessionId, ...request });
             })
           ));
           if (mode === "code") codeTurn = false;
@@ -3453,7 +3503,8 @@ export function installTauri() {
           }
           break;
         case "read_repository_file":
-          if (relativePath === "src/Card.tsx") return "export function Card() {\n  return <h1>Produtos</h1>;\n}\n";
+          if (relativePath === "src/Card.tsx" && window.cardSource === null) throw "Arquivo não encontrado.";
+          if (relativePath === "src/Card.tsx") return window.cardSource ?? "export function Card() {\n  return <h1>Produtos</h1>;\n}\n";
           if (relativePath === "src/components/landing/ChristmasScene.tsx") {
             return "export function ChristmasScene() {\n  return <div />;\n}\n";
           }

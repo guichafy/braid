@@ -34,6 +34,8 @@ import {
   isCodexSignIn,
   isDevinRepository,
   isLocalDevin,
+  isSessionGone,
+  SESSION_GONE,
   refusesItems,
   runsDevinRepository,
   usesCodexKey,
@@ -98,13 +100,15 @@ test("only interrupted or cancelled requests are eligible for manual recovery", 
 
 test("resume requires the original agent and every private attachment", () => {
   const attached = { ...base, request: "Veja\n\nContexto anexado ao pedido\nMensagem anexada · Design" };
-  const options = { mode: "code", mock: false, targetAvailable: true, hasReference: false, hasPrivateContext: false };
+  const options = { mode: "code", mock: false, targetAvailable: true, hasReference: false, hasPrivateContext: false, hasImages: false };
   assert.equal(resumeBlock(base, options), "");
   assert.match(resumeBlock(base, { ...options, mock: true }), /agente/);
   assert.match(resumeBlock(base, { ...options, mode: "presentation" }), /agente/);
   assert.match(resumeBlock(base, { ...options, targetAvailable: false }), /camada/);
   assert.match(resumeBlock(attached, options), /anexos/);
   assert.equal(resumeBlock(attached, { ...options, hasPrivateContext: true }), "");
+  assert.match(resumeBlock({ ...base, images: 2 }, options), /imagens/);
+  assert.equal(resumeBlock({ ...base, images: 2 }, { ...options, hasImages: true }), "");
   assert.match(resumeBlock({ ...base, request: "a".repeat(64 * 1024) + "\n…" }, options), /incompleto/);
   assert.match(resumeBlock({ ...base, taskKind: "design_diff" }, options), /referência/);
 });
@@ -417,6 +421,8 @@ test("deriveChatTitle and buildHistoryContext normalize, strip fences, and keep 
       files: ["src/Button.tsx"],
     },
   ];
+  // What the person wrote while the agent worked is part of the conversation.
+  assert.match(buildHistoryContext([{ ...turns[1], steers: ["Use a cor nova"] }]), /botão primário\nUsuário, durante o pedido: Use a cor nova\nAssistente/);
   const full = buildHistoryContext(turns, 4000);
   assert.match(full, /\[Turno 1 · Alvo: Card\]/);
   assert.match(full, /\[Turno 2 · Alvo: Card\]/);
@@ -443,6 +449,8 @@ test("the question about the repository of Devin is recognized by the text of th
   assert.equal(errors.match(/#\[error\("([^"]+)"\)\]\s*DevinRepository,/)?.[1], DEVIN_REPOSITORY);
   assert.ok(isDevinRepository(new Error(DEVIN_REPOSITORY)));
   assert.ok(!isDevinRepository(CODEX_SIGN_IN));
+  assert.equal(errors.match(/#\[error\("([^"]+)"\)\]\s*SessionGone,/)?.[1], SESSION_GONE);
+  assert.ok(isSessionGone(new Error(SESSION_GONE)));
 });
 
 test("every Devin of this computer asks about the repository", () => {

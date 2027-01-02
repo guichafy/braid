@@ -13,28 +13,33 @@ use crate::design_systems::plugins::{Key, NamedServer, SessionFolder, Setup};
 use crate::error::{AppError, AppResult};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Weak};
-use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, oneshot};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStdin, Command};
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub type EventEmitter = Arc<dyn Fn(AcpUiEvent) + Send + Sync>;
 
 use super::config_store::AdapterTrustStore;
-use super::details::{Change, SessionDetails};
+use super::details::{self, Change, SessionDetails};
 use super::devin_repository;
+use super::failure::{self, Failure};
 use super::files::{folded_name, read_scoped_file, scoped_path};
 use super::inventory::{self, Inventory};
 use super::isolation::{self, CodexStart, Isolation, MissingInput};
 pub(crate) use super::files::write_scoped_file;
+use super::process::{AgentProcess, Process};
 use super::providers::{
     accepted, auth_login_hint, display_name, enforces_manual_write_guard, is_local_devin,
     resolve_launch, runs_devin_repository, target_acp_mode, uses_codex_key, ResolvedLaunch,
 };
+use super::images::{self, Image};
+use super::question::{self, Field};
+use super::resume::{self, Resume};
 use super::turn::Mode;
 
 #[derive(Default)]
@@ -371,6 +376,8 @@ const ANSWER_TAIL: usize = 8 * 1024;
 
 #[derive(Default)]
 struct Turn {
+    /// The one of its request to the agent.
+    id: u64,
     cancelled: bool,
     /// The last update was reasoning. The interface is told when it starts, not at every piece.
     thinking: bool,
@@ -517,9 +524,35 @@ fn allowed_by(cwd: &Path, tool: &Value) -> Option<(Allowed, &'static str)> {
     }
 }
 
+/// Why a request to the agent had no result.
+enum Refusal {
+    /// The connection ended, and this tells why.
+    Closed(String),
+    /// What the agent answered, and whether it did something before.
+    Agent { error: Value, answered: bool },
+}
+
+/// The code is the one of the protocol, when the agent answered.
+struct Refused {
+    code: Option<i64>,
+    error: AppError,
+}
+
+impl From<AppError> for Refused {
+    fn from(error: AppError) -> Self {
+        Self { code: None, error }
+    }
+}
+
+impl From<Refused> for AppError {
+    fn from(refused: Refused) -> Self {
+        refused.error
+    }
+}
+
 #[derive(Default)]
 struct State {
-    child: Option<Child>,
+    child: Option<AgentProcess>,
     info: AcpSessionInfo,
     review_only: bool,
     isolation: Arc<Isolation>,
@@ -537,14 +570,26 @@ struct State {
     starting_servers: Vec<String>,
     early_mcp_failures: Vec<(String, String)>,
     early_tool_titles: HashMap<(String, String), String>,
-    last_rpc_error_code: Option<i64>,
-    // A single foreground turn is valid in ACP v1. Handshakes are also sequential.
-    pending: Option<oneshot::Sender<AppResult<Value>>>,
+    /// By the id of each request. Only one of them can be a `session/prompt`, the one of `turn`.
+    pending: HashMap<u64, oneshot::Sender<Result<Value, Refusal>>>,
     permissions: HashMap<String, Permission>,
+    /// The RPC and the fields of each question that waits for the person.
+    questions: HashMap<String, (Value, Vec<Field>)>,
     /// What the person allowed until the next connection. Only in memory.
     allowed: Vec<Allowed>,
     turn: Option<Turn>,
+    /// When the agent last said something.
+    heard: Option<Instant>,
+    called_tools: bool,
+    /// What the agent runs for itself, such as the MCP servers: the processes from before its first tool. Any other
+    /// one is work that it left running.
+    own: HashSet<Process>,
+    /// The session that Braid ended by itself, and that can come back.
+    released: Option<String>,
 }
+
+/// How long an agent that nobody uses stays open. Each one takes more than 100 MB, and comes back in about 1 s.
+const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 struct Connection {
     state: Mutex<State>,
@@ -557,7 +602,16 @@ struct Connection {
     signs_in: bool,
     /// Values of the settings that an agent may repeat in an error, the longest first.
     secrets: Vec<String>,
-    stdin_tx: mpsc::UnboundedSender<String>,
+    /// The one of `resume::key`. `None` for the simulator.
+    resume_key: Option<String>,
+    /// `None` closes the stdin, which tells the agent to end.
+    stdin_tx: mpsc::UnboundedSender<Option<String>>,
+    /// The end of the stderr, which can have variables, requests and tokens. Only `failure` reads it.
+    stderr: Arc<Mutex<Vec<u8>>>,
+    /// Turns true when nothing that the agent started is left.
+    ended: watch::Receiver<bool>,
+    /// Who prepares or finishes a request listens to it.
+    cancellations: watch::Sender<()>,
     emit: EventEmitter,
 }
 
@@ -580,12 +634,24 @@ pub(crate) struct SessionServers {
     pub accepted_devin: Option<String>,
     /// The open folder is the copy of a task.
     pub task: bool,
+    /// Somebody sees the questions of the agent, which waits for the answers.
+    pub questions: bool,
+    /// The session that the conversation had. Another one opens when it does not fit or is not there anymore.
+    pub resume: Option<Resume>,
 }
 
-#[derive(Default)]
 pub struct AcpClientManager {
     active: Mutex<Option<Arc<Connection>>>,
-    cancellations: tokio::sync::watch::Sender<()>,
+    /// The last agent that was closed, which can still be ending.
+    ending: Mutex<Option<watch::Receiver<bool>>>,
+    cancellations: watch::Sender<()>,
+    idle_limit: Duration,
+}
+
+impl Default for AcpClientManager {
+    fn default() -> Self {
+        Self::with_idle_limit(IDLE_LIMIT)
+    }
 }
 
 impl AcpClientManager {
@@ -594,6 +660,15 @@ impl AcpClientManager {
             .lock()
             .as_ref()
             .is_some_and(|c| c.state.lock().review_only)
+    }
+
+    pub(crate) fn with_idle_limit(idle_limit: Duration) -> Self {
+        Self {
+            active: Mutex::default(),
+            ending: Mutex::default(),
+            cancellations: watch::Sender::default(),
+            idle_limit,
+        }
     }
 
     fn connection(&self) -> AppResult<Arc<Connection>> {
@@ -697,6 +772,13 @@ impl AcpClientManager {
             ).await,
             None => Vec::new(),
         };
+        let resume_key = (!launch.is_mock).then(|| {
+            let sent = &servers.setup.sent;
+            resume::key(&config, &launch, area, servers.review_only, &cwd, servers.task, sent)
+        });
+        servers.resume = servers
+            .resume
+            .filter(|it| it.is_valid() && Some(&it.key) == resume_key.as_ref());
         let home = person_home(&config, trust);
         let mut isolation =
             isolation::prepare(&config, area, &home, trust.folder(), &cwd, &servers.setup).await?;
@@ -704,6 +786,12 @@ impl AcpClientManager {
         let lock = isolation.take_lock();
 
         let mut command = agent_command(&config, &launch, &isolation, &cwd);
+        let released = self.active.lock().as_ref().and_then(|old| {
+            let mut state = old.state.lock();
+            Some((state.released.take()?, std::mem::take(&mut state.allowed)))
+        });
+        // Two agents in the same folder would write over each other.
+        self.disconnect().await;
         // The last thing before the process, because the repository can change until then.
         let accepted_devin = if runs_devin_repository(&config, &launch) {
             devin_repository::confirm(trust.folder(), &cwd, servers.accepted_devin.take()).await?
@@ -731,6 +819,9 @@ impl AcpClientManager {
         let stderr = child.stderr.take();
 
         let (stdin_tx, stdin_rx) = mpsc::unbounded_channel();
+        let stdin_end = stdin_tx.clone();
+        let child = AgentProcess::new(child, move || drop(stdin_end.send(None)));
+        let ended = child.ended();
         let connection = Arc::new(Connection {
             state: Mutex::new(State {
                 child: Some(child),
@@ -752,22 +843,26 @@ impl AcpClientManager {
             manual_write_guard,
             signs_in: provider == AgentProvider::Codex && !launch.is_mock && !has_codex_api_key,
             secrets: secrets(&config, &servers.setup.servers),
+            resume_key,
+            stderr: Arc::default(),
+            ended,
+            cancellations: self.cancellations.clone(),
             emit: emitter,
         });
-        {
-            let mut active = self.active.lock();
-            if let Some(old) = active.replace(connection.clone()) {
-                old.close("ACP connection replaced");
-            }
+        if let Some(old) = self.active.lock().replace(connection.clone()) {
+            old.close("ACP connection replaced");
         }
 
         // Weak references keep the child tied to the manager's lifetime, even on EOF.
         tokio::spawn(writer_loop(stdin, stdin_rx, Arc::downgrade(&connection)));
         tokio::spawn(reader_loop(stdout, Arc::downgrade(&connection)));
         if let Some(mut stream) = stderr {
-            // CLI stderr can include environment values, prompts and server tokens.
+            let tail = connection.stderr.clone();
             tokio::spawn(async move {
-                let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+                let mut buffer = [0; 4096];
+                while let Ok(size @ 1..) = stream.read(&mut buffer).await {
+                    failure::keep_tail(&mut tail.lock(), &buffer[..size]);
+                }
             });
         }
 
@@ -781,7 +876,22 @@ impl AcpClientManager {
             lock,
         );
         match tokio::time::timeout(Duration::from_secs(45), init).await {
-            Ok(Ok(info)) => Ok(info),
+            Ok(Ok(info)) => {
+                // The person did not see that connection end.
+                if let Some((_, allowed)) = released
+                    .filter(|(id, _)| info.resumed && info.session_id.as_ref() == Some(id))
+                {
+                    connection.state.lock().allowed = allowed;
+                }
+                connection.clone().read_quota();
+                if info.resume_key.is_some() && info.details.has("sessionCapabilities.resume") {
+                    // Before any request, which can call a tool at once.
+                    let own = connection.running().await;
+                    connection.state.lock().own = own;
+                    tokio::spawn(release_when_idle(Arc::downgrade(&connection), self.idle_limit));
+                }
+                Ok(info)
+            }
             Ok(Err(error)) => {
                 connection.close("ACP handshake failed");
                 Err(error)
@@ -800,7 +910,7 @@ impl AcpClientManager {
         prompt_text: String,
         emitter: EventEmitter,
     ) -> AppResult<Value> {
-        self.send_prepared_prompt(prompt_text, emitter, &self.cancellation())
+        self.send_prepared_prompt(prompt_text, Vec::new(), emitter, &self.cancellation())
             .await
     }
 
@@ -811,10 +921,18 @@ impl AcpClientManager {
     pub(crate) async fn send_prepared_prompt(
         &self,
         prompt_text: String,
+        images: Vec<Image>,
         emitter: EventEmitter,
         cancel: &tokio::sync::watch::Receiver<()>,
     ) -> AppResult<Value> {
         let conn = self.connection()?;
+        let mut prompt = vec![json!({"type": "text", "text": prompt_text})];
+        if !images.is_empty() {
+            if !conn.state.lock().info.details.has("promptCapabilities.image") {
+                return Err(AppError::InvalidInput("Este agente não recebe imagens. Retire-as do pedido ou use outro agente.".into()));
+            }
+            prompt.extend(images::blocks(&images)?);
+        }
         let session_id = conn
             .state
             .lock()
@@ -824,15 +942,23 @@ impl AcpClientManager {
             .ok_or_else(|| AppError::Acp("No active ACP session".into()))?;
         conn.keep_files().await?;
         conn.restore_mode(&session_id).await?;
+        let before = conn.running().await;
         let result = conn
             .rpc_unless_cancelled(
                 "session/prompt",
-                json!({
-                    "sessionId":session_id, "prompt":[{"type":"text","text":prompt_text}]
-                }),
+                json!({"sessionId": session_id, "prompt": prompt}),
                 Some(cancel),
             )
-            .await?;
+            .await;
+        if result.is_err() && !conn.state.lock().info.connected {
+            // The request only ends with the agent, which until then can still change the project.
+            conn.gone().await;
+        }
+        conn.clone().read_quota();
+        let result = result.map_err(|refused| refused.error)?;
+        if result["stopReason"] == "cancelled" {
+            conn.end_cancelled(&before).await;
+        }
         let stop_reason = result["stopReason"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -855,16 +981,16 @@ impl AcpClientManager {
             return Ok(());
         }
         turn.cancelled = true;
+        let id = turn.id;
         conn.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
             "params":{"sessionId":state.info.session_id}}))?;
-        conn.dismiss_permissions(&mut state);
-        let id = state.next_id;
+        conn.dismiss(&mut state);
         let weak = Arc::downgrade(&conn);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(10)).await;
             if let Some(conn) = weak.upgrade() {
                 let mut state = conn.state.lock();
-                if state.next_id == id && state.turn.is_some() {
+                if state.turn.as_ref().is_some_and(|turn| turn.id == id) {
                     conn.close_locked(&mut state, "Agent did not acknowledge cancellation");
                 }
             }
@@ -884,6 +1010,23 @@ impl AcpClientManager {
         tokio::task::spawn_blocking(move || conn.respond(&request_id, selected_option_id))
             .await
             .map_err(|e| AppError::Acp(e.to_string()))?
+    }
+
+    /// Without an `answer`, the person skips the question.
+    pub fn answer_question(
+        &self,
+        request_id: &str,
+        answer: Option<serde_json::Map<String, Value>>,
+    ) -> AppResult<()> {
+        let conn = self.connection()?;
+        let mut state = conn.state.lock();
+        let (id, fields) = state
+            .questions
+            .get(request_id)
+            .ok_or_else(|| AppError::NotFound("O agente não espera mais esta resposta.".into()))?;
+        conn.answer(id, question::response(fields, answer)?)?;
+        state.questions.remove(request_id);
+        Ok(())
     }
 
     pub async fn set_config_option(
@@ -975,10 +1118,86 @@ impl AcpClientManager {
         Ok(inventory::load(config, &conn.cwd, &isolation).await)
     }
 
-    pub async fn disconnect(&self) {
+    /// Without waiting for the agent to end, which takes some seconds. The next connection does.
+    pub fn close(&self) {
         if let Some(conn) = self.active.lock().take() {
+            *self.ending.lock() = Some(conn.ended.clone());
             conn.close("ACP session closed");
         }
+    }
+
+    /// Comes back after everything that the agent started ended.
+    pub async fn disconnect(&self) {
+        self.close();
+        let ending = self.ending.lock().take();
+        if let Some(mut ending) = ending {
+            let _ = ending.wait_for(|ended| *ended).await;
+        }
+    }
+
+    /// Adds to the request in progress what the person wrote meanwhile. `false` when it is not there anymore, and
+    /// then nothing was sent.
+    pub async fn steer(&self, text: String) -> AppResult<bool> {
+        let conn = self.connection()?;
+        let session_id = {
+            let state = conn.state.lock();
+            if !state.info.steering {
+                return Err(AppError::Agent("O agente não recebe mensagens durante um pedido.".into()));
+            }
+            if state.turn.as_ref().is_none_or(|turn| turn.cancelled) {
+                return Ok(false);
+            }
+            state.info.session_id.clone()
+        };
+        let params = json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": text}],
+            // Otherwise it would start a request that Braid does not follow.
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+        });
+        let answer = conn.rpc("_session/steering", params).await?;
+        Ok(answer["outcome"] != "promptRequired")
+    }
+}
+
+/// Ends an agent that nobody uses for `limit`. The next request opens its session again.
+async fn release_when_idle(connection: Weak<Connection>, limit: Duration) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2).min(limit / 4)).await;
+        let Some(conn) = connection.upgrade() else {
+            return;
+        };
+        let look = {
+            let state = conn.state.lock();
+            let Some(child) = &state.child else {
+                return;
+            };
+            // Reading the processes of the computer is not free, so it waits for a reason.
+            let starting = !state.called_tools && state.turn.is_some();
+            if !starting && !conn.is_idle(&state, limit) {
+                continue;
+            }
+            child.look()
+        };
+        let Ok(running) = tokio::task::spawn_blocking(look).await else {
+            return;
+        };
+        let mut state = conn.state.lock();
+        if !state.called_tools {
+            state.own.clone_from(&running);
+        }
+        if !conn.is_idle(&state, limit) {
+            continue;
+        }
+        if !running.is_subset(&state.own) {
+            // Looks again only after another whole limit.
+            state.heard = Some(Instant::now());
+            continue;
+        }
+        conn.release(
+            &mut state,
+            "O agente ficou parado e foi encerrado para liberar memória. O próximo pedido continua a mesma sessão.",
+        );
     }
 }
 
@@ -1020,8 +1239,8 @@ pub(super) fn agent_command(
     cmd
 }
 
-pub(super) fn initialize_params(writes: bool) -> Value {
-    json!({
+pub(super) fn initialize_params(writes: bool, questions: bool) -> Value {
+    let mut params = json!({
         "protocolVersion": 1,
         "clientCapabilities": {
             "fs": {
@@ -1036,7 +1255,12 @@ pub(super) fn initialize_params(writes: bool) -> Value {
             "title": "Braid",
             "version": env!("CARGO_PKG_VERSION")
         }
-    })
+    });
+    if questions {
+        // Without it, Claude Code does not even get the tool to ask something.
+        params["clientCapabilities"]["elicitation"] = json!({"form": {}});
+    }
+    params
 }
 
 /// Braid's own server in `AcpSessionInfo::sent`. It has no content to compare: it comes with the app.
@@ -1126,7 +1350,7 @@ impl Connection {
         let init_res = self
             .rpc(
                 "initialize",
-                initialize_params(self.area == Mode::Code && !servers.review_only),
+                initialize_params(self.area == Mode::Code && !servers.review_only, servers.questions),
             )
             .await?;
 
@@ -1155,11 +1379,12 @@ impl Connection {
                     .any(|method| method["id"].as_str() == Some("api-key"))
             });
         if !is_mock && has_codex_api_key && offers_api_key_auth {
-            let accepted = self.rpc("authenticate", json!({"methodId": "api-key"}));
-            if let Err(error) = accepted.await {
+            let params = json!({"methodId": "api-key"});
+            let accepted = self.rpc_unless_cancelled("authenticate", params, None);
+            if let Err(Refused { code, error }) = accepted.await {
                 // Codex does not check the key here, and its folder refuses one that would be saved. The code
                 // is the same for any other internal failure.
-                return Err(match self.state.lock().last_rpc_error_code {
+                return Err(match code {
                     Some(-32603) => AppError::Acp(
                         "O Codex não aceitou a chave. Pode ser uma versão antiga do Codex, que tenta gravá-la neste computador, o que o Braid não permite. Atualize o Codex, confira a chave em Configurações e tente de novo.".into(),
                     ),
@@ -1230,7 +1455,7 @@ impl Connection {
         let names = setup.servers.iter().map(|server| server.name.clone());
         self.state.lock().starting_servers = names.collect();
 
-        // 3. Create ACP session: `session/new`
+        // 3. Create ACP session: `session/new`, or the one that the conversation had
         let mut session_params = json!({
             "cwd": self.cwd.to_string_lossy(),
             "mcpServers": mcp_servers
@@ -1249,15 +1474,33 @@ impl Connection {
                 &mut session_params,
             );
         }
-        let session_res = self.rpc("session/new", session_params).await?;
+        let resume_method = resume::method(&init_res["agentCapabilities"]);
+        let mut resumed = None;
+        if let (Some(method), Some(Resume { id, .. })) = (resume_method, servers.resume) {
+            let mut params = session_params.clone();
+            params["sessionId"] = json!(id);
+            // Whatever the reason of a refusal is, a new session either works or tells it.
+            resumed = self.rpc(method, params).await.ok().map(|answer| (id, answer));
+            if method != resume::RESUME {
+                // The repeated conversation can have failures that are not of this connection.
+                let mut state = self.state.lock();
+                state.early_mcp_failures.clear();
+                state.early_tool_titles.clear();
+            }
+        }
+        let is_resumed = resumed.is_some();
+        let (session_id, session_res) = match resumed {
+            Some(resumed) => resumed,
+            None => {
+                let answer = self.rpc("session/new", session_params).await?;
+                let id = answer["sessionId"].as_str().filter(|id| !id.is_empty());
+                let id = id.ok_or_else(|| {
+                    AppError::Acp("Agent session/new response missing 'sessionId'".into())
+                })?;
+                (id.to_owned(), answer)
+            }
+        };
         drop(lock);
-
-        let session_id = session_res
-            .get("sessionId")
-            .and_then(|v| v.as_str())
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| AppError::Acp("Agent session/new response missing 'sessionId'".into()))?
-            .to_string();
 
         let mut details = SessionDetails::new(&init_res, &session_res);
         let isolation = self.state.lock().isolation.clone();
@@ -1311,31 +1554,26 @@ impl Connection {
 
         if let Some(model) = requested_model {
             if details.model() != Some(model.as_str()) {
-                let result = if let Some(opt_id) = details.model_option_id().map(str::to_owned) {
-                    self.rpc(
+                let (method, params) = match details.model_option_id() {
+                    Some(option) => (
                         "session/set_config_option",
-                        json!({"sessionId": session_id, "configId": opt_id, "value": model}),
-                    )
-                    .await
-                } else {
-                    self.rpc(
-                        "session/set_model",
-                        json!({"sessionId": session_id, "modelId": model}),
-                    )
-                    .await
+                        json!({"sessionId": session_id, "configId": option, "value": model}),
+                    ),
+                    None => ("session/set_model", json!({"sessionId": session_id, "modelId": model})),
                 };
+                let result = self.rpc_unless_cancelled(method, params, None).await;
                 match result {
                     Ok(res) => {
                         details.apply_options_response(&res);
                     }
-                    Err(err) => {
-                        if self.state.lock().last_rpc_error_code == Some(-32602) {
+                    Err(Refused { code, error }) => {
+                        if code == Some(-32602) {
                             return Err(AppError::Acp(format!(
                                 "O modelo '{model}' não está disponível na sessão de {}. Escolha outro modelo nas configurações.",
                                 display_name(self.provider)
                             )));
                         }
-                        return Err(err);
+                        return Err(error);
                     }
                 }
             }
@@ -1415,6 +1653,9 @@ impl Connection {
             sent: setup.sent,
             failed: not_started,
             missing_node,
+            steering: init_res["_meta"]["steering"]["supported"] == true,
+            resumed: is_resumed,
+            resume_key: resume_method.and(self.resume_key.clone()),
         };
         self.check_mode(&info)?;
         state.info = info.clone();
@@ -1481,16 +1722,17 @@ impl Connection {
         self.close_locked(&mut self.state.lock(), reason);
     }
 
+    /// The process that is dropped here ends with everything that it started.
     fn close_locked(&self, state: &mut State, reason: &str) {
-        // Child is kill_on_drop. Close only once, so a stale reader cannot disconnect
-        // a new session after a reconnect.
+        // Close only once, so a stale reader cannot disconnect a new session after a reconnect.
         if state.child.take().is_none() {
             return;
         }
-        if let Some(tx) = state.pending.take() {
-            let _ = tx.send(Err(AppError::Acp(reason.into())));
+        for (_, tx) in state.pending.drain() {
+            let _ = tx.send(Err(Refusal::Closed(reason.into())));
         }
         state.permissions.clear();
+        state.questions.clear();
         state.turn = None;
         if state.info.connected {
             state.info = AcpSessionInfo::default();
@@ -1500,22 +1742,69 @@ impl Connection {
         }
     }
 
+    /// Nothing is happening nor waits for an answer.
+    fn is_idle(&self, state: &State, limit: Duration) -> bool {
+        state.turn.is_none()
+            // An answer that nobody waits for anymore can never come.
+            && state.pending.values().all(oneshot::Sender::is_closed)
+            && self.cancellations.receiver_count() == 0
+            && state.heard.is_some_and(|heard| heard.elapsed() >= limit)
+    }
+
+    async fn running(&self) -> HashSet<Process> {
+        let look = self.state.lock().child.as_ref().map(AgentProcess::look);
+        match look {
+            Some(look) => tokio::task::spawn_blocking(look).await.unwrap_or_default(),
+            None => HashSet::new(),
+        }
+    }
+
+    /// Codex cancels a request and leaves its command running. ACP cannot stop one, so the agent ends with it, and
+    /// the next request opens the same session again.
+    async fn end_cancelled(&self, before: &HashSet<Process>) {
+        if self.state.lock().info.resume_key.is_none() {
+            return;
+        }
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if self.running().await.is_subset(before) {
+                return;
+            }
+        }
+        self.release(
+            &mut self.state.lock(),
+            "O agente foi encerrado com o comando do pedido cancelado. O próximo pedido continua a mesma sessão.",
+        );
+        self.gone().await;
+    }
+
+    /// Ends an agent whose session comes back in the next request.
+    fn release(&self, state: &mut State, reason: &str) {
+        state.released = state.info.session_id.clone();
+        self.close_locked(state, reason);
+    }
+
+    /// After the last process that the agent started.
+    async fn gone(&self) {
+        let _ = self.ended.clone().wait_for(|ended| *ended).await;
+    }
+
     fn send(&self, msg: &impl serde::Serialize) -> AppResult<()> {
         self.stdin_tx
-            .send(serde_json::to_string(msg)?)
+            .send(Some(serde_json::to_string(msg)?))
             .map_err(|_| AppError::Acp("ACP process stdin closed".into()))
     }
 
     async fn rpc(&self, method: &str, params: Value) -> AppResult<Value> {
-        self.rpc_unless_cancelled(method, params, None).await
+        Ok(self.rpc_unless_cancelled(method, params, None).await?)
     }
 
     async fn rpc_unless_cancelled(
         &self,
         method: &str,
         mut params: Value,
-        cancel: Option<&tokio::sync::watch::Receiver<()>>,
-    ) -> AppResult<Value> {
+        cancel: Option<&watch::Receiver<()>>,
+    ) -> Result<Value, Refused> {
         let (tx, rx) = oneshot::channel();
         {
             let mut state = self.state.lock();
@@ -1525,18 +1814,17 @@ impl Connection {
                 return Ok(json!({"stopReason":"cancelled","braid":Turn::default().summary()}));
             }
             if state.child.is_none() {
-                return Err(AppError::Acp("ACP agent disconnected".into()));
-            }
-            if state.pending.is_some() {
-                return Err(AppError::Acp(
-                    "Another ACP request is already in progress".into(),
-                ));
+                return Err(AppError::Acp("ACP agent disconnected".into()).into());
             }
             if method == "session/prompt" {
+                // A single foreground turn is valid in ACP v1.
+                if state.turn.is_some() {
+                    return Err(AppError::Acp("Another ACP request is already in progress".into()).into());
+                }
                 self.check_mode(&state.info)?;
             }
             state.next_id += 1;
-            state.last_rpc_error_code = None;
+            let id = state.next_id;
             let design_only = self.area != Mode::Code
                 || params["prompt"][0]["text"]
                     .as_str()
@@ -1553,42 +1841,92 @@ impl Connection {
             }
             self.send(&JsonRpcOutgoing {
                 jsonrpc: "2.0",
-                id: Some(state.next_id.into()),
+                id: Some(id.into()),
                 method: method.into(),
                 params: Some(params),
             })?;
             if method == "session/prompt" {
                 state.turn = Some(Turn {
+                    id,
                     design_only,
                     instructions,
                     ..Default::default()
                 });
             }
-            state.pending = Some(tx);
+            state.pending.insert(id, tx);
             // Never copy prompt contents or MCP credentials into the wire inspector.
             (self.emit)(AcpUiEvent::RawWireLog {
                 direction: "client->agent".into(),
-                payload: format!("#{} {}", state.next_id, method),
+                payload: format!("#{id} {method}"),
             });
         }
-        rx.await
-            .map_err(|_| AppError::Acp("ACP request interrupted".into()))?
+        let (error, answered) = match rx.await {
+            Ok(Ok(result)) => return Ok(result),
+            Ok(Err(Refusal::Agent { error, answered })) => (error, answered),
+            Ok(Err(Refusal::Closed(reason))) => return Err(AppError::Acp(reason).into()),
+            Err(_) => return Err(AppError::Acp("ACP request interrupted".into()).into()),
+        };
+        Err(Refused {
+            code: error["code"].as_i64(),
+            error: self.explain(&error, answered).await,
+        })
+    }
+
+    /// Ends the connection of a session that the agent does not have anymore: every other request would fail.
+    async fn explain(&self, error: &Value, answered: bool) -> AppError {
+        let lost = failure::lost_session(error);
+        let connected = self.state.lock().info.connected;
+        if connected && lost && !answered {
+            self.close("A sessão do agente não existe mais.");
+            return AppError::SessionGone;
+        }
+        let message = error["message"].as_str().unwrap_or("Unknown ACP error");
+        // The exact refusal of the protocol. Other failures only mention a login, and signing in
+        // again would not solve them.
+        if self.signs_in
+            && error["code"] == -32000
+            && message.starts_with("Authentication required")
+        {
+            return AppError::CodexSignIn;
+        }
+        // The stderr comes by another way, and can be late.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let stderr = String::from_utf8_lossy(&self.stderr.lock()).into_owned();
+        let cause = Failure { provider: self.provider, error, stderr: &stderr }.cause();
+        if connected && (lost || failure::ended_session(error)) {
+            self.close(cause.as_deref().unwrap_or("O agente encerrou a sessão."));
+        }
+        if let Some(cause) = cause {
+            return AppError::Agent(cause);
+        }
+        let hint = if !is_auth_error(error, message) {
+            String::new()
+        } else if self.provider == AgentProvider::Codex && !self.signs_in {
+            " Confira a chave de API em Configurações.".into()
+        } else {
+            format!(" {}", auth_login_hint(self.provider))
+        };
+        let shown = self
+            .secrets
+            .iter()
+            .fold(message.to_owned(), |text, secret| {
+                text.replace(secret, "[oculto]")
+            });
+        AppError::Acp(format!("{shown}{hint}"))
     }
 
     fn on_response(&self, state: &mut State, msg: Value) {
-        if msg["id"].as_u64() != Some(state.next_id) {
-            return;
-        }
-        let Some(tx) = state.pending.take() else {
+        let Some((id, tx)) = msg["id"].as_u64().and_then(|id| Some((id, state.pending.remove(&id)?))) else {
             return;
         };
-        self.dismiss_permissions(state);
-        let mut turn = state.turn.take();
+        let mut turn = None;
+        if state.turn.as_ref().is_some_and(|turn| turn.id == id) {
+            self.dismiss(state);
+            turn = state.turn.take();
+        }
         let unanswered = turn.as_mut().filter(|turn| !turn.answered);
         let instructions = unanswered.and_then(|turn| turn.instructions.take());
         let response = if let Some(error) = msg.get("error") {
-            let code = error["code"].as_i64();
-            state.last_rpc_error_code = code;
             let message = error["message"].as_str().unwrap_or("Unknown ACP error");
             // Devin reports it as a protocol error, but the session is fine and keeps the context.
             // The code is the same for every failure of the agent, so only the text tells it apart.
@@ -1599,29 +1937,10 @@ impl Connection {
                     return;
                 }
             }
-            // The exact refusal of the protocol. Other failures only mention a login, and signing in
-            // again would not solve them.
-            if self.signs_in
-                && code == Some(-32000)
-                && message.starts_with("Authentication required")
-            {
-                Err(AppError::CodexSignIn)
-            } else {
-                let hint = if !is_auth_error(error, message) {
-                    String::new()
-                } else if self.provider == AgentProvider::Codex && !self.signs_in {
-                    " Confira a chave de API em Configurações.".into()
-                } else {
-                    format!(" {}", auth_login_hint(self.provider))
-                };
-                let shown = self
-                    .secrets
-                    .iter()
-                    .fold(message.to_owned(), |text, secret| {
-                        text.replace(secret, "[oculto]")
-                    });
-                Err(AppError::Acp(format!("{shown}{hint}")))
-            }
+            Err(Refusal::Agent {
+                error: error.clone(),
+                answered: turn.as_ref().is_some_and(|turn| turn.answered),
+            })
         } else if msg["result"].is_object() {
             let mut result = msg["result"].clone();
             if let Some(turn) = turn {
@@ -1633,7 +1952,7 @@ impl Connection {
             }
             Ok(result)
         } else {
-            Err(AppError::Acp("Invalid ACP response".into()))
+            Err(Refusal::Closed("Invalid ACP response".into()))
         };
         if response.is_err() && instructions.is_some() {
             state.instructions = instructions;
@@ -1641,15 +1960,18 @@ impl Connection {
         (self.emit)(AcpUiEvent::RawWireLog {
             direction: "agent->client".into(),
             payload: format!(
-                "#{} {}",
-                state.next_id,
+                "#{id} {}",
                 if response.is_ok() { "result" } else { "error" }
             ),
         });
         let _ = tx.send(response);
     }
 
-    fn dismiss_permissions(&self, state: &mut State) {
+    /// Nobody answers a permission or a question after its request.
+    fn dismiss(&self, state: &mut State) {
+        for (_, (id, _)) in state.questions.drain() {
+            let _ = self.answer(&id, json!({"action": "cancel"}));
+        }
         for (_, permission) in state.permissions.drain() {
             if permission.write.is_some() {
                 let _ = self.respond_file(permission.rpc_id, Err("File write cancelled".into()));
@@ -1664,7 +1986,64 @@ impl Connection {
             Some(option) => json!({"outcome":"selected","optionId":option}),
             None => json!({"outcome":"cancelled"}),
         };
-        self.send(&json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":outcome}}))
+        self.answer(id, json!({"outcome": outcome}))
+    }
+
+    fn answer(&self, id: &Value, result: Value) -> AppResult<()> {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+
+    fn ask(&self, state: &mut State, id: Value, params: &Value) {
+        let Some(fields) = question::fields(params).filter(|fields| !fields.is_empty()) else {
+            let _ = self.send(&json!({"jsonrpc": "2.0", "id": id,
+                "error": {"code": -32602, "message": "Unsupported form"}}));
+            return;
+        };
+        let key = uuid::Uuid::new_v4().to_string();
+        state.questions.insert(key.clone(), (id, fields.clone()));
+        (self.emit)(AcpUiEvent::Question {
+            request_id: key,
+            session_id: state.info.session_id.clone().unwrap_or_default(),
+            message: question::text(&params["message"]).unwrap_or_default(),
+            fields,
+        });
+    }
+
+    /// Codex gives up a question by itself after some time.
+    fn withdraw(&self, state: &mut State, id: &Value) {
+        let permissions = state.permissions.iter().map(|(key, it)| (key, &it.rpc_id));
+        let questions = state.questions.iter().map(|(key, (id, _))| (key, id));
+        let found = permissions.chain(questions).find(|(_, rpc)| *rpc == id);
+        let Some(request_id) = found.map(|(key, _)| key.clone()) else {
+            return;
+        };
+        if state.permissions.remove(&request_id).is_some() {
+            let _ = self.permission_response(id, None);
+        } else if state.questions.remove(&request_id).is_some() {
+            let _ = self.answer(id, json!({"action": "cancel"}));
+        }
+        (self.emit)(AcpUiEvent::RequestWithdrawn { request_id });
+    }
+
+    fn show_quota(&self, state: &mut State, status: &Value) {
+        let quota = details::quota(status);
+        if state.info.connected && quota.is_some() {
+            state.info.details.quota = quota;
+            (self.emit)(AcpUiEvent::SessionChanged { info: state.info.clone() });
+        }
+    }
+
+    /// Without a request to the model. Not every agent knows it before the first one.
+    fn read_quota(self: Arc<Self>) {
+        if !self.state.lock().info.details.has("quota") {
+            return;
+        }
+        tokio::spawn(async move {
+            let status = self.rpc("quota/status", json!({}));
+            if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_secs(30), status).await {
+                self.show_quota(&mut self.state.lock(), &status);
+            }
+        });
     }
 
     /// Claude Code saves a lasting permission in `.claude/settings.local.json` of the project, which no session of
@@ -1797,6 +2176,7 @@ impl Connection {
         if state.child.is_none() {
             return;
         }
+        state.heard = Some(Instant::now());
         let Some(method) = msg["method"].as_str() else {
             self.on_response(&mut state, msg);
             return;
@@ -1805,6 +2185,11 @@ impl Connection {
         let valid_session = state.info.connected
             && params["sessionId"].as_str() == state.info.session_id.as_deref();
         let Some(id) = msg.get("id").cloned() else {
+            if method == "$/cancel_request" {
+                self.withdraw(&mut state, &params["requestId"]);
+            } else if method == "quota/status_update" {
+                self.show_quota(&mut state, params);
+            }
             if method != "session/update" {
                 return;
             }
@@ -1897,6 +2282,7 @@ impl Connection {
                 ) {
                     return;
                 }
+                state.called_tools |= update["sessionUpdate"] == "tool_call";
                 if let Some(turn) = &mut state.turn {
                     turn.thinking = false;
                     turn.answered = true;
@@ -1917,6 +2303,14 @@ impl Connection {
                 self.request_permission(&mut state, id, params);
             } else {
                 let _ = self.permission_response(&id, None);
+            }
+            return;
+        }
+        if method == "elicitation/create" {
+            if in_turn {
+                self.ask(&mut state, id, params);
+            } else {
+                let _ = self.answer(&id, json!({"action": "cancel"}));
             }
             return;
         }
@@ -2044,10 +2438,10 @@ impl Connection {
 
 async fn writer_loop(
     mut stdin: ChildStdin,
-    mut rx: mpsc::UnboundedReceiver<String>,
+    mut rx: mpsc::UnboundedReceiver<Option<String>>,
     conn: Weak<Connection>,
 ) {
-    while let Some(mut line) = rx.recv().await {
+    while let Some(Some(mut line)) = rx.recv().await {
         line.push('\n');
         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
             if let Some(conn) = conn.upgrade() {
@@ -2075,9 +2469,19 @@ async fn reader_loop(stdout: tokio::process::ChildStdout, conn: Weak<Connection>
             conn.handle_message(msg);
         }
     }
-    if let Some(conn) = conn.upgrade() {
-        conn.close("O agente encerrou a conexão. Confira os argumentos e o login em Configurações.");
+    let Some(conn) = conn.upgrade() else { return };
+    // It closes the stdout a moment before it ends, and how it ended tells why.
+    let mut status = None;
+    for _ in 0..20 {
+        let ended = conn.state.lock().child.as_mut().map(|child| child.exit_status());
+        status = ended.flatten();
+        if status.is_some() || ended.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    let reason = failure::ended(conn.provider, status, &String::from_utf8_lossy(&conn.stderr.lock()));
+    conn.close(&reason);
 }
 
 fn handle_session_update(params: &Value, emitter: &EventEmitter) {
@@ -2143,6 +2547,26 @@ fn handle_session_update(params: &Value, emitter: &EventEmitter) {
 mod tests {
     use super::*;
     use crate::acp::protocol::PermissionMode;
+
+    /// Without a process, for what does not talk to the agent.
+    fn connection(provider: AgentProvider, signs_in: bool) -> Connection {
+        Connection {
+            state: Mutex::default(),
+            cwd: PathBuf::new(),
+            provider,
+            area: Mode::Code,
+            target_mode: None,
+            manual_write_guard: false,
+            signs_in,
+            secrets: Vec::new(),
+            resume_key: None,
+            stdin_tx: mpsc::unbounded_channel().0,
+            stderr: Arc::default(),
+            ended: watch::Sender::new(true).subscribe(),
+            cancellations: watch::Sender::default(),
+            emit: Arc::new(|_| {}),
+        }
+    }
 
     fn chunk(text: &str, message: Option<&str>) -> Value {
         let mut update =
@@ -2321,14 +2745,11 @@ mod tests {
                 ..Default::default()
             }),
             cwd: root.path().canonicalize().unwrap(),
-            provider: AgentProvider::Devin,
-            area: Mode::Code,
             target_mode: Some("accept-edits"),
             manual_write_guard: true,
-            signs_in: false,
-            secrets: Vec::new(),
             stdin_tx,
             emit: Arc::new(move |event| tx.send(event).unwrap()),
+            ..connection(AgentProvider::Devin, false)
         };
         let request = |id, n: &str| {
             conn.request_write(&mut conn.state.lock(), &json!(id), n, "<p>ok</p>")
@@ -2348,7 +2769,7 @@ mod tests {
         assert!(!conn.cwd.join("a.html").exists());
         assert!(conn.respond(&a, Some("always".into())).is_err());
         conn.respond(&b, None).unwrap();
-        assert!(stdin.try_recv().unwrap().contains("rejected"));
+        assert!(stdin.try_recv().unwrap().unwrap().contains("rejected"));
         assert!(!conn.cwd.join("b.html").exists());
         conn.respond(&a, Some("write_once".into())).unwrap();
         assert_eq!(
@@ -2357,7 +2778,7 @@ mod tests {
         );
         assert!(conn.respond(&a, Some("write_once".into())).is_err());
         let c = request(3, "c.html");
-        conn.dismiss_permissions(&mut conn.state.lock());
+        conn.dismiss(&mut conn.state.lock());
         assert!(conn.respond(&c, Some("write_once".into())).is_err());
         assert!(!conn.cwd.join("c.html").exists());
         assert!(conn
@@ -2375,14 +2796,8 @@ mod tests {
                 ..Default::default()
             }),
             cwd: std::env::temp_dir(),
-            provider: AgentProvider::ClaudeCode,
-            area: Mode::Code,
-            target_mode: None,
-            manual_write_guard: false,
-            signs_in: false,
-            secrets: Vec::new(),
-            stdin_tx: mpsc::unbounded_channel().0,
             emit: emit.clone(),
+            ..connection(AgentProvider::ClaudeCode, false)
         };
         for (command, shown) in [
             ("npm test", "npm test"),
@@ -2424,17 +2839,12 @@ mod tests {
                 ..Default::default()
             }),
             cwd: root.path().canonicalize().unwrap(),
-            provider,
-            area: Mode::Code,
-            target_mode: None,
-            manual_write_guard: false,
-            signs_in: false,
-            secrets: Vec::new(),
             stdin_tx: stdin_tx.clone(),
             emit: Arc::new({
                 let tx = tx.clone();
                 move |event| tx.send(event).unwrap()
             }),
+            ..connection(provider, false)
         };
         let conn = connect(AgentProvider::ClaudeCode);
         // What the person sees, or `None` when Braid answers by itself.
@@ -2471,7 +2881,7 @@ mod tests {
                 .collect()
         };
         let mut answer = || {
-            let sent: Value = serde_json::from_str(&stdin.try_recv().unwrap()).unwrap();
+            let sent: Value = serde_json::from_str(&stdin.try_recv().unwrap().unwrap()).unwrap();
             sent["result"]["outcome"]["optionId"]
                 .as_str()
                 .unwrap()
@@ -2594,14 +3004,9 @@ mod tests {
         let conn = Connection {
             state: Mutex::default(),
             cwd: PathBuf::new(),
-            provider: AgentProvider::Devin,
-            area: Mode::Code,
             target_mode: Some("bypass"),
-            manual_write_guard: false,
-            signs_in: false,
-            secrets: Vec::new(),
-            stdin_tx: mpsc::unbounded_channel().0,
             emit: Arc::new(|_| {}),
+            ..connection(AgentProvider::Devin, false)
         };
         let mut info = AcpSessionInfo::default();
         for mode in ["accept-edits", "smart", "bypass", "ask"] {
@@ -2615,14 +3020,8 @@ mod tests {
         let conn = Connection {
             state: Mutex::default(),
             cwd: PathBuf::new(),
-            provider: AgentProvider::Devin,
-            area: Mode::Code,
-            target_mode: None,
-            manual_write_guard: false,
-            signs_in: false,
-            secrets: Vec::new(),
-            stdin_tx: mpsc::unbounded_channel().0,
             emit: Arc::new(move |event| tx.send(event).unwrap()),
+            ..connection(AgentProvider::Devin, false)
         };
         let mut state = State {
             turn: Some(turn),
@@ -2970,8 +3369,8 @@ mod tests {
         assert_eq!(reads.summary()["changedFiles"], false);
     }
 
-    #[test]
-    fn on_response_appends_provider_auth_hint_for_auth_errors() {
+    #[tokio::test]
+    async fn an_error_appends_provider_auth_hint_for_auth_errors() {
         for (provider, signs_in, message, expected_hint) in [
             (
                 AgentProvider::Devin,
@@ -3004,32 +3403,10 @@ mod tests {
                 "Verifique o login na CLI configurada",
             ),
         ] {
-            let conn = Connection {
-                state: Mutex::default(),
-                cwd: PathBuf::new(),
-                provider,
-                area: Mode::Code,
-                target_mode: None,
-                manual_write_guard: false,
-                signs_in,
-                secrets: Vec::new(),
-                stdin_tx: mpsc::unbounded_channel().0,
-                emit: Arc::new(|_| {}),
-            };
-            let (tx, mut rx) = oneshot::channel();
-            let mut state = State {
-                next_id: 7,
-                pending: Some(tx),
-                ..Default::default()
-            };
-            conn.on_response(
-                &mut state,
-                json!({"id": 7, "error": {"code": -32000, "message": message}}),
-            );
-            let err = rx.try_recv().unwrap().unwrap_err().to_string();
+            let error = json!({"code": -32000, "message": message});
+            let err = connection(provider, signs_in).explain(&error, false).await.to_string();
             assert!(err.contains(expected_hint), "provider={provider:?} err={err}");
             assert!(!err.contains("variáveis do agente"), "{err}");
-            assert_eq!(state.last_rpc_error_code, Some(-32000));
         }
 
         // Structured authRequired flag and specific auth phrases receive hints;
@@ -3041,26 +3418,8 @@ mod tests {
             json!({"code": -32000, "message": "Invalid api_key"}),
             json!({"code": -32000, "message": "Auth required"}),
         ] {
-            let conn = Connection {
-                state: Mutex::default(),
-                cwd: PathBuf::new(),
-                provider: AgentProvider::ClaudeCode,
-                area: Mode::Code,
-                target_mode: None,
-                manual_write_guard: false,
-                signs_in: false,
-                secrets: Vec::new(),
-                stdin_tx: mpsc::unbounded_channel().0,
-                emit: Arc::new(|_| {}),
-            };
-            let (tx, mut rx) = oneshot::channel();
-            let mut state = State {
-                next_id: 9,
-                pending: Some(tx),
-                ..Default::default()
-            };
-            conn.on_response(&mut state, json!({"id": 9, "error": error}));
-            let err = rx.try_recv().unwrap().unwrap_err().to_string();
+            let conn = connection(AgentProvider::ClaudeCode, false);
+            let err = conn.explain(&error, false).await.to_string();
             assert!(err.contains("claude login"), "error={error} err={err}");
         }
 
@@ -3070,28 +3429,9 @@ mod tests {
             json!({"code": -32000, "message": "authority mismatch"}),
             json!({"code": -32000, "message": "rate limit exceeded"}),
         ] {
-            let conn = Connection {
-                state: Mutex::default(),
-                cwd: PathBuf::new(),
-                provider: AgentProvider::ClaudeCode,
-                area: Mode::Code,
-                target_mode: None,
-                manual_write_guard: false,
-                signs_in: false,
-                secrets: Vec::new(),
-                stdin_tx: mpsc::unbounded_channel().0,
-                emit: Arc::new(|_| {}),
-            };
-            let (tx, mut rx) = oneshot::channel();
-            let mut state = State {
-                next_id: 11,
-                pending: Some(tx),
-                ..Default::default()
-            };
-            conn.on_response(&mut state, json!({"id": 11, "error": error}));
-            let err = rx.try_recv().unwrap().unwrap_err().to_string();
+            let conn = connection(AgentProvider::ClaudeCode, false);
+            let err = conn.explain(&error, false).await.to_string();
             assert!(!err.contains("claude login"), "error={error} err={err}");
-            assert_eq!(state.last_rpc_error_code, Some(-32000));
         }
     }
 }

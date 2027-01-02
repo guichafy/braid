@@ -11,6 +11,10 @@ export interface Turn {
   id: string;
   mode: AgentMode;
   request: string;
+  /** What the person wrote to the agent during the request. */
+  steers?: string[];
+  /** How many went with the request. They are not kept. */
+  images?: number | null;
   /** Absent in general requests and in chats saved before it existed. */
   taskKind?: AgentTaskKind | null;
   target: Target | null;
@@ -43,6 +47,7 @@ export function resumeBlock(turn: Turn, current: {
   mock: boolean;
   targetAvailable: boolean;
   hasPrivateContext: boolean;
+  hasImages: boolean;
   hasReference: boolean;
 }) {
   if (turn.mode !== current.mode || turn.mock !== current.mock) return "Volte ao agente original para retomar.";
@@ -53,6 +58,9 @@ export function resumeBlock(turn: Turn, current: {
   if (turn.target && !current.targetAvailable) return "A camada original não está disponível. Escolha outra em um novo pedido.";
   if (!current.hasPrivateContext && turn.request.includes(CONTEXT_HEADER)) {
     return "A versão original dos anexos não está disponível. Anexe o contexto em um novo pedido.";
+  }
+  if (!current.hasImages && turn.images) {
+    return "As imagens originais não estão disponíveis. Anexe-as em um novo pedido.";
   }
   if (!current.hasReference && turn.taskKind === "design_diff") {
     return "A referência visual original não está disponível. Faça uma nova comparação.";
@@ -207,6 +215,7 @@ export function buildHistoryContext(turns: Turn[], maxChars = 6000): string {
       ? `[Turno ${i + 1} · Alvo: ${clampText(turn.target.name, 80)}]`
       : `[Turno ${i + 1}]`;
     const lines = [header, `Usuário: ${clampText(turn.request, 600)}`];
+    for (const steer of turn.steers ?? []) lines.push(`Usuário, durante o pedido: ${clampText(steer, 300)}`);
     const prose = responseText(turn.response);
     if (prose) {
       lines.push(`Assistente: ${clampText(prose, 800)}`);

@@ -106,6 +106,8 @@ jobs:
         run: cargo build --manifest-path src-tauri/Cargo.toml --locked --lib
       - name: Testar o cofre em memória
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib isolated_keyring_round_trip
+      - name: Encerrar os processos do agente
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib acp::process
 
   template:
     runs-on: macos-15

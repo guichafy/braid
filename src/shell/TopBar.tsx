@@ -47,6 +47,7 @@ interface TopBarProps {
 
 function agentStatus(agent: AgentController) {
   if (agent.permissions.length) return "Permissão";
+  if (agent.questions.length) return "Pergunta";
   if (agent.busy) return "Em execução";
   if (agent.session.connected) return "Agente conectado";
   return "";
@@ -90,7 +91,8 @@ export function TopBar({
     { id: "canvas", label: "Canvas", status: agentStatus(canvas) },
     { id: "code", label: "Projeto", status: agentStatus(code) },
   ] as const;
-  const activity = views.find((view) => view.status === "Permissão")
+  const waits = (status: string) => status === "Permissão" || status === "Pergunta";
+  const activity = views.find((view) => waits(view.status))
     ?? views.find((view) => view.status === "Em execução")
     ?? views.find((view) => view.id === activeTab && view.status);
   const agentBusy = canvas.busy || code.busy;
@@ -240,7 +242,7 @@ export function TopBar({
           </select>
           {activity && (
             <span id="view-activity"
-              className={`pointer-events-none absolute right-0 top-1 size-2 rounded-full ${activity.status === "Permissão" ? "bg-warning" :
+              className={`pointer-events-none absolute right-0 top-1 size-2 rounded-full ${waits(activity.status) ? "bg-warning" :
                 activity.status === "Em execução" ? "motion-safe:animate-pulse bg-accent" : "bg-success"}`}>
               <span className="sr-only">{activity.label} · {activity.status}</span>
             </span>

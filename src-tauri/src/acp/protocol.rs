@@ -140,6 +140,15 @@ pub struct AcpSessionInfo {
     /// Names for the retry card. These servers were never sent to the agent.
     #[serde(default)]
     pub missing_node: Vec<String>,
+    /// Takes what the person writes during a request.
+    #[serde(default)]
+    pub steering: bool,
+    /// The conversation goes on where the agent left it, and not in a new session.
+    #[serde(default)]
+    pub resumed: bool,
+    /// To go on with this session later, as in `Resume::key`. `None` when the agent cannot.
+    #[serde(default)]
+    pub resume_key: Option<String>,
     #[serde(default)]
     pub details: Box<super::details::SessionDetails>,
 }
@@ -207,6 +216,17 @@ pub enum AcpUiEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         full_function: Option<String>,
         options: Vec<PermissionOption>,
+    },
+    /// The agent waits for the answers, or for the person to skip them.
+    Question {
+        request_id: String,
+        session_id: String,
+        message: String,
+        fields: Vec<super::question::Field>,
+    },
+    /// The agent does not wait anymore for the answer to a permission or a question.
+    RequestWithdrawn {
+        request_id: String,
     },
     FileWritten {
         path: String,

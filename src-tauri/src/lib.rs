@@ -18,8 +18,10 @@ pub mod workspace;
 use crate::acp::adapter::AdapterInstaller;
 use crate::acp::client::{AcpClientManager, EventEmitter, SessionServers};
 use crate::acp::config_store::{AdapterTrustStore, ConfigStore};
+use crate::acp::images::Image;
 use crate::acp::protocol::{AcpHarnessConfig, AcpSessionInfo, AcpUiEvent};
 use crate::acp::providers::{self, DetectedAgent};
+use crate::acp::resume::Resume;
 use crate::acp::skills;
 use crate::acp::turn::{self as agent_turn, Mode};
 use crate::browser::{code_browser, visual_review};
@@ -195,9 +197,11 @@ impl ManagedAppState {
     async fn reset_sessions(&self) {
         self.registry_preview.clear();
         self.reviews.clear();
-        self.design.disconnect().await;
-        self.presentation.disconnect().await;
-        self.code.disconnect().await;
+        tokio::join!(
+            self.design.disconnect(),
+            self.presentation.disconnect(),
+            self.code.disconnect()
+        );
         *self.preview.lock().await = None;
     }
 }
@@ -1413,9 +1417,11 @@ async fn update_acp_config(
         state.reset_sessions().await;
     } else if reconnect {
         // Keep the same preview and MCP endpoint across a permissions-only change.
-        state.design.disconnect().await;
-        state.presentation.disconnect().await;
-        state.code.disconnect().await;
+        tokio::join!(
+            state.design.disconnect(),
+            state.presentation.disconnect(),
+            state.code.disconnect()
+        );
     }
     let mut ws = state.workspace.lock();
     ws.acp_config = config.clone();
@@ -1559,6 +1565,7 @@ async fn acp_inventory(
 async fn acp_connect(
     mode: Mode,
     accepted_devin: Option<String>,
+    resume: Option<Resume>,
     read_only: Option<bool>,
     disable_mcp: Option<bool>,
     app: AppHandle,
@@ -1572,6 +1579,7 @@ async fn acp_connect(
         &state,
         mode,
         accepted_devin,
+        resume,
         &trust,
         emitter,
         read_only.unwrap_or_default(),
@@ -1585,17 +1593,20 @@ async fn connect(
     state: &ManagedAppState,
     mode: Mode,
     accepted_devin: Option<String>,
+    resume: Option<Resume>,
     trust: &AdapterTrustStore,
     emitter: EventEmitter,
 ) -> AppResult<AcpSessionInfo> {
-    connect_with_profile(state, mode, accepted_devin, trust, emitter, false, false).await
+    connect_with_profile(state, mode, accepted_devin, resume, trust, emitter, false, false).await
 }
 
 /// The whole connection, apart from the window, so that tests can drive it with a scripted agent.
+#[allow(clippy::too_many_arguments)]
 async fn connect_with_profile(
     state: &ManagedAppState,
     mode: Mode,
     accepted_devin: Option<String>,
+    resume: Option<Resume>,
     trust: &AdapterTrustStore,
     emitter: EventEmitter,
     read_only: bool,
@@ -1624,6 +1635,8 @@ async fn connect_with_profile(
         review_only,
         npx: (state.npx)(Some(&cwd)),
         accepted_devin,
+        resume,
+        questions: true,
         task: state.workspace.lock().task.is_some(),
         ..Default::default()
     };
@@ -1676,7 +1689,8 @@ async fn connect_with_profile(
 #[tauri::command]
 async fn acp_disconnect(mode: Mode, state: State<'_, ManagedAppState>) -> AppResult<()> {
     let _turn = state.reserve_turn()?;
-    state.client(mode).disconnect().await;
+    // The next connection waits for the agent to end.
+    state.client(mode).close();
     Ok(())
 }
 
@@ -1700,6 +1714,7 @@ impl Drop for PrototypeAccess<'_> {
 async fn acp_send_prompt(
     mode: agent_turn::Mode,
     prompt: String,
+    images: Option<Vec<Image>>,
     attach_frame_doc_id: Option<String>,
     attach_frame_node_id: Option<String>,
     visual_reference: Option<visual_review::Reference>,
@@ -1717,6 +1732,7 @@ async fn acp_send_prompt(
         &state,
         mode,
         prompt,
+        images.unwrap_or_default(),
         attach_frame_doc_id,
         attach_frame_node_id,
         visual_reference,
@@ -1740,6 +1756,7 @@ async fn send_prompt(
     state: &ManagedAppState,
     mode: agent_turn::Mode,
     prompt: String,
+    images: Vec<Image>,
     attach_frame_doc_id: Option<String>,
     attach_frame_node_id: Option<String>,
     visual_reference: Option<visual_review::Reference>,
@@ -1762,6 +1779,9 @@ async fn send_prompt(
     let cancel = state.client(mode).cancellation();
     let _worktree = workspace::task::windows::lock_turn(state)?;
     let session = state.client(mode).status().await;
+    if !session.connected {
+        return Err(AppError::SessionGone);
+    }
     let review_only = state.client(mode).review_only();
     let design = mode != agent_turn::Mode::Code;
     let token_task = match task_kind.as_deref() {
@@ -1795,8 +1815,7 @@ async fn send_prompt(
             .as_deref()
             .ok_or_else(|| AppError::InvalidInput("Selecione um repositório alvo.".into()))?;
         let repo_path = repo.to_path_buf();
-        if !session.connected
-            || repo.canonicalize()? != std::path::Path::new(&session.cwd)
+        if repo.canonicalize()? != std::path::Path::new(&session.cwd)
             || ws.acp_config.use_mock_agent != session.is_mock
         {
             return Err(AppError::Acp("Reconecte o agente ao projeto atual.".into()));
@@ -2055,7 +2074,7 @@ async fn send_prompt(
         .map(|r| state.visual_gate.start(r.clone()));
     let result = state
         .client(mode)
-        .send_prepared_prompt(enriched_prompt, emitter, &cancel)
+        .send_prepared_prompt(enriched_prompt, images, emitter, &cancel)
         .await;
     drop(access);
     drop(prototype);
@@ -2100,6 +2119,8 @@ async fn send_prompt(
             .is_some_and(|f| f.request.is_some() || f.warning.is_some());
     let result = match result {
         Ok(result) => result,
+        // Nobody read the request, and it goes again in another session.
+        Err(AppError::SessionGone) => return Err(AppError::SessionGone),
         Err(error) if told => {
             warnings.push(error.to_string());
             serde_json::json!({"stopReason":"error","braid":{"completedTools":0,"failedTools":1,"filesWritten":[]}})
@@ -2182,6 +2203,23 @@ async fn cancel_turn(state: &ManagedAppState, mode: Mode) -> AppResult<()> {
         state.prototype.lock().take();
     }
     state.client(mode).cancel_turn().await
+}
+
+/// Adds to the request in progress what the person wrote meanwhile. `false` when it ended before.
+#[tauri::command]
+async fn acp_steer(mode: Mode, text: String, state: State<'_, ManagedAppState>) -> AppResult<bool> {
+    state.client(mode).steer(text).await
+}
+
+/// Without an `answer`, the person skips the question.
+#[tauri::command]
+fn acp_answer_question(
+    mode: Mode,
+    request_id: String,
+    answer: Option<serde_json::Map<String, Value>>,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<()> {
+    state.client(mode).answer_question(&request_id, answer)
 }
 
 #[tauri::command]
@@ -2537,6 +2575,8 @@ pub fn run() {
             acp_send_prompt,
             acp_cancel_turn,
             acp_respond_permission,
+            acp_steer,
+            acp_answer_question,
             acp_set_config_option,
             acp::chat_history::list_chat_history,
             acp::chat_history::load_chat_thread,

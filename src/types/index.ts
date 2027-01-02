@@ -1112,6 +1112,12 @@ export interface AcpSessionInfo {
   failed: string[];
   /** MCP names left out before startup because Node.js was unavailable. */
   missingNode?: string[];
+  /** Takes what the person writes during a request. */
+  steering?: boolean;
+  /** The conversation goes on where the agent left it. */
+  resumed?: boolean;
+  /** To go on with this session later. Absent when the agent cannot. */
+  resumeKey?: string | null;
   details: {
     options: AcpSetting[];
     /** `sent` marks a skill that Braid sent. */
@@ -1120,7 +1126,44 @@ export interface AcpSessionInfo {
     capabilities: string[];
     mcpTools: string[];
     usage: { used: number; size: number } | null;
+    /** How much of the account is used, when the agent tells. */
+    quota?: { label: string | null; meters: QuotaMeter[] }[] | null;
   };
+}
+
+export interface QuotaMeter {
+  label: string | null;
+  usedPercent: number | null;
+  remaining: number | null;
+  unit: string | null;
+  resetsAt: string | null;
+  status: string | null;
+}
+
+/** What opens the session of a saved conversation again. */
+export interface SavedSession {
+  id: string;
+  key: string;
+}
+
+export interface QuestionField {
+  key: string;
+  title: string | null;
+  description: string | null;
+  kind: "text" | "number" | "integer" | "boolean" | "one" | "many";
+  options: { value: string; title: string; description: string | null }[];
+  required: boolean;
+  /** Goes with the answer to the field before it, or takes its place. */
+  note: boolean;
+  secret: boolean;
+}
+
+export type QuestionAnswer = Record<string, string | number | boolean | string[]>;
+
+export interface PromptImage {
+  mimeType: string;
+  /** In base64. */
+  data: string;
 }
 
 export interface AcpConfigOptionUpdate {
@@ -1161,6 +1204,9 @@ export type AcpUiEvent =
       full_function?: string | null;
       options: PermissionOption[];
     }
+  | { eventType: "question"; request_id: string; session_id: string; message: string; fields: QuestionField[] }
+  /** The agent does not wait anymore for the answer to a permission or a question. */
+  | { eventType: "request_withdrawn"; request_id: string }
   | { eventType: "file_written"; path: string; bytes: number }
   | { eventType: "turn_completed"; session_id: string; stop_reason: string }
   | { eventType: "raw_wire_log"; direction: string; payload: string }
@@ -1872,6 +1918,8 @@ export interface ChatTurn {
   id: string;
   mode: AgentMode;
   request: string;
+  steers?: string[];
+  images?: number | null;
   taskKind?: AgentTaskKind | null;
   target: ChatTarget | null;
   mock: boolean;
@@ -1890,6 +1938,7 @@ export interface ChatThread {
   createdAt: string;
   updatedAt: string;
   taskKind?: AgentTaskKind | null;
+  session?: SavedSession | null;
   turns: ChatTurn[];
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Plug, RefreshCw, Settings2 } from "lucide-react";
-import type { AcpHarnessConfig, AcpSessionInfo, AcpSetting, AgentInventory, AgentProvider } from "../types";
+import type { AcpHarnessConfig, AcpSessionInfo, AcpSetting, AgentInventory, AgentProvider, QuotaMeter } from "../types";
 import { api } from "../lib/tauri";
 import { agentDisplayName, DEVIN_NOT_ASKED, isDevinRepository, PROVIDERS, supportsLocalInventory } from "./providers";
 import {
@@ -10,6 +10,8 @@ import {
   hasModelArg,
   isSkillCommand,
   launchOptions,
+  limitGroup,
+  limitName,
   modelWithLevel,
   modelOption,
   permissionModesFor,
@@ -239,6 +241,26 @@ interface SessionProps extends Props {
   projectSkills: string[] | null;
 }
 
+function Limit({ meter }: { meter: QuotaMeter }) {
+  const { label, usedPercent, remaining, unit, resetsAt, status } = meter;
+  const name = limitName(label, unit);
+  const renewal = resetsAt && new Date(resetsAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return (
+    <>
+      <div className="session-line mt-2">
+        {name}
+        <strong className={status === "exceeded" || status === "warning" ? "text-warning" : undefined}>
+          {usedPercent != null ? `${Math.round(usedPercent)}% usado`
+            : remaining != null ? `${remaining.toLocaleString("pt-BR")} restantes`
+              : status === "exceeded" ? "Atingido" : "Não informado"}
+        </strong>
+      </div>
+      {usedPercent != null && <meter aria-label={name} min={0} max={100} value={usedPercent} />}
+      {renewal && <small>Renova em {renewal}</small>}
+    </>
+  );
+}
+
 export function SessionPanel({
   session,
   config,
@@ -285,6 +307,20 @@ export function SessionPanel({
             )}
             <small>{mock ? "O simulador não usa tokens." : context?.label ?? "O agente ainda não informou o tamanho nem o uso."}</small>
           </section>
+          {!!details.quota?.length && (
+            <section aria-label="Limites de uso">
+              <h3>Limites de uso</h3>
+              {details.quota.map((pool, index) => {
+                const group = limitGroup(pool.label);
+                return (
+                  <div key={index}>
+                    {group && <small className="mt-3">{group}</small>}
+                    {pool.meters.map((meter, index) => <Limit key={index} meter={meter} />)}
+                  </div>
+                );
+              })}
+            </section>
+          )}
           <section>
             <h3>Opções da sessão</h3>
             {options.length ? (

@@ -44,7 +44,7 @@ fn stdio_fixture() {
             return;
         }
         if let Ok(
-            script @ ("refuse-prompt" | "answer-prompt" | "empty-prompt" | "wait-for-cancel"
+            script @ ("refuse-prompt" | "session-gone" | "answer-prompt" | "empty-prompt" | "wait-for-cancel"
             | "write-and-fail" | "answer-with-commit-block" | "break-and-answer"
             | "break-and-fail"),
         ) = std::env::var("BRAID_TEST_STDIO").as_deref()
@@ -77,6 +77,8 @@ fn stdio_fixture() {
                     println!("{}", json!({"id":id,"result":{"stopReason":"end_turn"}}));
                 } else if matches!(script, "refuse-prompt" | "write-and-fail" | "break-and-fail") {
                     println!("{}", json!({"id":id,"error":{"code":-32000,"message":"scripted failure"}}));
+                } else if script == "session-gone" {
+                    println!("{}", json!({"id":id,"error":{"code":-32002,"message":"Resource not found"}}));
                 } else if script == "empty-prompt" {
                     let update = |update| println!("{}", json!({"method":"session/update","params":{"sessionId":"session","update":update}}));
                     let thought = || json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"PRIVATE THOUGHT"}});
@@ -814,6 +816,7 @@ async fn streamed_preview_permission_and_turn_results_roundtrip() {
         let cancelled = client
             .send_prepared_prompt(
                 "Audite a seleção sem editar arquivos.".to_string(),
+                Vec::new(),
                 emit.clone(),
                 &preparation,
             )
@@ -2019,6 +2022,7 @@ async fn review_only_rejects_writes_and_permissions_without_changing_the_chat_ar
             &state,
             mode,
             None,
+            None,
             &trust,
             emit.clone(),
             read_only,
@@ -2053,6 +2057,7 @@ async fn review_only_rejects_writes_and_permissions_without_changing_the_chat_ar
                 &state,
                 mode,
                 "check-review-only".into(),
+                Vec::new(),
                 None,
                 None,
                 None,
@@ -2532,7 +2537,7 @@ async fn devin_gets_the_instructions_only_in_the_first_prompt() {
     let emit: EventEmitter = Arc::new(|_| {});
     let cancelled = agent
         .client
-        .send_prepared_prompt("never".into(), emit.clone(), &preparation);
+        .send_prepared_prompt("never".into(), Vec::new(), emit.clone(), &preparation);
     assert_eq!(cancelled.await.unwrap()["stopReason"], "cancelled");
 
     for text in ["one", "two"] {

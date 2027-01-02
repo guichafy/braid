@@ -22,7 +22,7 @@ export function changedFiles(cwd = process.cwd()) {
   return [...files];
 }
 
-const agentSpecs = ["chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server", "tasks"];
+const agentSpecs = ["agent-session", "chat-history", "code-ux", "commands", "plugins", "run-project", "dev-server", "tasks"];
 
 // First match wins. Some Studio inputs are embedded in Rust too.
 const areas = [

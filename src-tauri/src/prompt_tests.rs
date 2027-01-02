@@ -53,7 +53,7 @@ async fn ask_as(
     state: Arc<ManagedAppState>,
     emitter: EventEmitter,
 ) -> AppResult<Value> {
-    let prompt = send_prompt(&state, mode, "Crie um botão".into(), None, None, None, None, None, Reach::Selection, emitter);
+    let prompt = send_prompt(&state, mode, "Crie um botão".into(), Vec::new(), None, None, None, None, None, Reach::Selection, emitter);
     timeout(Duration::from_secs(20), prompt).await.expect("the request never ended")
 }
 
@@ -103,6 +103,7 @@ async fn the_canvas_chat_analyzes_tokens_without_editing_and_refuses_to_configur
                 &state,
                 Mode::Design,
                 "Analise os tokens".into(),
+                Vec::new(),
                 None,
                 None,
                 None,
@@ -330,7 +331,7 @@ async fn a_token_request_returns_what_the_agent_was_shown() {
     std::fs::write(repo.path().join("theme.css"), ":root { --brand: #FFFFFF; }").unwrap();
     let state = connected_as(Mode::Code, "answer-prompt", repo.path()).await;
     let kind = Some("tokens_suggest".into());
-    let answer = send_prompt(&state, Mode::Code, "Analise".into(), None, None, None, kind, None, Reach::Selection, silent()).await.unwrap();
+    let answer = send_prompt(&state, Mode::Code, "Analise".into(), Vec::new(), None, None, None, kind, None, Reach::Selection, silent()).await.unwrap();
     assert_eq!(answer["tokenBaseline"]["targetFiles"], serde_json::json!(["theme.css"]));
     state.code.disconnect().await;
 }
@@ -352,6 +353,7 @@ async fn the_reach_of_the_prototype_lasts_as_long_as_the_request_of_code() {
                 &state,
                 mode,
                 "Implemente".into(),
+                Vec::new(),
                 doc,
                 node,
                 None,
@@ -434,4 +436,19 @@ fn the_input_of_an_answer_counts_what_came_from_the_cache() {
     );
     assert_eq!(input(serde_json::json!({"cachedReadTokens":40_000})), None);
     assert_eq!(input(serde_json::json!(null)), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_found_no_session_is_refused_and_not_told_as_an_answer() {
+    let repo = tempfile::tempdir().unwrap();
+    // With a restore point, any other failure is a warning in the answer.
+    std::fs::write(repo.path().join(".git"), b"linked marker").unwrap();
+    let state = connected_as(Mode::Code, "session-gone", repo.path()).await;
+    for _ in 0..2 {
+        let refused = ask_as(Mode::Code, state.clone(), silent()).await;
+        assert!(matches!(refused, Err(AppError::SessionGone)), "{refused:?}");
+        assert!(!state.code.status().await.connected);
+        assert!(idle(&state));
+    }
+    workspace::iteration::clear_test_checkpoints(repo.path());
 }

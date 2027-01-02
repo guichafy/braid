@@ -28,6 +28,7 @@
     "fixtures:figma": "cargo run --manifest-path src-tauri/Cargo.toml --locked --example generate_figma_fixtures",
     "test:studio": "pnpm run build && playwright test --config tests/studio/playwright.config.mjs",
     "test:browser": "cargo test --locked --manifest-path src-tauri/Cargo.toml --features integration-inputs --lib browser::tests::chrome_ -- --ignored",
+    "test:agents": "cargo test --locked --manifest-path src-tauri/Cargo.toml --features integration-inputs --lib acp::contract -- --ignored",
     "test:fast-refresh": "cargo test --locked --manifest-path src-tauri/Cargo.toml --features integration-inputs --lib fast_refresh::tests::setup_and_edit_a_live_react_component -- --ignored --nocapture",
     "test:template": "cargo test --locked --manifest-path src-tauri/Cargo.toml --features integration-inputs --lib web_app::tests::generated_apps_install_build_and_run -- --ignored --nocapture",
     "clean:worktrees": "node scripts/clean-worktrees.mjs",

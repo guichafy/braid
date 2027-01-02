@@ -385,7 +385,7 @@ export default function App() {
   const taskWait = waitFor && `${waitFor} para trocar de tarefa.`;
   const undoWait = agentsBlocked || (tasks.conflicts ? "Termine ou cancele a atualização para voltar um pedido."
     : waitFor && `${waitFor} para voltar um pedido.`);
-  const conflictsWait = code.permissions.length ? "O agente espera uma resposta sua na conversa." : waitFor && `${waitFor} para resolver os conflitos.`;
+  const conflictsWait = code.asks ? "O agente espera uma resposta sua na conversa." : waitFor && `${waitFor} para resolver os conflitos.`;
   // Since the project was entered, whatever was on screen: choosing where it already is counts too.
   const [chosen, setChosen] = useState(false);
   const moved = showProjects || chosen;
@@ -401,7 +401,7 @@ export default function App() {
   // The tasks are of the folder of a project. Without one, and in the copy of an experiment, there is only the conversation.
   const hasTasks = !!workspace?.targetRepoPath && workspace.targetRepoPath !== experiment;
   const inChat = !hasTasks || tasks.panel.view === "conversation" || !!agentPrefillPrompt;
-  const permissionPending = workspace?.task ? agents.some(agent => agent.permissions.length) : !!code.permissions.length;
+  const permissionPending = workspace?.task ? agents.some(agent => agent.asks) : !!code.asks;
   const inConflicts = !inChat && tasks.panel.view === "conflicts";
   const column = "flex min-h-0 flex-1 flex-col [&>.agent-chat]:flex-1";
   // Tokens belongs to Designer: its side panel is the Canvas chat, never the Code one.
@@ -412,7 +412,7 @@ export default function App() {
     showView("designer", { canvasPage: "tokens" });
   }
 
-  /** Tokens has the Canvas chat of its own, so a request for permission stays there. */
+  /** Tokens has the Canvas chat of its own, so a request for permission or an answer stays there. */
   function showCanvasPermission(page: CanvasPage) {
     if (page === "tokens") {
       setTokensChatOpen(true);
@@ -424,12 +424,12 @@ export default function App() {
 
   function showView(view: ProjectView, { canvasPage: nextCanvas, codePage: nextCode }: { canvasPage?: CanvasPage; codePage?: CodePage } = {}) {
     if (nextCanvas) setCanvasPage(nextCanvas);
-    if (view === "designer" && canvas.permissions.length) showCanvasPermission(nextCanvas ?? canvasPage);
+    if (view === "designer" && canvas.asks) showCanvasPermission(nextCanvas ?? canvasPage);
     if (view === "developer") {
-      // Componentes has no chat to answer a request for permission in.
+      // Componentes has no chat to answer the agent in.
       const page = nextCode ?? codePage;
-      setCodePage(code.permissions.length && page === "components" ? "browser" : page);
-      if (code.permissions.length) {
+      setCodePage(code.asks && page === "components" ? "browser" : page);
+      if (code.asks) {
         setChatCollapsed(false);
         if (activeTab !== "code" || page === "components") tasks.show({ view: "conversation" });
       }
@@ -458,25 +458,25 @@ export default function App() {
   }, [scope]);
 
   useEffect(() => {
-    if (canvas.permissions.length) {
+    if (canvas.asks) {
       if (workspace?.task || pickedAgent) {
         setPickedAgent("design");
         showConversation();
       }
       showCanvasPermission(canvasPage);
     }
-  }, [canvas.permissions.length]);
+  }, [canvas.asks]);
   useEffect(() => {
-    if (inTokens && canvas.permissions.length) setTokensChatOpen(true);
+    if (inTokens && canvas.asks) setTokensChatOpen(true);
   }, [inTokens]);
   useEffect(() => {
-    if (code.permissions.length) {
+    if (code.asks) {
       if (workspace?.task || pickedAgent) setPickedAgent("code");
       if (codePage === "components") setCodePage("browser");
       if (codePage === "components" || tasks.panel.view === "conflicts") tasks.show({ view: "conversation" });
       setChatCollapsed(false);
     }
-  }, [code.permissions.length]);
+  }, [code.asks]);
   /** Of the open folder: the one of the task, or the free one. */
   function showConversation() {
     setChatCollapsed(false);
@@ -496,12 +496,12 @@ export default function App() {
     setAttachment(null);
   }, [attachment]);
   useEffect(() => {
-    if (presentation.permissions.length) {
+    if (presentation.asks) {
       setPickedAgent("presentation");
       showConversation();
       if (activeTab === "canvas") showCanvasPermission("canvas");
     }
-  }, [presentation.permissions.length]);
+  }, [presentation.asks]);
 
   const refreshTokens = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -1458,7 +1458,7 @@ export default function App() {
     if (resetPreview) setProjectRevision((revision) => revision + 1);
     setWorkspace((prev) => (prev ? { ...prev, acpConfig: updated, detectedAgents } : prev));
     notify(reconnect && !resetPreview
-      ? "Permissões atualizadas. O agente usará uma nova sessão no próximo pedido."
+      ? "Permissões atualizadas. O novo modo vale a partir do próximo pedido."
       : "Configuração ACP atualizada.");
   };
 
@@ -1897,7 +1897,7 @@ export default function App() {
           onOpenDesignSystemsManager={() => setDesignSystemsOpen(true)}
           targetRepoPath={workspace?.targetRepoPath ?? null}
           task={workspace.task}
-          canvas={presentation.busy || presentation.permissions.length ? presentation : canvas}
+          canvas={presentation.busy || presentation.asks ? presentation : canvas}
           code={code}
           runProject={<RunProject controller={runner} devServer={devServer} notify={notify} />}
           developerNav={(
@@ -1978,7 +1978,7 @@ export default function App() {
             chatOnly={inTokens}
             tab={canvasSidebarTab}
             onTabChange={setCanvasSidebarTab}
-            needsPermission={!!canvas.permissions.length}
+            needsPermission={!!canvas.asks}
             layersOnly={taskCanvas}
             chat={freeCanvas && <div className="contents" ref={placeChat} />}
             documents={workspace.documents}

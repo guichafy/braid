@@ -1450,8 +1450,8 @@ export function CodeBrowser({
                     Com a seleção anexada em 1×, o agente recebe as diferenças visuais por camada.
                     {session.connected && (
                       <strong className="mt-2 block text-warning">
-                        Ao abrir, a sessão atual de Tarefas é encerrada. O chat fica visível, mas o agente se
-                        reconecta sem o contexto anterior no próximo pedido.
+                        Ao abrir, a sessão atual de Tarefas é encerrada. No próximo pedido, o agente se
+                        reconecta e continua a conversa.
                       </strong>
                     )}
                   </p>

@@ -35,7 +35,10 @@ import type {
   ChatSummary,
   ChatThread,
   ProjectSkill,
+  PromptImage,
   PrototypeReach,
+  QuestionAnswer,
+  SavedSession,
   VisualIssue,
   AcpSessionInfo,
   AcpUiEvent,
@@ -611,10 +614,17 @@ export const api = {
   acpSetConfigOption: (mode: AgentMode, configId: string, value: string | boolean) =>
     invoke<AcpConfigOptionUpdate>("acp_set_config_option", { mode, configId, value }),
   /** `acceptedDevin` is the hash of a `DevinRepository`, and only for this connection. */
-  acpConnect: (mode: AgentMode, acceptedDevin?: string, readOnly = false, disableMcp = false) =>
+  acpConnect: (
+    mode: AgentMode,
+    acceptedDevin?: string,
+    resume?: SavedSession | null,
+    readOnly = false,
+    disableMcp = false,
+  ) =>
     invoke<AcpSessionInfo>("acp_connect", {
       mode,
       ...(acceptedDevin && { acceptedDevin }),
+      ...(resume && { resume }),
       ...(readOnly && { readOnly }),
       ...(disableMcp && { disableMcp }),
     }),
@@ -635,6 +645,7 @@ export const api = {
     taskKind?: AgentTaskKind,
     historyContext?: string | null,
     prototypeReach?: PrototypeReach,
+    images?: PromptImage[],
   ) =>
     invoke<AgentResult>("acp_send_prompt", {
       mode,
@@ -645,7 +656,13 @@ export const api = {
       taskKind: taskKind ?? null,
       historyContext: historyContext ?? null,
       prototypeReach: prototypeReach ?? null,
+      images: images ?? null,
     }),
+  /** `false` when the request ended before, and then the text was not sent. */
+  acpSteer: (mode: AgentMode, text: string) => invoke<boolean>("acp_steer", { mode, text }),
+  /** `null` skips the question. */
+  acpAnswerQuestion: (mode: AgentMode, requestId: string, answer: QuestionAnswer | null) =>
+    invoke<void>("acp_answer_question", { mode, requestId, answer }),
   acpCancelTurn: (mode: AgentMode) => invoke<void>("acp_cancel_turn", { mode }),
   acpRespondPermission: (mode: AgentMode, requestId: string, optionId: string | null) =>
     invoke<void>("acp_respond_permission", { mode, requestId, optionId }),

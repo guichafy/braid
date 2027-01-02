@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isCodexSignIn, isDevinRepository } from "./providers";
+import { isCodexSignIn, isDevinRepository, isSessionGone } from "./providers";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { findLayer } from "../lib/layerTree";
-import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread, PrototypeReach, WorkspaceSnapshot } from "../types";
+import type {
+  AcpHarnessConfig, AcpSessionInfo, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread, PromptImage, PrototypeReach,
+  QuestionAnswer, SavedSession, WorkspaceSnapshot,
+} from "../types";
+import type { Attachment, Prepared } from "./requestContext";
 import { applyUpdate, buildHistoryContext, CANCELLED_BEFORE_SEND, deriveChatTitle, NO_ANSWER, recoveryStatus, resumeBlock, type Target, type Turn } from "./turn";
 import { plainError } from "./runProject";
 import { agentNames, readAccess, type Access } from "./AgentAccess";
@@ -14,6 +18,7 @@ import type { VisualReference } from "./visualReview";
 const INSTALLING = "Aguarde a instalação das dependências";
 
 type Permission = Extract<AcpUiEvent, { eventType: "permission_request" }>;
+type Question = Extract<AcpUiEvent, { eventType: "question" }>;
 type Wire = Extract<AcpUiEvent, { eventType: "raw_wire_log" }>;
 
 /** A new session that the person asked for with a choice about the items of the project, in the project and with the
@@ -29,6 +34,26 @@ interface ActiveChatMeta {
   title: string;
   createdAt: string;
   taskKind: AgentTaskKind | null;
+  /** The one that has the whole conversation. */
+  session?: SavedSession | null;
+}
+
+/** A request that waits for the one in progress. */
+export interface QueuedRequest {
+  id: string;
+  text: string;
+  target: Target | null;
+  reference?: VisualReference;
+  taskKind: AgentTaskKind;
+  images: PromptImage[];
+  attachments: Attachment[];
+}
+
+interface SendExtras {
+  /** What the attachments have, which the history does not keep. */
+  privateContext?: string;
+  images?: PromptImage[];
+  resuming?: boolean;
 }
 
 function upsertSummary(list: ChatSummary[], summary: ChatSummary): ChatSummary[] {
@@ -37,6 +62,11 @@ function upsertSummary(list: ChatSummary[], summary: ChatSummary): ChatSummary[]
   next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return next;
 }
+
+const newId = () => crypto.randomUUID?.() ?? String(Date.now());
+
+/** With a waiting text, so that none is lost. */
+export const joinTexts = (...texts: string[]) => texts.map((text) => text.trim()).filter(Boolean).join("\n\n");
 
 export function useAgent(
   mode: AgentMode,
@@ -54,6 +84,10 @@ export function useAgent(
   const [session, setSession] = useState(offline);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [queue, setQueue] = useState<QueuedRequest[]>([]);
+  /** The last request did not end well, and the next ones may depend on it. */
+  const [queuePaused, setQueuePaused] = useState(false);
   const [logs, setLogs] = useState<Wire[]>([]);
   const [phase, setPhase] = useState<"idle" | "connecting" | "installing" | "working" | "cancelling">("idle");
   const [thinking, setThinking] = useState(false);
@@ -80,29 +114,54 @@ export function useAgent(
   // One of another project or agent can still arrive here, after its choice is saved.
   const ownReconnection = reconnection?.scope === scope ? reconnection : null;
 
-  const active = useRef<{ id: string; sent: boolean; cancelled: boolean } | null>(null);
+  const active = useRef<{ id: string; sent: boolean; cancelled: boolean; stopping: boolean } | null>(null);
   // A receipt belongs to history. The actual payload only lives here for the latest request.
   const snapshot = useRef<{
     id: string;
     scope: string;
     reference?: VisualReference;
     privateContext?: string;
+    images: PromptImage[];
     reach?: PrototypeReach;
   } | null>(null);
   const sessionRevision = useRef(0);
   const turnsRef = useRef<Turn[]>([]);
   const activeMetaRef = useRef<ActiveChatMeta | null>(null);
   const needsHistoryContextRef = useRef(false);
-  const sessionConnectedRef = useRef(false);
+  const sessionRef = useRef(offline);
+  const queueRef = useRef<QueuedRequest[]>([]);
   const repoPathRef = useRef(repoPath);
-  repoPathRef.current = repoPath;
   // An answer about a conversation may arrive after another folder was opened, which has others.
   const projectRef = useRef(projectScope);
   const unsent = useRef(new Map<string, { text: string; taskKind: AgentTaskKind }>());
+  if (projectRef.current !== projectScope && queueRef.current.length) {
+    // Before the panel of the other folder starts, which can be this one again.
+    const folder = repoPathRef.current ?? "";
+    const draft = unsent.current.get(folder);
+    const text = joinTexts(draft?.text ?? "", ...queueRef.current.map((item) => item.text));
+    unsent.current.set(folder, { text, taskKind: draft?.taskKind ?? "general" });
+    changeQueue([]);
+  }
   projectRef.current = projectScope;
-  sessionConnectedRef.current = session.connected;
+  repoPathRef.current = repoPath;
 
   const busy = phase !== "idle" || (inTask && historyLoading && !activeChatId);
+
+  function changeQueue(next: QueuedRequest[]) {
+    queueRef.current = next;
+    setQueue(next);
+  }
+
+  /** What a request reads is always the last one, even before it is on the screen. */
+  const changeSession = useCallback((next: AcpSessionInfo) => {
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
+
+  const clearAsks = useCallback(() => {
+    setPermissions([]);
+    setQuestions([]);
+  }, []);
 
   const commitTurns = useCallback((updater: (prev: Turn[]) => Turn[]): Turn[] => {
     const next = updater(turnsRef.current);
@@ -124,9 +183,9 @@ export function useAgent(
     setActiveChatId(null);
     setActiveChatTitle("");
     commitTurns(() => []);
-    setPermissions([]);
+    clearAsks();
     setNeedsContext(false);
-  }, [commitTurns, setNeedsContext]);
+  }, [commitTurns, setNeedsContext, clearAsks]);
 
   const refreshHistory = useCallback(async () => {
     if (!isTauriRuntime() || !repoPathRef.current) {
@@ -150,6 +209,9 @@ export function useAgent(
         return;
       }
       const meta = activeMetaRef.current;
+      const { sessionId, resumeKey } = sessionRef.current;
+      // One that still waits for the summary does not have the conversation.
+      if (sessionId && resumeKey && !needsHistoryContextRef.current) meta.session = { id: sessionId, key: resumeKey };
       const project = projectRef.current;
       const thread: ChatThread = {
         id: meta.id,
@@ -158,6 +220,7 @@ export function useAgent(
         createdAt: meta.createdAt,
         updatedAt: new Date().toISOString(),
         taskKind: mode === "code" ? meta.taskKind : null,
+        session: meta.session,
         turns: nextTurns,
       };
       try {
@@ -202,8 +265,8 @@ export function useAgent(
   // Changing agent binary/args/mock clears transport logs without wiping the user's open chat.
   useEffect(() => {
     setLogs([]);
-    setPermissions([]);
-  }, [sessionScope]);
+    clearAsks();
+  }, [sessionScope, clearAsks]);
 
   useEffect(() => {
     setNeedsSignIn(false);
@@ -227,9 +290,9 @@ export function useAgent(
         case "session_changed":
         case "disconnected":
           sessionRevision.current++;
-          setSession((current) => sessionEvent(current, evt));
+          changeSession(sessionEvent(sessionRef.current, evt));
           if (evt.eventType === "disconnected") {
-            setPermissions([]);
+            clearAsks();
             if (active.current?.sent && !turnsRef.current.at(-1)?.result) {
               setCancelRequest(null);
               setNeedsVerification(true);
@@ -247,6 +310,13 @@ export function useAgent(
           break;
         case "permission_request":
           setPermissions((p) => [...p, evt]);
+          break;
+        case "question":
+          setQuestions((q) => [...q, evt]);
+          break;
+        case "request_withdrawn":
+          setPermissions((p) => p.filter((v) => v.request_id !== evt.request_id));
+          setQuestions((q) => q.filter((v) => v.request_id !== evt.request_id));
           break;
         case "error":
           notify(evt.message);
@@ -272,19 +342,28 @@ export function useAgent(
       .then(async () => {
         const revision = sessionRevision.current;
         const info = await api.acpStatus(mode);
-        if (!disposed && revision === sessionRevision.current) setSession(info);
+        if (!disposed && revision === sessionRevision.current) changeSession(info);
       })
       .catch((e) => notify(String(e)));
     return () => {
       disposed = true;
       void subscription.then((unlisten) => unlisten());
     };
-  }, [mode, notify, commitTurns, setNeedsContext]);
+  }, [mode, notify, commitTurns, setNeedsContext, changeSession, clearAsks]);
 
   async function respond(requestId: string, optionId: string | null) {
     try {
       await api.acpRespondPermission(mode, requestId, optionId);
       setPermissions((p) => p.filter((v) => v.request_id !== requestId));
+    } catch (err) {
+      notify(String(err));
+    }
+  }
+
+  async function answer(requestId: string, value: QuestionAnswer | null) {
+    try {
+      await api.acpAnswerQuestion(mode, requestId, value);
+      setQuestions((q) => q.filter((v) => v.request_id !== requestId));
     } catch (err) {
       notify(String(err));
     }
@@ -297,10 +376,10 @@ export function useAgent(
 
   async function saveAccess(next: Access) {
     if (active.current || busy) throw new Error("Aguarde o agente terminar.");
-    if (sessionConnectedRef.current) {
+    if (sessionRef.current.connected) {
       await api.acpDisconnect(mode);
       sessionRevision.current++;
-      setSession(offline);
+      changeSession(offline);
       setNeedsContext(turnsRef.current.length > 0);
     }
     localStorage.setItem(accessKey, JSON.stringify(next));
@@ -315,9 +394,11 @@ export function useAgent(
   async function connect(acceptedDevin?: string) {
     // The event channel can deliver newer session updates before invoke resolves.
     const revision = sessionRevision.current;
+    const chat = activeMetaRef.current;
+    const saved = chat?.session;
     let info;
     try {
-      info = await api.acpConnect(mode, acceptedDevin, access.readOnly, access.disableMcp);
+      info = await api.acpConnect(mode, acceptedDevin, saved, access.readOnly, access.disableMcp);
       setNeedsSignIn(false);
       setDevinRefusals(0);
     } catch (err) {
@@ -325,15 +406,28 @@ export function useAgent(
       noticeRefusal(err);
       throw err;
     }
-    if (revision === sessionRevision.current) setSession(info);
+    if (revision === sessionRevision.current) changeSession(info);
+    const current = activeMetaRef.current;
+    if (!current || current.id !== chat?.id) return;
+    if (info.resumed) {
+      setNeedsContext(false);
+      return;
+    }
+    current.session = null;
+    // Another session did not read any of it.
+    const conversation = turnsRef.current.some((turn) => turn.result || turn.response || turn.tools.length);
+    if (conversation) setNeedsContext(true);
+    if (conversation && saved) {
+      notify("A sessão desta conversa não pôde ser retomada, e o agente recebeu um resumo das mensagens anteriores.");
+    }
   }
 
   async function disconnectIfConnected() {
-    if (!sessionConnectedRef.current) return;
+    if (!sessionRef.current.connected) return;
     try {
       await api.acpDisconnect(mode);
       sessionRevision.current++;
-      setSession(offline);
+      changeSession(offline);
     } catch (err) {
       notify(String(err));
     }
@@ -349,7 +443,7 @@ export function useAgent(
       if (session.connected) {
         await api.acpDisconnect(mode);
         sessionRevision.current++;
-        setSession(offline);
+        changeSession(offline);
       }
       if (!session.connected || reconnect) await connect(acceptedDevin);
     } catch (err) {
@@ -404,13 +498,14 @@ export function useAgent(
         title: thread.title,
         createdAt: thread.createdAt,
         taskKind: thread.taskKind ?? null,
+        session: thread.session,
       };
       setActiveChatId(thread.id);
       setActiveChatTitle(thread.title);
       commitTurns(() => thread.turns);
       const last = thread.turns.at(-1);
       setNeedsVerification(!!last && !last.result && !last.error && !last.response);
-      setPermissions([]);
+      clearAsks();
       setNeedsContext(thread.turns.length > 0);
       return true;
     } catch (err) {
@@ -460,20 +555,38 @@ export function useAgent(
     mock: boolean,
     reference?: VisualReference,
     taskKind: AgentTaskKind = "general",
-    privateContext?: string,
-    resuming = false,
-    confirmed = false,
+    { confirmed = false, ...extras }: SendExtras & { confirmed?: boolean } = {},
   ): Promise<TurnOutcome> {
     if (!request.trim() || active.current || busy || needsVerification) return { kind: "waiting" };
-    if (!confirmed && !resuming && access.confirm && !access.readOnly && taskKind !== "tokens_suggest") {
+    if (!confirmed && !extras.resuming && access.confirm && !access.readOnly && taskKind !== "tokens_suggest") {
       if (!await confirmSend() || active.current || projectRef.current !== projectScope) return { kind: "cancelled" };
     }
-    const priorTurns = turnsRef.current;
-    const historyContext =
-      needsHistoryContextRef.current && priorTurns.length > 0
-        ? buildHistoryContext(priorTurns)
-        : null;
+    let done = false;
+    try {
+      const outcome = await deliver(request, target, mock, reference, taskKind, extras);
+      done = outcome.kind === "done";
+      return outcome;
+    } finally {
+      setQueuePaused(!done);
+      active.current = null;
+      setCancelRequest(null);
+      clearAsks();
+      setPhase("idle");
+      setThinking(false);
+      setStartedAt(null);
+    }
+  }
 
+  async function deliver(
+    request: string,
+    target: Target | null,
+    mock: boolean,
+    reference: VisualReference | undefined,
+    taskKind: AgentTaskKind,
+    { privateContext, images = [], resuming = false }: SendExtras,
+  ): Promise<TurnOutcome> {
+    const prompt = privateContext ? `${request}\n\n${privateContext}` : request;
+    const priorTurns = turnsRef.current;
     if (!activeMetaRef.current) {
       const now = new Date().toISOString();
       const chatId = crypto.randomUUID?.() ?? `chat-${Date.now()}`;
@@ -488,12 +601,12 @@ export function useAgent(
       setActiveChatTitle(title);
     }
 
-    const id = crypto.randomUUID?.() ?? String(Date.now());
-    const pending = { id, sent: false, cancelled: false };
+    const id = newId();
+    const pending = { id, sent: false, cancelled: false, stopping: false };
     const reach = mode !== "code" || !target ? undefined
       : resuming ? snapshot.current?.reach ?? "selection"
       : wholePrototype === target.docId ? "file" : "selection";
-    snapshot.current = { id, scope, reference, privateContext, reach };
+    snapshot.current = { id, scope, reference, privateContext, images, reach };
     active.current = pending;
     setThinking(false);
     setStartedAt(Date.now());
@@ -502,29 +615,50 @@ export function useAgent(
       {
         id, mode, request, target, mock, response: "", files: [], tools: [], plan: [], sentAt: Date.now(),
         ...(taskKind !== "general" ? { taskKind } : {}),
+        ...(images.length ? { images: images.length } : {}),
       },
     ]);
     void persistTurns(initialTurns);
 
     try {
-      if (!sessionConnectedRef.current) {
-        setPhase("connecting");
-        await connect();
-        if (pending.cancelled) return { kind: "cancelled" };
+      const attempt = async () => {
+        if (!sessionRef.current.connected) {
+          pending.sent = false;
+          setPhase("connecting");
+          await connect();
+          if (pending.cancelled) return null;
+          // If the app closes now, the conversation still knows its session.
+          void persistTurns(turnsRef.current);
+        }
+        pending.sent = true;
+        setPhase("working");
+        return api.acpSendPrompt(
+          mode,
+          resuming ? `Confira o trabalho já feito e continue apenas o que falta no pedido a seguir.\n\n${prompt}` : prompt,
+          target?.docId,
+          target?.nodeId,
+          reference,
+          taskKind,
+          needsHistoryContextRef.current && priorTurns.length > 0 ? buildHistoryContext(priorTurns) : null,
+          reach,
+          images.length ? images : undefined,
+        );
+      };
+      let result;
+      for (let tries = 0; result === undefined; tries++) {
+        try {
+          result = await attempt();
+        } catch (err) {
+          if (!isSessionGone(err)) throw err;
+          // Nobody read the request, so it goes again: to the same session, and then to a new one with the summary.
+          setNeedsVerification(false);
+          if (pending.stopping || tries === 2) throw err;
+          if (tries === 1 && activeMetaRef.current) activeMetaRef.current.session = null;
+          sessionRevision.current++;
+          changeSession(offline);
+        }
       }
-      pending.sent = true;
-      setPhase("working");
-      const prompt = privateContext ? `${request}\n\n${privateContext}` : request;
-      const result = await api.acpSendPrompt(
-        mode,
-        resuming ? `Confira o trabalho já feito e continue apenas o que falta no pedido a seguir.\n\n${prompt}` : prompt,
-        target?.docId,
-        target?.nodeId,
-        reference,
-        taskKind,
-        historyContext,
-        reach,
-      );
+      if (!result) return { kind: "cancelled" };
       setNeedsContext(false);
       setNeedsVerification(false);
       const completedTurns = commitTurns((t) =>
@@ -546,13 +680,6 @@ export function useAgent(
       await persistTurns(failedTurns);
       if (String(err).includes(INSTALLING)) return { kind: "waiting" };
       return { kind: "failed", message: String(err) };
-    } finally {
-      active.current = null;
-      setCancelRequest(null);
-      setPermissions([]);
-      setPhase("idle");
-      setThinking(false);
-      setStartedAt(null);
     }
   }
 
@@ -575,6 +702,7 @@ export function useAgent(
       targetAvailable: !target || !!findLayer(workspace.documents, target.docId, target.nodeId),
       hasReference: original?.id === turn.id && !!original.reference,
       hasPrivateContext: original?.id === turn.id && !!original.privateContext,
+      hasImages: original?.id === turn.id && !!original.images.length,
     });
   }
 
@@ -582,14 +710,53 @@ export function useAgent(
     if (active.current || projectRef.current !== projectScope || turnsRef.current.at(-1) !== turn ||
         !recoveryStatus(turn) || resumeProblem(turn, workspace)) return;
     const saved = snapshot.current?.id === turn.id ? snapshot.current : null;
-    void send(turn.request, turn.target, turn.mock, saved?.reference, turn.taskKind ?? "general", saved?.privateContext, true);
+    void send(turn.request, turn.target, turn.mock, saved?.reference, turn.taskKind ?? "general", {
+      privateContext: saved?.privateContext, images: saved?.images, resuming: true,
+    });
+  }
+
+  /** Adds a message to the request in progress. `false` when it did not go, and then it can be a request. */
+  async function steer(text: string): Promise<boolean> {
+    const id = active.current?.id;
+    try {
+      if (!(await api.acpSteer(mode, text))) return false;
+    } catch (err) {
+      notify(String(err));
+      return false;
+    }
+    commitTurns((t) => t.map((turn) => (turn.id === id ? { ...turn, steers: [...(turn.steers ?? []), text] } : turn)));
+    return true;
+  }
+
+  const enqueue = (item: Omit<QueuedRequest, "id">) => changeQueue([...queueRef.current, { ...item, id: newId() }]);
+  const unqueue = (id: string) => changeQueue(queueRef.current.filter((item) => item.id !== id));
+
+  async function steerQueued(item: QueuedRequest) {
+    // Out of the queue first: it could go as a request meanwhile.
+    unqueue(item.id);
+    if (!(await steer(item.text))) changeQueue([item, ...queueRef.current]);
+  }
+
+  /** The panel knows when nothing else has to end before it, and reads the attachments. */
+  function sendNext(item: QueuedRequest, mock: boolean, { request, privateContext }: Prepared) {
+    const [next, ...rest] = queueRef.current;
+    // It can leave the queue while its attachments are read.
+    if (next !== item || active.current || busy || needsVerification) return;
+    changeQueue(rest);
+    void send(request, next.target, mock, next.reference, next.taskKind, { privateContext, images: next.images, confirmed: true });
+  }
+
+  function takeQueue(): QueuedRequest[] {
+    const items = queueRef.current;
+    changeQueue([]);
+    return items;
   }
 
   async function setConfigOption(configId: string, value: string | boolean) {
     if (busy) return;
     const revision = sessionRevision.current;
     const update = await api.acpSetConfigOption(mode, configId, value);
-    if (revision === sessionRevision.current) setSession(update.session);
+    if (revision === sessionRevision.current) changeSession(update.session);
     if (update.config) onConfigChange?.(update.config);
   }
 
@@ -606,11 +773,13 @@ export function useAgent(
       await persistTurns(cancelledTurns);
       return;
     }
+    turn.stopping = true;
     try {
       await api.acpCancelTurn(mode);
-      if (active.current === turn) setPermissions([]);
+      if (active.current === turn) clearAsks();
     } catch (err) {
       notify(String(err));
+      turn.stopping = false;
       if (active.current === turn) setPhase("working");
     }
   }
@@ -623,6 +792,9 @@ export function useAgent(
     session,
     turns,
     permissions,
+    questions,
+    /** How many answers of the person the agent waits for. */
+    asks: permissions.length + questions.length,
     logs,
     busy,
     phase,
@@ -634,9 +806,22 @@ export function useAgent(
     activeChatId,
     activeChatTitle,
     needsHistoryContext,
+    /** The open conversation can go on in the session where it was, and not with its summary. */
+    resumable: !!activeMetaRef.current?.session,
     /** What was written and not sent, by folder. The panel starts over in each one. */
     unsent: unsent.current,
     respond,
+    answer,
+    queue,
+    queuePaused,
+    pauseQueue: () => setQueuePaused(true),
+    resumeQueue: () => setQueuePaused(false),
+    enqueue,
+    unqueue,
+    steer,
+    steerQueued,
+    sendNext,
+    takeQueue,
     toggleConnection: () => changeConnection(),
     /** A new session, with what the project has now. The caller shows why it failed. */
     reconnect: (onError: (err: unknown) => void) => changeConnection(true, { onError }),
