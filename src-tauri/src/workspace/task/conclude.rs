@@ -4,7 +4,7 @@
 use super::{
     finish::{
         above, beneath, commit_of, commit_of_reference, delete_file, draft_of, draft_on, found_at,
-        is_ancestor, left_behind, note_base, on_branch, unfinished, update,
+        is_ancestor, left_behind, note_base, on_branch, save, unfinished, update,
     },
     local_files::{self, is_equal, Left, Lost},
     start::undo,
@@ -951,7 +951,7 @@ fn conclude_in(
         }
         moved = left_behind(copy, &since);
     } else {
-        changes::commit(copy, "Save manual edits")?;
+        save(copy, &task, "Save manual edits")?;
     }
     let tip = copy.head()?;
     let parent = commit_of_reference(folder, &format!("refs/heads/{base}"))?;
