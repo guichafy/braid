@@ -39,8 +39,6 @@ pub(crate) enum Pushed {
 
 impl Git {
     /// Brings `branch` to the reference `into`, and gives its commit. `None`: it does not exist there.
-    // The connection, the base of a task and the sending of its branch will use both.
-    #[allow(dead_code)]
     pub(crate) fn fetch(
         &self,
         remote: &Remote,
@@ -73,7 +71,6 @@ impl Git {
     }
 
     /// Never forces. By address, so that no option of a named remote counts.
-    #[allow(dead_code)]
     pub(crate) fn push(&self, remote: &Remote, commit: &str, branch: &str) -> AppResult<Pushed> {
         // An empty one would delete the branch there, and a `+` would force it.
         if commit.is_empty() || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {

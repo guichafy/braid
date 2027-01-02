@@ -23,6 +23,8 @@ pub(crate) enum Refusal {
     SignIn,
     Forbidden(String),
     NotFound,
+    /// The repository has another name or owner now.
+    Moved,
     /// When to try again.
     Limit(DateTime<Utc>),
     Rejected(String),
@@ -51,7 +53,11 @@ impl Api {
         }
     }
 
-    /// `path` starts with `/`. An answer without a body is `Null`.
+    pub(crate) fn token(&self) -> &Token {
+        &self.token
+    }
+
+    /// `path` has no `/` at the start. An answer without a body is `Null`.
     pub(crate) async fn rest(
         &self,
         method: Method,
@@ -66,7 +72,7 @@ impl Api {
     #[allow(dead_code)]
     pub(crate) async fn graphql(&self, query: &str, variables: Value) -> Result<Value, Refusal> {
         let body = json!({ "query": query, "variables": variables });
-        let (headers, mut answer) = self.send(Method::POST, "/graphql", Some(body)).await?;
+        let (headers, mut answer) = self.send(Method::POST, "graphql", Some(body)).await?;
         if let Some(error) = answer["errors"].get(0) {
             let reason = self.reason(error);
             let limit = limit(&headers, &reason);
@@ -88,7 +94,7 @@ impl Api {
     ) -> Result<(HeaderMap, Value), Refusal> {
         let mut request = self
             .client
-            .request(method, format!("{}{path}", self.root))
+            .request(method, format!("{}/{path}", self.root))
             .bearer_auth(self.token.as_str())
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2026-03-10");
@@ -118,6 +124,7 @@ impl Api {
         Err(match status {
             StatusCode::UNAUTHORIZED => Refusal::SignIn,
             StatusCode::NOT_FOUND => Refusal::NotFound,
+            StatusCode::MOVED_PERMANENTLY => Refusal::Moved,
             StatusCode::FORBIDDEN => limit.map_or(Refusal::Forbidden(reason), Refusal::Limit),
             StatusCode::TOO_MANY_REQUESTS => Refusal::Limit(limit.unwrap_or_else(in_a_minute)),
             _ => Refusal::Rejected(reason),
@@ -164,6 +171,7 @@ impl From<Refusal> for AppError {
             Refusal::SignIn => "O GitHub não aceitou o login do GitHub CLI. Use gh auth login no terminal e tente de novo.".to_owned(),
             Refusal::Forbidden(why) => format!("Sua conta do GitHub não tem permissão para isto. Confira o acesso ao repositório e tente de novo. {why}").trim_end().to_owned(),
             Refusal::NotFound => "O GitHub não encontrou o que foi pedido, ou sua conta não tem acesso. Confira o repositório e a conta.".to_owned(),
+            Refusal::Moved => "O repositório mudou de nome ou de dono no GitHub. Escolha-o de novo com o endereço atual.".to_owned(),
             Refusal::Limit(when) => format!(
                 "Sua conta chegou ao limite de pedidos do GitHub. Tente de novo depois das {}.",
                 // Up to the next minute, because the seconds are not shown.
@@ -179,6 +187,7 @@ impl From<Refusal> for AppError {
 pub(super) mod tests {
     use super::*;
     use axum::body::Body;
+    use axum::http::Uri;
     use axum::response::{AppendHeaders, Redirect};
     use axum::routing::{any, post};
     use axum::{Json, Router};
@@ -209,7 +218,7 @@ pub(super) mod tests {
     }
 
     async fn refused(api: Api) -> Refusal {
-        api.rest(Method::GET, "/user", None).await.unwrap_err()
+        api.rest(Method::GET, "user", None).await.unwrap_err()
     }
 
     #[test]
@@ -251,15 +260,20 @@ pub(super) mod tests {
             .route("/user", any(seen))
             .route("/moved", any(|| async { Redirect::temporary("/user") }))
             .route("/empty", any(|| async { StatusCode::NO_CONTENT }))
-            .route("/page", any(|| async { "<html>" }));
+            .route("/page", any(|| async { "<html>" }))
+            .fallback(|uri: Uri| async move { Json(uri.path().to_owned()) });
         let api = serve(router).await;
         let get = |path| api.rest(Method::GET, path, None);
         assert_eq!(
-            get("/user").await,
+            get("user").await,
             Ok(json!(["Braid", format!("Bearer {TOKEN}"), "2026-03-10"]))
         );
-        assert_eq!(get("/empty").await, Ok(Value::Null));
-        for path in ["/moved", "/page"] {
+        // Not a part of the name of the server.
+        for path in [".evil.invalid/user", "@evil.invalid/user"] {
+            assert_eq!(get(path).await, Ok(json!(format!("/{path}"))));
+        }
+        assert_eq!(get("empty").await, Ok(Value::Null));
+        for path in ["moved", "page"] {
             assert_eq!(
                 get(path).await,
                 Err(Refusal::Rejected(String::new())),
@@ -290,6 +304,13 @@ pub(super) mod tests {
                 "Not allowed",
             ),
             (404, vec![], why, Refusal::NotFound, "Confira o repositório"),
+            (
+                301,
+                vec![("location", "/user")],
+                why,
+                Refusal::Moved,
+                "mudou de nome ou de dono",
+            ),
             (
                 403,
                 vec![NONE_LEFT, RESET],
@@ -430,7 +451,7 @@ pub(super) mod tests {
     async fn an_answer_past_the_limit_stops() {
         let fits = format!("\"{}\"", "a".repeat(8 * 1024 * 1024 - 2));
         let api = answering(200, &[], &fits).await;
-        assert!(api.rest(Method::GET, "/user", None).await.is_ok());
+        assert!(api.rest(Method::GET, "user", None).await.is_ok());
 
         // It has no end, so only who stops while reading gets here.
         let endless = || async {

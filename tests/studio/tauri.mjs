@@ -1680,6 +1680,13 @@ export function installTauri() {
         }
         case "github_account":
           return { kind: "missing" };
+        case "github_connection":
+        case "disconnect_github":
+          return null;
+        case "github_connect_offer":
+          return { remotes: [], name: "projeto", branch: "main", commits: 1, withheldInHistory: [], revision: "1" };
+        case "connect_github":
+          throw "Não encontrei o GitHub CLI. Instale-o por https://cli.github.com e tente de novo.";
         // The copy of an experiment has no tasks.
         case "list_tasks":
           return window.experiment ? [] : structuredClone((window.tasks ??= []).filter((task) => task.project === projectOfTasks()));

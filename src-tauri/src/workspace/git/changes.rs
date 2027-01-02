@@ -108,6 +108,30 @@ pub(crate) fn withheld_between(
     to: &str,
 ) -> AppResult<BTreeMap<String, String>> {
     let output = git.run(&["diff-tree", "-r", "-z", "--no-renames", from, to, "--"])?;
+    withheld_in(git, &output)
+}
+
+/// The files that any commit of the history of `commit` had and that a commit of Braid leaves out.
+pub(crate) fn withheld_in_history(git: &Git, commit: &str) -> AppResult<Vec<String>> {
+    let output = git.run(&[
+        // `push` sends the commit that a replacement hides.
+        "--no-replace-objects",
+        "log",
+        "--format=",
+        "--raw",
+        "-z",
+        "--root",
+        "--no-renames",
+        // What comes from the other parents is in their own commits.
+        "--diff-merges=first-parent",
+        commit,
+        "--",
+    ])?;
+    Ok(withheld_in(git, &output)?.into_keys().collect())
+}
+
+/// `output`: raw changes, separated by NUL.
+fn withheld_in(git: &Git, output: &[u8]) -> AppResult<BTreeMap<String, String>> {
     let mut fields = output.split(|byte| *byte == 0);
     let mut found = BTreeMap::new();
     while let (Some(info), Some(path)) = (fields.next(), fields.next()) {
@@ -1167,6 +1191,30 @@ mod tests {
         fs::write(project.root.join(".npmrc"), b"a=\xff\n").unwrap();
         let changes = pending(&project.open().unwrap()).unwrap();
         assert_eq!(changes.withheld, [".npmrc"]);
+    }
+
+    #[test]
+    fn nothing_in_the_repository_hides_a_file_of_its_history() {
+        let project = Project::new();
+        write(&project, ".env", "KEY=1");
+        write(&project, "a.pem", "key");
+        let git = project.open().unwrap();
+        commit_all(&git, "first");
+        git.run(&["mv", ".env", "env"]).unwrap();
+        commit_all(&git, "second");
+        let root = git.text(&["rev-parse", "HEAD~1"]).unwrap();
+        let clean = git.text(&["commit-tree", "HEAD^{tree}", "-m", "clean"]);
+        git.run(&["replace", &root, &clean.unwrap()]).unwrap();
+        for (key, value) in [
+            ("log.showRoot", "false"),
+            ("diff.renames", "copies"),
+            ("color.ui", "always"),
+            ("log.diffMerges", "off"),
+        ] {
+            git.run(&["config", key, value]).unwrap();
+            let found = withheld_in_history(&git, "HEAD").unwrap();
+            assert_eq!(found, [".env", "a.pem"], "{key}");
+        }
     }
 
     #[test]

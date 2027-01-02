@@ -194,7 +194,7 @@ fn restore(repo: &Path, storage: &Path, id: &str, confirmed: bool) -> AppResult<
     })
 }
 
-pub(super) async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     run: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
     tokio::task::spawn_blocking(run)

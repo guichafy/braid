@@ -53,8 +53,6 @@ impl Login {
 }
 
 /// Read from the GitHub CLI each time. `project`: a `gh` inside it is never run.
-// The connection of a project and the tasks with GitHub will call it.
-#[allow(dead_code)]
 pub(crate) async fn token(project: &Path) -> AppResult<Token> {
     login(&candidate_bin_dirs(), Some(project), WAIT, LIMIT)
         .await?
@@ -129,15 +127,19 @@ async fn login(
 }
 
 async fn signed_in(api: &Api) -> AppResult<Account> {
-    let answer = match api.rest(Method::GET, "/user", None).await {
-        Err(Refusal::SignIn) => return Ok(Account::SignedOut),
-        answer => answer?,
-    };
+    match user(api).await {
+        Err(Refusal::SignIn) => Ok(Account::SignedOut),
+        user => Ok(Account::Ready { user: user? }),
+    }
+}
+
+/// The login of the account.
+pub(super) async fn user(api: &Api) -> Result<String, Refusal> {
+    let answer = api.rest(Method::GET, "user", None).await?;
     let login = answer["login"].as_str().unwrap_or_default();
     // Only a name that can own a repository. `parse` also takes a whole address, which is not one.
     let repo = Repo::parse(&format!("{login}/x")).filter(|repo| repo.owner == login);
-    let user = repo.ok_or(Refusal::Rejected(String::new()))?.owner;
-    Ok(Account::Ready { user })
+    Ok(repo.ok_or(Refusal::Rejected(String::new()))?.owner)
 }
 
 #[cfg(all(test, unix))]

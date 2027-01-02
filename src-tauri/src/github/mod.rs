@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) mod account;
 pub(crate) mod api;
+pub(crate) mod connection;
 
 /// Checked names, so that an address made from them is always of github.com. Only `parse` makes one. Saved as
 /// `owner/name`.
@@ -47,8 +48,11 @@ impl Repo {
         })
     }
 
-    // Git will fetch from it and push to it.
-    #[allow(dead_code)]
+    /// Its path in the API.
+    pub(crate) fn path(&self) -> String {
+        format!("repos/{}/{}", self.owner, self.name)
+    }
+
     pub(crate) fn address(&self) -> String {
         format!("https://github.com/{}/{}.git", self.owner, self.name)
     }
