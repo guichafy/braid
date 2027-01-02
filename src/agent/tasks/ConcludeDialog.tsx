@@ -193,6 +193,9 @@ export function ConcludeDialog({ task, discard, unsent, onReview, onRecreate, on
         {over ? <p>A tarefa já foi {discard ? "descartada" : `concluída em “${base}”`}. Falta apagar a cópia do projeto que ela usava.</p>
           : discard ? <p>A cópia do projeto e a branch desta tarefa serão apagadas{nothing ? "" : ", com tudo o que está abaixo"}. A pasta do projeto não muda. A conversa da tarefa não abre mais, e não dá para desfazer.</p>
           : <>
+            <p aria-label="Integração local" className="break-all rounded-md bg-surface px-3 py-2 font-mono text-xs text-ink">
+              De {task.branch ?? task.title} → {base}
+            </p>
             {review.files.length
               ? <p>O resultado vira um commit na branch <strong>{base}</strong>, na pasta do projeto.</p>
               : <p>A tarefa não muda nenhum arquivo do projeto, e nenhum commit será feito.</p>}

@@ -531,7 +531,7 @@ test("Componentes keeps No projeto, Registries, Composições and Plugins, in th
   await expect(explorer(page)).toBeVisible();
 });
 
-test("Vínculos sits beside Tokens and shows nothing of the Code tools", async ({ page }) => {
+test("Vínculos sits beside Tokens and keeps project navigation available", async ({ page }) => {
   await setupColorProject(page);
   await button(page, "Abrir projeto").click();
   await openDeveloper(page, "app");
@@ -543,7 +543,7 @@ test("Vínculos sits beside Tokens and shows nothing of the Code tools", async (
   await expect(linksTab(page)).toHaveAttribute("aria-current", "page");
   await expect(viewSelect(page)).toHaveValue("canvas");
   await expect(page.getByRole("textbox", { name: "Nome ou padrão no Figma" })).toHaveValue("Button/Primary");
-  await expect(tools(page)).toBeHidden();
+  await expect(tools(page)).toBeVisible();
   await expect(page.getByRole("region", { name: "App local", exact: true })).toBeHidden();
   await expect(page.getByRole("region", { name: "Arquivos do repositório" })).toBeHidden();
   await expect(page.getByRole("region", { name: "Saída do servidor local" })).toBeHidden();

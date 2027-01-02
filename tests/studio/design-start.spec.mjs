@@ -126,10 +126,10 @@ test("the agent writes the screens one by one, after the install", async ({ page
   await page.evaluate(() => window.finishInstall());
   await expect(queue(page).getByRole("status")).toHaveText("Implementando 1 de 3 · Dashboard");
   await expect.poll(() => requests(page)).toEqual([["9:1", "src/pages/Dashboard.tsx"]]);
-  // With the queue above it, the conversation still ends at the bottom of its panel.
-  const panel = await page.getByRole("complementary", { name: "Assistente de implementação" }).boundingBox();
+  // With the queue above it, the composer still ends directly above the project tree.
+  const project = await page.getByRole("region", { name: "Arquivos do projeto" }).boundingBox();
   const composer = await page.getByRole("region", { name: "Chat de Tarefas" }).locator(".agent-compose").boundingBox();
-  expect(Math.round(panel.y + panel.height - composer.y - composer.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(Math.round(project.y - composer.y - composer.height))).toBeLessThanOrEqual(1);
   await page.evaluate(() => { window.replyHold = null; window.finishReply(); });
   await expect(queue(page).getByRole("status")).toHaveText("3 telas enviadas ao agente");
   expect(await requests(page)).toEqual([["9:1", "src/pages/Dashboard.tsx"], ["9:2", "src/pages/Tables.tsx"], ["9:3", "src/pages/SignIn.tsx"]]);

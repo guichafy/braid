@@ -14,7 +14,7 @@ use crate::{
         git::Git,
         iteration::{blocking, private},
         on_disk,
-        project::{add_document, load_document, role_of, root_figs},
+        project::{add_document, load_document, project_figs, role_of},
         save_document, OnDisk, Repository, WorkspaceState,
     },
     ManagedAppState,
@@ -34,7 +34,7 @@ pub(crate) async fn open_folder(
     app: &AppHandle,
     state: &ManagedAppState,
     next: PathBuf,
-    task: Option<OpenTask>,
+    task: Option<(OpenTask, std::sync::Arc<super::windows::Lease>)>,
 ) -> AppResult<Vec<String>> {
     let from = leaving(&state.workspace.lock())?;
     let current = from.folder.clone();
@@ -52,7 +52,14 @@ pub(crate) async fn open_folder(
     state.reset_sessions().await;
     state.reference_cache.clear();
     let workspace = state.workspace.clone();
-    let applied = blocking(move || apply(&mut workspace.lock(), staged, task)).await;
+    let applied = blocking(move || {
+        let mut ws = workspace.lock();
+        let (task, lease) = task.unzip();
+        let warnings = apply(&mut ws, staged, task)?;
+        ws.task_window = lease;
+        Ok(warnings)
+    })
+    .await;
     if applied.is_ok() {
         storybook::monitor::replace(app, Some(next));
     } else {
@@ -198,15 +205,16 @@ fn stage(from: Leaving, next: PathBuf) -> AppResult<Stage> {
     let mut loaded = WorkspaceState::empty();
     let mut known = HashSet::new();
     for (relative, role) in from.documents {
-        let path = next.join(&relative);
+        let path = crate::acp::files::scoped_entry(&next, &relative.to_string_lossy())
+            .map_err(|_| invalid("Arquivo de design indisponível na cópia de destino."))?;
         if path.is_file() {
             load_document(&mut loaded, &path, role)?;
         }
         known.insert(relative);
     }
     let mut created = Vec::new();
-    for path in root_figs(&next)? {
-        let Some(name) = path.file_name().map(PathBuf::from) else {
+    for path in project_figs(&next)? {
+        let Ok(name) = path.strip_prefix(&next).map(PathBuf::from) else {
             continue;
         };
         if !known.contains(&name) && !from.folder.join(&name).exists() {
@@ -360,7 +368,7 @@ pub(super) fn reload<T>(
         check_copy(&folder)?;
         save_all(ws, &folder, action)?;
     }
-    let figs = root_figs(&folder)?;
+    let figs = project_figs(&folder)?;
     let profiles = profiles_file(&folder);
     let saved = DesignSystemStore::load_from_path(&folder);
     // Also after a failure, which may have changed part of the files.
@@ -414,7 +422,7 @@ fn read_again(
             stale.then(|| (doc.id.clone(), file.to_path_buf(), doc.role.clone()))
         })
         .collect();
-    let new: Vec<PathBuf> = root_figs(folder)?
+    let new: Vec<PathBuf> = project_figs(folder)?
         .into_iter()
         .filter(|path| !earlier.contains(path))
         .filter(|path| {
@@ -737,7 +745,11 @@ pub(super) mod tests {
         (project, store, ws)
     }
 
-    fn started(project: &Project, store: &Store, local_files: &[&str]) -> Task {
+    pub(in crate::workspace::task) fn started(
+        project: &Project,
+        store: &Store,
+        local_files: &[&str],
+    ) -> Task {
         let task = Task::draft(project.root.clone(), "Login".into(), String::new(), vec![]);
         store.save(&task).unwrap();
         let git = project.open().unwrap();

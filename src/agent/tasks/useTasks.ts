@@ -143,6 +143,23 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
   // An agent leaves another request in the open task, and its card looks for it.
   useEffect(() => { if (listed || !agentWorking) void refresh(); }, [refresh, listed, agentWorking]);
 
+  // A task may have been finished or its window closed while this window was in the background.
+  useEffect(() => {
+    if (!listed) return;
+    const reload = () => void refresh();
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [listed, refresh]);
+
+  async function openWindow(id: string) {
+    try {
+      await api.openTaskWindow(id);
+    } catch (err) {
+      if (shown.current === project) notify(plainError(err));
+    }
+    await refresh();
+  }
+
   const keyOf = (id: string | null) => JSON.stringify([project, id]);
   const fieldsOf = (id: string | null): TaskFields =>
     written[keyOf(id)] ?? tasks?.find((task) => task.id === id) ?? EMPTY;
@@ -417,6 +434,7 @@ export function useTasks({ workspace, agentWorking, mayLeave, onSwitch, onDescri
     write: (id: string | null, fields: TaskFields) => setWritten((current) => ({ ...current, [keyOf(id)]: fields })),
     save,
     open,
+    openWindow,
     starting: starting?.task.project === project ? starting : null,
     start,
     cancelStart: () => setStarting(null),

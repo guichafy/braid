@@ -28,7 +28,7 @@ export function RequestCommitCard({ commit: { request, title, files, withheld },
   const ask = (id: string) => run(async () => {
     const requests = await tasks.requestsAfter(id);
     // The other chat of the task has requests too.
-    setLater(requests.map(({ area, title }) => `${area === "design" ? "Designer" : "Tarefas"} · ${title}`));
+    setLater(requests.map(({ area, title }) => `${area === "presentation" ? "Apresentação" : area === "design" ? "Designer" : "Tarefas"} · ${title}`));
   });
   const goBack = (id: string) => run(async () => {
     const why = await tasks.goBack(id, title);

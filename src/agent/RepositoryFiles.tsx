@@ -9,6 +9,7 @@ import {
   FolderGit2,
   FolderOpen,
   MessageSquarePlus,
+  Paperclip,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -32,6 +33,9 @@ interface Props {
   busy: boolean;
   revision: string;
   onAsk: (relativePath: string) => void;
+  externalTree?: boolean;
+  onAttachFile: (path: string) => void;
+  onOpenFig: (path: string) => void;
   requestedFile?: RequestedRepositoryFile | null;
   editorLink: EditorLink;
 }
@@ -63,9 +67,10 @@ interface FolderProps {
   select: (path: string) => void;
   revision: string;
   autoExpandPath?: string;
+  onAttach?: (path: string) => void;
 }
 
-function Directory({ path, selected, select, revision, autoExpandPath }: FolderProps) {
+function Directory({ path, selected, select, revision, autoExpandPath, onAttach }: FolderProps) {
   const { data, error } = useEntry(api.listRepositoryDirectory, path, revision);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
 
@@ -104,8 +109,9 @@ function Directory({ path, selected, select, revision, autoExpandPath }: FolderP
         const child = path ? path + "/" + name : name;
         const expanded = directory && open.has(name);
         return (
-          <li key={name}>
+          <li key={name} className="relative">
             <button
+              className={onAttach && !directory ? "pr-8!" : undefined}
               title={child}
               aria-expanded={directory ? expanded : undefined}
               aria-current={child === selected ? "true" : undefined}
@@ -116,6 +122,11 @@ function Directory({ path, selected, select, revision, autoExpandPath }: FolderP
               ) : <FileCode2 />}
               <span className="truncate">{name}</span>
             </button>
+            {onAttach && !directory && (
+              <button type="button" aria-label={`Anexar ${child}`} title="Anexar ao pedido" className="tree-attach" onClick={() => onAttach(child)}>
+                <Paperclip />
+              </button>
+            )}
             {expanded && (
               <Directory
                 path={child}
@@ -123,6 +134,7 @@ function Directory({ path, selected, select, revision, autoExpandPath }: FolderP
                 select={select}
                 revision={revision}
                 autoExpandPath={autoExpandPath}
+                onAttach={onAttach}
               />
             )}
           </li>
@@ -133,13 +145,13 @@ function Directory({ path, selected, select, revision, autoExpandPath }: FolderP
   );
 }
 
-const FileTree = memo(Directory);
+export const FileTree = memo(Directory);
 
 interface SourceProps extends Pick<Props, "revision" | "busy" | "onAsk" | "editorLink"> {
   path: string;
   sourceKind: "repository" | "dependency" | "profile";
   inlineContent?: string | null;
-  toggleFiles: () => void;
+  toggleFiles?: () => void;
   showFiles: boolean;
 }
 
@@ -184,9 +196,9 @@ function Source({
   return (
     <section className="repo-source" aria-label={path}>
       <div className="repo-bar">
-        <button onClick={toggleFiles} title={label} aria-label={label} aria-expanded={showFiles}>
+        {toggleFiles && <button onClick={toggleFiles} title={label} aria-label={label} aria-expanded={showFiles}>
           {showFiles ? <PanelLeftClose /> : <PanelLeftOpen />}
-        </button>
+        </button>}
         <span className="min-w-0 flex-1 truncate" title={path}>{path}</span>
         {badge && (
           <span className="shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] font-medium text-muted">
@@ -254,6 +266,9 @@ function Explorer({
   busy,
   onAsk,
   revision,
+  externalTree,
+  onAttachFile,
+  onOpenFig,
   requestedFile,
   editorLink,
 }: Omit<Props, "onSelectRepo">) {
@@ -279,13 +294,14 @@ function Explorer({
   }, [requestedFile?.nonce]);
 
   const handleSelectRepoFile = (nextPath: string) => {
+    if (/\.fig$/i.test(nextPath)) return onOpenFig(nextPath);
     setExternalFile(null);
     setSelected(nextPath);
   };
 
   return (
     <section className="repo-files" aria-label="Arquivos do repositório">
-      <aside hidden={!showFiles}>
+      <aside hidden={externalTree || !showFiles}>
         <div className="repo-bar">
           <FolderGit2 size={15} aria-hidden="true" />
           <strong className="min-w-0 flex-1 truncate" title={repoPath ?? undefined}>
@@ -304,6 +320,7 @@ function Explorer({
             path=""
             selected={selected}
             select={handleSelectRepoFile}
+            onAttach={onAttachFile}
             revision={version}
             autoExpandPath={selected || undefined}
           />
@@ -320,7 +337,7 @@ function Explorer({
           onAsk={onAsk}
           editorLink={editorLink}
           showFiles={showFiles}
-          toggleFiles={() => setShowFiles(!showFiles)}
+          toggleFiles={externalTree ? undefined : () => setShowFiles(!showFiles)}
         />
       ) : selected ? (
         <Source
@@ -332,7 +349,7 @@ function Explorer({
           onAsk={onAsk}
           editorLink={editorLink}
           showFiles={showFiles}
-          toggleFiles={() => setShowFiles(!showFiles)}
+          toggleFiles={externalTree ? undefined : () => setShowFiles(!showFiles)}
         />
       ) : (
         <div className="repo-message">
@@ -351,6 +368,9 @@ export function RepositoryFiles({
   busy,
   revision,
   onAsk,
+  externalTree,
+  onAttachFile,
+  onOpenFig,
   requestedFile,
   editorLink,
 }: Props) {
@@ -372,6 +392,9 @@ export function RepositoryFiles({
       busy={busy}
       onAsk={onAsk}
       revision={revision}
+      externalTree={externalTree}
+      onAttachFile={onAttachFile}
+      onOpenFig={onOpenFig}
       requestedFile={requestedFile}
       editorLink={editorLink}
     />

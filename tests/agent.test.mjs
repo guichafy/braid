@@ -66,6 +66,8 @@ import {
   deriveChatTitle,
   localPreviewUrl,
   outputsFor,
+  recoveryStatus,
+  resumeBlock,
   responseText,
 } from "../src/agent/turn.ts";
 
@@ -82,6 +84,30 @@ const base = {
   plan: [],
 };
 const update = (type, props) => ({ eventType: "session_update", update_type: type, ...props });
+
+test("only interrupted or cancelled requests are eligible for manual recovery", () => {
+  const stopped = (stopReason) => recoveryStatus({ ...base, result: { stopReason } });
+  assert.equal(stopped("end_turn"), null);
+  assert.equal(stopped("empty_response"), null);
+  assert.equal(stopped("cancelled"), "cancelled");
+  assert.equal(stopped("error"), "interrupted");
+  assert.equal(recoveryStatus({ ...base, error: "offline" }), "interrupted");
+  assert.equal(recoveryStatus(base), "interrupted"); // Reopened while the result was missing.
+  assert.equal(recoveryStatus({ ...base, error: "Pedido cancelado antes do envio." }), "cancelled");
+});
+
+test("resume requires the original agent and every private attachment", () => {
+  const attached = { ...base, request: "Veja\n\nContexto anexado ao pedido\nMensagem anexada · Design" };
+  const options = { mode: "code", mock: false, targetAvailable: true, hasReference: false, hasPrivateContext: false };
+  assert.equal(resumeBlock(base, options), "");
+  assert.match(resumeBlock(base, { ...options, mock: true }), /agente/);
+  assert.match(resumeBlock(base, { ...options, mode: "presentation" }), /agente/);
+  assert.match(resumeBlock(base, { ...options, targetAvailable: false }), /camada/);
+  assert.match(resumeBlock(attached, options), /anexos/);
+  assert.equal(resumeBlock(attached, { ...options, hasPrivateContext: true }), "");
+  assert.match(resumeBlock({ ...base, request: "a".repeat(64 * 1024) + "\n…" }, options), /incompleto/);
+  assert.match(resumeBlock({ ...base, taskKind: "design_diff" }, options), /referência/);
+});
 
 test("separate messages of the agent are not glued", () => {
   const chunk = (text, messageId) => update("agent_message_chunk", { text, raw: messageId ? { messageId } : {} });

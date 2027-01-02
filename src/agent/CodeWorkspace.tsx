@@ -51,6 +51,9 @@ interface Props {
   inspectRequestNonce?: number;
   onReportIssue: (issue: VisualIssue) => void;
   colorRevision: number;
+  externalTree?: boolean;
+  onAttachFile: (path: string) => void;
+  onOpenFig: (path: string) => void;
   requestedFile?: RequestedRepositoryFile | null;
   editorLink: EditorLink;
   children: ReactNode;
@@ -97,6 +100,9 @@ function CodeContent({
   onInspectSite,
   inspectRequestNonce,
   onReportIssue,
+  externalTree,
+  onAttachFile,
+  onOpenFig,
   requestedFile,
   colorRevision,
   editorLink,
@@ -157,6 +163,9 @@ function CodeContent({
                 onSelectRepo={onSelectRepo}
                 busy={locked}
                 revision={lastTurn + "/" + configRevision + "/" + colorRevision}
+                externalTree={externalTree}
+                onAttachFile={onAttachFile}
+                onOpenFig={onOpenFig}
                 requestedFile={requestedFile}
                 editorLink={editorLink}
                 onAsk={(path) =>

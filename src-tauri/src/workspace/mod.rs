@@ -104,6 +104,7 @@ pub struct WorkspaceState {
     pub target_repo_path: Option<PathBuf>,
     /// The task whose copy is the open folder.
     pub(crate) task: Option<task::OpenTask>,
+    pub(crate) task_window: Option<std::sync::Arc<task::windows::Lease>>,
     pub design_systems: DesignSystemStore,
     /// The profiles file of the open folder, as this workspace last read or wrote it.
     pub(crate) profiles_file: Option<Vec<u8>>,
@@ -360,6 +361,7 @@ impl WorkspaceState {
             history: EditorHistoryStore::default(),
             target_repo_path: None,
             task: None,
+            task_window: None,
             design_systems: DesignSystemStore::with_builtin_presets(),
             profiles_file: None,
             pending_theme_references: Default::default(),

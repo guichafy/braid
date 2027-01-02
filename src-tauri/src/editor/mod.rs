@@ -167,7 +167,9 @@ pub fn create_blank_document(
     preset: Option<&str>,
 ) -> ParsedFigDocument {
     let doc_id = Uuid::new_v4().to_string();
+    let slides = preset == Some("slides") || name.to_ascii_lowercase().ends_with(".slides.fig");
     let (frame_name, frame_w, frame_h) = match preset.unwrap_or("desktop") {
+        _ if slides => ("Slide 1", 1600.0, 900.0),
         "mobile" => ("Mobile / 390×844", 390.0, 844.0),
         "tablet" => ("Tablet / 768×1024", 768.0, 1024.0),
         "component" => ("Component Sheet", 960.0, 640.0),
@@ -195,7 +197,7 @@ pub fn create_blank_document(
         y: 0.0,
         width: frame_w,
         height: frame_h,
-        corner_radius: 16.0,
+        corner_radius: if slides { 0.0 } else { 16.0 },
         corner_radii: None,
         fills: vec![Paint {
             paint_type: "SOLID".into(),
@@ -320,6 +322,18 @@ mod tests {
     use super::*;
     use crate::editor::ops::{CreateNodeSpec, NodePatch};
     use crate::figma::parser::find_node;
+
+    #[test]
+    fn blank_slides_start_with_an_editable_widescreen_frame() {
+        for preset in [Some("slides"), None] {
+            let doc =
+                create_blank_document("Pitch.slides.fig".into(), DocumentRole::Screen, preset);
+            let frame = &doc.pages[0].children[0];
+            assert_eq!(frame.name, "Slide 1");
+            assert_eq!((frame.width, frame.height), (1600.0, 900.0));
+            assert_eq!(frame.corner_radius, 0.0);
+        }
+    }
 
     #[test]
     fn test_editor_ops_taffy_auto_layout_and_undo_redo() {

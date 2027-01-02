@@ -3,9 +3,9 @@ import type { CodePage } from "../agent/CodeWorkspace";
 import { commands } from "../lib/commands";
 
 const pages = [
+  ["files", commands.files.label, Files],
   ["browser", commands.browser.label, Globe],
   ["components", commands.components.label, Component],
-  ["files", commands.files.label, Files],
 ] as const;
 
 // Labels give way to icons on a narrow window, and the names stay for who reads the screen.
@@ -13,7 +13,7 @@ const item = "flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs fon
 const label = "sr-only min-[1350px]:not-sr-only";
 
 interface Props {
-  page: CodePage;
+  page: CodePage | null;
   onPage: (page: CodePage) => void;
   hasTheme: boolean;
   /** `null` while the agent works. */
@@ -29,13 +29,13 @@ export function DeveloperNav({ page, onPage, hasTheme, onTheme }: Props) {
           <button
             key={id}
             type="button"
-            title={name}
+            title={id === "browser" ? "Prévia do app" : name}
             aria-current={page === id ? "page" : undefined}
             onClick={() => onPage(id)}
             className={`${item} text-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-selected aria-[current=page]:text-accent`}
           >
             <Icon size={15} aria-hidden="true" />
-            <span className={label}>{name}</span>
+            <span className={id === "browser" ? "sr-only" : label}>{name}</span>
           </button>
         ))}
       </nav>

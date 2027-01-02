@@ -401,7 +401,7 @@ pub fn target_acp_mode(config: &AcpHarnessConfig, area: Mode) -> AppResult<Optio
         }
         AgentProvider::ClaudeCode => match area {
             // Design turns must never gain repository write capabilities, even if Bypass is active.
-            Mode::Design => Ok(Some("default")),
+            Mode::Design | Mode::Presentation => Ok(Some("default")),
             Mode::Code => Ok(Some(match requested {
                 PermissionMode::Manual => "default",
                 PermissionMode::Edit => "acceptEdits",
@@ -410,7 +410,7 @@ pub fn target_acp_mode(config: &AcpHarnessConfig, area: Mode) -> AppResult<Optio
             })),
         },
         AgentProvider::Codex => match area {
-            Mode::Design => Ok(Some("read-only")),
+            Mode::Design | Mode::Presentation => Ok(Some("read-only")),
             Mode::Code => Ok(Some(match requested {
                 PermissionMode::Manual | PermissionMode::Edit => "workspace-write",
                 PermissionMode::Smart => "agent",
@@ -603,7 +603,7 @@ fn resolve_launch_with_probe(
                     extra_env.push(("CODEX_PATH".into(), path_to_string(cli)));
                 }
             }
-            if area == Mode::Design {
+            if area != Mode::Code {
                 // Enforce read-only at process startup before post-session negotiation runs.
                 extra_env.push(("INITIAL_AGENT_MODE".into(), "read-only".into()));
             }

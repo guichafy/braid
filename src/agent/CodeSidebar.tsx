@@ -48,7 +48,7 @@ export function CodeSidebar({ visible, collapsed, onCollapsed, content, children
   return (
     <aside
       aria-label="Assistente de implementação"
-      className={visible ? "relative flex shrink-0 border-r border-line" : "hidden"}
+      className={visible ? "relative row-span-2 flex min-h-0 shrink-0 border-r border-line" : "hidden"}
       style={{ width: collapsed ? undefined : width }}
     >
       {collapsed && (
@@ -60,7 +60,7 @@ export function CodeSidebar({ visible, collapsed, onCollapsed, content, children
             aria-label={`Mostrar ${content}`}
             title={`Mostrar ${content}`}
             onFocus={() => { onExpand.current = true; }}
-            onBlur={() => { onExpand.current = false; }}
+            onBlur={event => { if (event.relatedTarget) onExpand.current = false; }}
             onClick={() => toggle(false)}
           >
             <PanelLeftOpen size={16} aria-hidden="true" />

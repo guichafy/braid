@@ -675,12 +675,22 @@ fn run_provider_fixture(variant: &str) -> bool {
                     _ => {
                         let blocks = msg["params"]["prompt"].as_array().unwrap();
                         let request = blocks.last().unwrap()["text"].as_str().unwrap();
-                        if request.starts_with(super::DESIGN_PREFIX) {
+                        if request.starts_with(super::DESIGN_PREFIX)
+                            || request.contains("check-review-only")
+                        {
                             let params = json!({"sessionId": "recorded", "path": "unauthorized.txt", "content": "no"});
                             send(
                                 json!({"id": 900, "method": "fs/write_text_file", "params": params}),
                             );
                             entry["write"] = next_msg().unwrap();
+                        }
+                        if request.contains("check-review-only") {
+                            let params = json!({"sessionId": "recorded", "toolCall": {"title": "Edit"},
+                                "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}]});
+                            send(
+                                json!({"id": 901, "method": "session/request_permission", "params": params}),
+                            );
+                            entry["permission"] = next_msg().unwrap();
                         }
                         let update = match request {
                             "fail" => None,
@@ -1987,6 +1997,97 @@ async fn codex_always_receives_the_chosen_mode() {
     let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
     agent.connect(Mode::Design, Setup::default(), &trust).await;
     assert!(agent.requests("session/set_config_option").is_empty());
+}
+
+#[tokio::test]
+async fn review_only_rejects_writes_and_permissions_without_changing_the_chat_area() {
+    for (mode, read_only, disable_mcp) in [
+        (Mode::Code, true, false),
+        (Mode::Design, true, false),
+        (Mode::Presentation, false, true),
+        (Mode::Design, false, true),
+    ] {
+        let (_dir, trust) = temp_trust();
+        let mut agent = Recorded::new(AgentProvider::ClaudeCode, "default");
+        agent.config.permission_mode = Some(PermissionMode::Bypass);
+        let mut ws = WorkspaceState::empty();
+        ws.target_repo_path = Some(agent.repo());
+        ws.acp_config = agent.config.clone();
+        let state = crate::ManagedAppState::for_tests(ws, None);
+        let emit: EventEmitter = Arc::new(|_| {});
+        let session = crate::connect_with_profile(
+            &state,
+            mode,
+            None,
+            &trust,
+            emit.clone(),
+            read_only,
+            disable_mcp,
+        )
+        .await
+        .unwrap();
+        assert!(state.client(mode).review_only());
+        assert_eq!(session.mcp_attached, !disable_mcp);
+        assert!(!session.devtools_attached);
+        assert_eq!(
+            agent.requests("initialize")[0]["params"]["clientCapabilities"]["fs"]["writeTextFile"],
+            false
+        );
+        let new = &agent.requests("session/new")[0]["params"];
+        assert_eq!(
+            new["_meta"]["claudeCode"]["options"]["disallowedTools"],
+            json!(["Bash", "Edit", "Write", "NotebookEdit"])
+        );
+        let servers = new["mcpServers"].as_array().unwrap();
+        if disable_mcp {
+            assert!(servers.is_empty());
+        } else {
+            assert_eq!(servers.len(), 1);
+            assert!(servers[0]["args"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("--read-only")));
+        }
+        let ask = |kind: &str| {
+            crate::send_prompt(
+                &state,
+                mode,
+                "check-review-only".into(),
+                None,
+                None,
+                None,
+                Some(kind.into()),
+                None,
+                Default::default(),
+                emit.clone(),
+            )
+        };
+        assert!(ask("tokens_configure").await.is_err());
+        let result = timeout(Duration::from_secs(5), ask("multi_pass"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result["checkpoint"].is_null() && result["task"].is_null());
+        let request = &agent.requests("session/prompt")[0];
+        let text = request["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(text.contains("somente leitura"));
+        assert!(
+            !text.contains("### Braid · três etapas") && !text.starts_with(super::DESIGN_PREFIX)
+        );
+        assert!(request["write"]["error"].is_object());
+        assert_eq!(
+            request["permission"]["result"]["outcome"]["outcome"],
+            "cancelled"
+        );
+        assert!(!agent.repo().join("unauthorized.txt").exists());
+        assert!(!state
+            .canvas_write
+            .load(std::sync::atomic::Ordering::Acquire));
+        assert!(!state
+            .presentation_write
+            .load(std::sync::atomic::Ordering::Acquire));
+        state.client(mode).disconnect().await;
+    }
 }
 
 #[tokio::test]

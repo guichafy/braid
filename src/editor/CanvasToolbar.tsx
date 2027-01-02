@@ -1,5 +1,5 @@
 import { commands } from "../lib/commands";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Layers, Link2, PanelRightClose, PanelRightOpen, ShieldCheck, SwatchBook, Workflow } from "lucide-react";
 import type { CanvasPage, DesignIRDocument, DesignSystemProfile } from "../types";
 import type { FontUse } from "../lib/fonts";
@@ -15,6 +15,7 @@ const pages = [
 ] as const;
 
 interface CanvasToolbarProps {
+  slides: ReactNode;
   page: CanvasPage;
   onPage: (page: CanvasPage) => void;
   profile: DesignSystemProfile | null;
@@ -31,7 +32,7 @@ interface CanvasToolbarProps {
 }
 
 export function CanvasToolbar({
-  page, onPage, profile, tokenCount, onOpenDesignSystems,
+  slides, page, onPage, profile, tokenCount, onOpenDesignSystems,
   inspectorOpen, onToggleInspector, frameIr, onInspectNode, missingFonts, onRevealLayer, checks,
 }: CanvasToolbarProps) {
   const label = page === "prototype" ? "Interações" : "Design";
@@ -56,6 +57,7 @@ export function CanvasToolbar({
         </button>
       ))}
       <div className="ml-auto flex shrink-0 items-center gap-2">
+        {slides}
         {profile && (
           <button
             type="button"
@@ -63,8 +65,8 @@ export function CanvasToolbar({
             className="hidden max-w-60 min-w-0 items-center gap-2 rounded-md px-3 py-1.5 text-xs text-muted hover:bg-hover @min-[900px]:flex"
             title="Abrir gerenciador de Design Systems"
           >
-            <span className="size-2 shrink-0 rounded-full" style={{ background: profile.brandColor }} />
-            <span className="truncate">{profile.name} · {tokenCount} tokens</span>
+            <span className="sr-only">{profile.name} · </span>
+            <span className="truncate">{tokenCount} tokens</span>
           </button>
         )}
         {(page === "canvas" || page === "prototype") && (

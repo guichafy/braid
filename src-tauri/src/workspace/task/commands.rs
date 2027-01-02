@@ -5,7 +5,7 @@ use super::{
     finish::{self, Conflict, Side},
     start::{self, Choice, Offer},
     switch::{self, open_folder},
-    ContextRef, OpenTask, Store, Task, TaskState,
+    windows, ContextRef, OpenTask, Store, Task, TaskState,
 };
 use crate::{
     error::{AppError, AppResult},
@@ -69,14 +69,36 @@ fn save(store: &Store, experiments: &Path, id: Option<&str>, draft: Task) -> App
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedTask {
+    #[serde(flatten)]
+    task: Task,
+    in_other_window: bool,
+}
+
 #[tauri::command]
-pub(crate) async fn list_tasks(state: State<'_, ManagedAppState>) -> AppResult<Vec<Task>> {
+pub(crate) async fn list_tasks(state: State<'_, ManagedAppState>) -> AppResult<Vec<ListedTask>> {
     let project = project(&state)?;
+    let current = open_id(&state.workspace.lock());
     blocking(move || {
         if no_experiment(&base()?, &project).is_err() {
             return Ok(Vec::new());
         }
-        Store::local()?.list(&project)
+        let store = Store::local()?;
+        Ok(store
+            .list(&project)?
+            .into_iter()
+            .map(|task| {
+                let in_other_window = task.state == TaskState::Active
+                    && current.as_ref() != Some(&task.id)
+                    && store.lock_task(&task.id).is_err();
+                ListedTask {
+                    task,
+                    in_other_window,
+                }
+            })
+            .collect())
     })
     .await
 }
@@ -90,9 +112,15 @@ pub(crate) async fn save_task(
     state: State<'_, ManagedAppState>,
 ) -> AppResult<Task> {
     let project = project(&state)?;
+    let workspace = state.workspace.clone();
     let task = blocking(move || {
         let draft = Task::draft(project, title, description, context);
-        save(&Store::local()?, &base()?, id.as_deref(), draft)
+        let store = Store::local()?;
+        let _lease = id
+            .as_ref()
+            .map(|id| store.task_lease(id, &workspace.lock()))
+            .transpose()?;
+        save(&store, &base()?, id.as_deref(), draft)
     })
     .await?;
     if let Some(open) = &mut state.workspace.lock().task {
@@ -137,17 +165,44 @@ pub(crate) async fn start_task(
         switch::check_saved(&ws, &project)?;
         switch::leaving(&ws)?;
     }
-    let task = blocking(move || {
+    let (task, lease) = blocking(move || {
         let store = Store::local()?;
+        let lease = store.lock_task(&id)?;
+        let _base = store.lock_worktree(&project)?;
         let task = of_project(&store, &id, &project)?;
-        start::start(&store, task, choice)
+        Ok((start::start(&store, task, choice)?, lease))
     })
     .await?;
-    let warnings = enter(&app, &state, &task).await.map_err(not_opened)?;
+    let warnings = enter(&app, &state, &task, lease.into())
+        .await
+        .map_err(not_opened)?;
     Ok(Opened {
         workspace: state.workspace.lock().to_update(),
         warning: joined(warnings),
     })
+}
+
+/// Launching another runtime does not switch or reserve the current window.
+#[tauri::command]
+pub(crate) async fn open_task_window(
+    id: String,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<()> {
+    let project = project(&state)?;
+    blocking(move || {
+        let store = Store::local()?;
+        no_experiment(&base()?, &project)?;
+        let lease = store.lock_task(&id)?;
+        let task = openable(&store, &id, &project)?;
+        if !task.copy_path()?.is_dir() {
+            return Err(invalid(
+                "Abra a tarefa nesta janela primeiro para recuperar a cópia.",
+            ));
+        }
+        drop(lease);
+        windows::launch(&store, &id)
+    })
+    .await
 }
 
 /// Without `id`, the folder of the project.
@@ -173,20 +228,21 @@ pub(crate) async fn open_task(
     match id {
         Some(id) => {
             let workspace = state.workspace.clone();
-            let (task, restored) = blocking(move || {
+            let (task, restored, lease) = blocking(move || {
                 no_experiment(&base()?, &project)?;
                 let store = Store::local()?;
+                let lease = store.task_lease(&id, &workspace.lock())?;
                 let task = openable(&store, &id, &project)?;
                 let restored = switch::recover(&Git::open(&project)?, &store, &task, &workspace)?;
                 if let (Some(_), Some(copy)) = (&restored, &task.copy) {
                     // Without them the person is asked again, which is safe.
                     let _ = crate::dev_server::carry_approvals(&project, copy);
                 }
-                Ok((task, restored))
+                Ok((task, restored, lease))
             })
             .await?;
             if restored.is_some() || open.as_ref() != Some(&task.id) {
-                warnings = enter(&app, &state, &task)
+                warnings = enter(&app, &state, &task, lease)
                     .await
                     // Only this answer tells what did not come back with the copy.
                     .map_err(|error| match &restored {
@@ -430,7 +486,9 @@ pub(crate) async fn review_task(
     let project = project(&state)?;
     let workspace = state.workspace.clone();
     blocking(move || {
-        let task = of_project(&Store::local()?, &id, &project)?;
+        let store = Store::local()?;
+        let _lease = store.task_lease(&id, &workspace.lock())?;
+        let task = of_project(&store, &id, &project)?;
         save_open(&mut workspace.lock(), &task, "conferir a tarefa")?;
         conclude::review(&project, &task)
     })
@@ -494,17 +552,27 @@ async fn end(
     let project = project(state)?;
     let (folder, chosen) = (project.clone(), keep.clone());
     let workspace = state.workspace.clone();
-    let (task, asked, open, mut warnings, mut failed) = blocking(move || {
+    let (task, asked, open, mut warnings, mut failed, _lease, _base) = blocking(move || {
         // Held to the end, as in `in_copy`.
         let mut ws = workspace.lock();
         let store = Store::local()?;
+        let lease = store.task_lease(&id, &ws)?;
+        let base = store.lock_worktree(&folder)?;
         let task = of_project(&store, &id, &folder)?;
         let asked = conclude::leftovers(&task, &chosen)?;
         let (task, mut warnings) = finish(&store, task, &mut ws)?;
         warnings.extend(switch::forget_unsaved(&mut ws, &task));
         // Before the library reads the folder of the project.
         let failed = conclude::take_origins(&store, &task).err();
-        Ok((task, asked, open_id(&ws) == Some(id), warnings, failed))
+        Ok((
+            task,
+            asked,
+            open_id(&ws) == Some(id),
+            warnings,
+            failed,
+            lease,
+            base,
+        ))
     })
     .await?;
     if open {
@@ -567,7 +635,12 @@ fn joined(warnings: Vec<String>) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join(" "))
 }
 
-async fn enter(app: &AppHandle, state: &ManagedAppState, task: &Task) -> AppResult<Vec<String>> {
+async fn enter(
+    app: &AppHandle,
+    state: &ManagedAppState,
+    task: &Task,
+    lease: std::sync::Arc<windows::Lease>,
+) -> AppResult<Vec<String>> {
     let copy = task.copy.clone();
     let copy = copy.ok_or_else(|| invalid("Esta tarefa não tem uma cópia."))?;
     let open = OpenTask {
@@ -575,7 +648,7 @@ async fn enter(app: &AppHandle, state: &ManagedAppState, task: &Task) -> AppResu
         title: task.title.clone(),
         project_path: task.project.clone(),
     };
-    open_folder(app, state, copy, Some(open)).await
+    open_folder(app, state, copy, Some((open, lease))).await
 }
 
 fn invalid(message: &str) -> AppError {

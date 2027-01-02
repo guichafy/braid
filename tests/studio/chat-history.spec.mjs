@@ -15,6 +15,90 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.unexpectedCommands)).toEqual([]);
 });
 
+test("managing a running request preserves the draft and requires confirmation before cancellation and resume", async ({ page }) => {
+  await button(page, "Abrir projeto").click();
+  await page.evaluate(() => {
+    window.replyHold = new Promise(() => {});
+    window.dispatchEvent(new CustomEvent("braid:attach-context", {
+      detail: { kind: "message", text: "Somente a versão escolhida" },
+    }));
+  });
+  await expect(page.getByRole("group", { name: "Anexos do pedido" })).toContainText("Mensagem");
+  await prompt(page).fill("Desenhe a página de contatos");
+  await prompt(page).press("Enter");
+  await button(page, "Gerenciar pedido").click();
+  const dialog = page.getByRole("dialog", { name: "Pedido em andamento" });
+  await expect(dialog).toContainText("Desenhe a página de contatos");
+  await button(dialog, "Continuar executando").click();
+  await button(page, "Gerenciar pedido").click();
+  await button(dialog, "Cancelar pedido").click();
+  await expect(button(page, "Revisar e retomar")).toBeVisible();
+  await prompt(page).fill("Um rascunho diferente");
+  await button(page, "Revisar e retomar").click();
+  const review = page.getByRole("dialog", { name: "Retomar pedido" });
+  await expect(review).toContainText("Desenhe a página de contatos");
+  await expect(review).toContainText("Mensagem anexada");
+  await expect(review).not.toContainText("Somente a versão escolhida");
+  expect(await page.evaluate(() => window.prompts.length)).toBe(1);
+  await page.evaluate(() => { window.replyHold = undefined; });
+  await button(review, "Retomar pedido").click();
+  await expect.poll(() => page.evaluate(() => window.prompts.length)).toBe(2);
+  const [initial, resumed] = await page.evaluate(() => window.prompts);
+  expect(initial.prompt).toContain("Somente a versão escolhida");
+  expect(resumed.mode).toBe(initial.mode);
+  expect(resumed.prompt).toContain(initial.prompt);
+  expect(resumed.attachFrameNodeId).toBe(initial.attachFrameNodeId);
+  await expect(prompt(page)).toHaveValue("Um rascunho diferente");
+  await expect(button(page, "Gerenciar pedido")).toHaveCount(0);
+});
+
+test("reopening a receipt cannot silently substitute the current attachment", async ({ page }) => {
+  await page.evaluate(() => {
+    const now = new Date().toISOString();
+    window.seedChatHistory([{
+      id: "old-turn", mode: "design", title: "Desenho anterior", createdAt: now, updatedAt: now,
+      turns: [{
+        id: "old", mode: "design", mock: false, target: null, sentAt: Date.now(),
+        request: "Revisar\n\nContexto anexado ao pedido\nArquivo anexado · src/Card.tsx · a1754c (ao enviar)",
+        response: "", tools: [], files: [], plan: [],
+      }],
+    }]);
+  });
+  await button(page, "Abrir projeto").click();
+  await page.getByRole("button", { name: /Desenho anterior/ }).click();
+  await button(page, "Verificar execução").click();
+  const review = page.getByRole("dialog", { name: "Retomar pedido" });
+  await expect(review.getByRole("alert")).toContainText("versão original dos anexos");
+  await expect(button(review, "Retomar pedido")).toBeDisabled();
+  expect(await page.evaluate(() => window.prompts.length)).toBe(0);
+});
+
+test("an interrupted request stays blocked until the worktree is free and the person resumes it", async ({ page }) => {
+  await button(page, "Abrir projeto").click();
+  await page.evaluate(() => {
+    window.agentError = "Conexão encerrada";
+    window.replyHold = new Promise((resolve) => { window.endRequest = resolve; });
+  });
+  await prompt(page).fill("Crie a tela");
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("log")).toContainText("Resposta de design");
+  await page.evaluate(() => window.dropAgentConnection("design"));
+  await button(page, "Verificar execução").click();
+  await expect(page.getByText("A tarefa ainda está ocupada. Verifique novamente.")).toBeVisible();
+  await expect(button(page, "Retomar pedido")).toHaveCount(0);
+  await page.evaluate(() => window.endRequest());
+  await expect(page.getByText("Pedido interrompido", { exact: true })).toBeVisible();
+  await prompt(page).fill("Outro pedido");
+  await expect(button(page, "Enviar pedido")).toBeDisabled();
+  await page.evaluate(() => { window.agentError = ""; });
+  await button(page, "Verificar execução").click();
+  const review = page.getByRole("dialog", { name: "Retomar pedido" });
+  await expect(review).toContainText("Crie a tela");
+  await button(review, "Voltar").click();
+  await expect(button(page, "Enviar pedido")).toBeEnabled();
+  expect(await page.evaluate(() => window.prompts.length)).toBe(1);
+});
+
 test("separates Designer and Tasks chat histories, supports rename/delete, and injects summary on reopen", async ({ page }) => {
   await button(page, "Abrir projeto").click();
   await expect(viewSelect(page)).toHaveValue("canvas");

@@ -37,6 +37,7 @@ interface LayerTreeProps {
   needsPermission?: boolean;
   /** Tokens shows the Canvas chat alone, without the tabs for layers and assets. */
   chatOnly?: boolean;
+  layersOnly?: boolean;
   chat: ReactNode;
   documents: ParsedFigDocument[];
   historyByDoc: Record<string, HistoryStatus>;
@@ -71,6 +72,7 @@ export function LayerTree({
   onTabChange: setSidebarTab,
   needsPermission = false,
   chatOnly = false,
+  layersOnly = false,
   chat,
   documents,
   historyByDoc,
@@ -92,7 +94,7 @@ export function LayerTree({
   creatingLibrary = false,
   onDispatchOps,
 }: LayerTreeProps) {
-  const sidebarTab = chatOnly ? "chat" : selectedTab;
+  const sidebarTab = chatOnly ? "chat" : layersOnly && selectedTab === "chat" ? "layers" : selectedTab;
   const [viewport, setViewport] = useState(window.innerWidth);
   const [preferredChatWidth, setPreferredChatWidth] = useState<number>();
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -198,15 +200,17 @@ export function LayerTree({
       aria-label="Arquivos Figma, camadas, Assets e Chat de Designer"
       className={
         visible
-          ? "relative flex shrink-0 flex-col border-r border-line bg-panel"
+          ? layersOnly
+            ? "studio-sidebar relative col-start-3 row-start-1 flex min-h-0 flex-col border-b border-l border-line bg-panel"
+            : "relative flex shrink-0 flex-col border-r border-line bg-panel"
           : "hidden"
       }
-      style={{ width: sidebarWidth }}
+      style={layersOnly ? undefined : { width: sidebarWidth }}
     >
       {/* Top Unified Chat / Layers / Assets Switcher */}
       <div className={chatOnly ? "hidden" : "flex h-11 shrink-0 items-center justify-between gap-1 border-b border-line px-2"}>
         <div role="tablist" aria-label="Painel esquerdo" className="flex items-center gap-0.5">
-          <button
+          {!layersOnly && <button
             type="button"
             role="tab"
             aria-selected={isChatTab}
@@ -222,7 +226,7 @@ export function LayerTree({
             {needsPermission && (
               <span className="size-1.5 rounded-full bg-warning" aria-label="Permissão pendente" />
             )}
-          </button>
+          </button>}
           <button
             type="button"
             role="tab"
@@ -547,7 +551,7 @@ export function LayerTree({
               onChange={setPreferredChatWidth}
             />
           )
-        : panelMax > panelMin && (
+        : !layersOnly && panelMax > panelMin && (
             <SidebarDivider
               label="Largura da sidebar do Canvas"
               min={panelMin}

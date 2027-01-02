@@ -130,7 +130,7 @@ mod tests {
                 &workspace,
                 "t",
                 &line,
-                &gate,
+                (&gate, None),
                 &|_| {},
                 Some(&compare),
                 &Default::default(),

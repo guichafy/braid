@@ -144,7 +144,7 @@ export function installTauri() {
     const next = task ? task.copy : projectOfTasks();
     if (next !== repoPath || again) {
       chatsOfFolders.set(repoPath, chatThreads);
-      chatThreads = chatsOfFolders.get(next) ?? { design: new Map(), code: new Map() };
+      chatThreads = chatsOfFolders.get(next) ?? { design: new Map(), presentation: new Map(), code: new Map() };
       readFigs(next);
       reviews = [];
       for (const active of sessions.keys()) {
@@ -159,8 +159,12 @@ export function installTauri() {
   };
   const listeners = new Map();
   const sessions = new Map();
+  window.dropAgentConnection = (mode) => {
+    sessions.delete(mode);
+    listeners.get("acp:" + mode)({ payload: { eventType: "disconnected", reason: "ACP session closed" } });
+  };
   const permissions = new Map();
-  let chatThreads = { design: new Map(), code: new Map() };
+  let chatThreads = { design: new Map(), presentation: new Map(), code: new Map() };
   const summarizeChat = (thread) => {
     const last = thread.turns.at(-1);
     const previewSrc = last?.request?.trim() || last?.response || "";
@@ -1701,6 +1705,15 @@ export function installTauri() {
           if (workspace.task?.id === task.id) workspace.task.title = title;
           return structuredClone(task);
         }
+        case "open_task_window": {
+          const task = taskOf(args.id);
+          if (task.state !== "active" || workspace.task?.id === args.id || task.inOtherWindow) {
+            throw "Invalid input: Esta cópia está em uso em outra janela do Braid.";
+          }
+          (window.taskWindowRequests ??= []).push(args.id);
+          task.inOtherWindow = true;
+          return;
+        }
         case "task_start_offer": {
           taskOf(args.id);
           const git = window.projectGit;
@@ -2273,6 +2286,11 @@ export function installTauri() {
         }
         case "open_fig_file":
           window.openedFiles.push(args.path);
+          if (args.repository) {
+            if (args.repository !== repoPath) throw new Error("Wrong project");
+            const doc = structuredClone(workspace.documents[0]);
+            workspace.documents.push({ ...doc, id: args.path, name: args.path, filePath: repoPath + "/" + args.path });
+          }
           return { ...workspace, targetRepoPath: repoPath };
         case "set_active_design_system":
           workspace.activeDesignSystemId = args.profileId;
@@ -2475,6 +2493,15 @@ export function installTauri() {
             width: 1040, height: 720, x: 0, y: 0, rotation: 0, opacity: 1, visible: true,
             fills: [], strokes: [], effects: [], children: [], boundVariables: {}, variantProperties: {},
           };
+          if (args.preset === "slides") {
+            Object.assign(frame, { docId: crypto.randomUUID(), id: "1:10", name: "Slide 1", width: 1600, height: 900 });
+            workspace.documents.push({
+              id: frame.docId, name: args.name, filePath: null, role: args.role, images: {}, components: [],
+              pages: [{ ...frame, id: "0:1", nodeType: "CANVAS", name: "Page 1", children: [frame] }],
+              variableCollections: [], variables: [], nodeCount: 3,
+            });
+            return structuredClone({ ...workspace, targetRepoPath: repoPath });
+          }
           if (window.nestedStrokes) {
             const solid = (r, g, b) => [{
               paintType: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true,
@@ -2705,6 +2732,7 @@ export function installTauri() {
           window.writtenGeneratedFiles.push({ relativePath: args.relativePath, content: args.content });
           return `${path}/${args.relativePath}`;
         case "acp_status": return sessions.get(mode) ?? session(mode);
+        case "acp_turn_idle": return turnHolder === null;
         case "acp_inventory":
           if (window.inventoryFailure) throw window.inventoryFailure;
           return { provider: inferProvider(workspace.acpConfig), servers: [], skills: [], ...window.localResources };
@@ -3033,6 +3061,8 @@ export function installTauri() {
           return;
         }
         case "acp_connect":
+          window.agentAccess ??= {};
+          window.agentAccess[mode] = { readOnly: args.readOnly, disableMcp: args.disableMcp };
           window.connections++;
           await installAdapter(workspace.acpConfig, (eventType) => listeners.get("acp:" + mode)({ payload: { eventType } }));
           requireCodexAccount();
@@ -3052,6 +3082,7 @@ export function installTauri() {
             connected.mcpAttached = connected.sent.includes("braid/mcp:braid@app");
             connected.mcpLive &&= connected.mcpAttached;
           }
+          if (args.disableMcp) connected.mcpAttached = connected.mcpLive = false;
           sessions.set(mode, connected);
           return sessions.get(mode);
         case "acp_disconnect":

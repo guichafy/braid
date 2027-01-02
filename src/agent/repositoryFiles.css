@@ -26,7 +26,7 @@
   border-bottom: 1px solid var(--color-line);
   color: var(--color-body);
 }
-.repo-files button {
+.repo-files button, .repo-tree button {
   display: flex;
   align-items: center;
   flex: none;
@@ -38,12 +38,12 @@
   font-weight: 500;
   color: var(--color-body);
 }
-.repo-files button svg {
+.repo-files button svg, .repo-tree button svg {
   width: 15px;
   height: 15px;
   flex-shrink: 0;
 }
-.repo-files button:hover:not(:disabled) {
+.repo-files button:hover:not(:disabled), .repo-tree button:hover {
   background: var(--color-hover);
 }
 .repo-tree {
@@ -68,6 +68,13 @@
   margin-left: 21px;
   color: var(--color-muted);
 }
+.repo-tree button.tree-attach {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: auto;
+}
+.repo-tree button.tree-attach svg { margin: 0; }
 .repo-tree button[aria-current="true"] {
   background: var(--color-selected);
   color: var(--color-accent);

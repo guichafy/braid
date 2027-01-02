@@ -107,6 +107,12 @@ pub(crate) fn write_scoped_file(
     requested: &str,
     content: &str,
 ) -> Result<PathBuf, String> {
+    if Path::new(requested)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("fig"))
+    {
+        return Err("Canvas documents cannot be written as text".into());
+    }
     write_scoped_bytes(cwd, requested, content.as_bytes())
 }
 
@@ -167,6 +173,15 @@ mod tests {
         assert!(write_scoped_file(dir, "../other", "").is_err());
         assert!(write_scoped_file(dir, ".git/hooks/post-checkout", "").is_err());
         assert!(write_scoped_file(dir, "", "").is_err());
+    }
+
+    #[test]
+    fn agent_text_writes_cannot_overwrite_a_canvas_file() {
+        let repo = tempfile::tempdir().unwrap();
+        let name = "Deck.slides.FIG";
+        fs::write(repo.path().join(name), b"original").unwrap();
+        assert!(write_scoped_file(repo.path(), name, "text").is_err());
+        assert_eq!(fs::read(repo.path().join(name)).unwrap(), b"original");
     }
 
     #[test]

@@ -14,6 +14,8 @@ pub mod external;
 mod compose;
 mod conversion;
 mod context;
+mod scope;
+pub(crate) use scope::CanvasScope;
 #[cfg(test)]
 mod tests;
 
@@ -157,7 +159,27 @@ where
     start_bridge(
         workspace,
         on_workspace_mutated,
-        allow_design,
+        (allow_design, None),
+        None,
+        Gate::default(),
+    )
+    .await
+}
+
+/// Desktop Canvas sessions have a fixed document scope in addition to their turn gate.
+pub(crate) async fn start_scoped_mcp_bridge<F>(
+    workspace: Arc<Mutex<WorkspaceState>>,
+    on_workspace_mutated: F,
+    enabled: Arc<AtomicBool>,
+    scope: CanvasScope,
+) -> io::Result<LiveBridgeEndpoint>
+where
+    F: Fn(&WorkspaceState) + Send + Sync + 'static,
+{
+    start_bridge(
+        workspace,
+        on_workspace_mutated,
+        (enabled, Some(scope)),
         None,
         Gate::default(),
     )
@@ -174,7 +196,7 @@ pub async fn start_code_mcp_bridge(
     start_bridge(
         workspace,
         |_| {},
-        Arc::new(AtomicBool::new(false)),
+        (Arc::new(AtomicBool::new(false)), None),
         Some(compare),
         prototype,
     )
@@ -184,7 +206,7 @@ pub async fn start_code_mcp_bridge(
 async fn start_bridge<F>(
     workspace: Arc<Mutex<WorkspaceState>>,
     on_workspace_mutated: F,
-    allow_design: Arc<AtomicBool>,
+    (allow_design, scope): (Arc<AtomicBool>, Option<CanvasScope>),
     compare: Option<CompareCallback>,
     prototype: Gate,
 ) -> io::Result<LiveBridgeEndpoint>
@@ -217,9 +239,16 @@ where
                 if !matches!(read, Ok(Ok(_))) || !line.ends_with('\n') {
                     return;
                 }
-                let resp =
-                    bridge_response(&ws_arc, &tok, &line, &gate, &*notify_cb, compare.as_ref(), &prototype)
-                        .await;
+                let resp = bridge_response(
+                    &ws_arc,
+                    &tok,
+                    &line,
+                    (&gate, scope),
+                    &*notify_cb,
+                    compare.as_ref(),
+                    &prototype,
+                )
+                .await;
                 if let Ok(encoded) = serde_json::to_string(&resp) {
                     let _ = write_half.write_all(encoded.as_bytes()).await;
                     let _ = write_half.write_all(b"\n").await;
@@ -240,7 +269,7 @@ async fn bridge_response(
     workspace: &Mutex<WorkspaceState>,
     token: &str,
     line: &str,
-    allow_design: &AtomicBool,
+    (allow_design, scope): (&AtomicBool, Option<CanvasScope>),
     notify: &impl Fn(&WorkspaceState),
     compare: Option<&CompareCallback>,
     prototype: &Gate,
@@ -297,13 +326,15 @@ async fn bridge_response(
         }
     }
     let grant = prototype.lock().clone().filter(|_| access == Access::Code);
-    let output = dispatch_with(&mut ws, &req.tool, &req.args, access, grant.as_ref());
+    let output = dispatch_with(&mut ws, &req.tool, &req.args, access, grant.as_ref(), scope);
     let source = if access == Access::Code { "code" } else { "canvas" };
     activity::record(&mut ws, source, &req.tool, &req.args, started, output.is_ok(), matches!(output, Ok((_, true))));
     match output {
         Ok((text, mutated)) => {
             if mutated {
-                resolve_cross_file_references(&mut ws.documents);
+                if scope.is_none() {
+                    resolve_cross_file_references(&mut ws.documents);
+                }
                 notify(&ws);
             }
             BridgeResponse { ok: true, text }
@@ -1390,7 +1421,7 @@ fn dispatch(
     args: &Value,
     access: Access,
 ) -> Result<(String, bool), String> {
-    dispatch_with(ws, tool_name, args, access, None)
+    dispatch_with(ws, tool_name, args, access, None, None)
 }
 
 /// `grant` is what the person let this turn read of the prototype. Only the live bridge of Code has one.
@@ -1400,6 +1431,7 @@ fn dispatch_with(
     args: &Value,
     access: Access,
     grant: Option<&Grant>,
+    scope: Option<CanvasScope>,
 ) -> Result<(String, bool), String> {
     if access == Access::Code && !CODE_TOOLS.contains(&tool_name) {
         return Err(OUTSIDE_CODE.into());
@@ -1571,21 +1603,41 @@ fn dispatch_with(
             if ws.mcp_read_only || access == Access::ReadOnly || access == Access::Code {
                 return Err("Read-only MCP context. Canvas edits require an active Design turn on the live bridge.".into());
             }
-            if access != Access::Standalone && tool_name == "save_fig_document" {
-                return Err("Use Save in the desktop app to persist a .fig file.".into());
-            }
-            if matches!(tool_name, "conversion_status" | "upsert_variables" | "upsert_screen" | "upsert_component") {
-                if access != Access::Canvas { return Err("Requires a live Design turn".into()); }
-                return conversion::execute(ws, tool_name, args);
-            }
-            let (text, mutated) = execute_write(ws, tool_name, args);
-            return if mutated { Ok((text, true)) } else { Err(text) };
+            let run = |ws: &mut WorkspaceState| {
+                if access != Access::Standalone && tool_name == "save_fig_document" {
+                    return Err("Use Save in the desktop app to persist a .fig file.".into());
+                }
+                if matches!(
+                    tool_name,
+                    "conversion_status" | "upsert_variables" | "upsert_screen" | "upsert_component"
+                ) {
+                    if access != Access::Canvas {
+                        return Err("Requires a live Design turn".into());
+                    }
+                    return conversion::execute(ws, tool_name, args);
+                }
+                let (text, mutated) = execute_write(ws, tool_name, args, scope);
+                if mutated {
+                    Ok((text, true))
+                } else {
+                    Err(text)
+                }
+            };
+            return match scope {
+                Some(scope) => scope.edit(ws, tool_name, args, run),
+                None => run(ws),
+            };
         }
     };
     Ok((text, false))
 }
 
-fn execute_write(ws: &mut WorkspaceState, tool_name: &str, args: &Value) -> (String, bool) {
+fn execute_write(
+    ws: &mut WorkspaceState,
+    tool_name: &str,
+    args: &Value,
+    scope: Option<CanvasScope>,
+) -> (String, bool) {
     match tool_name {
         // --- WRITE TOOLS ---
         "create_document" => {
@@ -1752,7 +1804,9 @@ fn execute_write(ws: &mut WorkspaceState, tool_name: &str, args: &Value) -> (Str
             } = ws;
             match undo_in_workspace(documents, history, doc_id) {
                 Ok(status) => {
-                    crate::design_systems::shadcn_theme::reconcile_theme_history(ws, doc_id);
+                    if scope != Some(CanvasScope::Presentation) {
+                        crate::design_systems::shadcn_theme::reconcile_theme_history(ws, doc_id);
+                    }
                     (json!({ "undone": true, "history": status }).to_string(), true)
                 }
                 Err(e) => (format!("Undo failed: {}", e), false),

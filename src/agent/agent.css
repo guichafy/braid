@@ -487,7 +487,7 @@
   overflow-y: auto;
   border-top: 1px solid var(--color-line);
   color: var(--color-warning);
-  padding: 14px 18px;
+  padding: 14px 18px 0;
 }
 .agent-permissions,
 .agent-permissions .agent-answers {
@@ -496,8 +496,8 @@
 /* The answers stay in view, however long the request is. */
 .agent-permissions .agent-answers {
   position: sticky;
-  /* Over the padding of the card, where the text would show. */
-  bottom: -14px;
+  bottom: 0;
+  padding-bottom: 10px;
 }
 .agent-compose {
   flex-shrink: 0;
@@ -639,7 +639,9 @@
 .agent-input textarea {
   resize: none;
   field-sizing: content;
-  min-height: 48px;
+  display: block;
+  min-height: 32px;
+  margin-bottom: 4px;
   max-height: 20vh;
   width: 100%;
   outline: none;
@@ -894,7 +896,7 @@
 }
 .agent-project { flex-shrink: 1; }
 .agent-context + .agent-input { margin-top: 8px; }
-.agent-project + button { color: var(--color-accent); }
+.agent-project ~ button { color: var(--color-accent); }
 @media (max-height: 755px) {
   .agent-welcome h2 { font-size: 18px; }
   .agent-welcome p { margin-top: 5px; font-size: 12px; line-height: 1.45; }
@@ -919,4 +921,65 @@
 }
 .screen-queue-progress::-webkit-progress-value {
   background: var(--color-accent);
+}
+
+.agent-input-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+.agent-input-group > .context-trigger {
+  flex: none;
+  padding-inline: 6px;
+}
+.agent-input-group > .context-trigger:not(:first-child) {
+  border-left: 1px solid var(--color-line);
+  border-radius: 0 6px 6px 0;
+}
+.agent-input-group > select {
+  field-sizing: content;
+  padding-inline: 5px;
+  max-width: 125px;
+}
+.agent-input-tools .agent-provider.compact {
+  gap: 4px;
+  padding-inline: 5px;
+}
+.agent-input-tools .agent-provider.compact > span:first-child {
+  width: 6px;
+  height: 6px;
+}
+.request-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 104px;
+  overflow-y: auto;
+  margin-bottom: 4px;
+}
+.request-attachments .task-context {
+  background: var(--color-selected);
+  color: var(--color-accent);
+}
+.request-attachments .task-context button {
+  margin-right: 0;
+  font-size: 11px;
+  color: inherit;
+}
+.request-attachments .task-context button:last-child {
+  flex: none;
+}
+@container (width < 390px) {
+  .agent-header {
+    padding-inline: 5px;
+    gap: 1px;
+  }
+  .agent-header button,
+  .agent-input-tools > button:not(.primary) {
+    padding-inline: 5px;
+  }
+  .agent-input-tools { gap: 2px; }
+  .agent-compose { padding-inline: 8px; }
 }
