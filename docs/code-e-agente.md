@@ -8,7 +8,7 @@ O projeto reabre na última área usada neste computador. Na primeira vez, abre 
 
 1. Em **Chat**, peça “Crie uma tela de login” ou selecione uma camada e descreva o ajuste. O agente edita o Canvas local pela ponte MCP. A criação com `compose_frame` aceita frames aninhados (até profundidade 6 e 128 elementos no total), Auto Layout completo, tokens semânticos (`fillToken`/`strokeToken`/`radiusToken`/`textToken`), modos por coleção (`modes`) e instanciação real de componentes da biblioteca aberta com `variantProps` e `componentProps`, tudo em uma única transação desfazível. No modo **Design**, o servidor MCP também oferece `list_component_sets`, `list_variable_collections`, `instantiate_component`, `set_instance_properties`, `set_collection_mode` e `apply_shadcn_theme` (sempre restrito ao Canvas em memória, nunca grava arquivos no repositório). Confira o resultado e use desfazer ou refazer no Canvas. **Copiar p/ Figma** copia a seleção e **Salvar .fig** grava o documento local. A integração não publica no Figma online.
 2. Clique em **Implementar** para preparar um pedido em **Tarefas** com a seleção atual. Revise antes de enviar. Também é possível iniciar pelo inspetor, Vínculos, Composições ou Tokens. Clique na linha de camadas e tokens para inspecionar o contexto. O pedido só leva uma tela que você [escolheu](#painel-do-agente). O MCP do Braid continua disponível se o item **Braid** estiver ligado em [**Plugins**](#plugins-do-agente).
-3. Escolha o agente no campo de mensagem. Cada agente tem rascunho, permissões, sessão ACP e histórico próprios. O [histórico da tarefa](tarefas.md#trabalhar) reúne as mensagens para a pessoa. Ao reconectar, cada agente recebe apenas o resumo do próprio chat. **Conversa livre** mantém os chats locais separados por agente em `dev.braid.app/chats-v1`. **Enter** envia e **Shift+Enter** quebra a linha. Cada cópia atende um pedido por vez. Abra outra tarefa em outra janela para trabalhar em paralelo.
+3. Escolha o agente no campo de mensagem. Cada agente tem rascunho, permissões, sessão ACP e histórico próprios. O [histórico da tarefa](tarefas.md#trabalhar) reúne as mensagens para a pessoa. Ao reconectar, cada agente [continua o próprio chat](#continuar-uma-conversa). **Conversa livre** mantém os chats locais separados por agente em `dev.braid.app/chats-v1`. **Enter** envia e **Shift+Enter** quebra a linha. O que você escrever enquanto o agente trabalha [orienta o pedido atual ou espera na fila](#escrever-durante-um-pedido). Cada cópia atende um pedido por vez. Abra outra tarefa em outra janela para trabalhar em paralelo.
 
 Depois de importar um `.fig`, você também pode pedir [todas as telas em sequência](guia-de-uso.md#começar-pelas-telas-do-design). O progresso aparece acima do chat de **Tarefas**.
 
@@ -18,7 +18,7 @@ Em **Tarefas**, o chat fica à esquerda do arquivo ou da prévia do app. A barra
 
 O painel à esquerda abre na lista de tarefas do projeto. **Conversa livre**, no fim da lista, é a conversa na pasta do projeto. Cada tarefa em andamento tem a própria conversa e a própria cópia do projeto: ao abrir uma, a prévia do app, **Arquivos** e o **Canvas** passam a mostrar essa cópia, e o seletor de área mostra o título dela. **Voltar às tarefas** só mostra a lista, sem fechar a tarefa. Para trocar de tarefa na mesma janela, espere o agente terminar. O texto que você ainda não enviou volta quando a pasta abre de novo, até o Braid fechar. O anexo, não: escolha a tela outra vez. Um pedido de comparação volta como pedido comum. Na cópia de um [experimento antigo](iteracao-em-code.md#experimentos-que-você-já-tem), o painel mostra só a conversa. Para trocar de repositório, abra a **Conversa livre**. Enquanto a tarefa não tiver pedido nem conversa, a descrição aparece no campo de mensagem, sem ser enviada. Os itens do contexto aparecem acima do campo de mensagem da tarefa, e um clique anexa o item ao próximo pedido. Pedidos preparados em **Designer**, como **Implementar**, vão para a conversa da pasta aberta. [Tarefas](tarefas.md) explica como criar, começar, atualizar, concluir e descartar uma tarefa, e o que o Braid faz no Git.
 
-**Recolher conversa**, no começo da barra do chat, dá a largura do painel ao **App** ou aos **Arquivos**; **Mostrar conversa** o traz de volta. Rascunho, anexos, posição da leitura e uma resposta em andamento continuam. O painel reabre sozinho quando chega um pedido de permissão, quando você usa **Enviar erros ao agente** ou quando um texto é preparado para este chat, como em **Pedir ao agente** ou **Enviar para o chat**. A escolha vale enquanto o projeto está aberto: ao entrar em um projeto, a conversa começa aberta.
+**Recolher conversa**, no começo da barra do chat, dá a largura do painel ao **App** ou aos **Arquivos**; **Mostrar conversa** o traz de volta. Rascunho, anexos, posição da leitura e uma resposta em andamento continuam. O painel reabre sozinho quando chega um pedido de permissão ou uma pergunta do agente, quando você usa **Enviar erros ao agente** ou quando um texto é preparado para este chat, como em **Pedir ao agente** ou **Enviar para o chat**. A escolha vale enquanto o projeto está aberto: ao entrar em um projeto, a conversa começa aberta.
 
 **Anexar** mostra o que de fato vai no próximo pedido. O Braid seleciona uma tela ao abrir um projeto ou um `.fig`, mas não a anexa: ela só vai com o pedido depois que você a escolhe.
 
@@ -101,7 +101,7 @@ Para um perfil shadcn ainda sem conexão, o chat de **Tarefas** oferece um atalh
 
 Se o arquivo declara um esquema, o Braid reconhece o do shadcn/ui e ignora os de outras bibliotecas, como shadcn-vue e shadcn-svelte. Configurações antigas sem esquema seguem os critérios anteriores. Mesmo sem o arquivo, uma seleção personalizada no repositório aparece como **Plugins escolhidos pela equipe**. A pessoa pode escolher uma destas ações.
 
-- **Conectar** liga os itens citados no aviso e reconecta o agente. O npx só baixa pacotes depois do clique. Se o padrão mudou com o aviso aberto, nada é ligado e a lista é atualizada. As mensagens continuam visíveis, mas o agente começa uma sessão nova. Se outra operação começar antes, a conexão espera por ela e o aviso diz o motivo. Mudar de perfil não cancela essa espera. Mudar de projeto ou de agente cancela.
+- **Conectar** liga os itens citados no aviso e reconecta o agente. O npx só baixa pacotes depois do clique. Se o padrão mudou com o aviso aberto, nada é ligado e a lista é atualizada. As mensagens continuam visíveis, e o agente recebe um resumo delas em uma sessão nova. Se outra operação começar antes, a conexão espera por ela e o aviso diz o motivo. Mudar de perfil não cancela essa espera. Mudar de projeto ou de agente cancela.
 - **Ver detalhes** abre **Plugins**.
 - **Agora não** guarda a resposta nos dados do app, para este projeto e o padrão do shadcn/ui. A ação continua em **Plugins**.
 
@@ -159,7 +159,7 @@ O valor fica no cofre do sistema, vinculado ao projeto, ao perfil, ao servidor, 
 
 #### Mudanças e reconexão
 
-As mudanças valem na próxima conexão. A barra da aba conta as que ainda não chegaram ao agente e oferece **Reconectar**, que inicia uma sessão nova só em **Tarefas** e mantém o histórico visível. Ao usar a prévia compartilhada, abra a página antes de conectar os MCPs, pois a troca de página pode encerrar a sessão.
+As mudanças valem na próxima conexão. A barra da aba conta as que ainda não chegaram ao agente e oferece **Reconectar**, que vale só para **Tarefas**. Como os itens de uma sessão não mudam depois de aberta, o agente começa outra, com um [resumo da conversa](#continuar-uma-conversa).
 
 As verificações aprendidas em **Skills do projeto** são outra coisa e ficam só no chat, em [**Skills**](#skills-e-revisão).
 
@@ -373,7 +373,7 @@ Quando há uma mudança nos arquivos, o app salva a captura final em `.braid/pre
 
 A verificação compara os caminhos e o conteúdo de arquivos de código, estilos, dados e recursos web. Ela ignora links simbólicos, pastas ocultas como `.braid`, dependências em `node_modules` e saídas como `dist`, `build` e `coverage`. Apenas o resumo local é mantido durante o pedido. Se a leitura falhar ou exceder 50 mil entradas ou 256 MiB de arquivos verificados, o chat avisa e o app pula o salvamento automático. Pedidos cancelados e páginas abertas sem compartilhar também ficam de fora. Se o PNG passar de 8 MiB, a prévia fica apenas no histórico da sessão.
 
-O ACP negocia servidores ao iniciar a sessão. Abrir ou fechar uma página compartilhada encerra a sessão de Tarefas. O chat permanece visível, mas o agente se reconecta no próximo pedido sem o histórico anterior. A sessão de Designer continua aberta. **Inspecionar e corrigir** ativa o modo de seleção visual na página aberta do **App** (sem injetar elementos no DOM do site nem disparar cliques na página): passe o mouse e clique sobre um componente para destacá-lo, use **Subir ao pai** para ajustar o escopo na árvore ou **Escolher outro**, e clique em **Enviar para o chat** para preencher a caixa de mensagem com as instruções de inspeção e o contexto do elemento selecionado (componente React, origem relativa ao repositório quando disponível, seletor CSS, dimensões e estilos computados — sem ler valores de campos de entrada sensíveis). Também é possível clicar em **Página inteira** (ou acionar **Inspecionar e corrigir** no **Modo comparação**) para preparar uma inspeção completa da página. Revise e envie. A indicação de MCP enviado à sessão confirma a configuração enviada ao agente. Confira na conversa quais ferramentas ele realmente usou.
+O ACP negocia servidores ao iniciar a sessão. Abrir ou fechar uma página compartilhada encerra a sessão de Tarefas. O chat permanece visível e, no próximo pedido, o agente se reconecta e [continua a conversa](#continuar-uma-conversa). A sessão de Designer continua aberta. **Inspecionar e corrigir** ativa o modo de seleção visual na página aberta do **App** (sem injetar elementos no DOM do site nem disparar cliques na página): passe o mouse e clique sobre um componente para destacá-lo, use **Subir ao pai** para ajustar o escopo na árvore ou **Escolher outro**, e clique em **Enviar para o chat** para preencher a caixa de mensagem com as instruções de inspeção e o contexto do elemento selecionado (componente React, origem relativa ao repositório quando disponível, seletor CSS, dimensões e estilos computados — sem ler valores de campos de entrada sensíveis). Também é possível clicar em **Página inteira** (ou acionar **Inspecionar e corrigir** no **Modo comparação**) para preparar uma inspeção completa da página. Revise e envie. A indicação de MCP enviado à sessão confirma a configuração enviada ao agente. Confira na conversa quais ferramentas ele realmente usou.
 
 Veja [Inspeção e diagnósticos do Chrome](inspecao-e-diagnosticos.md) para congelar a página, copiar o contexto e preparar uma correção de erros de execução.
 
@@ -406,7 +406,7 @@ Tamanhos diferentes permitem uma sobreposição manual sem pontuação. Verifiqu
 
 ## Acompanhar uma resposta
 
-Durante um pedido, o chat mostra o estado (**Conectando…**, **Pensando…**, **Em execução…** ou **Aguardando permissão**) e o tempo desde o envio. **Pensando…** indica que o agente está raciocinando, sem texto nem ferramentas em uso. O conteúdo do raciocínio não é exibido.
+Durante um pedido, o chat mostra o estado (**Conectando…**, **Pensando…**, **Em execução…**, **Aguardando permissão** ou **Aguardando sua resposta**) e o tempo desde o envio. **Pensando…** indica que o agente está raciocinando, sem texto nem ferramentas em uso. O conteúdo do raciocínio não é exibido.
 
 A conversa acompanha o fim da resposta, também quando uma permissão aparece, muda de altura ou é respondida. Se você rolar para cima, ela fica onde você deixou. Role até o fim para voltar a acompanhar.
 
@@ -416,6 +416,44 @@ Se o agente encerrar o turno sem escrever uma resposta, o chat explica o que hou
 - **Editar pedido** devolve o texto ao campo de mensagem.
 
 O nome do modelo vem acompanhado do nível de raciocínio em uso, quando o agente o informa. Níveis altos demoram mais. Para trocar, abra **Sessão ACP → Opções da sessão**.
+
+### Escrever durante um pedido
+
+O campo de mensagem continua livre enquanto o agente trabalha:
+
+- **Orientar agora** entrega o texto ao agente durante o pedido atual. É o que **Enter** faz quando o agente aceita isso, como Claude Code e Codex. Um texto com imagem, anexo ou outra tela, ou de um tipo próprio, como a comparação de tokens, vai para a fila.
+- **Pôr na fila** guarda o texto para depois. Os pedidos da fila saem um por vez, na ordem, com a tela, os anexos e as imagens que tinham. Cada um pode ser editado ou removido antes de sair. Um anexo em **Atualizar até o envio** é lido quando chega a vez do pedido. Com [a confirmação de envio](tarefas.md#acessos-por-agente) ligada, o Braid a pede ao pôr na fila.
+
+Se um pedido falhar, for cancelado ou parar antes do fim, a fila pausa, porque os próximos podem depender dele. Ela também pausa quando um anexo não pode ser lido. Clique em **Continuar** para seguir, ou envie outro pedido. Depois de uma perda de conexão, [verifique a execução](tarefas.md#cancelar-ou-retomar) antes. Ao trocar de conversa ou de pasta, o texto da fila volta ao campo de mensagem. A fila fica só na memória e se perde ao fechar o Braid.
+
+### Responder a uma pergunta do agente
+
+Alguns agentes, como o Claude Code, podem perguntar algo no meio do pedido. A pergunta aparece no chat, com as opções e um campo para outra resposta. **Responder** envia o que você preencheu, e **Pular** faz o agente seguir sem a resposta. O pedido espera por você, e **Cancelar** o encerra.
+
+### Enviar imagens
+
+Use **Anexar imagem**, ao lado do contexto, ou cole uma imagem no campo de mensagem. Cada pedido leva até 5 imagens PNG, JPEG, WebP ou GIF, de até 5 MB cada. O Braid as entrega ao agente e não as guarda: a conversa salva só diz quantas eram. O botão fica desativado quando o agente conectado não recebe imagens.
+
+### Continuar uma conversa
+
+Cada conversa guarda o identificador da sessão do agente. Depois de uma reconexão, ou ao reabrir o Braid, o agente retoma a mesma sessão, com o que já leu e fez. As permissões, os MCPs e o isolamento são enviados de novo, com o que vale agora.
+
+A conversa segue em uma sessão nova, com um resumo das mensagens anteriores, quando:
+
+- o agente, a conta, a pasta, a tarefa, os [acessos](tarefas.md#acessos-por-agente) ou os itens de **Plugins** mudaram.
+- o agente não encontra mais a sessão ou não sabe retomar.
+
+Se a sessão existia e não pôde ser retomada, o Braid avisa. Design, Apresentação e Código nunca retomam a sessão um do outro. Uma sessão que podia editar não volta em modo de leitura, nem o contrário.
+
+### Quando o agente para
+
+- **Sem uso por 10 minutos**, o Braid encerra o agente para liberar memória e o abre de novo no próximo pedido. Um pedido em andamento, uma permissão ou uma pergunta pendente e um comando que o agente deixou rodando impedem isso. Um agente que não sabe retomar a sessão continua aberto.
+- **Se ele encerrar sozinho**, o chat diz o motivo quando o Braid o reconhece: falta de memória, programa ausente, arquivo de configuração recusado ou limite de uso. O pedido interrompido fica na conversa e não é reenviado, porque parte dele pode ter sido feita. Se ele parou no meio, [verifique a execução](tarefas.md#cancelar-ou-retomar) para retomar ou seguir. O próximo pedido abre o agente.
+- **Ao atingir o limite de uso**, a mensagem traz o horário em que ele volta, se o agente informar.
+- **Ao cancelar um pedido**, o comando que ele estava rodando também para. O Codex pode deixá-lo aberto. Nesse caso, o Braid encerra o agente, com os outros comandos que ele deixou rodando, e o próximo pedido continua a mesma sessão.
+- **Ao desconectar ou fechar o Braid**, o agente, os MCPs e os comandos que ele iniciou também são encerrados. Quem não terminar em 3 segundos é encerrado à força.
+
+A saída de erro e os detalhes técnicos que o agente envia podem ter credenciais. Por isso eles não aparecem no chat nem nos **Eventos ACP** e não são gravados. Quando o Braid não reconhece um erro, o chat mostra só a mensagem curta do agente, com as credenciais configuradas trocadas por **[oculto]**.
 
 ### Propostas de tokens
 
@@ -437,13 +475,14 @@ No chat de **Designer** ou de **Tarefas**, selecione o repositório e clique no 
 
 - **Opções da sessão** mostra a configuração atual e as alternativas que o agente anunciou. Expanda **Modelo** para buscar por nome ou ID. Quando o agente anuncia opções `select` ou booleanas (como `model`, `effort`/`reasoning_effort`/`thought_level` ou `fast`), você pode trocá-las diretamente no painel via `acp_set_config_option`, sem desconectar nem perder o histórico. O **modo de permissão** não pode ser alterado por esse controle (continua protegido em **Configurar**). Trocar o modelo atualiza `acp-config-v1.json` automaticamente fora do simulador e do Devin `--cloud`; opções secundárias permanecem efêmeras na sessão atual.
 - **Janela de contexto** mostra uso e capacidade em tokens quando o ACP envia `usage_update`. Se houver apenas uma opção de tamanho, o painel mostra esse valor. Sem esses dados, o tamanho fica indisponível. Os tokens de entrada e saída da resposta aparecem separadamente na conversa. A entrada soma todas as chamadas ao modelo naquele pedido, inclusive o que veio do cache. Eles ficam junto do modelo selecionado ao enviar e das skills do Braid que entraram no pedido.
+- **Limites de uso** mostra quanto da sua conta já foi usado e quando cada limite se renova. Aparece quando o agente informa esses dados.
 - **Recursos da sessão** reúne os comandos (com descrição quando informada), plugins ativos e capacidades anunciadas. **Skills enviadas pelo Braid** traz o que veio de [**Plugins**](#plugins-do-agente). **Skills do agente** traz as outras que ele anunciou (categoria `skills` ou prefixo `$`), como as nativas do Codex. O Codex anuncia também as skills que o Braid desligou, e o Braid as retira da lista. **Devin CLI local** consulta `devin skills list --json` e `devin mcp list --json` na pasta e no ambiente da sessão. Use **Atualizar** após mudar a configuração do projeto. Se o repositório [configura o Devin](#repositório-que-configura-o-devin) e isso mudou depois da conexão, ou não pode ser conferido por inteiro, o Braid não consulta o Devin e o painel diz o motivo. Uma skill listada pode nunca ter sido invocada. Um MCP habilitado pode estar indisponível. Os outros agentes não têm essa consulta, porque só recebem o que o Braid envia. Ela também não existe no simulador nem em **Devin `--cloud`**.
 - **Braid** mostra as ferramentas oferecidas pelo MCP integrado e as **Verificações do projeto ligadas**, que não são skills da sessão. Gerencie essas verificações em **Skills**. O painel omite comandos, argumentos de servidores, URLs, cabeçalhos, caminhos absolutos, variáveis de ambiente e credenciais do inventário.
 - **Conexão** exibe o provedor ativo, o executável configurado e o pacote e a versão que o adaptador informou, e distingue o modelo solicitado do modelo confirmado pela sessão. Em **Configurar**, o campo **Modelo solicitado** sugere IDs anunciados pela conexão atual. Alterar a configuração do agente encerra as duas sessões e fecha o navegador do projeto, com a exceção abaixo. No Devin Cloud, as opções locais de modelo e tipo de agente são ignoradas.
 
 ## Permissões e isolamento dos agentes locais
 
-Em **Configurar agente → Modo de permissão**, escolha como o agente pode agir em Designer e Tarefas. O seletor vale para **Devin CLI** local (fora da nuvem e do sandbox), **Claude Code** e **Codex**, enquanto o Braid estiver aberto. Alterar apenas o modo preserva a página do Chrome e as mensagens visíveis. Os dois agentes recebem sessões novas no próximo pedido, sem o contexto anterior. As configurações globais das CLIs permanecem intactas.
+Em **Configurar agente → Modo de permissão**, escolha como o agente pode agir em Designer e Tarefas. O seletor vale para **Devin CLI** local (fora da nuvem e do sandbox), **Claude Code** e **Codex**, enquanto o Braid estiver aberto. Alterar apenas o modo preserva a página do Chrome e as mensagens visíveis. No próximo pedido de cada chat, o agente se reconecta com o novo modo e [continua a conversa](#continuar-uma-conversa). As configurações globais das CLIs permanecem intactas.
 
 | Modo | Devin CLI (local) | Claude Code — Tarefas | Codex — Tarefas |
 | --- | --- | --- | --- |

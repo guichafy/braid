@@ -452,7 +452,7 @@ Se os arquivos aprovados de um pacote mudaram ou sumiram, o próprio pacote ofer
 
 #### Levar as mudanças ao agente
 
-As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem o que você escolheu, uma barra conta as mudanças e oferece **Reconectar**. Isso inicia uma nova sessão: as mensagens continuam visíveis, mas o agente recomeça sem o contexto anterior. Com o agente desconectado, a barra oferece **Conectar agente**. Durante um pedido, a aba só permite consultar.
+As mudanças valem na próxima conexão. Quando a sessão aberta ainda não tem o que você escolheu, uma barra conta as mudanças e oferece **Reconectar**. Isso inicia uma nova sessão: as mensagens continuam visíveis, e o agente recebe um [resumo delas](code-e-agente.md#continuar-uma-conversa). Com o agente desconectado, a barra oferece **Conectar agente**. Durante um pedido, a aba só permite consultar.
 
 Salvar, trocar ou remover a chave de um MCP ligado também só vale na próxima conexão, e a barra avisa. Isso inclui uma chave mudada em **Configurações**, se o projeto aberto usa aquele padrão.
 

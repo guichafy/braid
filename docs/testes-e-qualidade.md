@@ -50,6 +50,7 @@ A suíte roda sem Figma Desktop, arquivos privados ou credenciais de agentes. Os
 | `pnpm test` | Testes Node.js do frontend |
 | `pnpm test:agent` | Testes da conversa, da sessão ACP e do preview (Node.js 22.6+) |
 | `pnpm test:rust` | Rust e integrações com os arquivos de referência |
+| `pnpm test:agents` | Teste opcional com `npm` e `git`, em Linux ou macOS. Instala em `src-tauri/target/agent-contract` (cerca de 850 MB) os adaptadores nas versões que o Braid fixa e os liga a um [modelo simulado](../scripts/fake-model.mjs) deste computador, sem conta nem cota. Confere encerrar, cancelar, retomar, começar de novo sem a sessão, voltar depois de o agente morrer, limite de uso, orientar, imagens, perguntas e liberação do agente sem uso. Rode ao mudar a versão de um adaptador ou a sessão em `src-tauri/src/acp/` |
 | `pnpm test:figma` | Apenas o ciclo de salvar e reabrir, a recuperação de imagens e a importação do HTML da seleção |
 | `pnpm test:studio` | Build do frontend, navegação e protótipos no Chromium em 1100 × 700 e 1440 × 900, com IPC do Tauri simulado |
 | `pnpm test:fast-refresh` | Teste opcional com npm, pnpm, registro de pacotes e Chromium. Configura projetos temporários com Vite 8 e 6, edita um componente React e verifica o DOM, a rolagem, a animação e o estado do componente |
@@ -75,6 +76,8 @@ Os [testes do servidor local](../tests/studio/dev-server.spec.mjs) cobrem o avis
 
 Os [testes do chat](../tests/studio/chat-history.spec.mjs) verificam o isolamento do histórico entre Designer e Tarefas, a retomada do rascunho ao sair dos painéis auxiliares, o cabeçalho em uma linha e o redimensionamento por mouse e teclado sem deslocar as abas de Tarefas.
 
+Os [testes da sessão do agente](../tests/studio/agent-session.spec.mjs) usam IPC simulado para cobrir a retomada, a volta ao resumo, a sessão perdida no meio de um pedido, a fila, orientar, perguntas, imagens e limites de uso. Os de Rust em [session_tests.rs](../src-tauri/src/acp/session_tests.rs) usam um adaptador simulado, e os de [process.rs](../src-tauri/src/acp/process.rs) conferem, com processos reais, que nada sobra ao encerrar um agente travado, morto ou com comandos abertos. Os de processos rodam na CI também em Linux e Windows.
+
 Os [testes da lista de tarefas](../tests/studio/tasks.spec.mjs) usam IPC simulado para cobrir a lista, o rascunho, a abertura e o retorno, a conclusão e o descarte, a atualização e os conflitos, a espera pelo agente, o texto não enviado de cada pasta, uma abertura que falha, uma conversa que ainda carrega quando outra tarefa abre, as permissões, o experimento, a fila de telas parada e o foco do teclado. Também conferem que a cópia de uma tarefa não entra nos projetos recentes nem no que o app lembra por projeto. As [regras puras](../tests/tasks.test.mjs) são testadas no Node.
 
 Os [testes do aceite do Devin](../tests/studio/plugins.spec.mjs) usam IPC simulado para cobrir o cartão do repositório que configura o Devin: recusar, tentar de novo, aceitar, a lista que mudou, a pergunta a cada conexão e a troca de agente. Os testes de Rust em `acp::devin_repository` e `acp::tests` conferem o hash e que o processo não começa antes do aceite.
@@ -88,6 +91,15 @@ Os [testes de Rodar projeto](../tests/studio/run-project.spec.mjs) usam IPC simu
 Os [testes de projeto novo](../tests/studio/new-project.spec.mjs) cobrem, também com IPC simulado, a instalação em segundo plano e os cliques em **Rodar projeto** em cada momento dela, a área em que cada projeto abre, o envio bloqueado em **Tarefas** e a confirmação ao trocar o Design System. Eles não instalam pacotes: isso fica com `pnpm test:template`.
 
 Os [testes dos primeiros passos de um design importado](../tests/studio/design-start.spec.mjs) cobrem a escolha de páginas e cores, pular sem gravar, a recusa quando um arquivo mudou e a sequência de telas no agente: espera pela instalação, parada, falha e continuação. As regras da sequência têm [testes próprios](../tests/designStart.test.mjs). Em Rust, `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib design_start` confere os arquivos gravados nas três bases.
+
+### Memória dos agentes
+
+Medida em 2 de janeiro de 2027, em Linux, com os adaptadores fixados e três agentes abertos (Claude Code em **Tarefas** e em **Designer** e Codex em **Tarefas**), em memória proporcional (PSS):
+
+| Momento | Memória | Processos |
+| --- | --- | --- |
+| Três agentes abertos, sem pedido em andamento | 740 MB (237, 236 e 266 MB) | 6 |
+| Depois da liberação por falta de uso | 0 MB | 0 |
 
 ### Inventário da biblioteca de componentes
 
@@ -124,7 +136,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --features integration-
 
 ### Cofre nos três sistemas
 
-A [CI](../.github/workflows/tests.yml) compila a biblioteca Rust com o adaptador nativo do cofre no macOS 15 (job `rust`), no Windows Server 2025 e no Ubuntu 24.04 (jobs opcionais `vault`). No macOS, o teste faz parte da suíte Rust completa.
+A [CI](../.github/workflows/tests.yml) compila a biblioteca Rust com o adaptador nativo do cofre no macOS 15 (job `rust`), no Windows Server 2025 e no Ubuntu 24.04 (jobs opcionais `vault`). Os mesmos jobs conferem [o encerramento dos processos do agente](../src-tauri/src/acp/process.rs). No macOS, os dois testes fazem parte da suíte Rust completa.
 
 O [teste isolado](../src-tauri/src/design_systems/plugins/secrets/tests.rs) grava, lê e apaga um valor temporário e repete a exclusão. Ele usa o simulador em memória do `keyring` com um serviço exclusivo de teste. A compilação verifica a integração com as bibliotecas nativas. Os diálogos, as permissões e a persistência do cofre do sistema ficam fora desse teste.
 
