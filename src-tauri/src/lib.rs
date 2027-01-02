@@ -2042,7 +2042,7 @@ async fn send_prompt(
         "model": session.details.model(),
         "thoughtLevel": session.details.thought_level(),
         "appliedSkills": applied_skills,
-        "inputTokens": result["usage"]["inputTokens"].as_u64(),
+        "inputTokens": input_tokens(&result["usage"]),
         "outputTokens": result["usage"]["outputTokens"].as_u64(),
         "screenshot": capture.image,
         "screenshotPath": capture.path,
@@ -2050,6 +2050,17 @@ async fn send_prompt(
         "tokenBaseline": token_baseline,
         "warnings": warnings,
     }))
+}
+
+/// The agents report apart what came from the cache or went to it, which is most of a long conversation.
+fn input_tokens(usage: &Value) -> Option<u64> {
+    let cached = |name: &str| usage[name].as_u64().unwrap_or(0);
+    Some(
+        usage["inputTokens"]
+            .as_u64()?
+            .saturating_add(cached("cachedReadTokens"))
+            .saturating_add(cached("cachedWriteTokens")),
+    )
 }
 
 #[tauri::command]
