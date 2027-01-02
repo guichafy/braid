@@ -408,6 +408,8 @@ Tamanhos diferentes permitem uma sobreposição manual sem pontuação. Verifiqu
 
 Durante um pedido, o chat mostra o estado (**Conectando…**, **Pensando…**, **Em execução…** ou **Aguardando permissão**) e o tempo desde o envio. **Pensando…** indica que o agente está raciocinando, sem texto nem ferramentas em uso. O conteúdo do raciocínio não é exibido.
 
+A conversa acompanha o fim da resposta, também quando uma permissão aparece, muda de altura ou é respondida. Se você rolar para cima, ela fica onde você deixou. Role até o fim para voltar a acompanhar.
+
 Se o agente encerrar o turno sem escrever uma resposta, o chat explica o que houve e oferece duas ações:
 
 - **Continuar** pede a conclusão na mesma sessão, com a mesma seleção e o mesmo tipo de tarefa.

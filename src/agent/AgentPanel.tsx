@@ -1,5 +1,5 @@
 import { CheckpointCard } from "./CodeHistory";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -565,13 +565,26 @@ export function AgentPanel({
     };
   }, [last?.result, tab, targetRepoPath, workspace.activeDesignSystemId, visible]);
 
-  useEffect(() => {
+  // Before the browser reports an earlier scroll, which would look like the person leaving the end.
+  useLayoutEffect(() => {
     if (visible && stream.current) {
       const log = stream.current;
       log.scrollTop = !turns.length ? 0 : follow.current ? log.scrollHeight : scrollTop.current;
     }
     // The card of a request grows when the task is read again.
   }, [turns, tab, permissions, visible, tasks.current]);
+
+  const started = turns.length > 0;
+  useEffect(() => {
+    const log = stream.current;
+    if (!log || !started) return;
+    // What opens below the chat, such as the other options of a permission, takes its space without a render.
+    const resize = new ResizeObserver(() => {
+      if (follow.current) log.scrollTop = log.scrollHeight;
+    });
+    resize.observe(log);
+    return () => resize.disconnect();
+  }, [tab, started]);
 
   function edit(text: string, taskKind: AgentTaskKind = "general", caret?: "end", attachment?: boolean) {
     // Every new text replaces the draft, and with it what the previous one asked for.
