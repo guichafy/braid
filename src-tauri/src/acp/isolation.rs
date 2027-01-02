@@ -363,6 +363,11 @@ pub(crate) fn session_params(
             if area == Mode::Design || permission != Some(PermissionMode::Bypass) {
                 options["allowDangerouslySkipPermissions"] = json!(false);
             }
+            let automatic = [Some(PermissionMode::Smart), Some(PermissionMode::Bypass)];
+            if area == Mode::Design || !automatic.contains(&permission) {
+                // Claude Code enters a plan by itself, and there it would approve commands by itself too.
+                options["settings"] = json!({"useAutoModeDuringPlan": false});
+            }
             let mut disallowed: Vec<String> = Vec::new();
             if area == Mode::Design {
                 disallowed.extend(["Bash", "Edit", "Write", "NotebookEdit"].map(Into::into));
@@ -1236,6 +1241,11 @@ mod tests {
                 let bypass = area == Mode::Code && permission == Some(PermissionMode::Bypass);
                 let skip = options.get("allowDangerouslySkipPermissions");
                 assert_eq!(skip, (!bypass).then_some(&json!(false)));
+                // Or a plan would run commands without asking.
+                let automatic =
+                    bypass || area == Mode::Code && permission == Some(PermissionMode::Smart);
+                let in_plan = options.pointer("/settings/useAutoModeDuringPlan");
+                assert_eq!(in_plan, (!automatic).then_some(&json!(false)));
             }
         }
     }
