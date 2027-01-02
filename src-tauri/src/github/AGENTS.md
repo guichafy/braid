@@ -5,15 +5,17 @@ Conversa com o `github.com` em nome da pessoa. Um projeto sem ligação com o Gi
 ## Mapa do módulo
 
 - [mod.rs](mod.rs) — `Repo` (dono e nome conferidos) e `Token`.
+- [account.rs](account.rs) — `token`, com o login do GitHub CLI (`gh`), e `github_account`, a conta que a tela mostra.
 - [api.rs](api.rs) — `Api` (REST e GraphQL), `Refusal` e a mensagem de cada recusa.
 
 ## Invariantes críticos
 
 - **Endereço:** o texto de um repositório pode vir do `.git/config` de um projeto baixado. Ele só vira `Repo` por `Repo::parse`, também ao ser lido do disco, e o endereço usado é sempre o de `address()`. O GitHub não diferencia maiúsculas de minúsculas em dono e nome, mas a comparação de `Repo` diferencia.
-- **Token:** `Token` não tem `Debug`, `Serialize` nem `Clone`. Nunca o coloque em argumento de processo, arquivo, log, erro ou resposta de IPC. Só quem faz o pedido lê `as_str`.
+- **Token:** `Token` não tem `Debug`, `Serialize` nem `Clone`. Nunca o coloque em argumento de processo, arquivo, log, erro ou resposta de IPC. Só quem faz o pedido lê `as_str`. Ele é pedido ao `gh` a cada operação e não é guardado: chame `token(projeto)` na hora.
+- **GitHub CLI:** um `gh` de dentro do projeto nunca roda. O processo começa em uma pasta temporária vazia, com o ambiente da pessoa (o `gh` precisa dele para abrir o cofre) e o `PATH` sem as pastas do projeto, por até 10 segundos. A saída de erro é descartada. Sem token é `SignedOut`, mas um `gh` que trava ou não inicia é erro.
 - **Texto do GitHub é dado:** o motivo de uma recusa passa por `reason`, que deixa uma linha de até 300 caracteres, sem caractere de controle e sem o token. Não mostre outro texto de erro da API sem o mesmo cuidado.
 - **Pedidos:** versão fixa da API, sem seguir redirecionamento, até 30 segundos e 8 MiB por resposta. Nunca segure a trava do workspace nem a do turno durante um pedido.
-- **Testes:** usam `Api::at` com um servidor em `127.0.0.1` e ficam em `--ignored`. Nenhum acessa o GitHub real, o `gh` instalado ou uma credencial.
+- **Testes:** os de pedidos usam `Api::at` com um servidor em `127.0.0.1` e ficam em `--ignored`. Os da conta usam um `gh` simulado em uma pasta temporária. Nenhum acessa o GitHub real, o `gh` instalado ou uma credencial.
 
 ## Validação e skill
 

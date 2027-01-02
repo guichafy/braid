@@ -62,6 +62,8 @@ impl Api {
     }
 
     /// The `data` of the answer.
+    // The reading of the pull requests will use it.
+    #[allow(dead_code)]
     pub(crate) async fn graphql(&self, query: &str, variables: Value) -> Result<Value, Refusal> {
         let body = json!({ "query": query, "variables": variables });
         let (headers, mut answer) = self.send(Method::POST, "/graphql", Some(body)).await?;
@@ -180,7 +182,7 @@ impl From<Refusal> for AppError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use axum::body::Body;
     use axum::response::{AppendHeaders, Redirect};
@@ -195,7 +197,7 @@ mod tests {
         Api::at(root, Token::new(TOKEN.to_owned()).unwrap())
     }
 
-    async fn serve(router: Router) -> Api {
+    pub(in crate::github) async fn serve(router: Router) -> Api {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
