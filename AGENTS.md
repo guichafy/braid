@@ -29,7 +29,7 @@ Leia o `AGENTS.md` do módulo antes de editar.
 - [browser](src-tauri/src/browser/AGENTS.md) — Chrome isolado, CDP, inspeção React, revisão 1×, capturas
 - [dev_server](src-tauri/src/dev_server/AGENTS.md) — detecção, instalação, aprovações, servidor e conflitos
 - [fast_refresh](src-tauri/src/fast_refresh/AGENTS.md) — AST e plugin Vite React
-- [github](src-tauri/src/github/AGENTS.md) — API do GitHub, token e recusas
+- [github](src-tauri/src/github/AGENTS.md) — conta do `gh`, API do GitHub, token e ligação do projeto
 - [workspace](src-tauri/src/workspace/AGENTS.md) — projetos, apps, código/`design_start`, iteração, templates
 - [design_systems](src-tauri/src/design_systems/AGENTS.md) — perfis, Tema shadcn, registries/CLI, biblioteca, prévia externa, plugins/cofre
 - [code_connect](src-tauri/src/code_connect/AGENTS.md) — vínculos (`braid.connect.json`), descoberta, ajustes TSX

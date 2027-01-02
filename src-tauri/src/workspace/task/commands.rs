@@ -31,7 +31,7 @@ pub(crate) struct Opened {
     warning: Option<String>,
 }
 
-fn project(state: &ManagedAppState) -> AppResult<PathBuf> {
+pub(crate) fn project(state: &ManagedAppState) -> AppResult<PathBuf> {
     let project = state.workspace.lock().project().map(Path::to_path_buf);
     project.ok_or_else(|| invalid("Selecione um projeto."))
 }

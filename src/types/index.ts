@@ -2074,6 +2074,43 @@ export interface TaskFigVersions {
 /** The account of the GitHub CLI. `missing`: it is not in this computer. */
 export type GithubAccount = { kind: "missing" } | { kind: "signedOut" } | { kind: "ready"; user: string };
 
+/** The repository of the open project on GitHub. */
+export interface GithubConnection {
+  /** `owner/name`. */
+  repo: string;
+  user: string;
+  /** Name of the remote in the repository. */
+  remote: string;
+  /** The main branch, there and here. */
+  branch: string;
+  public: boolean;
+  /** When both main branches were the same. `null`: there are commits to send or to bring. */
+  sentAt: string | null;
+}
+
+/** What goes to GitHub: only `branch`, with its whole history. */
+export interface ConnectOffer {
+  /** The remotes that are on GitHub, with `owner/name`. */
+  remotes: [name: string, repo: string][];
+  /** For a new repository. */
+  name: string;
+  branch: string;
+  commits: number;
+  /** Files of the history that Braid never commits. They go with it. */
+  withheldInHistory: string[];
+  revision: string;
+}
+
+/** A repository where the account can send. */
+export interface GithubRepository {
+  /** `owner/name`. */
+  repo: string;
+  public: boolean;
+}
+
+/** `existing`: as `githubRepository` gave it and the person saw it. With another visibility now, nothing is sent. */
+export type ConnectTarget = { create: { name: string; public: boolean } } | { existing: GithubRepository };
+
 /** Why a task cannot be concluded now. */
 export type TaskBlocker =
   /** `null`: a detached `HEAD`. */

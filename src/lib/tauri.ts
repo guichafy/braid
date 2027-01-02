@@ -24,7 +24,11 @@ import type {
   AgentSetup,
   ExperimentStatus,
   ProjectGit,
+  ConnectOffer,
+  ConnectTarget,
   GithubAccount,
+  GithubConnection,
+  GithubRepository,
   ContextRef,
   StartChoice,
   StartOffer,
@@ -474,6 +478,17 @@ export const api = {
   initProjectGit: (name: string | null, email: string | null) =>
     invoke<ProjectGit>("init_project_git", { name, email, confirmed: true }),
   githubAccount: () => invoke<GithubAccount>("github_account"),
+  /** `null` without one. Only reads what was saved. */
+  githubConnection: () => invoke<GithubConnection | null>("github_connection"),
+  githubConnectOffer: () => invoke<ConnectOffer>("github_connect_offer"),
+  /** What an existing repository is, to show before connecting. `name`: `owner/name` or an address of github.com. */
+  githubRepository: (user: string, name: string) =>
+    invoke<GithubRepository>("github_repository", { user, name }),
+  /** `user`: the account that the person saw. Another one in the GitHub CLI is an error, before anything is created. */
+  connectGithub: (user: string, target: ConnectTarget, revision: string) =>
+    invoke<GithubConnection>("connect_github", { user, target, revision }),
+  /** The repository and the remote stay. */
+  disconnectGithub: () => invoke<void>("disconnect_github"),
   listTasks: () => invoke<Task[]>("list_tasks"),
   saveTask: (task: { id: string | null; title: string; description: string; context: ContextRef[] }) =>
     invoke<Task>("save_task", task),

@@ -165,8 +165,16 @@ pub(super) fn undo(git: &Git, copy: &Path, reference: &str, tip: &str) {
 
 /// `braid/<title in ASCII>-<start of the id>`.
 fn branch_name(title: &str, id: &str) -> String {
+    let slug = slug(title);
+    let slug = if slug.is_empty() { "tarefa" } else { &slug };
+    let short: String = id.chars().take(8).collect();
+    format!("braid/{slug}-{short}")
+}
+
+/// The letters and numbers of a text, in ASCII, with `-` between the words. Can be empty.
+pub(crate) fn slug(text: &str) -> String {
     let mut slug = String::new();
-    for letter in title.to_lowercase().chars() {
+    for letter in text.to_lowercase().chars() {
         let letter = match letter {
             'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
             'é' | 'è' | 'ê' | 'ë' => 'e',
@@ -186,10 +194,7 @@ fn branch_name(title: &str, id: &str) -> String {
         }
     }
     slug.truncate(SLUG_LIMIT);
-    let slug = slug.trim_end_matches('-');
-    let slug = if slug.is_empty() { "tarefa" } else { slug };
-    let short: String = id.chars().take(8).collect();
-    format!("braid/{slug}-{short}")
+    slug.trim_end_matches('-').to_owned()
 }
 
 fn invalid(message: &str) -> AppError {

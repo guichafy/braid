@@ -108,6 +108,35 @@ pub(crate) fn withheld_between(
     to: &str,
 ) -> AppResult<BTreeMap<String, String>> {
     let output = git.run(&["diff-tree", "-r", "-z", "--no-renames", from, to, "--"])?;
+    withheld_in(git, &output)
+}
+
+/// The files that any commit of the history of `commit` had and that a commit of Braid leaves out.
+pub(crate) fn withheld_in_history(git: &Git, commit: &str) -> AppResult<Vec<String>> {
+    let output = git.run(&[
+        // `push` sends the commits that a file of the repository can hide.
+        "-c",
+        "core.commitGraph=false",
+        "log",
+        "--format=",
+        "--raw",
+        "-z",
+        "--root",
+        "--no-renames",
+        // What comes from the other parents is in their own commits.
+        "--diff-merges=first-parent",
+        "--ignore-submodules=none",
+        commit,
+        "--",
+    ])?;
+    // A name that is not UTF-8 cannot be changed in a commit that exists.
+    let output = String::from_utf8_lossy(&output);
+    let found = withheld_in(git, output.as_bytes())?;
+    Ok(found.into_keys().collect())
+}
+
+/// `output`: raw changes, separated by NUL.
+fn withheld_in(git: &Git, output: &[u8]) -> AppResult<BTreeMap<String, String>> {
     let mut fields = output.split(|byte| *byte == 0);
     let mut found = BTreeMap::new();
     while let (Some(info), Some(path)) = (fields.next(), fields.next()) {
@@ -1167,6 +1196,62 @@ mod tests {
         fs::write(project.root.join(".npmrc"), b"a=\xff\n").unwrap();
         let changes = pending(&project.open().unwrap()).unwrap();
         assert_eq!(changes.withheld, [".npmrc"]);
+    }
+
+    #[test]
+    fn nothing_in_the_repository_hides_a_file_of_its_history() {
+        let project = Project::new();
+        write(&project, ".env", "KEY=1");
+        write(&project, "a.pem", "key");
+        let git = project.open().unwrap();
+        commit_all(&git, "first");
+        git.run(&["mv", ".env", "env"]).unwrap();
+        commit_all(&git, "second");
+        let root = git.text(&["rev-parse", "HEAD~1"]).unwrap();
+        let clean = git.text(&["commit-tree", "HEAD^{tree}", "-m", "clean"]);
+        git.run(&["replace", &root, &clean.unwrap()]).unwrap();
+        // A folder with its own repository.
+        let nested = format!("160000,{root},nested");
+        let add = ["update-index", "--add", "--cacheinfo", &nested];
+        git.run(&add).unwrap();
+        let tree = git.text(&["write-tree"]).unwrap();
+        let nested = git.text(&["commit-tree", &tree, "-p", "HEAD", "-m", "nested"]);
+        let nested = nested.unwrap();
+        for (key, value) in [
+            ("log.showRoot", "false"),
+            ("diff.renames", "copies"),
+            ("color.ui", "always"),
+            ("log.diffMerges", "off"),
+            ("diff.ignoreSubmodules", "all"),
+        ] {
+            git.run(&["config", key, value]).unwrap();
+            let found = withheld_in_history(&git, &nested).unwrap();
+            assert_eq!(found, [".env", "a.pem", "nested/"], "{key}");
+        }
+        git.run(&["config", "--unset", "diff.ignoreSubmodules"])
+            .unwrap();
+        let modules = "[submodule \"nested\"]\n\tpath = nested\n\tignore = all\n";
+        write(&project, ".gitmodules", modules);
+        let found = withheld_in_history(&git, &nested).unwrap();
+        assert_eq!(found, [".env", "a.pem", "nested/"]);
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_does_not_stop_the_history() {
+        let project = Project::new();
+        write(&project, "a", "a");
+        let git = project.open().unwrap();
+        commit_all(&git, "first");
+        let blob = git.text(&["rev-parse", "HEAD:a"]).unwrap();
+        let tree = [format!("100644 blob {blob}\t").as_bytes(), b"\xff.pem\0"].concat();
+        let tree = git.run_with(&["mktree", "-z"], &tree, None).unwrap();
+        let tree = String::from_utf8(tree).unwrap();
+        let old = git
+            .text(&["commit-tree", tree.trim(), "-m", "old"])
+            .unwrap();
+        let head = git.text(&["commit-tree", "HEAD^{tree}", "-p", &old, "-m", "new"]);
+        let found = withheld_in_history(&git, &head.unwrap()).unwrap();
+        assert_eq!(found, ["\u{fffd}.pem"]);
     }
 
     #[test]
