@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod account;
 pub(crate) mod api;
 
-/// Checked names, so that an address made from them is always of github.com. Saved as `owner/name`.
+/// Checked names, so that an address made from them is always of github.com. Only `parse` makes one. Saved as
+/// `owner/name`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct Repo {
-    pub owner: String,
-    pub name: String,
+    owner: String,
+    name: String,
 }
 
 impl Repo {
@@ -27,8 +28,9 @@ impl Repo {
         .unwrap_or(text);
         let (owner, name) = path.split_once('/')?;
         let name = name.strip_suffix(".git").unwrap_or(name);
-        let is_word =
-            |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric());
+        // The name of a managed user has `_` before the one of the company.
+        let is_letter = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        let is_word = |part: &str| !part.is_empty() && part.bytes().all(is_letter);
         let is_owner = owner.len() <= 39 && owner.split('-').all(is_word);
         // GitHub has no name with `.git` at the end, and what is saved would be read without it.
         let is_name = (1..=100).contains(&name.len())
@@ -105,6 +107,8 @@ mod tests {
             assert_eq!(json!(repo), "my-team/my.app_1-x");
             assert_eq!(serde_json::from_value::<Repo>(json!(repo)).unwrap(), repo);
         }
+        let managed = Repo::parse("octo_corp/app").expect("a managed user");
+        assert_eq!(managed.address(), "https://github.com/octo_corp/app.git");
         assert!(Repo::parse(&format!("{}/{}", "a".repeat(39), "b".repeat(100))).is_some());
     }
 
@@ -149,7 +153,6 @@ mod tests {
             "-x/y",
             "x-/y",
             "x--x/y",
-            "x_x/y",
             "x.x/y",
             "á/y",
             "x/-y",

@@ -1,6 +1,7 @@
 //! The API of GitHub. What it answers is data: an error takes one line of it, without the token.
 
 use super::Token;
+use crate::design_systems::plugins::clean;
 use crate::error::{AppError, AppResult};
 use chrono::{DateTime, Local, TimeDelta, Utc};
 use reqwest::header::HeaderMap;
@@ -68,11 +69,13 @@ impl Api {
         let body = json!({ "query": query, "variables": variables });
         let (headers, mut answer) = self.send(Method::POST, "/graphql", Some(body)).await?;
         if let Some(error) = answer["errors"].get(0) {
+            let reason = self.reason(error);
+            let limit = limit(&headers, &reason);
             return Err(match error["type"].as_str() {
                 Some("NOT_FOUND") => Refusal::NotFound,
-                Some("FORBIDDEN") => Refusal::Forbidden(self.reason(error)),
-                Some("RATE_LIMITED") => Refusal::Limit(limit(&headers).unwrap_or_else(in_a_minute)),
-                _ => Refusal::Rejected(self.reason(error)),
+                Some("FORBIDDEN") => Refusal::Forbidden(reason),
+                Some("RATE_LIMITED") => Refusal::Limit(limit.unwrap_or_else(in_a_minute)),
+                _ => limit.map_or(Refusal::Rejected(reason), Refusal::Limit),
             });
         }
         Ok(answer.get_mut("data").map(Value::take).unwrap_or_default())
@@ -112,15 +115,12 @@ impl Api {
         }
         // A server with a problem can answer with a page.
         let reason = self.reason(&answer.unwrap_or_default());
+        let limit = limit(headers, &reason);
         Err(match status {
             StatusCode::UNAUTHORIZED => Refusal::SignIn,
             StatusCode::NOT_FOUND => Refusal::NotFound,
-            StatusCode::FORBIDDEN => {
-                limit(headers).map_or(Refusal::Forbidden(reason), Refusal::Limit)
-            }
-            StatusCode::TOO_MANY_REQUESTS => {
-                Refusal::Limit(limit(headers).unwrap_or_else(in_a_minute))
-            }
+            StatusCode::FORBIDDEN => limit.map_or(Refusal::Forbidden(reason), Refusal::Limit),
+            StatusCode::TOO_MANY_REQUESTS => Refusal::Limit(limit.unwrap_or_else(in_a_minute)),
             _ => Refusal::Rejected(reason),
         })
     }
@@ -136,27 +136,24 @@ impl Api {
             true => answer["message"].as_str().unwrap_or_default().to_owned(),
             false => errors.join("; "),
         };
-        let words = text.split(|c: char| c.is_whitespace() || c.is_control());
-        let line = words
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        // Before the cut, which could leave the start of the token.
-        line.replace(self.token.as_str(), "[oculto]")
-            .chars()
-            .take(300)
-            .collect()
+        // Cleaned before, because a hidden character can split the token, and cut after, because a cut can leave
+        // the start of it.
+        let text = clean(&text, usize::MAX).replace(self.token.as_str(), "[oculto]");
+        clean(&text, 300)
     }
 }
 
 /// When GitHub takes requests again, if the answer is about one of its limits.
-fn limit(headers: &HeaderMap) -> Option<DateTime<Utc>> {
+fn limit(headers: &HeaderMap, reason: &str) -> Option<DateTime<Utc>> {
     let number = |name: &str| headers.get(name)?.to_str().ok()?.parse::<i64>().ok();
-    if let Some(seconds) = number("retry-after") {
-        return Utc::now().checked_add_signed(TimeDelta::try_seconds(seconds)?);
-    }
+    let wait = number("retry-after").and_then(TimeDelta::try_seconds);
     let has_none_left = number("x-ratelimit-remaining") == Some(0);
-    DateTime::from_timestamp(number("x-ratelimit-reset").filter(|_| has_none_left)?, 0)
+    let reset = number("x-ratelimit-reset").filter(|_| has_none_left);
+    // The secondary limit can come without a header.
+    let is_secondary = reason.to_lowercase().contains("secondary rate limit");
+    wait.and_then(|wait| Utc::now().checked_add_signed(wait))
+        .or_else(|| DateTime::from_timestamp(reset?, 0))
+        .or_else(|| is_secondary.then(in_a_minute))
 }
 
 /// What GitHub asks for when it does not say until when.
@@ -169,11 +166,12 @@ impl From<Refusal> for AppError {
         Self::GitHub(match refusal {
             Refusal::Offline => "Não foi possível acessar o GitHub. Confira a conexão e tente de novo.".to_owned(),
             Refusal::SignIn => "O GitHub não aceitou o login do GitHub CLI. Use gh auth login no terminal e tente de novo.".to_owned(),
-            Refusal::Forbidden(why) => format!("Sua conta do GitHub não tem permissão para isto. Confira o acesso ao repositório e tente de novo. {why}"),
+            Refusal::Forbidden(why) => format!("Sua conta do GitHub não tem permissão para isto. Confira o acesso ao repositório e tente de novo. {why}").trim_end().to_owned(),
             Refusal::NotFound => "O GitHub não encontrou o que foi pedido, ou sua conta não tem acesso. Confira o repositório e a conta.".to_owned(),
             Refusal::Limit(when) => format!(
                 "Sua conta chegou ao limite de pedidos do GitHub. Tente de novo depois das {}.",
-                when.with_timezone(&Local).format("%H:%M")
+                // Up to the next minute, because the seconds are not shown.
+                (when + TimeDelta::milliseconds(59_999)).with_timezone(&Local).format("%H:%M")
             ),
             Refusal::Rejected(why) if why.is_empty() => "O GitHub não completou o pedido. Tente de novo em alguns minutos.".to_owned(),
             Refusal::Rejected(why) => format!("O GitHub recusou o pedido. Confira o motivo e tente de novo: {why}"),
@@ -220,9 +218,29 @@ pub(super) mod tests {
 
     #[test]
     fn a_limit_tells_the_local_time_to_try_again() {
-        let when = Local.with_ymd_and_hms(2027, 1, 2, 14, 35, 0).unwrap();
-        let text = AppError::from(Refusal::Limit(when.to_utc())).to_string();
-        assert!(text.ends_with("Tente de novo depois das 14:35."), "{text}");
+        for ((hour, minute, second), shown) in [
+            ((14, 35, 0), "14:35"),
+            ((14, 35, 1), "14:36"),
+            ((23, 59, 30), "00:00"),
+        ] {
+            let when = Local
+                .with_ymd_and_hms(2027, 1, 2, hour, minute, second)
+                .unwrap();
+            let text = AppError::from(Refusal::Limit(when.to_utc())).to_string();
+            let end = format!("Tente de novo depois das {shown}.");
+            assert!(text.ends_with(&end), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_without_a_reason_is_a_whole_sentence() {
+        for refusal in [
+            Refusal::Forbidden(String::new()),
+            Refusal::Rejected(String::new()),
+        ] {
+            let text = AppError::from(refusal).to_string();
+            assert!(text.ends_with('.'), "{text:?}");
+        }
     }
 
     #[tokio::test]
@@ -306,18 +324,6 @@ pub(super) mod tests {
             assert!(text.contains(says), "{text}");
         }
 
-        // The other limit says how long to wait, or nothing.
-        for (status, headers) in [(403, vec![LEFT, ("retry-after", "60")]), (429, vec![])] {
-            let found = refused(answering(status, &headers, why).await).await;
-            let Refusal::Limit(when) = found else {
-                panic!("{status}: {found:?}")
-            };
-            assert!(
-                (50..=60).contains(&(when - Utc::now()).num_seconds()),
-                "{when}"
-            );
-        }
-
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
@@ -332,15 +338,45 @@ pub(super) mod tests {
 
     #[tokio::test]
     #[ignore = "requires permission to bind a loopback socket"]
+    async fn a_limit_that_gives_no_date_is_a_limit_too() {
+        const WAIT: (&str, &str) = ("retry-after", "60");
+        let other = json!({ "message": "Not now" });
+        let secondary = json!({ "message": "You have exceeded a Secondary rate limit." });
+        let kind = json!({ "type": "RATE_LIMITED", "message": "Not now" });
+        for (status, headers, error) in [
+            (403, vec![WAIT], &other),
+            (403, vec![], &secondary),
+            (429, vec![], &other),
+            (200, vec![WAIT], &other),
+            (200, vec![], &secondary),
+            (200, vec![], &kind),
+        ] {
+            let body = json!({ "errors": [error] }).to_string();
+            let api = answering(status, &headers, &body).await;
+            let found = api.graphql("query", json!({})).await.unwrap_err();
+            let wait = match &found {
+                Refusal::Limit(when) => (*when - Utc::now()).num_seconds(),
+                _ => 0,
+            };
+            assert!(
+                (50..=60).contains(&wait),
+                "{status} {headers:?} {error}: {found:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires permission to bind a loopback socket"]
     async fn an_error_never_has_the_token() {
+        let hidden = TOKEN.replace("secret", "sec\u{200b}ret");
         for (message, shown) in [
             (
-                format!("Bad\r\nkey\u{1b}[31m {TOKEN}\u{2028}{TOKEN}"),
+                format!("Bad\r\nkey\u{1b}[31m \u{202e}{TOKEN}\u{2028}{hidden}"),
                 "Bad key [31m [oculto] [oculto]".to_owned(),
             ),
             (
                 format!("{} {TOKEN} {}", "a".repeat(285), "b".repeat(300)),
-                format!("{} [oculto] bbbbb", "a".repeat(285)),
+                format!("{} [oculto] bbbbb…", "a".repeat(285)),
             ),
         ] {
             let plain = json!({ "message": message });
@@ -371,27 +407,26 @@ pub(super) mod tests {
         );
 
         let why = "Something is wrong".to_owned();
-        for (kind, refusal) in [
-            ("NOT_FOUND", Refusal::NotFound),
-            ("FORBIDDEN", Refusal::Forbidden(why.clone())),
-            ("UNPROCESSABLE", Refusal::Rejected(why.clone())),
-            (
-                "RATE_LIMITED",
-                Refusal::Limit(DateTime::from_timestamp(1_893_456_000, 0).unwrap()),
-            ),
+        let reset = DateTime::from_timestamp(1_893_456_000, 0).unwrap();
+        for (kind, left, refusal) in [
+            ("NOT_FOUND", "0", Refusal::NotFound),
+            ("FORBIDDEN", "0", Refusal::Forbidden(why.clone())),
+            ("UNPROCESSABLE", "12", Refusal::Rejected(why.clone())),
+            ("UNPROCESSABLE", "0", Refusal::Limit(reset)),
+            ("RATE_LIMITED", "0", Refusal::Limit(reset)),
         ] {
             let body = json!({ "data": { "a": null }, "errors": [{ "type": kind, "message": why }, { "message": "b" }] });
             let headers = [
-                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-remaining", left),
                 ("x-ratelimit-reset", "1893456000"),
             ];
             let api = answering(200, &headers, &body.to_string()).await;
-            assert_eq!(
-                api.graphql("query", json!({})).await,
-                Err(refusal),
-                "{kind}"
-            );
+            let found = api.graphql("query", json!({})).await;
+            assert_eq!(found, Err(refusal), "{kind} {left}");
         }
+        // The last request that fits in the limit is an ordinary one.
+        let last = answering(200, &[("x-ratelimit-remaining", "0")], r#"{ "data": 1 }"#).await;
+        assert_eq!(last.graphql("query", json!({})).await, Ok(json!(1)));
     }
 
     #[tokio::test]
