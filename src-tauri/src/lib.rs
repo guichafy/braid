@@ -8,6 +8,9 @@ pub mod error;
 mod fast_refresh;
 pub mod figma;
 mod fs_atomic;
+// The account, the connection of a project and the tasks with GitHub will call it.
+#[allow(dead_code)]
+mod github;
 mod image_protocol;
 pub mod mcp_server;
 #[cfg(test)]

@@ -82,7 +82,7 @@ export function affectedCommands(files) {
       allStudio = allRust = true;
     } else if (/^(src\/|tests\/studio\/|index\.html$|tsconfig\.json$|vite\.config\.ts$)/.test(file)) {
       allStudio = true;
-    } else if (/^src-tauri\/src\/(acp|browser|code_connect|design_systems|dev_server|editor|fast_refresh|figma|mcp_server|storybook|workspace)\//.test(file)) {
+    } else if (/^src-tauri\/src\/(acp|browser|code_connect|design_systems|dev_server|editor|fast_refresh|figma|github|mcp_server|storybook|workspace)\//.test(file)) {
       modules.add(`${file.split("/")[2]}::`);
     } else if (file.startsWith("src-tauri/")) {
       allRust = true;

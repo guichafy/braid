@@ -91,6 +91,7 @@ test("Rust combines module filters, local integrations and a single round-trip r
   // Node reads the same cases, in `pnpm test`.
   assert.deepEqual(affectedCommands(["tests/variant-cases.json"]), [...quick, `${cargo} figma::`, "pnpm test:figma"]);
   assert.deepEqual(affectedCommands(["src-tauri/src/dev_server/mod.rs"]), [...quick, `${cargo} dev_server::`]);
+  assert.deepEqual(affectedCommands(["src-tauri/src/github/api.rs"]), [...quick, `${cargo} github::`]);
   assert.deepEqual(affectedCommands(["src-tauri/src/prompt_tests.rs"]), [...quick, `${cargo} prompt_tests::`]);
   assert.deepEqual(affectedCommands(["src-tauri/templates/web/common/a.ts"]), [...quick, `${cargo} workspace::web_app::`]);
 });
