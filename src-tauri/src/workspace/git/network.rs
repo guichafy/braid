@@ -130,6 +130,7 @@ impl Git {
 
     /// Git checks that nothing there is overwritten by the parents that the file of each commit says, without
     /// seeing if the file is of that commit. To read a commit by its name does see it.
+    /// shortcut: a forged copy in a second pack is not seen; the check and the sending would need to be one process.
     fn check_history(&self, commit: &str) -> AppResult<()> {
         let history = [
             "-c",

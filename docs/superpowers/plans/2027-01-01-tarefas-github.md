@@ -108,7 +108,7 @@ O desenho prevê também um login do próprio Braid, por código. Fica para quan
 
 ```rust
 /// Checked names, so that an address made from them is always of github.com.
-pub(crate) struct Repo { pub owner: String, pub name: String }
+pub(crate) struct Repo { owner: String, name: String } // only `parse` makes one
 impl Repo {
     pub(crate) fn parse(text: &str) -> Option<Self>; // "owner/name", https or ssh address of github.com
     pub(crate) fn address(&self) -> String;          // https://github.com/{owner}/{name}.git
@@ -151,7 +151,7 @@ Os testes com servidor usam `axum` em `127.0.0.1` e ficam em `--ignored`, como o
 
 **Interfaces**
 
-- Usa: `resolve_binary_outside_repo("gh", …)`, `Api`.
+- Usa: `find_outside_repo`, `Api`.
 - Entrega:
 
 ```rust
@@ -244,9 +244,11 @@ pub(crate) struct Connection {
     withheld_in_history: Vec<String>,
     revision: String,
 }
-#[derive(Deserialize)] pub(crate) enum Target { Create { name: String, public: bool }, Existing(String) }
+#[derive(Deserialize)] pub(crate) enum Target { Create { name: String, public: bool }, Existing { repo: String, public: bool } } // `public`: what the person saw
 #[tauri::command] github_connect_offer() -> ConnectOffer
-#[tauri::command] connect_github(target: Target, revision: String) -> Connection
+#[tauri::command] github_repository(user: String, name: String) -> { repo, public } // who will see it, before sending
+#[tauri::command] connect_github(user: String, target: Target, revision: String) -> Connection
+#[tauri::command] github_connection() -> Option<Connection>   // only reads the file
 #[tauri::command] disconnect_github()   // forgets the connection; the repository and the remote stay
 pub(crate) fn connection_of(project: &Path) -> AppResult<Option<Connection>>;
 ```
