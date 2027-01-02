@@ -2346,6 +2346,7 @@ pub fn run() {
             github::account::github_account,
             github::connection::github_connection,
             github::connection::github_connect_offer,
+            github::connection::github_repository,
             github::connection::connect_github,
             github::connection::disconnect_github,
             workspace::task::commands::list_tasks,

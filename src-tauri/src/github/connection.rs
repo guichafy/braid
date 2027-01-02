@@ -10,13 +10,14 @@ use crate::workspace::iteration::blocking;
 use crate::workspace::iteration::experiment::{base, no_experiment};
 use crate::workspace::task::{commands::project, start::slug};
 use crate::ManagedAppState;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use parking_lot::Mutex;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tauri::State;
@@ -59,7 +60,15 @@ pub(crate) struct ConnectOffer {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Target {
     Create { name: String, public: bool },
-    Existing(String),
+    Existing(Repository),
+}
+
+/// What the person sees of a repository before sending to it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Repository {
+    repo: Repo,
+    public: bool,
 }
 
 /// What an operation with GitHub needs.
@@ -84,8 +93,16 @@ struct Found {
     /// Its main branch. An empty one has a name too.
     branch: String,
     public: bool,
+    is_recent: bool,
+    origin: Origin,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Chosen,
+    Created,
     /// It should be new, and was already there.
-    taken: bool,
+    Taken,
 }
 
 type Saved = BTreeMap<PathBuf, Connection>;
@@ -108,6 +125,17 @@ pub(crate) async fn github_connect_offer(
         offer(&Git::open(&project)?)
     })
     .await
+}
+
+/// `user`: the account that the person saw. `name`: as the person wrote it.
+#[tauri::command]
+pub(crate) async fn github_repository(
+    user: String,
+    name: String,
+    state: State<'_, ManagedAppState>,
+) -> AppResult<Repository> {
+    let api = Api::new(account::token(&project(&state)?).await?)?;
+    repository(&api, &user, &name).await
 }
 
 /// `user`: the account that the person saw.
@@ -150,10 +178,20 @@ pub(crate) fn connection_of(project: &Path) -> AppResult<Option<Connection>> {
 // The base and the sending of a task will call it.
 #[allow(dead_code)]
 pub(crate) async fn open(project: &Path) -> AppResult<Option<Open>> {
-    let Some(connection) = connection_of(project)? else {
+    let api = async { Api::new(account::token(project).await?) };
+    open_in(&data_file_path(FILE)?, project, api).await
+}
+
+/// `api` only starts when it is awaited.
+async fn open_in(
+    file: &Path,
+    project: &Path,
+    api: impl Future<Output = AppResult<Api>>,
+) -> AppResult<Option<Open>> {
+    let Some(connection) = find(file, project)? else {
         return Ok(None);
     };
-    let api = Api::new(account::token(&connection.project).await?)?;
+    let api = api.await?;
     check_account(&api, &connection.user).await?;
     Ok(Some(Open { connection, api }))
 }
@@ -178,7 +216,7 @@ fn load(file: &Path) -> AppResult<Saved> {
     };
     // Never as an empty one, which the next connection would save over it.
     serde_json::from_slice(&bytes).map_err(|_| {
-        refused(&format!("Não foi possível ler as ligações com o GitHub. O arquivo {FILE}, na pasta de dados do Braid, está danificado. Apague-o e conecte os projetos de novo."))
+        refused(&format!("Não foi possível ler as ligações com o GitHub nos dados do app. O arquivo dev.braid.app/{FILE} está danificado. Apague-o e conecte os projetos de novo."))
     })
 }
 
@@ -193,7 +231,9 @@ fn change(file: &Path, edit: impl FnOnce(&mut Saved)) -> AppResult<()> {
 fn offer(git: &Git) -> AppResult<ConnectOffer> {
     let seen = look(git)?;
     let folder = git.root().file_name().unwrap_or_default();
-    let count = ["--no-replace-objects", "rev-list", "--count", &seen.commit];
+    // As `push`, which does not believe the commit-graph: a file of the repository can hide commits.
+    let option = "core.commitGraph=false";
+    let count = ["-c", option, "rev-list", "--count", &seen.commit];
     let commits = git.text(&count)?.parse();
     Ok(ConnectOffer {
         name: name_for(&folder.to_string_lossy()),
@@ -307,21 +347,38 @@ async fn check_account(api: &Api, user: &str) -> AppResult<()> {
     if now.eq_ignore_ascii_case(user) {
         return Ok(());
     }
-    Err(refused(&format!("O GitHub CLI está na conta {now}, e este projeto usa a conta {user}. Use gh auth switch no terminal e tente de novo.")))
+    Err(refused(&format!("O GitHub CLI está na conta {now}, e não na conta {user}. Use gh auth switch no terminal e tente de novo.")))
+}
+
+/// What `name` is on GitHub, if the account can send to it.
+async fn repository(api: &Api, user: &str, name: &str) -> AppResult<Repository> {
+    let repo = Repo::parse(name.trim()).ok_or_else(|| {
+        refused("Informe o repositório como dono/nome, ou com o endereço dele no GitHub.")
+    })?;
+    check_account(api, user).await?;
+    let Found { repo, public, .. } = existing(api, &repo).await?;
+    Ok(Repository { repo, public })
+}
+
+async fn existing(api: &Api, repo: &Repo) -> AppResult<Found> {
+    let answer = api.rest(Method::GET, &repo.path(), None).await?;
+    if answer["permissions"]["push"] != true {
+        return Err(refused("Sua conta do GitHub não pode enviar para este repositório. Peça acesso de escrita a quem cuida dele, ou escolha outro."));
+    }
+    read(&answer, Origin::Chosen)
 }
 
 /// Creates or finds the repository. Nothing is sent to it yet.
 async fn choose(api: &Api, user: &str, target: Target) -> AppResult<Found> {
     let found = match target {
-        Target::Existing(text) => {
-            let repo = Repo::parse(text.trim()).ok_or_else(|| {
-                refused("Informe o repositório como dono/nome, ou com o endereço dele no GitHub.")
-            })?;
-            let answer = api.rest(Method::GET, &repo.path(), None).await?;
-            if answer["permissions"]["push"] != true {
-                return Err(refused("Sua conta do GitHub não pode enviar para este repositório. Peça acesso de escrita a quem cuida dele, ou escolha outro."));
+        Target::Existing(seen) => {
+            let found = existing(api, &seen.repo).await?;
+            if found.public != seen.public {
+                let name = String::from(found.repo);
+                let now = if found.public { "público" } else { "privado" };
+                return Err(refused(&format!("O repositório {name} agora é {now}, diferente do que você conferiu. Nada foi enviado. Confira o repositório de novo.")));
             }
-            read(&answer, false)?
+            found
         }
         Target::Create { name, public } => {
             let repo = named(user, &name).ok_or_else(|| {
@@ -329,11 +386,11 @@ async fn choose(api: &Api, user: &str, target: Target) -> AppResult<Found> {
             })?;
             let body = json!({ "name": name, "private": !public, "auto_init": false });
             let found = match api.rest(Method::POST, "user/repos", Some(body)).await {
-                Ok(answer) => read(&answer, false)?,
+                Ok(answer) => read(&answer, Origin::Created)?,
                 // An earlier try can have created it, or this one, without the answer.
                 Err(refusal @ (Refusal::Offline | Refusal::Rejected(_))) => {
                     let answer = api.rest(Method::GET, &repo.path(), None).await;
-                    read(&answer.map_err(|_| refusal)?, true)?
+                    read(&answer.map_err(|_| refusal)?, Origin::Taken)?
                 }
                 Err(refusal) => return Err(refusal.into()),
             };
@@ -347,13 +404,14 @@ async fn choose(api: &Api, user: &str, target: Target) -> AppResult<Found> {
 }
 
 /// What GitHub says of a repository, if it can receive.
-fn read(answer: &Value, taken: bool) -> AppResult<Found> {
+fn read(answer: &Value, origin: Origin) -> AppResult<Found> {
     let found = || {
         Some(Found {
             repo: Repo::parse(answer["full_name"].as_str()?)?,
             branch: answer["default_branch"].as_str()?.to_owned(),
             public: !answer["private"].as_bool()?,
-            taken,
+            is_recent: is_recent(&answer["created_at"]),
+            origin,
         })
     };
     let found = found().ok_or(Refusal::Rejected(String::new()))?;
@@ -363,6 +421,13 @@ fn read(answer: &Value, taken: bool) -> AppResult<Found> {
         ));
     }
     Ok(found)
+}
+
+/// Less than one hour away, before or after: the clock of GitHub can be a little ahead of this one.
+fn is_recent(created: &Value) -> bool {
+    let at = created.as_str().unwrap_or_default();
+    DateTime::parse_from_rfc3339(at)
+        .is_ok_and(|at| Utc::now().signed_duration_since(at).abs() < TimeDelta::hours(1))
 }
 
 /// Puts the main branches together. The remote comes last, so that a failure leaves the offer as it was.
@@ -378,7 +443,11 @@ fn join(
     let known = seen.remotes.iter().find(is_it).map(|(name, _)| name);
     let name = known.cloned().map_or_else(|| new_remote(git), Ok)?;
     let into = |branch: &str| format!("refs/remotes/{name}/{branch}");
-    let there = git.fetch(remote, &found.branch, &into(&found.branch))?;
+    // A new one is empty.
+    let there = match found.origin {
+        Origin::Created => None,
+        _ => git.fetch(remote, &found.branch, &into(&found.branch))?,
+    };
     let sent = send(git, remote, &found, &seen, there).inspect_err(|_| {
         if known.is_none() {
             let _ = git.run(&["update-ref", "--no-deref", "-d", &into(&found.branch)]);
@@ -403,7 +472,7 @@ fn join(
 }
 
 /// Sends the main branch when it only adds commits to the one there. Gives its name, and the commit where both
-/// are, if they are the same now.
+/// are, if they are the same now. `there`: `None` in an empty repository.
 fn send(
     git: &Git,
     remote: &Remote,
@@ -412,20 +481,19 @@ fn send(
     there: Option<String>,
 ) -> AppResult<(String, Option<String>)> {
     let has = |commit: &str, older: &str| -> AppResult<bool> {
-        let args = ["--no-replace-objects", "merge-base", "--is-ancestor"];
-        Ok(git.ask(&[&args[..], &[older, commit]].concat())?.is_some())
+        let args = ["merge-base", "--is-ancestor", older, commit];
+        Ok(git.ask(&args)?.is_some())
     };
-    // Without it, the repository is empty.
+    let is_empty = there.is_none();
     if let Some(there) = there {
         let branch = found.branch.clone();
         let is_offered = branch == seen.branch;
         let other = if is_offered { None } else { tip(git, &branch)? };
         let here = other.as_ref().unwrap_or(&seen.commit);
-        if found.taken && !has(&there, &seen.commit)? {
+        if found.origin == Origin::Taken && !has(&there, &seen.commit)? {
             return Err(not_ours(&found.repo));
         }
-        let common = ["--no-replace-objects", "merge-base", here, &there];
-        if git.ask(&common)?.is_none() {
+        if git.ask(&["merge-base", here, &there])?.is_none() {
             return Err(refused("Este repositório não tem nenhum commit em comum com o projeto. Nada foi enviado. Escolha outro repositório ou crie um novo."));
         }
         if there == *here {
@@ -436,22 +504,44 @@ fn send(
             return Ok((branch, None));
         }
     }
-    match git.push(remote, &seen.commit, &seen.branch)? {
-        Pushed::Done => Ok((seen.branch.clone(), Some(seen.commit.clone()))),
-        Pushed::Behind => Err(refused(
-            "O repositório recebeu outros commits agora. Nada foi sobrescrito. Tente de novo.",
-        )),
-        Pushed::Refused(why) => Err(refused(&format!(
-            "O GitHub recusou o envio da branch {}. {why}",
-            seen.branch
-        ))),
+    // One that the person forgot can have other people.
+    if is_empty && found.origin == Origin::Taken && !found.is_recent {
+        return Err(not_ours(&found.repo));
     }
+    let error = match git.push(remote, &seen.commit, &seen.branch) {
+        Ok(Pushed::Done) => return Ok((seen.branch.clone(), Some(seen.commit.clone()))),
+        // The rules of the repository can ask for a pull request, and the tasks make one.
+        Ok(Pushed::Refused(_)) if !is_empty => return Ok((seen.branch.clone(), None)),
+        Ok(Pushed::Refused(why)) => {
+            // There is no remote yet. By commit, because the name of a branch can be a command for the terminal.
+            let lfs = format!("git lfs push {} {}", found.repo.address(), seen.commit);
+            let why = why.replace("git lfs push", &lfs);
+            let branch = &seen.branch;
+            refused(&format!(
+                "O GitHub recusou o envio da branch {branch}. {why}"
+            ))
+        }
+        Ok(Pushed::Behind) => refused(
+            "O repositório recebeu outros commits agora. Nada foi sobrescrito. Tente de novo.",
+        ),
+        Err(error) => error,
+    };
+    if found.origin == Origin::Chosen {
+        return Err(error);
+    }
+    let why = match error {
+        AppError::GitHub(why) | AppError::InvalidInput(why) => why,
+        error => error.to_string(),
+    };
+    let name = String::from(found.repo.clone());
+    Err(refused(&format!("O repositório {name} foi criado e está vazio, porque o envio não terminou. Para continuar, tente de novo com o mesmo nome. {why}")))
 }
 
-/// A name for the remote that no other has.
+/// A name for the remote that no other has. Git takes no `a` where there is `a/b`.
 fn new_remote(git: &Git) -> AppResult<String> {
     let taken = git.text(&["remote"])?;
-    let is_free = |name: &String| !taken.lines().any(|line| line.eq_ignore_ascii_case(name));
+    let taken = || taken.lines().filter_map(|line| line.split('/').next());
+    let is_free = |name: &String| !taken().any(|start| start.eq_ignore_ascii_case(name));
     let first = ["origin", "github"].map(str::to_owned).into_iter();
     let mut names = first.chain((2..).map(|at| format!("github-{at}")));
     Ok(names.find(is_free).unwrap_or_default())
@@ -476,6 +566,7 @@ mod tests {
     use axum::extract::Request;
     use axum::http::StatusCode;
     use axum::{Json, Router};
+    use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
@@ -499,7 +590,7 @@ mod tests {
             self.git.run(&args).unwrap();
             let repo = json!({
                 "full_name": name, "default_branch": "main", "private": private, "archived": false,
-                "permissions": { "push": true },
+                "permissions": { "push": true }, "created_at": Utc::now().to_rfc3339(),
             });
             self.repos.lock().push(repo.clone());
             repo
@@ -605,6 +696,17 @@ mod tests {
             assert_eq!(pushed.unwrap(), Pushed::Done);
         }
 
+        async fn api(&self) -> Api {
+            let hub = self.hub.clone();
+            let answer = move |request: Request| hub.clone().answer(request);
+            serve(Router::new().fallback(answer)).await
+        }
+
+        /// As the screen does: it connects to what it showed.
+        async fn show(&self, name: &str) -> AppResult<Repository> {
+            repository(&self.api().await, "ada", name).await
+        }
+
         async fn connect(&self, target: Target) -> AppResult<Connection> {
             self.connect_as("ada", target, self.hub.folder.clone())
                 .await
@@ -619,9 +721,7 @@ mod tests {
             let git = self.git();
             let revision = look(&git)?.revision;
             let seen = ready(&git, &self.file, &revision)?;
-            let hub = self.hub.clone();
-            let answer = move |request: Request| hub.clone().answer(request);
-            let api = serve(Router::new().fallback(answer)).await;
+            let api = self.api().await;
             let address = move |repo: &Repo| {
                 format!(
                     "file://{}/{}.git",
@@ -661,8 +761,42 @@ mod tests {
         }
     }
 
+    /// Seen as a private one.
     fn existing(name: &str) -> Target {
-        Target::Existing(name.to_owned())
+        Target::Existing(Repository {
+            repo: Repo::parse(name).unwrap(),
+            public: false,
+        })
+    }
+
+    /// The server says this and refuses every push.
+    fn refuse(server: &Git, says: &str) {
+        let hook = server.root().join("hooks/pre-receive");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        // Written here, it could be busy: a program that another test starts has it open for a moment too.
+        let write = r#"printf '#!/bin/sh\necho "%s"\nexit 1\n' "$1" > "$0" && chmod 755 "$0""#;
+        let args = ["-c", write, hook.to_str().unwrap(), says];
+        let status = Command::new("sh").args(args).status();
+        assert!(status.unwrap().success());
+    }
+
+    /// Makes the commit-graph say that `commit` has no parent. Gives the file.
+    fn lie_in_the_graph(git: &Git, commit: &str) -> PathBuf {
+        git.run(&["commit-graph", "write", "--reachable"]).unwrap();
+        let path = git.root().join(".git/objects/info/commit-graph");
+        let mut graph = fs::read(&path).unwrap();
+        let names = git.text(&["rev-list", "--all"]).unwrap();
+        // They are sorted by name, so the smaller ones come before.
+        let before = names.lines().filter(|name| *name < commit).count();
+        // The table of chunks has the name and the start of each one. A commit takes 36 bytes: the tree and
+        // then two parents.
+        let chunk = graph.windows(4).position(|name| name == b"CDAT").unwrap() + 4;
+        let start = u64::from_be_bytes(graph[chunk..chunk + 8].try_into().unwrap());
+        let parents = start as usize + 36 * before + 20;
+        graph[parents..parents + 8].copy_from_slice(&[0x70, 0, 0, 0, 0x70, 0, 0, 0]);
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, graph).unwrap();
+        path
     }
 
     /// A new commit in `main` of the server.
@@ -718,6 +852,12 @@ mod tests {
         git.run(&["replace", "HEAD", &alone.unwrap()]).unwrap();
         assert_eq!(offer(&git).unwrap().commits, 5);
         git.run(&["replace", "-d", "HEAD"]).unwrap();
+        // So does what the commit-graph hides.
+        let graph = lie_in_the_graph(&git, &git.head().unwrap());
+        let again = offer(&git).unwrap();
+        assert_eq!(again.withheld_in_history, found.withheld_in_history);
+        assert_eq!(again.commits, 5);
+        fs::remove_file(graph).unwrap();
 
         // What is only in another branch does not go.
         git.run(&["checkout", "--quiet", "-b", "other"]).unwrap();
@@ -806,7 +946,11 @@ mod tests {
                 // Before something is made that could not be saved.
                 ready(&git, &world.file, &revision).err().unwrap(),
             ] {
-                assert!(error.to_string().contains(FILE), "{error}");
+                let error = error.to_string();
+                assert!(
+                    error.contains("nos dados do app") && error.contains(FILE),
+                    "{error}"
+                );
             }
             assert_eq!(fs::read_to_string(&world.file).unwrap(), text);
         }
@@ -817,8 +961,13 @@ mod tests {
         let read = |target: Value| serde_json::from_value::<Target>(target).unwrap();
         let new = read(json!({ "create": { "name": "site", "public": true } }));
         assert!(matches!(new, Target::Create { name, public: true } if name == "site"));
-        let other = read(json!({ "existing": "ada/site" }));
-        assert!(matches!(other, Target::Existing(name) if name == "ada/site"));
+        // The same that `github_repository` answers.
+        let shown = json!({ "repo": "ada/site", "public": true });
+        let Target::Existing(seen) = read(json!({ "existing": shown })) else {
+            panic!("another target");
+        };
+        assert!(seen.public);
+        assert_eq!(json!(seen), shown);
     }
 
     #[tokio::test]
@@ -925,7 +1074,8 @@ mod tests {
         let second = world.commit("second");
         // The second time there is nothing to send.
         for text in ["ada/site", " https://github.com/ada/site.git\n"] {
-            let made = world.connect(existing(text)).await.unwrap();
+            let seen = world.show(text).await.unwrap();
+            let made = world.connect(Target::Existing(seen)).await.unwrap();
             assert!(made.sent_at.is_some() && made.public);
             assert_eq!(json!(made.repo), "ada/Site");
             let server = world.server("ada/Site");
@@ -941,7 +1091,14 @@ mod tests {
         let nowhere = world.project.home.join("nowhere");
         let first = world.connect_as("ada", private("site"), nowhere).await;
         let error = first.unwrap_err().to_string();
-        assert!(error.contains("Confira a conexão"), "{error}");
+        for text in [
+            "ada/site foi criado",
+            "vazio",
+            "mesmo nome",
+            "Confira a conexão",
+        ] {
+            assert!(error.contains(text), "{error}");
+        }
         world.assert_untouched();
         let made = world.connect(private("site")).await.unwrap();
         assert!(made.sent_at.is_some());
@@ -955,6 +1112,41 @@ mod tests {
         world.hub.loses.store(true, Ordering::Relaxed);
         world.connect(private("site")).await.unwrap();
         assert_eq!(world.hub.asked.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires permission to bind a loopback socket"]
+    async fn an_empty_repository_of_before_is_not_taken() {
+        let away = |minutes| json!((Utc::now() + TimeDelta::minutes(minutes)).to_rfc3339());
+        for created in [
+            away(-61),
+            away(61),
+            Value::Null,
+            json!("yesterday"),
+            json!(0),
+        ] {
+            let world = World::new();
+            world.hub.add("ada/site", true);
+            world
+                .hub
+                .change(|repo| repo["created_at"] = created.clone());
+            let error = world.refusal(private("site")).await;
+            assert!(
+                error.contains("já tem um repositório"),
+                "{created}: {error}"
+            );
+            assert_eq!(tip(&world.server("ada/site"), "main").unwrap(), None);
+            world.assert_untouched();
+            // The person can say that it is the one.
+            world.connect(existing("ada/site")).await.unwrap();
+        }
+        for minutes in [-59, 59] {
+            let world = World::new();
+            world.hub.add("ada/site", true);
+            let created = away(minutes);
+            world.hub.change(|repo| repo["created_at"] = created);
+            world.connect(private("site")).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -994,16 +1186,46 @@ mod tests {
         ] {
             let before = world.hub.found("team/site").unwrap();
             world.hub.change(|repo| repo[key] = value);
+            let shown = world.show("team/site").await.unwrap_err().to_string();
             let error = world.refusal(existing("team/site")).await;
             assert!(error.contains(says), "{key}: {error}");
+            assert_eq!(shown, error);
             world.hub.change(|repo| *repo = before);
         }
-        let error = world.refusal(existing("https://gitlab.com/a/b")).await;
-        assert!(error.contains("dono/nome"), "{error}");
-        let error = world.refusal(existing("team/other")).await;
-        assert!(error.contains("não encontrou"), "{error}");
+        for (name, says) in [
+            ("https://gitlab.com/a/b", "dono/nome"),
+            ("team/other", "não encontrou"),
+        ] {
+            let error = world.show(name).await.unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+        }
         assert_eq!(tip(&world.server("team/site"), "main").unwrap(), None);
         world.assert_untouched();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires permission to bind a loopback socket"]
+    async fn a_repository_that_changed_its_visibility_gets_nothing() {
+        for (was_private, now) in [(true, "agora é público"), (false, "agora é privado")] {
+            let world = World::new();
+            world.hub.add("ada/site", was_private);
+            let seen = world.show(" ada/Site ").await.unwrap();
+            assert_eq!(
+                json!(seen),
+                json!({ "repo": "ada/site", "public": !was_private })
+            );
+            world
+                .hub
+                .change(|repo| repo["private"] = json!(!was_private));
+            // Git would not find it: the refusal comes before.
+            let nowhere = world.project.home.join("nowhere");
+            let made = world
+                .connect_as("ada", Target::Existing(seen), nowhere)
+                .await;
+            let error = made.unwrap_err().to_string();
+            assert!(error.contains(now), "{error}");
+            world.assert_untouched();
+        }
     }
 
     #[tokio::test]
@@ -1063,6 +1285,8 @@ mod tests {
             (vec![("origin", lab), ("up", ours)], "up"),
             (vec![("origin", lab)], "github"),
             (vec![("Origin", other), ("github", lab)], "github-2"),
+            // Git does not put a remote over the folder of another.
+            (vec![("origin/x", lab)], "github"),
         ] {
             let world = World::new();
             world.hub.add("ada/site", true);
@@ -1084,24 +1308,61 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires permission to bind a loopback socket"]
-    async fn a_refused_send_saves_nothing() {
+    async fn a_refused_first_send_saves_nothing() {
+        for target in [existing("ada/site"), private("site")] {
+            let world = World::new();
+            world.hub.add("ada/site", true);
+            let server = world.server("ada/site");
+            refuse(&server, "No secrets here.");
+            let is_new = matches!(target, Target::Create { .. });
+            let offered = look(&world.git()).unwrap().revision;
+            let error = world.refusal(target).await;
+            assert!(error.contains("recusou o envio"), "{error}");
+            assert!(error.contains("No secrets here."), "{error}");
+            assert_eq!(error.contains("foi criado"), is_new, "{error}");
+            assert_eq!(tip(&server, "main").unwrap(), None);
+            world.assert_untouched();
+            // The same offer is good for the next try.
+            assert_eq!(look(&world.git()).unwrap().revision, offered);
+            fs::remove_file(server.root().join("hooks/pre-receive")).unwrap();
+            world.connect(existing("ada/site")).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires permission to bind a loopback socket"]
+    async fn a_file_of_lfs_goes_by_address_while_there_is_no_remote() {
+        let world = World::new();
+        world.hub.add("ada/site", true);
+        refuse(
+            &world.server("ada/site"),
+            "error: GH008: unknown Git LFS object",
+        );
+        let error = world.refusal(private("site")).await;
+        let head = world.git().head().unwrap();
+        let command = format!("git lfs push https://github.com/ada/site.git {head}");
+        assert!(error.contains(&command), "{error}");
+        world.assert_untouched();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires permission to bind a loopback socket"]
+    async fn a_protected_main_branch_connects_without_sending() {
         let world = World::new();
         world.hub.add("ada/site", true);
         let server = world.server("ada/site");
         let first = world.git().head().unwrap();
         world.send("ada/site", &first, "main");
         world.commit("second");
-        let closed = ["config", "receive.hideRefs", "refs/heads/main"];
-        server.run(&closed).unwrap();
-        let offered = look(&world.git()).unwrap().revision;
-        let error = world.refusal(existing("ada/site")).await;
-        assert!(error.contains("recusou o envio"), "{error}");
-        assert!(error.contains("hidden ref"), "{error}");
-        world.assert_untouched();
-        // The same offer is good for the next try.
-        assert_eq!(look(&world.git()).unwrap().revision, offered);
-        server.run(&["config", "--unset", closed[1]]).unwrap();
-        world.connect(existing("ada/site")).await.unwrap();
+        refuse(&server, "Changes must be made through a pull request.");
+        let made = world.connect(existing("ada/site")).await.unwrap();
+        assert_eq!((made.branch.as_str(), made.sent_at), ("main", None));
+        assert_eq!(tip(&server, "main").unwrap().as_ref(), Some(&first));
+        let git = world.git();
+        let noted = git.text(&["rev-parse", "refs/remotes/origin/main"]);
+        assert_eq!(noted.unwrap(), first);
+        assert_eq!(git.text(&["remote"]).unwrap(), "origin");
+        assert!(find(&world.file, &world.project.root).unwrap().is_some());
     }
 
     #[tokio::test]
@@ -1130,6 +1391,8 @@ mod tests {
         for text in ["ben", "ada", "gh auth switch"] {
             assert!(error.contains(text), "{error}");
         }
+        // There can be no connection yet.
+        assert!(!error.contains("este projeto usa"), "{error}");
 
         // Nor is a repository created in an account that the person did not see.
         let world = World::new();
@@ -1138,6 +1401,33 @@ mod tests {
         assert!(made.unwrap_err().to_string().contains("gh auth switch"));
         assert!(world.hub.asked.lock().is_empty());
         world.assert_untouched();
+        world.hub.add("ada/site", true);
+        let shown = repository(&world.api().await, "ben", "ada/site").await;
+        assert!(shown.unwrap_err().to_string().contains("gh auth switch"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires permission to bind a loopback socket"]
+    async fn a_connection_only_opens_with_its_account() {
+        let world = World::new();
+        let root = &world.project.root;
+        // Without a connection, the GitHub CLI is not called.
+        let never = async { panic!("it asked for the token") };
+        assert!(open_in(&world.file, root, never).await.unwrap().is_none());
+
+        world.connect(private("site")).await.unwrap();
+        let api = async { Ok(world.api().await) };
+        let found = open_in(&world.file, root, api).await.unwrap().unwrap();
+        assert_eq!(json!(found.connection.repo), "ada/site");
+        assert_eq!(account::user(&found.api).await.unwrap(), "ada");
+
+        let ben = || async { Json(json!({ "login": "ben" })) };
+        let api = async { Ok(serve(Router::new().fallback(ben)).await) };
+        let error = open_in(&world.file, root, api).await.err().unwrap();
+        assert!(error.to_string().contains("gh auth switch"), "{error}");
+        // Nor without the login.
+        let signed_out = async { Err(refused("signed out")) };
+        assert!(open_in(&world.file, root, signed_out).await.is_err());
     }
 
     #[tokio::test]

@@ -1685,6 +1685,7 @@ export function installTauri() {
           return null;
         case "github_connect_offer":
           return { remotes: [], name: "projeto", branch: "main", commits: 1, withheldInHistory: [], revision: "1" };
+        case "github_repository":
         case "connect_github":
           throw "Não encontrei o GitHub CLI. Instale-o por https://cli.github.com e tente de novo.";
         // The copy of an experiment has no tasks.

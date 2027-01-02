@@ -2049,8 +2049,15 @@ export interface ConnectOffer {
   revision: string;
 }
 
-/** `existing`: `owner/name` or an address of github.com. */
-export type ConnectTarget = { create: { name: string; public: boolean } } | { existing: string };
+/** A repository where the account can send. */
+export interface GithubRepository {
+  /** `owner/name`. */
+  repo: string;
+  public: boolean;
+}
+
+/** `existing`: as `githubRepository` gave it and the person saw it. With another visibility now, nothing is sent. */
+export type ConnectTarget = { create: { name: string; public: boolean } } | { existing: GithubRepository };
 
 /** Why a task cannot be concluded now. */
 export type TaskBlocker =
