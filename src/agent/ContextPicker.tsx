@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, Component, File, Frame, Layers, Plus, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Component, File, Frame, Layers, Paperclip, Plus, Search, X } from "lucide-react";
 import type { ComponentSetInfo, FigNode, ParsedFigDocument } from "../types";
 import { browseContext, contextCatalog, isLibraryIcon, searchContext, type ContextRow } from "./contextCatalog";
 import "./contextPicker.css";
@@ -16,6 +16,7 @@ interface Props {
   disabled: boolean;
   /** Names a button that adds, instead of one that shows what is chosen. */
   label?: string;
+  clip?: boolean;
   onSelect: (docId: string, nodeId: string) => void;
 }
 
@@ -52,9 +53,11 @@ export function ContextPicker(props: Props) {
         aria-label={props.label ?? `Seleção enviada ao agente · ${label}`} aria-haspopup="dialog"
         aria-expanded={open} aria-controls={open ? id : undefined}
         disabled={disabled} onClick={() => setOpen(!open)}>
-        {props.label ? <Plus /> : <Glyph node={selection} />}
-        <span className="truncate flex-1 text-left">{label}</span>
-        <ChevronDown />
+        {props.clip ? <Paperclip /> : <>
+          {props.label ? <Plus /> : <Glyph node={selection} />}
+          <span className="truncate flex-1 text-left">{label}</span>
+          <ChevronDown />
+        </>}
       </button>
       {open && !disabled && trigger.current && (
         <ContextPopup {...props} id={id} anchor={trigger.current} close={close} />
@@ -65,7 +68,7 @@ export function ContextPicker(props: Props) {
 
 type PopupProps = Props & { id: string; anchor: HTMLButtonElement; close: () => void };
 
-function ContextPopup({ id, anchor, documents, sets, docId, selection, frame, onSelect, close }: PopupProps) {
+function ContextPopup({ id, anchor, clip, documents, sets, docId, selection, frame, onSelect, close }: PopupProps) {
   const popup = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -74,8 +77,8 @@ function ContextPopup({ id, anchor, documents, sets, docId, selection, frame, on
   const [activeKey, setActiveKey] = useState<string>();
   const [scrollTop, setScrollTop] = useState(0);
   const browseScroll = useRef(0);
-  const catalog = useMemo(() => contextCatalog(documents, sets, docId, frame, selection),
-    [documents, sets, docId, frame, selection]);
+  const catalog = useMemo(() => contextCatalog(documents, sets, docId, frame, selection, clip),
+    [documents, sets, docId, frame, selection, clip]);
   const searching = Boolean(query.trim());
   const rows = useMemo(() => searching
     ? searchContext(catalog, query, docId) : browseContext(catalog, expanded),
@@ -85,7 +88,7 @@ function ContextPopup({ id, anchor, documents, sets, docId, selection, frame, on
   const height = searching ? 52 : 32;
 
   useLayoutEffect(() => {
-    const bar = anchor.parentElement!;
+    const bar = anchor.closest(".agent-input") ?? anchor.parentElement!;
     const panel = popup.current!;
     function position() {
       const rect = bar.getBoundingClientRect();

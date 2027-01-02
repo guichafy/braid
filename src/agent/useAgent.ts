@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isCodexSignIn, isDevinRepository } from "./providers";
 import { api, isTauriRuntime } from "../lib/tauri";
-import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread } from "../types";
-import { applyUpdate, buildHistoryContext, deriveChatTitle, NO_ANSWER, type Target, type Turn } from "./turn";
+import { findLayer } from "../lib/layerTree";
+import type { AcpHarnessConfig, AcpUiEvent, AgentMode, AgentTaskKind, ChatSummary, ChatThread, PrototypeReach, WorkspaceSnapshot } from "../types";
+import { applyUpdate, buildHistoryContext, CANCELLED_BEFORE_SEND, deriveChatTitle, NO_ANSWER, recoveryStatus, resumeBlock, type Target, type Turn } from "./turn";
 import { plainError } from "./runProject";
+import { agentNames, readAccess, type Access } from "./AgentAccess";
 import { offline, sessionEvent } from "./session";
 import type { TurnOutcome } from "../lib/designStart";
 import type { VisualReference } from "./visualReview";
@@ -43,7 +45,12 @@ export function useAgent(
   repoPath: string | null,
   notify: (message: string) => void,
   onConfigChange?: (config: AcpHarnessConfig) => void,
+  inTask = false,
+  projectPath = repoPath,
 ) {
+  const accessKey = JSON.stringify(["braid.agent-access", projectPath, mode]);
+  const [accessRevision, reloadAccess] = useState(0);
+  const access = useMemo(() => readAccess(accessKey), [accessKey, projectScope, accessRevision]);
   const [session, setSession] = useState(offline);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
@@ -56,6 +63,8 @@ export function useAgent(
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [activeChatTitle, setActiveChatTitle] = useState("");
   const [needsHistoryContext, setNeedsHistoryContext] = useState(false);
+  const [cancelRequest, setCancelRequest] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
 
   const [needsSignIn, setNeedsSignIn] = useState(false);
   /** Grows with each refusal, to show what the repository has at that moment. 0 with nothing to ask. */
@@ -72,6 +81,14 @@ export function useAgent(
   const ownReconnection = reconnection?.scope === scope ? reconnection : null;
 
   const active = useRef<{ id: string; sent: boolean; cancelled: boolean } | null>(null);
+  // A receipt belongs to history. The actual payload only lives here for the latest request.
+  const snapshot = useRef<{
+    id: string;
+    scope: string;
+    reference?: VisualReference;
+    privateContext?: string;
+    reach?: PrototypeReach;
+  } | null>(null);
   const sessionRevision = useRef(0);
   const turnsRef = useRef<Turn[]>([]);
   const activeMetaRef = useRef<ActiveChatMeta | null>(null);
@@ -85,7 +102,7 @@ export function useAgent(
   projectRef.current = projectScope;
   sessionConnectedRef.current = session.connected;
 
-  const busy = phase !== "idle";
+  const busy = phase !== "idle" || (inTask && historyLoading && !activeChatId);
 
   const commitTurns = useCallback((updater: (prev: Turn[]) => Turn[]): Turn[] => {
     const next = updater(turnsRef.current);
@@ -100,6 +117,9 @@ export function useAgent(
   }, []);
 
   const clearActiveChat = useCallback(() => {
+    snapshot.current = null;
+    setCancelRequest(null);
+    setNeedsVerification(false);
     activeMetaRef.current = null;
     setActiveChatId(null);
     setActiveChatTitle("");
@@ -163,8 +183,10 @@ export function useAgent(
     setHistoryLoading(true);
     void api
       .listChatHistory(mode)
-      .then((items) => {
-        if (!cancelled) setHistory(items);
+      .then(async (items) => {
+        if (cancelled) return;
+        setHistory(items);
+        if (inTask && items[0] && !activeMetaRef.current) await selectChat(items[0].id);
       })
       .catch((err) => {
         if (!cancelled) notify(String(err));
@@ -175,7 +197,7 @@ export function useAgent(
     return () => {
       cancelled = true;
     };
-  }, [projectScope, repoPath, mode, clearActiveChat, notify]);
+  }, [projectScope, repoPath, mode, clearActiveChat, notify, inTask]);
 
   // Changing agent binary/args/mock clears transport logs without wiping the user's open chat.
   useEffect(() => {
@@ -206,7 +228,14 @@ export function useAgent(
         case "disconnected":
           sessionRevision.current++;
           setSession((current) => sessionEvent(current, evt));
-          if (evt.eventType === "disconnected") setPermissions([]);
+          if (evt.eventType === "disconnected") {
+            setPermissions([]);
+            if (active.current?.sent && !turnsRef.current.at(-1)?.result) {
+              setCancelRequest(null);
+              setNeedsVerification(true);
+              setNeedsContext(true);
+            }
+          }
           break;
         case "installing_adapter":
           setPhase((current) => current === "connecting" ? "installing" : current);
@@ -250,7 +279,7 @@ export function useAgent(
       disposed = true;
       void subscription.then((unlisten) => unlisten());
     };
-  }, [mode, notify, commitTurns]);
+  }, [mode, notify, commitTurns, setNeedsContext]);
 
   async function respond(requestId: string, optionId: string | null) {
     try {
@@ -266,12 +295,29 @@ export function useAgent(
     if (isDevinRepository(err)) setDevinRefusals((count) => count + 1);
   }
 
+  async function saveAccess(next: Access) {
+    if (active.current || busy) throw new Error("Aguarde o agente terminar.");
+    if (sessionConnectedRef.current) {
+      await api.acpDisconnect(mode);
+      sessionRevision.current++;
+      setSession(offline);
+      setNeedsContext(turnsRef.current.length > 0);
+    }
+    localStorage.setItem(accessKey, JSON.stringify(next));
+    reloadAccess(value => value + 1);
+  }
+
+  const confirmSend = () => api.confirmCodeChange(
+    `Enviar pedido para ${agentNames[mode]}?`,
+    "Este agente poderá editar a cópia do projeto dentro do escopo permitido.", "Enviar pedido",
+  );
+
   async function connect(acceptedDevin?: string) {
     // The event channel can deliver newer session updates before invoke resolves.
     const revision = sessionRevision.current;
     let info;
     try {
-      info = await api.acpConnect(mode, acceptedDevin);
+      info = await api.acpConnect(mode, acceptedDevin, access.readOnly, access.disableMcp);
       setNeedsSignIn(false);
       setDevinRefusals(0);
     } catch (err) {
@@ -349,9 +395,10 @@ export function useAgent(
     const project = projectRef.current;
     try {
       const thread = await api.loadChatThread(mode, chatId);
-      if (projectRef.current !== project) return false;
+      if (projectRef.current !== project || active.current) return false;
       await disconnectIfConnected();
-      if (projectRef.current !== project) return false;
+      if (projectRef.current !== project || active.current) return false;
+      snapshot.current = null;
       activeMetaRef.current = {
         id: thread.id,
         title: thread.title,
@@ -361,6 +408,8 @@ export function useAgent(
       setActiveChatId(thread.id);
       setActiveChatTitle(thread.title);
       commitTurns(() => thread.turns);
+      const last = thread.turns.at(-1);
+      setNeedsVerification(!!last && !last.result && !last.error && !last.response);
       setPermissions([]);
       setNeedsContext(thread.turns.length > 0);
       return true;
@@ -411,8 +460,14 @@ export function useAgent(
     mock: boolean,
     reference?: VisualReference,
     taskKind: AgentTaskKind = "general",
+    privateContext?: string,
+    resuming = false,
+    confirmed = false,
   ): Promise<TurnOutcome> {
-    if (!request.trim() || active.current || busy) return { kind: "waiting" };
+    if (!request.trim() || active.current || busy || needsVerification) return { kind: "waiting" };
+    if (!confirmed && !resuming && access.confirm && !access.readOnly && taskKind !== "tokens_suggest") {
+      if (!await confirmSend() || active.current || projectRef.current !== projectScope) return { kind: "cancelled" };
+    }
     const priorTurns = turnsRef.current;
     const historyContext =
       needsHistoryContextRef.current && priorTurns.length > 0
@@ -435,6 +490,10 @@ export function useAgent(
 
     const id = crypto.randomUUID?.() ?? String(Date.now());
     const pending = { id, sent: false, cancelled: false };
+    const reach = mode !== "code" || !target ? undefined
+      : resuming ? snapshot.current?.reach ?? "selection"
+      : wholePrototype === target.docId ? "file" : "selection";
+    snapshot.current = { id, scope, reference, privateContext, reach };
     active.current = pending;
     setThinking(false);
     setStartedAt(Date.now());
@@ -455,21 +514,23 @@ export function useAgent(
       }
       pending.sent = true;
       setPhase("working");
+      const prompt = privateContext ? `${request}\n\n${privateContext}` : request;
       const result = await api.acpSendPrompt(
         mode,
-        request,
+        resuming ? `Confira o trabalho já feito e continue apenas o que falta no pedido a seguir.\n\n${prompt}` : prompt,
         target?.docId,
         target?.nodeId,
         reference,
         taskKind,
         historyContext,
-        // Read here, so that the queue and a request that continues send what the bar shows.
-        mode !== "code" || !target ? undefined : wholePrototype === target.docId ? "file" : "selection",
+        reach,
       );
       setNeedsContext(false);
+      setNeedsVerification(false);
       const completedTurns = commitTurns((t) =>
         t.map((turn) => (turn.id === id ? { ...turn, result } : turn)),
       );
+      if (result.stopReason === "end_turn" || result.stopReason === "empty_response") snapshot.current = null;
       await persistTurns(completedTurns);
       if (result.stopReason === "end_turn") return { kind: "done" };
       if (result.stopReason === "cancelled") return { kind: "cancelled" };
@@ -487,11 +548,41 @@ export function useAgent(
       return { kind: "failed", message: String(err) };
     } finally {
       active.current = null;
+      setCancelRequest(null);
       setPermissions([]);
       setPhase("idle");
       setThinking(false);
       setStartedAt(null);
     }
+  }
+
+  async function verifyTurn(turn: Turn) {
+    if (!await api.acpTurnIdle() || active.current || turnsRef.current.at(-1) !== turn) return false;
+    setNeedsVerification(false);
+    return true;
+  }
+
+  function resumeProblem(turn: Turn, workspace: WorkspaceSnapshot) {
+    const original = snapshot.current;
+    if (original && original.scope !== scope) return "Volte ao agente original para retomar.";
+    if (!access.readOnly && mode !== "code" && turn.taskKind !== "tokens_suggest" && session.connected && !session.mcpLive) {
+      return "Reconecte o agente ao MCP do Braid para retomar.";
+    }
+    const target = turn.target;
+    return resumeBlock(turn, {
+      mode,
+      mock: session.connected ? session.isMock : workspace.acpConfig.useMockAgent,
+      targetAvailable: !target || !!findLayer(workspace.documents, target.docId, target.nodeId),
+      hasReference: original?.id === turn.id && !!original.reference,
+      hasPrivateContext: original?.id === turn.id && !!original.privateContext,
+    });
+  }
+
+  function resume(turn: Turn, workspace: WorkspaceSnapshot) {
+    if (active.current || projectRef.current !== projectScope || turnsRef.current.at(-1) !== turn ||
+        !recoveryStatus(turn) || resumeProblem(turn, workspace)) return;
+    const saved = snapshot.current?.id === turn.id ? snapshot.current : null;
+    void send(turn.request, turn.target, turn.mock, saved?.reference, turn.taskKind ?? "general", saved?.privateContext, true);
   }
 
   async function setConfigOption(configId: string, value: string | boolean) {
@@ -511,7 +602,7 @@ export function useAgent(
     if (!turn.sent) {
       turn.cancelled = true;
       const cancelledTurns = commitTurns((turns) => turns.map((item) =>
-        item.id === turn.id ? { ...item, error: "Pedido cancelado antes do envio." } : item));
+        item.id === turn.id ? { ...item, error: CANCELLED_BEFORE_SEND } : item));
       await persistTurns(cancelledTurns);
       return;
     }
@@ -526,6 +617,9 @@ export function useAgent(
 
   return {
     mode,
+    access,
+    saveAccess,
+    confirmSend,
     session,
     turns,
     permissions,
@@ -565,6 +659,17 @@ export function useAgent(
     wholePrototype,
     setWholePrototype,
     send,
+    needsVerification,
+    verifyTurn,
+    resumeProblem,
+    resume,
+    activeTurnId: active.current?.id,
+    cancelRequest,
+    requestCancel: () => {
+      if (phase === "installing") void cancel();
+      else if (active.current) setCancelRequest(active.current.id);
+    },
+    dismissCancel: () => setCancelRequest(null),
     cancel,
     refreshHistory,
     startNewChat,

@@ -905,7 +905,7 @@ const toggle = (container, name) => container.getByRole("switch", { name, exact:
 const view = (page, name) => button(catalog(page).getByRole("group", { name: "Visões de Plugins" }), name);
 const bar = (page) => catalog(page).getByRole("status").filter({ has: page.getByRole("button", { name: /^(Reconectar|Conectar agente|Conectando…)$/ }) });
 // The chat of Tarefas is in another page.
-const online = (page) => viewSelect(page).getByRole("option", { name: "Tarefas · Agente conectado" });
+const online = (page) => viewSelect(page).getByRole("option", { name: "Projeto · Agente conectado" });
 const dialogOf = (page, name) => page.getByRole("dialog", { name });
 const toolkitRequests = (page) => page.evaluate(() => window.toolkitRequests);
 const useDefault = "Usar o padrão do shadcn/ui";

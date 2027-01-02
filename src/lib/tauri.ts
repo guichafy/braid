@@ -259,8 +259,8 @@ export const api = {
   saveTemplate: (draftId: string, { id, templateId }: ProfileOption, name: string) =>
     invoke<PersonalTemplate>("save_template", { draftId, choice: { id, templateId }, name }),
   removeTemplate: (id: string) => invoke<void>("remove_template", { id }),
-  openFigFile: (path: string, role: DocumentRole) =>
-    invokeWorkspace("open_fig_file", { path, role }),
+  openFigFile: (path: string, role: DocumentRole, repository?: string) =>
+    invokeWorkspace("open_fig_file", { path, role, repository }),
   /** Components of the hidden libraries that an instance can swap to, without layers. */
   listSwapOptions: (preferred: string[]) => invoke<FigNode[]>("list_swap_options", { preferred }),
   readFigmaSelection: () => invoke<string | null>("read_figma_selection"),
@@ -477,6 +477,7 @@ export const api = {
     afterSharedPage(() =>
       invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("start_task", { id, choice })),
   /** `null` opens the folder of the project. */
+  openTaskWindow: (id: string) => invoke<void>("open_task_window", { id }),
   openTask: (id: string | null) =>
     afterSharedPage(() =>
       invokeWithWorkspace<{ workspace: WorkspaceSnapshot; warning: string | null }>("open_task", { id })),
@@ -605,11 +606,18 @@ export const api = {
     invoke<VisualCapture>("compare_code_browser", { id, reference }),
   closeCodeBrowser: (id: string) => invoke<void>("close_code_browser", { id }),
   acpStatus: (mode: AgentMode) => invoke<AcpSessionInfo>("acp_status", { mode }),
+  acpTurnIdle: () => invoke<boolean>("acp_turn_idle"),
   acpInventory: (sessionId: string) => invoke<AgentInventory>("acp_inventory", { sessionId }),
   acpSetConfigOption: (mode: AgentMode, configId: string, value: string | boolean) =>
     invoke<AcpConfigOptionUpdate>("acp_set_config_option", { mode, configId, value }),
   /** `acceptedDevin` is the hash of a `DevinRepository`, and only for this connection. */
-  acpConnect: (mode: AgentMode, acceptedDevin?: string) => invoke<AcpSessionInfo>("acp_connect", { mode, acceptedDevin }),
+  acpConnect: (mode: AgentMode, acceptedDevin?: string, readOnly = false, disableMcp = false) =>
+    invoke<AcpSessionInfo>("acp_connect", {
+      mode,
+      ...(acceptedDevin && { acceptedDevin }),
+      ...(readOnly && { readOnly }),
+      ...(disableMcp && { disableMcp }),
+    }),
   acpDisconnect: (mode: AgentMode) => invoke<void>("acp_disconnect", { mode }),
   /** Resolves when the person ends the login in the browser. */
   acpSignIn: () => invoke<void>("acp_sign_in"),

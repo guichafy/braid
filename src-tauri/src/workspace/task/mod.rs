@@ -8,6 +8,7 @@ pub(crate) mod local_files;
 pub(crate) mod start;
 pub(crate) mod switch;
 pub(crate) mod turn;
+pub(crate) mod windows;
 
 use super::{
     git::{changes::Change, Git},

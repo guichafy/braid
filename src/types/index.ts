@@ -1843,7 +1843,7 @@ export interface ProjectSkill {
 
 export type VisualIssue = "layout" | "color" | "typography";
 
-export type AgentMode = "design" | "code";
+export type AgentMode = "design" | "presentation" | "code";
 
 export type AgentTaskKind = "general" | "design_diff" | "multi_pass" | "tokens_suggest" | "tokens_configure";
 
@@ -1868,6 +1868,7 @@ export interface ChatPlanEntry {
 }
 
 export interface ChatTurn {
+  sentAt?: number;
   id: string;
   mode: AgentMode;
   request: string;
@@ -1964,6 +1965,8 @@ export interface ContextRef {
 
 export interface Task {
   id: string;
+  /** Reported by the list only, never persisted in the task. */
+  inOtherWindow?: boolean;
   project: string;
   title: string;
   description: string;
@@ -1975,7 +1978,7 @@ export interface Task {
   carried: string | null;
   localFiles: Record<string, string>;
   /** `undone`: it left the files, with itself or with an earlier one. */
-  requests: { id: string; area: "design" | "code"; title: string; before: string; after: string; undone: boolean }[];
+  requests: { id: string; area: AgentMode; title: string; before: string; after: string; undone: boolean }[];
   result: string | null;
   /** What the `result` changed. */
   files: CodeChange[];

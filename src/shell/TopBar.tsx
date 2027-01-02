@@ -3,7 +3,9 @@ import { useRef, useState, type ReactNode } from "react";
 import logo from "../assets/braid.svg";
 import {
   Check,
-  ChevronDown,
+  PanelsTopLeft,
+  ListChecks,
+  SwatchBook,
   ClipboardPaste,
   FolderGit2,
   FolderOpen,
@@ -21,6 +23,7 @@ import type { AgentController } from "../agent/useAgent";
 interface TopBarProps {
   onCommands: () => void;
   activeTab: StudioTab;
+  onTasks: () => void;
   onSelectTab: (tab: StudioTab) => void;
   designSystems: DesignSystemProfile[];
   activeDesignSystem: DesignSystemProfile | null;
@@ -62,6 +65,7 @@ const toolButton = "flex h-8 items-center justify-center gap-1.5 rounded-lg px-2
 
 export function TopBar({
   activeTab,
+  onTasks,
   onSelectTab,
   designSystems,
   activeDesignSystem,
@@ -83,8 +87,8 @@ export function TopBar({
 }: TopBarProps) {
   const { options } = designSystemOptions(designSystems, activeDesignSystem?.id ?? "");
   const views = [
-    { id: "canvas", label: "Designer", status: agentStatus(canvas) },
-    { id: "code", label: "Tarefas", status: agentStatus(code) },
+    { id: "canvas", label: "Canvas", status: agentStatus(canvas) },
+    { id: "code", label: "Projeto", status: agentStatus(code) },
   ] as const;
   const activity = views.find((view) => view.status === "Permissão")
     ?? views.find((view) => view.status === "Em execução")
@@ -135,17 +139,8 @@ export function TopBar({
             className="flex min-h-8 max-w-full items-center gap-2 rounded-lg px-2 text-xs font-medium text-body hover:bg-surface aria-expanded:bg-surface"
             title="Trocar Design System do projeto"
           >
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-edge"
-              style={{
-                backgroundColor: activeDesignSystem?.brandColor ?? "var(--color-accent)",
-              }}
-              aria-hidden="true"
-            />
-            <span className="max-w-28 truncate xl:max-w-36" title={activeDesignSystem?.name}>
-              {activeDesignSystem?.name ?? "Design System"}
-            </span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+            <SwatchBook size={16} aria-hidden="true" />
+            <span className="sr-only">{activeDesignSystem?.name ?? "Design System"}</span>
           </button>
 
           {dsMenuOpen && (
@@ -219,35 +214,38 @@ export function TopBar({
         </div>
       </div>
 
-      <nav aria-label="Visões do projeto" className="relative flex h-8 w-36 shrink-0 items-center rounded-lg border border-line bg-selected px-3 text-xs font-medium text-accent hover:border-accent/50 focus-within:outline-2 focus-within:outline-accent">
-        <span aria-hidden="true" className="min-w-0 pr-5 leading-tight">
-          {activeTab === "canvas" ? "Designer" : "Tarefas"}
-          {task && <span className="block truncate text-[10px] font-normal text-body">{task.title}</span>}
-        </span>
-        {task && <span id="view-task" className="sr-only">Tarefa aberta: {task.title}</span>}
-        <select
-          aria-label="Área do projeto"
-          aria-describedby={[activity && "view-activity", task && "view-task"].filter(Boolean).join(" ") || undefined}
-          title={[activity ? `${activity.label} · ${activity.status}` : "Área do projeto", task && `Tarefa aberta: ${task.title}`]
-            .filter(Boolean).join("\n")}
-          value={activeTab}
-          onChange={(event) => onSelectTab(event.currentTarget.value as StudioTab)}
-          className="absolute inset-0 size-full opacity-0"
-        >
-          {views.map(({ id, label, status }) => (
-            <option key={id} value={id} className="bg-panel text-body">
-              {label}{status && ` · ${status}`}
-            </option>
-          ))}
-        </select>
-        {activity && (
-          <span id="view-activity"
-            className={`pointer-events-none absolute right-6 size-2 rounded-full ${activity.status === "Permissão" ? "bg-warning" :
-              activity.status === "Em execução" ? "motion-safe:animate-pulse bg-accent" : "bg-success"}`}>
-            <span className="sr-only">{activity.label} · {activity.status}</span>
-          </span>
-        )}
-        <ChevronDown className="pointer-events-none absolute right-2 size-3.5 text-accent" aria-hidden="true" />
+      <nav aria-label="Visões do projeto" className="flex shrink-0 items-center gap-1">
+        <button type="button" onClick={onTasks} aria-label="Tarefas" title={task?.title ?? "Tarefas"}
+          className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-body hover:bg-hover">
+          <ListChecks size={16} aria-hidden="true" />Tarefas
+          {task && <span className="hidden max-w-24 truncate text-muted min-[1500px]:block">{task.title}</span>}
+        </button>
+        <div className="relative grid size-8 place-items-center rounded-lg text-muted hover:bg-hover focus-within:outline-2 focus-within:outline-accent">
+          <PanelsTopLeft size={16} aria-hidden="true" />
+          {task && <span id="view-task" className="sr-only">Tarefa aberta: {task.title}</span>}
+          <select
+            aria-label="Área do projeto"
+            aria-describedby={[activity && "view-activity", task && "view-task"].filter(Boolean).join(" ") || undefined}
+            title={[activity ? `${activity.label} · ${activity.status}` : "Área do projeto", task && `Tarefa aberta: ${task.title}`]
+              .filter(Boolean).join("\n")}
+            value={activeTab}
+            onChange={(event) => onSelectTab(event.currentTarget.value as StudioTab)}
+            className="absolute inset-0 size-full opacity-0"
+          >
+            {views.map(({ id, label, status }) => (
+              <option key={id} value={id} className="bg-panel text-body">
+                {label}{status && ` · ${status}`}
+              </option>
+            ))}
+          </select>
+          {activity && (
+            <span id="view-activity"
+              className={`pointer-events-none absolute right-0 top-1 size-2 rounded-full ${activity.status === "Permissão" ? "bg-warning" :
+                activity.status === "Em execução" ? "motion-safe:animate-pulse bg-accent" : "bg-success"}`}>
+              <span className="sr-only">{activity.label} · {activity.status}</span>
+            </span>
+          )}
+        </div>
       </nav>
 
       {developerNav}

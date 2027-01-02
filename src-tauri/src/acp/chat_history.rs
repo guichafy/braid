@@ -1,5 +1,5 @@
-//! Local, per-project chat history strictly separated between Canvas (`design`)
-//! and Code (`code`). Stored under `<data_local_dir>/dev.braid.app/chats-v1/`
+//! Separate history per project and agent (design, presentation, code).
+//! Stored under `<data_local_dir>/dev.braid.app/chats-v1/`
 //! keyed by canonical repository SHA-256 so chat logs stay private to this
 //! machine and never pollute the user's repository.
 
@@ -56,6 +56,8 @@ pub struct ChatPlanEntry {
 pub struct ChatTurn {
     pub id: String,
     pub mode: Mode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
     pub request: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_kind: Option<String>,
@@ -110,6 +112,7 @@ pub struct ChatSummary {
 fn mode_segment(mode: Mode) -> &'static str {
     match mode {
         Mode::Design => "design",
+        Mode::Presentation => "presentation",
         Mode::Code => "code",
     }
 }
@@ -206,7 +209,7 @@ fn sanitize_thread(mut thread: ChatThread) -> AppResult<ChatThread> {
         "Nova conversa".into()
     };
 
-    if mode == Mode::Design {
+    if mode != Mode::Code {
         thread.task_kind = None;
     } else if let Some(kind) = &thread.task_kind {
         if !matches!(kind.as_str(), "tokens_suggest" | "tokens_configure" | "design_diff") {
@@ -464,6 +467,7 @@ mod tests {
         ChatTurn {
             id: "turn-1".into(),
             mode,
+            sent_at: Some(1234),
             request: request.into(),
             task_kind: None,
             target: Some(ChatTarget {
@@ -565,7 +569,11 @@ mod tests {
         assert_eq!(code_a.list().unwrap()[0].id, "chat-code-1");
         assert!(design_b.list().unwrap().is_empty());
 
+        let slides =
+            ChatStore::scoped(data_root.path(), repo_a.path(), Mode::Presentation).unwrap();
+        assert!(slides.list().unwrap().is_empty());
         let loaded_design = design_a.load("chat-design-1").unwrap();
+        assert_eq!(loaded_design.turns[0].sent_at, Some(1234));
         assert_eq!(loaded_design.turns[0].mode, Mode::Design);
 
         let loaded_code = code_a.load("chat-code-1").unwrap();

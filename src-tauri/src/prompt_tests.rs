@@ -162,6 +162,28 @@ async fn cancelling_a_running_request_closes_the_canvas_at_once() {
     state.design.disconnect().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_presentation_turn_only_opens_its_own_canvas_bridge() {
+    let repo = tempfile::tempdir().unwrap();
+    let state = connected_as(Mode::Presentation, "wait-for-cancel", repo.path()).await;
+    let running = tokio::spawn(ask_as(Mode::Presentation, state.clone(), silent()));
+    timeout(Duration::from_secs(10), async {
+        while !state.presentation_write.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!state.canvas_write.load(Ordering::Acquire));
+    assert!(!state.design.status().await.connected);
+    assert!(ask(state.clone()).await.is_err());
+    cancel_turn(&state, Mode::Presentation).await.unwrap();
+    assert!(!state.presentation_write.load(Ordering::Acquire));
+    assert_eq!(running.await.unwrap().unwrap()["stopReason"], "cancelled");
+    assert!(idle(&state));
+    state.presentation.disconnect().await;
+}
+
 // The guard is held across the await on purpose: cancelling does not need the workspace.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test(flavor = "multi_thread")]

@@ -167,7 +167,7 @@ async fn live_bridge_checks_auth_and_propagates_tool_errors() {
             &workspace,
             "valid",
             &line,
-            &AtomicBool::new(false),
+            (&AtomicBool::new(false), None),
             &|_| panic!("unexpected mutation"),
             None,
             &Gate::default(),
@@ -212,7 +212,7 @@ async fn comparison_requires_an_authenticated_code_bridge_and_no_arguments() {
             &workspace,
             "code-key",
             &line,
-            &AtomicBool::new(!code),
+            (&AtomicBool::new(!code), None),
             &|_| panic!("comparison must not mutate"),
             code.then_some(&compare),
             &Gate::default(),
@@ -346,7 +346,7 @@ async fn design_gate_controls_each_request_and_never_allows_file_writes() {
             &workspace,
             "key",
             &line,
-            &gate,
+            (&gate, None),
             &|_| updates.set(updates.get() + 1),
             None,
             &Gate::default(),
@@ -1541,9 +1541,15 @@ async fn grounding_is_only_available_on_code_and_never_writes() {
     assert!(!session_tool_names(true).contains(&tool.to_owned()));
     let call = async |code: bool| {
         bridge_response(
-            &workspace, "test", &json!({"token":"test","tool":tool,"args":{}}).to_string(),
-            &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare), &Gate::default(),
-        ).await
+            &workspace,
+            "test",
+            &json!({"token":"test","tool":tool,"args":{}}).to_string(),
+            (&AtomicBool::new(!code), None),
+            &|_| panic!("read only"),
+            code.then_some(&compare),
+            &Gate::default(),
+        )
+        .await
     };
     assert!(!call(false).await.ok);
     let answer = call(true).await;
@@ -1562,9 +1568,15 @@ async fn design_diff_is_read_only_and_requires_code_and_exact_selection() {
     let compare: CompareCallback = Arc::new(|| panic!("must not capture"));
     let call = async |code: bool, args: Value| {
         bridge_response(
-            &workspace, "test", &json!({"token":"test","tool":"design_diff","args":args}).to_string(),
-            &AtomicBool::new(!code), &|_| panic!("read only"), code.then_some(&compare), &Gate::default(),
-        ).await
+            &workspace,
+            "test",
+            &json!({"token":"test","tool":"design_diff","args":args}).to_string(),
+            (&AtomicBool::new(!code), None),
+            &|_| panic!("read only"),
+            code.then_some(&compare),
+            &Gate::default(),
+        )
+        .await
     };
     assert!(code_tool_names(true).iter().any(|name| name=="design_diff"));
     assert!(!session_tool_names(true).iter().any(|name| name=="design_diff"));
@@ -1696,7 +1708,7 @@ async fn the_code_bridge_refuses_every_other_tool_by_name() {
             workspace,
             "PRIVATE",
             &line,
-            &AtomicBool::new(gate),
+            (&AtomicBool::new(gate), None),
             &notify,
             compare,
             &Gate::default(),
@@ -1749,8 +1761,19 @@ fn an_edit_that_waits_for_the_workspace_is_refused_after_the_gate_closes() {
     let edit = || {
         let notify = |_: &WorkspaceState| {};
         let prototype = Gate::default();
-        let answer = bridge_response(&workspace, "PRIVATE", &line, &gate, &notify, None, &prototype);
-        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(answer)
+        let answer = bridge_response(
+            &workspace,
+            "PRIVATE",
+            &line,
+            (&gate, None),
+            &notify,
+            None,
+            &prototype,
+        );
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(answer)
     };
     let held = workspace.lock();
     let answer = std::thread::scope(|scope| {
@@ -2091,7 +2114,7 @@ async fn the_prototype_only_reaches_code_inside_the_grant_of_the_turn() {
             &workspace,
             "test",
             &line,
-            &AtomicBool::new(!code),
+            (&AtomicBool::new(!code), None),
             &|_| panic!("read only"),
             code.then_some(&compare),
             &gate,
@@ -2192,6 +2215,7 @@ fn the_pages_of_a_screen_share_its_prototype() {
             &args,
             Access::Code,
             Some(&grant),
+            None,
         )
         .unwrap();
         let page: Value = serde_json::from_str(&text).unwrap();
@@ -2296,4 +2320,81 @@ fn the_offline_copy_has_no_flow_destination_or_address() {
             .unwrap();
         assert_eq!(copy, live);
     }
+}
+
+#[tokio::test]
+async fn desktop_canvas_scopes_guard_all_writes_but_keep_attached_design_readable() {
+    let mut ws = WorkspaceState::initialize_with_sample();
+    let design = valid_args(&ws, "update_node");
+    let read = valid_args(&ws, "get_implementation_context");
+    let deck = create_blank_document("Pitch.slides.fig".into(), DocumentRole::Screen, None);
+    let slide = json!({"docId":deck.id,"nodeId":deck.pages[0].children[0].id,"name":"Slide 1"});
+    ws.documents.push(deck);
+    let workspace = Mutex::new(ws);
+    let gate = AtomicBool::new(true);
+    let updates = std::cell::Cell::new(0);
+    let request = async |scope, tool: &str, args: &Value| {
+        bridge_response(
+            &workspace,
+            "key",
+            &json!({"token":"key","tool":tool,"args":args}).to_string(),
+            (&gate, Some(scope)),
+            &|_| updates.set(updates.get() + 1),
+            None,
+            &Gate::default(),
+        )
+        .await
+    };
+    use CanvasScope::{Design, Presentation};
+    assert!(
+        request(Presentation, "get_implementation_context", &read)
+            .await
+            .ok
+    );
+    assert!(!request(Presentation, "update_node", &design).await.ok);
+    assert!(!request(Design, "update_node", &slide).await.ok);
+    assert!(
+        !request(Presentation, "create_document", &json!({"name":"App.fig"}))
+            .await
+            .ok
+    );
+    let deck = json!({"name":"Pitch.slides.fig"});
+    for args in [
+        deck.clone(),
+        json!({"name":"Pitch.slides"}),
+        json!({"name":"App.fig","preset":"slides"}),
+    ] {
+        assert!(!request(Design, "create_document", &args).await.ok);
+    }
+    assert!(
+        !request(
+            Presentation,
+            "create_document",
+            &json!({"name":"Pitch.slides.FIG"})
+        )
+        .await
+        .ok
+    );
+    for tool in [
+        "apply_shadcn_theme",
+        "upsert_variables",
+        "upsert_component",
+        "upsert_screen",
+        "save_fig_document",
+    ] {
+        let answer = request(Presentation, tool, &slide).await;
+        assert!(
+            !answer.ok && answer.text.contains("Presentation"),
+            "{tool}: {}",
+            answer.text
+        );
+    }
+    assert_eq!(updates.get(), 0);
+    assert!(request(Presentation, "create_document", &deck).await.ok);
+    assert!(request(Design, "update_node", &design).await.ok);
+    assert!(request(Presentation, "update_node", &slide).await.ok);
+    assert!(!request(Design, "undo_last_batch", &slide).await.ok);
+    gate.store(false, Ordering::Release);
+    assert!(!request(Presentation, "update_node", &slide).await.ok);
+    assert_eq!(updates.get(), 3);
 }

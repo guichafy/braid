@@ -132,6 +132,9 @@ test("renders syntax highlighted code with aligned line numbers in Tarefas → A
   await expect(code.locator(".hljs-keyword").first()).toContainText("export");
   await expect(source).toContainText("<h1>Produtos</h1>");
 
+  await button(page, "Anexar src/Card.tsx").click();
+  await expect(button(page, "Escolher versão de src/Card.tsx")).toBeVisible();
+
   // Line numbers remain aligned 1:1 with code lines (4 lines including trailing newline).
   const gutter = source.locator("pre").first();
   await expect(gutter).toHaveText("1\n2\n3\n4");
@@ -455,7 +458,10 @@ async function createIn(page, folder) {
 async function emptyBelowComposer(page) {
   const panel = await page.getByRole("complementary", { name: "Assistente de implementação" }).boundingBox();
   const composer = await chat(page).locator(".agent-compose").boundingBox();
-  return Math.round(panel.y + panel.height - composer.y - composer.height);
+  const project = await page.getByRole("region", { name: "Arquivos do projeto", exact: true }).boundingBox();
+  expect(project.height).toBeLessThan(44);
+  expect(Math.round(panel.y + panel.height - project.y - project.height)).toBe(0);
+  return Math.abs(Math.round(project.y - composer.y - composer.height));
 }
 
 test("the conversation fills the height, with the message field at the bottom", async ({ page }) => {

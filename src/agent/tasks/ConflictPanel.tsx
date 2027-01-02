@@ -60,7 +60,7 @@ function FigVersions({ path, base, wait, visible, reads, onOpen, choice }: {
   /** Why nothing can be chosen now. The agent may be writing the file. */
   wait: string;
   /** Behind the Designer, the file can become another one. */
-  visible: boolean;
+  visible: "canvas" | "code" | null;
   /** Changes when the file may be another one. */
   reads: number;
   onOpen: (picture: PreviewModalPayload) => void;
@@ -193,7 +193,7 @@ export function ConflictPanel({ controller, wait, visible, editorLink, start, on
   /** Why nothing can be chosen now. */
   wait: string;
   /** Not behind another view. */
-  visible: boolean;
+  visible: "canvas" | "code" | null;
   editorLink: EditorLink;
   /** Comes first in the header. */
   start: ReactNode;

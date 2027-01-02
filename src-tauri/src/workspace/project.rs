@@ -1,4 +1,4 @@
-//! A project is a repository folder with its .fig files at the top level.
+//! A project is a repository folder with its .fig files at the top level or in document folders.
 //! Stage the next workspace in isolation so failed switches leave the editor intact.
 use super::{
     library::{self, Library},
@@ -162,23 +162,33 @@ fn is_fig(path: &Path) -> bool {
 fn open(dir: &Path) -> AppResult<WorkspaceState> {
     let mut ws = WorkspaceState::empty();
     Repository::load(dir.to_owned())?.apply(&mut ws);
-    for path in root_figs(dir)? {
+    for path in project_figs(dir)? {
         load_document(&mut ws, &path, role_of(&path))?;
     }
     resolve_cross_file_references(&mut ws.documents);
     Ok(ws)
 }
 
-/// The `.fig` files of a project: the ones at its top level.
-pub(super) fn root_figs(dir: &Path) -> AppResult<Vec<PathBuf>> {
+/// Only the root and the project’s document folders, never dependency trees or links.
+pub(super) fn project_figs(dir: &Path) -> AppResult<Vec<PathBuf>> {
     let mut files = Vec::new();
-    for item in fs::read_dir(dir)? {
-        let item = item?;
-        if item.file_type()?.is_file()
-            && is_fig(&item.path())
-            && !item.file_name().to_string_lossy().starts_with('.')
-        {
-            files.push(item.path());
+    let mut folders = vec![dir.to_owned()];
+    for name in ["design", "apresentacoes", "apresentações"] {
+        if let Ok(folder) = scoped_entry(dir, name) {
+            if folder.is_dir() {
+                folders.push(dir.join(name));
+            }
+        }
+    }
+    for folder in folders {
+        for item in fs::read_dir(folder)? {
+            let item = item?;
+            if item.file_type()?.is_file()
+                && is_fig(&item.path())
+                && !item.file_name().to_string_lossy().starts_with('.')
+            {
+                files.push(item.path());
+            }
         }
     }
     files.sort();
@@ -683,6 +693,25 @@ mod tests {
         assert_eq!(
             shadcn_label.fills[0].color.as_ref().unwrap().to_hex(),
             "#18181B"
+        );
+    }
+
+    #[test]
+    fn agent_folders_open_with_the_project_without_scanning_unrelated_or_linked_folders() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        for dir in ["design", "apresentacoes", "src"] {
+            fs::create_dir(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("Home.fig"), b"").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("src"), root.join("apresentações")).unwrap();
+        assert_eq!(
+            project_figs(root).unwrap(),
+            [
+                root.join("apresentacoes/Home.fig"),
+                root.join("design/Home.fig")
+            ]
         );
     }
 

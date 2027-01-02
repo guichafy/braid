@@ -58,3 +58,13 @@ test("the selected inner layer is searchable once and disappears with its source
   assert.equal(current[0].detail, "Camada");
   assert.deepEqual(contextCatalog([], [], "lib", button, child).items, []);
 });
+
+test("attachment search can select nested screen layers without changing the live canvas target", () => {
+  const title = node("title", "Título", { nodeType: "TEXT" });
+  const frame = node("hero", "Hero", { children: [node("group", "Group", { children: [title] })] });
+  const doc = { ...screen, pages: [{ name: "Início", children: [frame] }] };
+  const catalog = contextCatalog([doc, library], [], doc.id, frame, frame, true);
+  assert.deepEqual(searchContext(catalog, "titulo", doc.id).map(item => item.node.id), ["title"]);
+  assert.equal(searchContext(catalog, "small", doc.id).length, 0);
+  assert.equal(searchContext(contextCatalog([doc], [], doc.id, frame, frame), "titulo", doc.id).length, 0);
+});

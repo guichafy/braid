@@ -521,6 +521,7 @@ fn allowed_by(cwd: &Path, tool: &Value) -> Option<(Allowed, &'static str)> {
 struct State {
     child: Option<Child>,
     info: AcpSessionInfo,
+    review_only: bool,
     isolation: Arc<Isolation>,
     /// What the agent reads from the items during the session.
     folder: Option<Arc<SessionFolder>>,
@@ -564,7 +565,10 @@ struct Connection {
 pub(crate) struct SessionServers {
     pub snapshot: Option<PathBuf>,
     pub bridge: Option<(String, String)>,
+    /// The Braid MCP server only. A normal Code session still writes files via ACP.
     pub read_only: bool,
+    /// The entire connection, including delegated writes and permission callbacks.
+    pub review_only: bool,
     pub devtools: Option<Value>,
     /// What the person needs to know about them, told when the session is open.
     pub notices: Vec<String>,
@@ -585,6 +589,13 @@ pub struct AcpClientManager {
 }
 
 impl AcpClientManager {
+    pub(crate) fn review_only(&self) -> bool {
+        self.active
+            .lock()
+            .as_ref()
+            .is_some_and(|c| c.state.lock().review_only)
+    }
+
     fn connection(&self) -> AppResult<Arc<Connection>> {
         self.active
             .lock()
@@ -645,13 +656,26 @@ impl AcpClientManager {
     ) -> AppResult<AcpSessionInfo> {
         let cwd = cwd.canonicalize()?;
         let provider = config.effective_provider();
-        let target_mode = target_acp_mode(&config, area)?;
-        let manual_write_guard = enforces_manual_write_guard(&config, area);
+        // Keep the original area for its client, folder and history. Only the provider policy changes.
+        let policy = if servers.review_only {
+            Mode::Design
+        } else {
+            area
+        };
+        let mut target_mode = target_acp_mode(&config, policy)?;
+        if servers.review_only {
+            servers.read_only = true;
+            servers.devtools = None;
+            if provider == AgentProvider::Devin && target_mode.is_some() {
+                target_mode = Some("ask");
+            }
+        }
+        let manual_write_guard = enforces_manual_write_guard(&config, policy);
 
         let current_exe = std::env::current_exe()
             .map_err(|e| AppError::Acp(format!("Cannot locate current executable path: {}", e)))?;
 
-        let launch = resolve_launch(&config, area, &current_exe, trust, &cwd)?;
+        let launch = resolve_launch(&config, policy, &current_exe, trust, &cwd)?;
         let has_codex_api_key = uses_codex_key(&config);
         let requested_model = if !launch.is_mock && provider != AgentProvider::Devin {
             config
@@ -664,7 +688,7 @@ impl AcpClientManager {
             None
         };
 
-        servers.setup = accepted(&config, area, servers.setup);
+        servers.setup = accepted(&config, policy, servers.setup);
         // A slow download must not consume the agent's handshake timeout.
         let packages = match &servers.setup.folder {
             Some(folder) => super::keyed::prepare(
@@ -710,6 +734,7 @@ impl AcpClientManager {
         let connection = Arc::new(Connection {
             state: Mutex::new(State {
                 child: Some(child),
+                review_only: servers.review_only,
                 isolation: Arc::new(isolation),
                 folder: servers.setup.folder.clone(),
                 _packages: packages,
@@ -1099,7 +1124,10 @@ impl Connection {
     ) -> AppResult<AcpSessionInfo> {
         // 1. Handshake: `initialize`
         let init_res = self
-            .rpc("initialize", initialize_params(self.area == Mode::Code))
+            .rpc(
+                "initialize",
+                initialize_params(self.area == Mode::Code && !servers.review_only),
+            )
             .await?;
 
         let agent_name = init_res
@@ -1210,7 +1238,11 @@ impl Connection {
         if !is_mock {
             isolation::session_params(
                 self.provider,
-                self.area,
+                if servers.review_only {
+                    Mode::Design
+                } else {
+                    self.area
+                },
                 config.permission_mode,
                 servers.task,
                 &setup,
@@ -1240,8 +1272,12 @@ impl Connection {
             }
             // Abort Design before mode negotiation. Keep all startup reports until
             // negotiation completes since later notifications may still arrive.
-            if mcp_attached && self.area == Mode::Design && state.early_mcp_failures.iter()
-                .any(|(session, title)| session == &session_id && title == BRAID_STARTUP)
+            if mcp_attached
+                && self.area != Mode::Code
+                && state
+                    .early_mcp_failures
+                    .iter()
+                    .any(|(session, title)| session == &session_id && title == BRAID_STARTUP)
             {
                 return Err(AppError::Acp(
                     "O servidor MCP do Braid não iniciou nesta sessão de Design. Reconecte ou verifique o agente configurado."
@@ -1334,7 +1370,7 @@ impl Connection {
             mcp_live = false;
             not_started.push(SENT_BRAID.to_owned());
             details.mcp_tools.clear();
-            if self.area == Mode::Design {
+            if self.area != Mode::Code {
                 return Err(AppError::Acp(
                     "O servidor MCP do Braid não iniciou nesta sessão de Design. Reconecte ou verifique o agente configurado."
                         .into(),
@@ -1501,7 +1537,7 @@ impl Connection {
             }
             state.next_id += 1;
             state.last_rpc_error_code = None;
-            let design_only = self.area == Mode::Design
+            let design_only = self.area != Mode::Code
                 || params["prompt"][0]["text"]
                     .as_str()
                     .is_some_and(|text| text.starts_with(super::DESIGN_PREFIX));
@@ -1877,7 +1913,7 @@ impl Connection {
             !turn.cancelled
         });
         if method == "session/request_permission" {
-            if in_turn {
+            if in_turn && !state.review_only {
                 self.request_permission(&mut state, id, params);
             } else {
                 let _ = self.permission_response(&id, None);
@@ -1892,8 +1928,9 @@ impl Connection {
             "fs/read_text_file" => {
                 read_scoped_file(&self.cwd, params).map(|content| json!({"content":content}))
             }
+            "fs/write_text_file" if state.review_only => Err("Read-only connection".into()),
             "fs/write_text_file"
-                if self.area == Mode::Design
+                if self.area != Mode::Code
                     || state.turn.as_ref().is_some_and(|turn| turn.design_only) =>
             {
                 Err("Design turns can only edit the canvas via MCP".into())

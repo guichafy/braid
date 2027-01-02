@@ -1,5 +1,5 @@
 import { CheckpointCard } from "./CodeHistory";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -19,7 +19,10 @@ import {
   Layers,
   Link2,
   LoaderCircle,
+  MessageSquare,
   MessageSquarePlus,
+  Presentation,
+  Forward,
   Paintbrush,
   Plug,
   ScanEye,
@@ -34,6 +37,8 @@ import {
   X,
 } from "lucide-react";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { RequestAttachments } from "./RequestAttachments";
+import { addContext, captureContext, messageOnly, prepareContext, type Attachment, type ContextSource } from "./requestContext";
 import { ContextPicker } from "./ContextPicker";
 import { ChatHistoryView } from "./ChatHistoryView";
 import { PermissionActions, permissionCard } from "./PermissionActions";
@@ -93,6 +98,9 @@ interface Props {
   onOpenTokens?: () => void;
   onClosePanel?: () => void;
   headerStart?: ReactNode;
+  agentPicker?: ReactNode;
+  /** Read-only view across agents. A separate session still owns each turn. */
+  timeline?: Turn[];
   onBrowse?: () => void;
   /** The layer that the person picked in Designer, as `docId/nodeId`. The ones the app selects by itself are not here. */
   pickedLayer?: string | null;
@@ -134,6 +142,11 @@ const suggestions = [
   ],
 ] as const;
 
+const presentationSuggestions = [
+  [Presentation, "Criar apresentação", "Crie uma apresentação sobre "],
+  [Layers, "Revisar slide", "Revise o slide selecionado e ajuste "],
+] as const;
+
 const designSuggestions = [
   [Paintbrush, "Criar uma tela", "Crie uma nova tela de "],
   [
@@ -149,6 +162,44 @@ const appSuggestions = [
   [CodeXml, "Criar uma tela", "Crie uma tela nova no app, com página e endereço próprios, usando os componentes do projeto. A tela é "],
   [Paintbrush, "Mudar esta tela", "Na tela aberta no app, mude "],
 ] as const;
+
+function agentLabel(mode: Turn["mode"]) {
+  return mode === "presentation" ? "Apresentação" : mode === "design" ? "Design" : "Código";
+}
+
+function AgentTag({ mode }: { mode: Turn["mode"] }) {
+  const Icon = mode === "presentation" ? Presentation : mode === "design" ? Paintbrush : CodeXml;
+  return <><Icon />{agentLabel(mode)}</>;
+}
+
+function OtherTurn({ turn, recipient, notify }: { turn: Turn; recipient: string; notify: Props["notify"] }) {
+  const answer = useRef<HTMLDivElement>(null);
+  function share(text: string) {
+    if (!text.trim()) return;
+    window.dispatchEvent(new CustomEvent<ContextSource>("braid:attach-context", { detail: { kind: "message", text } }));
+  }
+  return (
+    <article className="agent-turn">
+      <div className="flex items-center gap-1 text-xs font-medium">
+        Você → <AgentTag mode={turn.mode} />
+        <button type="button" className="ml-auto" title={"Anexar pedido ao chat de " + recipient}
+          onClick={() => share(messageOnly(turn.request))}><Forward /></button>
+      </div>
+      <p className="whitespace-pre-wrap wrap-anywhere">{turn.request}</p>
+      {turn.response && <>
+        <div className="flex items-center gap-1 text-xs font-medium">
+          <AgentTag mode={turn.mode} />
+          <button type="button" className="ml-auto" title={"Anexar resposta ao chat de " + recipient}
+            onClick={() => share(answer.current?.innerText ?? "")}><Forward /></button>
+        </div>
+        <div ref={answer}>
+          <AgentMarkdown content={turn.response} streaming={!turn.result && !turn.error} notify={notify} />
+        </div>
+      </>}
+      {turn.error && <p className="text-warning">{turn.error}</p>}
+    </article>
+  );
+}
 
 function TurnMessage({
   turn,
@@ -194,7 +245,7 @@ function TurnMessage({
     () => (result && context && targetRepoPath ? contextSuggestions(turn.response, documents, context, targetRepoPath) : []),
     [result, turn.response, documents, context, targetRepoPath],
   );
-  const reuse = () => edit(turn.request, turn.taskKind ?? "general");
+  const reuse = () => edit(messageOnly(turn.request), turn.taskKind ?? "general");
   const htmlPreview = useMemo(() => (turn.mock ? artifacts(turn.response).html : undefined), [turn.mock, turn.response]);
   const screenshot = result?.screenshot ?? null;
 
@@ -202,15 +253,14 @@ function TurnMessage({
     <article className="agent-turn">
       <button className="agent-question" onClick={reuse} title="Reutilizar pedido">
         <small>
-          {turn.mode === "design" ? <Paintbrush /> : <CodeXml />}
-          {turn.mode === "design" ? "Design" : "Código"}
+          <AgentTag mode={turn.mode} />
           {turn.target && " · " + turn.target.name}
         </small>
         {turn.request}
       </button>
       <h3>
         <Bot />
-        {turn.mock ? "Simulador" : name}
+        {turn.mock ? "Simulador" : name} · {agentLabel(turn.mode)}
       </h3>
       {!!turn.plan.length && (
         <details open={!result && !error}>
@@ -416,6 +466,8 @@ export function AgentPanel({
   onOpenTokens,
   onClosePanel,
   headerStart,
+  agentPicker,
+  timeline,
   onBrowse,
   pickedLayer = null,
   onScreenAttached,
@@ -446,7 +498,10 @@ export function AgentPanel({
     activeChatTitle,
     needsHistoryContext,
   } = agent;
-  const locked = busy || busyElsewhere;
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [reading, setReading] = useState(0);
+  const [preparing, setPreparing] = useState(false);
+  const locked = busy || busyElsewhere || preparing;
   /** Why the backend would refuse a connection now. Empty when it would not. */
   const wait = locked ? "Aguarde o agente terminar." : blocked;
   const { acpConfig: config, documents, targetRepoPath } = workspace;
@@ -456,8 +511,8 @@ export function AgentPanel({
   const permission = permissionInfo.permissionMode;
   const permissionsMeta = permissionModesFor(permissionInfo.provider);
   const agentName = agentDisplayName(config, session);
-  const mcp = session.connected ? session.mcpAttached : braidMcp;
-  const design = mode === "design";
+  const mcp = !agent.access.disableMcp && (session.connected ? session.mcpAttached : braidMcp);
+  const design = mode !== "code";
   // Without the attachment: a folder that opens again has its files as other documents.
   const kept = agent.unsent.get(targetRepoPath ?? "");
   const [draft, setDraft] = useState(kept?.text ?? "");
@@ -476,7 +531,7 @@ export function AgentPanel({
   }, [draft, pendingTaskKind]);
   // Reading the repository for tokens does not edit the Canvas, so it needs no live MCP.
   const lacksMcp = (kind: AgentTaskKind) =>
-    design && kind !== "tokens_suggest" && (!mcp || (session.connected && !session.mcpLive));
+    design && !agent.access.readOnly && kind !== "tokens_suggest" && (!mcp || (session.connected && !session.mcpLive));
   const needsMcp = lacksMcp(pendingTaskKind);
   const [previewModal, setPreviewModal] = useState<PreviewModalPayload | null>(null);
   const [tab, setTab] = useState<"chat" | "history" | "skills" | "logs" | "session">("chat");
@@ -494,10 +549,14 @@ export function AgentPanel({
   const libraryDoc = (id: string | null) => documents.some((doc) => doc.id === id && doc.role === "design_system");
   const library = !design && libraryDoc(docId);
   const layerKey = docId && node ? `${docId}/${node.id}` : null;
-  const ticked = layerKey !== null && (chosenLayer === layerKey || (design && !detached && pickedLayer === layerKey));
+  const ticked = layerKey !== null && (chosenLayer === layerKey || (!timeline && design && !detached && pickedLayer === layerKey));
   // An attachment holds only for the layer it was asked about.
   const attach = appAttach && (!appAttach.attach || appAttach.layer === layerKey) ? appAttach.attach : ticked;
-  const sendBlock = blocked || (pendingTaskKind === "design_diff" && !attach
+  const duplicate = attach && attachments.some(({ source }) =>
+    source.kind === "layer" && source.docId === docId && source.nodeId === node?.id);
+  const sendBlock = blocked || (reading ? "Aguarde a leitura dos anexos." : "") ||
+    (duplicate ? "A camada também está anexada como versão. Remova um dos dois contextos." : "") ||
+    (pendingTaskKind === "design_diff" && !attach
     ? "Selecione a camada original ou volte ao modo geral para enviar."
     : "");
   /** The choice of the person, which ends the one of the app. */
@@ -649,6 +708,7 @@ export function AgentPanel({
     }
     follow.current = true;
     setPendingTaskKind("general");
+    setAttachments([]);
     setPresets(false);
     setContext(false);
     returnToChat();
@@ -657,6 +717,7 @@ export function AgentPanel({
   async function handleSelectChat(chatId: string) {
     const ok = await agent.selectChat(chatId);
     if (ok) {
+      setAttachments([]);
       follow.current = true;
       setPresets(false);
       setContext(false);
@@ -684,14 +745,67 @@ export function AgentPanel({
     }
   }
 
-  function send() {
+  // A read started in a previous folder, chat or panel must never complete in its replacement.
+  const generation = useRef(0);
+  useLayoutEffect(() => {
+    setReading(0);
+    setPreparing(false);
+    return () => { generation.current++; };
+  }, [mode, targetRepoPath, activeChatId, visible]);
+  useLayoutEffect(() => setAttachments([]), [mode, targetRepoPath]);
+
+  async function addAttachment(source: ContextSource) {
+    if (!visible || preparing) return;
+    const sameTarget = source.kind === "layer" && source.docId === docId && source.nodeId === node?.id;
+    if (sameTarget && pendingTaskKind === "design_diff") {
+      notify("A comparação já usa a camada original.");
+      return;
+    }
+    const start = generation.current;
+    setReading(count => count + 1);
+    try {
+      const item = await captureContext(source, workspace, api.readRepositoryFile);
+      if (generation.current !== start) return;
+      if (sameTarget && attach) setAttach(false);
+      setAttachments(items => addContext(items, item));
+      returnToChat();
+    } catch (error) {
+      if (generation.current === start) notify(String(error));
+    } finally {
+      if (generation.current === start) setReading(count => count - 1);
+    }
+  }
+
+  const onAttach = useEffectEvent((event: Event) => {
+    void addAttachment((event as CustomEvent<ContextSource>).detail);
+  });
+  useEffect(() => {
+    if (!visible) return;
+    window.addEventListener("braid:attach-context", onAttach);
+    return () => window.removeEventListener("braid:attach-context", onAttach);
+  }, [visible]);
+
+  async function send() {
     if (!draft.trim() || locked || sendBlock || needsMcp) return;
     let reference;
+    let prepared: Awaited<ReturnType<typeof prepareContext>> = { request: draft.trim() };
+    const start = generation.current;
     try {
+      if (agent.access.confirm && !agent.access.readOnly && pendingTaskKind !== "tokens_suggest") {
+        setPreparing(true);
+        if (!await agent.confirmSend() || generation.current !== start) return;
+      }
       reference = attach ? referenceFor(pendingTaskKind) : undefined;
+      if (attachments.length) {
+        setPreparing(true);
+        prepared = await prepareContext(prepared.request, attachments, workspace, api.readRepositoryFile);
+        if (generation.current !== start) return;
+      }
     } catch (error) {
-      notify(String(error));
+      if (generation.current === start) notify(String(error));
       return;
+    } finally {
+      if (generation.current === start) setPreparing(false);
     }
     follow.current = true;
     setPresets(false);
@@ -699,7 +813,8 @@ export function AgentPanel({
     const kind = pendingTaskKind === "multi_pass" && !tokensContext ? "multi_pass"
       : (design && pendingTaskKind !== "tokens_suggest") || pendingTaskKind === "multi_pass" ? "general" : pendingTaskKind;
     setPendingTaskKind("general");
-    void agent.send(draft.trim(), attach ? target : null, mock, reference, kind);
+    void agent.send(prepared.request, attach ? target : null, mock, reference, kind, prepared.privateContext, false, true);
+    setAttachments([]);
     setDraft("");
     setAppAttach(null);
   }
@@ -750,7 +865,7 @@ export function AgentPanel({
   useEffect(() => onScreenAttached?.(screenAttached, screenTicked), [screenAttached, screenTicked, onScreenAttached]);
   // Without a screen of the Canvas, Tarefas starts from the app instead of the design.
   const fromApp = !design && !turns.length && !screenAttached;
-  const choices = design
+  const choices = mode === "presentation" ? (node ? presentationSuggestions : [presentationSuggestions[0]]) : design
     ? node
       ? designSuggestions
       : [designSuggestions[0]]
@@ -808,7 +923,7 @@ export function AgentPanel({
               key={name}
               onClick={() => {
                 // The others are about the selection. A new screen does not need it.
-                if (node && !library && name !== designSuggestions[0][1]) setAttach(true);
+                if (node && !library && name !== designSuggestions[0][1] && name !== presentationSuggestions[0][1]) setAttach(true);
                 edit(text);
               }}
             >
@@ -820,7 +935,7 @@ export function AgentPanel({
       {!tokensContext && !fromApp && !library && (
         <button onClick={() => {
           if (!design) setAttach(true);
-          edit(draft.trim() || (design ? "Crie uma tela com Auto Layout e componentes do Design System para " : "Implemente a seleção em blocos reutilizáveis e confira o resultado visual."), "multi_pass");
+          edit(draft.trim() || (mode === "presentation" ? "Crie uma apresentação sobre " : design ? "Crie uma tela com Auto Layout e componentes do Design System para " : "Implemente a seleção em blocos reutilizáveis e confira o resultado visual."), "multi_pass");
         }}>
           <WandSparkles />{design ? "Criar em três etapas" : "Implementar em três etapas"}<ArrowUpRight />
         </button>
@@ -845,18 +960,54 @@ export function AgentPanel({
     (input.current ?? header.current?.querySelector<HTMLElement>('[aria-pressed="true"]'))?.focus();
   }
 
+  const chatTurns = !timeline ? turns : last?.sentAt && !needsHistoryContext && last.id === timeline.at(-1)?.id ? [last] : [];
+  function renderTurn(turn: Turn) {
+    if (turn.mode !== mode) {
+      return <OtherTurn key={turn.id} turn={turn} recipient={agentLabel(mode)} notify={notify} />;
+    }
+    return (
+      <TurnMessage
+        key={turn.id}
+        name={agentName}
+        turn={turn}
+        workspace={workspace}
+        tasks={tasks}
+        undoWait={undoWait}
+        onCreateTask={turn === lastChange ? onCreateTask : undefined}
+        onContextAdded={() => input.current?.focus()}
+        streaming={busy && turn.id === last?.id && !turn.result && !turn.error}
+        notify={notify}
+        onOpenPreview={setPreviewModal}
+        onOpenTokens={onOpenTokens}
+        edit={(text, taskKind) => {
+          if (locked) return;
+          if (taskKind === "design_diff") {
+            setChosenLayer(turn.target ? `${turn.target.docId}/${turn.target.nodeId}` : null);
+          }
+          edit(text, taskKind);
+        }}
+        onContinue={
+          turn.id === last?.id && !locked && !blocked && !lacksMcp(turn.taskKind ?? "general") &&
+          (session.connected || needsHistoryContext)
+            ? () => continueTurn(turn)
+            : undefined
+        }
+      />
+    );
+  }
+
   const requestedModel = launchOptions(config).model;
   const model = session.connected
     ? modelWithLevel(session) ?? "Modelo não informado"
     : requestedModel ? `Solicitado · ${requestedModel}` : null;
   const usage = contextWindow(session)?.percent;
-  const area = design ? "Designer" : "Tarefas";
+  const area = mode === "presentation" ? "Apresentação" : design ? "Designer" : "Tarefas";
   const asksForAccount = agent.needsSignIn && asksForCodexAccount(config);
   const asksForDevin = agent.devinRefusals > 0 && runsDevinRepository(config);
   return (
     <section
       className="agent-root agent-chat"
-      aria-label={design ? "Chat de Designer" : "Chat de Tarefas"}
+      aria-label={`Chat de ${area}`}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || tab === "chat" || event.defaultPrevented) return;
         event.stopPropagation();
@@ -865,27 +1016,36 @@ export function AgentPanel({
     >
       <header ref={header} className="agent-header" aria-label={`Conversas de ${area}`}>
         {headerStart}
-        <button
-          className="chat-history-toggle"
-          aria-pressed={tab === "history"}
-          title={`Histórico de chats de ${area}`}
-          aria-label={`Histórico de chats de ${area}${activeChatTitle ? ", " + activeChatTitle : ""}`}
-          onClick={() => setTab(tab === "history" ? "chat" : "history")}
-        >
-          <History />
-          <span className="truncate" title={activeChatTitle || undefined}>{activeChatTitle || "Histórico"}</span>
-          <ChevronDown />
-        </button>
-        <button
-          className="chat-new-btn"
-          disabled={locked || (!turns.length && !activeChatId && tab === "chat")}
-          title="Novo chat"
-          aria-label="Novo chat"
-          onClick={() => void handleNewChat()}
-        >
-          <MessageSquarePlus />
-          <span>Novo chat</span>
-        </button>
+        {timeline ? <>
+          <button title="Histórico da tarefa" aria-pressed={tab === "history"} onClick={() => setTab("history")}>
+            <History />Histórico
+          </button>
+          <button title="Chat da tarefa" aria-pressed={tab === "chat"} onClick={returnToChat}>
+            <MessageSquare />Chat
+          </button>
+        </> : <>
+          <button
+            className="chat-history-toggle"
+            aria-pressed={tab === "history"}
+            title={`Histórico de chats de ${area}`}
+            aria-label={`Histórico de chats de ${area}${activeChatTitle ? ", " + activeChatTitle : ""}`}
+            onClick={() => setTab(tab === "history" ? "chat" : "history")}
+          >
+            <History />
+            <span className="truncate" title={activeChatTitle || undefined}>{activeChatTitle || "Histórico"}</span>
+            <ChevronDown />
+          </button>
+          <button
+            className="chat-new-btn"
+            disabled={locked || (!turns.length && !activeChatId && tab === "chat")}
+            title="Novo chat"
+            aria-label="Novo chat"
+            onClick={() => void handleNewChat()}
+          >
+            <MessageSquarePlus />
+            <span>Novo chat</span>
+          </button>
+        </>}
         <span className="mx-1 h-4 w-px bg-line" />
         <button
           title={session.connected ? "Desconectar agente" : "Conectar agente"}
@@ -946,7 +1106,11 @@ export function AgentPanel({
           usesShadcn={usesShadcn} visible={visible} defaultsRevision={defaultsRevision} wait={wait} covered={asksForAccount || asksForDevin}
           onPlugins={onPlugins} onLeave={focusPage} />
       )}
-      {tab === "history" ? (
+      {tab === "history" && timeline ? (
+        <div className="agent-stream braid-scroll" aria-label="Histórico da tarefa">
+          {timeline.length ? timeline.map(renderTurn) : <p className="py-4 text-muted">Ainda não há mensagens nesta tarefa.</p>}
+        </div>
+      ) : tab === "history" ? (
         <ChatHistoryView
           mode={mode}
           history={history}
@@ -1046,37 +1210,9 @@ export function AgentPanel({
               follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 50;
             }}
           >
-            {turns.length ? (
-              turns.map((turn, index) => (
-                <TurnMessage
-                  key={turn.id}
-                  name={agentName}
-                  turn={turn}
-                  workspace={workspace}
-                  tasks={tasks}
-                  undoWait={undoWait}
-                  onCreateTask={turn === lastChange ? onCreateTask : undefined}
-                  onContextAdded={() => input.current?.focus()}
-                  streaming={busy && index === turns.length - 1 && !turn.result && !turn.error}
-                  notify={notify}
-                  onOpenPreview={setPreviewModal}
-                  onOpenTokens={onOpenTokens}
-                  edit={(text, taskKind) => {
-                    if (locked) return;
-                    if (taskKind === "design_diff") {
-                      setChosenLayer(turn.target ? `${turn.target.docId}/${turn.target.nodeId}` : null);
-                    }
-                    edit(text, taskKind);
-                  }}
-                  onContinue={
-                    index === turns.length - 1 && !locked && !blocked && !lacksMcp(turn.taskKind ?? "general") &&
-                    (session.connected || needsHistoryContext)
-                      ? () => continueTurn(turn)
-                      : undefined
-                  }
-                />
-              ))
-            ) : (
+            {chatTurns.length ? (
+              chatTurns.map(renderTurn)
+            ) : timeline ? null : (
               <div className="agent-welcome">
                 <svg className="agent-mark" viewBox="0 0 68 56" fill="none" aria-hidden="true">
                   <g stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
@@ -1096,6 +1232,7 @@ export function AgentPanel({
                 <h2>
                   {tokensContext
                     ? "Configure tokens com o agente"
+                    : mode === "presentation" ? "Crie uma apresentação"
                     : design
                       ? "Crie e edite no Canvas"
                       : browserOpen
@@ -1111,6 +1248,8 @@ export function AgentPanel({
                       <strong>{ds?.name ?? "o Design System ativo"}</strong>. Para gravar no projeto, use{" "}
                       <strong>Configurar tokens no repositório (em Tarefas)</strong>, que leva o pedido ao chat de Tarefas.
                     </>
+                  ) : mode === "presentation" ? (
+                    "Descreva o tema, o público e quantos slides deseja."
                   ) : design ? (
                     mock ? (
                       "O simulador cria um frame de exemplo com o tema ativo. Você pode editá-lo e salvar o .fig."
@@ -1145,7 +1284,7 @@ export function AgentPanel({
                   <div className="chat-recent-box">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-muted">
-                        Conversas recentes ({design ? "Designer" : "Tarefas"})
+                        Conversas recentes ({area})
                       </span>
                       {history.length > 3 && (
                         <button
@@ -1178,7 +1317,7 @@ export function AgentPanel({
                 )}
               </div>
             )}
-            {needsHistoryContext && turns.length > 0 && !busy && (
+            {needsHistoryContext && !timeline && turns.length > 0 && !busy && (
               <p className="chat-reopened-note" role="status">
                 Conversa recuperada do histórico · Ao enviar, o agente inicia uma nova sessão com o
                 resumo das mensagens anteriores.
@@ -1393,7 +1532,7 @@ export function AgentPanel({
             )}
             {busyElsewhere && (
               <p className="mb-2 text-xs text-muted" role="status">
-                Aguarde a execução em {design ? "Tarefas" : "Designer"} para enviar.
+                Aguarde o outro agente terminar para enviar.
               </p>
             )}
             {sendBlock && !busyElsewhere && <p className="mb-2 text-xs text-muted" role="status">{sendBlock}</p>}
@@ -1409,8 +1548,13 @@ export function AgentPanel({
               </div>
             )}
             <div className="agent-input">
+              {!!attachments.length && (
+                <RequestAttachments items={attachments} workspace={workspace} agent={agentLabel(mode)}
+                  disabled={preparing} change={setAttachments} />
+              )}
               <textarea
-                rows={2}
+                rows={1}
+                readOnly={preparing}
                 aria-label="Pedido ao agente"
                 ref={input}
                 value={draft}
@@ -1421,11 +1565,13 @@ export function AgentPanel({
                 placeholder={
                   tokensContext
                     ? "Descreva o ajuste de tokens no Canvas ou escolha uma sugestão…"
-                    : design
-                      ? "Descreva uma tela ou um ajuste na seleção…"
-                      : browserOpen
-                        ? "O que precisa de correção no site?"
-                        : "Peça uma implementação ou revisão…"
+                    : mode === "presentation"
+                      ? "O que mudar na apresentação?"
+                      : design
+                        ? "Descreva uma tela ou um ajuste na seleção…"
+                        : browserOpen
+                          ? "O que precisa de correção no site?"
+                          : "Peça uma implementação ou revisão…"
                 }
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1435,13 +1581,20 @@ export function AgentPanel({
                 }}
               />
               <div className="agent-input-tools">
-                <button className="agent-provider" title="Configurar agente" onClick={onOpenSettings} disabled={locked}>
+                <div className="agent-input-group" role="group" aria-label="Agente e contexto">
+                  {agentPicker}
+                  <ContextPicker clip label="Adicionar contexto" documents={documents} sets={workspace.componentSets}
+                    docId={docId} frame={frame} selection={node} disabled={!visible || preparing}
+                    onSelect={(docId, nodeId) => void addAttachment({ kind: "layer", docId, nodeId })} />
+                </div>
+                <button className={agentPicker ? "agent-provider compact" : "agent-provider"} title="Configurar agente"
+                  onClick={onOpenSettings} disabled={locked}>
                   <span className={session.connected ? "agent-dot online" : "agent-dot"} />
                   <span className="min-w-0 text-left">
                     <strong className="block truncate">{agentName}</strong>
                     {model && <small className="truncate" title={model}>{model}</small>}
                   </span>
-                  {permission && (
+                  {agent.access.readOnly ? <span>Leitura</span> : permission && (
                     <span
                       className={permission === "bypass" ? "text-warning font-semibold" : "text-muted"}
                       title={permissionsMeta[permission].description}
@@ -1458,32 +1611,12 @@ export function AgentPanel({
                 >
                   <WandSparkles />
                 </button>
-                <div className="agent-connections">
-                  <span
-                    title="Servidor de contexto do Braid"
-                    className={mcp ? "text-accent" : "text-muted"}
-                  >
-                    {design ? "MCP" : "Figma"}{" "}
-                    {mcp
-                      ? session.connected && !session.mcpLive
-                        ? "só leitura"
-                        : session.connected
-                          ? "conectado"
-                          : "configurado"
-                      : "desativado"}
-                  </span>
-                  {session.devtoolsAttached && (
-                    <span title="Chrome DevTools MCP enviado à sessão ACP" className="text-accent">
-                      DevTools
-                    </span>
-                  )}
-                </div>
                 {busy ? (
                   <button
                     className="primary ml-auto"
                     aria-label="Cancelar"
                     disabled={phase !== "working" && phase !== "installing"}
-                    onClick={agent.cancel}
+                    onClick={agent.requestCancel}
                   >
                     <Square />
                   </button>
@@ -1511,8 +1644,28 @@ export function AgentPanel({
                 <span className="truncate">
                   {targetRepoPath?.split(/[\\/]/).filter(Boolean).pop() || "Escolher repositório"}
                 </span>
-                <span className="truncate">· {ds?.name}</span>
+                {!agentPicker && <span className="truncate">· {ds?.name}</span>}
               </button>
+              <div className="agent-connections">
+                <span
+                  title="Servidor de contexto do Braid"
+                  className={mcp ? "text-accent" : "text-muted"}
+                >
+                  {design ? "MCP" : "Figma"}{" "}
+                  {mcp
+                    ? session.connected && !session.mcpLive
+                      ? "só leitura"
+                      : session.connected
+                        ? "conectado"
+                        : "configurado"
+                    : "desativado"}
+                </span>
+                {session.devtoolsAttached && (
+                  <span title="Chrome DevTools MCP enviado à sessão ACP" className="text-accent">
+                    DevTools
+                  </span>
+                )}
+              </div>
               {design && node && (
                 <button
                   className="shrink-0"

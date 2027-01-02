@@ -33,19 +33,33 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.unexpectedCommands)).toEqual([]);
 });
 
-test("the project areas are Designer and Tarefas", async ({ page }) => {
-  await expect(page.getByRole("combobox", { name: "Área do projeto" }).getByRole("option")).toHaveText(["Designer", "Tarefas"]);
+test("the agent picker keeps the preview and separate drafts", async ({ page }) => {
+  const agent = page.getByRole("combobox", { name: "Agente do pedido" });
+  await expect(button(bar(page), "Tarefas")).toBeVisible();
+  await prompt(page).fill("Meu pedido de design");
+  await agent.selectOption("presentation");
+  await expect(prompt(page)).toHaveValue("");
+  await prompt(page).fill("Preparar slides");
+  await agent.selectOption("code");
+  await expect(prompt(page)).toHaveValue("");
+  await agent.selectOption("design");
+  await expect(prompt(page)).toHaveValue("Meu pedido de design");
+  await expect(viewSelect(page)).toHaveValue("canvas");
+});
+
+test("tasks are independent of the canvas and project preview", async ({ page }) => {
+  await expect(page.getByRole("combobox", { name: "Área do projeto" }).getByRole("option")).toHaveText(["Canvas", "Projeto"]);
 });
 
 test("opens an empty project on Canvas with the design chat and two project areas", async ({ page }) => {
-  await expect(viewSelect(page).getByRole("option")).toHaveText(["Designer", "Tarefas"]);
+  await expect(viewSelect(page).getByRole("option")).toHaveText(["Canvas", "Projeto"]);
   await expect(button(page, "Criar tela em branco")).toBeInViewport();
   await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("region", { name: "Chat de Designer" })).toBeVisible();
   await expect(prompt(page)).toBeInViewport({ ratio: 1 });
   await review(page, "canvas");
   await viewSelect(page).focus();
-  await page.keyboard.type("taref");
+  await page.keyboard.type("proje");
   await expect(viewSelect(page)).toHaveValue("code");
   await expect(pages(page)).toBeVisible();
   await openDeveloper(page, "components");
@@ -142,13 +156,13 @@ test("the top bar keeps the tools of each view and shows the shared ones in both
     window.emitDevServerUpdate({});
   });
   for (const item of [...designOnly, ...shared]) await expect(item).toBeVisible();
-  await expect(pages(page)).toHaveCount(0);
-  await expect(button(header, "Tema")).toHaveCount(0);
+  await expect(pages(page)).toBeVisible();
+  await expect(button(header, "Tema")).toBeVisible();
 
   await openDeveloper(page);
   for (const item of designOnly) await expect(item).toHaveCount(0);
   for (const item of shared) await expect(item).toBeVisible();
-  await expect(pages(page).getByRole("button")).toHaveText(["App", "Componentes", "Arquivos"]);
+  await expect(pages(page).getByRole("button")).toHaveText(["Arquivos", "App", "Componentes"]);
   await expect(button(pages(page), "App")).toHaveAttribute("aria-current", "page");
   await expect(button(header, "Tema")).toBeVisible();
   await button(header, "Tema").click();
@@ -174,11 +188,11 @@ test("a pending permission and a running agent show on the view switch from both
   await expect(viewSelect(page).locator('option[value="code"]')).not.toContainText("· Permissão");
   for (const view of ["developer", "designer"]) {
     await (view === "developer" ? openDeveloper(page) : openDesigner(page));
-    await expect(viewSelect(page)).toHaveAttribute("title", "Tarefas · Em execução");
-    await expect(areas(page).getByTitle("Designer · Em execução")).toHaveCount(0);
+    await expect(viewSelect(page)).toHaveAttribute("title", "Projeto · Em execução");
+    await expect(areas(page).getByTitle("Canvas · Em execução")).toHaveCount(0);
   }
   await page.evaluate(() => window.finishTurn());
-  await expect(viewSelect(page)).not.toHaveAttribute("title", "Tarefas · Em execução");
+  await expect(viewSelect(page)).not.toHaveAttribute("title", "Projeto · Em execução");
 });
 
 test("the theme stays in the bar of the app and waits for the agent", async ({ page }) => {
@@ -194,7 +208,7 @@ test("the theme stays in the bar of the app and waits for the agent", async ({ p
   const before = await width();
   await prompt(page).fill("Ajuste o app");
   await prompt(page).press("Enter");
-  await expect(viewSelect(page)).toHaveAttribute("title", "Tarefas · Em execução");
+  await expect(viewSelect(page)).toHaveAttribute("title", "Projeto · Em execução");
   await expect(theme).toBeDisabled();
   await expect(theme).toHaveAttribute("title", "Aguarde o agente para mudar o tema");
   expect(await width()).toBe(before);
@@ -282,7 +296,7 @@ test("the top bar fits in one line in the longest state", async ({ page }) => {
         // Enough for some letters before the ellipsis.
         expect(shown, `folder at ${width}px`).toBeGreaterThanOrEqual(40);
       }
-      expect((await button(bar(page), "shadcn/ui").boundingBox()).width).toBeGreaterThan(70);
+      expect((await button(bar(page), "shadcn/ui").boundingBox()).width).toBeLessThanOrEqual(40);
     }
   }
 });

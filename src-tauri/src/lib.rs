@@ -56,7 +56,9 @@ use crate::figma::roundtrip::{
     export_workspace_clipboard, FigmaClipboardExport, SaveFigResult,
 };
 use crate::figma::tokens::{extract_design_tokens_with_config, TokenExportBundle};
-use crate::mcp_server::{start_guarded_mcp_bridge, LiveBridgeEndpoint};
+use crate::mcp_server::{
+    start_guarded_mcp_bridge, start_scoped_mcp_bridge, CanvasScope, LiveBridgeEndpoint,
+};
 use crate::storybook::ScannedComponent;
 use crate::workspace::{project, save_requested, Repository, WorkspaceState};
 use crate::workspace::sync::WorkspaceUpdate;
@@ -87,6 +89,7 @@ pub struct SaveFigResponse {
 pub struct ManagedAppState {
     pub workspace: Arc<Mutex<WorkspaceState>>,
     design: AcpClientManager,
+    presentation: AcpClientManager,
     code: AcpClientManager,
     dev_server: dev_server::DevServerManager,
     workbench_preview: storybook::preview::WorkbenchPreviewManager,
@@ -95,6 +98,7 @@ pub struct ManagedAppState {
     reference_cache: visual_review::ReferenceCache,
     visual_gate: visual_review::Gate,
     canvas_write: Arc<AtomicBool>,
+    presentation_write: Arc<AtomicBool>,
     /// What the request of Tarefas in progress may read of the prototype.
     prototype: prototype_context::Gate,
     turn: tokio::sync::Mutex<()>,
@@ -104,6 +108,7 @@ pub struct ManagedAppState {
     /// request to the agent.
     node_modules: Arc<tokio::sync::Mutex<()>>,
     mcp_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>>,
+    presentation_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>>,
     code_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>>,
     /// What was approved on this computer. `None` when the system has no place for the app data.
     plugins: Option<PluginStore>,
@@ -121,6 +126,7 @@ impl ManagedAppState {
     fn client(&self, mode: Mode) -> &AcpClientManager {
         match mode {
             Mode::Design => &self.design,
+            Mode::Presentation => &self.presentation,
             Mode::Code => &self.code,
         }
     }
@@ -131,6 +137,7 @@ impl ManagedAppState {
         Self {
             workspace: Arc::new(Mutex::new(workspace)),
             design: AcpClientManager::default(),
+            presentation: AcpClientManager::default(),
             code: AcpClientManager::default(),
             dev_server: dev_server::DevServerManager::default(),
             workbench_preview: storybook::preview::WorkbenchPreviewManager::default(),
@@ -139,11 +146,13 @@ impl ManagedAppState {
             reference_cache: visual_review::ReferenceCache::default(),
             visual_gate: visual_review::Gate::default(),
             canvas_write: Arc::new(AtomicBool::new(false)),
+            presentation_write: Arc::new(AtomicBool::new(false)),
             prototype: Default::default(),
             turn: tokio::sync::Mutex::new(()),
             page_opening: Default::default(),
             node_modules: Default::default(),
             mcp_bridge: Default::default(),
+            presentation_bridge: Default::default(),
             code_bridge: Default::default(),
             plugins,
             reviews: Default::default(),
@@ -161,6 +170,10 @@ impl ManagedAppState {
 
     fn reserve_turn(&self) -> AppResult<tokio::sync::MutexGuard<'_, ()>> {
         self.reserve_turn_or(|| AppError::Acp("Aguarde a execução atual.".into()))
+    }
+
+    fn turn_idle(&self) -> bool {
+        self.reserve_turn().is_ok()
     }
 
     /// `busy` is the refusal when anything but the opening of a page holds the turn.
@@ -183,6 +196,7 @@ impl ManagedAppState {
         self.registry_preview.clear();
         self.reviews.clear();
         self.design.disconnect().await;
+        self.presentation.disconnect().await;
         self.code.disconnect().await;
         *self.preview.lock().await = None;
     }
@@ -203,6 +217,7 @@ impl Drop for PageOpening<'_> {
 fn event_channel(mode: Mode) -> &'static str {
     match mode {
         Mode::Design => "acp:design",
+        Mode::Presentation => "acp:presentation",
         Mode::Code => "acp:code",
     }
 }
@@ -284,8 +299,31 @@ fn open_fig_paths(state: &ManagedAppState, except: Option<&str>) -> Vec<String> 
 fn open_fig_file(
     path: String,
     role: DocumentRole,
+    repository: Option<PathBuf>,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<WorkspaceUpdate> {
+    // Tree entries are relative and can change between listing and opening.
+    let _turn = repository
+        .as_ref()
+        .map(|_| state.reserve_turn())
+        .transpose()?;
+    let path = if let Some(root) = repository {
+        let unavailable = || AppError::InvalidInput("Arquivo indisponível nesta cópia.".into());
+        if state.workspace.lock().target_repo_path.as_ref() != Some(&root)
+            || !path.to_ascii_lowercase().ends_with(".fig")
+        {
+            return Err(unavailable());
+        }
+        let file = acp::files::scoped_entry(&root, &path).map_err(|_| unavailable())?;
+        if !file.starts_with(root) || !file.is_file() {
+            return Err(unavailable());
+        }
+        file.into_os_string()
+            .into_string()
+            .map_err(|_| unavailable())?
+    } else {
+        path
+    };
     let (mut parsed, archive) = parse_fig_file_with_archive(&PathBuf::from(&path), role)?;
     let paths = open_fig_paths(&state, Some(&path));
     figma::image_recovery::recover_from_files(&mut parsed, &paths);
@@ -1376,6 +1414,7 @@ async fn update_acp_config(
     } else if reconnect {
         // Keep the same preview and MCP endpoint across a permissions-only change.
         state.design.disconnect().await;
+        state.presentation.disconnect().await;
         state.code.disconnect().await;
     }
     let mut ws = state.workspace.lock();
@@ -1485,6 +1524,12 @@ async fn acp_status(mode: Mode, state: State<'_, ManagedAppState>) -> AppResult<
     Ok(state.client(mode).status().await)
 }
 
+/// A disconnected client can still be finishing a task. Check the turn, not the connection.
+#[tauri::command]
+fn acp_turn_idle(state: State<'_, ManagedAppState>) -> bool {
+    state.turn_idle()
+}
+
 #[tauri::command]
 async fn acp_inventory(
     session_id: String,
@@ -1493,6 +1538,8 @@ async fn acp_inventory(
     let code = state.code.status().await;
     let (client, session) = if code.session_id.as_deref() == Some(&session_id) {
         (&state.code, code)
+    } else if state.presentation.status().await.session_id.as_deref() == Some(&session_id) {
+        (&state.presentation, state.presentation.status().await)
     } else {
         (&state.design, state.design.status().await)
     };
@@ -1512,6 +1559,8 @@ async fn acp_inventory(
 async fn acp_connect(
     mode: Mode,
     accepted_devin: Option<String>,
+    read_only: Option<bool>,
+    disable_mcp: Option<bool>,
     app: AppHandle,
     state: State<'_, ManagedAppState>,
 ) -> AppResult<AcpSessionInfo> {
@@ -1519,16 +1568,38 @@ async fn acp_connect(
         let _ = app.emit(event_channel(mode), evt);
     });
     let trust = AdapterTrustStore::default_store()?;
-    connect(&state, mode, accepted_devin, &trust, emitter).await
+    connect_with_profile(
+        &state,
+        mode,
+        accepted_devin,
+        &trust,
+        emitter,
+        read_only.unwrap_or_default(),
+        disable_mcp.unwrap_or_default(),
+    )
+    .await
 }
 
-/// The whole connection, apart from the window, so that tests can drive it with a scripted agent.
+#[cfg(test)]
 async fn connect(
     state: &ManagedAppState,
     mode: Mode,
     accepted_devin: Option<String>,
     trust: &AdapterTrustStore,
     emitter: EventEmitter,
+) -> AppResult<AcpSessionInfo> {
+    connect_with_profile(state, mode, accepted_devin, trust, emitter, false, false).await
+}
+
+/// The whole connection, apart from the window, so that tests can drive it with a scripted agent.
+async fn connect_with_profile(
+    state: &ManagedAppState,
+    mode: Mode,
+    accepted_devin: Option<String>,
+    trust: &AdapterTrustStore,
+    emitter: EventEmitter,
+    read_only: bool,
+    disable_mcp: bool,
 ) -> AppResult<AcpSessionInfo> {
     let _turn = state.reserve_turn()?;
     let (config, cwd, current) = {
@@ -1547,18 +1618,24 @@ async fn connect(
     if state.adapters.ensure(&config, trust, Some(&cwd), installing).await? {
         emitter(AcpUiEvent::AdapterInstalled);
     }
+    let review_only = read_only || (disable_mcp && mode != Mode::Code);
     let mut servers = SessionServers {
-        read_only: mode == Mode::Code,
+        read_only: mode == Mode::Code || review_only,
+        review_only,
         npx: (state.npx)(Some(&cwd)),
         accepted_devin,
         task: state.workspace.lock().task.is_some(),
         ..Default::default()
     };
-    // Designer only works through Braid's own server. In Tarefas the project decides.
+    // A review respects the project's Braid switch without installing plugins or reading keys.
     let mut braid = true;
     if mode == Mode::Code {
         let (store, config, npx) = (state.plugins.clone(), config.clone(), servers.npx.clone());
         (servers.setup, braid, servers.notices) = plugins::commands::blocking(move || {
+            if review_only {
+                let braid = !disable_mcp && plugins::plan(store.as_ref(), &current, &config)?.braid;
+                return Ok((Default::default(), braid, Vec::new()));
+            }
             if let Some(store) = &store {
                 // Without it the project keeps following the default, and the plan tells what is damaged.
                 let _ = plugins::keep_braid(store, &current);
@@ -1572,13 +1649,17 @@ async fn connect(
             Ok((setup, braid, notices))
         })
         .await?;
-        let preview = state.preview.lock().await;
-        servers.devtools = preview.as_ref().and_then(|p| p.server.clone());
+        if !review_only {
+            let preview = state.preview.lock().await;
+            servers.devtools = preview.as_ref().and_then(|p| p.server.clone());
+        }
     }
-    if braid {
+    if braid && !disable_mcp {
         let bridge = match mode {
+            _ if review_only => &state.code_bridge,
             Mode::Code => &state.code_bridge,
             Mode::Design => &state.mcp_bridge,
+            Mode::Presentation => &state.presentation_bridge,
         };
         let bridge = bridge.lock().as_ref().map(|b| (b.addr.clone(), b.token.clone()));
         if bridge.is_none() {
@@ -1671,17 +1752,25 @@ async fn send_prompt(
         .reserve_turn_or(|| AppError::Acp("Já existe uma execução em andamento.".into()))?;
     // Held until the turn ends. The Canvas chat never touches the project's files.
     let _node_modules = match mode {
-        Mode::Design => None,
+        Mode::Design | Mode::Presentation => None,
         Mode::Code => {
             let lock = state.node_modules.clone().try_lock_owned();
             Some(lock.map_err(|_| AppError::InstallRunning)?)
         }
     };
+    // Subscribe before waiting for the workspace, or a cancellation during preparation is lost.
     let cancel = state.client(mode).cancellation();
+    let _worktree = workspace::task::windows::lock_turn(state)?;
     let session = state.client(mode).status().await;
-    let design = mode == agent_turn::Mode::Design;
+    let review_only = state.client(mode).review_only();
+    let design = mode != agent_turn::Mode::Code;
     let token_task = match task_kind.as_deref() {
         Some("tokens_suggest") => Some(TokenTaskKind::Suggest),
+        Some("tokens_configure") if review_only => {
+            return Err(AppError::InvalidInput(
+                "Esta conexão permite apenas revisão. Configurar tokens exige escrita.".into(),
+            ));
+        }
         Some("tokens_configure") if design => {
             return Err(AppError::InvalidInput(
                 "Configurar tokens grava arquivos. Envie o pedido pelo chat de Tarefas.".into(),
@@ -1690,7 +1779,7 @@ async fn send_prompt(
         Some("tokens_configure") => Some(TokenTaskKind::Configure),
         _ => None,
     };
-    let edits_canvas = design && token_task.is_none();
+    let edits_canvas = design && !review_only && token_task.is_none();
     if edits_canvas && !session.mcp_live {
         return Err(AppError::Acp(
             "Editar o Canvas requer o MCP do Braid ao vivo. Reconecte o agente e tente novamente.".into(),
@@ -1724,7 +1813,7 @@ async fn send_prompt(
             ws.write_mcp_snapshot_file()?;
         }
         // An analysis in Designer applies no learned check, so it records no run of one.
-        let analysis = design && token_task.is_some();
+        let analysis = review_only || (design && token_task.is_some());
         let plan = target.as_ref().filter(|_| !analysis).and_then(|(_, ir)| {
             skills::prepare(&ws, &ir.audit)
                 .map_err(|e| {
@@ -1734,13 +1823,13 @@ async fn send_prompt(
         });
         let preview = (!design && token_task.is_none() && session.devtools_attached)
             .then(|| agent_turn::Preview::new(repo));
-        let incremental = !design && task_kind.as_deref() == Some("design_diff");
+        let incremental = !design && !review_only && task_kind.as_deref() == Some("design_diff");
         // The token task has its own data and would only be sent to read it again.
         let tools: Vec<String> = session.details.mcp_tools.iter()
             .filter(|name| token_task.is_none() || name.as_str() != "get_design_grounding")
             .cloned()
             .collect();
-        let general = !design && token_task.is_none();
+        let general = !design && !review_only && token_task.is_none();
         if let Some((doc_id, ir)) = target.as_mut().filter(|_| general) {
             let asked = prototype_context::Grant {
                 doc_id: doc_id.clone(),
@@ -1760,7 +1849,15 @@ async fn send_prompt(
         } else {
             ws.active_ds().build_acp_context_block()
         };
-        let mut enriched = if analysis {
+        let mut enriched = if review_only {
+            agent_turn::review_prompt(
+                mode,
+                &prompt,
+                &ds_header,
+                session.mcp_attached,
+                target.as_ref().map(|(doc, ir)| (doc.as_str(), ir)),
+            )
+        } else if analysis {
             agent_turn::analysis_prompt(
                 &prompt,
                 &ds_header,
@@ -1790,7 +1887,7 @@ async fn send_prompt(
                 limit,
                 session.mcp_live,
             ));
-        } else if task_kind.as_deref() == Some("multi_pass") {
+        } else if !review_only && task_kind.as_deref() == Some("multi_pass") {
             enriched.push_str(&skills::multi_pass(mode, session.mcp_attached,
                 session.devtools_attached && session.mcp_live && visual_reference.is_some() && target.is_some()));
         }
@@ -1835,7 +1932,7 @@ async fn send_prompt(
     if let Some(guide) = design_systems::guide::load(repo_path.clone()).await {
         guide.append_to(&mut enriched_prompt);
     }
-    if !design {
+    if !design && !review_only {
         if let Some(server) = state.dev_server.active_server_context(&repo_path).await {
             enriched_prompt.push_str(&format!(
                 "\nO servidor de desenvolvimento local já está em execução em {} ({}, script `{}`). Reutilize este endereço e mantenha o processo ativo.\n",
@@ -1922,7 +2019,7 @@ async fn send_prompt(
         }
     }
     // Git and saving a `.fig` block, and this future runs in a worker of the runtime.
-    let in_task = state.workspace.lock().task.is_some();
+    let in_task = !review_only && state.workspace.lock().task.is_some();
     let mut task = match in_task {
         true => tokio::task::block_in_place(|| workspace::task::turn::begin(state, mode))?,
         false => None,
@@ -1933,16 +2030,23 @@ async fn send_prompt(
         enriched_prompt.push_str(&task.prompt);
     }
     // A task has its commits in place of the restore point.
-    let checkpoint = if design || task.is_some() {
+    let checkpoint = if design || review_only || task.is_some() {
         None
     } else {
         workspace::iteration::Checkpoint::begin(repo_path.clone()).await?
     };
     let diagnostics = if !design && session.devtools_attached {
         code_browser::diagnostic_cursor(&state.preview).await
-    } else { None };
-    state.canvas_write.store(edits_canvas, Ordering::Release);
-    let access = CanvasAccess(&state.canvas_write);
+    } else {
+        None
+    };
+    let write = if mode == Mode::Presentation {
+        &state.presentation_write
+    } else {
+        &state.canvas_write
+    };
+    write.store(edits_canvas, Ordering::Release);
+    let access = CanvasAccess(write);
     *state.prototype.lock() = grant.filter(|_| !cancel.has_changed().unwrap_or(true));
     let prototype = PrototypeAccess(&state.prototype);
     let visual_access = review
@@ -2069,7 +2173,9 @@ async fn acp_cancel_turn(mode: Mode, state: State<'_, ManagedAppState>) -> AppRe
 }
 
 async fn cancel_turn(state: &ManagedAppState, mode: Mode) -> AppResult<()> {
-    if mode == Mode::Design {
+    if mode == Mode::Presentation {
+        state.presentation_write.store(false, Ordering::Release);
+    } else if mode == Mode::Design {
         state.canvas_write.store(false, Ordering::Release);
     } else {
         state.visual_gate.stop();
@@ -2137,22 +2243,29 @@ fn install_quit_through_window(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let workspace = Arc::new(Mutex::new(WorkspaceState::for_desktop()));
+    let Ok((desktop, opening)) = workspace::task::windows::desktop() else {
+        return;
+    };
+    let workspace = Arc::new(Mutex::new(desktop));
     let mcp_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>> = Arc::new(Mutex::new(None));
+    let presentation_bridge: Arc<Mutex<Option<LiveBridgeEndpoint>>> = Arc::new(Mutex::new(None));
 
     let code_bridge = Arc::new(Mutex::new(None));
     let preview = code_browser::PreviewSlot::default();
     let visual_gate = visual_review::Gate::default();
     let canvas_write = Arc::new(AtomicBool::new(false));
+    let presentation_write = Arc::new(AtomicBool::new(false));
     let prototype = prototype_context::Gate::default();
     let managed = ManagedAppState {
         canvas_write: canvas_write.clone(),
+        presentation_write: presentation_write.clone(),
         prototype: prototype.clone(),
         turn: tokio::sync::Mutex::new(()),
         page_opening: Default::default(),
         node_modules: Default::default(),
         workspace: workspace.clone(),
         design: AcpClientManager::default(),
+        presentation: AcpClientManager::default(),
         code: AcpClientManager::default(),
         dev_server: dev_server::DevServerManager::default(),
         workbench_preview: storybook::preview::WorkbenchPreviewManager::default(),
@@ -2162,6 +2275,7 @@ pub fn run() {
         visual_gate: visual_gate.clone(),
         code_bridge: code_bridge.clone(),
         mcp_bridge: mcp_bridge.clone(),
+        presentation_bridge: presentation_bridge.clone(),
         plugins: PluginStore::default_store().ok(),
         reviews: Default::default(),
         npx: providers::find_npx,
@@ -2185,8 +2299,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             install_quit_through_window(app.handle())?;
             let handle = app.handle().clone();
-            let ws_clone = workspace.clone();
-            let bridge_slot = mcp_bridge.clone();
+            if let Some(signal) = opening {
+                storybook::monitor::replace(&handle, workspace.lock().target_repo_path.clone());
+                let _ = std::fs::remove_file(signal);
+            }
             // Nothing else removes the folders of old sessions.
             tauri::async_runtime::spawn_blocking(acp::isolation::remove_stale);
             // A different token/gate keeps the Code session read-only even while
@@ -2204,20 +2320,31 @@ pub fn run() {
                     *code_slot.lock() = Some(endpoint);
                 }
             });
-            tauri::async_runtime::spawn(async move {
-                let handle_emit = handle.clone();
-                if let Ok(endpoint) = start_guarded_mcp_bridge(
-                    ws_clone,
-                    move |ws| {
-                        let _ = handle_emit.emit("workspace:updated", ws.to_update());
-                    },
-                    canvas_write,
-                )
-                .await
-                {
-                    *bridge_slot.lock() = Some(endpoint);
-                }
-            });
+            for (bridge_slot, canvas_write, scope) in [
+                (mcp_bridge, canvas_write, CanvasScope::Design),
+                (
+                    presentation_bridge,
+                    presentation_write,
+                    CanvasScope::Presentation,
+                ),
+            ] {
+                let ws_clone = workspace.clone();
+                let handle_emit = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(endpoint) = start_scoped_mcp_bridge(
+                        ws_clone,
+                        move |ws| {
+                            let _ = handle_emit.emit("workspace:updated", ws.to_update());
+                        },
+                        canvas_write,
+                        scope,
+                    )
+                    .await
+                    {
+                        *bridge_slot.lock() = Some(endpoint);
+                    }
+                });
+            }
             Ok(())
         })
         .manage(managed)
@@ -2347,6 +2474,7 @@ pub fn run() {
             workspace::task::commands::task_start_offer,
             workspace::task::commands::start_task,
             workspace::task::commands::open_task,
+            workspace::task::commands::open_task_window,
             workspace::task::commands::update_task,
             workspace::task::commands::task_conflicts,
             workspace::task::commands::resolve_task_conflict,
@@ -2397,6 +2525,7 @@ pub fn run() {
             browser::code_browser::inspect_code_browser_element,
             browser::code_browser::close_code_browser,
             acp_status,
+            acp_turn_idle,
             acp_inventory,
             acp_connect,
             acp_disconnect,
@@ -2465,6 +2594,16 @@ mod acp_config_tests {
             .await
             .unwrap();
         state
+    }
+
+    #[test]
+    fn recovery_checks_the_same_turn_lock_as_a_new_prompt() {
+        let state = ManagedAppState::for_tests(WorkspaceState::empty(), None);
+        let turn = state.reserve_turn().unwrap();
+        assert!(!state.turn_idle());
+        drop(turn);
+        assert!(state.turn_idle());
+        assert!(state.reserve_turn().is_ok());
     }
 
     #[tokio::test]

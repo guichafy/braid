@@ -98,7 +98,7 @@ test.afterEach(async ({ page }) => {
 test("the list takes the place of the chat and the app stays beside it", async ({ page }) => {
   await toTasks(page);
   await expect(heading(page, "Tarefas")).toBeVisible();
-  await expect(list(page).getByRole("button", { name: /^(?!Descartar)/ })).toHaveText([/^Corrigir login/, /^Filtro de datas/, /^Nova página/, /^Conversa livre/]);
+  await expect(list(page).getByRole("button", { name: /^(?!Descartar|Abrir .* em outra janela)/ })).toHaveText([/^Corrigir login/, /^Filtro de datas/, /^Nova página/, /^Conversa livre/]);
   await expect(row(page, "Corrigir login")).toHaveAccessibleName("Corrigir login Em andamento");
   await expect(row(page, "Nova página")).toHaveAccessibleName("Nova página Rascunho");
   await expect(row(page, "Conversa livre")).toHaveAccessibleName(/Aberta$/);
@@ -350,7 +350,7 @@ test("a task never becomes a recent project", async ({ page }) => {
   await openDesigner(page);
   await button(page, "Projetos").click();
   await expect(page.getByTitle(shop, { exact: true }).first()).toBeVisible();
-  await expect(page.getByTitle(copy)).toHaveCount(0);
+  await expect(page.getByTitle(copy, { exact: true })).toHaveCount(0);
   expect(await kept(page, "braid.recent-projects")).toEqual([shop]);
   expect((await kept(page, "braid.last-screens")).map(({ project, file }) => [project, file]))
     .toEqual([[shop, `${shop}/design/Telas.fig`]]);
@@ -358,10 +358,13 @@ test("a task never becomes a recent project", async ({ page }) => {
   // The window is read again with the task open.
   await page.addInitScript(() => { window.restoredTask = "login"; });
   await page.reload();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await button(page, "Projetos").click();
   await expect(button(page, "Voltar ao editor")).toHaveAttribute("title", shop);
   await expect(page.getByText("Em uso")).toBeVisible();
   await button(page, "Voltar ao editor").click();
   await toTasks(page);
+  await button(page.getByRole("banner"), "Tarefas").click();
   await expect(row(page, "Corrigir login")).toHaveAccessibleName(/Aberta$/);
   expect(await kept(page, "braid.recent-projects")).toEqual([shop]);
   expect((await kept(page, "braid.last-screens")).map(({ project }) => project)).toEqual([shop]);
@@ -745,6 +748,30 @@ test("a conversation still loading stays out of the task that opened meanwhile",
   await prompt(page).press("Enter");
   await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
   expect((await read(page, "prompts")).at(-1).historyContext ?? null).toBeNull();
+});
+
+test("reopening a task restores its timeline but only the selected agent receives its previous turns", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await ask(chat(page), "Implemente o login");
+  await openDesigner(page);
+  await ask(designer(page), "Alinhe a marca");
+  await toTasks(page);
+  await back(page).click();
+  await row(page, "Filtro de datas").click();
+  await ask(chat(page), "Ajuste a data");
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await historyOf(chat(page)).click();
+  const timeline = chat(page).getByRole("article");
+  await expect(timeline).toHaveCount(2);
+  await expect(timeline.first()).toContainText("Implemente o login");
+  await expect(timeline.last()).toContainText("Alinhe a marca");
+  await chatTab(chat(page)).click();
+  await ask(chat(page), "Continue o formulário");
+  const sent = (await read(page, "prompts")).at(-1);
+  expect(sent.historyContext).toContain("Implemente o login");
+  expect(sent.historyContext).not.toMatch(/Alinhe a marca|Ajuste a data/);
 });
 
 test("nothing is sent while a task opens", async ({ page }) => {
@@ -1193,6 +1220,7 @@ test("Concluir shows files, manual edits and the diff before anything happens", 
     pending: [{ path: "src/login.css", kind: "added" }], withheld: [".env"], diff, baseAdvanced: true,
   });
   await expect(ending(page).getByRole("heading", { name: "Concluir a tarefa" })).toBeFocused();
+  await expect(ending(page).getByLabel("Integração local")).toContainText("→ main");
   await expect(ending(page)).toContainText("um commit na branch main");
   await expect(ending(page)).toContainText("As mudanças dela entram primeiro na tarefa.");
   await expect(ending(page).getByRole("list", { name: "Arquivos da tarefa" }).getByRole("listitem"))
@@ -2326,6 +2354,7 @@ test("nothing waits for a reading of the conflicts", async ({ page }) => {
   await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
   // A stop reaches the request, which is not in a line.
   await button(chat(page), "Cancelar").click();
+  await button(page.getByRole("dialog", { name: "Pedido em andamento" }), "Cancelar pedido").click();
   await expect(button(chat(page), "Enviar pedido")).toBeVisible();
   await button(panel(page), "Concluir").click();
   await expect(ending(page)).toContainText("As alterações da tarefa foram lidas.");
@@ -2433,6 +2462,8 @@ test("the screen of the person stays when an update reads the .fig files again",
 });
 
 /** In a card. The one of the question has no title, which is in its heading. */
+const historyOf = (container) => button(container, "Histórico");
+const chatTab = (container) => button(container, "Chat");
 const goBack = (container) => container.getByRole("button", { name: /^Voltar este pedido: / });
 const goneText = "Este pedido já saiu da tarefa";
 const goingBack = (page) => page.getByRole("dialog", { name: "Voltar um pedido" });
@@ -2460,6 +2491,8 @@ test("each request of a task shows its commit, its files and what stayed out", a
   await row(page, "Corrigir login").click();
   for (const text of ["Crie o login", "O que falta?", "Apague o antigo"]) await ask(chat(page), text);
 
+  await expect(turn(chat(page), "Crie o login")).toHaveCount(0);
+  await historyOf(chat(page)).click();
   const first = turn(chat(page), "Crie o login");
   await expect(first).toContainText("Commit · Add login form");
   await first.getByText("2 arquivos alterados neste pedido").click();
@@ -2477,10 +2510,10 @@ test("each request of a task shows its commit, its files and what stayed out", a
   await expect(third).not.toContainText("Ficam fora");
   expect(await fits(chat(page))).toBe(true);
 
-  // The conversation that opens again has the same cards.
-  await button(chat(page), "Novo chat").click();
+  // The single conversation keeps the cards in History only.
+  await chatTab(chat(page)).click();
   await expect(first).toHaveCount(0);
-  await chat(page).getByRole("button", { name: /^Crie o login/ }).click();
+  await historyOf(chat(page)).click();
   await expect(first).toContainText("Commit · Add login form");
   await goBack(first).click();
   await expect(leaving(page).getByRole("listitem")).toHaveText(["Tarefas · Remove old form"]);
@@ -2518,8 +2551,10 @@ test("the warnings of a request are lines of their own, and stay on screen when 
   await log.evaluate((el) => { el.scrollTop = 100; });
   await twoFrames(page);
   await again.release();
-  await expect(goBack(chat(page))).toHaveCount(2);
+  await expect(goBack(chat(page))).toHaveCount(1);
   await expect(log).toHaveJSProperty("scrollTop", 100);
+  await historyOf(chat(page)).click();
+  await expect(goBack(chat(page))).toHaveCount(2);
 });
 
 test("going back says that later requests leave too", async ({ page }) => {
@@ -2542,6 +2577,8 @@ test("going back says that later requests leave too", async ({ page }) => {
   await expect(leaving(page)).toHaveCount(0);
   await button(goingBack(page), "Cancelar").click();
 
+  await prompt(page).fill("Ainda não enviei");
+  await historyOf(chat(page)).click();
   const undo = goBack(turn(chat(page), "Crie o login"));
   await undo.click();
   await expect(goingBack(page)).toContainText(
@@ -2554,7 +2591,6 @@ test("going back says that later requests leave too", async ({ page }) => {
   expect(await read(page, "goneBack")).toBeUndefined();
 
   // A refusal is said in the dialog, and nothing that was written goes away.
-  await prompt(page).fill("Ainda não enviei");
   await page.evaluate(() => {
     window.goBackError = "Invalid input: Nada foi alterado: isto apagaria arquivos que só existem no seu disco: notas.txt.";
     window.goBackWarning = "Estes arquivos ficaram como estão no disco: .env.";
@@ -2572,6 +2608,7 @@ test("going back says that later requests leave too", async ({ page }) => {
   // The button went away with the request.
   await expect(undo).toHaveCount(0);
   await expect(turn(chat(page), "Crie o login").getByText(goneText)).toBeFocused();
+  await chatTab(chat(page)).click();
   await expect(prompt(page)).toHaveValue("Ainda não enviei");
   const [{ requests }] = await read(page, "tasks");
   expect(await read(page, "goneBack")).toEqual([requests[0].id]);
@@ -2585,6 +2622,7 @@ test("an undo that says why it stopped leaves the focus in the card of a request
   await toTasks(page);
   await row(page, "Corrigir login").click();
   for (const text of ["Crie o login", "Crie os testes"]) await ask(chat(page), text);
+  await historyOf(chat(page)).click();
   const undo = async (text, before, reason) => {
     const card = turn(chat(page), text);
     await goBack(card).click();
@@ -2648,6 +2686,7 @@ test("an undo after an undo names only what is still in the task", async ({ page
   await openDesigner(page);
   await ask(designer(page), "Pedido três");
   await toTasks(page);
+  await historyOf(chat(page)).click();
   await undo(turn(chat(page), "Pedido dois"));
   await expect(leaving(page).getByRole("listitem")).toHaveText(["Designer · Add docs"]);
   await confirm();
@@ -2659,21 +2698,24 @@ test("an undo after an undo names only what is still in the task", async ({ page
   await expect(turn(chat(page), "Pedido um")).not.toContainText(goneText);
   await expect(goBack(chat(page))).toHaveCount(1);
   await openDesigner(page);
+  await historyOf(designer(page)).click();
   await expect(turn(designer(page), "Pedido três")).toContainText(goneText);
   await expect(goBack(designer(page))).toHaveCount(0);
   await toTasks(page);
 
   // Two with the same title are two.
+  await chatTab(chat(page)).click();
   await ask(chat(page), "Pedido quatro");
   await ask(chat(page), "Pedido cinco");
+  await historyOf(chat(page)).click();
   await undo(turn(chat(page), "Pedido um"));
   await expect(leaving(page).getByRole("listitem")).toHaveText(["Tarefas · Add tests", "Tarefas · Add tests"]);
   await button(goingBack(page), "Cancelar").click();
 
-  // The conversation that opens again tells the same.
-  await button(chat(page), "Novo chat").click();
+  // Reopening the history keeps the state of every commit.
+  await chatTab(chat(page)).click();
   await expect(second).toHaveCount(0);
-  await chat(page).getByRole("button", { name: /^Pedido um/ }).click();
+  await historyOf(chat(page)).click();
   await expect(second).toContainText(goneText);
   await expect(goBack(chat(page))).toHaveCount(3);
 
@@ -2705,6 +2747,7 @@ test("no request goes back while an agent works or an update is open", async ({ 
   await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.reply = resolve; }); });
   await prompt(page).fill("Mais um");
   await prompt(page).press("Enter");
+  await historyOf(chat(page)).click();
   await expect(goBack(chat(page))).toBeDisabled();
   await expect(goBack(chat(page))).toHaveAttribute("title", "Aguarde o agente para voltar um pedido.");
   await page.evaluate(() => window.reply());
@@ -2843,4 +2886,187 @@ test("a suggested layer enters the context only after a click", async ({ page })
     { file: "design/Telas.fig", nodeId: "1:1", name: "Checkout" }, { file: "design/Telas.fig", nodeId: "1:3", name: "Login" },
   ] });
   expect((await read(page, "prompts")).map(({ prompt }) => prompt)).toEqual(["Pedido livre", "Crie o filtro"]);
+});
+
+test("searching and opening another worktree leave the running task in its own window", async ({ page }) => {
+  await toTasks(page);
+  const search = page.getByRole("searchbox", { name: "Pesquisar tarefas" });
+  await search.fill("pagina");
+  await expect(row(page, "Nova página")).toBeVisible();
+  await expect(row(page, "Corrigir login")).toHaveCount(0);
+  await search.fill("braid/tarefa-login");
+  await expect(row(page, "Corrigir login")).toBeVisible();
+  await row(page, "Corrigir login").click();
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.reply = resolve; }); });
+  await prompt(page).fill("Corrija o botão");
+  await prompt(page).press("Enter");
+  await expect(chat(page).getByRole("log")).toContainText("Resposta de code");
+  await back(page).click();
+  await search.fill("codigo");
+  await expect(row(page, "Corrigir login").getByTitle("Código")).toBeVisible();
+  await expect(row(page, "Filtro de datas")).toHaveCount(0);
+  await search.clear();
+  await expect(button(page, "Abrir Corrigir login em outra janela")).toHaveCount(0);
+  await button(page, "Abrir Filtro de datas em outra janela").click();
+  await expect.poll(() => read(page, "taskWindowRequests")).toEqual(["dates"]);
+  await expect(row(page, "Filtro de datas")).toHaveAccessibleName("Filtro de datas Outra janela");
+  await expect(button(page, "Descartar Filtro de datas")).toHaveCount(0);
+  expect(await read(page, "openTaskRequests")).toEqual(["login"]);
+  await expect(row(page, "Corrigir login")).toHaveAccessibleName("Corrigir login Agente trabalhando Aberta");
+  await page.evaluate(() => window.reply());
+});
+
+test("task attachments stay with the chosen agent and the receipt contains no file contents", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  const panel = chat(page);
+  await button(panel, "Adicionar contexto").click();
+  const picker = page.getByRole("dialog", { name: "Selecionar contexto" });
+  await picker.getByRole("combobox").fill("Título");
+  await picker.getByRole("treeitem", { name: /Título/ }).first().click();
+  const attach = (detail) => page.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent("braid:attach-context", { detail }));
+  }, detail);
+  await attach({ kind: "file", path: "src/Card.tsx" });
+  await attach({ kind: "message", text: "Somente este trecho" });
+  const items = panel.getByRole("group", { name: "Anexos do pedido" });
+  await expect(items.getByRole("button", { name: /^Remover/ })).toHaveCount(3);
+  await items.getByRole("button", { name: /^Remover Mensagem/ }).click();
+  await expect(items.getByRole("button", { name: /^Remover/ })).toHaveCount(2);
+  await button(items, "Escolher versão de src/Card.tsx").click();
+  const version = page.getByRole("dialog", { name: "Qual versão enviar?" });
+  await version.getByRole("radio", { name: /Atualizar até o envio/ }).check();
+  await button(version, "Aplicar ao pedido").click();
+  await expect(items).toContainText("Ao enviar");
+  await ask(panel, "Compare os dois");
+  const sent = (await read(page, "prompts")).at(-1);
+  expect(sent.prompt).toContain("Produtos");
+  expect(sent.prompt).toContain("Título");
+  expect(sent.prompt).not.toContain("Somente este trecho");
+  await expect(items).toHaveCount(0);
+  await historyOf(panel).click();
+  const receipt = turn(panel, "Compare os dois");
+  await expect(receipt).toContainText("src/Card.tsx");
+  await expect(receipt).toContainText("ao enviar");
+  await expect(receipt).not.toContainText("Produtos");
+  await openDesigner(page);
+  await historyOf(designer(page)).click();
+  await designer(page).getByTitle("Anexar pedido ao chat de Design").click();
+  await ask(designer(page), "Refaça a tela");
+  const shared = (await read(page, "prompts")).at(-1);
+  expect(shared.mode).toBe("design");
+  expect(shared.prompt).toContain("Compare os dois");
+  expect(shared.prompt).not.toMatch(/Produtos|src\/Card|Título/);
+});
+
+test("a task keeps its agent, attachments and preview when switching between files and layers", async ({ page }) => {
+  await button(page.getByRole("banner"), "Tarefas").click();
+  await row(page, "Corrigir login").click();
+  const project = page.getByRole("region", { name: "Arquivos do projeto" });
+  const agent = page.getByRole("combobox", { name: "Agente do pedido" });
+  await agent.selectOption("presentation");
+  await project.getByRole("button", { name: /Loja/ }).click();
+  await project.getByText("Aplicação", { exact: true }).click();
+  await button(project, "src").click();
+  await button(project, "Card.tsx").click();
+  await expect(page.getByRole("region", { name: "Conteúdo do arquivo" })).toContainText("Produtos");
+  await button(project, "Anexar src/Card.tsx").click();
+  await expect(button(page, "Escolher versão de src/Card.tsx")).toBeVisible();
+  await project.getByText("Design", { exact: true }).click();
+  await button(project, "Telas.fig").click();
+  await expect(page.getByRole("tab", { name: /^Layers/ })).toHaveAttribute("aria-selected", "true");
+  const layers = await page.getByRole("tab", { name: /^Layers/ }).boundingBox();
+  const canvas = await page.getByRole("region", { name: /Canvas editor/ }).boundingBox();
+  expect(canvas.width).toBeGreaterThan(400);
+  expect(layers.x).toBeGreaterThan(canvas.x + canvas.width);
+  await expect(agent).toHaveValue("presentation");
+  const slides = page.getByRole("region", { name: "Chat de Apresentação" });
+  await ask(slides, "Prepare os slides");
+  await agent.selectOption("code");
+  await ask(chat(page), "Ajuste o site");
+  expect((await read(page, "prompts")).map(({ mode }) => mode)).toEqual(["presentation", "code"]);
+  expect((await read(page, "prompts"))[1].prompt).not.toContain("Produtos");
+  await historyOf(chat(page)).click();
+  await expect(chat(page)).toContainText("Prepare os slides");
+  await expect(chat(page)).toContainText("Ajuste o site");
+});
+
+test("creates a slide deck and presents its editable frames without leaving the task", async ({ page }) => {
+  await page.evaluate(() => {
+    const deck = window.projectDocuments.documents[0];
+    deck.name = "Produto.slides.fig";
+    deck.filePath = "/projects/Loja/design/Produto.slides.fig";
+  });
+  await button(page, "Projetos").click();
+  await button(page, "Abrir projeto").click();
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  const project = page.getByRole("region", { name: "Arquivos do projeto" });
+  await project.getByRole("button", { name: /Loja/ }).click();
+  await project.getByText("Apresentação", { exact: true }).click();
+  await button(project, "Produto.slides.fig").click();
+  const present = button(page, "Apresentar slides");
+  await present.click();
+  const viewer = page.getByRole("dialog", { name: "Produto.slides.fig" });
+  await expect(viewer.getByRole("status")).toHaveText("1 / 2");
+  await expect(button(viewer, "Anterior")).toBeDisabled();
+  await button(viewer, "Próximo").click();
+  await expect(viewer.getByRole("status")).toHaveText("2 / 2");
+  await expect(button(viewer, "Próximo")).toBeDisabled();
+  await page.keyboard.press("ArrowLeft");
+  await expect(viewer.getByRole("status")).toHaveText("1 / 2");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  await expect(present).toBeFocused();
+  await button(project, "Criar apresentação").click();
+  await expect(button(project, "Apresentação.slides.fig")).toBeVisible();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
+  await present.click();
+  const created = page.getByRole("dialog", { name: "Apresentação.slides.fig" });
+  await expect(created.getByRole("status")).toHaveText("1 / 1");
+  await expect(created).toContainText("Slide 1");
+  await button(created, "Sair").click();
+  await expect(created).toBeHidden();
+  await expect(button(project, "Produto.slides.fig")).toBeVisible();
+});
+
+test("agent access belongs to the project and confirmation preserves a declined draft", async ({ page }) => {
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  const agent = page.getByRole("combobox", { name: "Agente do pedido" });
+  await agent.selectOption("presentation");
+  await page.getByTitle("Configurar agente", { exact: true }).filter({ visible: true }).click();
+  const profile = page.getByRole("dialog", { name: "Acessos de Apresentação" });
+  await profile.getByLabel("Confirmar antes de enviar pedidos de edição").check();
+  await button(profile, "Salvar acessos").click();
+  const field = page.getByRole("textbox", { name: "Pedido ao agente" });
+  await field.fill("Um slide");
+  await field.press("Enter");
+  await expect.poll(() => read(page, "confirmRequests")).toHaveLength(1);
+  await expect(field).toHaveValue("Um slide");
+  expect(await read(page, "prompts")).toHaveLength(0);
+  await agent.selectOption("code");
+  await ask(chat(page), "Revise meu app");
+  await agent.selectOption("presentation");
+  await page.getByTitle("Configurar agente", { exact: true }).filter({ visible: true }).click();
+  await profile.getByLabel("Permitir edição").uncheck();
+  await profile.getByLabel("MCP do Braid").uncheck();
+  await button(profile, "Salvar acessos").click();
+  await field.press("Enter");
+  await expect.poll(() => read(page, "agentAccess")).toMatchObject({ presentation: { readOnly: true, disableMcp: true } });
+  expect(await read(page, "confirmRequests")).toHaveLength(1);
+});
+
+test("opens a repository slide deck in the canvas and can attach its frames", async ({ page }) => {
+  await page.evaluate(() => { window.configuredFile = "Novidades.slides.fig"; });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  const project = page.getByRole("region", { name: "Arquivos do projeto" });
+  await project.getByRole("button", { name: /Loja/ }).click();
+  await project.getByText("Aplicação", { exact: true }).click();
+  await button(project, "Novidades.slides.fig").click();
+  await expect(button(page, "Apresentar slides")).toBeVisible();
+  await button(project, "Anexar Novidades.slides.fig").click();
+  await expect(button(page, "Escolher versão de Novidades.slides.fig")).toBeVisible();
+  await expect(heading(page, "Corrigir login")).toBeVisible();
 });

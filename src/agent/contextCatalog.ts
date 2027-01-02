@@ -53,6 +53,7 @@ export function contextCatalog(
   docId: string | null,
   frame: FigNode | null,
   selection: FigNode | null,
+  includeLayers = false,
 ) {
   const counts = new Map(sets?.map(set => [identity(set.docId, set.setId), set.variants.length]));
   const files: FileSection[] = [];
@@ -88,11 +89,16 @@ export function contextCatalog(
           bucket.push(item);
           buckets.set(category, bucket);
         } else file.others.push(item);
+        // Snapshots can refer to a descendant without changing the live target.
+        if (includeLayers && doc.role !== "design_system") {
+          for (const child of node.children) add(child, true);
+        }
       }
       for (const node of page.children) {
         add(node);
-        // Only the current inner layer is eligible alongside page roots.
-        if (doc.id === docId && node.id === frame?.id && selection && selection.id !== node.id) {
+        // The live selector includes only page roots and the selected inner layer.
+        if ((!includeLayers || doc.role === "design_system") && doc.id === docId &&
+            node.id === frame?.id && selection && selection.id !== node.id) {
           add(selection, true);
         }
       }

@@ -24,17 +24,41 @@ A cópia ocupa espaço em disco e não vem com `node_modules`: ela instala as pr
 
 ## Trabalhar
 
-**App**, **Arquivos** e **Designer** passam a mostrar a cópia. O botão **Tarefas**, acima da conversa, volta à lista sem fechar a tarefa.
+A prévia do app, **Arquivos** e o **Canvas** mostram a cópia da tarefa. Use **Tarefas** para voltar à lista sem fechar a cópia. A busca filtra pelo título, pela branch e pelo nome do agente. O ícone indica o agente do último pedido registrado ou uma conversa sem tipo.
 
 Abrir uma tarefa ou a **Conversa livre** para o app que está rodando, e concluir ou descartar a tarefa aberta também. O da outra pasta não sobe sozinho, nem com as dependências já instaladas: use **Rodar projeto**.
 
-Ao abrir o projeto de novo, o Braid começa na **Conversa livre**. Clique na tarefa para voltar a ela. As conversas dela ficam em **Conversas recentes**, uma lista em **Tarefas** e outra em **Designer**.
+Abra a tarefa para voltar à conversa. Em **Chat**, escolha **Design**, **Apresentação** ou **Código** ao lado do clipe. Mudar o agente preserva o rascunho de cada um. O chat mostra o pedido em andamento ou o último resultado do agente. **Histórico** reúne as mensagens dos agentes da tarefa em ordem de envio. Cada agente continua sua própria sessão. Para fornecer uma mensagem a outro agente, selecione o destinatário, abra **Histórico** e use a seta ao lado do pedido ou da resposta. Os anexos do pedido anterior ficam de fora. Os agentes recebem o título da tarefa e os caminhos dos documentos abertos na cópia. A descrição e as camadas sugeridas só acompanham o pedido se você enviar o texto ou anexar a seleção.
+
+### Arquivos e contexto
+
+Expanda o nome do projeto abaixo da mensagem. **Design** reúne os documentos do Canvas e **Apresentação** reúne os arquivos de slides, como `Reunião.slides.fig`. O agente de Apresentação recebe instruções para criar um frame 16∶9 por slide. Escolha um documento para ver o Canvas, as camadas e os atributos da seleção. **Aplicação** abre as pastas do repositório e permite conferir o código. O Braid procura os `.fig` na raiz, em `design/`, `apresentacoes/` e `apresentações/`. Para documentos novos criados pelo agente na tarefa, usa a pasta correspondente quando existe e a raiz nos demais casos. Os arquivos existentes permanecem no lugar. Recolha a árvore para dar mais espaço ao chat.
+
+Em **Apresentação**, use **Criar apresentação**. O primeiro frame mede 1600 × 900. Salve o documento com a extensão `.slides.fig`. Em **Apresentar slides**, use as setas para percorrer os frames visíveis de primeiro nível, na ordem das páginas. **Esc** fecha a apresentação.
+
+### Acessos por agente
+
+Use o controle de acessos ao lado de cada grupo. As preferências de edição, MCP do Braid e confirmação de envio ficam neste computador, por projeto e agente. Salvar encerra a conexão desse agente na janela atual. Em outra janela já aberta, reabra a tarefa para carregar as preferências novas.
+
+O MCP de Design edita documentos de design e o de Apresentação edita os slides. Ambos podem consultar o Canvas do projeto. Sem MCP, esses agentes ficam em consulta por texto. Código trabalha nos arquivos da cópia e tem acesso de leitura ao Canvas pelo MCP. Em modo de leitura, o Braid bloqueia gravações pelas suas ferramentas e recusa pedidos de permissão do agente. O terminal próprio do Devin ou de um executável ACP personalizado depende do isolamento do provedor.
+
+### Anexos
+
+Use o clipe junto ao arquivo para anexá-lo. O clipe do campo de mensagem inclui camadas internas, componentes e ícones da biblioteca. Para um `.fig`, o Braid prepara uma descrição de páginas e frames. Para uma camada, inclui identificação, medidas, texto e filhos imediatos. Cada anexo admite até 64 KiB e o conjunto serializado até 128 KiB.
+
+**Fixar ao anexar** guarda a versão escolhida na memória. Para consultar a origem no momento do envio, abra o anexo e escolha **Atualizar até o envio**. Se a origem ficar indisponível, o envio espera a correção. O histórico registra a identificação e a versão entregue. O Braid não grava o conteúdo privado do anexo no histórico. A resposta do agente pode citar o que recebeu.
+
+### Cancelar ou retomar
+
+Use **Gerenciar pedido** para confirmar o cancelamento. O Braid mantém o que já foi alterado. Em caso de perda de conexão, volte ao agente do pedido e use **Verificar execução**. Se ele ainda estiver trabalhando, aguarde. Quando a execução terminar, revise o pedido e escolha **Retomar pedido** para enviar outra solicitação, ou volte ao chat. A retomada preserva o texto que você estava escrevendo. Se os dados originais do anexo já saíram da memória, faça um novo pedido e escolha o contexto de novo.
+
+### Execução e commits
 
 - Cada pedido ao agente que muda algo vira um commit na branch da tarefa, também quando o pedido falha ou é interrompido. O que você mudou à mão antes dele vai para um commit separado. O Braid não roda hooks nem assina esses commits.
 - Com um conflito aberto, ou com marcas de conflito em um arquivo, nada é salvo em um commit, e o chat avisa.
 - A mensagem vem da resposta do agente ou, sem ela, do título da tarefa.
 - Com outra branch aberta na cópia, nada é salvo em um commit, e o chat avisa.
-- O Braid atende um pedido por vez. Para trocar de tarefa, espere o agente terminar.
+- Cada cópia atende um pedido por vez. Para trabalhar em paralelo, use **Abrir em outra janela** ao lado de outra tarefa já iniciada. O agente da primeira continua trabalhando. A lista indica **Outra janela** até você sair da tarefa naquela janela. Só a janela que a abriu pode concluir ou descartar a tarefa enquanto ela estiver aberta.
 - O agente pode sugerir até 5 telas ou camadas dos `.fig` abertos para o contexto da tarefa. Cada uma só entra no contexto com um clique, e só vai em um pedido quando você a marca no campo de mensagem.
 
 O Braid pede ao agente que não rode `git push`, `commit`, `checkout`, `switch`, `branch`, `merge`, `rebase`, `reset`, `worktree`, `stash`, `add`, `rm`, `pull`, `cherry-pick`, `revert` nem o `gh`. O Claude Code também recebe o bloqueio desses comandos. Codex, Devin e o agente Personalizado recebem só a instrução. Nem a instrução nem o bloqueio é um sandbox.
@@ -91,7 +115,7 @@ Um texto salvo sem as marcas conta como resolvido, e a última escolha termina a
 
 ## Concluir
 
-**Concluir** mostra os arquivos, a diferença e o que se perde. Se a branch de origem mudou, o Braid atualiza a tarefa antes. O resultado é um só commit nessa branch, na pasta do projeto, com o título da tarefa. Os commits intermediários não vão junto, nem as mudanças nos [arquivos que ficam fora do commit](#o-que-fica-fora-do-commit). Um tema que ainda não foi [sincronizado com o código](temas-e-formulas.md#sincronizar-com-o-código-do-projeto) da tarefa também fica de fora, assim como os [vínculos sugeridos](codigo-para-canvas.md#sincronização-incremental-pelo-mcp) que você não salvou. Uma tarefa que não muda nenhum outro arquivo não gera commit.
+**Concluir** mostra a branch da tarefa, a branch local de destino, os arquivos, a diferença e o que se perde. Se a branch de origem mudou, o Braid atualiza a tarefa antes. O resultado é um só commit nessa branch, na pasta do projeto, com o título da tarefa. Os commits intermediários não vão junto, nem as mudanças nos [arquivos que ficam fora do commit](#o-que-fica-fora-do-commit). Um tema que ainda não foi [sincronizado com o código](temas-e-formulas.md#sincronizar-com-o-código-do-projeto) da tarefa também fica de fora, assim como os [vínculos sugeridos](codigo-para-canvas.md#sincronização-incremental-pelo-mcp) que você não salvou. Uma tarefa que não muda nenhum outro arquivo não gera commit.
 
 - A pasta precisa estar na branch de origem, sem merge, rebase, cherry-pick ou revert pela metade, e com os `.fig` dela salvos. Essa branch também não pode estar aberta em outro worktree.
 - O que você mudou na pasta em outros arquivos continua lá. Se a tarefa for trocar um arquivo que tem outra versão só na pasta, nada muda, e o Braid cita o arquivo.

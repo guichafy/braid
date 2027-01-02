@@ -1,4 +1,5 @@
 import type { AcpUiEvent, AgentResult, AgentMode, AgentTaskKind } from "../types/index.ts";
+import { CONTEXT_HEADER } from "./requestContext.ts";
 
 export interface Target {
   docId: string;
@@ -21,13 +22,43 @@ export interface Turn {
   /** The message of the last text, and whether a tool was called since; only while it arrives. */
   messageId?: string;
   afterTool?: boolean;
-  /** Orders turns across the two chats while the app is open; the history does not keep it. */
+  /** Orders turns across agents. Absent in older histories. */
   sentAt?: number;
   result?: AgentResult;
   error?: string;
 }
 
 export const NO_ANSWER = "O modelo encerrou o pedido sem escrever uma resposta.";
+export const CANCELLED_BEFORE_SEND = "Pedido cancelado antes do envio.";
+
+/** Only for the latest turn of an idle chat. Missing results need an execution check too. */
+export function recoveryStatus(turn: Turn) {
+  const reason = turn.result?.stopReason;
+  if (reason === "end_turn" || reason === "empty_response") return null;
+  return reason === "cancelled" || turn.error === CANCELLED_BEFORE_SEND ? "cancelled" : "interrupted";
+}
+
+export function resumeBlock(turn: Turn, current: {
+  mode: AgentMode;
+  mock: boolean;
+  targetAvailable: boolean;
+  hasPrivateContext: boolean;
+  hasReference: boolean;
+}) {
+  if (turn.mode !== current.mode || turn.mock !== current.mock) return "Volte ao agente original para retomar.";
+  // chat_history.rs marks a truncated request. Its missing end may include attachment receipts.
+  if (turn.request.endsWith("\n…") && new TextEncoder().encode(turn.request).length > 64 * 1024) {
+    return "O pedido salvo está incompleto. Confira o texto antes de enviar um novo pedido.";
+  }
+  if (turn.target && !current.targetAvailable) return "A camada original não está disponível. Escolha outra em um novo pedido.";
+  if (!current.hasPrivateContext && turn.request.includes(CONTEXT_HEADER)) {
+    return "A versão original dos anexos não está disponível. Anexe o contexto em um novo pedido.";
+  }
+  if (!current.hasReference && turn.taskKind === "design_diff") {
+    return "A referência visual original não está disponível. Faça uma nova comparação.";
+  }
+  return "";
+}
 
 /** The session still has everything the model read, so asking again from zero would waste it. */
 export const CONTINUE_REQUEST =
@@ -113,7 +144,7 @@ export function responseText(text: string) {
 export function outputsFor(turns: Turn[], target: Target | null) {
   return turns.flatMap((turn) => {
     if (
-      turn.mode === "design" ||
+      turn.mode !== "code" ||
       turn.target?.docId !== target?.docId ||
       turn.target?.nodeId !== target?.nodeId ||
       turn.error ||

@@ -5,6 +5,7 @@ import {
   Frame,
   Paintbrush,
   Pencil,
+  Presentation,
   Search,
   SwatchBook,
   Trash2,
@@ -52,7 +53,8 @@ export function ChatHistoryView({
   onDelete,
   onClose,
 }: Props) {
-  const design = mode === "design";
+  const design = mode !== "code";
+  const area = mode === "presentation" ? "Apresentação" : design ? "Designer" : "Tarefas";
   const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -96,7 +98,7 @@ export function ChatHistoryView({
     <div className="flex min-h-0 flex-1 flex-col px-3">
       <div className="flex items-center justify-between gap-2 py-3">
         <h2 className="min-w-0">
-          Histórico · {design ? "Designer" : "Tarefas"}
+          Histórico · {area}
         </h2>
         <button type="button" onClick={onClose} title="Voltar à conversa" aria-label="Voltar à conversa">
           <X />
@@ -115,7 +117,7 @@ export function ChatHistoryView({
                   setQuery("");
                 }
               }}
-              aria-label={design ? "Buscar chats de Designer" : "Buscar chats de Tarefas"}
+              aria-label={`Buscar chats de ${area}`}
               placeholder="Buscar no histórico…"
               className="chat-search min-w-0 flex-1 bg-transparent py-1.5 text-xs text-ink"
               value={query}
@@ -134,14 +136,13 @@ export function ChatHistoryView({
       ) : !history.length ? (
         <div className="mt-6 rounded-xl border border-dashed border-line bg-surface/40 px-4 py-6 text-center">
           <div className="mx-auto mb-2 flex size-9 items-center justify-center rounded-lg bg-selected text-accent">
-            {design ? <Paintbrush size={18} /> : <CodeXml size={18} />}
+            {mode === "presentation" ? <Presentation size={18} /> : design ? <Paintbrush size={18} /> : <CodeXml size={18} />}
           </div>
           <p className="text-xs font-medium text-ink">
-            Nenhum chat salvo em {design ? "Designer" : "Tarefas"}
+            Nenhum chat salvo em {area}
           </p>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            As conversas desta área são salvas localmente por projeto e ficam separadas do modo{" "}
-            {design ? "Tarefas" : "Designer"}.
+            As conversas deste agente são salvas neste computador, separadas por projeto.
           </p>
         </div>
       ) : !filtered.length ? (
@@ -151,7 +152,7 @@ export function ChatHistoryView({
       ) : (
         <ul
           className="braid-scroll min-h-0 space-y-1 overflow-y-auto pb-3"
-          aria-label={design ? "Conversas salvas em Designer" : "Conversas salvas em Tarefas"}
+          aria-label={`Conversas salvas em ${area}`}
         >
           {filtered.map((item) => {
             const isCurrent = item.id === activeChatId;

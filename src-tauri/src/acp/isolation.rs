@@ -360,16 +360,16 @@ pub(crate) fn session_params(
                 "strictMcpConfig": true,
                 "plugins": plugins.collect::<Vec<_>>(),
             });
-            if area == Mode::Design || permission != Some(PermissionMode::Bypass) {
+            if area != Mode::Code || permission != Some(PermissionMode::Bypass) {
                 options["allowDangerouslySkipPermissions"] = json!(false);
             }
             let automatic = [Some(PermissionMode::Smart), Some(PermissionMode::Bypass)];
-            if area == Mode::Design || !automatic.contains(&permission) {
+            if area != Mode::Code || !automatic.contains(&permission) {
                 // Claude Code enters a plan by itself, and there it would approve commands by itself too.
                 options["settings"] = json!({"useAutoModeDuringPlan": false});
             }
             let mut disallowed: Vec<String> = Vec::new();
-            if area == Mode::Design {
+            if area != Mode::Code {
                 disallowed.extend(["Bash", "Edit", "Write", "NotebookEdit"].map(Into::into));
             }
             // A help for the instruction of the task, not a sandbox.
@@ -991,10 +991,10 @@ fn devin_home(
             files.push(file);
         }
     }
-    let area = if area == Mode::Design {
-        "design"
-    } else {
-        "code"
+    let area = match area {
+        Mode::Design => "design",
+        Mode::Presentation => "presentation",
+        Mode::Code => "code",
     };
     let set = json!([
         std::process::id(),

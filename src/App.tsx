@@ -1,8 +1,14 @@
+import { createPortal } from "react-dom";
 import { CommandPalette } from "./shell/CommandPalette";
 import { defaultKeyOf, type DefaultKey } from "./lib/agentSetup";
 import type { CommandHandlers } from "./lib/commands";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgentPanel, type AgentPrefillOptions } from "./agent/AgentPanel";
+import { AgentAccess, agentNames } from "./agent/AgentAccess";
+import { RequestRecovery } from "./agent/RequestRecovery";
+import { Slides, isPresentation, presentationName } from "./agent/Slides";
+import { ProjectTree } from "./agent/ProjectTree";
+import type { ContextSource } from "./agent/requestContext";
 import { CodeSidebar } from "./agent/CodeSidebar";
 import { CodeWorkspace, type CodePage } from "./agent/CodeWorkspace";
 import type { RequestedRepositoryFile } from "./agent/RepositoryFiles";
@@ -53,7 +59,7 @@ import { nextScreenX, screenOf, screenParent, startingScreen } from "./lib/proto
 import { canAttachLibrary, libraryNotice } from "./lib/shadcnAssets";
 import { libraryThemeNotice } from "./lib/shadcnTheme";
 import { lastScreen, pickInitialSelection, rememberScreen, startFrame } from "./lib/startScreen";
-import { fileInProject, IN_TASK, OPENING_FOLDER, projectPathOf, taskNotice, UPDATING_TASK } from "./lib/tasks";
+import { fileIn, fileInProject, IN_TASK, OPENING_FOLDER, projectPathOf, taskNotice, UPDATING_TASK } from "./lib/tasks";
 import { DesignStart } from "./projects/DesignStart";
 import { ProjectHome } from "./projects/ProjectHome";
 import { PrototypePanel } from "./prototype/PrototypePanel";
@@ -81,6 +87,7 @@ import {
 import { suggestTokenMappings } from "./lib/tokenConfig";
 import type {
   AcpHarnessConfig,
+  AgentMode,
   AgentTaskKind,
   CanvasPage,
   CodeConnectEntry,
@@ -250,33 +257,48 @@ export default function App() {
     setWorkspace((prev) => (prev ? { ...prev, acpConfig: updated } : prev));
   }, []);
   const scope = JSON.stringify([projectScope, workspace?.activeDesignSystemId, sessionScope]);
-  const canvas = useAgent(
-    "design",
-    projectScope,
-    sessionScope,
-    workspace?.targetRepoPath ?? null,
-    notify,
-    handleAcpConfigChange,
-  );
-  const code = useAgent(
-    "code",
-    projectScope,
-    sessionScope,
-    workspace?.targetRepoPath ?? null,
-    notify,
-    handleAcpConfigChange,
-  );
-  const agentBusy = canvas.busy || code.busy;
+  const agentParams = [projectScope, sessionScope, workspace?.targetRepoPath ?? null, notify, handleAcpConfigChange, !!workspace?.task, projectPath] as const;
+  const canvas = useAgent("design", ...agentParams);
+  const presentation = useAgent("presentation", ...agentParams);
+  const code = useAgent("code", ...agentParams);
+  const agents = [canvas, presentation, code];
+  const drawing = canvas.busy || presentation.busy;
+  const agentBusy = drawing || code.busy;
+  const interrupted = agents.find(agent => agent.needsVerification);
+  const verification = interrupted
+    ? `Verifique a execução anterior com ${agentNames[interrupted.mode]}.`
+    : "";
+  const [accessMode, setAccessMode] = useState<AgentMode | null>(null);
+  const [pickedAgent, setPickedAgent] = useState<AgentMode | null>(null);
+  // Move the same composer between the Canvas and task sidebars without remounting
+  // its attachments, editor selection, or scroll position.
+  const [chatHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "flex min-h-0 min-w-0 flex-1 flex-col";
+    return host;
+  });
+  const placeChat = useCallback((element: HTMLDivElement | null) => {
+    if (element) element.append(chatHost);
+  }, [chatHost]);
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [attachment, setAttachment] = useState<ContextSource | null>(null);
+  useEffect(() => {
+    setPickedAgent(null);
+    setAccessMode(null);
+    setTreeOpen(false);
+    setAttachment(null);
+  }, [projectScope]);
   const [braidMcp, setBraidMcp] = useBraidSwitch(catalogKey, !!workspace?.targetRepoPath, defaultsRevision);
   const inTokens = activeTab === "canvas" && canvasPage === "tokens";
   const editorPage = canvasPage === "canvas" || canvasPage === "prototype" ? canvasPage : null;
   const inCanvasEditor = activeTab === "canvas" && editorPage !== null;
   const showInspector = editorPage !== null && inspectorOpen[editorPage];
-  const activeAgent = activeTab === "code" ? code : canvas;
-  // A proposal can come from either chat; the one asked for last wins.
-  const tokenTurns = useMemo(
-    () => [...canvas.turns, ...code.turns].sort((a, b) => (a.sentAt ?? 0) - (b.sentAt ?? 0)),
-    [canvas.turns, code.turns],
+  const mode = inTokens ? "design" : pickedAgent ?? (activeTab === "code" ? "code" : "design");
+  const activeAgent = agents.find(agent => agent.mode === mode)!;
+  // Only the display combines agents. Session histories stay separate.
+  const taskTurns = useMemo(
+    () => [...canvas.turns, ...presentation.turns, ...code.turns].sort((a, b) => (a.sentAt ?? 0) - (b.sentAt ?? 0)),
+    [canvas.turns, presentation.turns, code.turns],
   );
   const lastCodeTurn = code.turns.filter((turn) => turn.result || turn.error).at(-1)?.id ?? "";
   const devServer = useDevServer(projectPath, workspace?.targetRepoPath ?? null, ownerPath, activeTab === "code", lastCodeTurn, notify);
@@ -303,8 +325,8 @@ export default function App() {
   const screenQueue = useScreenQueue(
     code,
     projectScope,
-    installing ? "Aguardando a instalação" : openingShared ? "Aguardando o app abrir"
-      : canvas.busy ? "Aguardando o agente de Designer" : "",
+    verification || (installing ? "Aguardando a instalação" : openingShared ? "Aguardando o app abrir"
+      : drawing ? "Aguardando o agente de Designer" : ""),
     code.session.connected ? code.session.isMock : workspace?.acpConfig.useMockAgent ?? false,
   );
   /** Answers whether the folder may change: what is left of a stopped queue does not go along. */
@@ -370,7 +392,8 @@ export default function App() {
   const screens = workspace?.documents.filter((doc) => doc.role === "screen").length ?? 0;
   useLanding(entry, devServer, screens, moved, () => showView("developer", { codePage: "browser" }));
 
-  const showCodeChat = activeTab === "code" && (codePage === "files" || codePage === "browser");
+  const taskCanvas = !!workspace?.task && inCanvasEditor;
+  const showCodeChat = taskCanvas || activeTab === "code" && (codePage === "files" || codePage === "browser");
   // Open already in the render that carries a prepared text: the panel focuses its message field
   // before an effect here could show it.
   const codeChatCollapsed = chatCollapsed && !agentPrefillPrompt;
@@ -378,6 +401,7 @@ export default function App() {
   // The tasks are of the folder of a project. Without one, and in the copy of an experiment, there is only the conversation.
   const hasTasks = !!workspace?.targetRepoPath && workspace.targetRepoPath !== experiment;
   const inChat = !hasTasks || tasks.panel.view === "conversation" || !!agentPrefillPrompt;
+  const permissionPending = workspace?.task ? agents.some(agent => agent.permissions.length) : !!code.permissions.length;
   const inConflicts = !inChat && tasks.panel.view === "conflicts";
   const column = "flex min-h-0 flex-1 flex-col [&>.agent-chat]:flex-1";
   // Tokens belongs to Designer: its side panel is the Canvas chat, never the Code one.
@@ -416,7 +440,10 @@ export default function App() {
     if (shownProject.current) rememberView(shownProject.current, view);
   }
 
-  const openArea = (tab: StudioTab) => showView(tab === "canvas" ? "designer" : "developer");
+  const openArea = (tab: StudioTab) => {
+    if (tab === "canvas" && workspace?.task && tasks.panel.view === "list") showConversation();
+    showView(tab === "canvas" ? "designer" : "developer");
+  };
 
   // A link opened or saved earlier must not win over a layer chosen since then.
   useEffect(() => {
@@ -431,13 +458,20 @@ export default function App() {
   }, [scope]);
 
   useEffect(() => {
-    if (canvas.permissions.length) showCanvasPermission(canvasPage);
+    if (canvas.permissions.length) {
+      if (workspace?.task || pickedAgent) {
+        setPickedAgent("design");
+        showConversation();
+      }
+      showCanvasPermission(canvasPage);
+    }
   }, [canvas.permissions.length]);
   useEffect(() => {
     if (inTokens && canvas.permissions.length) setTokensChatOpen(true);
   }, [inTokens]);
   useEffect(() => {
     if (code.permissions.length) {
+      if (workspace?.task || pickedAgent) setPickedAgent("code");
       if (codePage === "components") setCodePage("browser");
       if (codePage === "components" || tasks.panel.view === "conflicts") tasks.show({ view: "conversation" });
       setChatCollapsed(false);
@@ -450,8 +484,24 @@ export default function App() {
   }
   // A text prepared for the chat must not land out of sight.
   useEffect(() => {
-    if (agentPrefillPrompt) showConversation();
+    if (agentPrefillPrompt) {
+      setPickedAgent(null);
+      showConversation();
+    }
   }, [agentPrefillPrompt]);
+
+  useEffect(() => {
+    if (!attachment) return;
+    window.dispatchEvent(new CustomEvent("braid:attach-context", { detail: attachment }));
+    setAttachment(null);
+  }, [attachment]);
+  useEffect(() => {
+    if (presentation.permissions.length) {
+      setPickedAgent("presentation");
+      showConversation();
+      if (activeTab === "canvas") showCanvasPermission("canvas");
+    }
+  }, [presentation.permissions.length]);
 
   const refreshTokens = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -472,6 +522,12 @@ export default function App() {
     try {
       const snap = await api.getWorkspaceState();
       const project = projectPathOf(snap);
+      if (project && snap.task) {
+        setShowProjects(false);
+        setActiveTab("code");
+        setCodePage("files");
+        tasks.show({ view: "conversation" });
+      }
       setWorkspace(snap);
       setProjectPath(project);
       shownProject.current = project;
@@ -483,7 +539,7 @@ export default function App() {
     } catch (err) {
       setStartupError(String(err));
     }
-  }, [refreshTokens]);
+  }, [refreshTokens, tasks.show]);
 
   useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
 
@@ -749,7 +805,7 @@ export default function App() {
   // A design turn can create a new page/frame in one MCP transaction.
   // Keep subsequent edits focused on that frame, including undo/redo.
   const previousDocuments = useRef<ParsedFigDocument[]>([]);
-  const hasDesigned = canvas.turns.length > 0;
+  const hasDesigned = canvas.turns.length + presentation.turns.length > 0;
   useEffect(() => {
     if (!workspace) return;
     const before = previousDocuments.current;
@@ -766,7 +822,7 @@ export default function App() {
       setSelectedFrameId(focus.frameId);
       setSelectedNodeId(focus.frameId);
       // What the agent designs is what the person asked for.
-      if (newFrame && canvas.busy) pick(newFrame.docId, newFrame.frameId);
+      if (newFrame && drawing) pick(newFrame.docId, newFrame.frameId);
     }
   }, [workspace, hasDesigned, rootFrame]);
 
@@ -876,10 +932,11 @@ export default function App() {
     }
   };
 
-  const handleCreateNewDocument = async (preset: "desktop" | "mobile" = "desktop") => {
+  const handleCreateNewDocument = async (preset: "desktop" | "mobile" | "slides" = "desktop") => {
     try {
       const count = (workspace?.documents.length ?? 0) + 1;
-      const snap = await api.createNewDocument(`NewScreen_${count}.fig`, "screen", preset);
+      const name = preset === "slides" ? presentationName(workspace?.documents ?? []) : `NewScreen_${count}.fig`;
+      const snap = await api.createNewDocument(name, "screen", preset);
       setWorkspace(snap);
       const created = snap.documents[snap.documents.length - 1];
       const firstFrame = created?.pages.flatMap((p) => p.children)[0];
@@ -933,6 +990,7 @@ export default function App() {
       forgetScript(path);
       forgetSharing(path);
       canvas.unsent.delete(path);
+      presentation.unsent.delete(path);
       code.unsent.delete(path);
     }
     const screens = snap.documents.filter((doc) => doc.role === "screen").length;
@@ -1678,16 +1736,138 @@ export default function App() {
     tasks, undoWait,
   };
 
+  const freeCanvas = !workspace.task && activeTab === "canvas" || showTokensChat;
+  function attachContext(source: ContextSource) {
+    showConversation();
+    setCanvasSidebarTab("chat");
+    setAttachment(source);
+  }
+  const showDocument = (doc: ParsedFigDocument) => {
+    const selection = pickInitialSelection([doc], null);
+    setSelectedDocId(doc.id);
+    setSelectedFrameId(selection.frameId);
+    setSelectedNodeId(selection.nodeId);
+    setPickedLayer(null);
+    setPickedAgent(mode);
+    showConversation();
+    canvasView("canvas");
+  };
+  const openRepositoryFig = async (path: string, attach = false) => {
+    const root = workspace.targetRepoPath;
+    if (!root) return;
+    const find = (snap: WorkspaceSnapshot) => snap.documents.find(doc => doc.filePath && fileIn(root, doc.filePath) === path);
+    const scope = shownScope.current;
+    try {
+      let doc = find(workspace);
+      if (!doc) {
+        const snap = await api.openFigFile(path, /\.ds\.fig$/i.test(path) ? "design_system" : "screen", root);
+        if (shownScope.current !== scope) return;
+        setWorkspace(snap);
+        doc = find(snap);
+        void refreshTokens();
+      }
+      if (attach) attachContext({ kind: "file", path });
+      else if (doc) showDocument(doc);
+    } catch (error) {
+      if (shownScope.current === scope) notify(String(error));
+    }
+  };
+  const attachFile = (path: string) => /\.fig$/i.test(path)
+    ? void openRepositoryFig(path, true) : attachContext({ kind: "file", path });
+  const panels = (shown: boolean, collapse?: ReactNode) => (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {agents.map(agent => {
+        const visible = shown && agent === activeAgent;
+        const coding = agent === code;
+        const blocked = agentsBlocked || (coding ? codeBlocked : "");
+        const busyElsewhere = agentBusy && !agent.busy;
+        return (
+          <div key={projectScope + agent.mode} className={agent === activeAgent ? column : "hidden"}>
+            {visible && <RequestRecovery workspace={workspace} agent={agent} blocked={blocked || (interrupted && interrupted !== agent && verification) || (busyElsewhere ? "Aguarde o outro agente." : "")} />}
+            <AgentPanel
+              {...chat}
+              agent={agent}
+              visible={visible}
+              onOpenSettings={workspace.task ? () => setAccessMode(agent.mode) : openSettings}
+              timeline={workspace.task ? taskTurns : undefined}
+              headerStart={agent === activeAgent ? collapse : null}
+              agentPicker={!inTokens && (
+                <select aria-label="Agente do pedido" value={agent.mode} onChange={event => setPickedAgent(event.target.value as AgentMode)}>
+                  <option value="design">Design</option>
+                  <option value="presentation">Apresentação</option>
+                  <option value="code">Código</option>
+                </select>
+              )}
+              busyElsewhere={busyElsewhere}
+              blocked={verification || blocked}
+              pickedLayer={agent === canvas ? pickedLayer : null}
+              onImplement={coding ? undefined : handleGenerateFromInspector}
+              tokensContext={!coding && inTokens}
+              colorReview={coding ? undefined : colorReview}
+              prefill={coding ? agentPrefillPrompt : agent === canvas ? canvasPrefill?.text : null}
+              prefillOptions={coding ? agentPrefillOptions : canvasPrefill?.options}
+              onClearPrefill={() => {
+                if (coding) {
+                  setAgentPrefillPrompt(null);
+                  setAgentPrefillOptions(null);
+                } else setCanvasPrefill(null);
+              }}
+              onCodeTask={coding ? undefined : (text, options) => {
+                if (refusesRequest()) return;
+                if (options.attach) setSelectedNodeId(selectedFrameId);
+                prepareCodePrompt(text, options);
+              }}
+              onOpenTokens={inTokens ? undefined : () => openTokens()}
+              onClosePanel={inTokens ? () => setTokensChatOpen(false) : undefined}
+              usesShadcn={devServer.selectedTarget?.usesShadcn ?? !!workspace.detectedShadcn}
+              braidMcp={coding ? braidMcp : true}
+              defaultsRevision={defaultsRevision}
+              onScreenAttached={coding ? reportCodeScreen : undefined}
+              onCreateTask={coding && hasTasks && !workspace.task ? () => {
+                codeView("files");
+                tasks.show({ view: "form", id: null, carry: true });
+              } : undefined}
+              onBrowse={!coding || (activeTab === "code" && codePage === "browser") ? undefined : handleOpenBrowserOrInspect}
+              browserOpen={coding && codeBrowserShared}
+              onPlugins={coding ? openPlugins : undefined}
+            />
+          </div>
+        );
+      })}
+      {hasTasks && !inTokens && (
+        <ProjectTree workspace={workspace} open={treeOpen} onOpen={setTreeOpen}
+          selected={activeTab === "code" ? requestedCodeFile?.path : selectedDocId}
+          revision={lastCodeTurn} onAttach={attachFile}
+          onAccess={setAccessMode}
+          onCreate={slides => {
+            setPickedAgent(slides ? "presentation" : "design");
+            canvasView("canvas");
+            void handleCreateNewDocument(slides ? "slides" : "desktop");
+          }}
+          onDocument={showDocument}
+          onFile={path => {
+            if (/\.fig$/i.test(path)) return void openRepositoryFig(path);
+            setPickedAgent(mode);
+            setRequestedCodeFile({ path, sourceKind: "repository", nonce: Date.now() });
+            showConversation();
+            codeView("files");
+          }} />
+      )}
+    </div>
+  );
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-workspace text-ink">
       <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} handlers={commands} />
+      {accessMode && <AgentAccess key={accessMode} agent={agents.find(agent => agent.mode === accessMode)!}
+        close={() => setAccessMode(null)} settings={openSettings} />}
       {tasks.starting && workspace && (
         <StartTaskDialog key={tasks.starting.task.id} {...tasks.starting} workspace={workspace}
           onSave={handleSaveFig} onStart={tasks.start} onClose={tasks.cancelStart} />
       )}
       {tasks.ending && (
         <ConcludeDialog {...tasks.ending} onReview={tasks.review} onRecreate={tasks.recreate} onEnd={tasks.end} onClose={tasks.cancelEnd}
-          unsent={[canvas, code].some(({ unsent }) => !!unsent.get(tasks.ending?.task.copy ?? "")?.text.trim())} />
+          unsent={agents.some(({ unsent }) => !!unsent.get(tasks.ending?.task.copy ?? "")?.text.trim())} />
       )}
       {showProjects ? (
         <ProjectHome
@@ -1704,6 +1884,11 @@ export default function App() {
           onProjects={() => setShowProjects(true)}
           activeTab={activeTab}
           onSelectTab={openArea}
+          onTasks={() => {
+            if (!showCodeChat) codeView("files");
+            setChatCollapsed(false);
+            tasks.show({ view: "list" });
+          }}
           designSystems={workspace?.designSystems ?? []}
           activeDesignSystem={activeDesignSystem}
           onSelectDesignSystem={(id) => {
@@ -1712,11 +1897,11 @@ export default function App() {
           onOpenDesignSystemsManager={() => setDesignSystemsOpen(true)}
           targetRepoPath={workspace?.targetRepoPath ?? null}
           task={workspace.task}
-          canvas={canvas}
+          canvas={presentation.busy || presentation.permissions.length ? presentation : canvas}
           code={code}
           runProject={<RunProject controller={runner} devServer={devServer} notify={notify} />}
-          developerNav={activeTab === "code" && (
-            <DeveloperNav page={codePage} onPage={codeView} hasTheme={hasTheme} onTheme={commands.theme || null} />
+          developerNav={(
+            <DeveloperNav page={activeTab === "code" ? codePage : null} onPage={codeView} hasTheme={hasTheme} onTheme={commands.theme || null} />
           )}
           onOpenScreenFig={() => handleOpenFig("screen")}
           onOpenDsFig={() => handleOpenFig("design_system")}
@@ -1767,6 +1952,8 @@ export default function App() {
       {projectPath && <main key={projectPath} className="flex flex-1 flex-col overflow-hidden">
         {activeTab === "canvas" && (
           <CanvasToolbar
+            slides={inCanvasEditor && selectedDoc && isPresentation(selectedDoc, workspace.targetRepoPath)
+              ? <Slides doc={selectedDoc} frameId={selectedFrameId} /> : null}
             page={canvasPage}
             onPage={canvasView}
             profile={activeDesignSystem}
@@ -1783,37 +1970,17 @@ export default function App() {
             onInspectNode={(id) => selectedDocId && revealLayer(selectedDocId, id)}
           />
         )}
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className={taskCanvas
+          ? `grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] overflow-hidden [&>section]:row-span-2 ${showInspector ? "grid-rows-[44%_56%]" : "grid-rows-[100%_0]"}`
+          : "flex min-h-0 flex-1 overflow-hidden"}>
           <LayerTree
             visible={inCanvasEditor || showTokensChat}
             chatOnly={inTokens}
             tab={canvasSidebarTab}
             onTabChange={setCanvasSidebarTab}
             needsPermission={!!canvas.permissions.length}
-            chat={
-              <AgentPanel
-                key={projectScope}
-                {...chat}
-                agent={canvas}
-                pickedLayer={pickedLayer}
-                busyElsewhere={code.busy}
-                blocked={agentsBlocked}
-                visible={showTokensChat || (inCanvasEditor && canvasSidebarTab === "chat")}
-                onImplement={handleGenerateFromInspector}
-                tokensContext={inTokens}
-                colorReview={colorReview}
-                prefill={canvasPrefill?.text}
-                prefillOptions={canvasPrefill?.options}
-                onClearPrefill={() => setCanvasPrefill(null)}
-                onCodeTask={(text, options) => {
-                  if (refusesRequest()) return;
-                  if (options.attach) setSelectedNodeId(selectedFrameId);
-                  prepareCodePrompt(text, options);
-                }}
-                onOpenTokens={inTokens ? undefined : () => openTokens()}
-                onClosePanel={inTokens ? () => setTokensChatOpen(false) : undefined}
-              />
-            }
+            layersOnly={taskCanvas}
+            chat={freeCanvas && <div className="contents" ref={placeChat} />}
             documents={workspace.documents}
             historyByDoc={workspace.history ?? {}}
             codeConnect={workspace.codeConnect}
@@ -1850,8 +2017,8 @@ export default function App() {
                   <TaskForm key={tasks.panel.added ? null : tasks.panel.id} id={tasks.panel.id} controller={tasks} workspace={workspace}
                     docId={selectedDocId} frame={rootFrame} selection={selectedNode} wait={taskWait} start={collapseButton} />
                 ) : (
-                  <TaskList controller={tasks} openId={workspace.task?.id ?? null} wait={taskWait} start={collapseButton}
-                    notice={taskNotice(agentBusy, code.permissions.length + Number(screenQueue.queue?.status === "stopped"))} />
+                  <TaskList controller={tasks} lastAgent={taskTurns.at(-1)?.mode} openId={workspace.task?.id ?? null} wait={taskWait} start={collapseButton}
+                    notice={taskNotice(agentBusy, Number(permissionPending || screenQueue.queue?.status === "stopped"))} />
                 )}
                 {/* Only hidden: the draft, the scroll and a running answer stay. */}
                 <div className={inChat || inConflicts ? column : "hidden"}>
@@ -1859,36 +2026,15 @@ export default function App() {
                     <TaskHeader key={workspace.task?.id} task={workspace.task} controller={tasks} wait={waitFor} />
                   )}
                   {inConflicts && (
-                    <ConflictPanel controller={tasks} wait={conflictsWait} visible={showCodeChat} editorLink={codeEditor.link} start={collapseButton}
+                    <ConflictPanel controller={tasks} wait={conflictsWait} visible={showCodeChat ? activeTab : null} editorLink={codeEditor.link} start={collapseButton}
                       onAsk={(text) => prepareCodePrompt(text, { page: codePage, attach: false, append: true })} />
                   )}
                   <div className={inChat ? column : "hidden"}>
                     <ScreenQueueBar controller={screenQueue} />
-                    <AgentPanel
-                      key={projectScope}
-                      {...chat}
-                      agent={code}
-                      usesShadcn={devServer.selectedTarget?.usesShadcn ?? !!workspace.detectedShadcn}
-                      braidMcp={braidMcp}
-                      defaultsRevision={defaultsRevision}
-                      busyElsewhere={canvas.busy}
-                      blocked={agentsBlocked || codeBlocked}
-                      visible={showCodeChat && !codeChatCollapsed && inChat}
-                      headerStart={inChat && collapseButton}
-                      prefill={agentPrefillPrompt}
-                      prefillOptions={agentPrefillOptions}
-                      onClearPrefill={() => {
-                        setAgentPrefillPrompt(null);
-                        setAgentPrefillOptions(null);
-                      }}
-                      onScreenAttached={reportCodeScreen}
-                      onCreateTask={hasTasks && !workspace.task ? () => tasks.show({ view: "form", id: null, carry: true }) : undefined}
-                      onBrowse={activeTab === "code" && codePage === "browser" ? undefined : handleOpenBrowserOrInspect}
-                      browserOpen={codeBrowserShared}
-                      onMappings={openMappings}
-                      onPlugins={openPlugins}
-                      onOpenTokens={() => openTokens()}
-                    />
+                    {!freeCanvas && <div className="contents" ref={placeChat} />}
+                    {createPortal(freeCanvas
+                      ? panels(showTokensChat || (inCanvasEditor && canvasSidebarTab === "chat"))
+                      : panels(showCodeChat && !codeChatCollapsed && inChat, inChat ? collapseButton : undefined), chatHost)}
                   </div>
                 </div>
               </>
@@ -1937,7 +2083,7 @@ export default function App() {
             aria-hidden={!showInspector}
             inert={!showInspector}
             className={inCanvasEditor
-              ? `flex shrink-0 overflow-clip motion-safe:transition-[max-width] ${showInspector ? "max-w-80" : "max-w-0"}`
+              ? `order-2 col-start-3 row-start-2 flex shrink-0 overflow-clip motion-safe:transition-[max-width] ${showInspector ? "max-w-80" : "max-w-0"}`
               : "hidden"}
           >
             <InspectorPanel
@@ -2024,7 +2170,7 @@ export default function App() {
               targetRepoPath={workspace.targetRepoPath}
               bundle={tokensBundle}
               frameIr={frameIr}
-              agentTurns={tokenTurns}
+              agentTurns={taskTurns}
               agentOpen={tokensChatOpen}
               agentBusy={agentBusy}
               onExportTokensFile={async (rel, content) => {
@@ -2048,14 +2194,15 @@ export default function App() {
             attached={codeScreenAttached}
             onSendRequest={(request) => {
               // It goes without the field, which would say why it waits.
-              if (agentsBlocked) {
-                notify(agentsBlocked);
+              if (verification || agentsBlocked) {
+                notify(verification || agentsBlocked);
                 return;
               }
+              setPickedAgent("code");
               void code.send(request, null, code.session.connected ? code.session.isMock : workspace.acpConfig.useMockAgent);
               showConversation();
             }}
-            busyElsewhere={canvas.busy}
+            busyElsewhere={drawing}
             visible={activeTab === "code"}
             page={codePage}
             connectView={connectView}
@@ -2083,6 +2230,9 @@ export default function App() {
             inspectRequestNonce={inspectRequestNonce}
             onReportIssue={(issue) => void handleReportVisualIssue(issue)}
             colorRevision={colorRevision}
+            onAttachFile={attachFile}
+            onOpenFig={openRepositoryFig}
+            externalTree={treeOpen && inChat && !codeChatCollapsed}
             requestedFile={requestedCodeFile}
             editorLink={codeEditor.link}
           >
