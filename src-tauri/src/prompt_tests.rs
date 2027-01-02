@@ -398,3 +398,18 @@ async fn the_reach_of_the_prototype_lasts_as_long_as_the_request_of_code() {
     running.await.unwrap().unwrap();
     state.design.disconnect().await;
 }
+
+#[test]
+fn the_input_of_an_answer_counts_what_came_from_the_cache() {
+    let input = |usage| input_tokens(&usage);
+    // Claude Code and Codex report the cache apart from the input.
+    let usage = serde_json::json!({"inputTokens":4, "cachedReadTokens":40_000, "cachedWriteTokens":2_000, "outputTokens":300});
+    assert_eq!(input(usage), Some(42_004));
+    assert_eq!(input(serde_json::json!({"inputTokens":120})), Some(120));
+    assert_eq!(
+        input(serde_json::json!({"inputTokens":120, "cachedReadTokens":null})),
+        Some(120)
+    );
+    assert_eq!(input(serde_json::json!({"cachedReadTokens":40_000})), None);
+    assert_eq!(input(serde_json::json!(null)), None);
+}
