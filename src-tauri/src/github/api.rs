@@ -1,7 +1,6 @@
 //! The API of GitHub. What it answers is data: an error takes one line of it, without the token.
 
 use super::Token;
-use crate::design_systems::plugins::clean;
 use crate::error::{AppError, AppResult};
 use chrono::{DateTime, Local, TimeDelta, Utc};
 use reqwest::header::HeaderMap;
@@ -136,10 +135,7 @@ impl Api {
             true => answer["message"].as_str().unwrap_or_default().to_owned(),
             false => errors.join("; "),
         };
-        // Cleaned before, because a hidden character can split the token, and cut after, because a cut can leave
-        // the start of it.
-        let text = clean(&text, usize::MAX).replace(self.token.as_str(), "[oculto]");
-        clean(&text, 300)
+        self.token.hidden_in(&text)
     }
 }
 

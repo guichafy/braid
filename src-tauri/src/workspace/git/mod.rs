@@ -2,6 +2,7 @@
 //! untrusted, so nothing its configuration names can run; the person's global one still counts.
 
 pub(crate) mod changes;
+pub(crate) mod network;
 pub(crate) mod setup;
 
 use crate::{
@@ -479,14 +480,7 @@ fn limit(args: &[&str]) -> Duration {
 
 fn finish(mut child: Child, limit: Duration) -> AppResult<(ExitStatus, Vec<u8>)> {
     let deadline = Instant::now() + limit;
-    let (sender, receiver) = mpsc::channel();
-    if let Some(mut pipe) = child.stdout.take() {
-        // Read while Git runs, so that a full pipe does not stop it.
-        thread::spawn(move || {
-            let mut output = Vec::new();
-            sender.send(pipe.read_to_end(&mut output).map(|_| output))
-        });
-    }
+    let receiver = read(child.stdout.take());
     // Not a join: a grandchild may keep the pipe open after Git is gone.
     let output = receiver.recv_timeout(limit);
     while output.is_ok() && Instant::now() < deadline {
@@ -498,6 +492,18 @@ fn finish(mut child: Child, limit: Duration) -> AppResult<(ExitStatus, Vec<u8>)>
     }
     stop(&mut child);
     Err(invalid("O Git demorou demais e foi interrompido."))
+}
+
+/// Reads while Git runs, so that a full pipe does not stop it.
+fn read(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (sender, receiver) = mpsc::channel();
+    if let Some(mut pipe) = pipe {
+        thread::spawn(move || {
+            let mut output = Vec::new();
+            sender.send(pipe.read_to_end(&mut output).map(|_| output))
+        });
+    }
+    receiver
 }
 
 /// Ends the whole process group: gently first, so that Git removes its lock files.
@@ -512,21 +518,44 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// First option of the repository (`local` and `worktree` scopes) that names a program which
-/// local commands would run despite `OVERRIDES`, or that moves the work tree elsewhere.
-/// shortcut: checked on `open` only, so a configuration changed afterwards is seen by the next one.
-fn blocked_option(config: &[u8]) -> Option<String> {
+/// One option that `git config --list -z --show-scope` gives.
+struct Entry {
+    /// Of the repository, and not of the person.
+    own: bool,
+    key: String,
+    section: String,
+    subsection: String,
+    name: String,
+    value: String,
+}
+
+fn entries(config: &[u8]) -> Vec<Entry> {
     let mut fields = config.split(|byte| *byte == 0);
+    let mut found = Vec::new();
     while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
-        if scope != b"local" && scope != b"worktree" {
-            continue;
-        }
         let entry = String::from_utf8_lossy(entry);
         let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
         let (section, rest) = key.split_once('.').unwrap_or((key, ""));
         let (subsection, name) = rest.rsplit_once('.').unwrap_or(("", rest));
-        let section = section.to_ascii_lowercase();
-        let blocked = match (section.as_str(), name.to_ascii_lowercase().as_str()) {
+        found.push(Entry {
+            own: scope == b"local" || scope == b"worktree",
+            key: key.into(),
+            section: section.to_ascii_lowercase(),
+            subsection: subsection.into(),
+            name: name.to_ascii_lowercase(),
+            value: value.into(),
+        });
+    }
+    found
+}
+
+/// First option of the repository (`local` and `worktree` scopes) that names a program which
+/// local commands would run despite `OVERRIDES`, or that moves the work tree elsewhere.
+/// shortcut: checked on `open` only, so a configuration changed afterwards is seen by the next one.
+fn blocked_option(config: &[u8]) -> Option<String> {
+    for entry in entries(config).iter().filter(|entry| entry.own) {
+        let (subsection, value) = (&entry.subsection, entry.value.as_str());
+        let blocked = match (entry.section.as_str(), entry.name.as_str()) {
             ("core", "worktree") => subsection.is_empty(),
             // Git LFS applies these to `lfs.url` too, which would undo the override.
             // Not echoed with its URL, which may carry a token.
@@ -546,7 +575,7 @@ fn blocked_option(config: &[u8]) -> Option<String> {
             _ => false,
         };
         if blocked {
-            return Some(key.to_owned());
+            return Some(entry.key.clone());
         }
     }
     None
