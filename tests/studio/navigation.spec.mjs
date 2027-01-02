@@ -875,6 +875,57 @@ test("reveals a full command on demand and keeps each permission independent", a
   ]);
 });
 
+for (const [name, repeated] of [["a command that is also the title", true], ["a title of any size", false]]) {
+  test(`keeps the answers of a permission in view with ${name}`, async ({ page }) => {
+    const command = `node -e '${"linha do comando\n".repeat(200)}'`;
+    await page.evaluate(([command, repeated]) => {
+      window.permissionRequests = [{
+        title: command,
+        ...(repeated && {
+          description: JSON.stringify({ command: `${command.slice(0, 768)}…`, description: "Contar as linhas", timeout: 600000 }, null, 2),
+          full_command: command,
+        }),
+        options: [
+          { optionId: "always", kind: "allow_always", name: "Yes, and don't ask again" },
+          { optionId: "once", kind: "allow_once", name: "Yes" },
+          { optionId: "no", kind: "reject_once", name: "No" },
+        ],
+      }];
+    }, [command, repeated]);
+    await openDeveloper(page);
+    await prompt(page).fill("Conte as linhas");
+    await prompt(page).press("Enter");
+    const card = page.getByRole("alert").locator("section");
+    const answersInView = async () => {
+      await expect(button(card, "Permitir uma vez")).toBeInViewport({ ratio: 1 });
+      await expect(button(card, "Recusar")).toBeInViewport({ ratio: 1 });
+    };
+    await answersInView();
+    if (repeated) {
+      await expect(card.getByText("Rodar este comando?")).toBeVisible();
+      const details = card.getByRole("group", { name: "Detalhes do pedido" });
+      await expect(details).toHaveCount(2);
+      expect(await details.first().textContent()).toBe(command);
+      await expect(details.last()).toHaveText(/"description": "Contar as linhas",\s+"timeout": 600000/);
+      await expect(card.getByText("Ver comando completo")).toHaveCount(0);
+      await details.first().press("End");
+      await expect.poll(() => details.first().evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1)).toBe(true);
+      await answersInView();
+    }
+    // Nothing of a long request shows below the answers.
+    expect(await card.evaluate((section) => {
+      const end = section.parentElement.getBoundingClientRect().bottom;
+      const answers = section.querySelector(".agent-answers").getBoundingClientRect();
+      return section.parentElement.scrollHeight <= section.parentElement.clientHeight || Math.abs(end - answers.bottom) < 1;
+    })).toBe(true);
+    await card.getByText("Outras opções de permissão").click();
+    await expect(button(card, "Yes, and don't ask again")).toBeVisible();
+    await answersInView();
+    await button(card, "Recusar").click();
+    await expect.poll(() => page.evaluate(() => window.permissionResponses)).toEqual([{ mode: "code", requestId: "permit-1", optionId: "no" }]);
+  });
+}
+
 test("reveals the JavaScript function for one permission without responding to either", async ({ page }) => {
   const source = `() => {\n  const html = "<div>${"x".repeat(5000)}</div>"\n  return html + "última linha"\n}`;
   await page.evaluate((source) => {
