@@ -487,8 +487,17 @@
   overflow-y: auto;
   border-top: 1px solid var(--color-line);
   color: var(--color-warning);
-  background: color-mix(in srgb, var(--color-warning) 8%, var(--color-panel));
   padding: 14px 18px;
+}
+.agent-permissions,
+.agent-permissions .agent-answers {
+  background: color-mix(in srgb, var(--color-warning) 8%, var(--color-panel));
+}
+/* The answers stay in view, however long the request is. */
+.agent-permissions .agent-answers {
+  position: sticky;
+  /* Over the padding of the card, where the text would show. */
+  bottom: -14px;
 }
 .agent-compose {
   flex-shrink: 0;

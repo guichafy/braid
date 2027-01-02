@@ -36,7 +36,7 @@ import {
 import { AgentMarkdown } from "./AgentMarkdown";
 import { ContextPicker } from "./ContextPicker";
 import { ChatHistoryView } from "./ChatHistoryView";
-import { PermissionActions } from "./PermissionActions";
+import { PermissionActions, permissionCard } from "./PermissionActions";
 import { PreviewModal, type PreviewModalPayload } from "./PreviewModal";
 import { CodexSignIn } from "./CodexSignIn";
 import { DevinRepositoryNotice } from "./DevinRepositoryNotice";
@@ -1191,17 +1191,23 @@ export function AgentPanel({
           </div>
           {permissions.length > 0 && (
             <div role="alert" className="agent-permissions braid-scroll space-y-4">
-              {permissions.map((p) => (
+              {permissions.map(permissionCard).map(({ permission: p, details }) => (
                 <section key={p.request_id}>
                   <strong className="flex items-center gap-2">
                     <ShieldAlert />
                     {p.title}
                   </strong>
-                  {p.description && (
-                    <pre className="my-2 max-h-24 overflow-auto text-xs whitespace-pre-wrap">
-                      {p.description}
+                  {details.map((text) => (
+                    <pre
+                      key={text}
+                      role="group"
+                      aria-label="Detalhes do pedido"
+                      tabIndex={0}
+                      className="my-2 max-h-24 overflow-auto text-xs whitespace-pre-wrap wrap-anywhere"
+                    >
+                      {text}
                     </pre>
-                  )}
+                  ))}
                   <PermissionActions
                     permission={p}
                     respond={(optionId) => agent.respond(p.request_id, optionId)}

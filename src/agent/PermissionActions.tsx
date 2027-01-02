@@ -1,8 +1,28 @@
 import { useState } from "react";
 import type { AcpUiEvent, PermissionOption } from "../types";
 
+type Permission = Extract<AcpUiEvent, { eventType: "permission_request" }>;
+
+/** Claude Code names the call with the whole command, which the input repeats. The card shows it once. */
+export function permissionCard(permission: Permission): { permission: Permission; details: string[] } {
+  const { title, description, full_command } = permission;
+  try {
+    const { command, ...rest } = JSON.parse(description ?? "");
+    const start = command.replace(/…$/, "");
+    if (start && title.startsWith(start)) {
+      return {
+        permission: { ...permission, title: "Rodar este comando?", full_command: null },
+        details: [full_command ?? command, ...(Object.keys(rest).length ? [JSON.stringify(rest, null, 2)] : [])],
+      };
+    }
+  } catch {
+    // Not the input of a command.
+  }
+  return { permission, details: description ? [description] : [] };
+}
+
 export function PermissionActions({ permission, respond }: {
-  permission: Extract<AcpUiEvent, { eventType: "permission_request" }>;
+  permission: Permission;
   respond: (optionId: string | null) => Promise<void>;
 }) {
   const [pending, setPending] = useState(false);
@@ -30,18 +50,18 @@ export function PermissionActions({ permission, respond }: {
       className={option.kind === "allow_once" ? "primary" : "text-left"}
       onClick={() => void choose(option.optionId)}
     >
-      {option.kind === "allow_once" && /^allow( once)?$/i.test(option.name)
+      {option.kind === "allow_once" && /^(allow( once)?|yes)$/i.test(option.name)
         ? "Permitir uma vez"
-        : option.kind === "reject_once" && /^(reject|deny)( once)?$/i.test(option.name)
+        : option.kind === "reject_once" && /^((reject|deny)( once)?|no)$/i.test(option.name)
           ? "Recusar"
           : option.name}
     </button>
   );
 
   return (
-    <div className="mt-2 flex flex-wrap gap-1">
+    <>
       {inputs.map(({ label, summary, text }) => text && (
-        <details key={label} className="min-w-0 w-full text-xs text-body">
+        <details key={label} className="mt-1 text-xs text-body">
           <summary className="py-1 font-medium">{summary}</summary>
           <pre
             role="region"
@@ -51,16 +71,18 @@ export function PermissionActions({ permission, respond }: {
           >{text}</pre>
         </details>
       ))}
-      {once.map(action)}
-      {!options.some((o) => o.kind === "reject_once") && (
-        <button disabled={pending} onClick={() => void choose(null)}>Recusar</button>
-      )}
+      <div className="agent-answers flex flex-wrap gap-1 py-1.5">
+        {once.map(action)}
+        {!options.some((o) => o.kind === "reject_once") && (
+          <button disabled={pending} onClick={() => void choose(null)}>Recusar</button>
+        )}
+      </div>
       {other.length > 0 && (
-        <details className="w-full text-body">
+        <details className="text-body">
           <summary className="py-1 text-xs">Outras opções de permissão</summary>
           <div className="flex flex-col items-start gap-1">{other.map(action)}</div>
         </details>
       )}
-    </div>
+    </>
   );
 }
