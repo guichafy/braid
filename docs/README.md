@@ -31,6 +31,7 @@
 - [Objetivo do Braid: do design à operação](superpowers/specs/2026-12-30-objetivo-do-braid-design.md) — rumo do produto, aprovado: tarefas com Git local e GitHub opcional, apresentações, publicação e operação, com a ordem dos quatro projetos e os pontos em aberto.
 - [Fio completo](superpowers/specs/2026-12-30-fio-completo-design.md) — especificação, aprovada, das tarefas com Git local, do GitHub opcional e da publicação no GitHub Pages, em três etapas.
 - [Tarefas com Git local](superpowers/plans/2026-12-30-tarefas-git-local.md) — plano da etapa 1 do fio completo, aprovado, em cinco PRs: Git no projeto, cópia da tarefa, commits por pedido, conclusão na branch local e a visão **Tarefas**.
+- [Tarefas com GitHub](superpowers/plans/2027-01-01-tarefas-github.md) — plano da etapa 2 do fio completo, aprovado, em cinco PRs: conta do GitHub CLI, ligação do projeto, issue, PR e merge da tarefa, a interface e o uso real.
 - [Tema shadcn/ui com escolha guiada e personalização avançada](superpowers/specs/2026-12-26-tema-shadcn-design.md) e [plano de implementação](superpowers/plans/2026-12-26-tema-shadcn.md) — decisões e validação da prévia, escolha e personalização de temas, favoritos e componentes reais.
 - [RFC de colaboração P2P](colaboracao-p2p.md) — proposta de sincronização de operações entre editores.
 

@@ -1,7 +1,7 @@
 # Fio completo: tarefas, Git local, GitHub e publicação
 
 - **Data:** 30/12/2026
-- **Situação:** aprovada em 30/12/2026. A [etapa 1](#etapas) está pronta desde 31/12/2026, com [algumas diferenças](#o-que-mudou-na-etapa-1). As etapas 2 e 3 não começaram.
+- **Situação:** aprovada em 30/12/2026. A [etapa 1](#etapas) está pronta desde 31/12/2026, com [algumas diferenças](#o-que-mudou-na-etapa-1). A etapa 2 tem um [plano aprovado](../plans/2027-01-01-tarefas-github.md), só com o login pelo GitHub CLI. A etapa 3 não começou.
 - **Parte de:** [Objetivo do Braid](2026-12-30-objetivo-do-braid-design.md), do qual este é o projeto 1.
 - **Entrega:** [três etapas](#etapas), cada uma útil sozinha, com plano e PRs próprios.
 
