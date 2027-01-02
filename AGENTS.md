@@ -74,10 +74,10 @@ Consulte a skill correspondente antes de editar.
 | Harness (`AGENTS.md`, skills, hooks, IPC/MCP) | `pnpm check:harness` |
 | Build/tipos · TS puro · UI Studio | `pnpm build` · `pnpm test` · `pnpm test:studio` |
 | Rust · `.fig` · serviços locais | `pnpm test:rust` · `pnpm test:figma` · `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored` |
-| Chrome/CDP · Fast Refresh *(fora do CI e seletor)* | `pnpm test:browser` · `pnpm test:fast-refresh` |
+| Chrome/CDP · Fast Refresh · Adaptadores ACP *(fora do CI e seletor)* | `pnpm test:browser` · `pnpm test:fast-refresh` · `pnpm test:agents` |
 | Apps gerados · Semgrep *(cobertos no CI)* | `pnpm test:template` · `pnpm test:semgrep` e `pnpm lint:semgrep` |
 
-Rode a integração real ao alterar Chrome ou Fast Refresh; rode `pnpm test:compat` só sob pedido. Pré-requisitos em [testes-e-qualidade.md](docs/testes-e-qualidade.md) e hooks em [`.agents/hooks.json`](.agents/hooks.json).
+Rode a integração real ao alterar Chrome, Fast Refresh, a sessão ACP ou a versão de um adaptador; rode `pnpm test:compat` só sob pedido. Pré-requisitos em [testes-e-qualidade.md](docs/testes-e-qualidade.md) e hooks em [`.agents/hooks.json`](.agents/hooks.json).
 
 ```bash
 # Isolar testes por nome

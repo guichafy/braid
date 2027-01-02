@@ -50,7 +50,7 @@ Use o clipe junto ao arquivo para anexá-lo. O clipe do campo de mensagem inclui
 
 ### Cancelar ou retomar
 
-Use **Gerenciar pedido** para confirmar o cancelamento. O Braid mantém o que já foi alterado. Em caso de perda de conexão, volte ao agente do pedido e use **Verificar execução**. Se ele ainda estiver trabalhando, aguarde. Quando a execução terminar, revise o pedido e escolha **Retomar pedido** para enviar outra solicitação, ou volte ao chat. A retomada preserva o texto que você estava escrevendo. Se os dados originais do anexo já saíram da memória, faça um novo pedido e escolha o contexto de novo.
+Use **Gerenciar pedido** para confirmar o cancelamento. O Braid mantém o que já foi alterado. Em caso de perda de conexão, volte ao agente do pedido e use **Verificar execução**. Se ele ainda estiver trabalhando, aguarde. Quando a execução terminar, revise o pedido e escolha **Retomar pedido** para enviar outra solicitação, ou volte ao chat. A retomada preserva o texto que você estava escrevendo. Se os dados originais do anexo ou as imagens já saíram da memória, faça um novo pedido e escolha o contexto de novo.
 
 ### Execução e commits
 
