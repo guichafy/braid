@@ -1136,7 +1136,7 @@ pub(in crate::design_systems) mod tests {
             let trust = AdapterTrustStore::with_path(self.agent.folder.path().join("trust.json"));
             let devin = crate::acp::devin_repository::inspect(&self.repo).unwrap();
             let accepted = devin.map(|found| found.hash);
-            let session = crate::connect(&self.state, mode, accepted, &trust, emit).await.unwrap();
+            let session = crate::connect(&self.state, mode, accepted, None, &trust, emit).await.unwrap();
             let errors = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|event| match event {
                 AcpUiEvent::Error { message } => Some(message),
                 _ => None,
@@ -1163,6 +1163,7 @@ pub(in crate::design_systems) mod tests {
                 &self.state,
                 mode,
                 text,
+                Vec::new(),
                 doc,
                 node,
                 None,
@@ -1682,6 +1683,7 @@ pub(in crate::design_systems) mod tests {
                 &screen.state,
                 Mode::Code,
                 text,
+                Vec::new(),
                 None,
                 None,
                 None,
@@ -1815,6 +1817,7 @@ pub(in crate::design_systems) mod tests {
                     &screen.state,
                     Mode::Code,
                     "Implemente".into(),
+                    Vec::new(),
                     doc,
                     node,
                     None,

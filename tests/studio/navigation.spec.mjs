@@ -1048,7 +1048,7 @@ test("navigates a local site without a frame and prepares a DevTools review", as
   const home = "http://localhost:5173/";
   const products = home + "produtos";
   const share = browser.getByRole("checkbox", { name: /Compartilhar/ });
-  const warning = browser.getByText(/sem o contexto anterior/);
+  const warning = browser.getByText(/a sessão atual de Tarefas é encerrada/);
   await expect(share).toBeChecked();
   await expect(warning).toBeInViewport();
   await share.uncheck();

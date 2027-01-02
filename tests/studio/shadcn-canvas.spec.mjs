@@ -715,9 +715,18 @@ test("searches closed groups in Code, distinguishes icons and attaches only the 
   await expect.poll(() => page.evaluate(() => window.prompts.at(-1))).toMatchObject({
     mode: "code", attachFrameDocId: "doc-lib", attachFrameNodeId: "set:checkbox",
   });
-  await expect(trigger).toBeDisabled();
-  await page.evaluate(() => window.finishReply());
-  await expect(trigger).toBeEnabled();
+  // The next request can be about another one, and waits with it.
+  await trigger.click();
+  await search.fill("check-circle");
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  await expect(trigger).toContainText("check-circle-2");
+  await prompt.fill("E este ícone");
+  await prompt.press("Enter");
+  await expect(chat.getByRole("region", { name: "Fila de pedidos" })).toContainText("E este ícone");
+  await page.evaluate(() => { window.replyHold = null; window.finishReply(); });
+  await expect.poll(() => page.evaluate(() => window.prompts.at(-1))).toMatchObject({ prompt: "E este ícone", attachFrameDocId: "doc-lib" });
+  expect(await page.evaluate(() => window.prompts.at(-1).attachFrameNodeId)).not.toBe("set:checkbox");
   expect(await page.pageErrors()).toEqual([]);
 });
 

@@ -142,7 +142,7 @@ async fn sign_in(
         lines: BufReader::new(stdout).lines(),
     });
 
-    let started = adapter.ask(1, "initialize", initialize_params(false));
+    let started = adapter.ask(1, "initialize", initialize_params(false, false));
     let started = timeout(START_LIMIT, started).await;
     started.ok().flatten().ok_or_else(not_started)?;
     // Codex has read its files. The wait is long, and another session can start meanwhile: it writes the same

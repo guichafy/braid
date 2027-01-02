@@ -658,7 +658,7 @@ export function SettingsDialog({
                   <p className="font-medium text-warning">Ao trocar de repositório, a permissão volta a Manual.</p>
                 )}
                 {permissions.permissionMode !== initial.permissionMode && (
-                  <p>Alterar só o modo mantém a página e o histórico visíveis. O próximo pedido de cada chat inicia uma nova sessão sem o contexto anterior.</p>
+                  <p>Alterar só o modo mantém a página e o histórico visíveis. No próximo pedido de cada chat, o agente se reconecta com o novo modo e continua a conversa.</p>
                 )}
               </>
             ) : provider === "custom" ? (

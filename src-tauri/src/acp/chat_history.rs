@@ -3,6 +3,7 @@
 //! keyed by canonical repository SHA-256 so chat logs stay private to this
 //! machine and never pollute the user's repository.
 
+use crate::acp::resume::Resume;
 use crate::acp::turn::Mode;
 use crate::error::{AppError, AppResult};
 use crate::ManagedAppState;
@@ -59,6 +60,12 @@ pub struct ChatTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<u64>,
     pub request: String,
+    /// What the person wrote to the agent during the request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steers: Vec<String>,
+    /// How many images went with the request. They are not kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_kind: Option<String>,
     #[serde(default)]
@@ -89,6 +96,9 @@ pub struct ChatThread {
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_kind: Option<String>,
+    /// The session of the agent, to go on with the whole conversation and not with its summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Resume>,
     #[serde(default)]
     pub turns: Vec<ChatTurn>,
 }
@@ -186,6 +196,9 @@ fn sanitize_thread(mut thread: ChatThread) -> AppResult<ChatThread> {
         // Enforce strict Canvas vs Code separation on every persisted turn.
         turn.mode = mode;
         turn.request = truncate_bytes(&turn.request, MAX_REQUEST_BYTES);
+        for text in &mut turn.steers {
+            *text = truncate_bytes(text, MAX_REQUEST_BYTES);
+        }
         turn.response = truncate_bytes(&turn.response, MAX_RESPONSE_BYTES);
         if let Some(err) = &mut turn.error {
             *err = truncate_bytes(err, 8 * 1024);
@@ -217,6 +230,7 @@ fn sanitize_thread(mut thread: ChatThread) -> AppResult<ChatThread> {
         }
     }
 
+    thread.session = thread.session.filter(Resume::is_valid);
     Ok(thread)
 }
 
@@ -469,6 +483,8 @@ mod tests {
             mode,
             sent_at: Some(1234),
             request: request.into(),
+            steers: vec!["Use azul".into()],
+            images: Some(2),
             task_kind: None,
             target: Some(ChatTarget {
                 doc_id: "doc-1".into(),
@@ -530,6 +546,7 @@ mod tests {
             created_at: now - Duration::minutes(5),
             updated_at: now - Duration::minutes(5),
             task_kind: Some("tokens_suggest".into()),
+            session: Some(Resume { id: "../another".into(), key: "digest".into() }),
             turns: vec![sample_turn(
                 Mode::Code, // must be coerced to Mode::Design
                 "Crie uma tela de login com o Design System",
@@ -543,6 +560,7 @@ mod tests {
             created_at: now,
             updated_at: now,
             task_kind: Some("tokens_configure".into()),
+            session: Some(Resume { id: "session-1".into(), key: "digest".into() }),
             turns: vec![sample_turn(
                 Mode::Code,
                 "Implemente a tela de login em React",
@@ -575,6 +593,7 @@ mod tests {
         let loaded_design = design_a.load("chat-design-1").unwrap();
         assert_eq!(loaded_design.turns[0].sent_at, Some(1234));
         assert_eq!(loaded_design.turns[0].mode, Mode::Design);
+        assert_eq!(loaded_design.session, None);
 
         let loaded_code = code_a.load("chat-code-1").unwrap();
         let res = loaded_code.turns[0].result.as_ref().unwrap();
@@ -588,7 +607,13 @@ mod tests {
 
         let renamed = code_a.rename("chat-code-1", "  Login   v2  ").unwrap();
         assert_eq!(renamed.title, "Login v2");
-        assert_eq!(code_a.load("chat-code-1").unwrap().title, "Login v2");
+        let loaded = code_a.load("chat-code-1").unwrap();
+        assert_eq!(loaded.title, "Login v2");
+        assert_eq!(loaded.session.unwrap().id, "session-1");
+        assert_eq!((loaded.turns[0].steers.as_slice(), loaded.turns[0].images), (&["Use azul".to_owned()][..], Some(2)));
+        // One from before these fields existed.
+        let old = serde_json::from_value::<ChatTurn>(json!({"id": "1", "mode": "code", "request": "a"})).unwrap();
+        assert!(old.steers.is_empty() && old.images.is_none());
 
         code_a.delete("chat-code-1").unwrap();
         assert!(code_a.list().unwrap().is_empty());

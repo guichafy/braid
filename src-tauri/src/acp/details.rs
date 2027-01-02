@@ -12,6 +12,9 @@ pub struct SessionDetails {
     pub usage: Option<Usage>,
     pub commands: Option<Vec<Command>>,
     pub plugins: Option<Vec<Plugin>>,
+    /// How much of the account is used. `None` until the agent tells.
+    #[serde(default)]
+    pub quota: Option<Vec<Pool>>,
     pub capabilities: Vec<String>,
     pub mcp_tools: Vec<String>,
     /// What `commands` cannot say by itself. Set it before the first change.
@@ -51,6 +54,41 @@ pub struct Choice {
 pub struct Usage {
     used: u64,
     size: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Pool {
+    label: Option<String>,
+    meters: Vec<Meter>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meter {
+    label: Option<String>,
+    used_percent: Option<f64>,
+    remaining: Option<f64>,
+    unit: Option<String>,
+    resets_at: Option<String>,
+    status: Option<String>,
+}
+
+/// The answer to `quota/status`, which has nothing about the account besides its limits. `None` when it has none.
+pub(super) fn quota(status: &Value) -> Option<Vec<Pool>> {
+    let meter = |meter: &Value| Meter {
+        label: label(&meter["label"]),
+        used_percent: meter["usedPercent"].as_f64(),
+        remaining: meter["remaining"].as_f64(),
+        unit: label(&meter["unit"]),
+        resets_at: label(&meter["resetsAt"]),
+        status: label(&meter["status"]),
+    };
+    let pools = items(&status["pools"]).take(32).map(|pool| Pool {
+        label: label(&pool["label"]),
+        meters: items(&pool["meters"]).take(32).map(meter).collect(),
+    });
+    let pools: Vec<_> = pools.filter(|pool| !pool.meters.is_empty()).collect();
+    (!pools.is_empty()).then_some(pools)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -215,7 +253,11 @@ fn capabilities(value: &Value, prefix: &str, output: &mut Vec<String>) {
 impl SessionDetails {
     /// MCP servers over HTTP.
     pub(crate) fn takes_remote_servers(&self) -> bool {
-        self.capabilities.iter().any(|it| it == "mcpCapabilities.http")
+        self.has("mcpCapabilities.http")
+    }
+
+    pub(super) fn has(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|it| it == capability)
     }
 
     pub(super) fn new(init: &Value, session: &Value) -> Self {

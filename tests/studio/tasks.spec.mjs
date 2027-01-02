@@ -774,6 +774,43 @@ test("reopening a task restores its timeline but only the selected agent receive
   expect(sent.historyContext).not.toMatch(/Alinhe a marca|Ajuste a data/);
 });
 
+test("the presentation of a reopened task goes on in its session, in sight while the agent works", async ({ page }) => {
+  await page.evaluate(() => { window.agentResumes = true; });
+  const agent = page.getByRole("combobox", { name: "Agente do pedido" });
+  const slides = page.getByRole("region", { name: "Chat de Apresentação" });
+  await toTasks(page);
+  await row(page, "Corrigir login").click();
+  await agent.selectOption("presentation");
+  await ask(slides, "Crie a capa");
+  await back(page).click();
+  await row(page, "Filtro de datas").click();
+  await back(page).click();
+  await row(page, "Corrigir login").click();
+  await agent.selectOption("presentation");
+  await page.evaluate(() => { window.replyHold = new Promise((resolve) => { window.reply = resolve; }); });
+  const field = slides.getByRole("textbox", { name: "Pedido ao agente" });
+  await field.fill("Mude o título");
+  await field.press("Enter");
+  await expect(turn(slides, "Mude o título")).toContainText("Resposta de presentation");
+  expect((await read(page, "connectRequests")).at(-1)).toMatchObject({ mode: "presentation", resume: { id: "presentation-1", key: "key-presentation" } });
+  expect((await read(page, "prompts")).at(-1).historyContext ?? null).toBeNull();
+  await page.evaluate(() => window.reply());
+  await expect(turn(slides, "Mude o título")).toContainText("Concluído");
+
+  // Also in a new session, which takes the summary.
+  await page.evaluate(() => {
+    window.agentSessions = [];
+    window.endSession("presentation");
+    window.replyHold = new Promise((resolve) => { window.reply = resolve; });
+  });
+  await field.fill("Troque a cor");
+  await field.press("Enter");
+  await expect(turn(slides, "Troque a cor")).toContainText("Resposta de presentation");
+  expect((await read(page, "prompts")).at(-1).historyContext).toContain("Crie a capa");
+  await page.evaluate(() => window.reply());
+  await expect(turn(slides, "Troque a cor")).toContainText("Concluído");
+});
+
 test("nothing is sent while a task opens", async ({ page }) => {
   await toTasks(page);
   const opening = await holdAnswer(page, "open_task");

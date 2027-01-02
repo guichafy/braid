@@ -18,6 +18,7 @@ export interface Attachment {
 
 type Workspace = Pick<WorkspaceSnapshot, "targetRepoPath" | "documents">;
 type ReadFile = (path: string) => Promise<string>;
+export type Prepared = { request: string; privateContext?: string };
 
 export const CONTEXT_HEADER = "\n\nContexto anexado ao pedido\n";
 export const messageOnly = (request: string) => request.split(CONTEXT_HEADER)[0];
@@ -82,7 +83,7 @@ export function addContext(items: Attachment[], item: Attachment) {
 }
 
 /** Only the receipt belongs in the stored turn. Keep the chosen bytes in memory for the agent handling it. */
-export async function prepareContext(request: string, items: Attachment[], workspace: Workspace, read: ReadFile) {
+export async function prepareContext(request: string, items: Attachment[], workspace: Workspace, read: ReadFile): Promise<Prepared> {
   if (!items.length) return { request };
   const selected = await Promise.all(items.map(item =>
     item.version === "attach" ? item : captureContext(item.source, workspace, read)));

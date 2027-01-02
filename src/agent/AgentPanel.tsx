@@ -16,14 +16,18 @@ import {
   FolderGit2,
   GitBranchPlus,
   History,
+  ImagePlus,
   Layers,
   Link2,
+  ListPlus,
   LoaderCircle,
   MessageSquare,
   MessageSquarePlus,
   Presentation,
   Forward,
+  Navigation,
   Paintbrush,
+  Pencil,
   Plug,
   ScanEye,
   Settings2,
@@ -38,10 +42,12 @@ import {
 } from "lucide-react";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { RequestAttachments } from "./RequestAttachments";
-import { addContext, captureContext, messageOnly, prepareContext, type Attachment, type ContextSource } from "./requestContext";
+import { addContext, captureContext, messageOnly, prepareContext, type Attachment, type ContextSource, type Prepared } from "./requestContext";
 import { ContextPicker } from "./ContextPicker";
 import { ChatHistoryView } from "./ChatHistoryView";
 import { PermissionActions, permissionCard } from "./PermissionActions";
+import { QuestionCard } from "./QuestionCard";
+import { addImages, countImages, IMAGE_TYPES, imageUrl } from "./images";
 import { PreviewModal, type PreviewModalPayload } from "./PreviewModal";
 import { CodexSignIn } from "./CodexSignIn";
 import { DevinRepositoryNotice } from "./DevinRepositoryNotice";
@@ -53,14 +59,15 @@ import { Elapsed } from "./Elapsed";
 import { ContextSuggestions } from "./tasks/ContextSuggestions";
 import { RequestCommitCard } from "./tasks/RequestCommitCard";
 import type { TaskController } from "./tasks/useTasks";
+import { plainError } from "./runProject";
 import { artifacts, CONTINUE_REQUEST, NO_ANSWER, type Turn } from "./turn";
-import type { AgentController } from "./useAgent";
+import { joinTexts, type AgentController, type QueuedRequest } from "./useAgent";
 import { hasPrototype } from "../lib/prototype";
 import { api } from "../lib/tauri";
 import { findLayer } from "../lib/layerTree";
 import { contextSuggestions, fileIn, IN_TASK } from "../lib/tasks";
 import { extractTokenProposal } from "../lib/tokenConfig";
-import type { AgentTaskKind, DesignIRDocument, FigNode, ProjectSkill, WorkspaceSnapshot } from "../types";
+import type { AgentTaskKind, DesignIRDocument, FigNode, ProjectSkill, PromptImage, WorkspaceSnapshot } from "../types";
 import "./agent.css";
 import { ComparisonDetails, makeReference, selectionSize, visualChange } from "./visualReview";
 
@@ -186,6 +193,7 @@ function OtherTurn({ turn, recipient, notify }: { turn: Turn; recipient: string;
           onClick={() => share(messageOnly(turn.request))}><Forward /></button>
       </div>
       <p className="whitespace-pre-wrap wrap-anywhere">{turn.request}</p>
+      {turn.steers?.map((text, index) => <p key={index} className="whitespace-pre-wrap wrap-anywhere text-muted">Durante o pedido · {text}</p>)}
       {turn.response && <>
         <div className="flex items-center gap-1 text-xs font-medium">
           <AgentTag mode={turn.mode} />
@@ -255,9 +263,16 @@ function TurnMessage({
         <small>
           <AgentTag mode={turn.mode} />
           {turn.target && " · " + turn.target.name}
+          {!!turn.images && " · " + countImages(turn.images)}
         </small>
         {turn.request}
       </button>
+      {turn.steers?.map((text, index) => (
+        <div key={index} className="agent-question mt-1">
+          <small><Navigation /> Durante o pedido</small>
+          {text}
+        </div>
+      ))}
       <h3>
         <Bot />
         {turn.mock ? "Simulador" : name} · {agentLabel(turn.mode)}
@@ -487,6 +502,9 @@ export function AgentPanel({
     turns,
     session,
     permissions,
+    questions,
+    asks,
+    queue,
     logs,
     phase,
     thinking,
@@ -523,6 +541,10 @@ export function AgentPanel({
   // What a text prepared by the app asks for, until it is sent or its draft is discarded.
   const [appAttach, setAppAttach] = useState<{ attach: boolean; layer: string | null } | null>(null);
   const [pendingTaskKind, setPendingTaskKind] = useState<AgentTaskKind>(kept?.taskKind ?? "general");
+  const [images, setImages] = useState<PromptImage[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
+  // Before the connection nobody knows, and the request that cannot go tells why.
+  const takesImages = !session.connected || session.details.capabilities.includes("promptCapabilities.image");
   useEffect(() => {
     // Nothing was written here yet, so there is nothing to keep. An erased text is kept.
     if (!targetRepoPath || (!draft && !agent.unsent.has(targetRepoPath))) return;
@@ -631,7 +653,7 @@ export function AgentPanel({
       log.scrollTop = !turns.length ? 0 : follow.current ? log.scrollHeight : scrollTop.current;
     }
     // The card of a request grows when the task is read again.
-  }, [turns, tab, permissions, visible, tasks.current]);
+  }, [turns, tab, permissions, questions, visible, tasks.current]);
 
   const started = turns.length > 0;
   useEffect(() => {
@@ -689,8 +711,14 @@ export function AgentPanel({
     if (reconnection === "waiting" && !wait) void agent.startReconnection();
   }, [reconnection, wait]);
   useEffect(() => {
-    if (permissions.length) setTab("chat");
-  }, [permissions]);
+    if (asks) setTab("chat");
+  }, [permissions, questions]);
+  useEffect(() => {
+    const next = queue[0];
+    if (!next || agent.queuePaused || agent.needsVerification || wait || reconnection === "waiting" || reconnection === "connecting" || lacksMcp(next.taskKind)) return;
+    follow.current = true;
+    void sendNext(next);
+  });
 
   async function updateSkills(action: Promise<ProjectSkill[]>) {
     try {
@@ -706,18 +734,30 @@ export function AgentPanel({
     if (turns.length || activeChatId) {
       await agent.startNewChat();
     }
+    setAttachments([]);
+    unloadQueue();
     follow.current = true;
     setPendingTaskKind("general");
-    setAttachments([]);
     setPresets(false);
     setContext(false);
     returnToChat();
   }
 
+  /** What waits is about the conversation that the person leaves, so it goes back to them. */
+  function unloadQueue() {
+    const items = agent.takeQueue();
+    if (!items.length) return;
+    setDraft((text) => joinTexts(text, ...items.map((item) => item.text)));
+    setImages((current) => [...current, ...items.flatMap((item) => item.images)]);
+    setAttachments((current) => items.flatMap((item) => item.attachments).reduce(addContext, current));
+  }
+
   async function handleSelectChat(chatId: string) {
+    const another = chatId !== activeChatId;
     const ok = await agent.selectChat(chatId);
     if (ok) {
       setAttachments([]);
+      if (another) unloadQueue();
       follow.current = true;
       setPresets(false);
       setContext(false);
@@ -785,20 +825,54 @@ export function AgentPanel({
     return () => window.removeEventListener("braid:attach-context", onAttach);
   }, [visible]);
 
-  async function send() {
-    if (!draft.trim() || locked || sendBlock || needsMcp) return;
-    let reference;
-    let prepared: Awaited<ReturnType<typeof prepareContext>> = { request: draft.trim() };
+  // Nothing that goes with the draft can be left behind: only its text reaches the request in progress.
+  const canSteer = !!session.steering && phase === "working" && !images.length && !attachments.length && pendingTaskKind === "general" &&
+    (!attach || !target || (last?.target?.docId === target.docId && last.target.nodeId === target.nodeId));
+  const canSend = !!draft.trim() && !sendBlock && !needsMcp && !preparing && (busy || !locked);
+
+  function clearDraft() {
+    setPresets(false);
+    setContext(false);
+    setPendingTaskKind("general");
+    setDraft("");
+    setImages([]);
+    setAttachments([]);
+    setAppAttach(null);
+  }
+
+  /** While the agent works, the draft goes to the request in progress or to the queue. */
+  async function send(later = false) {
+    if (!canSend) return;
     const start = generation.current;
+    const text = draft.trim();
+    const confirms = agent.access.confirm && !agent.access.readOnly && pendingTaskKind !== "tokens_suggest";
+    const kind: AgentTaskKind = pendingTaskKind === "multi_pass" && !tokensContext ? "multi_pass"
+      : (design && pendingTaskKind !== "tokens_suggest") || pendingTaskKind === "multi_pass" ? "general" : pendingTaskKind;
+    let reference;
     try {
-      if (agent.access.confirm && !agent.access.readOnly && pendingTaskKind !== "tokens_suggest") {
+      reference = attach ? referenceFor(pendingTaskKind) : undefined;
+    } catch (error) {
+      return notify(String(error));
+    }
+    const item = { text, target: attach ? target : null, reference, taskKind: kind, images, attachments };
+    follow.current = true;
+    if (busy && canSteer && !later) {
+      clearDraft();
+      if (await agent.steer(text)) return;
+      if (!confirms || await agent.confirmSend()) agent.enqueue(item);
+      else setDraft((current) => joinTexts(text, current));
+      return;
+    }
+    let prepared: Prepared = { request: text };
+    try {
+      if (confirms) {
         setPreparing(true);
         if (!await agent.confirmSend() || generation.current !== start) return;
       }
-      reference = attach ? referenceFor(pendingTaskKind) : undefined;
-      if (attachments.length) {
+      // One of the queue is read when its turn comes.
+      if (!busy && attachments.length) {
         setPreparing(true);
-        prepared = await prepareContext(prepared.request, attachments, workspace, api.readRepositoryFile);
+        prepared = await prepareContext(text, attachments, workspace, api.readRepositoryFile);
         if (generation.current !== start) return;
       }
     } catch (error) {
@@ -807,16 +881,49 @@ export function AgentPanel({
     } finally {
       if (generation.current === start) setPreparing(false);
     }
-    follow.current = true;
-    setPresets(false);
-    setContext(false);
-    const kind = pendingTaskKind === "multi_pass" && !tokensContext ? "multi_pass"
-      : (design && pendingTaskKind !== "tokens_suggest") || pendingTaskKind === "multi_pass" ? "general" : pendingTaskKind;
-    setPendingTaskKind("general");
-    void agent.send(prepared.request, attach ? target : null, mock, reference, kind, prepared.privateContext, false, true);
-    setAttachments([]);
-    setDraft("");
-    setAppAttach(null);
+    clearDraft();
+    if (busy) return agent.enqueue(item);
+    void agent.send(prepared.request, item.target, mock, reference, kind, { privateContext: prepared.privateContext, images, confirmed: true });
+  }
+
+  /** The person may have asked for what the attachments have now, and not when they were chosen. */
+  async function sendNext(item: QueuedRequest) {
+    if (!item.attachments.length) return agent.sendNext(item, mock, { request: item.text });
+    const start = generation.current;
+    setPreparing(true);
+    try {
+      const prepared = await prepareContext(item.text, item.attachments, workspace, api.readRepositoryFile);
+      if (generation.current === start) agent.sendNext(item, mock, prepared);
+    } catch (error) {
+      if (generation.current !== start) return;
+      notify(String(error));
+      agent.pauseQueue();
+    } finally {
+      if (generation.current === start) setPreparing(false);
+    }
+  }
+
+  function editQueued(item: QueuedRequest) {
+    agent.unqueue(item.id);
+    setPendingTaskKind(item.taskKind);
+    if (item.target) {
+      const { docId: doc, nodeId } = item.target;
+      if (doc !== docId || nodeId !== node?.id) onSelect(doc, nodeId);
+      setAttach(true, doc, nodeId);
+    }
+    setImages((current) => [...current, ...item.images]);
+    setAttachments((current) => item.attachments.reduce(addContext, current));
+    show(joinTexts(draft, item.text), "end");
+  }
+
+  async function attachImages(files: File[]) {
+    try {
+      if (!takesImages) throw new Error("Este agente não recebe imagens.");
+      const next = await addImages(images, files);
+      setImages(next);
+    } catch (error) {
+      notify(plainError(error));
+    }
   }
 
   const tokenChoices = useMemo(() => {
@@ -960,7 +1067,7 @@ export function AgentPanel({
     (input.current ?? header.current?.querySelector<HTMLElement>('[aria-pressed="true"]'))?.focus();
   }
 
-  const chatTurns = !timeline ? turns : last?.sentAt && !needsHistoryContext && last.id === timeline.at(-1)?.id ? [last] : [];
+  const chatTurns = !timeline ? turns : last?.sentAt && (agent.activeTurnId === last.id || !needsHistoryContext) && last.id === timeline.at(-1)?.id ? [last] : [];
   function renderTurn(turn: Turn) {
     if (turn.mode !== mode) {
       return <OtherTurn key={turn.id} turn={turn} recipient={agentLabel(mode)} notify={notify} />;
@@ -1319,8 +1426,9 @@ export function AgentPanel({
             )}
             {needsHistoryContext && !timeline && turns.length > 0 && !busy && (
               <p className="chat-reopened-note" role="status">
-                Conversa recuperada do histórico · Ao enviar, o agente inicia uma nova sessão com o
-                resumo das mensagens anteriores.
+                {agent.resumable
+                  ? "Conversa recuperada do histórico · Ao enviar, o agente retoma a sessão dela ou, se não puder, recebe o resumo das mensagens anteriores."
+                  : "Conversa recuperada do histórico · Ao enviar, o agente inicia uma nova sessão com o resumo das mensagens anteriores."}
               </p>
             )}
             {busy && (
@@ -1328,6 +1436,8 @@ export function AgentPanel({
                 <LoaderCircle className="animate-spin" />
                 <span role="status">{permissions.length
                   ? "Aguardando permissão"
+                  : questions.length
+                  ? "Aguardando sua resposta"
                   : phase === "connecting"
                     ? "Conectando…"
                     : phase === "installing"
@@ -1341,7 +1451,7 @@ export function AgentPanel({
               </div>
             )}
           </div>
-          {permissions.length > 0 && (
+          {asks > 0 && (
             <div role="alert" className="agent-permissions braid-scroll space-y-4">
               {permissions.map(permissionCard).map(({ permission: p, details }) => (
                 <section key={p.request_id}>
@@ -1365,6 +1475,13 @@ export function AgentPanel({
                     respond={(optionId) => agent.respond(p.request_id, optionId)}
                   />
                 </section>
+              ))}
+              {questions.map((question) => (
+                <QuestionCard
+                  key={question.request_id}
+                  question={question}
+                  answer={(value) => agent.answer(question.request_id, value)}
+                />
               ))}
             </div>
           )}
@@ -1400,7 +1517,7 @@ export function AgentPanel({
                 docId={docId}
                 frame={frame}
                 selection={node}
-                disabled={locked || !visible}
+                disabled={busyElsewhere || !visible}
                 onSelect={(doc, id) => {
                   if (doc !== docId || id !== node?.id) onSelect(doc, id);
                   if (pendingTaskKind !== "design_diff") setAttach(true, doc, id);
@@ -1419,12 +1536,35 @@ export function AgentPanel({
               <label title="Incluir a IR da seleção no pedido. O MCP é configurado separadamente.">
                 <input
                   type="checkbox"
-                  disabled={!target || locked || pendingTaskKind === "design_diff"}
+                  disabled={!target || busyElsewhere || pendingTaskKind === "design_diff"}
                   checked={attach && !!target}
                   onChange={(e) => setAttach(e.target.checked)}
                 />
                 Anexar
               </label>
+              <button
+                type="button"
+                title={takesImages ? "Anexar imagem" : "Este agente não recebe imagens"}
+                disabled={!takesImages}
+                onClick={() => picker.current?.click()}
+              >
+                <ImagePlus />
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                hidden
+                multiple
+                aria-label="Anexar imagem"
+                accept={IMAGE_TYPES.join(",")}
+                disabled={!takesImages}
+                onChange={(e) => {
+                  const files = [...(e.target.files ?? [])];
+                  // The same file can be chosen again.
+                  e.target.value = "";
+                  void attachImages(files);
+                }}
+              />
               {prototyped && (
                 <div className="agent-reach">
                   <label title="Fluxos e ligações do protótipo que o agente recebe e pode ler neste pedido">
@@ -1547,10 +1687,48 @@ export function AgentPanel({
                 <button type="button" className="text-accent" onClick={() => setPendingTaskKind("general")}>Remover etapas</button>
               </div>
             )}
+            {queue.length > 0 && (
+              <section aria-label="Fila de pedidos" className="agent-queue">
+                {agent.queuePaused && !busy && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span role="status">Fila pausada: o último pedido não terminou.</span>
+                    <button type="button" className="text-accent disabled:opacity-50" disabled={agent.needsVerification} onClick={agent.resumeQueue}>Continuar</button>
+                  </div>
+                )}
+                <ul className="braid-scroll max-h-28 overflow-y-auto">
+                  {queue.map((item) => (
+                    <li key={item.id} className="flex items-center gap-1">
+                      <span className="min-w-0 flex-1 truncate" title={item.text}>
+                        {item.text}
+                        {item.images.length > 0 && <span className="text-muted"> · {countImages(item.images.length)}</span>}
+                        {item.attachments.length > 0 && <span className="text-muted"> · {item.attachments.length} {item.attachments.length === 1 ? "anexo" : "anexos"}</span>}
+                      </span>
+                      {session.steering && phase === "working" && !item.target && !item.images.length && !item.attachments.length && (
+                        <button type="button" aria-label="Orientar agora" title="Orientar agora: o agente lê durante o pedido atual"
+                          onClick={() => void agent.steerQueued(item)}><Navigation /></button>
+                      )}
+                      <button type="button" aria-label="Editar" title="Editar" onClick={() => editQueued(item)}><Pencil /></button>
+                      <button type="button" aria-label="Remover" title="Remover da fila" onClick={() => agent.unqueue(item.id)}><X /></button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <div className="agent-input">
               {!!attachments.length && (
                 <RequestAttachments items={attachments} workspace={workspace} agent={agentLabel(mode)}
                   disabled={preparing} change={setAttachments} />
+              )}
+              {images.length > 0 && (
+                <ul aria-label="Imagens do pedido" className="flex flex-wrap gap-1.5 px-2 pt-2">
+                  {images.map((image, index) => (
+                    <li key={index} className="relative">
+                      <img src={imageUrl(image)} alt={`Imagem ${index + 1}`} className="size-12 rounded-md border border-line object-cover" />
+                      <button type="button" aria-label={`Retirar imagem ${index + 1}`} title="Retirar imagem"
+                        className="agent-image-remove" onClick={() => setImages(images.filter((it) => it !== image))}><X /></button>
+                    </li>
+                  ))}
+                </ul>
               )}
               <textarea
                 rows={1}
@@ -1576,8 +1754,15 @@ export function AgentPanel({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    send();
+                    void send();
                   }
+                }}
+                onPaste={(e) => {
+                  // An app can copy its text together with a picture of it.
+                  const files = [...e.clipboardData.files].filter((file) => file.type.startsWith("image/"));
+                  if (!files.length || e.clipboardData.getData("text/plain")) return;
+                  e.preventDefault();
+                  void attachImages(files);
                 }}
               />
               <div className="agent-input-tools">
@@ -1612,19 +1797,31 @@ export function AgentPanel({
                   <WandSparkles />
                 </button>
                 {busy ? (
-                  <button
-                    className="primary ml-auto"
-                    aria-label="Cancelar"
-                    disabled={phase !== "working" && phase !== "installing"}
-                    onClick={agent.requestCancel}
-                  >
-                    <Square />
-                  </button>
+                  <span className="ml-auto flex gap-1">
+                    {canSend && canSteer && (
+                      <button aria-label="Orientar agora" title="Orientar agora: o agente lê durante o pedido atual · Enter" onClick={() => void send()}>
+                        <Navigation />
+                      </button>
+                    )}
+                    {canSend && (
+                      <button aria-label="Pôr na fila" title={canSteer ? "Pôr na fila" : "Pôr na fila · Enter"} onClick={() => void send(true)}>
+                        <ListPlus />
+                      </button>
+                    )}
+                    <button
+                      className="primary"
+                      aria-label="Cancelar"
+                      disabled={phase !== "working" && phase !== "installing"}
+                      onClick={agent.requestCancel}
+                    >
+                      <Square />
+                    </button>
+                  </span>
                 ) : (
                   <button
                     className="primary ml-auto"
-                    onClick={send}
-                    disabled={!draft.trim() || needsMcp || locked || !!sendBlock}
+                    onClick={() => void send()}
+                    disabled={!canSend}
                     aria-label="Enviar pedido"
                     title={sendBlock || "Enviar · Enter"}
                   >

@@ -122,6 +122,11 @@ export const DEVIN_REPOSITORY = "Este repositório configura o Devin. Confirme a
 
 export const isDevinRepository = (error: unknown) => String(error).includes(DEVIN_REPOSITORY);
 
+/** The same text as `AppError::SessionGone` in `src-tauri/src/error.rs`. Nobody read the request. */
+export const SESSION_GONE = "A sessão do agente não existe mais. Envie o pedido de novo.";
+
+export const isSessionGone = (error: unknown) => String(error).includes(SESSION_GONE);
+
 /** The inventory starts Devin again, and is refused like a connection. */
 export const DEVIN_NOT_ASKED = "O Braid não consultou o Devin porque este repositório precisa do seu aceite.";
 

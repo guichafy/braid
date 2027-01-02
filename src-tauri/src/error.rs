@@ -24,6 +24,14 @@ pub enum AppError {
     #[error("ACP protocol error: {0}")]
     Acp(String),
 
+    /// Why the agent failed, without what it wrote.
+    #[error("{0}")]
+    Agent(String),
+
+    /// The request was not read. `SESSION_GONE` in `src/agent/providers.ts` has the same text.
+    #[error("A sessão do agente não existe mais. Envie o pedido de novo.")]
+    SessionGone,
+
     #[error("{0}")]
     AdapterInstall(String),
 

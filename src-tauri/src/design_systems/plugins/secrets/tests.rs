@@ -270,7 +270,7 @@ async fn an_error_of_the_agent_does_not_show_a_key() {
     screen.agent.config.env.insert("BRAID_TEST_UNAUTHENTICATED".into(), "session/new".into());
     screen.state.workspace.lock().acp_config = screen.agent.config.clone();
     let trust = crate::acp::config_store::AdapterTrustStore::with_path(screen.agent.folder.path().join("trust.json"));
-    let refused = crate::connect(&screen.state, Mode::Code, None, &trust, Arc::new(|_| {})).await;
+    let refused = crate::connect(&screen.state, Mode::Code, None, None, &trust, Arc::new(|_| {})).await;
     let refused = refused.unwrap_err().to_string();
     assert!(refused.contains("[oculto]") && !refused.contains("PRIVATE"), "{refused}");
 }

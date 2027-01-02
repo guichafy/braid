@@ -221,7 +221,7 @@ pub(crate) const CODEX_KEYS: [&str; 2] = ["CODEX_API_KEY", "OPENAI_API_KEY"];
 
 /// Variables with a credential of the provider. The first one is the only field of Configurações, which is
 /// `apiKeyEnv` in `src/agent/providers.ts`.
-fn credentials(provider: AgentProvider) -> &'static [&'static str] {
+pub(super) fn credentials(provider: AgentProvider) -> &'static [&'static str] {
     match provider {
         AgentProvider::Devin => &["WINDSURF_API_KEY", "DEVIN_API_KEY"],
         AgentProvider::ClaudeCode => &[
