@@ -18,7 +18,9 @@ use tauri::State;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-const LIMIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(10);
+/// Much longer than the wait: `gh` can be renewing the login, and the person loses it if that is interrupted.
+const LIMIT: Duration = Duration::from_secs(5 * 60);
 const MAX_ANSWER: u64 = 4096;
 
 #[derive(Debug, Serialize)]
@@ -44,7 +46,7 @@ impl Login {
         let why = match self {
             Self::Ready(token) => return Ok(token),
             Self::Missing => "Não encontrei o GitHub CLI. Instale-o por https://cli.github.com e tente de novo.",
-            Self::SignedOut => "O GitHub CLI não está conectado a uma conta. Use gh auth login no terminal e tente de novo.",
+            Self::SignedOut => "O GitHub CLI não está conectado a uma conta. Use gh auth login no terminal e tente de novo. Se já entrou, atualize o GitHub CLI.",
         };
         Err(AppError::GitHub(why.to_owned()))
     }
@@ -54,7 +56,7 @@ impl Login {
 // The connection of a project and the tasks with GitHub will call it.
 #[allow(dead_code)]
 pub(crate) async fn token(project: &Path) -> AppResult<Token> {
-    login(&candidate_bin_dirs(), Some(project), LIMIT)
+    login(&candidate_bin_dirs(), Some(project), WAIT, LIMIT)
         .await?
         .token()
 }
@@ -62,15 +64,20 @@ pub(crate) async fn token(project: &Path) -> AppResult<Token> {
 #[tauri::command]
 pub(crate) async fn github_account(state: State<'_, ManagedAppState>) -> AppResult<Account> {
     let project = state.workspace.lock().project().map(Path::to_path_buf);
-    match login(&candidate_bin_dirs(), project.as_deref(), LIMIT).await? {
+    match login(&candidate_bin_dirs(), project.as_deref(), WAIT, LIMIT).await? {
         Login::Missing => Ok(Account::Missing),
         Login::SignedOut => Ok(Account::SignedOut),
         Login::Ready(token) => signed_in(&Api::new(token)?).await,
     }
 }
 
-/// Runs the `gh` of one of `dirs`.
-async fn login(dirs: &[PathBuf], project: Option<&Path>, limit: Duration) -> AppResult<Login> {
+/// Runs the `gh` of one of `dirs`. After `wait` it goes on by itself, up to `limit`.
+async fn login(
+    dirs: &[PathBuf],
+    project: Option<&Path>,
+    wait: Duration,
+    limit: Duration,
+) -> AppResult<Login> {
     let no_answer = || {
         AppError::GitHub("O GitHub CLI não respondeu. Confira se gh auth status funciona no terminal e tente de novo.".to_owned())
     };
@@ -99,21 +106,26 @@ async fn login(dirs: &[PathBuf], project: Option<&Path>, limit: Duration) -> App
     #[cfg(windows)]
     without_console(cmd.as_std_mut());
     let mut child = cmd.spawn().map_err(|_| no_answer())?;
-    let mut group = ProcessGroup(child.id());
     let stdout = child.stdout.take().ok_or_else(no_answer)?;
-    let mut answer = Vec::new();
-    let status = tokio::time::timeout(limit, async {
-        stdout.take(MAX_ANSWER).read_to_end(&mut answer).await?;
-        child.wait().await
-    })
-    .await
-    .map_err(|_| no_answer())?
-    .map_err(|_| no_answer())?;
-    group.0 = None;
-    let token = Token::new(String::from_utf8_lossy(&answer).into_owned());
-    Ok(token
-        .filter(|_| status.success())
-        .map_or(Login::SignedOut, Login::Ready))
+    let asked = tokio::spawn(async move {
+        let _folder = folder;
+        let mut group = ProcessGroup(child.id());
+        let mut answer = Vec::new();
+        let ended = tokio::time::timeout(limit, async {
+            stdout.take(MAX_ANSWER).read_to_end(&mut answer).await?;
+            child.wait().await
+        });
+        let status = ended.await.ok()?.ok()?;
+        group.0 = None;
+        let is_whole = (answer.len() as u64) < MAX_ANSWER;
+        let token = Token::new(String::from_utf8_lossy(&answer).into_owned())
+            .filter(|_| status.success() && is_whole);
+        Some(token.map_or(Login::SignedOut, Login::Ready))
+    });
+    match tokio::time::timeout(wait, asked).await {
+        Ok(Ok(Some(login))) => Ok(login),
+        _ => Err(no_answer()),
+    }
 }
 
 async fn signed_in(api: &Api) -> AppResult<Account> {
@@ -153,7 +165,24 @@ mod tests {
 
     async fn ask(dirs: &[PathBuf], project: &Path) -> Login {
         let limit = Duration::from_secs(20);
-        login(dirs, Some(project), limit).await.unwrap()
+        login(dirs, Some(project), limit, limit).await.unwrap()
+    }
+
+    /// Whether `done` comes true without much delay.
+    async fn soon(done: impl Fn() -> bool) -> bool {
+        for _ in 0..400 {
+            if done() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        false
+    }
+
+    fn alive(pid: &str) -> bool {
+        let mut kill = std::process::Command::new("/bin/kill");
+        let asked = kill.args(["-0", pid]).stderr(Stdio::null()).status();
+        asked.unwrap().success()
     }
 
     fn refusal(login: Login) -> String {
@@ -185,11 +214,15 @@ mod tests {
             "echo gho_old; exit 1",
             "exit 0",
             "echo not a token",
+            // Longer than any token, in one word.
+            "printf %05000d 0",
         ] {
             let bin = fake(temp.path().join("bin"), script);
             let found = ask(&[bin], &temp.path().join("project")).await;
             assert!(matches!(found, Login::SignedOut), "{script}");
-            assert!(refusal(found).contains("gh auth login"), "{script}");
+            let text = refusal(found);
+            assert!(text.contains("gh auth login"), "{text}");
+            assert!(text.contains("atualize o GitHub CLI"), "{text}");
         }
     }
 
@@ -223,25 +256,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_slow_gh_is_left_to_finish() {
+        let temp = tempfile::tempdir().unwrap();
+        // Its folder is still there too.
+        let script = r#"while [ ! -e "$0.go" ]; do /bin/sleep 0.05; done
+            [ -d "$PWD" ] && : > "$0.done""#;
+        let bin = fake(temp.path().join("bin"), script);
+        let (wait, limit) = (Duration::from_millis(50), Duration::from_secs(60));
+        let found = login(&[bin.clone()], None, wait, limit).await;
+        let error = found.err().expect("an error").to_string();
+        assert!(error.contains("não respondeu"), "{error}");
+        fs::write(bin.join("gh.go"), "").unwrap();
+        assert!(soon(|| bin.join("gh.done").exists()).await);
+    }
+
+    #[tokio::test]
     async fn a_gh_that_hangs_is_stopped() {
         let temp = tempfile::tempdir().unwrap();
-        let script = r#"(while [ ! -e "$0.stopped" ]; do /bin/sleep 0.05; done; : > "$0.late") &
-            : > "$0.started"; wait"#;
-        let bin = fake(temp.path().join("bin"), script);
-        // A new script can take long to start in a busy computer.
-        for limit in [50, 2000, 30_000] {
-            let found = login(&[bin.clone()], None, Duration::from_millis(limit)).await;
-            let error = found.err().expect("an error").to_string();
-            assert!(error.contains("não respondeu"), "{error}");
-            if bin.join("gh.started").exists() {
-                break;
-            }
+        // The second one has nothing more to say, and stays.
+        for start in ["", "exec >&-"] {
+            let script = format!("{start}\n/bin/sleep 60 & echo $$ $! > \"$0.pids\"; wait");
+            let bin = fake(temp.path().join(format!("bin{}", start.len())), &script);
+            let (wait, limit) = (Duration::from_millis(50), Duration::from_secs(60));
+            assert!(login(&[bin.clone()], None, wait, limit).await.is_err());
+            let pids = || fs::read_to_string(bin.join("gh.pids")).unwrap_or_default();
+            assert!(soon(|| pids().ends_with('\n')).await, "{start}");
+
+            tokio::time::pause();
+            tokio::time::advance(limit).await;
+            tokio::time::resume();
+            let gone = || !pids().split_whitespace().any(alive);
+            assert!(soon(gone).await, "{start}");
         }
-        assert!(bin.join("gh.started").exists());
-        // What it started is stopped too.
-        fs::write(bin.join("gh.stopped"), "").unwrap();
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(!bin.join("gh.late").exists());
     }
 
     #[tokio::test]
@@ -249,7 +295,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let bin = fake(temp.path().join("bin"), "echo gho_login");
         fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o644)).unwrap();
-        let found = login(&[bin], None, Duration::from_secs(20)).await;
+        let found = login(&[bin], None, LIMIT, LIMIT).await;
         let error = found.err().expect("an error").to_string();
         assert!(error.contains("não respondeu"), "{error}");
     }
@@ -276,9 +322,11 @@ mod tests {
             let api = serve(Router::new().route("/user", get(answer))).await;
             signed_in(&api).await
         };
-        let found = user(StatusCode::OK, json!({ "login": "my-name", "id": 1 })).await;
-        let shown = json!({ "kind": "ready", "user": "my-name" });
-        assert_eq!(json!(found.unwrap()), shown);
+        for name in ["my-name", "octo_corp"] {
+            let found = user(StatusCode::OK, json!({ "login": name, "id": 1 })).await;
+            let shown = json!({ "kind": "ready", "user": name });
+            assert_eq!(json!(found.unwrap()), shown);
+        }
         let found = user(StatusCode::UNAUTHORIZED, json!({ "message": "Bad" })).await;
         assert_eq!(json!(found.unwrap()), json!({ "kind": "signedOut" }));
         assert_eq!(json!(Account::Missing), json!({ "kind": "missing" }));
