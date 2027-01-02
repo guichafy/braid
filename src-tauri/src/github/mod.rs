@@ -1,6 +1,7 @@
 //! What Braid needs to talk to GitHub: the name of a repository, the token and the API.
 
 use crate::design_systems::plugins::clean;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod account;
@@ -86,11 +87,18 @@ impl Token {
         &self.0
     }
 
+    /// How Git sends it.
+    pub(crate) fn login(&self) -> String {
+        STANDARD.encode(format!("x-access-token:{}", self.0))
+    }
+
     /// What GitHub said, as one short line of plain text without the token.
     pub(crate) fn hidden_in(&self, text: &str) -> String {
         // Cleaned before, because a hidden character can split the token, and cut after, because a cut can leave
         // the start of it.
-        let text = clean(text, usize::MAX).replace(self.as_str(), "[oculto]");
+        let text = clean(text, usize::MAX)
+            .replace(self.as_str(), "[oculto]")
+            .replace(&self.login(), "[oculto]");
         clean(&text, 300)
     }
 }

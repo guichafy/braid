@@ -77,6 +77,8 @@ pub(crate) struct Git {
     path: OsString,
     home: Option<OsString>,
     config_home: Option<OsString>,
+    /// How the person reaches the network. Only `network` passes it on.
+    proxies: Vec<(&'static str, OsString)>,
     /// Paths that never go into a commit, besides the ones `changes` withholds by name.
     keep_out: BTreeSet<String>,
 }
@@ -105,11 +107,14 @@ impl Git {
     /// Refuses a repository whose own configuration would run a program, and a folder that is
     /// only part of a repository, so that nothing is committed from a subfolder.
     pub(crate) fn open(root: &Path) -> AppResult<Self> {
-        Self::open_in(
+        let mut git = Self::open_in(
             root,
             std::env::var_os("HOME"),
             std::env::var_os("XDG_CONFIG_HOME"),
-        )
+        )?;
+        let found = |name| Some((name, std::env::var_os(name)?));
+        git.proxies = network::PROXIES.into_iter().filter_map(found).collect();
+        Ok(git)
     }
 
     /// For tests, which never read the Git configuration of the computer.
@@ -157,6 +162,7 @@ impl Git {
             path,
             home,
             config_home,
+            proxies: Vec::new(),
             keep_out: BTreeSet::new(),
         };
         let own = git.root.join(".git").symlink_metadata().is_ok();
@@ -386,7 +392,13 @@ impl Git {
             // Keeps `status` from rewriting the index, and locking it, just to note new file times.
             .env("GIT_OPTIONAL_LOCKS", "0")
             // Empty list: a repository cannot re-enable a transport, not even for a lazy fetch.
-            .env("GIT_ALLOW_PROTOCOL", "");
+            .env("GIT_ALLOW_PROTOCOL", "")
+            // Both would show other commits than the ones that `push` sends.
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env(
+                "GIT_GRAFT_FILE",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            );
         if let Some(home) = &self.home {
             command.env("HOME", home);
         }

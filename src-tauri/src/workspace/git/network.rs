@@ -5,13 +5,22 @@ use crate::{
     error::{AppError, AppResult},
     github::Token,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     process::{Child, Stdio},
     time::Duration,
 };
 
 const LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// The ones that `Api` reads too.
+pub(super) const PROXIES: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
 
 /// The servers of the tests have no certificate.
 const PROTOCOLS: &str = if cfg!(test) {
@@ -73,15 +82,19 @@ impl Git {
     /// Never forces. By address, so that no option of a named remote counts.
     pub(crate) fn push(&self, remote: &Remote, commit: &str, branch: &str) -> AppResult<Pushed> {
         // An empty one would delete the branch there, and a `+` would force it.
-        if commit.is_empty() || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
+        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(failed());
         }
+        // Alone, it could also be the name of a tag or branch.
+        let commit = format!("{commit}^{{commit}}");
+        self.check_history(&commit)?;
         let args = [
             "push",
             "--porcelain",
             "--no-follow-tags",
             "--recurse-submodules=no",
             "--no-signed",
+            "--no-verify",
         ];
         let refspec = format!("{commit}:{}", self.reference(branch)?);
         let mut child = self.request(remote, &args, &refspec, Stdio::piped())?;
@@ -94,7 +107,7 @@ impl Git {
         let refusal = output
             .lines()
             .find_map(|line| Some(line.strip_prefix("!\t")?.split_once('\t')?.1));
-        if let Some("[rejected] (fetch first)" | "[rejected] (non-fast-forward)") = refusal {
+        if refusal.is_some_and(is_behind) {
             return Ok(Pushed::Behind);
         }
         // Only what the other side said. The other lines are of Git, with addresses and paths.
@@ -105,7 +118,7 @@ impl Git {
             .lines()
             .filter_map(|line| line.strip_prefix("remote: "))
             .collect();
-        let said = said.join(" ").replace(&login(remote.token), "[oculto]");
+        let said = said.join(" ");
         let why = remote.token.hidden_in(&said);
         Ok(Pushed::Refused(match refusal {
             None => return Err(unreachable(&why)),
@@ -113,6 +126,28 @@ impl Git {
             Some(short) if why.is_empty() => remote.token.hidden_in(short),
             Some(_) => why,
         }))
+    }
+
+    /// Git checks that nothing there is overwritten by the parents that the file of each commit says, without
+    /// seeing if the file is of that commit. To read a commit by its name does see it.
+    fn check_history(&self, commit: &str) -> AppResult<()> {
+        let history = [
+            "-c",
+            "core.commitGraph=false",
+            "rev-list",
+            "--no-commit-header",
+            "--format=%H^{commit}",
+            commit,
+        ];
+        let read = ["cat-file", "--batch-check=%(objecttype)"];
+        let read = self.run_with(&read, &self.run(&history)?, None)?;
+        if read
+            .split_inclusive(|byte| *byte == b'\n')
+            .any(|line| line != b"commit\n")
+        {
+            return Err(invalid("Um commit deste projeto está danificado, e nada foi enviado. Confira com git fsck no terminal."));
+        }
+        Ok(())
     }
 
     /// The whole reference of a branch. What Git would read as another name, such as `@{-1}`, is refused.
@@ -143,13 +178,15 @@ impl Git {
         let config = [
             // The empty one takes out a login of the person for the whole site, which would go together.
             (header.clone(), ""),
-            (header, &format!("Authorization: Basic {}", login(token))),
+            (header, &format!("Authorization: Basic {}", token.login())),
             (format!("http.{address}.followRedirects"), "false"),
             // The longest rule wins, so one that changes HTTPS to SSH does not count.
             (format!("url.{address}.insteadOf"), address),
             (format!("url.{address}.pushInsteadOf"), address),
             ("protocol.https.allow".into(), "always"),
             ("push.pushOption".into(), ""),
+            // A file of the repository, which can say that a commit has other parents.
+            ("core.commitGraph".into(), "false"),
             // Colors would go into the text of the other side.
             ("color.remote".into(), "false"),
         ];
@@ -159,6 +196,9 @@ impl Git {
             // A partial clone would ask the repository it came from. Git before 2.45 ignores this, and asks
             // without the token.
             .env("GIT_NO_LAZY_FETCH", "1")
+            // The person can have a log with the configuration, where the login is.
+            .envs(["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"].map(|name| (name, "0")))
+            .envs(self.proxies.iter().cloned())
             // By the environment, because every program can read the arguments of another.
             .env("GIT_CONFIG_COUNT", config.len().to_string())
             .stdin(Stdio::null())
@@ -171,8 +211,17 @@ impl Git {
     }
 }
 
-fn login(token: &Token) -> String {
-    STANDARD.encode(format!("x-access-token:{}", token.as_str()))
+/// Also when the commits there came during the push.
+fn is_behind(reason: &str) -> bool {
+    matches!(
+        reason,
+        "[rejected] (fetch first)"
+            | "[rejected] (non-fast-forward)"
+            | "[remote rejected] (incorrect old value provided)"
+            | "[remote rejected] (reference already exists)"
+    ) || reason.contains("cannot lock ref")
+        // `a/b` does not fit where there is `a`.
+        && !reason.contains("cannot create")
 }
 
 fn unreachable(why: &str) -> AppError {
@@ -349,6 +398,209 @@ mod tests {
         assert_eq!(tip(&pair.server, "refs/heads/main"), Some(theirs));
     }
 
+    /// The server went on from `middle` to `theirs`, and the project to `mine`.
+    struct Diverged {
+        pair: Pair,
+        first: String,
+        middle: String,
+        theirs: String,
+        extra: String,
+        mine: String,
+    }
+
+    impl Diverged {
+        fn new() -> Self {
+            let pair = Pair::new();
+            let first = pair.git().head().unwrap();
+            let middle = pair.commit("middle");
+            pair.push().unwrap();
+            let args = ["commit-tree", "main^{tree}", "-p", "main", "-m", "theirs"];
+            let theirs = pair.server.text(&args).unwrap();
+            let args = ["update-ref", "refs/heads/main", &theirs];
+            pair.server.run(&args).unwrap();
+            pair.fetch().unwrap();
+            let extra = pair.commit("extra");
+            let mine = pair.commit("mine");
+            Self {
+                pair,
+                first,
+                middle,
+                theirs,
+                extra,
+                mine,
+            }
+        }
+
+        /// Makes the commit-graph say that `child` has `parent` in one of its two places.
+        fn lie_in_the_graph(&self, child: &str, place: usize, parent: &str) {
+            let args = ["commit-graph", "write", "--reachable"];
+            self.pair.git().run(&args).unwrap();
+            let path = self
+                .pair
+                .project
+                .root
+                .join(".git/objects/info/commit-graph");
+            let mut graph = fs::read(&path).unwrap();
+            let mut names = [
+                &self.first,
+                &self.middle,
+                &self.theirs,
+                &self.extra,
+                &self.mine,
+            ];
+            names.sort();
+            let position = |name: &str| names.iter().position(|one| *one == name).unwrap();
+            // The table of chunks has the name and the start of each one. A commit takes 36 bytes: the tree
+            // and then the positions of two parents.
+            let chunk = graph.windows(4).position(|name| name == b"CDAT").unwrap() + 4;
+            let start = u64::from_be_bytes(graph[chunk..chunk + 8].try_into().unwrap());
+            let at = start as usize + 36 * position(child) + 20 + 4 * place;
+            graph[at..at + 4].copy_from_slice(&(position(parent) as u32).to_be_bytes());
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, graph).unwrap();
+        }
+
+        /// Replaces the file of `middle` with one that says that it comes from `theirs` too.
+        fn lie_in_the_object(&self) {
+            let content = self.pair.git().text(&["cat-file", "commit", &self.middle]);
+            let parent = format!("\nparent {}\nauthor ", self.theirs);
+            let content = content.unwrap().replacen("\nauthor ", &parent, 1);
+            let (folder, file) = self.middle.split_at(2);
+            let objects = self.pair.project.root.join(".git/objects");
+            let path = objects.join(folder).join(file);
+            fs::remove_file(&path).unwrap();
+            let file = fs::File::create(path).unwrap();
+            let mut file = flate2::write::ZlibEncoder::new(file, Default::default());
+            write!(file, "commit {}\0{content}", content.len()).unwrap();
+            file.finish().unwrap();
+        }
+
+        /// Also what Braid shows, which comes from other commands.
+        fn shows_the_real_history(&self) {
+            let count = ["rev-list", "--count", &self.mine];
+            assert_eq!(self.pair.git().text(&count).unwrap(), "4");
+        }
+
+        fn is_behind(&self) {
+            assert_eq!(self.pair.push().unwrap(), Pushed::Behind);
+            self.stays();
+        }
+
+        fn stays(&self) {
+            let there = tip(&self.pair.server, "refs/heads/main");
+            assert_eq!(there.as_ref(), Some(&self.theirs));
+        }
+    }
+
+    #[test]
+    fn a_replacement_does_not_hide_what_a_push_overwrites() {
+        let it = Diverged::new();
+        let args = ["replace", "--graft", &it.middle, &it.first, &it.theirs];
+        it.pair.git().run(&args).unwrap();
+        it.shows_the_real_history();
+        it.is_behind();
+    }
+
+    #[test]
+    fn a_graft_does_not_hide_what_a_push_overwrites() {
+        let it = Diverged::new();
+        let graft = format!("{} {} {}\n", it.middle, it.first, it.theirs);
+        fs::write(it.pair.project.root.join(".git/info/grafts"), graft).unwrap();
+        it.shows_the_real_history();
+        it.is_behind();
+    }
+
+    #[test]
+    fn a_commit_graph_does_not_hide_what_a_push_overwrites() {
+        let it = Diverged::new();
+        it.lie_in_the_graph(&it.extra, 1, &it.theirs);
+        it.is_behind();
+    }
+
+    #[test]
+    fn a_changed_object_does_not_hide_what_a_push_overwrites() {
+        for hidden in [false, true] {
+            let it = Diverged::new();
+            if hidden {
+                it.lie_in_the_graph(&it.extra, 0, &it.first);
+            }
+            it.lie_in_the_object();
+            let pushed = it.pair.push();
+            it.stays();
+            let error = pushed.unwrap_err().to_string();
+            assert!(error.contains("git fsck"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_branch_that_only_grew_is_sent_with_a_commit_graph() {
+        let pair = Pair::new();
+        pair.push().unwrap();
+        pair.commit("second");
+        let args = ["commit-graph", "write", "--reachable"];
+        pair.git().run(&args).unwrap();
+        let head = pair.commit("third");
+        assert_eq!(pair.push().unwrap(), Pushed::Done);
+        assert_eq!(tip(&pair.server, "refs/heads/main"), Some(head));
+    }
+
+    #[test]
+    fn a_reference_named_like_a_commit_is_not_sent() {
+        let pair = Pair::new();
+        let git = pair.git();
+        let first = git.head().unwrap();
+        let head = pair.commit("second");
+        for folder in ["tags", "heads"] {
+            let name = format!("refs/{folder}/{head}");
+            git.run(&["update-ref", &name, &first]).unwrap();
+            let name = format!("refs/{folder}/{INTO}");
+            git.run(&["update-ref", &name, &first]).unwrap();
+        }
+        assert_eq!(pair.push().unwrap(), Pushed::Done);
+        assert_eq!(tip(&pair.server, "refs/heads/main").as_ref(), Some(&head));
+        assert_eq!(pair.fetch().unwrap(), Some(head));
+    }
+
+    #[test]
+    fn a_branch_that_moves_during_the_push_is_behind() {
+        let pair = Pair::new();
+        pair.push().unwrap();
+        let args = ["commit-tree", "main^{tree}", "-p", "main", "-m", "theirs"];
+        let theirs = pair.server.text(&args).unwrap();
+        let head = pair.commit("mine");
+        for branch in ["main", "new"] {
+            let script =
+                format!("unset GIT_QUARANTINE_PATH; git update-ref refs/heads/{branch} {theirs}");
+            program(&pair.server.root().join("hooks/pre-receive"), &script);
+            let pushed = pair.git().push(&pair.remote(), &head, branch).unwrap();
+            assert_eq!(pushed, Pushed::Behind, "{branch}");
+            let there = tip(&pair.server, &format!("refs/heads/{branch}"));
+            assert_eq!(there.as_ref(), Some(&theirs));
+        }
+        // What other servers say.
+        let lock = "[remote rejected] (cannot lock ref 'refs/heads/a/b': ";
+        assert!(is_behind(&format!("{lock}is at 1f but expected 2e)")));
+        let folder = "'refs/heads/a' exists; cannot create 'refs/heads/a/b')";
+        assert!(!is_behind(&format!("{lock}{folder}")));
+    }
+
+    #[test]
+    fn the_login_is_in_no_trace_of_the_person() {
+        let pair = Pair::new();
+        let log = pair.project.home.join("log");
+        for target in ["normalTarget", "eventTarget", "perfTarget"] {
+            let path = log.display();
+            pair.configure_person(&format!("[trace2]\n\t{target} = {path}"));
+        }
+        pair.configure_person(
+            "[trace2]\n\tconfigParams = http.*\n\tenvVars = GIT_CONFIG_VALUE_0,GIT_CONFIG_VALUE_1",
+        );
+        pair.push().unwrap();
+        pair.fetch().unwrap();
+        let log = fs::read_to_string(log).unwrap();
+        assert!(!log.contains(&login()[6..]));
+    }
+
     #[test]
     fn what_is_not_one_commit_and_one_branch_is_not_sent() {
         let pair = Pair::new();
@@ -359,7 +611,7 @@ mod tests {
             .unwrap();
         let head = git.head().unwrap();
         // The first one would delete the branch, and the second one force it.
-        for commit in ["", &format!("+{head}"), "HEAD", "--force"] {
+        for commit in ["", &format!("+{head}"), "HEAD", "--force", &head[..12]] {
             assert!(git.push(&pair.remote(), commit, "main").is_err());
         }
         for branch in ["", "HEAD", "-d", "a b", "a:b", "a*", "@{-1}", "a\nb"] {
@@ -378,14 +630,16 @@ mod tests {
         let pair = Pair::new();
         pair.project.configure("[color]\n\tui = always");
         let says = format!(
-            "error: GH013: Repository rule violations found\n\n  - gho_\u{200b}secret0123456789 \x1b[31m{TOKEN}\n{}",
+            "error: GH013: Repository rule violations found\n\n  - gho_\u{200b}secret0123456789 \x1b[31m{TOKEN} {}\n{}",
+            login().replace("Basic eC", "eC\u{200b}"),
             "é ".repeat(300)
         );
         refuse(&pair.server, &says);
         let Pushed::Refused(why) = pair.push().unwrap() else {
             panic!("not refused");
         };
-        let start = "error: GH013: Repository rule violations found - [oculto] [31m[oculto] é é";
+        let start =
+            "error: GH013: Repository rule violations found - [oculto] [31m[oculto] [oculto] é é";
         assert!(why.starts_with(start) && why.ends_with('…'), "{why}");
         assert_eq!(why.chars().count(), 301);
 
@@ -733,6 +987,18 @@ mod tests {
             assert!(!error.contains(&login()[6..]), "{error}");
             assert!(git.fetch(&remote, "main", INTO).is_err());
         }
+        // The proxy of the person, and only for these commands.
+        let mut behind_proxy = pair.git();
+        behind_proxy.proxies = vec![("ALL_PROXY", site.clone().into())];
+        let remote = pair.at("http://nowhere.invalid/server.git");
+        assert!(git.fetch(&remote, "main", INTO).is_err());
+        let fetched = behind_proxy.fetch(&remote, "main", INTO).unwrap();
+        assert_eq!(fetched, Some(head.clone()));
+        let pushed = behind_proxy.push(&remote, &head, "proxy").unwrap();
+        assert_eq!(pushed, Pushed::Done);
+        let other = behind_proxy.command(&["status"], None);
+        assert!(other.get_envs().all(|(name, _)| name != "ALL_PROXY"));
+
         // An expired login.
         let token = Token::new("gho_old".to_owned()).unwrap();
         let address = format!("{site}/server.git");
