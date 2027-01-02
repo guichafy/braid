@@ -50,6 +50,7 @@
 | Assunto | Decisão | Motivo |
 | --- | --- | --- |
 | Login | Só pelo GitHub CLI, com `gh auth token --hostname github.com` a cada operação | Escolha da pessoa em 01/01/2027. Sem o `gh` instalado e conectado, a tela diz como instalar e entrar |
+| Espera pelo `gh` | 10 segundos para a resposta, 5 minutos para o processo | O `gh` renova a credencial ao responder, e interromper a troca pode desconectar a pessoa |
 | Branch no GitHub | O mesmo nome da branch da tarefa, com **um commit por envio**, montado com `keep_base` | A branch local pode ter, no histórico, um arquivo que o Braid nunca envia. O commit novo sempre parte do anterior, então não há `--force` |
 | Commits de outra pessoa na branch do PR | O envio para e explica. Trazê-los fica para depois | Juntar duas versões da mesma branch é outro fluxo de conflito. Nada é sobrescrito |
 | Estado **Em revisão** | Calculado: tarefa em andamento com PR aberto. `TaskState` não muda | Evita um estado que contradiga o GitHub e mantém o formato salvo |
@@ -168,11 +169,12 @@ pub(crate) async fn token(project: &Path) -> AppResult<Token>;
 #[test] fn a_cli_without_a_login_is_signed_out()         // status 1
 #[test] fn a_computer_without_the_cli_says_so()
 #[test] fn a_gh_inside_the_project_is_never_run()
-#[test] fn a_gh_that_hangs_is_stopped()                  // limit injected as 50 ms
+#[test] fn a_slow_gh_is_left_to_finish()                 // the wait ends, the process does not
+#[test] fn a_gh_that_hangs_is_stopped()                  // after its own longer limit
 #[test] fn the_error_of_the_cli_is_not_shown()           // stderr with a token
 ```
 
-- [ ] **Passo 2:** ver falhar. **Passo 3:** implementar, com o processo em uma pasta neutra e 10 segundos de limite. O `gh` precisa do ambiente da pessoa para abrir o cofre dele, então o ambiente não é limpo. **Passo 4:** ver passar, com Harness.
+- [ ] **Passo 2:** ver falhar. **Passo 3:** implementar, com o processo em uma pasta neutra. O Braid espera 10 segundos, mas não interrompe o `gh`, que pode estar renovando a credencial: a ajuda dele avisa que parar no meio pode perder o login. O processo segue sozinho por até 5 minutos. O `gh` precisa do ambiente da pessoa para abrir o cofre dele, então o ambiente não é limpo. **Passo 4:** ver passar, com Harness.
 - [ ] **Passo 5:** commit `feat(github): use the account of the GitHub CLI`.
 
 ## PR 2: ligar o projeto
