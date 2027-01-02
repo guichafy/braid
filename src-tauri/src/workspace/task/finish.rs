@@ -105,6 +105,24 @@ pub(super) fn of_update(git: &Git, task: &Task) -> AppResult<Option<String>> {
     Ok(Some(theirs))
 }
 
+/// Commits what is pending in the copy. A folder with its own repository that the agent put in a
+/// commit leaves the branch too: Git keeps it as a submodule, and no commit would be accepted
+/// again. One that the base has stays, and is refused. The disk stays as it is.
+pub(super) fn save(git: &Git, task: &Task, message: &str) -> AppResult<Option<String>> {
+    if git.has_submodules()? {
+        let (_, tip) = base_tip(git, task)?;
+        let fork = git.text(&["merge-base", "HEAD", &tip])?;
+        let from_base = changes::withheld_between(git, &tip, "HEAD")?;
+        let mut nested = changes::withheld_between(git, &fork, "HEAD")?;
+        nested.retain(|path, version| {
+            let new = path.ends_with('/') && version.starts_with("000000 ");
+            new && from_base.get(path) == Some(version)
+        });
+        changes::set_versions(git, &nested, None)?;
+    }
+    changes::commit(git, message)
+}
+
 /// Brings the base into the branch. Empty: the base is in the branch.
 pub(crate) fn update(git: &Git, task: &Task) -> AppResult<Vec<Conflict>> {
     on_branch(git, task)?;
@@ -118,11 +136,14 @@ pub(crate) fn update(git: &Git, task: &Task) -> AppResult<Vec<Conflict>> {
     let fork = git.text(&["merge-base", "HEAD", &tip])?;
     let apart = set_apart(git, &fork, &draft(git)?, &tip)?;
     check_in_the_way(git, &apart, &tip)?;
-    changes::commit(git, "Save manual edits")?;
+    save(git, task, "Save manual edits")?;
     if !apart.files.is_empty() {
         // On disk they stay, from here on as if nobody had committed them.
         changes::set_versions(git, &apart.files, None)?;
-        changes::commit_index(git, "Leave out what Braid never commits")?;
+        // `save` may have left out all of them.
+        if git.ask(&["diff", "--cached", "--quiet"])?.is_none() {
+            changes::commit_index(git, "Leave out what Braid never commits")?;
+        }
     }
     let message = merge_message(task, &name);
     let merged = git.ask(&["merge", "--no-ff", "--no-edit", "-m", &message, &tip])?;
@@ -322,7 +343,7 @@ pub(super) fn settle_as(git: &Git, task: &Task, message: &str) -> AppResult<Vec<
         }
     }
     if left.is_empty() {
-        changes::commit(git, message)?;
+        save(git, task, message)?;
     }
     Ok(left)
 }
@@ -519,7 +540,7 @@ pub(crate) fn go_back(
             marked.join(", ")
         )));
     }
-    changes::commit(git, "Save manual edits")?;
+    save(git, task, "Save manual edits")?;
     if !changed.is_empty() {
         // The removals first: Git refuses a path that a restored file or folder already replaced.
         let (added, earlier): (Vec<_>, Vec<_>) = changed

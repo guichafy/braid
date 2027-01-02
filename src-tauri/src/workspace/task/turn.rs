@@ -3,7 +3,7 @@
 use super::{
     conclude::{left_out, marked_since},
     finish::{
-        left_behind, merging, note_base, of_update, put_back, settle_as, unfinished, waiting,
+        left_behind, merging, note_base, of_update, put_back, save, settle_as, unfinished, waiting,
         Waiting,
     },
     local_files::is_equal,
@@ -103,7 +103,7 @@ pub(crate) fn begin(state: &ManagedAppState, area: Mode) -> AppResult<Option<Bef
         && !unfinished(&git)?
         && changes::with_markers(&git)?.is_empty()
     {
-        changes::commit(&git, "Save manual edits")?;
+        save(&git, &task, "Save manual edits")?;
     }
     // Of the branch, whatever is checked out: what the request made starts there.
     let tip = format!("refs/heads/{branch}");
@@ -196,7 +196,7 @@ pub(crate) fn finish(
         let updating = before.update.is_some() || merging(&git)?;
         let left = settle_as(&git, &task, &message)?;
         if left.is_empty() {
-            changes::commit(&git, &message)?;
+            save(&git, &task, &message)?;
             // Without an update, a merge can be of any branch.
             if updating {
                 if let Err(error) = note_base(&store, &git, &before.id, &before.commit) {
@@ -864,6 +864,64 @@ mod tests {
         assert!(finished.warning.is_none(), "{:?}", finished.warning);
         assert_eq!(finished.withheld, ["another.key"]);
         assert_eq!(open.subjects()[..2], ["Login", "by the agent"]);
+    }
+
+    #[test]
+    fn a_repository_inside_the_copy_does_not_stop_the_task() {
+        let open = Open::new();
+        let git = open.git();
+        // The folder goes in as a submodule.
+        let by_the_agent = |message| {
+            git.run(&["add", "."]).unwrap();
+            let tree = git.text(&["write-tree"]).unwrap();
+            let args = ["commit-tree", &tree, "-p", "HEAD", "-m", message];
+            let commit = git.text(&args).unwrap();
+            git.run(&["update-ref", "HEAD", &commit]).unwrap();
+            assert!(git.has_submodules().unwrap());
+        };
+        let before = open.begin();
+        git.run(&["init", "--quiet", "nested"]).unwrap();
+        open.write("nested/a", "x");
+        let nested = open.project.open_at(&open.copy.join("nested")).unwrap();
+        commit(&nested, "inside");
+        open.write("first", "x");
+        by_the_agent("first");
+        open.write("second", "x");
+        let finished = open.finish(before, Mode::Code, "");
+        assert_eq!(changed(&finished), ["first", "second"]);
+        assert_eq!(finished.withheld, ["nested/"]);
+        assert!(!git.has_submodules().unwrap());
+
+        // Also in a commit that an earlier version of Braid left there.
+        by_the_agent("earlier");
+        open.write("by hand", "x");
+        let before = open.begin();
+        open.write("third", "x");
+        let finished = open.finish(before, Mode::Code, "");
+        assert_eq!(changed(&finished), ["third"]);
+        assert!(!git.has_submodules().unwrap());
+        assert_eq!(fs::read(open.copy.join("nested/a")).unwrap(), b"x");
+        assert!(nested.head().is_ok());
+    }
+
+    #[test]
+    fn a_submodule_that_came_from_the_base_is_never_taken_out() {
+        let open = Open::new();
+        let base = open.project.open().unwrap();
+        let link = format!("160000,{},sub", base.head().unwrap());
+        base.run(&["update-index", "--add", "--cacheinfo", &link])
+            .unwrap();
+        let tree = base.text(&["write-tree"]).unwrap();
+        let args = ["commit-tree", &tree, "-p", "HEAD", "-m", "submodule"];
+        let commit = base.text(&args).unwrap();
+        base.run(&["update-ref", "HEAD", &commit]).unwrap();
+        let (_, task, git) = super::open(&open.state, &open.id).unwrap();
+        super::super::finish::update(&git, &task).unwrap();
+
+        open.write("mine", "x");
+        let refusal = begin(&open.state, Mode::Code).err().unwrap().to_string();
+        assert!(refusal.contains("submódulos"), "{refusal}");
+        assert!(git.has_submodules().unwrap());
     }
 
     #[test]

@@ -64,7 +64,7 @@ Além do que o `.gitignore` já ignora, o Braid nunca põe em commit:
 - chaves e certificados: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk`, `id_ed25519_sk`, `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.ppk`, `.jks`, `.keystore`, `.crt`, `.cer` e `.der`;
 - credenciais: `credentials`, `credentials.json`, `.netrc`, `.pypirc`, `.git-credentials` e um `.npmrc` com token ou senha;
 - `.braid/baselines/` e as capturas `.braid/preview-*.png`;
-- pastas que têm o próprio repositório Git;
+- pastas que têm o próprio repositório Git. Se o agente puser uma em um commit, ela sai da branch no fim do pedido e continua na cópia;
 - os arquivos locais que você copiou.
 
 A regra vale mesmo que o arquivo já esteja no Git: a mudança nele não entra. O chat, **Concluir** e **Descartar** citam esses arquivos, menos um que está igual na pasta do projeto e em nenhum commit da tarefa, porque com ele nada se perde.
